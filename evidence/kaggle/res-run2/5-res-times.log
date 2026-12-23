@@ -1,0 +1,32 @@
+    Finished `release` profile [optimized] target(s) in 0.16s
+     Running tests/mlx_residency.rs (/tmp/k0/target/release/build/om-drive/420e3f5acb7b448f/out/mlx_residency-420e3f5acb7b448f)
+
+running 1 test
+test step_rate ... OM_MLX_MODEL_8BIT streams=4 overlap=false residency=false median_ms=274.27 mean_ms=275.05
+OM_MLX_MODEL_8BIT streams=4 overlap=false residency=true median_ms=247.64 mean_ms=250.07
+OM_MLX_MODEL_8BIT streams=4 overlap=true residency=true median_ms=255.43 mean_ms=255.32
+OM_MLX_MODEL_8BIT streams=4 overlap=true residency=true median_ms=252.46 mean_ms=254.68
+OM_MLX_MODEL_8BIT streams=4 overlap=false residency=true median_ms=251.77 mean_ms=252.94
+OM_MLX_MODEL_8BIT streams=4 overlap=false residency=false median_ms=269.54 mean_ms=270.14
+OM_MLX_MODEL_8BIT streams=1 overlap=false residency=false median_ms=69.57 mean_ms=69.63
+OM_MLX_MODEL_8BIT streams=1 overlap=false residency=true median_ms=49.45 mean_ms=65.18
+OM_MLX_MODEL_8BIT streams=1 overlap=true residency=true median_ms=44.00 mean_ms=64.18
+OM_MLX_MODEL_8BIT streams=1 overlap=true residency=true median_ms=54.28 mean_ms=63.00
+OM_MLX_MODEL_8BIT streams=1 overlap=false residency=true median_ms=58.63 mean_ms=63.29
+OM_MLX_MODEL_8BIT streams=1 overlap=false residency=false median_ms=69.70 mean_ms=70.59
+OM_MLX_MODEL_4BIT streams=4 overlap=false residency=false median_ms=271.92 mean_ms=274.30
+OM_MLX_MODEL_4BIT streams=4 overlap=false residency=true median_ms=254.05 mean_ms=252.47
+OM_MLX_MODEL_4BIT streams=4 overlap=true residency=true median_ms=250.12 mean_ms=250.16
+OM_MLX_MODEL_4BIT streams=4 overlap=true residency=true median_ms=245.90 mean_ms=245.79
+OM_MLX_MODEL_4BIT streams=4 overlap=false residency=true median_ms=249.61 mean_ms=251.15
+OM_MLX_MODEL_4BIT streams=4 overlap=false residency=false median_ms=276.86 mean_ms=277.56
+OM_MLX_MODEL_4BIT streams=1 overlap=false residency=false median_ms=68.87 mean_ms=70.07
+OM_MLX_MODEL_4BIT streams=1 overlap=false residency=true median_ms=55.13 mean_ms=67.39
+OM_MLX_MODEL_4BIT streams=1 overlap=true residency=true median_ms=44.98 mean_ms=64.30
+OM_MLX_MODEL_4BIT streams=1 overlap=true residency=true median_ms=46.06 mean_ms=66.06
+OM_MLX_MODEL_4BIT streams=1 overlap=false residency=true median_ms=61.97 mean_ms=67.16
+OM_MLX_MODEL_4BIT streams=1 overlap=false residency=false median_ms=72.62 mean_ms=72.28
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 466.60s
+

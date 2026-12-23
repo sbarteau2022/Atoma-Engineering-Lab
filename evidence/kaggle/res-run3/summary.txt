@@ -1,0 +1,10 @@
+KAGGLE-0 step 1, ref claude/project-thread-0xjo64, commit 130d37185568a12ef04916a9ee67c1af0e8708d390650cbc373217d388714cb3
+0-machine	exit 0	1 s
+1-rust	exit 0	13 s
+1-mlx	exit 0	97 s
+2-clone	exit 0	10 s
+2-weights-8bit	exit 0	5 s
+2-weights-4bit	exit 0	5 s
+4-res-states	exit 0	278 s
+4-res-records	exit 101	93 s
+5-res-times	exit 101	47 s

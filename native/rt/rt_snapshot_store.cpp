@@ -523,6 +523,12 @@ void SnapshotStore::hold(uint32_t index, HeldState state) {
     if (next != floats_ || use_bf16_)
         fail(RT_INTERNAL, Diag("SnapshotStore::hold: the parts are not one float32 snapshot")
                               .kv("index", index).kv("floats", next).kv("snapshot_floats", floats_));
+    // On CUDA the first host read of a buffer moves it: MLX copies it to managed memory, frees the device copy and
+    // changes the pointer, under no lock (cuda/allocator.cpp, Buffer::raw_ptr). The rows of one pass share a buffer, and
+    // their leases are read on several threads while this one builds the next step from it. So the move is made here, on
+    // the engine's thread, before anyone else can hold the state; every later read finds the pointer as it stays. On
+    // Metal and the CPU this reads a pointer.
+    for (const HeldState::Part& p : state.parts) (void)p.array.data<uint8_t>();
     // The checks of a host write, and the slot marked open for commit_open_digests.
     float* row = static_cast<float*>(host_row(index));
     if (!residency_ || content_check_) {
