@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""The baseline inside a Kaggle notebook, on a model the notebook serves itself (PLE-2).
+
+    HF_TOKEN=... python3 scripts/ple/kaggle_run.py --task wind-diaphragm-shear --repeats 3
+
+Needs two T4 GPUs and the internet. It fetches an open model, serves it with
+llama.cpp on 127.0.0.1, builds om-ple, puts nodocker.py in Docker's place and
+runs scripts/ple/baseline.py, one harness at a time. No task text goes to a
+model provider.
+
+HF_TOKEN is for Google's gated dataset alone, and is dropped once the task is
+on disk. The dataset may not be posted: the notebook must be private, which
+makes its output private too.
+
+Provenance: written in this repository (packet PLE-2, 2026-12-23).
+"""
+
+import argparse
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import baseline  # noqa: E402
+
+KIT = ("https://github.com/google-research/ple", "40357c9")
+MODEL = ("gemma-4-26b", "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/"
+         "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf")
+CONTEXT = 262144
+SCRATCH = pathlib.Path("/tmp/ple")
+
+
+def shell(text, **kw):
+    began = time.time()
+    done = subprocess.run(["bash", "-o", "pipefail", "-c", text], capture_output=True, text=True, check=False, **kw)
+    print(f"[{time.time() - began:.0f}s] {text[:110]}", flush=True)
+    if done.returncode:
+        raise RuntimeError(f"{text[:200]}\n{(done.stdout + done.stderr)[-3000:]}")
+
+
+def side_by_side(*jobs):
+    failed = []
+
+    def guard(job):
+        try:
+            job()
+        except Exception as e:  # noqa: BLE001 - told below
+            failed.append(e)
+
+    threads = [threading.Thread(target=guard, args=(j,)) for j in jobs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if failed:
+        sys.exit("\n".join(map(str, failed)))
+
+
+def serve(log):
+    server = subprocess.Popen(
+        [SCRATCH / "llama" / "bin" / "llama-server", "-m", SCRATCH / "model.gguf", "--alias", MODEL[0],
+         "-ngl", "99", "-c", str(CONTEXT), "-np", "4", "--kv-unified", "-fa", "on", "--jinja",
+         "--chat-template-kwargs", '{"enable_thinking":true}', "--metrics",
+         "--host", "127.0.0.1", "--port", "8080"], stdout=log, stderr=log)
+    for _ in range(600):
+        if server.poll() is not None:
+            break
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2) as r:
+                if json.load(r)["status"] == "ok":
+                    return server
+        except OSError:
+            time.sleep(1)
+    sys.exit(f"the model server did not start: {pathlib.Path(log.name).read_text()[-3000:]}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--task", default="wind-diaphragm-shear")
+    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--minutes", type=int, default=45)
+    ap.add_argument("--hours", type=float, default=8, help="for the runs, setting up not counted")
+    ap.add_argument("--arms", default="rust-solo,rust-team,google")
+    ap.add_argument("--out", type=pathlib.Path, default=pathlib.Path("/kaggle/working/baseline"))
+    a = ap.parse_args()
+    SCRATCH.mkdir(exist_ok=True)
+
+    side_by_side(
+        lambda: baseline.fetch(a.task, SCRATCH / "dataset"),
+        lambda: shell(f"git clone -q {KIT[0]} {SCRATCH}/kit && git -C {SCRATCH}/kit checkout -q {KIT[1]}"),
+        lambda: shell(f"curl -sSLf --retry 5 -o {SCRATCH}/model.gguf {MODEL[1]}"),
+        lambda: shell(f"curl -sSLf https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C {SCRATCH} "
+                      f"bin/micromamba && CONDA_OVERRIDE_CUDA=12.9 {SCRATCH}/bin/micromamba create -y -q "
+                      f"-r {SCRATCH}/mamba -p {SCRATCH}/llama -c conda-forge 'llama.cpp=*=cuda129*'"),
+        lambda: shell("curl -sSLf https://sh.rustup.rs | sh -s -- -y -q --profile minimal && "
+                      "$HOME/.cargo/bin/cargo build --release --locked -p om-ple --bins --examples",
+                      cwd=baseline.LAB),
+    )
+    os.environ.pop("HF_TOKEN", None)
+    tools = SCRATCH / "tools"
+    tools.mkdir(exist_ok=True)
+    docker = tools / "docker"
+    docker.unlink(missing_ok=True)
+    docker.write_text(f"#!/bin/sh\nexec /usr/bin/env python3 -S {baseline.LAB}/scripts/ple/nodocker.py \"$@\"\n")
+    docker.chmod(0o755)
+    os.environ.update(PATH=f"{tools}:{pathlib.Path.home()}/.cargo/bin:{os.environ['PATH']}",
+                      NODOCKER_HOME=str(SCRATCH / "nodocker"), MODEL_API_KEY="none")
+    with open(SCRATCH / "server.log", "w") as log:
+        server = serve(log)
+        try:
+            subprocess.run([sys.executable, baseline.LAB / "scripts" / "ple" / "baseline.py", "--kit", SCRATCH / "kit",
+                            "--out", a.out, "--model", MODEL[0], "--base-url", "http://127.0.0.1:8080/v1",
+                            "--task", a.task, "--cache", SCRATCH / "dataset", "--minutes", str(a.minutes),
+                            "--arms", a.arms, "--repeats", str(a.repeats), "--in-turn", "--hours", str(a.hours),
+                            # Below the server's whole context, so that a lead has room beside its subagents.
+                            "--window", "150000", "--plain-image"], check=True)
+        finally:
+            server.terminate()
+            subprocess.run(["bash", "-c", f"nvidia-smi; tail -n 60 {SCRATCH}/server.log"], check=False)
+            subprocess.run(["rm", "-rf", a.out / "venv", a.out / "image"], check=False)
+
+
+if __name__ == "__main__":
+    main()
