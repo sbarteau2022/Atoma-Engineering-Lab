@@ -1,3 +1,8 @@
+"""Writes the input files of the made-up pump-station task.
+
+Provenance: written in this repository (packet PLE-2, 2026-12-23).
+"""
+
 import csv,json,math
 I="environment/inputs/"
 def w(n,rows):

@@ -1,4 +1,8 @@
-"""Weights and the 1 % tolerance were fixed before any run. Choices weigh 3, results that depend on a choice 2, the rest 1."""
+"""Weights and the 1 % tolerance were fixed before any run. Choices weigh 3, results that depend on a choice 2, the rest 1.
+
+Provenance: written in this repository (packet PLE-2, 2026-12-23).
+"""
+
 import json, math, pathlib, sys
 ref=json.load(open("/tests/reference.json")); log=pathlib.Path("/logs/verifier")
 try: got=json.load(open("/app/results.json"))

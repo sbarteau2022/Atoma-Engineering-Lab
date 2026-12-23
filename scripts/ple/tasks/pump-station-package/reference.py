@@ -1,3 +1,8 @@
+"""The reference solution: reference.py INPUTS OUT.json
+
+Provenance: written in this repository (packet PLE-2, 2026-12-23).
+"""
+
 import csv,json,sys,numpy as np,itertools
 from math import pi,sqrt,tan,radians,log10
 from scipy.linalg import eigh
