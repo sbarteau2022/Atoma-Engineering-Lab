@@ -24,6 +24,7 @@
 #pragma once
 
 #include "rt_fx_attn_kernels.h"
+#include "rt_mlx_kernel.h"
 #include "rt_fx_qmv_mlx.h"
 
 #include <mlx/allocator.h>
@@ -48,8 +49,9 @@ struct FxAttnOut {
 
 namespace fx_attn_detail {
 
-inline std::string header() {
-    return std::string(rtfx_metal_header()) + rtfxo_metal_header() + rtfxt_metal_header() + rtfxa_metal_header() +
+// The header for Metal, or for CUDA behind rt::kCudaMetalShim (only the FX-0 prelude differs).
+inline std::string header(bool cuda = false) {
+    return std::string(cuda ? rtfx_cuda_header() : rtfx_metal_header()) + rtfxo_metal_header() + rtfxt_metal_header() + rtfxa_metal_header() +
            "#define RTFX_BAD (-2147483647 - 1)\n";
 }
 
@@ -156,7 +158,7 @@ public:
     }
     void eval_gpu(const std::vector<mlx::core::array>&, std::vector<mlx::core::array>&) override {
         throw std::logic_error(
-            "rt fx attn: FxAttnCpu is built only on a CPU stream (a GPU stream takes the Metal kernels)");
+            "rt fx attn: FxAttnCpu is built only on a CPU stream (a GPU stream takes the GPU kernels)");
     }
     const char* name() const override { return "RtFxAttn"; }
     bool is_equivalent(const mlx::core::Primitive& other) const override {
@@ -218,8 +220,8 @@ inline FxArr fx_rope(const FxArr& x, const mlx::core::array& pos, const FxRope& 
     if (pinned_detail::on_gpu(s)) {
         const int rh = r.rope_dims / 2;
         in.push_back(mx::array(reinterpret_cast<const uint64_t*>(r.ift), {rh}, mx::uint64));
-        static const auto kernel = mx::fast::metal_kernel("rt_fx_rope", {"xm", "xe", "pos", "ift"}, {"ym", "ye"},
-                                                          fx_attn_detail::rope_body(), fx_attn_detail::header());
+        static const auto kernel = rt::gpu_kernel("rt_fx_rope", {"xm", "xe", "pos", "ift"}, {"ym", "ye"},
+                                                          fx_attn_detail::rope_body(), fx_attn_detail::header(), fx_attn_detail::header(true));
         res = kernel(in, {mx::Shape{nv, D}, mx::Shape{nv}}, {mx::int32, mx::int32}, {256, nv, 1}, {256, 1, 1},
                      {{"D", D}, {"H", H}, {"RH", rh}, {"IL", r.interleaved}}, std::nullopt, false, s);
     } else {
@@ -260,8 +262,8 @@ inline FxArr fx_attn_gate(const FxArr& y, const FxArr& g, const mlx::core::Strea
                                  fx_attn_detail::flat(g.e, {rows}, s)};
     std::vector<mx::array> res;
     if (pinned_detail::on_gpu(s)) {
-        static const auto kernel = mx::fast::metal_kernel("rt_fx_attn_gate", {"am", "ae", "gm", "ge"}, {"om", "oe"},
-                                                          fx_attn_detail::gate_body(), fx_attn_detail::header());
+        static const auto kernel = rt::gpu_kernel("rt_fx_attn_gate", {"am", "ae", "gm", "ge"}, {"om", "oe"},
+                                                          fx_attn_detail::gate_body(), fx_attn_detail::header(), fx_attn_detail::header(true));
         res = kernel(in, {mx::Shape{rows, n}, mx::Shape{rows}}, {mx::int32, mx::int32}, {256, rows, 1}, {256, 1, 1},
                      {{"N", n}, {"D", D}}, std::nullopt, false, s);
     } else {
@@ -321,10 +323,10 @@ inline FxAttnOut fx_attn_decode(const FxArr& q, const mlx::core::array& pool, co
                                  mx::contiguous(lens, false, s)};
     std::vector<mx::array> res;
     if (pinned_detail::on_gpu(s)) {
-        static const auto part = mx::fast::metal_kernel("rt_fx_attn_part", {"qm", "qe", "pool", "bt", "lens"}, {"st"},
-                                                        fx_attn_detail::part_body(), fx_attn_detail::header());
-        static const auto finish = mx::fast::metal_kernel("rt_fx_attn_finish", {"st"}, {"ym", "ye", "why"},
-                                                          fx_attn_detail::finish_body(), fx_attn_detail::header());
+        static const auto part = rt::gpu_kernel("rt_fx_attn_part", {"qm", "qe", "pool", "bt", "lens"}, {"st"},
+                                                        fx_attn_detail::part_body(), fx_attn_detail::header(), fx_attn_detail::header(true));
+        static const auto finish = rt::gpu_kernel("rt_fx_attn_finish", {"st"}, {"ym", "ye", "why"},
+                                                          fx_attn_detail::finish_body(), fx_attn_detail::header(), fx_attn_detail::header(true));
         const int sw = fx_attn_detail::state_words(D);
         const mx::array st =
             part(in, {mx::Shape{B * HQ * splits * sw}}, {mx::uint64}, {256, HQ, B * splits}, {256, 1, 1},

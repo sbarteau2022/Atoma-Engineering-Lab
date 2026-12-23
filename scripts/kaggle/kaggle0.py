@@ -22,7 +22,7 @@ twice). That is the evidence a CUDA row needs before om-server serves on CUDA.
 With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
 times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
 With KAGGLE0_MODE=math steps 3 and 4 are replaced by the math kernels on CUDA (ONE_MIND §8.4.24, "Same tokens on
-any device"): native/rt/tests/run_tests.sh built with OM_MLX_DEVICE=cuda runs the pinned and exact kernels through
+any device"): native/rt/tests/run_tests.sh built with OM_MLX_DEVICE=cuda runs the pinned, exact and fixed-point kernels through
 rt_mlx_kernel.h (mx::fast::cuda_kernel) and checks them bit for bit against the C++ twin. No weights are needed.
 With KAGGLE0_MODE=rowops they are replaced by row_ops.py: which MLX operation gives a row other bits in a batch than
 alone (run 2 of packet RES found that a pass of several sequences does on this GPU). It also installs mlx-lm.
@@ -202,8 +202,12 @@ def judge_mlx3(lab, binary, env):
 
 
 def math_kernels(lab, env):
-    """The pinned and exact kernels on this GPU against the C++ twin, bit for bit, then the twins' own suites."""
-    for name, tests in (("4-math-cuda", "test_mlx_pmath test_mlx_exact_qmv"), ("4-math-twin", "test_pmath test_exact_qmv")):
+    """The pinned, exact and fixed-point kernels on this GPU against the C++ twin, bit for bit, then the twins' own
+    suites. test_mlx_fx_step is the whole fixed-point served step (packet FX-5a) on this GPU against the host twins."""
+    for name, tests in (("4-math-cuda", "test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops "
+                         "test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step"),
+                        ("4-math-twin", "test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops "
+                         "test_fx_attn test_fx_gdn")):
         step(name, f"cd {lab} && native/rt/tests/run_tests.sh {tests}", env)
         with open(os.path.join(OUT, name + ".log")) as f:
             print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-80:]), flush=True)

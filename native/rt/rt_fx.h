@@ -61,6 +61,18 @@ typedef uint16_t rtfx_u16;
     "#define RTFX_CONST constant\n"                                                                          \
     "#define RTFX_CLZ32(x) ((rtfx_i32)metal::clz((uint)(x)))\n"
 
+// The same names for CUDA (rt::gpu_kernel, rt_mlx_kernel.h). A constant table is a const array at file scope; a
+// 64-bit integer is long long, as on the host. __clz(0) is 32, Metal's clz(0).
+#define RTFX_CUDA_PRELUDE                                                                                    \
+    "typedef int rtfx_i32;\n"                                                                                \
+    "typedef long long rtfx_i64;\n"                                                                          \
+    "typedef unsigned int rtfx_u32;\n"                                                                       \
+    "typedef unsigned long long rtfx_u64;\n"                                                                 \
+    "typedef unsigned short rtfx_u16;\n"                                                                     \
+    "#define RTFX_FN inline\n"                                                                               \
+    "#define RTFX_CONST static const\n"                                                                      \
+    "#define RTFX_CLZ32(x) ((rtfx_i32)__clz((int)(x)))\n"
+
 #define RTFX_SOURCE(EMIT) EMIT( \
 RTFX_CONST rtfx_u64 rtfx_exp2_tab[4096] = { RTFX_EXP2_VALUES }; \
  \
@@ -196,6 +208,14 @@ RTFX_SOURCE(RTFX_EMIT_CODE)
 // The functions as Metal text, to put in a kernel's header. The out-parameter of rtfx_exp2 is a thread pointer.
 inline const char* rtfx_metal_header() {
     static const char* text = RTFX_METAL_PRELUDE "#define RTFX_EXP2_VALUES " RTFX_EXP2_VALUES_TEXT "\n"
+        "#define thread_or_host_i32 thread rtfx_i32*\n" RTFX_SOURCE(RTFX_EMIT_TEXT) "\n";
+    return text;
+}
+
+// The functions as CUDA text, after rt::kCudaMetalShim (which spells `thread` and `device` as nothing, so the
+// other FX headers' texts, rtfxq/rtfxo/rtfxt/rtfxa/rtfxg_metal_header, follow this one unchanged on CUDA).
+inline const char* rtfx_cuda_header() {
+    static const char* text = RTFX_CUDA_PRELUDE "#define RTFX_EXP2_VALUES " RTFX_EXP2_VALUES_TEXT "\n"
         "#define thread_or_host_i32 thread rtfx_i32*\n" RTFX_SOURCE(RTFX_EMIT_TEXT) "\n";
     return text;
 }

@@ -164,7 +164,7 @@ bool norm_vector_is_the_twin(const Batch64& x, int v, int n, const std::vector<u
 const int kWidths[] = {1024, 3584, 128, 1000, 100};
 
 RT_TEST(device_equals_the_twin_bit_for_bit) {
-    std::printf("  device: %s\n", mx::default_device() == mx::Device::gpu ? "gpu (Metal kernels)" : "cpu (twin node)");
+    std::printf("  device: %s\n", mx::default_device() == mx::Device::gpu ? "gpu (GPU kernels)" : "cpu (twin node)");
     std::mt19937_64 rng(900);
     size_t cases = 0, elems = 0;
     for (int n : kWidths)

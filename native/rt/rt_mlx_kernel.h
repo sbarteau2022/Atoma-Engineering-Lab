@@ -54,6 +54,12 @@ using ulong = unsigned long;
 // build that has them, false on a CPU stream (the caller runs the C++ twin),
 // refused by name on a GPU it has no kernel for.
 inline bool rt_gpu_math_on(const mlx::core::Stream& s) {
+#if defined(RT_KERNEL_TEXT_CHECK)
+    // The offline compile check (tests/cuda_text_dump.cpp, scripts/cloud/cuda_text_check.sh): every op takes its
+    // kernel path on any stream, so the stand-in cuda_kernel sees each kernel's text. Never set in a served build.
+    (void)s;
+    return true;
+#endif
     if (s.device != mlx::core::Device::gpu) return false;
 #if defined(__APPLE__) || defined(RT_MLX_DEVICE_CUDA)
     return true;
