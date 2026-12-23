@@ -12,8 +12,11 @@
 
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Executor};
 use om_ir::regulator::Mode;
-use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
+use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
 use std::path::PathBuf;
+
+#[path = "common/device.rs"]
+mod device;
 
 fn planted_gated_offset_is_refused(variable: &str) {
     let Some(dir) = std::env::var_os(variable).map(PathBuf::from) else {
@@ -26,14 +29,15 @@ fn planted_gated_offset_is_refused(variable: &str) {
         max_running: Some(2),
         ..MlxConfig::default()
     };
-    let sched = plan(
+    let sched = plan_sourced(
         &attached.spec.model.facts(),
         &attached.facts,
         attached.weights_bytes,
-        Some(8 << 30),
+        Some(&device::stated(8 << 30)),
         &cfg,
     )
-    .unwrap();
+    .unwrap()
+    .sched;
     let drive = || DriveConfig {
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         sched: sched.clone(),
@@ -42,6 +46,8 @@ fn planted_gated_offset_is_refused(variable: &str) {
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
+        width_seeds: None,
+        activation: None,
     };
     // As discovered, the engine opens.
     if let Err(e) = Driver::open(drive(), &attached.spec, attached.identity.clone()) {

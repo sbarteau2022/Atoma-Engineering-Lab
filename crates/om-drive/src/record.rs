@@ -1744,6 +1744,7 @@ mod tests {
                     moe_path: MoePath::DecodeFast,
                     profile: false,
                     test_arm,
+                    math: Default::default(),
                     ignored_prefixes: vec![],
                 },
                 overlap: false,

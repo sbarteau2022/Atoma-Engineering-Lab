@@ -52,16 +52,22 @@ fn the_default_policy_decides_byte_for_byte_as_before_the_packet() {
         hex(s.core().input_head()),
         "8ea0865def9bcd6cde2b7d42dcf1140a1c93f51a073ea47edc69408595acdac6"
     );
+    // Renewed for packet FX-5a (2026-12-23): RT_ABI_VERSION went from 3 to
+    // 4 and every plan's bytes carry it, so the decision head moved and the
+    // input head did not; with the constant at 3 this test gave the previous
+    // head a6fdea955248a2becead9efe9509959e7db73027f71f0ebd9812fef42e6ba886.
     assert_eq!(
         hex(s.core().decision_head()),
-        "a6fdea955248a2becead9efe9509959e7db73027f71f0ebd9812fef42e6ba886"
+        "6d96139ff7f1cffd660a121224def6d1abf1174a2ee4fb50a82087def7371c14"
     );
     // fcfs-reuse reads no new field either (its head computed at `7988336`,
     // fcfs-reuse version 3, before this packet).
+    // Renewed for packet FX-5a: RT_ABI_VERSION 3 -> 4; previous head
+    // 0e6812bd18a92d6ae47fdf3223398dfaad1ea45862f2231a388a23bcc1e7335a.
     let r = pressed(Box::new(crate::policy::FcfsReuse));
     assert_eq!(
         hex(r.core().decision_head()),
-        "0e6812bd18a92d6ae47fdf3223398dfaad1ea45862f2231a388a23bcc1e7335a"
+        "bd8d9ea5c0304106e38e134f91ea676166746c4d3723438031d045413d61c221"
     );
 }
 
@@ -347,9 +353,12 @@ fn an_interactive_request_preempts_a_background_one_for_a_slot_and_replays() {
 #[test]
 fn fcfs_lane_decides_byte_for_byte_as_before_the_width_point() {
     let s = pressed(Box::new(crate::policy::FcfsLane));
+    // Renewed for packet FX-5a (2026-12-23): RT_ABI_VERSION 3 -> 4, which
+    // every plan's bytes carry; previous head
+    // 4c4728b6ce3a997ccc091189b743b851d5be8f5baabf9b732707ecaf5d8df9ab.
     assert_eq!(
         hex(s.core().decision_head()),
-        "4c4728b6ce3a997ccc091189b743b851d5be8f5baabf9b732707ecaf5d8df9ab"
+        "0299bd59f6e0ad0f89a85ff0e43fa10ee851848e6ec2d4f57360807aa939e206"
     );
     assert!(!decisions(&s)
         .iter()

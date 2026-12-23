@@ -43,6 +43,10 @@
 #include "rt_mlx_device.h"
 #include "rt_paged_sdpa.h"
 #include "rt_exact_qmv_mlx.h"
+#include "rt_fx_attn_mlx.h"
+#include "rt_fx_gdn_mlx.h"
+#include "rt_fx_ops_mlx.h"
+#include "rt_fx_qmv_mlx.h"
 #include "rt_pmath_mlx.h"
 #include "rt_sampling.h"
 #include "rt_qmv_rows.h"
@@ -63,6 +67,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -389,6 +394,12 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.profile is not 0 or 1").kv("got", st.profile));
     if (st.test_arm != RT_MLX_ARM_NONE && st.test_arm != RT_MLX_ARM_VERIFY)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.test_arm is not a known value").kv("got", st.test_arm));
+    if (st.math != RT_MATH_LIBRARY && st.math != RT_MATH_PINNED && st.math != RT_MATH_EXACT && st.math != RT_MATH_FIXED)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.math is not a known value")
+                                      .kv("got", st.math)
+                                      .kv("known", "0=LIBRARY,1=PINNED,2=EXACT,3=FIXED"));
+    if (st.reserved != 0)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.reserved is not 0").kv("got", st.reserved));
     if (st.ignored_prefix_count && !st.ignored_prefixes)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.ignored_prefixes is NULL")
                                       .kv("ignored_prefix_count", st.ignored_prefix_count));
@@ -433,6 +444,8 @@ rt_mlx_settings default_mlx_settings() {
     st.attn_read = RT_MLX_ATTN_PAGED_DECODE;
     st.moe_path = RT_MLX_MOE_DECODE_FAST;
     st.profile = 0;
+    st.math = RT_MATH_LIBRARY;
+    st.reserved = 0;
     st.ignored_prefix_count = 0;
     st.ignored_prefixes = nullptr;
     return st;
@@ -457,6 +470,9 @@ public:
         }
         attn_read_ = st.attn_read;
         moe_general_ = st.moe_path == RT_MLX_MOE_GENERAL;
+        // Packet FX-5a: RT_MATH_FIXED is known here because it sizes the pools (rt_abi.h, rt_mlx_settings.math).
+        fixed_ = st.math == RT_MATH_FIXED;
+        if (fixed_) refuse_unbuilt_fixed(m, st);
         profile_ = st.profile != 0;
         for (uint32_t i = 0; i < st.ignored_prefix_count; ++i) ignored_.emplace_back(st.ignored_prefixes[i]);
         if (page_tokens == 0) fail(RT_INVALID_ARGUMENT, Diag("mlx executor: page_tokens is 0"));
@@ -476,7 +492,7 @@ public:
                           "mlx executor: gated-delta q, k and v width (2 * key_heads * key_dim + value_heads * value_dim)");
         vocab_ = m.vocab_size;
         layout_ = kv_layout(m, page_tokens);
-        snapshot_floats_ = m.recurrent_state_bytes / 4;
+        snapshot_floats_ = m.recurrent_state_bytes / 4;  // FX-5a: replaced by fx_freeze under RT_MATH_FIXED
         uint64_t off = 0;
         for (const rt_layer_desc& L : layers_) {
             state_off_.push_back(off);
@@ -488,7 +504,7 @@ public:
         cfg_.shards = nullptr;  // pointers are only valid during construction
         cfg_.quant_rules = nullptr;
         cfg_.prefix = nullptr;
-        if (attn_read_ == RT_MLX_ATTN_PAGED_DECODE) {
+        if (attn_read_ == RT_MLX_ATTN_PAGED_DECODE && !fixed_) {
             // The paged kernel exists for a fixed set of head geometries on a known GPU family. A layer outside
             // it is refused here, by name, not at the first step.
             for (uint32_t i = 0; i < layers_.size(); ++i) {
@@ -527,8 +543,9 @@ public:
         verify_arm_ = st.test_arm == RT_MLX_ARM_VERIFY;
         // Off Metal there is no paged read: the pass gathers each sequence's K/V as its own step does (packet RES).
         const uint32_t rows_read = rt::kMlxMetal ? RT_MLX_ATTN_PAGED_DECODE : RT_MLX_ATTN_GATHER_SDPA;
-        rows_ = (st.test_arm == RT_MLX_ARM_NONE || (verify_arm_ && rt::kMlxMetal)) && attn_read_ == rows_read &&
-                rows_take_every_matrix();
+        // FX-5a: under RT_MATH_FIXED there is no rows pass; every sequence runs alone through run_fx_seq.
+        rows_ = !fixed_ && (st.test_arm == RT_MLX_ARM_NONE || (verify_arm_ && rt::kMlxMetal)) &&
+                attn_read_ == rows_read && rows_take_every_matrix();
         if (verify_arm_ && !rows_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: the verify arm needs the paged read and the row kernel for every "
                                       "matrix of the model")
@@ -536,10 +553,15 @@ public:
         warm_compiled();
         take_kernel_answer();
         if (rows_ && !verify_arm_) {
+            // The products first: the recurrent layer is made of them, and a refusal should name the smallest part.
+            if (!rt::kMlxMetal) check_linear_widths();
             check_gated_delta_widths();
             if (rt::kMlxMetal) check_attention_widths();
             mx::clear_cache();  // the check's buffers, of every width
         }
+        if (fixed_) fx_freeze();
+        // ABI v4: the math stated at creation. PINNED and EXACT are what rt_engine_set_math would set.
+        else if (st.math != RT_MATH_LIBRARY) set_math(st.math);
     }
 
     std::optional<std::array<uint8_t, 32>> kernel_answer() const override { return kernel_answer_; }
@@ -568,12 +590,21 @@ public:
     }
 
     uint32_t determinism_modes() const override { return RT_MODE_DETERMINISTIC | RT_MODE_FAST; }
-    uint64_t page_floats() const override { return layout_.page_floats(); }
+    uint64_t page_floats() const override { return layout_.page_elements(fixed_ ? RT_MATH_FIXED : RT_MATH_LIBRARY); }
     uint64_t snapshot_floats() const override { return snapshot_floats_; }
     void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots, const EmbedPool& embeds,
                  ExecOutput& out) override;
-    void set_overlap(bool on) override { overlap_ = on; }
+    void set_overlap(bool on) override {
+        if (on && fixed_)
+            fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no overlapped step (FX-5a serves the lazy step "
+                                      "only)"));
+        overlap_ = on;
+    }
     void set_step_program(uint32_t mode) override {
+        if (mode != RT_STEP_PROGRAM_OFF && fixed_)
+            fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no step program, compiled or fused (FX-5a "
+                                      "serves the lazy step only)")
+                                     .kv("mode", mode));
         if (mode != RT_STEP_PROGRAM_OFF && verify_arm_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: the step program and the verify arm are not measured together")
                                      .kv("mode", mode));
@@ -603,6 +634,15 @@ public:
     // in every quantized product of the step. Every matrix must be one the exact kernel takes; one that is not is
     // named and the mode refused, never served half exact.
     void set_math(uint32_t mode) override {
+        if (fixed_) {
+            if (mode == RT_MATH_FIXED) return;
+            fail(RT_UNSUPPORTED, Diag("mlx executor: the engine was created with RT_MATH_FIXED and its math does not "
+                                      "change: its pools hold fixed-point words")
+                                     .kv("asked", mode));
+        }
+        if (mode == RT_MATH_FIXED)
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: mode RT_MATH_FIXED is chosen at creation: create the engine "
+                                           "with rt_mlx_settings.math = RT_MATH_FIXED"));
         const bool pinned = mode == RT_MATH_PINNED || mode == RT_MATH_EXACT;
         const bool exact = mode == RT_MATH_EXACT;
         if (exact && !exact_) {
@@ -1036,20 +1076,28 @@ private:
         return mx::split(y, at, -1, *s_);
     }
 
-    // Off Metal there is no row kernel: each row of x [N, 1, H] is the call its own step makes (packet RES).
-    mx::array linear_each_row(const mx::array& x, const QLinear& q) const {
+    // linear_rows off Metal. MLX's own product takes the rows together and gives each the bits it has alone (scripts/
+    // kaggle/row_ops.py on a T4, every product of both checkpoints at 2 to 4 rows); check_linear_widths() holds it to
+    // that. Under 8 rows only: from 8 on, MLX's CUDA product leaves the kernel a row alone runs in (qmv) for one with
+    // another order of sums (0.32.5, backend/cuda/quantized/quantized.cpp, `M * B < 8`; seen on a T4, 2026-12-23). So
+    // 8 rows are two calls of 4, each in the kernel of one row.
+    mx::array library_rows(const mx::array& x, const QLinear& q) const {
+        constexpr int most = 7;
+        const int N = x.shape(0), H = x.shape(-1);
+        if (N <= most) return linear(x, q);
+        const int calls = (N + most - 1) / most;
         std::vector<mx::array> y;
-        for (int r = 0; r < x.shape(0); ++r) y.push_back(linear(row_of(x, r), q));
+        for (int c = 0; c < calls; ++c)
+            y.push_back(linear(mx::slice(x, {N * c / calls, 0, 0}, {N * (c + 1) / calls, 1, H}, *s_), q));
         return mx::concatenate(y, 0, *s_);
     }
-
     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
         const int N = x.shape(0), H = x.shape(-1);
         auto flat = mx::reshape(x, {N, H}, *s_);
         // The exact product takes each row on its own already, at any count of rows.
         if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
-        if (!rt::kMlxMetal) return linear_each_row(x, q);  // no row kernel off Metal (packet RES)
+        if (!rt::kMlxMetal) return library_rows(x, q);
         // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
         // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
@@ -1428,7 +1476,7 @@ private:
     }
     // The depthwise convolution of N windows [N, K, cd] of one token each. MLX's CUDA convolution leaves other bits in
     // a row when rows share the call (scripts/kaggle/row_ops.py on a T4: 1 to 4 values a run, every other operation of
-    // the pass equal), so off Metal each row is the call its own step makes, as in linear_each_row.
+    // the pass equal), so off Metal each row is the call its own step makes.
     mx::array conv_rows(const mx::array& conv_in, const mx::array& weight, int groups) const {
         auto one = [&](const mx::array& w) { return mx::conv1d(w, weight, 1, 0, 1, groups, *s_); };
         if (rt::kMlxMetal || conv_in.shape(0) == 1) return one(conv_in);
@@ -2476,6 +2524,13 @@ private:
     // and snapshot.
     void commit(const OwnedPlan& plan, const StepIn& in, const StepGraph& g, PagePool& pages, SnapshotStore& snapshots,
                 SeqOutput& so, uint64_t& bytes_out) const {
+#if defined(RT_MLX_DEVICE_CUDA)
+        // Before any host read below. On CUDA a buffer's first host read copies it to managed memory and frees the
+        // device copy (cuda/allocator.cpp, Buffer::raw_ptr), and a pass ahead that is still running reads this step's
+        // token, K/V and states there. 4ccce40b waited before the states only; the token and the K/V were read earlier
+        // (code audit 2026-12-23, B2 item 1).
+        if (!ahead_.empty()) mx::synchronize(*s_);
+#endif
         const rt_seq_plan& s = *in.plan;
         const uint32_t ctx = in.ctx, Q_len = s.query_len, D_draft = s.draft_count, P = layout_.page_tokens;
         const rt_page_ref* blocks = in.blocks;
@@ -2603,11 +2658,6 @@ private:
                 mx::eval(pend);
                 mx::synchronize(*s_);
             }
-#if defined(RT_MLX_DEVICE_CUDA)
-            // hold() makes the states readable by the host, which on CUDA frees their device buffers; a pass ahead that
-            // is still running reads them there.
-            if (!ahead_.empty()) mx::synchronize(*s_);
-#endif
             // Packet RES: the slot keeps the arrays themselves; the store writes its row only when something needs it.
             HeldState held;
             for (size_t ci = 0; ci < st_out.size(); ++ci) {
@@ -2621,6 +2671,343 @@ private:
                 kept_.push_back({o.in ? o.in->pass.shape(0) : 1, (o.in ? o.in->pass : o.state).data_shared_ptr()});
             }
         }
+        so.status = RT_OK;
+    }
+
+    // ---- RT_MATH_FIXED (packet FX-5a, ONE_MIND.md 3.4.5.5) -------------------------------------------------
+    // The served step in block fixed point, one sequence and one token at a time, built from the FX ops
+    // (rt_fx_qmv_mlx.h, rt_fx_ops_mlx.h, rt_fx_attn_mlx.h, rt_fx_gdn_mlx.h) in the order build_step runs the float
+    // ops. What FX-5a does not build is refused here by name; nothing falls back to the float ops.
+
+    static rtfx_u32 f32_bits(float f) {
+        rtfx_u32 b = 0;
+        std::memcpy(&b, &f, sizeof b);
+        return b;
+    }
+
+    // What can be seen from the descriptors, before the weights are loaded.
+    void refuse_unbuilt_fixed(const rt_model_desc& m, const rt_mlx_settings& st) const {
+        if (st.test_arm != RT_MLX_ARM_NONE)
+            fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no verify arm (FX-5a builds no draft verification)")
+                                     .kv("test_arm", st.test_arm));
+        for (uint32_t i = 0; i < m.layer_count; ++i) {
+            const rt_layer_desc& L = m.layers[i];
+            if (L.mlp_kind != RT_MLP_DENSE)
+                fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no MoE feed-forward (FX-5a builds the dense "
+                                          "one only)")
+                                         .kv("layer", i)
+                                         .kv("mlp_kind", L.mlp_kind));
+            if (L.kind == RT_LAYER_FULL_ATTENTION && !cfg_.attn_output_gate)
+                // Without the gate the attention's output keeps one exponent a head, and no FX op joins those into
+                // the one-exponent vector o_proj reads (fx_attn_gate is the op that does).
+                fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED needs the attention output gate: no FX op joins "
+                                          "the per-head exponents of an ungated attention output for o_proj")
+                                         .kv("layer", i));
+        }
+    }
+
+    // What can be seen from a sequence of the plan, before anything runs.
+    void refuse_unbuilt_fixed_step(const rt_seq_plan& s) const {
+        auto refuse = [&](const char* what, const char* field, uint64_t v) {
+            fail(RT_UNSUPPORTED, Diag(std::string("mlx executor: RT_MATH_FIXED refuses ") + what)
+                                     .kv("seq_id", s.seq_id)
+                                     .kv(field, v));
+        };
+        if (s.draft_count > 0) refuse("draft tokens: FX-5a builds no draft verification", "draft_count", s.draft_count);
+        if (s.embed_count > 0) refuse("embed spans: FX-5a converts token embeddings only", "embed_count", s.embed_count);
+        if (s.sample.kind != RT_SAMPLE_GREEDY)
+            refuse("seeded sampling: the fixed-point step picks the exact argmax only", "kind", s.sample.kind);
+        if (s.emit_logits != 0)
+            refuse("emit_logits: the fixed-point step's logits are exact 128-bit rows, not float32", "emit_logits",
+                   s.emit_logits);
+    }
+
+    // Freezes at load what every FX step reads: each matrix's row exponents, each attention layer's RoPE table,
+    // scale and FX K/V slot, each gated-delta layer's frozen integers. A refusal names the layer and the tensor.
+    void fx_freeze() {
+        if (s_->device == mx::Device(mx::Device::gpu) && !rt::kMlxMetal)
+            fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no launcher for the FX kernel bodies on this "
+                                      "build's GPU (MLX CUDA); build with OM_MLX_DEVICE=cpu to run the twins"));
+        fx_eps_ = f32_bits(cfg_.norm_eps);
+        if (!rt::fx_eps_ok(fx_eps_))
+            fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED cannot take norm_eps: not a positive normal float32")
+                                     .kv("norm_eps_bits", fx_eps_));
+        if (hidden_ >= (1 << 16))
+            fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED norms take vectors below 2^16").kv("hidden_size", hidden_));
+        auto freeze = [&](const std::string& name, const QLinear& q) {
+            const long long k = (long long)q.scales.shape(1) * q.group;
+            if (const std::string why = rt::fx_qmv_refusal(k, q.weight.shape(0), q.bits, q.group, q.weight.shape(1),
+                                                           q.scales.shape(0), q.scales.shape(1));
+                !why.empty())
+                fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED cannot take a matrix: " + why).kv("matrix", name));
+            try {
+                fx_emin_.insert_or_assign(&q, rt::fx_row_exponents(q.scales, q.biases));
+            } catch (const std::invalid_argument& e) {
+                fail(RT_UNSUPPORTED,
+                     Diag(std::string("mlx executor: RT_MATH_FIXED cannot take a matrix: ") + e.what()).kv("matrix", name));
+            }
+        };
+        freeze(w_->lm_head ? "lm_head" : "embed_tokens (tied lm_head)", w_->lm_head ? *w_->lm_head : w_->embed_tokens);
+        fx_attn_.assign(layers_.size(), std::nullopt);
+        fx_gdn_.assign(layers_.size(), std::nullopt);
+        fx_state_off_.assign(layers_.size(), 0);
+        uint64_t state_bytes = 0;
+        for (uint32_t li = 0; li < layers_.size(); ++li) {
+            const rt_layer_desc& Ld = layers_[li];
+            const LayerWeights& lw = w_->layers[li];
+            const std::string at = "layers." + std::to_string(li) + ".";
+            auto refuse = [&](const std::string& why) {
+                fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED cannot take layer " + std::to_string(li) + ": " + why)
+                                         .kv("layer", li));
+            };
+            if (Ld.kind == RT_LAYER_FULL_ATTENTION) {
+                const int Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
+                if (std::string why = rt::fx_attn_refusal(Hq, Hkv, D, 1); !why.empty()) refuse(why);
+                FxAttnLayer A;
+                // The float step's rope is mx::fast::rope(traditional = false): pairs (i, i + rope_dims/2), the
+                // half-split layout validate_weights already requires.
+                if (std::string why = rt::fx_rope_spec(D, int(Ld.rope_dims), false, f32_bits(Ld.rope_theta), A.rope);
+                    !why.empty())
+                    refuse(why);
+                if (std::string why = rt::fx_attn_scale(f32_bits(Ld.attn_scale), A.sc); !why.empty()) refuse(why);
+                const uint32_t slot = uint32_t(layout_.layer_slot[li]);
+                A.kv.page_tokens = layout_.page_tokens;
+                A.kv.kv_heads = Ld.kv_heads;
+                A.kv.head_dim = Ld.head_dim;
+                A.kv.base = layout_.fx_base(slot);
+                A.kv.page_words = layout_.fx_page_words();
+                if (std::string why = rt::fx_kv_refusal(A.kv); !why.empty()) refuse(why);
+                fx_attn_[li] = A;
+                freeze(at + "self_attn.q_proj", *lw.q_proj);
+                freeze(at + "self_attn.k_proj", *lw.k_proj);
+                freeze(at + "self_attn.v_proj", *lw.v_proj);
+                freeze(at + "self_attn.o_proj", *lw.o_proj);
+            } else {
+                const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                          Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+                const int cd = 2 * Hk * Dk + Hv * Dv;
+                // The resident weights as the float step reads them: conv1d [cd, K, 1] (tap K-1 this token), the
+                // gated norm with its offset folded, A_log and dt_bias float32.
+                const mx::array cw = mx::contiguous(mx::view(*lw.conv1d_w, mx::uint16));
+                const mx::array nw = mx::contiguous(mx::view(*lw.gd_norm, mx::uint16));
+                const mx::array al = mx::contiguous(mx::view(*lw.A_log, mx::uint32));
+                const mx::array dt = mx::contiguous(mx::view(*lw.dt_bias, mx::uint32));
+                if (lw.conv1d_w->dtype() != mx::bfloat16 || lw.conv1d_w->size() != size_t(cd) * size_t(K) ||
+                    lw.gd_norm->dtype() != mx::bfloat16 || lw.gd_norm->size() != size_t(Dv) ||
+                    lw.A_log->dtype() != mx::float32 || lw.dt_bias->dtype() != mx::float32 ||
+                    lw.A_log->size() != size_t(Hv) || lw.dt_bias->size() != size_t(Hv))
+                    refuse("the gated-delta weights are not the resident types (conv1d and norm bfloat16, A_log and "
+                           "dt_bias float32) of the layer's widths");
+                mx::eval({cw, nw, al, dt});
+                rt::FxGdnSpec spec;
+                spec.key_heads = Hk;
+                spec.value_heads = Hv;
+                spec.key_dim = Dk;
+                spec.value_dim = Dv;
+                spec.conv_kernel = K;
+                spec.conv_w = cw.data<rtfx_u16>();
+                spec.norm_w = nw.data<rtfx_u16>();
+                spec.A_log = al.data<rtfx_u32>();
+                spec.dt_bias = dt.data<rtfx_u32>();
+                spec.l2_eps = f32_bits(conv_.gd_l2_eps);
+                spec.rms_eps = fx_eps_;  // the float step's gated norm is rms() with norm_eps
+                rt::FxGdnLayer L;
+                if (const char* why = rt::fx_gdn_load(spec, L)) refuse(why);
+                try {
+                    fx_gdn_[li] = rt::fx_gdn_mlx_layer(L);
+                } catch (const std::invalid_argument& e) {
+                    refuse(e.what());
+                }
+                fx_state_off_[li] = state_bytes;
+                state_bytes += 8ull * Hv * Dv * Dk + 4ull * Hv + 4ull * (K - 1) * cd + 4ull * (K - 1);
+                freeze(at + "linear_attn.in_proj_qkv", *lw.in_proj_qkv);
+                freeze(at + "linear_attn.in_proj_z", *lw.in_proj_z);
+                freeze(at + "linear_attn.in_proj_b", *lw.in_proj_b);
+                freeze(at + "linear_attn.in_proj_a", *lw.in_proj_a);
+                freeze(at + "linear_attn.out_proj", *lw.out_proj);
+            }
+            freeze(at + "mlp.gate_proj", *lw.ff_gate_proj);
+            freeze(at + "mlp.up_proj", *lw.ff_up_proj);
+            freeze(at + "mlp.down_proj", *lw.ff_down_proj);
+        }
+        // An FX snapshot row: per gated-delta layer, S int64 [Hv, Dv, Dk], S_e int32 [Hv], the conv history int32
+        // [K-1, cd] and its exponents int32 [K-1], in that order (fx_gdn's state, byte for byte). Every part is a
+        // whole number of 4-byte elements of the float32 store, which holds the bytes and reads none of them.
+        snapshot_floats_ = state_bytes / 4;
+    }
+
+    // x (int32 [1, k], e [1]) through one matrix: the exact rows, then one requantisation.
+    rt::FxArr fx_lin(const rt::FxArr& x, const QLinear& q) const {
+        const mx::array& emin = fx_emin_.at(&q);
+        return rt::fx_requant(rt::fx_qmv_rows(x, q.weight, q.scales, q.biases, emin, q.group, q.bits, *s_), emin, x.e,
+                              *s_);
+    }
+    // One exponent a vector of a [1, n] block, repeated for its `heads` heads.
+    mx::array fx_heads_e(const mx::array& e, int heads) const {
+        return mx::broadcast_to(mx::reshape(e, {1, 1}, *s_), {1, heads}, *s_);
+    }
+
+    // One sequence's step under RT_MATH_FIXED: its tokens one at a time (a prefill of N is N decode steps; the K/V
+    // row of token t is in the pool before token t's attention reads it), greedy argmax of the last.
+    void run_fx_seq(const OwnedPlan& plan, size_t i, PagePool& pages, SnapshotStore& snapshots, SeqOutput& so) const {
+        const StepIn in = prepare(plan, i, pages, snapshots);
+        const rt_seq_plan& s = *in.plan;
+        refuse_unbuilt_fixed_step(s);
+        const uint32_t P = layout_.page_tokens, L = uint32_t(in.tokens.size());
+        const int H = hidden_;
+        // The recurrent state: the snapshot_in row's FX bytes, or zero.
+        std::vector<std::optional<rt::FxGdnMlxState>> st(layers_.size());
+        const float* snap_row =
+            in.has_snap_in ? static_cast<const SnapshotStore&>(snapshots).data(s.snapshot_in) : nullptr;
+        for (uint32_t li = 0; li < layers_.size(); ++li) {
+            if (!fx_gdn_[li]) continue;
+            const rt::FxGdnLayer& G = *fx_gdn_[li]->L;
+            if (!snap_row) {
+                st[li] = rt::fx_gdn_mlx_state_zero(G, 1);
+                continue;
+            }
+            rt::FxGdnState h;
+            rt::fx_gdn_state_init(G, h);
+            const uint8_t* b = reinterpret_cast<const uint8_t*>(snap_row) + fx_state_off_[li];
+            auto take = [&b](auto& v) {
+                std::memcpy(v.data(), b, v.size() * sizeof(v[0]));
+                b += v.size() * sizeof(v[0]);
+            };
+            take(h.S);
+            take(h.S_e);
+            take(h.conv_m);
+            take(h.conv_e);
+            st[li] = rt::fx_gdn_mlx_state(G, {&h});
+        }
+        // The boundary: the token embeddings, bfloat16 as the float step has them, to block fixed point.
+        const rt::FxArr x0 = rt::fx_from_bf16(mx::reshape(embed(in.tokens), {int(L), H}, *s_), *s_);
+        uint32_t token = RTFX_NO_TOKEN;
+        for (uint32_t t = 0; t < L; ++t) {
+            const uint32_t pos = in.ctx + t;
+            const mx::array pos_a(&pos, {1}, mx::uint32);
+            rt::FxArr r{mx::astype(mx::slice(x0.m, {int(t), 0}, {int(t) + 1, H}, *s_), mx::int64, *s_),
+                        mx::slice(x0.e, {int(t)}, {int(t) + 1}, *s_)};
+            std::vector<mx::array> layer_e;  // the residual's exponent after each layer, to name a BAD one
+            for (uint32_t li = 0; li < layers_.size(); ++li) {
+                const rt_layer_desc& Ld = layers_[li];
+                const LayerWeights& lw = w_->layers[li];
+                const rt::FxArr h = rt::fx_norm(r.m, r.e, lw.input_norm, fx_eps_, true, *s_);
+                rt::FxArr o{h.m, h.e};
+                if (Ld.kind == RT_LAYER_FULL_ATTENTION) {
+                    const FxAttnLayer& A = *fx_attn_[li];
+                    const int Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
+                    // q_proj yields q and the output gate, the first and second D of each head (attention()).
+                    const rt::FxArr qp = fx_lin(h, *lw.q_proj);
+                    const mx::array qp3 = mx::reshape(qp.m, {1, Hq, 2 * D}, *s_);
+                    rt::FxArr q{mx::slice(qp3, {0, 0, 0}, {1, Hq, D}, *s_), fx_heads_e(qp.e, Hq)};
+                    const rt::FxArr gate{mx::reshape(mx::slice(qp3, {0, 0, D}, {1, Hq, 2 * D}, *s_), {1, Hq * D}, *s_),
+                                         qp.e};
+                    const rt::FxArr kp = fx_lin(h, *lw.k_proj), vp = fx_lin(h, *lw.v_proj);
+                    rt::FxArr k{mx::reshape(kp.m, {1, Hkv, D}, *s_), fx_heads_e(kp.e, Hkv)};
+                    const rt::FxArr v{mx::reshape(vp.m, {1, Hkv, D}, *s_), fx_heads_e(vp.e, Hkv)};
+                    if (cfg_.attn_qk_norm) {
+                        q = rt::fx_norm(mx::astype(q.m, mx::int64, *s_), q.e, *lw.q_norm, fx_eps_, true, *s_);
+                        k = rt::fx_norm(mx::astype(k.m, mx::int64, *s_), k.e, *lw.k_norm, fx_eps_, true, *s_);
+                    }
+                    q = rt::fx_rope(q, pos_a, A.rope, *s_);
+                    k = rt::fx_rope(k, pos_a, A.rope, *s_);
+                    // This token's K and V rows into its page, before its attention reads them.
+                    const mx::array km = mx::contiguous(k.m, false, *s_), ke = mx::contiguous(k.e, false, *s_),
+                                    vm = mx::contiguous(v.m, false, *s_), ve = mx::contiguous(v.e, false, *s_);
+                    mx::eval({km, ke, vm, ve});
+                    mx::synchronize(*s_);
+                    rtfx_i32* page = static_cast<rtfx_i32*>(pages.host_row(in.blocks[pos / P].index));
+                    for (int g = 0; g < Hkv; ++g) {
+                        rt::fx_kv_write(page, A.kv, 0, pos % P, 0, uint32_t(g), km.data<rtfx_i32>() + size_t(g) * D,
+                                        ke.data<rtfx_i32>()[g]);
+                        rt::fx_kv_write(page, A.kv, 0, pos % P, 1, uint32_t(g), vm.data<rtfx_i32>() + size_t(g) * D,
+                                        ve.data<rtfx_i32>()[g]);
+                    }
+                    // The pool is the engine's two-byte array of opaque storage; its pages are FX words.
+                    const mx::array pool = mx::view(pages.device_array(), mx::int32);
+                    const uint32_t nb = pos / P + 1;
+                    std::vector<int32_t> bt(nb);
+                    for (uint32_t b = 0; b < nb; ++b) bt[b] = int32_t(in.blocks[b].index);
+                    const int32_t len = int32_t(pos + 1);
+                    const rt::FxAttnOut y = rt::fx_attn_decode(q, pool, mx::array(bt.begin(), {1, int(nb)}, mx::int32),
+                                                               mx::array(&len, {1}, mx::int32), A.kv, A.sc, 1, *s_);
+                    mx::eval({y.m, y.e, y.why});
+                    for (int hq = 0; hq < Hq; ++hq)
+                        if (const int why = y.why.data<int32_t>()[hq]; why != rt::kFxAttnOk)
+                            fail(RT_INTERNAL, Diag(std::string("mlx executor: RT_MATH_FIXED attention has no value: ") +
+                                                   rt::fx_attn_why_text(why))
+                                                  .kv("seq_id", s.seq_id)
+                                                  .kv("layer", li)
+                                                  .kv("head", hq)
+                                                  .kv("position", pos)
+                                                  .kv("why", why));
+                    o = fx_lin(rt::fx_attn_gate({y.m, y.e}, gate, *s_), *lw.o_proj);
+                } else {
+                    const int Hv = int(cfg_.gd_value_heads), Dv = int(cfg_.gd_value_dim);
+                    auto row = [&](const rt::FxArr& a) {
+                        return rt::FxArr{mx::reshape(a.m, {1, 1, a.m.shape(-1)}, *s_), mx::reshape(a.e, {1, 1}, *s_)};
+                    };
+                    const rt::FxArr qkv = fx_lin(h, *lw.in_proj_qkv), z = fx_lin(h, *lw.in_proj_z),
+                                    b = fx_lin(h, *lw.in_proj_b), a = fx_lin(h, *lw.in_proj_a);
+                    rt::FxGdnMlxOut g = rt::fx_gdn(*fx_gdn_[li], row(qkv), row(z), row(a), row(b), *st[li], *s_);
+                    st[li] = g.state;
+                    o = fx_lin(rt::FxArr{mx::reshape(g.y.m, {1, Hv * Dv}, *s_), mx::reshape(g.y.e, {1}, *s_)},
+                               *lw.out_proj);
+                }
+                r = rt::fx_residual_add(r, o, *s_);
+                // The dense feed-forward (build_step's): down(swiglu(gate(x), up(x))) of the post-attention norm.
+                const rt::FxArr h2 = rt::fx_norm(r.m, r.e, lw.post_attn_norm, fx_eps_, true, *s_);
+                const rt::FxArr d = fx_lin(rt::fx_swiglu(fx_lin(h2, *lw.ff_gate_proj), fx_lin(h2, *lw.ff_up_proj), *s_),
+                                           *lw.ff_down_proj);
+                r = rt::fx_residual_add(r, d, *s_);
+                layer_e.push_back(r.e);
+            }
+            std::vector<mx::array> outs = layer_e;
+            outs.push_back(r.m);
+            std::optional<mx::array> pick;
+            if (t + 1 == L) {  // only the last token's choice is the step's (build_step slices the last row)
+                const rt::FxArr hf = rt::fx_norm(r.m, r.e, w_->final_norm, fx_eps_, true, *s_);
+                const QLinear& head = w_->lm_head ? *w_->lm_head : w_->embed_tokens;
+                const mx::array& emin = fx_emin_.at(&head);
+                pick = rt::fx_argmax(rt::fx_qmv_rows(hf, head.weight, head.scales, head.biases, emin, head.group,
+                                                     head.bits, *s_),
+                                     emin, hf.e, *s_);
+                outs.push_back(*pick);
+            }
+            for (const std::optional<rt::FxGdnMlxState>& sl : st)
+                if (sl) outs.insert(outs.end(), {sl->conv_m, sl->conv_e, sl->S, sl->S_e});
+            mx::eval(outs);
+            mx::synchronize(*s_);
+            for (uint32_t li = 0; li < layer_e.size(); ++li)
+                if (layer_e[li].item<int32_t>() == RTFX_BAD)
+                    fail(RT_INTERNAL, Diag("mlx executor: RT_MATH_FIXED residual is RTFX_BAD (a non-finite value entered "
+                                           "the step; the fixed-point ops carry it, they make none)")
+                                          .kv("seq_id", s.seq_id)
+                                          .kv("layer", li)
+                                          .kv("position", pos));
+            if (pick) token = pick->item<uint32_t>();
+        }
+        if (token == RTFX_NO_TOKEN || token >= vocab_)
+            fail(RT_INTERNAL, Diag("mlx executor: RT_MATH_FIXED argmax has no token").kv("seq_id", s.seq_id).kv("got", token));
+        // Commit: the K/V rows are in their pages already (written token by token above, at positions from
+        // context_len on); the state goes to snapshot_out as FX bytes.
+        if (snapshot_floats_ > 0) {
+            uint8_t* row = static_cast<uint8_t*>(snapshots.host_row(s.snapshot_out.index));
+            for (uint32_t li = 0; li < layers_.size(); ++li) {
+                if (!st[li]) continue;
+                const rt::FxGdnState h = rt::fx_gdn_state_host(*fx_gdn_[li]->L, *st[li], 0);
+                uint8_t* b = row + fx_state_off_[li];
+                auto put = [&b](const auto& v) {
+                    std::memcpy(b, v.data(), v.size() * sizeof(v[0]));
+                    b += v.size() * sizeof(v[0]);
+                };
+                put(h.S);
+                put(h.S_e);
+                put(h.conv_m);
+                put(h.conv_e);
+            }
+        }
+        so.tokens.assign(1, token);
         so.status = RT_OK;
     }
 
@@ -2835,6 +3222,40 @@ private:
         }
     }
 
+    // Off Metal: linear_rows over 2 to kQmvRowsMax rows gives each row the bits it has alone, for every shape and
+    // width of matrix the step has. Refused by name otherwise.
+    void check_linear_widths() {
+        std::vector<const QLinear*> all{w_->lm_head ? &*w_->lm_head : &w_->embed_tokens};
+        for (const LayerWeights& l : w_->layers)
+            for (const std::optional<QLinear>* q :
+                 {&l.q_proj, &l.k_proj, &l.v_proj, &l.o_proj, &l.in_proj_qkv, &l.in_proj_z, &l.in_proj_a, &l.in_proj_b,
+                  &l.out_proj, &l.ff_gate_proj, &l.ff_up_proj, &l.ff_down_proj})
+                if (*q) all.push_back(&**q);
+        std::set<std::vector<int>> seen;
+        uint32_t at = 0;
+        for (const QLinear* q : all) {
+            const int out = q->weight.shape(0), H = q->scales.shape(1) * q->group;
+            if (!seen.insert({out, H, q->bits, q->group}).second) continue;
+            const mx::array x = fixed_input(at, {kQmvRowsMax, 1, H}, mx::bfloat16);
+            std::vector<mx::array> alone;
+            for (int r = 0; r < kQmvRowsMax; ++r) alone.push_back(linear(row_of(x, r), *q));
+            mx::eval(alone);
+            for (int n = 2; n <= kQmvRowsMax; ++n) {
+                mx::array got = mx::contiguous(linear_rows(mx::slice(x, {0, 0, 0}, {n, 1, H}, *s_), *q), false, *s_);
+                mx::eval(got);
+                mx::synchronize(*s_);
+                for (int r = 0; r < n; ++r) {
+                    const size_t len = alone[size_t(r)].nbytes();
+                    if (std::memcmp(got.data<uint8_t>() + size_t(r) * len, alone[size_t(r)].data<uint8_t>(), len))
+                        fail(RT_UNSUPPORTED, Diag("mlx executor: a product over several rows gives a row other bits than "
+                                                  "the row has alone")
+                                                 .kv("rows", n).kv("row", r).kv("outputs", out).kv("inputs", H)
+                                                 .kv("bits", q->bits).kv("mlx", mx::version()));
+                }
+            }
+        }
+    }
+
     // Packet GDB, H-KERNEL-PIN-01. The answer above pins the recurrent layer at one row. Here every width a pass may
     // have must give each row the bits it has alone, on the loaded weights, or the engine does not start.
     void check_gated_delta_widths() {
@@ -2922,6 +3343,18 @@ private:
     uint32_t program_ = RT_STEP_PROGRAM_OFF;
     bool pinned_ = false;
     bool exact_ = false;  // RT_MATH_EXACT: the exact quantized product in linear() (packet T-S1d)
+    // Packet FX-5a, RT_MATH_FIXED: fixed at creation; what fx_freeze froze at load.
+    bool fixed_ = false;
+    struct FxAttnLayer {
+        rt::FxRope rope;
+        rt::FxAttnScale sc;
+        rt::FxKvLayout kv;
+    };
+    std::vector<std::optional<FxAttnLayer>> fx_attn_;     // by model layer
+    std::vector<std::optional<rt::FxGdnMlxLayer>> fx_gdn_;  // by model layer
+    std::unordered_map<const QLinear*, mx::array> fx_emin_;  // each matrix's row exponents (fx_row_exponents)
+    std::vector<uint64_t> fx_state_off_;                     // bytes into a snapshot row, by model layer
+    rtfx_u32 fx_eps_ = 0;                                    // norm_eps's float32 bits
     bool nofuse_set_ = false;  // this executor turned MLX fusion off (pinned math on the CPU)  // RT_MATH_PINNED
     mutable std::atomic<uint64_t> pinned_nodes_{0};
     bool fused_ = false;           // RT_STEP_PROGRAM_FUSED: single-sequence steps read the stacked projections
@@ -3051,7 +3484,11 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
                               .kv("kind", s.sample.kind));
             continue;
         }
-        if (guard({i}, {}, [&] { validate_mlx_step(s, verify_arm_, n); })) (is_row(s) ? rows : alone).push_back(i);
+        if (guard({i}, {}, [&] {
+                if (fixed_) refuse_unbuilt_fixed_step(s);
+                validate_mlx_step(s, verify_arm_, n);
+            }))
+            (is_row(s) ? rows : alone).push_back(i);
     }
     // Packet S-7c: single-token steps go through the model together, kQmvRowsMax at most. The plan validator lets a
     // page or snapshot that one sequence writes appear nowhere else in the plan, so computing every row before any is
@@ -3101,7 +3538,11 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
                          int(prof.ahead), int(prof.hit));
         }
     }
-    for (size_t i : alone) guard({i}, {}, [&] { run_seq(plan, i, pages, snapshots, embeds, out.seqs[i]); });
+    for (size_t i : alone)
+        guard({i}, {}, [&] {
+            if (fixed_) run_fx_seq(plan, i, pages, snapshots, out.seqs[i]);
+            else run_seq(plan, i, pages, snapshots, embeds, out.seqs[i]);
+        });
 }
 
 }  // namespace

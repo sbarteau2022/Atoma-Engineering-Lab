@@ -214,7 +214,7 @@ fn widths(recurrent: bool) {
         );
         let dir = Dir::new(&format!("batch-solo-{recurrent}-{w}"));
         let rec = d.finish(&dir.file("run")).unwrap();
-        om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     }
 }
 

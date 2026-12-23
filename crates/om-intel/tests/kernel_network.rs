@@ -14,7 +14,7 @@ use om_intel::kernels::{
     NeedsRefusal, Registry, Unfit, VARIANTS,
 };
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, Why};
-use om_intel::{KernelClass, Purpose, SubstrateClass};
+use om_intel::{select_kernels, KernelClass, KernelPlan, KernelSetId, Purpose, SubstrateClass};
 use om_ir::core::{Fact, Phase};
 use om_ir::kernel::{
     Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant, KindSet, Operation,
@@ -22,9 +22,11 @@ use om_ir::kernel::{
 };
 use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts, WeightFormat};
 use om_ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption, Q32_31};
-use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Backends, Os, Substrate};
+use om_ir::substrate::{
+    Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
+};
 mod real_models;
-use om_ir::HoleId;
+use om_ir::{HoleId, OmError};
 use real_models::{cloud_x86, m1};
 
 const EXTRACTS: [(&str, &str); 5] = [
@@ -1176,6 +1178,12 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
     // rows their parity runs are recorded in.
     for e in VARIANTS {
         let rows: Vec<&str> = e.certified.iter().map(|(_, row)| *row).collect();
+        // PORT-1: every entry on the MLX CPU device is certified by R-052,
+        // PR-MLX-3 judged on that device.
+        if e.device == Device::Accelerator(AcceleratorKind::MlxCpu) {
+            assert_eq!(rows, ["R-052"], "{}", e.variant);
+            continue;
+        }
         let expected: &[&str] = match e.variant {
             KernelVariant::ReferenceAttention | KernelVariant::ReferencePosition => {
                 &["R-001", "R-003"]
@@ -1212,7 +1220,9 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
 fn the_shipped_entries_state_the_dequantization_form_of_the_kernels_they_name() {
     for e in VARIANTS {
         let expected = match e.variant {
-            KernelVariant::MlxEmbed | KernelVariant::MlxQmm => Some(DequantForm::PerWeight),
+            KernelVariant::MlxEmbed | KernelVariant::MlxQmm | KernelVariant::MlxQmmCpu => {
+                Some(DequantForm::PerWeight)
+            }
             KernelVariant::MlxQmv | KernelVariant::RtQmvRows => Some(DequantForm::Factored),
             KernelVariant::MlxQmatmulDispatch => Some(DequantForm::ByMatrix),
             _ => None,
@@ -1252,6 +1262,7 @@ fn dense_hybrid() -> ModelFacts {
     let mut model = facts("qwen36");
     for l in &mut model.layers {
         l.ffn = FfnKind::Dense;
+        l.experts = Fact::NotApplicable;
     }
     model.numerics.weights = Fact::Known(WeightFormat::Affine {
         bits: 4,
@@ -1260,6 +1271,121 @@ fn dense_hybrid() -> ModelFacts {
         bias: Dtype::Bf16,
     });
     model
+}
+
+/// The arch record a device stated under `id`, or one that stated none.
+fn arch(kind: AcceleratorKind, id: Option<&str>) -> Result<Option<AcceleratorArch>, OmError> {
+    let id = id.map(|t| ArchId::new(t).unwrap());
+    AcceleratorArch::from_masks(kind, id, 0, 0, 0, 0, None).map(Some)
+}
+
+/// The cloud container of R-052 with the MLX CPU build, as
+/// `rt_accel_mlx.cpp` stated its device there (`OM_MLX_DEVICE=cpu`).
+fn cloud_mlx_cpu() -> (Substrate, Accelerator) {
+    (
+        Substrate {
+            backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+            ..cloud_x86()
+        },
+        Accelerator {
+            kind: AcceleratorKind::MlxCpu,
+            unified_memory: true,
+            working_set_bytes: Some(13_494_815_948),
+            max_buffer_bytes: None,
+            name: Some("Intel(R) Xeon(R) Processor @ 2.80GHz".into()),
+        },
+    )
+}
+
+fn serve_on(
+    substrate: &Substrate,
+    accelerator: &Accelerator,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+    model: &ModelFacts,
+) -> Result<KernelPlan, OmError> {
+    let machine = Machine {
+        substrate,
+        accelerator: Some(accelerator),
+    };
+    select_kernels(&machine, arch, model, Purpose::Serve)
+}
+
+#[test]
+fn serving_selects_the_network_set_on_each_certified_device() {
+    let (cpu_substrate, cpu) = cloud_mlx_cpu();
+    let cases = [
+        (
+            m1_mlx(),
+            m1_metal(),
+            "applegpu_g13g",
+            &["R-030", "R-036"][..],
+        ),
+        (cpu_substrate, cpu, "mlx-cpu:x86_64", &["R-052"][..]),
+    ];
+    let model = dense_hybrid();
+    for (substrate, accelerator, id, receipts) in cases {
+        let record = arch(accelerator.kind, Some(id));
+        let a = serve_on(&substrate, &accelerator, &record, &model).unwrap();
+        assert_eq!(a.set, KernelSetId::MlxNetwork, "{id}");
+        assert_eq!(a.class, KernelClass::Throughput);
+        // Gated-delta state is float32; the plan states the widest.
+        assert_eq!(a.storage, Dtype::F32);
+        assert_eq!(a.receipts, receipts, "{id}");
+        assert_eq!(
+            a.bindings,
+            vec![
+                (LayerKind::FullAttention, KernelSetId::MlxNetwork),
+                (LayerKind::GatedDelta, KernelSetId::MlxNetwork),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_device_no_certifying_row_was_read_on_is_refused_by_its_arch_id() {
+    let model = dense_hybrid();
+    // Same substrate class as the M1, another GPU.
+    let m3 = arch(AcceleratorKind::Metal, Some("applegpu_g15s"));
+    let e = serve_on(&m1_mlx(), &m1_metal(), &m3, &model).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "kernel set mlx-network: no parity receipt for mlx@applegpu_g15s (receipts: \
+         mlx@applegpu_g13g R-030, mlx@applegpu_g13g R-036, mlx@mlx-cpu:x86_64 R-052)"
+    );
+    // A device that states no arch id gives no key.
+    let unstated = arch(AcceleratorKind::Metal, None);
+    let e = serve_on(&m1_mlx(), &m1_metal(), &unstated, &model).unwrap_err();
+    assert!(e.to_string().contains("did not report one"), "{e}");
+    // The probe's own refusal is passed on.
+    let e = serve_on(
+        &m1_mlx(),
+        &m1_metal(),
+        &Err(OmError::hole(HoleId::Accel01)),
+        &model,
+    );
+    assert_eq!(e, Err(OmError::hole(HoleId::Accel01)));
+}
+
+#[test]
+fn serving_refuses_with_the_networks_own_refusal() {
+    let record = arch(AcceleratorKind::Metal, Some("applegpu_g13g"));
+    // Qwen3.6 is sparse, and no variant routes experts.
+    let mut sparse = facts("qwen36");
+    sparse.numerics.weights = dense_hybrid().numerics.weights;
+    let e = serve_on(&m1_mlx(), &m1_metal(), &record, &sparse).unwrap_err();
+    assert!(
+        e.to_string().contains(
+            "intel.kernels: H-KERNEL-01: intel.kernel: no throughput variant for moe_route in band"
+        ),
+        "{e}"
+    );
+    let mut unstated = dense_hybrid();
+    unstated.numerics.weights = Fact::Unknown;
+    let e = serve_on(&m1_mlx(), &m1_metal(), &record, &unstated).unwrap_err();
+    assert!(
+        e.to_string().contains("intel.kernels: H-DISCOVER-01: "),
+        "{e}"
+    );
 }
 
 /// What `rt_mlx_model_executor.cpp` runs under the served settings, stated
@@ -1417,14 +1543,21 @@ fn serving_binds_every_band_or_names_what_is_missing() {
     )
     .unwrap_err();
     assert_eq!(e.operation, Operation::Norm);
+    // The MLX CPU device's norm is set aside first, for its device (PORT-1).
     assert_eq!(
         e.set_aside,
-        vec![(
-            KernelVariant::MlxRmsNorm,
-            Unfit::LayerKinds {
-                missing: KindSet::of(&[LayerKind::MlpOnly])
-            }
-        )]
+        vec![
+            (
+                KernelVariant::MlxRmsNorm,
+                Unfit::NoDevice(Device::Accelerator(AcceleratorKind::MlxCpu))
+            ),
+            (
+                KernelVariant::MlxRmsNorm,
+                Unfit::LayerKinds {
+                    missing: KindSet::of(&[LayerKind::MlpOnly])
+                }
+            )
+        ]
     );
     assert!(e
         .to_string()
@@ -1448,10 +1581,12 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
     };
     // No accelerator in the record.
     let e = select(&shipped(), &on(&substrate), &ask(Operation::Linear)).unwrap_err();
-    assert!(e
-        .set_aside
-        .iter()
-        .all(|(_, why)| *why == Unfit::NoDevice(Device::Accelerator(AcceleratorKind::Metal))));
+    assert!(e.set_aside.iter().all(|(_, why)| matches!(
+        why,
+        Unfit::NoDevice(Device::Accelerator(
+            AcceleratorKind::Metal | AcceleratorKind::MlxCpu
+        ))
+    )));
     // A device that does not share memory with the host: the attention
     // kernels read pages the host wrote, so they are refused by name.
     let mut discrete = m1_metal();
@@ -1500,7 +1635,13 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
     let e = select(&shipped(), &machine, &quantized_norm).unwrap_err();
     assert_eq!(
         e.set_aside,
-        vec![(KernelVariant::MlxRmsNorm, Unfit::Weights)]
+        vec![
+            (
+                KernelVariant::MlxRmsNorm,
+                Unfit::NoDevice(Device::Accelerator(AcceleratorKind::MlxCpu))
+            ),
+            (KernelVariant::MlxRmsNorm, Unfit::Weights)
+        ]
     );
 }
 
@@ -1512,12 +1653,20 @@ mod in_motion {
     use super::*;
     use om_intel::{
         in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,
-        EngineVersion, WeightsDigest, REGISTRY_MISMATCH,
+        EngineDigest, WeightsDigest, REGISTRY_MISMATCH,
     };
     use om_ir::regulator::{
         Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
     };
     use om_regulator::selection::{ExplorationShare, InitialRule, LosslessReceipt, Reason, Tuning};
+
+    /// The store key's computed parts, of a planted build.
+    fn measured_on() -> (DeviceFingerprint, EngineDigest) {
+        (
+            DeviceFingerprint::of(&m1_mlx(), None).unwrap(),
+            EngineDigest::of(&[("native/rt/a.cpp", b"int a;")]).unwrap(),
+        )
+    }
 
     fn policy() -> Policy {
         let weights = Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
@@ -1658,8 +1807,8 @@ mod in_motion {
 
         // One of the two has a record in the store (a planted cost).
         let mut store = CalibrationStore::new(
-            DeviceFingerprint([1; 32]),
-            EngineVersion(1),
+            measured_on().0,
+            measured_on().1,
             WeightsDigest([2; 32]),
             &registry,
         );
@@ -1749,8 +1898,8 @@ mod in_motion {
         // A store with a record for neither candidate at this site seeds
         // nothing, so nothing is said to come from it.
         let empty = CalibrationStore::new(
-            DeviceFingerprint([1; 32]),
-            EngineVersion(1),
+            measured_on().0,
+            measured_on().1,
             WeightsDigest([2; 32]),
             &registry,
         );
@@ -1775,8 +1924,8 @@ mod in_motion {
 
         // A store filed under the shipped registry, not the one read.
         let other = CalibrationStore::new(
-            DeviceFingerprint([1; 32]),
-            EngineVersion(1),
+            measured_on().0,
+            measured_on().1,
             WeightsDigest([2; 32]),
             &shipped(),
         );
