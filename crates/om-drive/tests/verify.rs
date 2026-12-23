@@ -63,6 +63,7 @@ fn a_fresh_run_verifies_and_says_what_it_checked() {
 }
 
 /// A run made by the build at 2cf26053, before states were digested by leaves
+/// and before a run recorded its activation (manifest version 2)
 /// (`small` over `Fixture::new(true)`, copied file for file). It must verify
 /// for as long as version 1 is read: the replay digests its states as the run
 /// did. The same requests run today give the same steps but for the state
@@ -77,7 +78,10 @@ fn a_run_recorded_with_version_1_state_digests_still_verifies() {
     for (i, b) in held.iter_mut().enumerate() {
         *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
     }
-    let v = verify_run(&dir, Digest32(held), &f.spec).unwrap();
+    let v = verify_run(&dir, Digest32(held), &f.spec, None).unwrap();
+    assert_eq!((v.manifest.version, v.manifest.activation), (2, None));
+    // A server states what it runs under; the run is too old to have said.
+    verify_run(&dir, Digest32(held), &f.spec, Some(&[])).unwrap();
     let core = |dir: &std::path::Path, head| {
         let bytes = fs::read(dir.join(FILE_CORE)).unwrap();
         let log = om_core::CoreLog::decode_verified(&bytes, head).unwrap();

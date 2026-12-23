@@ -457,14 +457,24 @@ fn each_logged_entry_states_its_own_field() {
 }
 
 #[test]
-fn a_version_2_manifest_is_refused_by_its_version() {
+fn a_version_2_manifest_is_read_and_version_1_is_refused() {
     let bytes: Vec<u8> = (0..VERSION_2.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&VERSION_2[i..i + 2], 16).unwrap())
         .collect();
-    let e = RunManifest::decode(&bytes).unwrap_err().to_string();
+    let m = RunManifest::decode(&bytes).unwrap();
+    assert_eq!((m.version, m.activation), (2, None));
+    assert_eq!(m.encode(), bytes);
+    // A version 3 manifest is not a version 2 one with bytes left over.
+    let mut longer = bytes.clone();
+    longer.extend_from_slice(&[0; 33]);
+    let e = RunManifest::decode(&longer).unwrap_err().to_string();
+    assert!(e.contains("not the length"), "{e}");
+    let mut one = bytes.clone();
+    one[21] = 1;
+    let e = RunManifest::decode(&one).unwrap_err().to_string();
     assert!(
-        e.contains("another version") && e.contains("version=2, expected=3"),
+        e.contains("another version") && e.contains("version=1, expected=3"),
         "{e}"
     );
 }
