@@ -39,11 +39,11 @@
 //! operations enters the registry with its oracle variant and this constant
 //! changes with them.
 
-use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
+use crate::backend::{engine_entries, Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, template, vocabulary, Checkpoint};
-use om_drive::{DraftLane, EngineSpec, Executor};
+use om_drive::{ActivationEntry, DraftLane, EngineSpec, Executor};
 use om_ir::core::{
     AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
@@ -96,6 +96,8 @@ pub struct ReferenceConfig {
     /// The scheduler policy (packet SC-7, `--sched-policy`). `fcfs-lazy-lru`
     /// by default, the path every run before the packet took.
     pub sched_policy: om_drive::SchedPolicy,
+    /// The file of measured width costs (`--width-costs`, packet INT-4).
+    pub width_costs: Option<std::path::PathBuf>,
     /// A new or empty directory to spill evicted recurrent checkpoints to
     /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
     /// §3.4.5.6). Off (`None`) by default: evicted checkpoints are dropped.
@@ -116,6 +118,7 @@ impl Default for ReferenceConfig {
             draft: None,
             pipeline_depth: 2,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+            width_costs: None,
             restore_points: None,
         }
     }
@@ -182,6 +185,13 @@ pub fn attach(
 /// module's "Kernels" section). Every reference run and every replay of one
 /// is built with this value.
 pub const REFERENCE_KERNELS: Option<om_core::KernelBinding> = None;
+
+/// The attached part of a reference run's activation, what `verify-run`
+/// computes again. It binds no kernels ([`REFERENCE_KERNELS`]) and runs on no
+/// device, so it states neither.
+pub fn attached_entries() -> Result<Vec<ActivationEntry>, OmError> {
+    engine_entries("reference-executor")
+}
 
 /// The engine spec of a checkpoint folder, as a run of it was made: what
 /// `om_drive::verify_run` is handed to replay on a fresh reference engine.
@@ -254,6 +264,9 @@ pub fn start(
         max_positions: None,
         pipeline_depth: cfg.pipeline_depth,
         sched_policy: cfg.sched_policy,
+        width_costs: cfg.width_costs.clone(),
+        attached: attached_entries()?,
+        planned: Vec::new(),
         restore_points: cfg.restore_points.clone(),
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)

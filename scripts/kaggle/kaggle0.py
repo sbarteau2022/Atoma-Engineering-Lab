@@ -21,6 +21,8 @@ twice). That is the evidence a CUDA row needs before om-server serves on CUDA.
 
 With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
 times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
+With KAGGLE0_MODE=sway they are replaced by the exploratory width sweep of PR-AI-1 (om-drive's `width_sway`): how far
+throughput moves with the scheduler's width, against width 4 on the same T4. No margin, no verdict.
 With KAGGLE0_MODE=math steps 3 and 4 are replaced by the math kernels on CUDA (ONE_MIND §8.4.24, "Same tokens on
 any device"): native/rt/tests/run_tests.sh built with OM_MLX_DEVICE=cuda runs the pinned and exact kernels through
 rt_mlx_kernel.h (mx::fast::cuda_kernel) and checks them bit for bit against the C++ twin. No weights are needed.
@@ -126,6 +128,8 @@ def main():
 
     if MODE == "res":
         return packet_res(lab, env)
+    if MODE == "sway":
+        return sway(lab, env)
     if MODE == "share":
         return share(lab, env)
     if MODE == "rowops":
@@ -259,6 +263,16 @@ def share(lab, env):
         step(f"7-share-{label}", f"python3 -I {bench}/rows_share.py {d}", env)
         with open(os.path.join(OUT, f"7-share-{label}.log")) as f:
             print(f"[kaggle0] ==== share {label}\n" + f.read(), flush=True)
+    return finish(lab)
+
+
+def sway(lab, env):
+    """PR-AI-1, exploratory: throughput by scheduler width on this GPU."""
+    name = "4-sway"
+    step(name, f"cd {lab} && cargo test --release -p om-drive --features om-drive/mlx --test mlx_residency "
+         f"width_sway -- --nocapture --test-threads=1 --ignored", env)
+    with open(os.path.join(OUT, name + ".log")) as f:
+        print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-60:]), flush=True)
     return finish(lab)
 
 
