@@ -8,12 +8,14 @@
 mod common;
 use common::*;
 use om_drive::run::{
-    RunManifest, FILE_CORE, FILE_DECISIONS, FILE_FORWARD, FILE_INPUTS, FILE_MANIFEST,
-    FILE_REGULATOR,
+    verify_run_with, ForwardEnv, RunManifest, FILE_CORE, FILE_DECISIONS, FILE_FORWARD, FILE_INPUTS,
+    FILE_MANIFEST, FILE_REGULATOR,
 };
 use om_drive::verify_run;
+use om_ir::error::OmError;
 use om_ir::harness::Digest32;
 use om_ir::regulator::Mode;
+use om_ir::HoleId;
 use std::fs;
 
 const FILES: [&str; 6] = [
@@ -78,10 +80,24 @@ fn a_run_recorded_with_version_1_state_digests_still_verifies() {
     for (i, b) in held.iter_mut().enumerate() {
         *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
     }
-    let v = verify_run(&dir, Digest32(held), &f.spec, None).unwrap();
+    // The forward log records what the build links. That build linked no MLX,
+    // so it had no accelerator probe; a build with one replays it as that one.
+    let mut env = ForwardEnv::shipped().unwrap();
+    env.accelerator = Err(OmError::hole(HoleId::Accel01));
+    let v = verify_run_with(&dir, Digest32(held), &f.spec, &env).unwrap();
     assert_eq!((v.manifest.version, v.manifest.activation), (2, None));
     // A server states what it runs under; the run is too old to have said.
-    verify_run(&dir, Digest32(held), &f.spec, Some(&[])).unwrap();
+    match (
+        om_engine_sys::describe_accelerator(),
+        verify_run(&dir, Digest32(held), &f.spec, Some(&[])),
+    ) {
+        (Err(OmError::Hole { .. }), got) => assert_eq!(got.unwrap().manifest, v.manifest),
+        // Past the activation, and refused at the forward log of another build.
+        (_, got) => {
+            let e = got.unwrap_err().to_string();
+            assert!(e.contains("hole does not reproduce"), "{e}");
+        }
+    }
     let core = |dir: &std::path::Path, head| {
         let bytes = fs::read(dir.join(FILE_CORE)).unwrap();
         let log = om_core::CoreLog::decode_verified(&bytes, head).unwrap();
