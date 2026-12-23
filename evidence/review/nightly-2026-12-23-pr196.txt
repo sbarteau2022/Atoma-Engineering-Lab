@@ -1,0 +1,39 @@
+Night run 2026-12-23 (02:17 Central routine), PR 196 "PORT-1 follow-up: R-052 fails on the CPU build; withdraw CPU serving"
+Reviewer: night run (wrote none of the PR). Cloud x86-64 Linux, 4 cores, cargo +1.100.1.
+
+Main merged up to: a45568b2ac0b6a2bf888b377cf3d41b478c04b5853dd525d03820260497a8f25 (already contained; merge was a no-op)
+
+Read: ONE_MIND §8.4.24 PORT-1 verdict, §8.8 rows, ledger row R-052, AI-S2; om-server mlx.rs (PROVEN, executor_runs,
+tests), intel.rs tests, om-intel kernels.rs/registry.rs (ARCH_RECEIPTS), om-ir kernel.rs (MlxQmmCpu removed),
+evidence/cloud/port1/*, evidence/kaggle/mlx3-t4-run2/*.
+
+Claims checked:
+- judge_sha256 in evidence/cloud/port1/{4,8}bit-judgement.txt and evidence/kaggle/mlx3-t4-run2/4bit-judgement.txt equals
+  pr_mlx3_judge.judge_sha256() at this head (f8d08318..., b96203d0..., bf84be6d...): the committed judge wrote them.
+- 8bit-judgement.txt: "gate 2 error where it matters, old: FAIL (7 of 297 positions fail)", gates 1a, 1b, 3, 4, 5, 6
+  PASS, checkpoint_result FAIL; verdict.txt agrees. The ledger row states the same counts.
+- The judge's inputs (logit dumps of runs A, B and the reference) are not committed, so the judgement can be re-read but
+  not re-derived here; same as R-030. Not a finding of this PR.
+- No served path names a CPU kernel: ARCH_RECEIPTS has no mlx-cpu:x86_64 entry, PROVEN off_metal is empty for both
+  checkpoints, VARIANTS has no MlxCpu device entry (tested).
+
+Checks run:
+- cargo fmt --all --check: ok. clippy -D warnings -p om-ir -p om-intel -p om-server --all-targets: ok.
+- cargo test -p om-ir -p om-intel -p om-server: every result line ok (om-server lib 98 passed after the fix).
+- fold_log.py --check-pr origin/main rc 0; check_readme.py README OK; om-freeze verify (24 entries ok) and check
+  holes|boundary|doc|prov syn|claims|wiring|intake parity: ok.
+- scripts/repro/all.sh: re-derived 26, M1 37, NOT RUN 9 (numbering without gap through R-052).
+- Not run: the --features mlx (MLX CPU) om-server tests (the PR body reports 78 pass); PR CI runs them.
+
+Mutants (one at a time, restored by copy):
+- M1 PROVEN 8-bit off_metal given back its R-052 DeviceProof -> each_device_has_its_own_row_and_known_answer panics. CAUGHT.
+- M2 executor_runs: Linear/Head on MlxCpu -> MlxQmatmulDispatch -> all 98 om-server lib tests passed. SURVIVED; fixed (F1).
+  After the fix: the_cuda_device_is_refused_until_a_cuda_row_certifies_its_kernels fails. CAUGHT.
+
+Findings:
+F1 crates/om-server/src/mlx.rs executor_runs (off-Metal arm): no test held "no linear or head kernel off Metal"; the
+   registry refusal hid it. Added the band x device x read walk to the CUDA refusal test. Commit 7cb0fa55abb0b56a93a961cbfb5ffc3c54fbcf5c3cc86694700800ee941720fe.
+Minor, not changed: scripts/repro/all.sh lists R-052 under "M1" (rows that need weights), though it was run on the cloud
+CPU build; the label is the script's category for weight-bound rows, not a device claim.
+
+CERTIFIED: PR 196 at 7cb0fa55abb0b56a93a961cbfb5ffc3c54fbcf5c3cc86694700800ee941720fe MLX-unverified (not measured on Metal)
