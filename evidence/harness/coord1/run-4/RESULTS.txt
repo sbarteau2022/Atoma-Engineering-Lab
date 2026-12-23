@@ -1,0 +1,86 @@
+PR-COORD-1 live run 5: results (2026-12-23; run 13:37Z to 19:00Z)
+
+Settings: PREREG.txt in this folder (Nemotron 3.5 SVL 120B for every arm; build main d46c4cc7,
+Landlock-jailed shell) plus section 8 (run 4 void, run 5 = the same settings). Raw files here:
+run5-results.txt (om-loop arms results v1, unedited), run5-audit.txt, run5-relay-outcomes.txt,
+run5-relay-verify.txt. The relay record and run folders stay on the run host; they are not committed.
+
+1. Validity
+   - All 50 runs closed by their own stop (25 Finished, 14 IdleLimit, 10 TimeBudget, 1 TurnLimit);
+     arms runner exit 0. No container restart (uptime 5 h 24 min at the end).
+   - Replay: all 50 runs "replay: the same chain"; both C2 coordinator chains replayed (head
+     printed in run5-results.txt); no_record 0 in every cell. The run is not void on replay.
+   - Relay record: relay-verify PASS, 1301 exchanges (1283 answered 200, 10 answered 503, 1 answered 502,
+     7 client_gone after the run's own wall).
+   - Confinement: every run printed "shell jail: landlock abi=7". Audit of every tool call
+     (run5-audit.txt): no run named another run's copy, a host checkout or /opt/coord1. Ten runs
+     wrote to /tmp; the jail refused each one (no file owned by the run user is in /tmp). The only
+     file added under the shared grant /home/rlrun/.cargo is cargo's .global-cache. Exposed runs: none.
+   - Two deviations, stated:
+     a. The root guard (watch5.py, run 1 section 8 locks) never started. It writes a log on start, and
+        there is none. So start states and closed runs' copies were not re-locked. The jail is
+        the confinement that held, and the arms runner checks each copy's tree digest at the start
+        of its cell, which would refuse a changed start state.
+     b. C2-off sched-admit-after-preempt started a 401-iteration shell loop of cargo test. Its
+        command timed out, and the loop kept running inside that run's own copy until about
+        18:05Z, about 20 minutes after the run closed at 17:45Z. During that time it competed for
+        CPU with C2-off's last runs and C2-on's first three. This is H-04 (child process trees are
+        not killed), which was fixed after this build in PR 200 (thread "Make the harness
+        coordinator crash-safe"). Measures read only loop.head, loop.log, plan.bin and store, so
+        the loop could not change a result. It could only cost the runs that overlapped it wall time.
+   - Upstream errors (preregistered rule 6). NVIDIA answered 503 "content safety" 10 times and 502
+     once. Runs with an upstream 5xx: C0-off regulator-out-of-plan-sizes (1) and
+     sched-admit-after-preempt (2), C1-off regulator-out-of-plan-sizes (502), C1-on
+     harness-wall-cut-clock (1) and regulator-out-of-plan-sizes (4), C2-off freeze-wiring-fixed-point,
+     intel-attention-facts and regulator-negative-terms (1 each). The other faults in run.txt are the
+     run's own wall ("http: the wall budget passed"), not upstream errors. Tasks with an upstream
+     error in any arm: 6 of 10. Clean tasks: dag-chunk-page-edges, freeze-claims-table,
+     regulator-surprise-out-of-range, torus-hold-q32-range.
+   - Observed, not set by us: each run's own wall was 600 s (run.txt wall_millis). The template's
+     "wall-seconds 1800" bounds the gate. The repository is public, so the model may have seen the fixes.
+
+2. Primary measure: tasks passed per million endpoint tokens
+                 all 10 tasks                      4 clean tasks
+   arm      passed  tokens      per Mtok     passed  tokens     per Mtok
+   C0-off   5       7,692,113   0.650        2       1,183,747  1.690
+   C1-off   5       7,621,850   0.656        2       1,445,140  1.384
+   C1-on    6       8,436,909   0.711        3       2,188,294  1.371
+   C2-off   5       10,272,545  0.486        2       1,950,253  1.026
+   C2-on    4       7,715,367   0.518        2       2,048,022  0.977
+
+   Per task, passed (Y) or not (.), in task-set order (dag, claims, wiring, wall, intel, neg, plan-sizes,
+   surprise, sched, torus):
+   C0-off  Y . . . Y Y Y Y . .
+   C1-off  Y . . Y Y . Y Y . .
+   C1-on   Y . . . Y Y Y Y . Y
+   C2-off  Y . . Y Y . Y Y . .
+   C2-on   Y . . . Y Y . Y . .
+   Five tasks are the same in every arm (dag, intel and surprise pass; claims and wiring never pass).
+   The whole difference between arms rests on 5 tasks, with at most 3 discordant pairs between any
+   two arms. §7.5 applies: no difference here is distinguishable from noise at n = 10.
+
+3. Predictions
+   - H-CO-1 (C1 beats C0 on the primary measure). Over all 10 tasks C1-off is +0.9% and C1-on +9%
+     (one discordant pair each way between C0-off and C1-off). Over the 4 clean tasks both C1 arms are
+     below C0, which meets the falsifier as written. Not supported. The mechanism did not run:
+     C1 made 0 redesigns in 20 runs. No run hit the stall limit; runs ended IdleLimit or TimeBudget
+     first. So C1 against C0 here measures the same policy twice plus noise, not stop-and-redesign.
+   - H-CO-2 (nudges on beats off within C1 and C2). On the primary measure, on is higher in both
+     (C1 0.711 against 0.656; C2 0.518 against 0.486, all tasks). On success, C1 goes 6 against 5 and C2 goes
+     4 against 5. Over the clean tasks, on is lower in both. Not supported beyond noise.
+   - H-CO-3 (C2 ties or beats C1 on success). C2-off ties C1-off (5 and 5), and C2-on is below C1-on (4
+     against 6) at fewer tokens (7.72M against 8.44M). So the falsifier, which needs higher tokens, is not met as written.
+   - Competing prediction (Loop-Back Authority: C2 costs more tokens for no gain). C2-off used 35%
+     more tokens than C1-off for the same success, so the prediction holds there. In C2-on, redesigns
+     happened twice and neither was followed by a pass (redesign_then_pass 0 of 2).
+
+4. What this run teaches
+   - The confinement works. Under PR 186's jail no run left its own copy. Runs 1 and 2 could not show that.
+   - The test as frozen cannot reach its question with this budget. Stop-and-redesign fires on the
+     stall limit or a coordinator order, and in 30 coordinated runs it fired twice. A 600 s wall ends
+     runs before 3 stalls accumulate. To test the mechanism, the next run needs a wall long enough
+     for stalls to occur (or a lower stall limit), fixed in a new preregistration before any call.
+   - NVIDIA's content-safety filter answered 503 on ordinary coding turns in 6 of 10 tasks. Any later
+     run on this endpoint should expect it and keep the clean-task split.
+   - H-04 (orphaned child processes) showed up live here. PR 200's fix should be in the build of any
+     next run.
