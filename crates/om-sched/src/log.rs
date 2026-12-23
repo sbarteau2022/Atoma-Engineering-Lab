@@ -334,12 +334,29 @@ impl<B: Body> Log<B> {
         Ok(())
     }
 
-    /// The log file bytes (see the module documentation).
+    /// The log file bytes (see the module documentation): the header, then
+    /// every frame. Equal to `encode_header()` followed by `encode_frames(0)`.
     pub fn encode(&self) -> Vec<u8> {
+        let mut out = Self::encode_header();
+        out.extend_from_slice(&self.encode_frames(0));
+        out
+    }
+
+    /// The file's header alone: what a log written as it grows starts with.
+    pub fn encode_header() -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(B::LOG_MAGIC);
         out.extend_from_slice(&LOG_VERSION.to_le_bytes());
-        for r in &self.receipts {
+        out
+    }
+
+    /// The frames of receipts `from..`, as they stand in the file. A log
+    /// written as it grows appends these after the frames it already holds;
+    /// the file is then byte for byte the one [`Log::encode`] writes. Empty
+    /// when `from` is at or past the end.
+    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for r in self.receipts.iter().skip(from) {
             let body = r.body.encode();
             out.extend_from_slice(&(body.len() as u32).to_le_bytes());
             out.extend_from_slice(&body);

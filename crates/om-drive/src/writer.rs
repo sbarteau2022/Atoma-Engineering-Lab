@@ -34,7 +34,9 @@
 //!   page faults on the driver's thread). A lease ends there instead. At most `QUEUE + 2` spares are kept;
 //!   one more is freed, so a driver that takes none back holds no more.
 
+use crate::journal::{CheckpointParts, Journal};
 use crate::policy::refuse;
+use crate::run::{RunCounts, RunHeads, RunManifest};
 use om_core::ir::{Reported, RequestMeasured, StepMeasured};
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StepDraft};
 use om_engine_sys::engine::StateLease;
@@ -79,6 +81,14 @@ enum Op {
     },
     /// A copy of the log once everything sent before this is in it.
     Copy(Sender<CoreLog>),
+    /// Packet WAL-1. Appends the run's new frames and a checkpoint to the
+    /// journal once everything sent before this is in the log.
+    Checkpoint {
+        parts: Box<CheckpointParts>,
+        journal: Arc<Mutex<Journal>>,
+    },
+    /// Answered once everything sent before this is done.
+    Sync(Sender<()>),
 }
 
 pub(crate) struct LogWriter {
@@ -145,7 +155,55 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
             let _ = to.send(log.clone());
             Ok(())
         }
+        Op::Checkpoint { parts, journal } => checkpoint(log, &parts, &journal),
+        Op::Sync(to) => {
+            let _ = to.send(());
+            Ok(())
+        }
     }
+}
+
+/// Writes one checkpoint: the core log's part is read here, where the log
+/// holds exactly what the driver had sent when it asked.
+fn checkpoint(
+    log: &CoreLog,
+    parts: &CheckpointParts,
+    journal: &Mutex<Journal>,
+) -> Result<(), OmError> {
+    let mut journal = journal
+        .lock()
+        .map_err(|_| refuse("drive.journal", "the journal's lock is poisoned", ""))?;
+    let before = journal.counts();
+    let core_tail = log.encode_frames(usize::try_from(before[2]).unwrap_or(usize::MAX));
+    let [inputs, decisions, regulator, forward] = &parts.tails;
+    let manifest = RunManifest {
+        heads: RunHeads {
+            input: parts.heads[0],
+            decision: parts.heads[1],
+            core: log.head(),
+            regulator: parts.heads[2],
+            forward: parts.heads[3],
+        },
+        identity: log.identity().digest(),
+        sched_policy: parts.sched_policy,
+        regulator_policy: parts.regulator_policy,
+        regulator_mode: parts.regulator_mode,
+        ms_per_tick: parts.ms_per_tick,
+        counts: RunCounts {
+            inputs: parts.counts[0],
+            decisions: parts.counts[1],
+            core_entries: log.entries().len() as u64,
+            regulator_receipts: parts.counts[2],
+            forward_records: parts.counts[3],
+        },
+        activation: parts.activation,
+    };
+    journal
+        .checkpoint(
+            [inputs, decisions, &core_tail, regulator, forward],
+            manifest,
+        )
+        .map(drop)
 }
 
 fn write(
@@ -283,6 +341,27 @@ impl LogWriter {
         let (to, from) = channel();
         self.send(Op::Copy(to))?;
         // After a refusal the writer drops the request unanswered.
+        from.recv()
+            .map_err(|_| self.ok().err().unwrap_or_else(gone))
+    }
+
+    /// Packet WAL-1. Queues a checkpoint of the journal behind everything
+    /// sent so far. A refusal (a write that failed) arrives at a later call.
+    pub(crate) fn checkpoint(
+        &self,
+        parts: CheckpointParts,
+        journal: Arc<Mutex<Journal>>,
+    ) -> Result<(), OmError> {
+        self.send(Op::Checkpoint {
+            parts: Box::new(parts),
+            journal,
+        })
+    }
+
+    /// Waits until everything sent so far is done, checkpoints included.
+    pub fn sync(&self) -> Result<(), OmError> {
+        let (to, from) = channel();
+        self.send(Op::Sync(to))?;
         from.recv()
             .map_err(|_| self.ok().err().unwrap_or_else(gone))
     }

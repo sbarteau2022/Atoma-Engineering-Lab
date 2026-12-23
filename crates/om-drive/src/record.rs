@@ -366,6 +366,20 @@ impl Recorder {
         self.log.copy()
     }
 
+    /// Packet WAL-1. Queues a checkpoint behind the steps sent so far.
+    pub(crate) fn checkpoint(
+        &self,
+        parts: crate::journal::CheckpointParts,
+        journal: std::sync::Arc<std::sync::Mutex<crate::journal::Journal>>,
+    ) -> Result<(), OmError> {
+        self.log.checkpoint(parts, journal)
+    }
+
+    /// Waits for the writer to finish what was sent so far.
+    pub fn sync(&self) -> Result<(), OmError> {
+        self.log.sync()
+    }
+
     pub fn into_log(self) -> Result<CoreLog, OmError> {
         if let Some(id) = self.live.keys().next() {
             return Err(refuse(
@@ -1401,16 +1415,34 @@ impl ForwardLog {
 
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (FIXED_BODY_LEN + 32));
+        out.extend_from_slice(&self.encode_header());
+        out.extend_from_slice(&self.encode_frames(0));
+        out
+    }
+
+    /// The file's header alone (magic, version, mode).
+    pub fn encode_header(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER_LEN);
         out.extend_from_slice(FORWARD_MAGIC);
         out.extend_from_slice(&FORWARD_VERSION.to_le_bytes());
         out.push(mode_tag(self.mode));
-        let mut prev = Digest32::ZERO;
-        for (seq, link) in self.links.iter().enumerate() {
+        out
+    }
+
+    /// The frames of records `from..`, as they stand in the file; empty when
+    /// `from` is at or past the end.
+    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (seq, link) in self.links.iter().enumerate().skip(from) {
+            let prev = if seq == 0 {
+                Digest32::ZERO
+            } else {
+                self.links[seq - 1].digest
+            };
             let body = encode_body(seq as u64, prev, &link.record);
             debug_assert_eq!(sha256(&body), link.digest);
             out.extend_from_slice(&body);
             out.extend_from_slice(&link.digest.0);
-            prev = link.digest;
         }
         out
     }

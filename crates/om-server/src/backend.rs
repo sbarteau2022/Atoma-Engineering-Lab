@@ -72,11 +72,15 @@
 //! - Request ids in the run record are the driver's tickets (1, 2, ...), not
 //!   the edge's `x-om-request-id`, which also counts requests refused before
 //!   they reached the driver.
-//! - One step in flight, no depth-2, logs kept in memory until shutdown (a
-//!   crash loses the run): all of `om-drive`'s own limits stand.
+//! - The run record is written into the run directory as the run goes
+//!   (packet WAL-1, `--checkpoint-every`): a run that dies keeps its record
+//!   up to its last checkpoint, and `verify-run --unclosed` checks it. A
+//!   driver thread that has ended makes `/healthz` answer 503 with the
+//!   reason ([`crate::engine::Liveness`]). All of `om-drive`'s other limits
+//!   stand.
 
 use crate::engine::{
-    BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Submission,
+    BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Liveness, Submission,
 };
 use crate::width_store::WidthFile;
 use om_core::Identity;
@@ -84,7 +88,7 @@ use om_drive::activation::{logged_entries, prefix_name};
 use om_drive::{
     regulator_policy, unit_weights, Activation, ActivationEntry, DraftSource, DriveConfig,
     DriveError, EngineSpec, Outcome, Service, ServiceHandle, ShutdownEnd, ShutdownMode,
-    SubmitError, SubmitSpec, TokenStream,
+    SpawnOptions, SubmitError, SubmitSpec, TokenStream,
 };
 use om_engine_ir::substrate::Substrate;
 use om_intel::EngineDigest;
@@ -149,6 +153,11 @@ pub struct BackendConfig {
     /// (`--restore-points`, stage OFF, ONE_MIND.md §3.4.5.6). `Some` only
     /// with `sched.spill_snapshots` on; the driver refuses any other pair.
     pub restore_points: Option<PathBuf>,
+    /// Steps between run-journal checkpoints (packet WAL-1,
+    /// `--checkpoint-every`, default 1). The run record is written into the
+    /// run directory as the run goes; a run that dies keeps its record up to
+    /// the last checkpoint, which `verify-run --unclosed` checks.
+    pub checkpoint_every: u32,
     /// The file of measured width costs (packet INT-4, `--width-costs`).
     /// `None` reads and writes nothing.
     pub width_costs: Option<PathBuf>,
@@ -237,6 +246,7 @@ impl Backend {
             attached,
             mut planned,
             restore_points,
+            checkpoint_every,
         } = cfg;
         // Read and refused, if it must be, before anything is started.
         let width_file = match width_costs {
@@ -338,7 +348,7 @@ impl Backend {
         let activation = stated.digest().to_string();
         drive.activation = Some(stated);
         let sched = &drive.sched;
-        let info = BackendInfo {
+        let mut info = BackendInfo {
             kind,
             regulator: regulator.name(),
             identity: identity.digest().to_string(),
@@ -357,10 +367,21 @@ impl Backend {
             sched_policy: sched_policy.name(),
             ingress,
             faults: Arc::clone(&faults),
+            liveness: Liveness::default(),
         };
         let typed = sched.prefix_cache && sched.prefix_index == PrefixIndex::Dag;
         let salt = identity.digest().0.to_vec();
-        let service = Service::spawn_with_restore(drive, spec, identity, ingress, restore_points)?;
+        let service = Service::spawn_with(
+            drive,
+            spec,
+            identity,
+            ingress,
+            SpawnOptions {
+                restore: restore_points,
+                journal: Some((run_dir.to_path_buf(), checkpoint_every)),
+            },
+        )?;
+        info.liveness = Liveness::watching(service.handle());
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
         let (stop, stopped) = oneshot::channel();
         let bridge = tokio::spawn(bridge(

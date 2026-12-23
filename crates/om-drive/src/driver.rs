@@ -36,7 +36,7 @@ use crate::pipeline::{build_engine, Pipeline, Ran, StepFailure};
 use crate::policy::{refuse, RegSide};
 use crate::record::StepKernels;
 use crate::record::MAX_REQUEST_ID;
-use crate::run::{write_run, RunRecord};
+use crate::run::{manifest_of, write_run, RunRecord};
 use om_core::Identity;
 use om_engine_ir::substrate::Backend;
 use om_engine_sys::engine::{Engine, OverlapStats, StepProgramStats};
@@ -50,7 +50,7 @@ use om_sched::types::Request;
 use om_sched::{Completion, DecisionLog, InputLog, Output, Refusal, SchedulerCore};
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Why a call of the driver did not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,6 +168,11 @@ pub struct Driver {
     /// Packet ASYNC-1. The plans handed to the engine and not finished, in
     /// plan order (at most `pipeline_depth`).
     flying: VecDeque<StepPlan>,
+    /// Packet WAL-1. A checkpoint every this many steps, once a journal is
+    /// attached; 0 without one.
+    journal_every: u32,
+    /// Steps since the last checkpoint.
+    since_checkpoint: u32,
 }
 
 impl Driver {
@@ -237,7 +242,37 @@ impl Driver {
             stats: DriveStats::default(),
             closed: false,
             flying: VecDeque::new(),
+            journal_every: 0,
+            since_checkpoint: 0,
         })
+    }
+
+    /// Packet WAL-1. Writes the run into `dir` as it goes (see
+    /// [`crate::journal`]): the five logs from their headers, a checkpoint
+    /// now and one after every `every` steps that ran or failed a plan, so a
+    /// run that faults or is killed leaves a record that
+    /// [`crate::run::verify_unclosed`] checks up to its last checkpoint.
+    /// [`Driver::finish`] must then be given the same directory. Call it
+    /// right after opening, before any request; `dir` must be absent or
+    /// empty.
+    pub fn attach_journal(&mut self, dir: &Path, every: u32) -> Result<(), OmError> {
+        if every == 0 {
+            return Err(refuse(
+                "drive.journal",
+                "a journal takes a checkpoint every one or more steps",
+                "every=0",
+            ));
+        }
+        self.pipe.attach_journal(dir, self.cfg.ms_per_tick)?;
+        self.journal_every = every;
+        Ok(())
+    }
+
+    /// Packet WAL-1. The directory the run is written into as it goes.
+    pub fn journal_dir(&self) -> Option<PathBuf> {
+        self.pipe
+            .journal()
+            .and_then(|j| j.lock().ok().map(|j| j.dir().to_path_buf()))
     }
 
     fn alive(&self) -> Result<(), DriveError> {
@@ -254,10 +289,27 @@ impl Driver {
         Ok(())
     }
 
-    /// Stops the driver on a fault and ends every live request once.
+    /// Stops the driver on a fault and ends every live request once. With a
+    /// journal, the record up to the last checkpoint is made durable and
+    /// marked with the fault (`fault.txt`); a failure to mark it is added to
+    /// the fault's text, never hidden.
     fn die(&mut self, e: &OmError) -> DriveError {
-        let why = e.to_string();
+        let mut why = e.to_string();
         self.pipe.kill(&why);
+        if let Some(journal) = self.pipe.journal() {
+            // The writer finishes the checkpoints queued before the fault;
+            // a writer that refused (a failed write) has stopped taking them.
+            let synced = self.pipe.sync_journal();
+            let marked = journal
+                .lock()
+                .map_err(|_| refuse("drive.journal", "the journal's lock is poisoned", ""))
+                .and_then(|j| j.fault(&why));
+            for r in [synced, marked] {
+                if let Err(m) = r {
+                    why = format!("{why}; and the run record: {m}");
+                }
+            }
+        }
         self.drain_stopped(&why);
         DriveError::Fault { why }
     }
@@ -389,6 +441,20 @@ impl Driver {
     /// one running, before it waits for the oldest step's result: the
     /// scheduler plans while the engine runs.
     pub fn step(&mut self) -> Result<StepReport, DriveError> {
+        let report = self.step_once()?;
+        if report.plan_id.is_some() && self.journal_every > 0 {
+            self.since_checkpoint += 1;
+            if self.since_checkpoint >= self.journal_every {
+                self.since_checkpoint = 0;
+                if let Err(e) = self.pipe.checkpoint(self.cfg.ms_per_tick) {
+                    return Err(self.die(&e));
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    fn step_once(&mut self) -> Result<StepReport, DriveError> {
         self.alive()?;
         let ended_before = self.stats.ended;
         if self.pipe.in_flight() == 0 {
@@ -715,12 +781,53 @@ impl Driver {
         Ok(())
     }
 
-    /// Writes the run: the four logs and the manifest, into a new directory
-    /// `dir`. Requires an idle, unfaulted driver.
-    pub fn finish(self, dir: &Path) -> Result<RunRecord, OmError> {
+    /// Writes the run: the five logs and the manifest, into a new directory
+    /// `dir`. Requires an idle, unfaulted driver. With a journal (packet
+    /// WAL-1) `dir` must be the journal's: the logs are already there, the
+    /// last frames and a checkpoint are appended, and the manifest closes
+    /// the run; the files are then the ones written without a journal, plus
+    /// the checkpoints.
+    pub fn finish(mut self, dir: &Path) -> Result<RunRecord, OmError> {
         let ms = self.cfg.ms_per_tick;
+        let Some(journal) = self.pipe.journal() else {
+            let logs = self.pipe.into_logs()?;
+            return write_run(logs, ms, dir);
+        };
+        let at = journal
+            .lock()
+            .map_err(|_| refuse("drive.journal", "the journal's lock is poisoned", ""))?
+            .dir()
+            .to_path_buf();
+        if at != dir {
+            return Err(refuse(
+                "drive.finish",
+                "a journaled run is closed in its own directory",
+                format!("journal={}, asked={}", at.display(), dir.display()),
+            ));
+        }
+        self.pipe.alive_for_finish()?;
+        self.pipe.checkpoint(ms)?;
+        // Joins the writer: every checkpoint queued is on disk after this.
         let logs = self.pipe.into_logs()?;
-        write_run(logs, ms, dir)
+        let manifest = manifest_of(&logs, ms);
+        let j = journal
+            .lock()
+            .map_err(|_| refuse("drive.journal", "the journal's lock is poisoned", ""))?;
+        j.close(&manifest)?;
+        let lengths = j.last().map_or([0; 5], |c| c.lengths);
+        Ok(RunRecord {
+            dir: dir.to_path_buf(),
+            digest: manifest.digest(),
+            manifest,
+            bytes: [
+                lengths[0],
+                lengths[1],
+                lengths[2],
+                lengths[3],
+                lengths[4],
+                crate::run::MANIFEST_LEN as u64,
+            ],
+        })
     }
 
     /// The regulator's log so far, for a test that reads it mid-run.

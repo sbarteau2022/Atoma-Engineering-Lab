@@ -107,7 +107,7 @@ fn reference_flags_are_refused_by_name_and_acting_is_not_offered() {
         (
             &["verify-run", "--run-dir", "/r", "--model", "/m"][..],
             2,
-            "verify-run needs --manifest-digest HEX",
+            "verify-run needs --manifest-digest HEX, or --unclosed",
         ),
         (
             &["verify-run", "--run-dir", "/r", "--model", "/m", "--manifest-digest", "abc"][..],
@@ -542,6 +542,170 @@ fn stopped(s: Served) -> (Dir, Vec<String>) {
 /// it started from in its own directory: it verifies with the file gone. A
 /// killed server leaves the file as it was. A file that is not a store stops
 /// the start and is left alone.
+/// Packet WAL-1: a server's run record is written as it serves. A backend
+/// that ends without its shutdown (the record is never closed) leaves a run
+/// that `verify-run --unclosed` checks up to its last checkpoint, and that
+/// `--manifest-digest` cannot check: there is no manifest. The process-kill
+/// case is om-drive's `a_process_killed_mid_run_...` test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_that_never_closed_is_verified_with_unclosed() {
+    let mut srv = start("unclosedcli", Options::default()).await;
+    for seed in 0..3 {
+        let a = post_json(
+            hyper::Version::HTTP_11,
+            srv.addr,
+            "/v1/generate",
+            &generate_body(&prompt(seed, 30), 9, false),
+        )
+        .await;
+        assert_eq!(a.status, hyper::StatusCode::OK);
+    }
+    srv.stop_listener().await;
+    let backend = srv.backend.take().unwrap();
+    // Dropped, not shut down: the driver settles nothing into a record.
+    tokio::task::spawn_blocking(move || drop(backend))
+        .await
+        .unwrap();
+    let dir = srv.run_dir.0.to_str().unwrap().to_string();
+    let model = srv.checkpoint.0.to_str().unwrap().to_string();
+    assert!(!Path::new(&dir).join(om_drive::run::FILE_MANIFEST).exists());
+    let (code, out, err) = tokio::task::spawn_blocking({
+        let (dir, model) = (dir.clone(), model.clone());
+        move || {
+            run(&[
+                "verify-run",
+                "--run-dir",
+                &dir,
+                "--unclosed",
+                "--model",
+                &model,
+            ])
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains(&format!(
+            "unclosed run verified up to its last checkpoint (dir={dir}, checkpoint="
+        )),
+        "{out}"
+    );
+    assert!(out.contains("torn_checkpoint_bytes=0"), "{out}");
+    assert!(out.contains("fault: none recorded"), "{out}");
+    assert!(out.contains("regulator_mode=Shadow"), "{out}");
+    let (code, _o, err) = run(&[
+        "verify-run",
+        "--run-dir",
+        &dir,
+        "--manifest-digest",
+        &"9".repeat(64),
+        "--model",
+        &model,
+    ]);
+    assert_eq!(code, 1);
+    assert!(err.contains("run NOT verified"), "{err}");
+    let (code, _o, err) = run(&[
+        "verify-run",
+        "--run-dir",
+        &dir,
+        "--unclosed",
+        "--manifest-digest",
+        &"9".repeat(64),
+        "--model",
+        &model,
+    ]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("--unclosed checks a run that has no manifest"),
+        "{err}"
+    );
+}
+
+/// Packet WAL-1's acceptance on the binary: `kill -9` of a serving server,
+/// with a request mid-decode, leaves a run record on disk that
+/// `verify-run --unclosed` checks up to its last checkpoint. While it served,
+/// `/healthz` said ok and `/v1/engine` said the engine was alive.
+#[test]
+#[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
+fn a_server_killed_mid_run_leaves_a_record_that_verifies_unclosed() {
+    let (folder, _) = tiny_qwen_folder("wal-kill-model", &real_tokenizer_dir());
+    let model = arg(&folder.0).to_string();
+    let run_dir = Dir::new("wal-kill-run");
+    std::fs::remove_dir_all(&run_dir.0).unwrap();
+    let rd = arg(&run_dir.0).to_string();
+    let mut srv = Server::start(&[
+        "--engine",
+        "reference",
+        "--model",
+        &model,
+        "--tokenizer-dir",
+        &model,
+        "--run-dir",
+        &rd,
+        "--listen",
+        "127.0.0.1:0",
+    ]);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+    let (status, _h, body) = http(addr, "GET", "/healthz", "");
+    assert_eq!(
+        (status.as_str(), body.as_str()),
+        ("HTTP/1.1 200 OK", "ok\n")
+    );
+    let (_s, _h, body) = http(addr, "GET", "/v1/engine", "");
+    let j: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(j["engine"]["alive"], true, "{body}");
+    for seed in 0..3u32 {
+        let body = serde_json::json!({
+            "prompt_tokens": [10, 20, 30 + seed, 40],
+            "max_new_tokens": 6,
+        });
+        let (status, _, body) = http(addr, "POST", "/v1/generate", &body.to_string());
+        assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+    }
+    let checkpoints = run_dir.0.join(om_drive::journal::FILE_CHECKPOINTS);
+    let before = std::fs::metadata(&checkpoints).unwrap().len();
+    // A long request on its own connection; the server dies under it.
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let body = r#"{"prompt_tokens":[11,12,13,14,15],"max_new_tokens":4000}"#;
+        let Ok(mut s) = std::net::TcpStream::connect(addr) else {
+            return;
+        };
+        let _ = write!(
+            s,
+            "POST /v1/generate HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        // Read until the server dies under it.
+        let _ = s.read_to_end(&mut Vec::new());
+    });
+    let want = before + 30 * om_drive::journal::CHECKPOINT_LEN as u64;
+    let start = std::time::Instant::now();
+    while std::fs::metadata(&checkpoints).unwrap().len() < want {
+        assert!(start.elapsed() < std::time::Duration::from_secs(120));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    srv.child.kill().unwrap(); // SIGKILL
+    srv.child.wait().unwrap();
+    assert!(!run_dir.0.join(om_drive::run::FILE_MANIFEST).exists());
+    let (code, out, err) = run(&[
+        "verify-run",
+        "--run-dir",
+        &rd,
+        "--unclosed",
+        "--model",
+        &model,
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("unclosed run verified up to its last checkpoint"),
+        "{out}"
+    );
+    assert!(out.contains("fault: none recorded"), "{out}");
+    eprintln!("{out}");
+}
+
 #[test]
 #[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
 fn the_server_carries_width_costs_across_runs() {
