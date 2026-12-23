@@ -17,7 +17,7 @@ use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MlxSource, Outcome,
 };
 use om_engine_sys::engine::{
-    AttnRead, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
+    AttnRead, Math, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
 };
 use om_ir::core::{
     AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
@@ -96,6 +96,7 @@ fn attach(dir: &Path) -> (EngineSpec, Identity) {
                 moe_path: MoePath::DecodeFast,
                 profile: false,
                 test_arm: TestArm::Off,
+                math: Math::Library,
                 ignored_prefixes: vec!["vision_tower.".to_string()],
             },
             overlap: false,

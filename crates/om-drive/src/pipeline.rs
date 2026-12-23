@@ -252,6 +252,15 @@ fn mlx_engine(
     source: &MlxSource,
     pool: PoolConfig,
 ) -> Result<Engine, OmError> {
+    // Packet FX-5a. Fixed-point math is chosen when the engine is created
+    // (its pools then hold fixed-point words); the other maths are set after
+    // creation by `set_math`. So a source asking for `Fixed` creates the
+    // engine fixed, and the `set_math(Fixed)` that follows asks for the math
+    // it already has.
+    let mut settings = source.settings.clone();
+    if source.math == om_engine_sys::engine::Math::Fixed {
+        settings.math = om_engine_sys::engine::Math::Fixed;
+    }
     om_core::mlx::mlx_engine(
         identity,
         om_core::mlx::MlxCheckpoint {
@@ -262,7 +271,7 @@ fn mlx_engine(
             weights_digest: source.weights_digest,
             kernel_answer: source.kernel_answer,
         },
-        &source.settings,
+        &settings,
         pool,
     )
 }

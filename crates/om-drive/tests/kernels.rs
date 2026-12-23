@@ -295,16 +295,22 @@ fn each_step_names_the_kernels_of_its_own_band() {
 /// SHA-256 of its body's canonical encoding (`StepReceipt::digest`), so the
 /// fold of every entry's kind and digest pins every deterministic byte the log
 /// holds, in order, and nothing that is measured.
+///
+/// Renewed for packet FX-5a (2026-12-23): a receipt hashes RT_ABI_VERSION,
+/// which went from 3 to 4. Previous folds: recurrent=false
+/// 17a2cfdde14f92bf1f8e62db0e985551edf8f930ea6e41aa012135a706c76c12,
+/// recurrent=true
+/// 679b7398f75ebd9a1674ddf5914c64ed4c9092f9791861b02631311612b4ab72.
 const UNBOUND_RECEIPTS: [(bool, usize, &str); 2] = [
     (
         false,
         155,
-        "17a2cfdde14f92bf1f8e62db0e985551edf8f930ea6e41aa012135a706c76c12",
+        "01f590523afe4e835aead32929e36053839b97cfa2c408d2b322cc120ede2cc3",
     ),
     (
         true,
         195,
-        "679b7398f75ebd9a1674ddf5914c64ed4c9092f9791861b02631311612b4ab72",
+        "672b84a7e3fdb2f88de65dfd0791313f3b9e5ca36afd84e49a845c69d2974405",
     ),
 ];
 

@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 mod decode_loop;
 mod fed;
+mod fixed;
 mod history;
 mod mlx2;
 mod verify_m;
@@ -445,6 +446,9 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("mlx2") {
         mlx2::main(&args[2..]);
     }
+    if args.get(1).map(String::as_str) == Some("fixed") {
+        fixed::main(&args[2..]);
+    }
     if args.get(1).map(String::as_str) == Some("decode") {
         decode_loop::main(&args[2..]);
     }
@@ -505,6 +509,7 @@ fn main() {
         moe_path: MoePath::DecodeFast,
         profile,
         test_arm: om_engine_sys::engine::TestArm::Off,
+        math: om_engine_sys::engine::Math::Library,
         ignored_prefixes: ignored.clone(),
     };
     let engine = Engine::mlx(

@@ -325,10 +325,14 @@ struct rt_engine {
           ctx(c) {
         shape = rt::model_shape(model.desc);
         layout = rt::kv_layout(model.desc, p.page_tokens);
-        if (layout.page_floats() != executor->page_floats())
+        // ABI v4: the math the engine is created with (rt_mlx_settings.math). Under RT_MATH_FIXED the pools are
+        // opaque storage sized for FX words (packet FX-5a), and the layout check counts those.
+        if (settings) math = settings->math;
+        if (layout.page_elements(math) != executor->page_floats())
             rt::fail(RT_INTERNAL, Diag("engine: executor page size disagrees with the KV layout")
+                                      .kv("math", math)
                                       .kv("executor_page_floats", executor->page_floats())
-                                      .kv("layout_page_floats", layout.page_floats()));
+                                      .kv("layout_page_elements", layout.page_elements(math)));
         const auto key = rt::ContentKey::from_os();  // this engine's own, in memory only (packet SV-7b)
         pages.set_content_key(key);
         snapshots.set_content_key(key);
@@ -1227,10 +1231,19 @@ int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err) {
     static const char kSite[] = "rt_engine_set_math";
     if (!engine) return null_arg(err, kSite, "engine");
     return guarded(err, kSite, [&] {
-        if (mode != RT_MATH_LIBRARY && mode != RT_MATH_PINNED && mode != RT_MATH_EXACT)
+        if (mode != RT_MATH_LIBRARY && mode != RT_MATH_PINNED && mode != RT_MATH_EXACT && mode != RT_MATH_FIXED)
             rt::fail(RT_INVALID_ARGUMENT,
-                     Diag("mode: need RT_MATH_LIBRARY, RT_MATH_PINNED or RT_MATH_EXACT").kv("got", mode));
+                     Diag("mode: need RT_MATH_LIBRARY, RT_MATH_PINNED, RT_MATH_EXACT or RT_MATH_FIXED").kv("got", mode));
         std::lock_guard<std::mutex> lk(engine->mu);
+        // Packet FX-5a: RT_MATH_FIXED sizes the pools, so it is chosen at creation and never changed after.
+        if (mode == RT_MATH_FIXED && engine->math != RT_MATH_FIXED)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: RT_MATH_FIXED is chosen at creation: create the engine with "
+                                               "rt_mlx_settings.math = RT_MATH_FIXED")
+                                              .kv("math", engine->math));
+        if (engine->math == RT_MATH_FIXED && mode != RT_MATH_FIXED)
+            rt::fail(RT_UNSUPPORTED, Diag("mode: the engine was created with RT_MATH_FIXED; its pools hold "
+                                          "fixed-point words and its math does not change")
+                                         .kv("asked", mode));
         if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
         if (engine->submitted != 0)
             rt::fail(RT_BUSY, Diag("the math is fixed once a plan has been submitted")
@@ -2005,6 +2018,9 @@ int32_t rt_kv_slot_get(const rt_engine* engine, uint32_t index, rt_kv_slot_desc*
             rt::fail(RT_INVALID_ARGUMENT, Diag("index: KV slot out of range")
                                               .kv("got", index)
                                               .kv("slot_count", engine->layout.slots.size()));
+        if (engine->math == RT_MATH_FIXED)
+            rt::fail(RT_UNSUPPORTED, "rt_kv_slot_get: the engine was created with RT_MATH_FIXED; its K/V rows are "
+                                     "fixed-point words and base_float names no element of them");
         const rt::KvSlot& s = engine->layout.slots[index];
         rt_kv_slot_desc d{};
         d.base_float = s.base;
@@ -2016,6 +2032,14 @@ int32_t rt_kv_slot_get(const rt_engine* engine, uint32_t index, rt_kv_slot_desc*
 }
 
 namespace {
+// Packet FX-5a: under RT_MATH_FIXED the pools hold fixed-point words; a call that reads or writes them as float32
+// would interpret them, and is refused. The raw calls copy the bytes as they are.
+void refuse_floats_under_fixed(const rt_engine* engine, const char* site) {
+    if (engine->math == RT_MATH_FIXED)
+        rt::fail(RT_UNSUPPORTED, Diag(std::string(site) + ": the engine was created with RT_MATH_FIXED; its pools "
+                                      "hold fixed-point words, not floats (use the _raw call)"));
+}
+
 void check_floats(uint64_t got, uint64_t want, const char* unit) {
     if (got != want)
         rt::fail(RT_INVALID_ARGUMENT, Diag("floats: element count does not match the engine layout")
@@ -2031,6 +2055,7 @@ int32_t rt_page_read(rt_engine* engine, rt_page_ref page, float* out, uint64_t f
     if (!out) return null_arg(err, kSite, "out");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
+        refuse_floats_under_fixed(engine, "rt_page_read");
         check_floats(floats, engine->pages.page_floats(), "page");
         engine->pages.check_unpinned(page);
         engine->pages.read_floats(page, out, floats);
@@ -2043,6 +2068,7 @@ int32_t rt_page_write(rt_engine* engine, rt_page_ref page, const float* in, uint
     if (!in) return null_arg(err, kSite, "in");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
+        refuse_floats_under_fixed(engine, "rt_page_write");
         check_floats(floats, engine->pages.page_floats(), "page");
         engine->pages.check_unpinned(page);
         pools_will_change(engine);
@@ -2056,6 +2082,7 @@ int32_t rt_snapshot_read(rt_engine* engine, rt_snapshot_ref snap, float* out, ui
     if (!out) return null_arg(err, kSite, "out");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
+        refuse_floats_under_fixed(engine, "rt_snapshot_read");
         check_floats(floats, engine->snapshots.floats_per_snapshot(), "snapshot");
         engine->snapshots.check_unpinned(snap);
         engine->snapshots.read_floats(snap, out, floats);
@@ -2068,6 +2095,7 @@ int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* 
     if (!in) return null_arg(err, kSite, "in");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
+        refuse_floats_under_fixed(engine, "rt_snapshot_write");
         check_floats(floats, engine->snapshots.floats_per_snapshot(), "snapshot");
         engine->snapshots.check_write(snap);
         pools_will_change(engine);

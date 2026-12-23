@@ -473,6 +473,13 @@ fn a_version_2_manifest_is_refused_by_its_version() {
 /// 5ff2275 wrote for this run (the core and regulator heads hold measured
 /// times and are not pinned). The forward log records what the build links,
 /// so base wrote another one with `mlx`.
+///
+/// Renewed for packet FX-5a (2026-12-23): `RT_ABI_VERSION` went from 3 to 4.
+/// Every plan's bytes carry it and every receipt hashes it, so the decision
+/// and input heads moved, with and without an activation alike. Previous
+/// input head bc1c9f5a84674e9bf13c6b7fa32b33bd28e4bedbc8f670ce34d9bc081cf503bc,
+/// decision head
+/// 858823caa185b367096f99b56a4c5538b5ff2aa8493dd811e31aeccca98c0398.
 #[test]
 fn the_digests_of_what_did_not_change_are_the_base_commits() {
     let f = Fixture::new(false);
@@ -498,11 +505,11 @@ fn the_digests_of_what_did_not_change_are_the_base_commits() {
             ),
             (
                 m.heads.input,
-                "bc1c9f5a84674e9bf13c6b7fa32b33bd28e4bedbc8f670ce34d9bc081cf503bc",
+                "b8ec0ba92e1be2e1aff929319f1003f954e74b0152e3461a92b4c28828e453d5",
             ),
             (
                 m.heads.decision,
-                "858823caa185b367096f99b56a4c5538b5ff2aa8493dd811e31aeccca98c0398",
+                "25723b4e6cb138204bf92204f5860d2e1bff3a2a59dec849d27bcfe29b72548b",
             ),
             (m.heads.forward, forward),
         ] {

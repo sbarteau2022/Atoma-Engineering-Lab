@@ -66,6 +66,11 @@ mx::array paged_sdpa_rows(const mx::array&, const mx::array&, const mx::array&, 
     no_kernel("paged_sdpa_rows");
 }
 
+mx::array paged_sdpa_streams(const mx::array&, const mx::array&, const mx::array&, const PagedKvStreams&, float,
+                             const std::string&, mx::StreamOrDevice) {
+    no_kernel("paged_sdpa_streams");
+}
+
 void paged_sdpa_print_pipeline_maxima() { std::printf("paged_sdpa: no pipelines (backend=%s)\n", kMlxBackendName); }
 
 }  // namespace rt
