@@ -30,7 +30,16 @@
 
 namespace rt {
 
-#if defined(RT_MLX_DEVICE_CPU)
+#if defined(RT_METAL_TEXT)
+// The Metal text capture (native/rt/tests/metal_text_capture.cpp): the Metal paths are taken and their kernels are
+// recorded, never run. The arrays sit on MLX's CPU backend. No engine build sets this.
+#if !defined(RT_MLX_DEVICE_CPU)
+#error "rt_mlx_device.h: RT_METAL_TEXT is for the CPU build of the test suites (RT_MLX_DEVICE_CPU)"
+#endif
+inline constexpr bool kMlxMetal = true;
+inline constexpr const char* kMlxBackendName = "metal-text";
+inline mlx::core::Device mlx_device() { return mlx::core::Device(mlx::core::Device::cpu); }
+#elif defined(RT_MLX_DEVICE_CPU)
 inline constexpr bool kMlxMetal = false;
 inline constexpr const char* kMlxBackendName = "mlx-cpu";
 inline mlx::core::Device mlx_device() { return mlx::core::Device(mlx::core::Device::cpu); }
