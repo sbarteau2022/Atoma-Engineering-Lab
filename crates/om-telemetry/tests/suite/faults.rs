@@ -158,9 +158,10 @@ fn an_older_schema_version_is_refused_naming_both_versions() {
     // Packet LOOP-2 moved the schema to version 2, packet CTX-1b to
     // version 3, packet CTX-2 to version 4, packet HAR-TURN to version 5
     // packet CODE-4 to version 6, packet HAR-YIELD to version 7, packet
-    // HAR-LATE to version 8 and packet LIB-PORT to version 9: versions 1 to
-    // 8 are now the older ones, and 10 the next newer.
-    for found in [0i64, 1, 2, 3, 4, 5, 6, 7, 8, 10, 99] {
+    // HAR-LATE to version 8, packet LIB-PORT to version 9 and packet COORD-1
+    // to version 10: versions 1 to 9 are now the older ones, and 11 the next
+    // newer.
+    for found in [0i64, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 99] {
         let root = TempDir::new("version");
         let (db, folders) = indexed(&root);
         sql(&db, &format!("PRAGMA user_version = {found}"));

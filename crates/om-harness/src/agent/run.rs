@@ -273,8 +273,8 @@ use super::code::{self, CodePort, CodeRefusal};
 use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
-    Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelPort, RunControl, ToolPort,
-    TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
+    BusPort, Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelPort, RunControl,
+    ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 use super::shown;
 use super::sitrep::{self, SitrepFacts};
@@ -284,16 +284,20 @@ use crate::executor::CallLimits;
 use crate::store::DeliverableStore;
 use crate::tool::args_digest;
 use om_ir::harness::{Budget, Command, Digest32, Dispatch, Ended, GrantUse, RefusalKind, ToolCall};
+use om_ir::harness_loop::bus::{
+    Ask, AskKind, BusBody, BusMessage, CallAt, Proposal, Trigger, Verdict, MAX_FAILED_CALLS,
+    MAX_PROPOSAL_LIST,
+};
 use om_ir::harness_loop::{
     decode_span, encode_note, encode_span, note_fields, tool_dispatch, ArchivePolicy, ArgValue,
     AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, CodeFault, Confinement,
-    Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint, LibraryFault,
-    LivePolicy, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelFailureKind,
-    ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen, ParamType, PathFault,
-    ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy, SkipCause, SummaryLabel,
-    SummaryRecord, TextYieldBody, TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnFrom,
-    TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES,
-    MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
+    CoordPolicy, Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint,
+    LibraryFault, LivePolicy, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message,
+    ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen,
+    OnSilence, ParamType, PathFault, ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy,
+    SkipCause, SummaryLabel, SummaryRecord, TextYieldBody, TokenCeiling, ToolDecl, ToolTarget,
+    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES,
+    MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 
@@ -420,6 +424,12 @@ pub enum FaultSite {
     /// entry records `source_failed` and the run closes
     /// `turn_source_failed`).
     TextYield,
+    /// The coordinator's bus (packet COORD-1): the run's done message,
+    /// sent after the `Close` entry, could not be sent. The chain is
+    /// whole; the coordinator learns the run closed from its chain. Or
+    /// (packet COORD-3) the bus's tap could not take an entry: the chain
+    /// is whole, and the next read of the bus stops the run.
+    Bus,
 }
 
 /// What a turn decided about the run.
@@ -545,6 +555,68 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// one ([`Self::rider_target`]): once a request has carried the result,
     /// changing it would rewrite what was sent.
     rider_open: bool,
+    /// Packet COORD-1: present only under a coordination policy.
+    coord: Option<Coord<'a>>,
+}
+
+/// What the loop keeps of the coordinator's bus and the redesigns (packet
+/// COORD-1). Everything here follows from the chain: replay rebuilds it.
+struct Coord<'a> {
+    bus: &'a mut dyn BusPort,
+    policy: CoordPolicy,
+    /// The digest of the run's `Open` receipt: the `run` of every message.
+    run: Digest32,
+    /// Up messages sent, and down messages taken in.
+    sent: u32,
+    taken: u32,
+    /// Redesigns minted so far.
+    redesigns: u32,
+    /// The redesign in progress.
+    due: Option<Due>,
+    /// Each proposal sent: the SHA-256 of its approach text and the digest
+    /// of its message.
+    proposals: Vec<(Digest32, Digest32)>,
+    /// The proposal whose pause ended in silence, so a late answer to it
+    /// is kept and not acted on.
+    settled_by_silence: Option<Digest32>,
+    /// `stalled_total` when the stall allowance last began.
+    stall_base: u32,
+    /// Same-approach refusals since the last redesign was answered.
+    same_refusals: u32,
+    /// Nudges taken in, for their notice numbers.
+    nudges: u32,
+    /// Notices waiting for the next turn's lead, in order.
+    notices: std::collections::VecDeque<(NoticeRole, Vec<u8>)>,
+    /// A trigger found in this turn, minted after its receipt.
+    trigger: Option<Trigger>,
+    /// The proposal sent in this turn, whose `Outbox` entry follows its
+    /// receipt: the message digest and its sequence number.
+    outbox: Option<(Digest32, u32)>,
+    /// The failed calls since the last attempt that moved, oldest first, at
+    /// most [`MAX_FAILED_CALLS`].
+    failed_calls: Vec<CallAt>,
+    /// The memory commit answers of the run, in order.
+    commits: Vec<Digest32>,
+    /// The call (turn, index) of an attempt that moved and cleared
+    /// `failed_calls`, until its own record is fed.
+    moved_at: Option<(u32, u32)>,
+    /// A hard trigger fired past the redesign limit: the run closes
+    /// `Stalled`.
+    exhausted: bool,
+    /// Packet COORD-3: the entries handed to the bus's tap so far.
+    tapped: usize,
+    /// Packet COORD-3: why the tap could not take an entry; the next read
+    /// of the bus stops the run with it.
+    tap_fault: Option<String>,
+}
+
+/// A redesign in progress.
+struct Due {
+    number: u32,
+    /// The research and hypothesis records the run held when it began.
+    marks: (usize, usize),
+    /// The digest of its proposal's message, once sent.
+    sent: Option<Digest32>,
 }
 
 /// What the loop keeps of one attempt at the gate.
@@ -651,6 +723,7 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
         turns: None,
         code: None,
         library: None,
+        bus: None,
     };
     open(plan, model, tools, control, store, ports)?.run()
 }
@@ -686,6 +759,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         turns,
         code,
         library,
+        bus,
     } = ports;
     let parts = plan.parts();
     let turn_port = match parts.policy.turns.as_ref().map(|t| &t.source) {
@@ -841,16 +915,66 @@ fn open<'a, S: DeliverableStore + ?Sized>(
             Some((port, found))
         }
     };
+    // Packet COORD-1: a plan with a coordination policy is run with a bus
+    // and a plan without one never is.
+    let bus = match (&parts.policy.coord, bus) {
+        (None, None) => None,
+        (None, Some(_)) => {
+            return Err(LoopAbort::unopened(refuse(
+                "a bus port was given and the plan has no coordination policy",
+                "coord=none",
+            )))
+        }
+        (Some(c), None) => {
+            return Err(LoopAbort::unopened(refuse(
+                "the plan has a coordination policy and no bus port was given",
+                format!("agent={}", String::from_utf8_lossy(&c.agent)),
+            )))
+        }
+        (Some(c), Some(port)) => {
+            if port.identity() == Digest32::ZERO {
+                return Err(LoopAbort::unopened(refuse(
+                    "the bus port names an all-zero identity",
+                    format!("agent={}", String::from_utf8_lossy(&c.agent)),
+                )));
+            }
+            Some((port, c.clone()))
+        }
+    };
     let head = vec![
         Message::System(parts.system.clone()),
         Message::User(parts.task.clone()),
     ];
     let pinned = span_digest(&head).map_err(LoopAbort::unopened)?;
     let mut log = LoopLog::empty();
-    log.mint(EntryKind::Open {
+    let opened = log.mint(EntryKind::Open {
         plan: sha256(&plan.encode()),
         model: identity,
         window,
+    });
+    let run_id = log.entries()[opened].digest();
+    let coord = bus.map(|(bus, policy)| Coord {
+        bus,
+        policy,
+        run: run_id,
+        sent: 0,
+        taken: 0,
+        redesigns: 0,
+        due: None,
+        proposals: Vec::new(),
+        settled_by_silence: None,
+        stall_base: 0,
+        same_refusals: 0,
+        nudges: 0,
+        notices: std::collections::VecDeque::new(),
+        trigger: None,
+        outbox: None,
+        failed_calls: Vec::new(),
+        commits: Vec::new(),
+        moved_at: None,
+        exhausted: false,
+        tapped: 0,
+        tap_fault: None,
     });
     // Packet HAR-TURN: under a turn policy the task is user turn 1, received
     // at open; its entry comes right after `Open`.
@@ -932,6 +1056,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         pending_user: None,
         rider_open: false,
         turns_over: None,
+        coord,
     })
 }
 
@@ -966,14 +1091,72 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
         };
         let summary = self.close_summary(outcome)?;
-        self.log.mint(EntryKind::Close {
+        self.mint(EntryKind::Close {
             outcome,
             turns: self.completed,
             tool_calls: self.tool_calls,
             tokens: self.tokens,
             summary,
         });
+        self.send_done();
         Ok(outcome)
+    }
+
+    /// Mints one entry and, under a coordination policy, hands every entry
+    /// not yet handed to the bus's tap (packet COORD-3): the first mint
+    /// after the run opened hands the `Open` entry (and the `UserTurn`
+    /// minted with it) too.
+    fn mint(&mut self, kind: EntryKind) -> usize {
+        let index = self.log.mint(kind);
+        self.tap();
+        index
+    }
+
+    /// Hands the entries not yet handed to the tap, in order. The first
+    /// that cannot be handed stops the tap and is kept as a fault; the next
+    /// read of the bus stops the run with it.
+    fn tap(&mut self) {
+        let Some(c) = self.coord.as_mut() else {
+            return;
+        };
+        if c.tap_fault.is_some() {
+            return;
+        }
+        while c.tapped < self.log.len() {
+            if let Err(e) = c.bus.sealed(&self.log.entries()[c.tapped]) {
+                let text = format!("the tap could not take entry {}: {e}", c.tapped);
+                c.tap_fault = Some(text.clone());
+                self.fault(FaultSite::Bus, text);
+                return;
+            }
+            c.tapped += 1;
+        }
+    }
+
+    /// Packet COORD-1: the done message after the `Close` entry, its head
+    /// that entry's digest and its count the chain's length. A bus that
+    /// cannot take it is a fault beside the chain, never a chain change.
+    fn send_done(&mut self) {
+        let Some(c) = self.coord.as_mut() else {
+            return;
+        };
+        let message = BusMessage {
+            agent: c.policy.agent.clone(),
+            run: c.run,
+            seq: c.sent + 1,
+            body: BusBody::Done {
+                head: self.log.head(),
+                entries: self.log.len() as u64,
+            },
+        };
+        let sent = message.encode().and_then(|bytes| c.bus.send(&bytes));
+        match sent {
+            Ok(()) => c.sent += 1,
+            Err(e) => self.fault(
+                FaultSite::Bus,
+                format!("the done message could not be sent: {e}"),
+            ),
+        }
     }
 
     /// Keeps the words of a failure the chain records by kind.
@@ -1000,7 +1183,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// One reading of the run control, recorded before it is acted on.
     fn read(&mut self, point: InputPoint) {
         let reading = self.control.read();
-        self.log.mint(EntryKind::Input {
+        self.mint(EntryKind::Input {
             turn: self.turn_number(),
             point,
             elapsed_millis: reading.elapsed_millis,
@@ -1030,7 +1213,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         }
         self.read(InputPoint::AfterModel(attempt));
         if let Some(request_id) = self.model.served_id() {
-            self.log.mint(EntryKind::Served {
+            self.mint(EntryKind::Served {
                 turn: self.turn_number(),
                 attempt,
                 request_id,
@@ -1039,10 +1222,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     }
 
     /// The reading after call `index` returned from a port. Hooks only.
-    fn after_tool(&mut self, index: u32) {
+    fn after_tool(&mut self, index: u32) -> Result<(), OmError> {
         if self.hooks() {
             self.read(InputPoint::AfterTool(index));
+            self.poll_bus()?;
         }
+        Ok(())
     }
 
     fn close_summary(&mut self, outcome: LoopOutcome) -> Result<Option<SummaryRecord>, OmError> {
@@ -1071,9 +1256,16 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if self.completed >= budget.max_turns {
             return Ok(After::Stop(LoopOutcome::TurnLimit));
         }
+        if let Some(outcome) = self.pause()? {
+            return Ok(After::Stop(outcome));
+        }
         self.read(InputPoint::TurnStart);
+        self.poll_bus()?;
         if self.cancelled {
             return Ok(After::Stop(LoopOutcome::Cancelled));
+        }
+        if self.coord.as_ref().is_some_and(|c| c.exhausted) {
+            return Ok(After::Stop(LoopOutcome::Stalled));
         }
         if self.out_of_time {
             self.summary_turn()?;
@@ -1128,7 +1320,10 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
         }
         self.check_pinned()?;
-        let lead = self.lead_notice();
+        let lead = match self.coord_notice() {
+            Some(role) => Some(role),
+            None => self.lead_notice(),
+        };
         self.normal_turn(lead)
     }
 
@@ -1203,7 +1398,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         self.pinned_len += 1;
         self.messages.splice(start..cut, [pointer]);
         self.archives.push((digest, span.len() as u32));
-        self.log.mint(EntryKind::Archive {
+        self.mint(EntryKind::Archive {
             turn: self.turn_number(),
             index,
             span: digest,
@@ -1308,7 +1503,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
             }
         };
-        self.log.mint(EntryKind::Reset(ResetBody {
+        self.mint(EntryKind::Reset(ResetBody {
             turn: self.turn_number(),
             number,
             facts: facts_digest,
@@ -1325,7 +1520,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         self.messages.truncate(1);
         self.rider_open = false;
         if let Some(h) = &handing {
-            self.log.mint(EntryKind::Handed(HandedBody {
+            self.mint(EntryKind::Handed(HandedBody {
                 reset: number,
                 graph: h.graph,
                 entries: h.entries,
@@ -1564,7 +1759,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     }
 
     fn mint_turn(&mut self, body: TurnBody) -> Result<(), OmError> {
-        let index = self.log.mint(EntryKind::Turn(body));
+        let index = self.mint(EntryKind::Turn(body));
         crate::trace::record_turn(&self.log, index)?;
         self.completed += 1;
         Ok(())
@@ -1701,7 +1896,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 body.tool_calls_total = self.tool_calls;
                 body.idle_turns = self.idle;
                 self.mint_turn(body)?;
-                Ok(after)
+                self.after_receipt(after)
             }
         }
     }
@@ -2108,6 +2303,41 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
             _ => text,
         };
+        // Packet COORD-1: the failed calls a proposal lists. The refusals
+        // of the redesign itself and the propose tool's answers are not
+        // failures of the work, and the call of an attempt that moved (which
+        // cleared the list) is not one either.
+        let propose = self.propose_name();
+        if let Some(c) = self.coord.as_mut() {
+            let moved_here = c.moved_at.take() == Some((body.turn, body.calls.len() as u32));
+            let failed = match &record.disposition {
+                _ if moved_here || native.call.name == propose => false,
+                Disposition::Refused(
+                    CallRefusal::RedesignDue { .. }
+                    | CallRefusal::SameProposal { .. }
+                    | CallRefusal::ProposalNotDue,
+                ) => false,
+                Disposition::Refused(_)
+                | Disposition::Gated { .. }
+                | Disposition::ExecutorFailed { .. }
+                | Disposition::MemoryFailed { .. }
+                | Disposition::LibraryFailed { .. }
+                | Disposition::FinishRefused { .. } => true,
+                Disposition::Ran { ended, .. } => {
+                    !matches!(ended, Ended::Exited(0) | Ended::ToolReturned)
+                }
+                _ => false,
+            };
+            if failed {
+                if c.failed_calls.len() == MAX_FAILED_CALLS {
+                    c.failed_calls.remove(0);
+                }
+                c.failed_calls.push(CallAt {
+                    turn: body.turn,
+                    call: body.calls.len() as u32,
+                });
+            }
+        }
         body.calls.push(record);
         self.messages.push(Message::ToolResult {
             call_id: native.call.id.clone(),
@@ -2235,6 +2465,28 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 ));
             }
         }
+        // Packet COORD-1: while a redesign is due or its proposal awaits
+        // its answer, what builds, runs or ends is refused; reading and
+        // thinking stay open.
+        if let Some(due) = self.coord.as_ref().and_then(|c| c.due.as_ref()) {
+            let closed = matches!(
+                decl.target,
+                ToolTarget::Finish
+                    | ToolTarget::Yield
+                    | ToolTarget::Process(_)
+                    | ToolTarget::Tool(_)
+                    | ToolTarget::MemoryCommit
+            );
+            if closed {
+                return Ok(refused(
+                    CallRefusal::RedesignDue {
+                        redesign: due.number,
+                    },
+                    raw,
+                    shown::redesign_due_text(due.number, due.sent.is_some(), self.propose_name()),
+                ));
+            }
+        }
         let (values, forward) = match &native.args {
             CallArgs::Malformed(fault) => {
                 return Ok(refused(
@@ -2326,7 +2578,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     None => None,
                     Some(_) => match self.attempt_terms(values, &summary)? {
                         Ok(terms) => Some(terms),
-                        Err((reason, text)) => return Ok(refused(reason, raw, text)),
+                        Err((reason, text)) => {
+                            if matches!(reason, CallRefusal::SameApproach { .. }) {
+                                self.same_approach_refused();
+                            }
+                            return Ok(refused(reason, raw, text));
+                        }
                     },
                 };
                 let summary_digest = self.store.put(&summary)?;
@@ -2364,7 +2621,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         )
                     })?
                 };
-                self.after_tool(index);
+                self.after_tool(index)?;
                 match answer {
                     VerifyAnswer::Pass(bytes) => {
                         let pass = self.store.put(&bytes)?;
@@ -3026,7 +3283,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     MemoryOp::Commit => port.commit(text, receipt, &sources),
                     MemoryOp::Recall => port.recall(text, limit),
                 };
-                self.after_tool(index);
+                self.after_tool(index)?;
                 let checked = answered.and_then(|answer| {
                     let fits = match (&answer, op) {
                         (MemoryAnswer::Committed { .. }, MemoryOp::Commit) => true,
@@ -3053,6 +3310,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         } = answer
                         {
                             self.new_entries += 1;
+                        }
+                        if let (MemoryOp::Commit, Some(c)) = (op, self.coord.as_mut()) {
+                            c.commits.push(digest);
                         }
                         let full = shown::memory_text(&answer);
                         let text = shown::clip(
@@ -3127,7 +3387,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 };
                 let library = *library;
                 let answered = port.query(query, policy.max_hits);
-                self.after_tool(index);
+                self.after_tool(index)?;
                 let checked = answered.and_then(|answer| {
                     if answer.library != library {
                         return Err(LibraryError::new(
@@ -3191,6 +3451,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         ))
                     }
                 }
+            }
+            ToolTarget::Propose => {
+                let (disposition, text) = match self.propose(values)? {
+                    Ok(done) => done,
+                    Err((reason, text)) => return Ok(refused(reason, raw, text)),
+                };
+                Ok((record(raw, disposition, &text), text))
             }
             ToolTarget::Process(process) => {
                 // Arguments after the fixed ones: one per declared parameter,
@@ -3266,7 +3533,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         ));
                     }
                 };
-                self.log.mint(EntryKind::Intent {
+                self.mint(EntryKind::Intent {
                     turn: self.turn_number(),
                     call: index,
                     executor,
@@ -3285,7 +3552,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     wall_millis: wall,
                 };
                 let dispatched = self.tools.call_process(&command, &budget);
-                self.after_tool(index);
+                self.after_tool(index)?;
                 self.after_dispatch(
                     index,
                     id,
@@ -3337,7 +3604,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         ordinal,
                     }),
                 );
-                self.log.mint(EntryKind::Intent {
+                self.mint(EntryKind::Intent {
                     turn: self.turn_number(),
                     call: index,
                     executor,
@@ -3356,7 +3623,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     args: forward.clone(),
                 };
                 let dispatched = self.tools.call_tool(executor, &tool_call, &limits);
-                self.after_tool(index);
+                self.after_tool(index)?;
                 self.after_dispatch(
                     index,
                     id,
@@ -3439,7 +3706,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 let id = *id;
                 let answered = port.next_turn(asked, reply);
                 if let Some(index) = call {
-                    self.after_tool(index);
+                    self.after_tool(index)?;
                 }
                 match answered {
                     Err(e) => Err(format!(
@@ -3478,7 +3745,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         Ok(match answer {
             Ok(Some((text, from))) => {
                 let digest = self.store.put(&text)?;
-                self.log.mint(EntryKind::UserTurn(UserTurnBody {
+                self.mint(EntryKind::UserTurn(UserTurnBody {
                     index: asked,
                     after_turn: self.turn_number(),
                     text: digest,
@@ -3525,7 +3792,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             Ok(None) => YieldNext::Ended,
             Err(_) => YieldNext::SourceFailed,
         };
-        self.log.mint(EntryKind::TextYield(TextYieldBody {
+        self.mint(EntryKind::TextYield(TextYieldBody {
             turn: self.turn_number(),
             user_turn: current,
             reply: reply_digest,
@@ -3554,6 +3821,527 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             .turns
             .as_ref()
             .is_some_and(|t| t.text_yields)
+    }
+
+    // ------------------------------------------- the bus (packet COORD-1)
+
+    /// The name of the plan's propose tool (empty under a plan with none,
+    /// which never shows it).
+    fn propose_name(&self) -> &'a [u8] {
+        let plan: &'a LoopPlan = self.plan;
+        plan.parts()
+            .tools
+            .iter()
+            .find(|t| matches!(t.target, ToolTarget::Propose))
+            .map(|t| t.offer.name.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// Reads the bus: a poll, or a wait of `wait` milliseconds. A bus that
+    /// cannot be read stops the run: what the coordinator sent is not
+    /// known, and a guess would be a decision the chain cannot hold.
+    fn bus_take(&mut self, wait: Option<u64>) -> Result<Vec<Vec<u8>>, OmError> {
+        let turn = self.turn_number();
+        let Some(c) = self.coord.as_mut() else {
+            return Ok(Vec::new());
+        };
+        if let Some(why) = &c.tap_fault {
+            return Err(refuse(
+                "the bus's tap could not take an entry of the chain, so the coordinator cannot read this run past it",
+                format!("turn={turn}, cause={why}"),
+            ));
+        }
+        let got = match wait {
+            Some(millis) => c.bus.wait(millis),
+            None => c.bus.poll(),
+        };
+        got.map_err(|e| {
+            refuse(
+                "the bus could not be read, so the run cannot know what the coordinator sent",
+                format!(
+                    "turn={turn}, wait={}, cause={e}",
+                    wait.map_or("poll".to_string(), |w| w.to_string())
+                ),
+            )
+        })
+    }
+
+    /// Takes in what a read of the bus gave: each message decoded, checked
+    /// against the run's envelope (its agent, its run, the next sequence
+    /// number, a down body), stored by digest and named in an `Inbox`
+    /// entry, in arrival order. A message that breaks a rule stops the
+    /// run, naming the rule.
+    fn take_in(&mut self, raw: Vec<Vec<u8>>) -> Result<Vec<(Digest32, BusMessage)>, OmError> {
+        let mut taken = Vec::with_capacity(raw.len());
+        for bytes in raw {
+            let turn = self.turn_number();
+            let Some(c) = self.coord.as_mut() else {
+                return Err(refuse(
+                    "a bus message was taken in under a plan with no coordination policy",
+                    format!("turn={turn}"),
+                ));
+            };
+            let message = BusMessage::decode(&bytes).map_err(|e| {
+                refuse(
+                    "a message from the bus is not a bus message",
+                    format!("turn={turn}, len={}, cause={e}", bytes.len()),
+                )
+            })?;
+            if message.agent != c.policy.agent
+                || message.run != c.run
+                || message.seq != c.taken + 1
+                || message.body.is_up()
+            {
+                return Err(refuse(
+                    "a message from the bus is not the next down message of this run (its agent, run, sequence number or direction differ)",
+                    format!(
+                        "turn={turn}, agent={}, run={}, seq={}, expected_seq={}, body=0x{:02x}",
+                        String::from_utf8_lossy(&message.agent),
+                        message.run,
+                        message.seq,
+                        c.taken + 1,
+                        message.body.tag()
+                    ),
+                ));
+            }
+            c.taken += 1;
+            let seq = c.taken;
+            let digest = self.store.put(&bytes)?;
+            self.mint(EntryKind::Inbox {
+                message: digest,
+                body: message.body.tag(),
+                seq,
+            });
+            taken.push((digest, message));
+        }
+        Ok(taken)
+    }
+
+    /// What every down message but an answer does when it is taken in: a
+    /// nudge waits as a notice, an order is a hard trigger unless a
+    /// redesign is already in progress (then it is only recorded), a
+    /// cancel is the run control's cancel. An answer is the pause's.
+    fn take_other(&mut self, digest: Digest32, body: BusBody) -> Result<(), OmError> {
+        let turn = self.turn_number();
+        match body {
+            BusBody::Nudge { signal, text, .. } => {
+                if let Some(c) = self.coord.as_mut() {
+                    c.nudges += 1;
+                    let role = NoticeRole::Nudge(c.nudges);
+                    c.notices
+                        .push_back((role, shown::nudge_text(signal, &text).into_bytes()));
+                }
+                Ok(())
+            }
+            BusBody::Order { .. } => {
+                if self.coord.as_ref().is_some_and(|c| c.due.is_none()) {
+                    self.hard_trigger(Trigger::Ordered { order: digest });
+                }
+                Ok(())
+            }
+            BusBody::Cancel => {
+                self.cancelled = true;
+                Ok(())
+            }
+            BusBody::Answer { proposal, .. } => {
+                // A late answer to the proposal whose pause ended in
+                // silence is kept and not acted on: the run already went
+                // on as its silence rule says.
+                let late = self
+                    .coord
+                    .as_ref()
+                    .is_some_and(|c| c.settled_by_silence == Some(proposal));
+                if late {
+                    return Ok(());
+                }
+                Err(refuse(
+                    "an answer came while no proposal of this run awaits one",
+                    format!("turn={turn}, proposal={proposal}, message={digest}"),
+                ))
+            }
+            BusBody::Proposal(_) | BusBody::Done { .. } => Err(refuse(
+                "an up message was taken in from the bus",
+                format!("turn={turn}, message={digest}"),
+            )),
+        }
+    }
+
+    /// Takes in what a poll of the bus gives, at a recorded read point
+    /// (the turn start, and after each tool when the plan asks for hooks),
+    /// only under a plan whose coordination policy takes nudges.
+    fn poll_bus(&mut self) -> Result<(), OmError> {
+        if !self.coord.as_ref().is_some_and(|c| c.policy.nudges) {
+            return Ok(());
+        }
+        let raw = self.bus_take(None)?;
+        for (digest, message) in self.take_in(raw)? {
+            self.take_other(digest, message.body)?;
+        }
+        Ok(())
+    }
+
+    /// The pause after a proposal was sent (packet COORD-1). The model is
+    /// not asked. The bus is waited on, the reading recorded at
+    /// `AwaitAnswer`, what came in taken in, and then the answer decides:
+    /// approve or amend give a fresh stall allowance (and, under a phased
+    /// plan, the phases start over), stop closes the run `Halted`; with no
+    /// answer the silence rule does. `Some` is the outcome the run closes
+    /// with.
+    fn pause(&mut self) -> Result<Option<LoopOutcome>, OmError> {
+        let Some((number, awaited, wait, silence)) = self.coord.as_ref().and_then(|c| {
+            let due = c.due.as_ref()?;
+            Some((
+                due.number,
+                due.sent?,
+                c.policy.answer_wait_millis,
+                c.policy.on_silence,
+            ))
+        }) else {
+            return Ok(None);
+        };
+        let raw = self.bus_take(Some(wait))?;
+        self.read(InputPoint::AwaitAnswer(number));
+        let mut verdict = None;
+        for (digest, message) in self.take_in(raw)? {
+            match message.body {
+                BusBody::Answer {
+                    proposal,
+                    verdict: v,
+                } => {
+                    if proposal != awaited || verdict.is_some() {
+                        return Err(refuse(
+                            "an answer names another proposal than the one awaiting, or a second answer came",
+                            format!(
+                                "turn={}, redesign={number}, awaited={awaited}, named={proposal}, message={digest}",
+                                self.turn_number()
+                            ),
+                        ));
+                    }
+                    verdict = Some(v);
+                }
+                other => self.take_other(digest, other)?,
+            }
+        }
+        if self.cancelled {
+            return Ok(Some(LoopOutcome::Cancelled));
+        }
+        match verdict {
+            Some(Verdict::Stop(_)) => Ok(Some(LoopOutcome::Halted)),
+            Some(Verdict::Approve) => {
+                self.proceed();
+                Ok(None)
+            }
+            Some(Verdict::Amend(text)) => {
+                self.proceed();
+                if let Some(c) = self.coord.as_mut() {
+                    c.notices.push_back((
+                        NoticeRole::Answer(number),
+                        shown::answer_text(number, &text).into_bytes(),
+                    ));
+                }
+                Ok(None)
+            }
+            None => match silence {
+                OnSilence::Own => {
+                    if let Some(c) = self.coord.as_mut() {
+                        c.settled_by_silence = Some(awaited);
+                    }
+                    self.proceed();
+                    Ok(None)
+                }
+                OnSilence::Close => Ok(Some(LoopOutcome::Stalled)),
+            },
+        }
+    }
+
+    /// The redesign in progress is over and the work goes on: a fresh stall
+    /// allowance at the gate, the same-approach count from zero, and under
+    /// a phased plan the phases from the start.
+    fn proceed(&mut self) {
+        if let Some(c) = self.coord.as_mut() {
+            c.due = None;
+            c.stall_base = self.stalled_total;
+            c.same_refusals = 0;
+        }
+        if self.plan.parts().policy.phases.is_some() {
+            self.phase_mark = (self.research.len(), self.hypotheses.len());
+        }
+    }
+
+    /// A hard trigger: the next redesign is minted, with its one notice,
+    /// unless the plan's redesigns are spent, which closes the run
+    /// `Stalled`. A trigger while a redesign is already in progress (an
+    /// order taken after a tool earlier in the turn) is that redesign's.
+    fn hard_trigger(&mut self, trigger: Trigger) {
+        let marks = (self.research.len(), self.hypotheses.len());
+        let propose = self.propose_name();
+        let Some(c) = self.coord.as_mut() else {
+            return;
+        };
+        if c.due.is_some() {
+            return;
+        }
+        if c.redesigns >= c.policy.max_redesigns {
+            c.exhausted = true;
+            return;
+        }
+        c.redesigns += 1;
+        let number = c.redesigns;
+        c.due = Some(Due {
+            number,
+            marks,
+            sent: None,
+        });
+        c.notices.push_back((
+            NoticeRole::Redesign(number),
+            shown::redesign_text(number, &trigger, propose).into_bytes(),
+        ));
+        self.mint(EntryKind::Redesign { number, trigger });
+    }
+
+    /// A same-approach refusal at the gate: counted since the last answered
+    /// redesign, a hard trigger at the plan's limit.
+    fn same_approach_refused(&mut self) {
+        if let Some(c) = self.coord.as_mut() {
+            if c.due.is_none() {
+                c.same_refusals += 1;
+                if c.same_refusals >= c.policy.same_approach_limit {
+                    c.trigger = Some(Trigger::SameApproach {
+                        refusals: c.same_refusals,
+                    });
+                }
+            }
+        }
+    }
+
+    /// After a turn receipt: the `Outbox` entry of a proposal sent in the
+    /// turn, then the trigger the turn found, when the run goes on.
+    fn after_receipt(&mut self, after: After) -> Result<After, OmError> {
+        let Some(c) = self.coord.as_mut() else {
+            return Ok(after);
+        };
+        let outbox = c.outbox.take();
+        let trigger = c.trigger.take();
+        if let Some((message, seq)) = outbox {
+            self.mint(EntryKind::Outbox {
+                message,
+                body: 0x01,
+                seq,
+            });
+        }
+        if !matches!(after, After::Continue) {
+            return Ok(after);
+        }
+        if let Some(trigger) = trigger {
+            self.hard_trigger(trigger);
+        }
+        if self.coord.as_ref().is_some_and(|c| c.exhausted) {
+            return Ok(After::Stop(LoopOutcome::Stalled));
+        }
+        Ok(after)
+    }
+
+    /// The next waiting notice of the bus, given at the head of the turn.
+    fn coord_notice(&mut self) -> Option<NoticeRole> {
+        let (role, text) = self.coord.as_mut()?.notices.pop_front()?;
+        self.give_notice(role, text);
+        Some(role)
+    }
+
+    /// A propose call (packet COORD-1). The proposal is built from the
+    /// chain; only why, approach and ask are the model's words. `Err`
+    /// inside is the refusal: nothing was sent.
+    #[allow(clippy::type_complexity)]
+    fn propose(
+        &mut self,
+        values: &[(Vec<u8>, ArgValue)],
+    ) -> Result<Result<(Disposition, String), (CallRefusal, String)>, OmError> {
+        let plan: &'a LoopPlan = self.plan;
+        let parts = plan.parts();
+        let name = self.propose_name();
+        let turn = self.turn_number();
+        let Some(c) = self.coord.as_ref() else {
+            return Err(refuse(
+                "a propose tool under a plan with no coordination policy (the plan check rules this out)",
+                format!("turn={turn}"),
+            ));
+        };
+        let (number, marks) = match &c.due {
+            Some(due) if due.sent.is_none() => (due.number, due.marks),
+            _ => {
+                return Ok(Err((
+                    CallRefusal::ProposalNotDue,
+                    shown::proposal_not_due_text().to_string(),
+                )))
+            }
+        };
+        let schema = |field: &[u8], why: SchemaWhy| {
+            Ok(Err((
+                CallRefusal::Schema {
+                    field: sha256(field),
+                    why,
+                },
+                shown::schema_text(name, field, why),
+            )))
+        };
+        let (Some(why), Some(approach)) = (text_arg(values, b"why"), text_arg(values, b"approach"))
+        else {
+            return Err(refuse(
+                "a propose call passed the schema check and lacks why or approach",
+                format!("turn={turn}"),
+            ));
+        };
+        if why.is_empty() {
+            return schema(b"why", SchemaWhy::Empty);
+        }
+        if approach.is_empty() {
+            return schema(b"approach", SchemaWhy::Empty);
+        }
+        let ask = match (text_arg(values, b"ask_kind"), text_arg(values, b"ask_text")) {
+            (None, None) => None,
+            (Some(_), None) => return schema(b"ask_text", SchemaWhy::Missing),
+            (None, Some(_)) => return schema(b"ask_kind", SchemaWhy::Missing),
+            (Some(word), Some(text)) => {
+                let Some(kind) = AskKind::from_word(word) else {
+                    return schema(b"ask_kind", SchemaWhy::NotListed);
+                };
+                if text.is_empty() {
+                    return schema(b"ask_text", SchemaWhy::Empty);
+                }
+                Some(Ask {
+                    kind,
+                    text: text.to_vec(),
+                })
+            }
+        };
+        let research = self.research.get(marks.0..).and_then(|r| r.last()).copied();
+        let hypothesis = self
+            .hypotheses
+            .get(marks.1..)
+            .and_then(|h| h.last())
+            .copied();
+        if parts.policy.phases.is_some() && (research.is_none() || hypothesis.is_none()) {
+            let tool_named = |want: fn(&ToolTarget) -> bool| {
+                parts
+                    .tools
+                    .iter()
+                    .find(|t| want(&t.target))
+                    .map(|t| t.offer.name.clone())
+                    .unwrap_or_default()
+            };
+            return Ok(Err((
+                CallRefusal::PhaseMissing {
+                    research: research.is_none(),
+                    hypothesis: hypothesis.is_none(),
+                },
+                shown::phase_text(
+                    name,
+                    research.is_none(),
+                    hypothesis.is_none(),
+                    &tool_named(|t| matches!(t, ToolTarget::Research)),
+                    &tool_named(|t| matches!(t, ToolTarget::Hypothesis)),
+                ),
+            )));
+        }
+        let approach_digest = sha256(approach);
+        if let Some((_, earlier)) = c.proposals.iter().find(|(a, _)| *a == approach_digest) {
+            return Ok(Err((
+                CallRefusal::SameProposal { earlier: *earlier },
+                shown::same_proposal_text(earlier),
+            )));
+        }
+        // The chain's lists, the most recent at their bound.
+        let last = |list: Vec<Digest32>| {
+            let skip = list.len().saturating_sub(MAX_PROPOSAL_LIST);
+            list[skip..].to_vec()
+        };
+        let tried: Vec<(u32, Digest32)> = self
+            .attempts
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (i as u32 + 1, a.approach))
+            .collect();
+        let tried = tried[tried.len().saturating_sub(MAX_PROPOSAL_LIST)..].to_vec();
+        let findings = last(
+            self.attempts
+                .iter()
+                .filter_map(|a| match a.result {
+                    GateResult::Failed(f) => Some(f),
+                    GateResult::Passed(_) => None,
+                })
+                .collect(),
+        );
+        let mut known = c.commits.clone();
+        known.extend(self.research.iter().copied());
+        known.extend(self.hypotheses.iter().copied());
+        let trigger = self.trigger_of(number)?;
+        let message = BusMessage {
+            agent: c.policy.agent.clone(),
+            run: c.run,
+            seq: c.sent + 1,
+            body: BusBody::Proposal(Box::new(Proposal {
+                goal: sha256(&parts.task),
+                number,
+                trigger,
+                tried,
+                findings,
+                failed_calls: c.failed_calls.clone(),
+                known: last(known),
+                why: why.to_vec(),
+                approach: approach.to_vec(),
+                research,
+                hypothesis,
+                ask,
+            })),
+        };
+        let bytes = message.encode()?;
+        let digest = self.store.put(&bytes)?;
+        let Some(c) = self.coord.as_mut() else {
+            return Err(refuse(
+                "the coordination state went away",
+                format!("turn={turn}"),
+            ));
+        };
+        // A proposal the bus will not take stops the run: the pause would
+        // wait for an answer to a message the coordinator never saw.
+        c.bus.send(&bytes).map_err(|e| {
+            refuse(
+                "the bus could not take the proposal",
+                format!("turn={turn}, redesign={number}, message={digest}, cause={e}"),
+            )
+        })?;
+        c.sent += 1;
+        let seq = c.sent;
+        c.proposals.push((approach_digest, digest));
+        c.outbox = Some((digest, seq));
+        if let Some(due) = c.due.as_mut() {
+            due.sent = Some(digest);
+        }
+        Ok(Ok((
+            Disposition::Proposed {
+                number,
+                message: digest,
+            },
+            shown::proposed_text(number, &digest, seq),
+        )))
+    }
+
+    /// The trigger of redesign `number`, from its `Redesign` entry.
+    fn trigger_of(&self, number: u32) -> Result<Trigger, OmError> {
+        self.log
+            .entries()
+            .iter()
+            .rev()
+            .find_map(|e| match &e.body().kind {
+                EntryKind::Redesign { number: n, trigger } if *n == number => Some(*trigger),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                refuse(
+                    "a redesign in progress has no Redesign entry in the chain",
+                    format!("redesign={number}"),
+                )
+            })
     }
 
     /// Checks what a `finish` under an attempt policy states (packet LOOP-2)
@@ -3670,7 +4458,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if stalled {
             self.stalled_total += 1;
         }
-        let at = self.log.mint(EntryKind::Attempt(AttemptBody {
+        let at = self.mint(EntryKind::Attempt(AttemptBody {
             turn: self.turn_number(),
             call: index,
             number: terms.number,
@@ -3691,8 +4479,25 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             new_entries: self.new_entries,
         });
         self.since_attempt.clear();
-        if stalled && self.stalled_total >= policy.stall_limit {
-            self.stall_reached = true;
+        let turn = self.turn_number();
+        match self.coord.as_mut() {
+            // Packet COORD-1: the stall limit counts from the last answered
+            // redesign, and reaching it is a hard trigger, not a close.
+            Some(c) => {
+                if moved {
+                    c.failed_calls.clear();
+                    c.moved_at = Some((turn, index));
+                }
+                let counted = self.stalled_total - c.stall_base;
+                if stalled && counted >= policy.stall_limit && c.due.is_none() {
+                    c.trigger = Some(Trigger::StallLimit { stalled: counted });
+                }
+            }
+            None => {
+                if stalled && self.stalled_total >= policy.stall_limit {
+                    self.stall_reached = true;
+                }
+            }
         }
         Ok(())
     }

@@ -1,0 +1,45 @@
+--- a/crates/om-torus/src/hold.rs
++++ b/crates/om-torus/src/hold.rs
+@@ -98,7 +98,6 @@
+     /// A held fingerprint is [`Refuse::Duplicate`]. One that has leaked below
+     /// `θ` by the new record's step is not held: it is dropped and replaced.
+     pub fn insert(&mut self, record: Record) -> Result<(), Refuse> {
+-        fits(record.amplitude())?;
+         if let Some(idx) = self
+             .records
+             .iter()
+@@ -183,7 +182,9 @@
+         };
+         let record = self.records[idx];
+         let amplitude = self.leaked(record.amplitude(), now - record.touched()) * surprise.exp();
+-        fits(amplitude)?;
++        if !amplitude.is_finite() {
++            return Err(Refuse::Overflow);
++        }
+         if amplitude < self.theta {
+             self.records.remove(idx);
+             return Ok(None);
+@@ -199,7 +200,6 @@
+     /// under the current one. The same fingerprint. A record already under
+     /// this predictor is [`Refuse::Duplicate`].
+     pub fn remeasure(&mut self, record: Record) -> Result<(), Refuse> {
+-        fits(record.amplitude())?;
+         if let Some(idx) = self
+             .records
+             .iter()
+@@ -276,15 +276,6 @@
+         }
+         Ok(Some(idx))
+     }
+-}
+-
+-/// The read leak runs in Q32.31, which holds magnitudes below `2^32`. An
+-/// amplitude outside that would be clamped at read, so it is refused at entry.
+-fn fits(amplitude: f64) -> Result<(), Refuse> {
+-    if !amplitude.is_finite() || amplitude >= 4_294_967_296.0 {
+-        return Err(Refuse::Overflow);
+-    }
+-    Ok(())
+ }
+ 
+ /// Exact `raw_a · raw_keep^steps / 2^(31·steps)`, floored, then saturated to `i64`.

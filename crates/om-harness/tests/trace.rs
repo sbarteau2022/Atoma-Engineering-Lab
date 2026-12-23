@@ -341,7 +341,8 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         | Disposition::FileRead { .. }
         | Disposition::GraphWalked { .. }
         | Disposition::SymbolRead { .. }
-        | Disposition::SeamWalked { .. } => OutcomeClass::Recalled,
+        | Disposition::SeamWalked { .. }
+        | Disposition::Proposed { .. } => OutcomeClass::Recalled,
         Disposition::MemoryFailed { .. } | Disposition::LibraryFailed { .. } => {
             OutcomeClass::ExecutorFailed
         }

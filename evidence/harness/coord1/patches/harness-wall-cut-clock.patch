@@ -1,0 +1,90 @@
+--- a/crates/om-harness/src/agent/run.rs
++++ b/crates/om-harness/src/agent/run.rs
+@@ -3020,7 +3020,7 @@
+                     executor,
+                     dispatched,
+                     false,
+-                    (wall, process.wall_millis),
++                    wall,
+                     process.max_output_bytes,
+                 )
+             }
+@@ -3091,7 +3091,7 @@
+                     executor,
+                     dispatched,
+                     true,
+-                    (wall, grant.max_wall_millis),
++                    wall,
+                     grant.max_output_bytes,
+                 )
+             }
+@@ -3347,7 +3347,7 @@
+         executor: Digest32,
+         dispatched: Dispatched,
+         is_tool: bool,
+-        (wall, limit): (u64, u64),
++        wall: u64,
+         bound: u64,
+     ) -> Result<(CallRecord, String), OmError> {
+         let failed = |text: &str| {
+@@ -3403,17 +3403,7 @@
+             return Ok(failed(shown::failed_text()));
+         }
+         let output = self.store.put(&done.output)?;
+-        // Under a live policy a call the run's wall cut short is shown the
+-        // run's wall, a plan constant, and never the time that was left:
+-        // that number comes from the clock, and a request that holds it
+-        // cannot be matched against a recording of an earlier run (live
+-        // finding F-L9). The limit handed to the executor follows from the
+-        // chain: the reading before the call and the plan's two limits.
+-        let cut_by_run = match self.live() {
+-            Some(_) if wall < limit => Some(self.plan.parts().budget.wall_millis),
+-            _ => None,
+-        };
+-        let full = shown::ran_text(done.ended, &done.output, wall, bound, cut_by_run);
++        let full = shown::ran_text(done.ended, &done.output, wall, bound);
+         let text = shown::clip(
+             &full,
+             self.plan.parts().result_clip_bytes as usize,
+--- a/crates/om-harness/src/agent/shown.rs
++++ b/crates/om-harness/src/agent/shown.rs
+@@ -294,13 +294,7 @@
+ 
+ /// The sentence for a call that an executor answered. `text` is the output as
+ /// UTF-8; a result that is not text is described, never repaired (F-3).
+-pub(crate) fn ran_text(
+-    ended: Ended,
+-    output: &[u8],
+-    wall_millis: u64,
+-    output_bound: u64,
+-    cut_by_run: Option<u64>,
+-) -> String {
++pub(crate) fn ran_text(ended: Ended, output: &[u8], wall_millis: u64, output_bound: u64) -> String {
+     let body = match std::str::from_utf8(output) {
+         Ok(t) => t.to_string(),
+         Err(e) => format!(
+@@ -312,12 +306,7 @@
+     match ended {
+         Ended::Exited(code) => format!("exit_code={code}\n{body}"),
+         Ended::Signaled => format!("error: the process ended by a signal\n{body}"),
+-        Ended::TimedOut => match cut_by_run {
+-            Some(run_wall) => format!(
+-                "error: the call was stopped at the run's time limit (run_wall_millis={run_wall})"
+-            ),
+-            None => format!("error: the call timed out (wall_millis={wall_millis})"),
+-        },
++        Ended::TimedOut => format!("error: the call timed out (wall_millis={wall_millis})"),
+         Ended::OutputLimit => {
+             format!("error: the result passed the output limit (max_output_bytes={output_bound})")
+         }
+--- a/crates/om-ir/src/harness_loop.rs
++++ b/crates/om-ir/src/harness_loop.rs
+@@ -184,7 +184,7 @@
+ /// The loop plan encoding version of a plan that carries a code policy
+ /// (packet CODE-4, [`RunPolicy::code`]): version 9's tail, then the `code`
+ /// production (the code graph's digest, whether C-family files were read to
+-/// symbols, the seam bound) and, when the plan
++/// symbols, the seam bound, whether a reset pins symbols) and, when the plan
+ /// names a slice, the slice's two symbol rule lists. Every version 10 plan
+ /// is prefix-stable. A plan without a code policy keeps its version 1 to 9
+ /// bytes.

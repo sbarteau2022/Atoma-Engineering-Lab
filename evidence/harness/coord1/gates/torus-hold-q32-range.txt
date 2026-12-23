@@ -1,0 +1,15 @@
+om-loop gate v1
+program cargo
+arg test
+arg --offline
+arg -p
+arg om-torus
+arg --lib
+arg --
+arg --exact
+arg hold::tests::an_amplitude_past_the_fixed_point_range_is_refused_at_entry
+arg hold::tests::x6_absorbed_is_evicted_and_unabsorbed_is_held
+wall-seconds 1800
+inherit PATH
+expect-output test hold::tests::an_amplitude_past_the_fixed_point_range_is_refused_at_entry ... ok
+expect-output test hold::tests::x6_absorbed_is_evicted_and_unabsorbed_is_held ... ok

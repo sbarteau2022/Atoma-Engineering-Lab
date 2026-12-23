@@ -46,6 +46,9 @@ fn kinds(run: &LoopRun) -> Vec<&'static str> {
             EntryKind::Handed(_) => "handed",
             EntryKind::UserTurn(_) => "user_turn",
             EntryKind::TextYield(_) => "text_yield",
+            EntryKind::Redesign { .. } => "redesign",
+            EntryKind::Outbox { .. } => "outbox",
+            EntryKind::Inbox { .. } => "inbox",
             EntryKind::Close { .. } => "close",
         })
         .collect()

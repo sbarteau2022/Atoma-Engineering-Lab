@@ -108,6 +108,8 @@
 //!           | 0x04 idle_continue | 0x05 repeat_warning | 0x06 truncated
 //!           | 0x07 archived index:u32 (>= 1) | 0x08 reset index:u32 (>= 1)
 //!           | 0x09 pinned index:u32 (>= 1)
+//!           | 0x0b nudge index:u32 (>= 1) | 0x0c redesign index:u32 (>= 1)
+//!           | 0x0d answer index:u32 (>= 1)   (packet COORD-1; 0x0a stays unused)
 //!
 //! reply     = "om-loop-reply" (13 bytes)  version:u16 (=1, =2 with a reasoning text)
 //!             text:bytes (<= 8 MiB)  call_count:u32 (<= 32)  call*
@@ -216,6 +218,22 @@
 //!               closes the run; the live policy is present)
 //! ```
 //!
+//! The coordination policy (packet COORD-1, `evidence/review/coord-r22.txt`
+//! sections 3.1 to 3.4). A plan of version 19 ([`LOOP_PLAN_VERSION_COORD`])
+//! is a version 18 plan's layout with the session end and the model end
+//! each written either way, followed by `coord` ([`CoordPolicy`]). It
+//! declares exactly one propose tool, which no other plan declares. Only a
+//! version 19 chain holds the entry kinds `Redesign`, `Outbox` and `Inbox`,
+//! the input point `await_answer`, the notice roles `nudge`, `redesign` and
+//! `answer`, the refusals `redesign_due`, `same_proposal` and
+//! `proposal_not_due`, the disposition `proposed` and the outcome `halted`.
+//!
+//! ```text
+//! tail19      = typed_tail  later  pin_rule  library:(0x01 none | 0x02 library)
+//!               session_end:(0x01 finish | 0x02 at the source)
+//!               model_end:(0x01 none | 0x02 reads the run control)  coord
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
@@ -231,6 +249,8 @@ use crate::harness::{
 use crate::text::SpanKind;
 use crate::OmError;
 use std::fmt;
+
+pub mod bus;
 
 /// First bytes of a loop plan encoding.
 pub const LOOP_PLAN_MAGIC: &[u8; 12] = b"om-loop-plan";
@@ -347,6 +367,26 @@ pub const LOOP_PLAN_VERSION_NO_FINISH: u16 = 17;
 /// of an earlier version has the reading, and a plan without it keeps its
 /// version 1 to 17 bytes.
 pub const LOOP_PLAN_VERSION_WALL_END: u16 = 18;
+/// The loop plan encoding version of a plan with a coordination policy
+/// ([`CoordPolicy`], packet COORD-1, `evidence/review/coord-r22.txt` section
+/// 4): version 18's layout with the session end and the model end each
+/// written either way, then the coordination policy. Every version 19 plan
+/// has a coordination policy and declares one propose tool; no plan of an
+/// earlier version has either, and a plan without one keeps its version 1
+/// to 18 bytes. Only a chain of a version 19 plan holds a `Redesign`,
+/// `Outbox` or `Inbox` entry, an `AwaitAnswer` reading, a nudge, redesign
+/// or answer notice, a `Proposed` call, a redesign refusal or a `Halted`
+/// close.
+pub const LOOP_PLAN_VERSION_COORD: u16 = 19;
+/// The session end byte of a version 19 plan that declares a finish tool.
+const SESSION_END_FINISH: u8 = 0x01;
+/// The model end byte of a version 19 plan that does not read the run
+/// control before a model failure closes the run.
+const MODEL_END_NONE: u8 = 0x01;
+/// The most redesigns a coordination policy may allow in one run.
+pub const MAX_REDESIGNS: u32 = 8;
+/// The longest word a propose call may give for what it asks.
+pub const MAX_ASK_KIND_BYTES: u32 = 16;
 /// The one model end byte a version 18 plan carries: the run control is
 /// read before a model failure closes the run.
 const MODEL_END_READS_CONTROL: u8 = 0x02;
@@ -881,6 +921,17 @@ pub enum ToolTarget {
     /// library. A plan with a library policy declares exactly one; a plan
     /// without one declares none.
     LibraryQuery,
+    /// The proposal of a new approach after a redesign (packet COORD-1,
+    /// card section 3.2), answered by the loop: it builds the typed
+    /// proposal from the chain and the model's words, stores it, and sends
+    /// it up the bus. It takes exactly `approach` (a required string),
+    /// `ask_kind` (an optional string of at most [`MAX_ASK_KIND_BYTES`]
+    /// bytes: question, tools, slice, well or budget), `ask_text` (an
+    /// optional string, given exactly when `ask_kind` is) and `why` (a
+    /// required string), each text at most 16384 bytes. A plan with a
+    /// coordination policy declares exactly one; a plan without one
+    /// declares none.
+    Propose,
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -1576,6 +1627,61 @@ pub struct LivePolicy {
     pub read_before_end: bool,
 }
 
+/// What a coordinated run does when the wait for an answer to its proposal
+/// passes with no answer (packet COORD-1, card section 3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnSilence {
+    /// Proceed with the run's own proposal, as if it was approved.
+    Own,
+    /// Close the run `Stalled`.
+    Close,
+}
+
+impl OnSilence {
+    fn tag(self) -> u8 {
+        match self {
+            OnSilence::Own => 0x01,
+            OnSilence::Close => 0x02,
+        }
+    }
+}
+
+/// The coordination policy of a plan (packet COORD-1,
+/// `evidence/review/coord-r22.txt` sections 3.1 to 3.4). `Some` makes the
+/// plan version 19, and with it the loop, when a hard trigger fires (the
+/// stall limit at the gate reached, `same_approach_limit` same-approach
+/// refusals since the last redesign, or an order taken in from the bus),
+/// mints a `Redesign` entry instead of closing, refuses every call but the
+/// reading and thinking tools until the model proposes a new approach
+/// through the plan's propose tool, sends the proposal up the bus, and
+/// waits for the answer without asking the model.
+///
+/// ```text
+/// coord = agent:bytes (1 ..= 64, [A-Za-z0-9_-])  answer_wait_millis:u64 (<= 86400000)
+///         on_silence:(0x01 own | 0x02 close)  max_redesigns:u32 (1 ..= 8)
+///         same_approach_limit:u32 (1 ..= 64)  nudges:bool
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoordPolicy {
+    /// The run's name in its brigade: the `agent` of every bus message the
+    /// run sends or takes in. 1 to 64 bytes of `[A-Za-z0-9_-]`.
+    pub agent: Vec<u8>,
+    /// How long the pause waits for an answer to a proposal, in
+    /// milliseconds; 0 waits not at all.
+    pub answer_wait_millis: u64,
+    pub on_silence: OnSilence,
+    /// The most redesigns in a run, 1 ..= [`MAX_REDESIGNS`]: a hard trigger
+    /// past them closes the run `Stalled`.
+    pub max_redesigns: u32,
+    /// Same-approach refusals since the last redesign that trigger one, 1
+    /// ..= [`MAX_STALL_LIMIT`].
+    pub same_approach_limit: u32,
+    /// Take down messages in at each turn start, and after each tool when
+    /// the plan asks for hooks; `false` takes them in only during the
+    /// pause.
+    pub nudges: bool,
+}
+
 /// What a plan asks of the loop beyond the rules every plan has (packet
 /// LOOP-2). All of it is opt-in: [`RunPolicy::default`] asks nothing, and a
 /// plan that asks nothing has the encoding and the digest it had before.
@@ -1625,6 +1731,8 @@ pub struct RunPolicy {
     pub live: Option<LivePolicy>,
     /// Packet LIB-PORT. `Some` makes the plan version 16.
     pub library: Option<LibraryPolicy>,
+    /// Packet COORD-1. `Some` makes the plan version 19.
+    pub coord: Option<CoordPolicy>,
 }
 
 impl RunPolicy {
@@ -1643,6 +1751,7 @@ impl RunPolicy {
             && self.code.is_none()
             && self.live.is_none()
             && self.library.is_none()
+            && self.coord.is_none()
     }
 
     /// True when the plan needs version 7 (packet CTX-3): its workspace
@@ -1761,6 +1870,7 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.coord.is_some() => LOOP_PLAN_VERSION_COORD,
             _ if wall_end => LOOP_PLAN_VERSION_WALL_END,
             _ if no_finish => LOOP_PLAN_VERSION_NO_FINISH,
             _ if p.policy.library.is_some() => LOOP_PLAN_VERSION_LIBRARY,
@@ -1827,6 +1937,46 @@ impl LoopPlan {
         }
         if version == LOOP_PLAN_VERSION_TYPED {
             put_typed_tail(&mut out, p);
+            return out;
+        }
+        if let (LOOP_PLAN_VERSION_COORD, Some(coord)) = (version, &p.policy.coord) {
+            // Packet COORD-1: version 18's layout with the session end and
+            // the model end each written either way, then the coordination
+            // policy.
+            put_typed_tail(&mut out, p);
+            put_later(&mut out, &p.policy);
+            put_u8(
+                &mut out,
+                if pins {
+                    PIN_RULE_SYMBOLS
+                } else {
+                    PIN_RULE_WHOLE
+                },
+            );
+            match &p.policy.library {
+                None => put_u8(&mut out, 0x01),
+                Some(library) => {
+                    put_u8(&mut out, 0x02);
+                    put_library(&mut out, library);
+                }
+            }
+            put_u8(
+                &mut out,
+                if no_finish {
+                    SESSION_END_AT_SOURCE
+                } else {
+                    SESSION_END_FINISH
+                },
+            );
+            put_u8(
+                &mut out,
+                if wall_end {
+                    MODEL_END_READS_CONTROL
+                } else {
+                    MODEL_END_NONE
+                },
+            );
+            put_coord(&mut out, coord);
             return out;
         }
         if version == LOOP_PLAN_VERSION_NO_FINISH || version == LOOP_PLAN_VERSION_WALL_END {
@@ -2078,6 +2228,79 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
+            LOOP_PLAN_VERSION_COORD => {
+                // Packet COORD-1: version 18's layout with the session end
+                // and the model end each as written, then the coordination
+                // policy. The version is the coordination policy.
+                let read = read_typed_tail(&mut r, &mut policy)?;
+                let at = r.at();
+                let later = read_later(&mut r)?;
+                if !later.is_empty() {
+                    match &mut policy.turns {
+                        Some(turns) => turns.later_tools = later,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a plan that offers a tool from a later user turn and has no turn policy",
+                                format!("later_tools={}, turns=none", later.len()),
+                            ))
+                        }
+                    }
+                }
+                let (at, tag) = r.tag("pin rule")?;
+                match tag {
+                    PIN_RULE_WHOLE => {}
+                    PIN_RULE_SYMBOLS => match &mut policy.graph {
+                        Some(g) => g.symbol_pins = true,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a version 19 plan whose resets pin symbols and that has no graph policy",
+                                "graph=none",
+                            ))
+                        }
+                    },
+                    other => return Err(r.unknown_tag("pin rule", at, other)),
+                }
+                let (at, tag) = r.tag("plan library")?;
+                match tag {
+                    0x01 => {}
+                    0x02 => policy.library = Some(read_library(&mut r)?),
+                    other => return Err(r.unknown_tag("plan library", at, other)),
+                }
+                let (at, tag) = r.tag("session end")?;
+                match tag {
+                    SESSION_END_FINISH => {}
+                    SESSION_END_AT_SOURCE => match &mut policy.turns {
+                        Some(turns) => turns.no_finish = true,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a version 19 plan whose session ends at the turn source and that has no turn policy",
+                                "turns=none",
+                            ))
+                        }
+                    },
+                    other => return Err(r.unknown_tag("session end", at, other)),
+                }
+                let (at, tag) = r.tag("model end")?;
+                match tag {
+                    MODEL_END_NONE => {}
+                    MODEL_END_READS_CONTROL => match &mut policy.live {
+                        Some(live) => live.read_before_end = true,
+                        None => {
+                            return Err(r.refuse_at(
+                                at,
+                                "a version 19 plan whose model end reads the run control and that has no live policy",
+                                "live=none",
+                            ))
+                        }
+                    },
+                    other => return Err(r.unknown_tag("model end", at, other)),
+                }
+                policy.coord = Some(read_coord(&mut r)?);
+                read
+            }
             LOOP_PLAN_VERSION_NO_FINISH | LOOP_PLAN_VERSION_WALL_END => {
                 // Packet HAR-SUITE-TOOLS: version 16's layout with the
                 // library as an option, then the session end. The version
@@ -2693,6 +2916,38 @@ fn put_library(out: &mut Vec<u8>, l: &LibraryPolicy) {
     out.extend_from_slice(&l.max_shown_bytes.to_le_bytes());
 }
 
+/// The `coord` production of a version 19 plan (packet COORD-1), as
+/// stated on [`CoordPolicy`]. The rules on the fields are
+/// [`LoopPlan::new`]'s, checked once the plan is whole; the silence rule's
+/// tag is refused here.
+fn put_coord(out: &mut Vec<u8>, c: &CoordPolicy) {
+    put_bytes(out, &c.agent);
+    out.extend_from_slice(&c.answer_wait_millis.to_le_bytes());
+    put_u8(out, c.on_silence.tag());
+    out.extend_from_slice(&c.max_redesigns.to_le_bytes());
+    out.extend_from_slice(&c.same_approach_limit.to_le_bytes());
+    put_bool(out, c.nudges);
+}
+
+fn read_coord(r: &mut Reader<'_>) -> Result<CoordPolicy, OmError> {
+    let agent = r.text("coord agent", 0, MAX_NAME_BYTES)?;
+    let answer_wait_millis = r.u64("coord answer wait milliseconds")?;
+    let (at, tag) = r.tag("coord silence rule")?;
+    let on_silence = match tag {
+        0x01 => OnSilence::Own,
+        0x02 => OnSilence::Close,
+        other => return Err(r.unknown_tag("coord silence rule", at, other)),
+    };
+    Ok(CoordPolicy {
+        agent,
+        answer_wait_millis,
+        on_silence,
+        max_redesigns: r.u32("coord max redesigns")?,
+        same_approach_limit: r.u32("coord same approach limit")?,
+        nudges: r.bool_("coord nudges")?,
+    })
+}
+
 fn read_library(r: &mut Reader<'_>) -> Result<LibraryPolicy, OmError> {
     Ok(LibraryPolicy {
         library: r.digest("library identity")?,
@@ -2947,6 +3202,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         code: None,
         live: None,
         library: None,
+        coord: None,
     })
 }
 
@@ -2982,12 +3238,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_LIBRARY
         && found != LOOP_PLAN_VERSION_NO_FINISH
         && found != LOOP_PLAN_VERSION_WALL_END
+        && found != LOOP_PLAN_VERSION_COORD
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD}"
             ),
         ));
     }
@@ -3431,6 +3688,29 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
                 ));
             }
         }
+        ToolTarget::Propose => {
+            let text = |p: &ParamDecl, name: &[u8], required: bool, max: u32| {
+                p.name == name
+                    && p.required == required
+                    && matches!(p.ty, ParamType::Str { max_bytes } if max_bytes <= max)
+            };
+            let max = bus::MAX_BUS_TEXT_BYTES as u32;
+            let ok = match tool.offer.params.as_slice() {
+                [a, k, t, w] => {
+                    text(a, b"approach", true, max)
+                        && text(k, b"ask_kind", false, MAX_ASK_KIND_BYTES)
+                        && text(t, b"ask_text", false, max)
+                        && text(w, b"why", true, max)
+                }
+                _ => false,
+            };
+            if !ok {
+                return Err(broken(
+                    "the propose tool takes exactly approach (a required string of at most 16384 bytes), ask_kind (an optional string of at most 16 bytes), ask_text (an optional string of at most 16384 bytes) and why (a required string of at most 16384 bytes)",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::ReportRecall => {
             if !exactly_strings(&tool.offer.params, &[b"cut"]) {
                 return Err(broken(
@@ -3577,6 +3857,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     let mut yields = 0usize;
     let (mut symbol_read, mut seam_walk) = (0usize, 0usize);
     let mut library_query = 0usize;
+    let mut propose = 0usize;
     for (at, tool) in p.tools.iter().enumerate() {
         check_tool(at, tool, p.policy.attempts.is_some())?;
         match tool.target {
@@ -3592,6 +3873,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             ToolTarget::SymbolRead => symbol_read += 1,
             ToolTarget::SeamWalk => seam_walk += 1,
             ToolTarget::LibraryQuery => library_query += 1,
+            ToolTarget::Propose => propose += 1,
             _ => {}
         }
         if p.tools[..at]
@@ -3659,6 +3941,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     check_code(p, symbol_read, seam_walk)?;
     check_library(&p.policy, library_query)?;
     check_live(&p.policy)?;
+    check_coord(p, propose)?;
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
             return Err(broken(
@@ -4055,6 +4338,59 @@ fn check_live(policy: &RunPolicy) -> Result<(), Broken> {
 }
 
 /// The rules of a library policy (packet LIB-PORT).
+/// The rules of a coordination policy (packet COORD-1). `propose` is how
+/// many propose tools the plan declares.
+fn check_coord(p: &LoopPlanParts, propose: usize) -> Result<(), Broken> {
+    let wanted = usize::from(p.policy.coord.is_some());
+    if propose != wanted {
+        return Err(broken(
+            "a plan with a coordination policy declares exactly one propose tool, and a plan without one declares none",
+            format!("propose_tools={propose}, coord={}", p.policy.coord.is_some()),
+        ));
+    }
+    let Some(c) = &p.policy.coord else {
+        return Ok(());
+    };
+    if !valid_name(&c.agent) {
+        return Err(broken(
+            "a coordination policy's agent name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+            format!("agent={}", shown(&c.agent)),
+        ));
+    }
+    if c.answer_wait_millis > MAX_WALL_MILLIS {
+        return Err(broken(
+            "a coordination policy's answer wait is outside 0 ..= 86400000 ms",
+            format!("answer_wait_millis={}", c.answer_wait_millis),
+        ));
+    }
+    if c.max_redesigns == 0 || c.max_redesigns > MAX_REDESIGNS {
+        return Err(broken(
+            "a coordination policy's max_redesigns is outside 1 ..= 8",
+            format!("max_redesigns={}", c.max_redesigns),
+        ));
+    }
+    if c.same_approach_limit == 0 || c.same_approach_limit > MAX_STALL_LIMIT {
+        return Err(broken(
+            "a coordination policy's same_approach_limit is outside 1 ..= 64",
+            format!("same_approach_limit={}", c.same_approach_limit),
+        ));
+    }
+    if let Some(ph) = &p.policy.phases {
+        let proposes = p
+            .tools
+            .iter()
+            .filter(|t| matches!(t.target, ToolTarget::Propose))
+            .any(|t| ph.build_tools.contains(&t.offer.name));
+        if proposes {
+            return Err(broken(
+                "the propose tool is named a build tool (a redesign refuses build tools until the proposal is taken)",
+                "build_tools holds the propose tool",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn check_library(policy: &RunPolicy, library_query: usize) -> Result<(), Broken> {
     let want = usize::from(policy.library.is_some());
     if library_query != want {
@@ -4708,6 +5044,7 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl, typed: bool) {
         ToolTarget::SymbolRead => put_u8(out, 0x0e),
         ToolTarget::SeamWalk => put_u8(out, 0x0f),
         ToolTarget::LibraryQuery => put_u8(out, 0x10),
+        ToolTarget::Propose => put_u8(out, 0x11),
     }
 }
 
@@ -4920,6 +5257,7 @@ fn read_tool_decl(r: &mut Reader<'_>, typed: bool) -> Result<ToolDecl, OmError> 
         0x0e => ToolTarget::SymbolRead,
         0x0f => ToolTarget::SeamWalk,
         0x10 => ToolTarget::LibraryQuery,
+        0x11 => ToolTarget::Propose,
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -4994,6 +5332,16 @@ pub enum NoticeRole {
     /// (from 1) in the canonical order of the handed files. Its text names
     /// no reset, so the same files at two resets are the same messages.
     Pinned(u32),
+    /// A nudge taken in from the bus (packet COORD-1), by its number among
+    /// the run's nudges, from 1: the signal word and the coordinator's text.
+    /// It never stops the run.
+    Nudge(u32),
+    /// Why redesign number `n` (from 1) of the run began (packet COORD-1):
+    /// shown once, as the redesign is minted.
+    Redesign(u32),
+    /// The amend text of the answer to the proposal of redesign `n`
+    /// (packet COORD-1).
+    Answer(u32),
 }
 
 /// A call as it appears in the history: what the endpoint produced, verbatim
@@ -5078,6 +5426,20 @@ fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
             put_u8(out, 0x09);
             out.extend_from_slice(&n.to_le_bytes());
         }
+        NoticeRole::Nudge(n) => {
+            // 0x0a stays unused: it was the `held` role of an unmerged plan
+            // 9 branch, and bytes holding it are refused as unknown.
+            put_u8(out, 0x0b);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        NoticeRole::Redesign(n) => {
+            put_u8(out, 0x0c);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        NoticeRole::Answer(n) => {
+            put_u8(out, 0x0d);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
     }
 }
 
@@ -5107,6 +5469,21 @@ fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
             r,
             "pinned file position",
             "a pinned file notice names position 0",
+        )?),
+        0x0b => NoticeRole::Nudge(nonzero_u32(
+            r,
+            "nudge number",
+            "a nudge notice names nudge 0",
+        )?),
+        0x0c => NoticeRole::Redesign(nonzero_u32(
+            r,
+            "redesign number",
+            "a redesign notice names redesign 0",
+        )?),
+        0x0d => NoticeRole::Answer(nonzero_u32(
+            r,
+            "redesign number",
+            "an answer notice names redesign 0",
         )?),
         other => return Err(r.unknown_tag("notice role", at, other)),
     })
@@ -5987,6 +6364,22 @@ pub enum CallRefusal {
     NotYetOffered {
         from_turn: u32,
     },
+    /// A build, process or tool call, a memory commit, a finish or a yield
+    /// while redesign `redesign` is due or its proposal awaits its answer
+    /// (packet COORD-1). Nothing ran. The reading and thinking tools stay
+    /// open.
+    RedesignDue {
+        redesign: u32,
+    },
+    /// A proposal whose approach digest equals an earlier proposal's
+    /// (packet COORD-1). `earlier` is the digest of that proposal's
+    /// message. Nothing was sent.
+    SameProposal {
+        earlier: Digest32,
+    },
+    /// A propose call when no redesign is due, or after the proposal of
+    /// the redesign that is due was sent (packet COORD-1).
+    ProposalNotDue,
 }
 
 /// Why a file read was refused (packet CTX-2). The first three are found by
@@ -6274,6 +6667,11 @@ pub enum Disposition {
         query: Digest32,
         fault: LibraryFault,
     },
+    /// The proposal of redesign `number` was built from the chain, stored
+    /// and sent up the bus (packet COORD-1): `message` is the digest of the
+    /// bus message's encoding, in the store, and the [`EntryKind::Outbox`]
+    /// entry that names it follows the turn receipt.
+    Proposed { number: u32, message: Digest32 },
 }
 
 /// Why a library query gave no usable answer (packet LIB-PORT).
@@ -6463,6 +6861,10 @@ pub enum LoopOutcome {
     /// The model yielded and the turn source failed (packet HAR-TURN). The
     /// words are in the run's faults.
     TurnSourceFailed,
+    /// The coordinator answered a proposal with stop (packet COORD-1): the
+    /// run closed on its order, the answer is an `Inbox` entry before the
+    /// close.
+    Halted,
 }
 
 /// What the summary of a close is (C75 b: labelled, never passed off as a
@@ -6511,6 +6913,10 @@ pub enum InputPoint {
     /// HAR-WALL-END, plan version 18): a cancel or a spent wall read here
     /// ends the turn interrupted and no `ModelFailed` close follows.
     BeforeEnd(u32),
+    /// The pause after the proposal of redesign `n` (from 1) was sent and
+    /// the bus was waited on (packet COORD-1, plan version 19): no model
+    /// was asked. The `Inbox` entries of what the wait took in follow.
+    AwaitAnswer(u32),
 }
 
 /// What the gate measured for one attempt (packet LOOP-2): the verifier's
@@ -6700,6 +7106,7 @@ pub enum EntryKind {
     /// point = 0x01 turn_start | 0x02 before_call index:u32 | 0x03 after_wait attempt:u32
     ///       | 0x04 after_model attempt:u32 (>= 1) | 0x05 after_tool index:u32
     ///       | 0x06 before_wait attempt:u32 (>= 1) | 0x07 before_end attempt:u32 (>= 1)
+    ///       | 0x08 await_answer redesign:u32 (>= 1)
     /// ```
     Input {
         turn: u32,
@@ -6751,6 +7158,7 @@ pub enum EntryKind {
     ///             | 0x14 library_failed library:digest (not zero) query:digest (not zero)
     ///               fault:(0x01 unreachable | 0x02 tls_refused | 0x03 refused | 0x04 bad_reply |
     ///                      0x05 not_asked)
+    ///             | 0x15 proposed number:u32 (>= 1) message:digest (not zero)
     /// reason = 0x01 unknown_tool | 0x02 args_malformed fault:u8 | 0x03 schema field:digest why:u8
     ///        | 0x04 finish_beside_others | 0x05 reply_truncated | 0x06 call_budget
     ///        | 0x07 tool_budget | 0x08 denied argument:u32 | 0x09 skipped cause:u8
@@ -6761,6 +7169,8 @@ pub enum EntryKind {
     ///        | 0x10 readback_not_due | 0x11 no_such_cut
     ///        | 0x14 yield_beside_others
     ///        | 0x16 not_yet_offered from_turn:u32 (>= 2)
+    ///        | 0x17 redesign_due redesign:u32 (>= 1) | 0x18 same_proposal earlier:digest (not zero)
+    ///        | 0x19 proposal_not_due
     /// why = 0x01 missing .. 0x06 not_text | 0x07 empty
     /// ended = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out | 0x04 output_limit
     ///       | 0x05 tool_returned | 0x06 tool_failed
@@ -6861,6 +7271,45 @@ pub enum EntryKind {
     ///      next:(0x01 delivered | 0x02 ended | 0x03 source_failed)
     /// ```
     TextYield(TextYieldBody),
+    /// A hard trigger fired under a coordination policy (packet COORD-1,
+    /// plan version 19): redesign `number` (from 1) of the run began, and
+    /// why. Minted where the trigger was found: after the turn receipt of
+    /// the attempt that reached the stall limit or of the refusal that
+    /// reached the same-approach limit, or after the `Inbox` entry of the
+    /// order.
+    ///
+    /// ```text
+    /// 0x0e number:u32 (>= 1) trigger
+    /// trigger = 0x01 stall_limit stalled:u32 (>= 1) | 0x02 same_approach refusals:u32 (>= 1)
+    ///         | 0x03 ordered order:digest (not zero)
+    /// ```
+    Redesign { number: u32, trigger: bus::Trigger },
+    /// A message the run sent up the bus (packet COORD-1): the digest of
+    /// its encoding (in the store), its body tag and its envelope sequence
+    /// number. Minted after the turn receipt of the call that made it.
+    ///
+    /// ```text
+    /// 0x0f message:digest (not zero) body:u8 (0x01 proposal) seq:u32 (>= 1)
+    /// ```
+    Outbox {
+        message: Digest32,
+        body: u8,
+        seq: u32,
+    },
+    /// A message the run took in from the bus (packet COORD-1): the digest
+    /// of its encoding (in the store, where replay reads it), its body tag
+    /// and its envelope sequence number. Minted after the `Input` reading
+    /// whose poll or wait took it in.
+    ///
+    /// ```text
+    /// 0x10 message:digest (not zero) body:u8 (0x11 nudge | 0x12 order | 0x13 answer
+    ///      | 0x14 cancel) seq:u32 (>= 1)
+    /// ```
+    Inbox {
+        message: Digest32,
+        body: u8,
+        seq: u32,
+    },
     /// The one typed outcome, last in the chain.
     ///
     /// ```text
@@ -6869,7 +7318,7 @@ pub enum EntryKind {
     ///         | 0x05 time_budget | 0x06 tool_call_limit | 0x07 context_window
     ///         | 0x08 cancelled | 0x09 model_failed kind:u8 | 0x0a stalled
     ///         | 0x0b report_unrenderable | 0x0c readback_failed
-    ///         | 0x0d turns_done | 0x0e turn_source_failed
+    ///         | 0x0d turns_done | 0x0e turn_source_failed | 0x0f halted
     /// label = 0x01 finish_claim | 0x02 partial_last_text | 0x03 time_summary
     /// ```
     Close {
@@ -7059,6 +7508,15 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
             put_u8(out, 0x16);
             out.extend_from_slice(&from_turn.to_le_bytes());
         }
+        CallRefusal::RedesignDue { redesign } => {
+            put_u8(out, 0x17);
+            out.extend_from_slice(&redesign.to_le_bytes());
+        }
+        CallRefusal::SameProposal { earlier } => {
+            put_u8(out, 0x18);
+            put_digest(out, earlier);
+        }
+        CallRefusal::ProposalNotDue => put_u8(out, 0x19),
         CallRefusal::CodeRefused { fault, graph } => {
             put_u8(out, 0x15);
             match fault {
@@ -7260,6 +7718,21 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
             }
             CallRefusal::NotYetOffered { from_turn }
         }
+        0x17 => CallRefusal::RedesignDue {
+            redesign: nonzero_u32(
+                r,
+                "redesign number",
+                "a redesign-due refusal names redesign 0",
+            )?,
+        },
+        0x18 => CallRefusal::SameProposal {
+            earlier: read_nonzero_digest(
+                r,
+                "earlier proposal",
+                "a same-proposal refusal names no earlier proposal",
+            )?,
+        },
+        0x19 => CallRefusal::ProposalNotDue,
         0x15 => {
             let (fat, f) = r.tag("code fault")?;
             let fault = match f {
@@ -7521,6 +7994,11 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
                     LibraryFault::NotAsked => 0x05,
                 },
             );
+        }
+        Disposition::Proposed { number, message } => {
+            put_u8(out, 0x15);
+            out.extend_from_slice(&number.to_le_bytes());
+            put_digest(out, message);
         }
     }
 }
@@ -7799,6 +8277,10 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
                 fault,
             }
         }
+        0x15 => Disposition::Proposed {
+            number: nonzero_u32(r, "redesign number", "a proposal names redesign 0")?,
+            message: read_nonzero_digest(r, "proposal message", "a proposal names no message")?,
+        },
         other => return Err(r.unknown_tag("disposition", at, other)),
     })
 }
@@ -7873,6 +8355,10 @@ impl LoopEntryBody {
                     InputPoint::BeforeEnd(a) => {
                         put_u8(&mut out, 0x07);
                         out.extend_from_slice(&a.to_le_bytes());
+                    }
+                    InputPoint::AwaitAnswer(n) => {
+                        put_u8(&mut out, 0x08);
+                        out.extend_from_slice(&n.to_le_bytes());
                     }
                 }
                 out.extend_from_slice(&elapsed_millis.to_le_bytes());
@@ -7959,6 +8445,7 @@ impl LoopEntryBody {
                     LoopOutcome::ReadbackFailed => put_u8(&mut out, 0x0c),
                     LoopOutcome::TurnsDone => put_u8(&mut out, 0x0d),
                     LoopOutcome::TurnSourceFailed => put_u8(&mut out, 0x0e),
+                    LoopOutcome::Halted => put_u8(&mut out, 0x0f),
                 }
                 out.extend_from_slice(&turns.to_le_bytes());
                 out.extend_from_slice(&tool_calls.to_le_bytes());
@@ -8059,6 +8546,23 @@ impl LoopEntryBody {
                     put_pins(&mut out, pins);
                 }
             }
+            EntryKind::Redesign { number, trigger } => {
+                put_u8(&mut out, 0x0e);
+                out.extend_from_slice(&number.to_le_bytes());
+                bus::put_trigger(&mut out, *trigger);
+            }
+            EntryKind::Outbox { message, body, seq } => {
+                put_u8(&mut out, 0x0f);
+                put_digest(&mut out, message);
+                put_u8(&mut out, *body);
+                out.extend_from_slice(&seq.to_le_bytes());
+            }
+            EntryKind::Inbox { message, body, seq } => {
+                put_u8(&mut out, 0x10);
+                put_digest(&mut out, message);
+                put_u8(&mut out, *body);
+                out.extend_from_slice(&seq.to_le_bytes());
+            }
             EntryKind::TextYield(y) => {
                 put_u8(&mut out, 0x0c);
                 out.extend_from_slice(&y.turn.to_le_bytes());
@@ -8134,6 +8638,11 @@ impl LoopEntryBody {
                         &mut r,
                         "last attempt",
                         "a reading before a model failure closes the run names attempt 0",
+                    )?),
+                    0x08 => InputPoint::AwaitAnswer(nonzero_u32(
+                        &mut r,
+                        "redesign number",
+                        "a reading of the pause names redesign 0",
                     )?),
                     other => return Err(r.unknown_tag("input point", pat, other)),
                 };
@@ -8266,6 +8775,7 @@ impl LoopEntryBody {
                     0x0c => LoopOutcome::ReadbackFailed,
                     0x0d => LoopOutcome::TurnsDone,
                     0x0e => LoopOutcome::TurnSourceFailed,
+                    0x0f => LoopOutcome::Halted,
                     other => return Err(r.unknown_tag("outcome", oat, other)),
                 };
                 let turns = r.u32("turns")?;
@@ -8333,6 +8843,40 @@ impl LoopEntryBody {
             0x0d => EntryKind::Handed(read_handed_body(&mut r, true)?),
             0x0b => EntryKind::UserTurn(read_user_turn(&mut r)?),
             0x0c => EntryKind::TextYield(read_text_yield(&mut r)?),
+            0x0e => EntryKind::Redesign {
+                number: nonzero_u32(&mut r, "redesign number", "a redesign names number 0")?,
+                trigger: bus::read_trigger(&mut r)?,
+            },
+            0x0f | 0x10 => {
+                let up = kind_tag == 0x0f;
+                let message =
+                    read_nonzero_digest(&mut r, "bus message", "a bus entry names no message")?;
+                let (bat, body) = r.tag("bus body")?;
+                // Only a proposal is sent during a run: the done message
+                // follows the close and has no entry.
+                let fits = if up {
+                    body == 0x01
+                } else {
+                    (0x11..=0x14).contains(&body)
+                };
+                if !fits {
+                    return Err(r.refuse_at(
+                        bat,
+                        if up {
+                            "an outbox entry names a body other than a proposal"
+                        } else {
+                            "an inbox entry names a body that is not a down message"
+                        },
+                        format!("body=0x{body:02x}"),
+                    ));
+                }
+                let seq = nonzero_u32(&mut r, "bus sequence", "a bus entry names sequence 0")?;
+                if up {
+                    EntryKind::Outbox { message, body, seq }
+                } else {
+                    EntryKind::Inbox { message, body, seq }
+                }
+            }
             other => return Err(r.unknown_tag("entry kind", kat, other)),
         };
         r.finish("loop entry")?;
@@ -9313,7 +9857,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 19;
+        bytes[12] = 20;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -11129,6 +11673,7 @@ mod tests {
             code: None,
             live: None,
             library: None,
+            coord: None,
         };
         p
     }
@@ -13856,10 +14401,11 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        let mut nineteen = bytes.clone();
-        nineteen[12] = 19;
-        let e = message(LoopPlan::decode(&nineteen).unwrap_err());
-        assert!(e.contains("version=19") && e.contains(",16,17"), "{e}");
+        // (Packet COORD-1 made 19 a known version, so the unknown one is 20.)
+        let mut twenty = bytes.clone();
+        twenty[12] = 20;
+        let e = message(LoopPlan::decode(&twenty).unwrap_err());
+        assert!(e.contains("version=20") && e.contains(",16,17"), "{e}");
     }
 
     /// A plan with no finish tool and a live policy: version 17, or version
@@ -14030,10 +14576,14 @@ mod tests {
         }
         // A version this build does not know is refused naming 18 among
         // the ones it does.
-        let mut nineteen = bytes.clone();
-        nineteen[12] = 19;
-        let e = message(LoopPlan::decode(&nineteen).unwrap_err());
-        assert!(e.contains("version=19") && e.contains(",16,17,18"), "{e}");
+        // (Packet COORD-1 made 19 a known version, so the unknown one is 20.)
+        let mut twenty = bytes.clone();
+        twenty[12] = 20;
+        let e = message(LoopPlan::decode(&twenty).unwrap_err());
+        assert!(
+            e.contains("version=20") && e.contains(",16,17,18,19"),
+            "{e}"
+        );
     }
 
     /// A prefix-stable plan with a finish tool and no turn policy.
@@ -14078,9 +14628,9 @@ mod tests {
             e.contains("a reading before a model failure closes the run names attempt 0"),
             "{e}"
         );
-        // The next tag is still unknown.
+        // The next tag is still unknown (0x08 is packet COORD-1's pause).
         let mut bad = bytes.clone();
-        bad[differing[0]] = 0x08;
+        bad[differing[0]] = 0x09;
         let e = message(LoopEntryBody::decode(&bad, 0).unwrap_err());
         assert!(e.contains("input point"), "{e}");
     }
@@ -14378,5 +14928,455 @@ mod tests {
         let mut r = Reader::new(&out, 0);
         let e = message(read_disposition(&mut r).unwrap_err());
         assert!(e.contains("library fault"), "{e}");
+    }
+
+    // ------------------------------------------------- packet COORD-1
+
+    fn coord_policy() -> CoordPolicy {
+        CoordPolicy {
+            agent: b"worker-1".to_vec(),
+            answer_wait_millis: 60_000,
+            on_silence: OnSilence::Own,
+            max_redesigns: 2,
+            same_approach_limit: 2,
+            nudges: true,
+        }
+    }
+
+    fn propose_tool() -> ToolDecl {
+        ToolDecl {
+            offer: offer(
+                "propose",
+                vec![
+                    short("approach", 16384),
+                    param("ask_kind", ParamType::Str { max_bytes: 16 }, false),
+                    param("ask_text", ParamType::Str { max_bytes: 16384 }, false),
+                    short("why", 16384),
+                ],
+            ),
+            target: ToolTarget::Propose,
+        }
+    }
+
+    /// `p` with a coordination policy and its one propose tool.
+    fn with_coord(mut p: LoopPlanParts) -> LoopPlanParts {
+        p.tools.push(propose_tool());
+        p.policy.coord = Some(coord_policy());
+        p
+    }
+
+    /// Packet COORD-1: a plan with a coordination policy is version 19,
+    /// round trips and resists damage beside a finish tool, the LOOP-2
+    /// policy, a library, and a plan with no finish tool that reads before
+    /// the end; each field of the policy is part of the plan's bytes.
+    #[test]
+    fn a_plan_with_a_coordination_policy_is_version_19_and_round_trips() {
+        for (name, base) in [
+            ("parts", parts()),
+            ("policy", policy_parts()),
+            ("library", with_library(parts())),
+            ("wall_end", wall_end_parts(true)),
+            ("no_finish", wall_end_parts(false)),
+        ] {
+            let p = with_coord(base.clone());
+            let plan = LoopPlan::new(p).unwrap();
+            let bytes = plan.encode();
+            assert_eq!(&bytes[12..14], &[19, 0], "{name}");
+            let back = LoopPlan::decode(&bytes).unwrap();
+            assert_eq!(back, plan, "{name}");
+            assert_eq!(back.parts().policy.coord, Some(coord_policy()), "{name}");
+            assert_eq!(back.encode(), bytes, "{name}");
+            // The tail is the coord production.
+            let mut tail = Vec::new();
+            put_coord(&mut tail, &coord_policy());
+            assert_eq!(&bytes[bytes.len() - tail.len()..], &tail[..], "{name}");
+            // The same parts without the policy and the tool are the plan
+            // they were.
+            let without = LoopPlan::new(base).unwrap();
+            assert_ne!(without.encode()[12], 19, "{name}");
+        }
+        let bytes = LoopPlan::new(with_coord(parts())).unwrap().encode();
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        type Edit = Box<dyn Fn(&mut CoordPolicy)>;
+        let mut edits: Vec<Edit> = vec![
+            Box::new(|c| c.agent = b"worker-2".to_vec()),
+            Box::new(|c| c.answer_wait_millis = 1),
+            Box::new(|c| c.on_silence = OnSilence::Close),
+            Box::new(|c| c.max_redesigns = 3),
+            Box::new(|c| c.same_approach_limit = 3),
+            Box::new(|c| c.nudges = false),
+        ];
+        for (i, edit) in edits.drain(..).enumerate() {
+            let mut p = with_coord(parts());
+            edit(p.policy.coord.as_mut().unwrap());
+            let other = LoopPlan::new(p).unwrap().encode();
+            assert_ne!(other, bytes, "edit {i}");
+            assert_eq!(
+                LoopPlan::decode(&other).unwrap().encode(),
+                other,
+                "edit {i}"
+            );
+        }
+    }
+
+    /// Plans without a coordination policy keep the bytes of the build
+    /// before packet COORD-1: the fixtures of the pin tests above, encoded
+    /// again here beside their v19 twins, and the v18 plan's pinned bytes.
+    #[test]
+    fn plans_without_a_coordination_policy_keep_their_bytes() {
+        let eighteen = LoopPlan::new(wall_end_parts(true)).unwrap().encode();
+        assert_eq!(&eighteen[12..14], &[18, 0]);
+        let seventeen = LoopPlan::new(wall_end_parts(false)).unwrap().encode();
+        assert_eq!(
+            (seventeen.len(), fnv(&seventeen)),
+            (PLAN_17_LEN, PLAN_17_FNV),
+            "the version 17 plan's bytes moved"
+        );
+        assert!(RunPolicy::default().is_empty());
+        let p = RunPolicy {
+            coord: Some(coord_policy()),
+            ..Default::default()
+        };
+        assert!(!p.is_empty());
+    }
+
+    /// The rules of a coordination policy and of its propose tool are
+    /// checked when a plan is made and when one is read, and named.
+    #[test]
+    fn the_rules_of_a_coordination_policy_are_checked_and_named() {
+        let refused = |p: LoopPlanParts, want: &str| {
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        };
+        let mut p = parts();
+        p.tools.push(propose_tool());
+        refused(p, "exactly one propose tool");
+        let mut p = parts();
+        p.policy.coord = Some(coord_policy());
+        refused(p, "exactly one propose tool");
+        let mut p = with_coord(parts());
+        p.tools.push(propose_tool());
+        p.tools.last_mut().unwrap().offer.name = b"propose2".to_vec();
+        refused(p, "exactly one propose tool");
+        for (agent, ok) in [
+            (b"".to_vec(), false),
+            (b"a b".to_vec(), false),
+            (vec![b'a'; 65], false),
+            (vec![b'a'; 64], true),
+        ] {
+            let mut p = with_coord(parts());
+            p.policy.coord.as_mut().unwrap().agent = agent;
+            match LoopPlan::new(p) {
+                Ok(_) => assert!(ok),
+                Err(e) => {
+                    assert!(!ok);
+                    assert!(message(e).contains("agent name"));
+                }
+            }
+        }
+        let mut p = with_coord(parts());
+        p.policy.coord.as_mut().unwrap().answer_wait_millis = MAX_WALL_MILLIS + 1;
+        refused(p, "answer wait");
+        for n in [0, MAX_REDESIGNS + 1] {
+            let mut p = with_coord(parts());
+            p.policy.coord.as_mut().unwrap().max_redesigns = n;
+            refused(p, "max_redesigns is outside 1 ..= 8");
+        }
+        for n in [0, MAX_STALL_LIMIT + 1] {
+            let mut p = with_coord(parts());
+            p.policy.coord.as_mut().unwrap().same_approach_limit = n;
+            refused(p, "same_approach_limit is outside 1 ..= 64");
+        }
+        // The propose tool's parameters, each way they can be wrong.
+        type Break = Box<dyn Fn(&mut Vec<ParamDecl>)>;
+        let breaks: Vec<Break> = vec![
+            Box::new(|ps| {
+                ps.pop();
+            }),
+            Box::new(|ps| ps[0].required = false),
+            Box::new(|ps| ps[1].required = true),
+            Box::new(|ps| ps[1].ty = ParamType::Str { max_bytes: 17 }),
+            Box::new(|ps| ps[3].ty = ParamType::Str { max_bytes: 16385 }),
+            Box::new(|ps| ps[2].name = b"ask_texts".to_vec()),
+        ];
+        for (i, broken) in breaks.iter().enumerate() {
+            let mut p = with_coord(parts());
+            broken(&mut p.tools.last_mut().unwrap().offer.params);
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(
+                e.contains("the propose tool takes exactly"),
+                "break {i}: {e}"
+            );
+        }
+        // The propose tool is not a build tool.
+        let mut p = with_coord(policy_parts());
+        p.policy
+            .phases
+            .as_mut()
+            .unwrap()
+            .build_tools
+            .push(b"propose".to_vec());
+        p.policy.phases.as_mut().unwrap().build_tools.sort();
+        refused(p, "the propose tool is named a build tool");
+        // The decoder refuses an unknown silence rule and what the plan
+        // check refuses.
+        let bytes = LoopPlan::new(with_coord(parts())).unwrap().encode();
+        let mut bad = bytes.clone();
+        let at = bad.len() - (1 + 4 + 4 + 1);
+        assert_eq!(bad[at], 0x01);
+        bad[at] = 0x03;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("coord silence rule"), "{e}");
+        let mut bad = bytes.clone();
+        let at = bad.len() - (4 + 4 + 1);
+        bad[at..at + 4].copy_from_slice(&9u32.to_le_bytes());
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("max_redesigns"), "{e}");
+    }
+
+    /// The new entry kinds and the input point round trip, resist damage,
+    /// and refuse what they cannot hold, by name.
+    #[test]
+    fn coordination_entries_round_trip_and_break_no_rule_unnamed() {
+        let kinds = [
+            EntryKind::Redesign {
+                number: 1,
+                trigger: bus::Trigger::StallLimit { stalled: 2 },
+            },
+            EntryKind::Redesign {
+                number: 2,
+                trigger: bus::Trigger::SameApproach { refusals: 3 },
+            },
+            EntryKind::Redesign {
+                number: 8,
+                trigger: bus::Trigger::Ordered { order: d(7) },
+            },
+            EntryKind::Outbox {
+                message: d(3),
+                body: 0x01,
+                seq: 1,
+            },
+            EntryKind::Inbox {
+                message: d(4),
+                body: 0x13,
+                seq: 2,
+            },
+            EntryKind::Input {
+                turn: 3,
+                point: InputPoint::AwaitAnswer(1),
+                elapsed_millis: 9,
+                cancelled: false,
+            },
+            EntryKind::Close {
+                outcome: LoopOutcome::Halted,
+                turns: 3,
+                tool_calls: 1,
+                tokens: 10,
+                summary: None,
+            },
+        ];
+        for kind in kinds {
+            let e = entry(kind);
+            let bytes = e.encode();
+            assert_eq!(LoopEntryBody::decode(&bytes, 0).unwrap(), e);
+            hostile(
+                &bytes,
+                |b| LoopEntryBody::decode(b, 0),
+                LoopEntryBody::encode,
+            );
+        }
+        for body in [0x11u8, 0x12, 0x13, 0x14] {
+            let e = entry(EntryKind::Inbox {
+                message: d(4),
+                body,
+                seq: 1,
+            });
+            assert_eq!(LoopEntryBody::decode(&e.encode(), 0).unwrap(), e);
+        }
+        let bad = [
+            (
+                EntryKind::Outbox {
+                    message: d(3),
+                    body: 0x02,
+                    seq: 1,
+                },
+                "an outbox entry names a body other than a proposal",
+            ),
+            (
+                EntryKind::Inbox {
+                    message: d(3),
+                    body: 0x01,
+                    seq: 1,
+                },
+                "an inbox entry names a body that is not a down message",
+            ),
+            (
+                EntryKind::Inbox {
+                    message: d(3),
+                    body: 0x15,
+                    seq: 1,
+                },
+                "an inbox entry names a body that is not a down message",
+            ),
+            (
+                EntryKind::Inbox {
+                    message: d(3),
+                    body: 0x11,
+                    seq: 0,
+                },
+                "a bus entry names sequence 0",
+            ),
+            (
+                EntryKind::Outbox {
+                    message: Digest32::ZERO,
+                    body: 0x01,
+                    seq: 1,
+                },
+                "a bus entry names no message",
+            ),
+            (
+                EntryKind::Redesign {
+                    number: 0,
+                    trigger: bus::Trigger::StallLimit { stalled: 2 },
+                },
+                "a redesign names number 0",
+            ),
+            (
+                EntryKind::Redesign {
+                    number: 1,
+                    trigger: bus::Trigger::StallLimit { stalled: 0 },
+                },
+                "a trigger counts nothing",
+            ),
+            (
+                EntryKind::Input {
+                    turn: 1,
+                    point: InputPoint::AwaitAnswer(0),
+                    elapsed_millis: 0,
+                    cancelled: false,
+                },
+                "a reading of the pause names redesign 0",
+            ),
+        ];
+        for (kind, want) in bad {
+            let e = message(LoopEntryBody::decode(&entry(kind).encode(), 0).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
+    }
+
+    /// The new refusals, the disposition and the notice roles round trip
+    /// with the tags this packet chose, and refuse a zero where a number or
+    /// a digest is needed.
+    #[test]
+    fn coordination_refusals_dispositions_and_roles_keep_their_tags() {
+        for (reason, tag) in [
+            (CallRefusal::RedesignDue { redesign: 1 }, 0x17u8),
+            (CallRefusal::SameProposal { earlier: d(5) }, 0x18),
+            (CallRefusal::ProposalNotDue, 0x19),
+        ] {
+            let mut out = Vec::new();
+            put_reason(&mut out, &reason);
+            assert_eq!(out[0], tag);
+            let mut r = Reader::new(&out, 0);
+            assert_eq!(read_reason(&mut r).unwrap(), reason);
+        }
+        let proposed = Disposition::Proposed {
+            number: 2,
+            message: d(6),
+        };
+        let mut out = Vec::new();
+        put_disposition(&mut out, &proposed);
+        assert_eq!((out[0], out.len()), (0x15, 1 + 4 + 32));
+        let mut r = Reader::new(&out, 0);
+        assert_eq!(read_disposition(&mut r).unwrap(), proposed);
+        for (role, tag) in [
+            (NoticeRole::Nudge(1), 0x0bu8),
+            (NoticeRole::Redesign(2), 0x0c),
+            (NoticeRole::Answer(3), 0x0d),
+        ] {
+            let mut out = Vec::new();
+            put_role(&mut out, role);
+            assert_eq!(out[0], tag);
+            let mut r = Reader::new(&out, 0);
+            assert_eq!(read_role(&mut r).unwrap(), role);
+        }
+        let zeros: [(Vec<u8>, &str); 5] = [
+            (
+                {
+                    let mut o = Vec::new();
+                    put_reason(&mut o, &CallRefusal::RedesignDue { redesign: 0 });
+                    o
+                },
+                "a redesign-due refusal names redesign 0",
+            ),
+            (
+                {
+                    let mut o = Vec::new();
+                    put_reason(
+                        &mut o,
+                        &CallRefusal::SameProposal {
+                            earlier: Digest32::ZERO,
+                        },
+                    );
+                    o
+                },
+                "a same-proposal refusal names no earlier proposal",
+            ),
+            (
+                {
+                    let mut o = Vec::new();
+                    put_role(&mut o, NoticeRole::Nudge(0));
+                    o
+                },
+                "a nudge notice names nudge 0",
+            ),
+            (
+                {
+                    let mut o = Vec::new();
+                    put_role(&mut o, NoticeRole::Redesign(0));
+                    o
+                },
+                "a redesign notice names redesign 0",
+            ),
+            (
+                {
+                    let mut o = Vec::new();
+                    put_role(&mut o, NoticeRole::Answer(0));
+                    o
+                },
+                "an answer notice names redesign 0",
+            ),
+        ];
+        for (bytes, want) in zeros {
+            let mut r = Reader::new(&bytes, 0);
+            let e = if bytes[0] >= 0x17 {
+                message(read_reason(&mut r).unwrap_err())
+            } else {
+                message(read_role(&mut r).unwrap_err())
+            };
+            assert!(e.contains(want), "{want}: {e}");
+        }
+        for (disp, want) in [
+            (
+                Disposition::Proposed {
+                    number: 0,
+                    message: d(1),
+                },
+                "a proposal names redesign 0",
+            ),
+            (
+                Disposition::Proposed {
+                    number: 1,
+                    message: Digest32::ZERO,
+                },
+                "a proposal names no message",
+            ),
+        ] {
+            let mut out = Vec::new();
+            put_disposition(&mut out, &disp);
+            let mut r = Reader::new(&out, 0);
+            let e = message(read_disposition(&mut r).unwrap_err());
+            assert!(e.contains(want), "{want}: {e}");
+        }
     }
 }
