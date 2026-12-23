@@ -4,7 +4,7 @@
 //!
 //! For each of the five enums the loop packet extended (`EntryKind`,
 //! `Disposition`, `CallRefusal`, `SchemaWhy`, `LoopOutcome` in
-//! `crates/om-ir/src/harness_loop.rs`), on a scratch copy of the listed
+//! `crates/om-harness/src/ir/harness_loop.rs`), on a scratch copy of the listed
 //! files:
 //!
 //! 1. add a unit variant `OracleProbe` to the enum;
@@ -36,7 +36,7 @@
 
 use crate::common::{facts_of, link_repo, listed_files, root};
 use om_code::seams::{enum_seams, find_symbols, SeamClass};
-use om_ir::code_graph::SymbolKind;
+use om_harness::ir::code_graph::SymbolKind;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -51,7 +51,7 @@ const ENUMS: [&str; 5] = [
     "SchemaWhy",
     "LoopOutcome",
 ];
-const FILE: &str = "crates/om-ir/src/harness_loop.rs";
+const FILE: &str = "crates/om-harness/src/ir/harness_loop.rs";
 const ARM: &str = " _ => unreachable!(),";
 const MAX_ROUNDS: usize = 40;
 
@@ -187,7 +187,7 @@ fn oracle_h_parse_3_compiler_sites_are_hard_seams() {
     for name in ENUMS {
         let e = find_symbols(
             &g,
-            &format!("om-ir::harness_loop::{name}"),
+            &format!("om-harness::ir::harness_loop::{name}"),
             Some(SymbolKind::Enum),
         );
         assert_eq!(e.len(), 1, "{name}");

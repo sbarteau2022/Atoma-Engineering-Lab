@@ -308,9 +308,9 @@ use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::coord::{
     read_tap_chain, replay_coordinator, CoordLog, Coordinator, SpoolCoordinator,
 };
+use om_harness::ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
 use om_harness::{replay_loop, sha256, DirStore, LoopLog, WorkspacePort};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
+use om_ir::digest::Digest32;
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;

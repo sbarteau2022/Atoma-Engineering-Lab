@@ -17,17 +17,17 @@ use super::agent_policy::{
 };
 use om_harness::agent::sitrep::facts;
 use om_harness::agent::BusPort;
-use om_harness::{
-    replay_loop, run_loop_ports, sha256, EnginePort, FaultSite, LoopPorts, LoopReceipt, LoopRun,
-    MemoryPort, VerifierPort,
-};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::bus::{BusBody, BusMessage, CallAt, Signal, Trigger, Verdict};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::bus::{BusBody, BusMessage, CallAt, Signal, Trigger, Verdict};
+use om_harness::ir::harness_loop::{
     CallRefusal, CoordPolicy, Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome,
     LoopPlan, LoopPlanParts, Message, NativeCall, NoticeRole, OnSilence, ParamDecl, ParamType,
     ToolDecl, ToolOffer, ToolTarget,
 };
+use om_harness::{
+    replay_loop, run_loop_ports, sha256, EnginePort, FaultSite, LoopPorts, LoopReceipt, LoopRun,
+    MemoryPort, VerifierPort,
+};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::VecDeque;
 
@@ -382,7 +382,7 @@ fn notices(model: &HandBuilt, i: usize) -> Vec<(NoticeRole, String)> {
 
 /// Two attempts with the same findings: the second stalls, which is the
 /// stall limit of 1.
-fn stalling() -> Vec<om_ir::harness_loop::ModelReply> {
+fn stalling() -> Vec<om_harness::ir::harness_loop::ModelReply> {
     vec![
         calling(vec![attempt("a1", 0, "start", "first try", "first")]),
         calling(vec![attempt(

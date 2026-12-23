@@ -19,7 +19,7 @@ use om_ir::OmError;
 
 /// The largest tool-call argument document the edge accepts, the same bound
 /// the plan encoding applies.
-pub use om_ir::harness::MAX_TOOL_ARGUMENT_BYTES;
+pub use om_harness::ir::harness::MAX_TOOL_ARGUMENT_BYTES;
 
 /// A request: `{"jsonrpc":"2.0","id":N,"method":...,"params":...}` plus the
 /// terminating newline.

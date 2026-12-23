@@ -1,0 +1,125 @@
+ADVERSARIAL AUDIT (R15): crates/om-regulator
+Directive: project file packets/rust-crate-adversarial-audit.md (one crate, break it, every finding reproduced).
+Audited: main 7e4c1b2, rebased onto main 5c0c238 (no om-regulator change between them). PR 185
+(the update rule, learning.rs) is merged and in scope.
+Builds on: the read-only audit of 2026-12-23, /mnt/project-files/audit/deep/5-regulator-torus.md
+(items 1 to 17: the five blocks to acting, uncalibrated weights, the linear cost, the drift
+estimator, tests-only modules, refusal texts). Those are not repeated here and are not fixed by
+this PR. Nothing in this PR lets the regulator act.
+
+COMMANDS (cloud Linux x86-64, crate scope; om-drive as the direct dependent of the changed API)
+  cargo test -p om-regulator                         before: 261 passed, 0 failed
+                                                     after:  266 passed, 0 failed (5 new tests)
+  cargo test -p om-drive                             after:  230 passed, 0 failed
+  cargo check -p om-server -p om-intel -p om-fixed --tests      ok
+  cargo build (scripts/bench/update_rule workspace)  ok (one call site changed, see F1)
+  cargo fmt -p om-regulator -- --check               clean
+  cargo clippy -p om-regulator --all-targets -- -D warnings     clean
+  python3 scripts/docs/fold_log.py --check-pr origin/main      ok
+  cargo mutants -p om-regulator on learning.rs and, in regulator.rs, with_learning,
+    bind_to_belief, release, acting_index: 94 mutants, 79 caught, 9 unviable, 6 missed.
+    After the tests below: the 47 mutants of leak_once, Population::tempered and
+    StreamLearning::observe rerun, 47 caught. One survivor was on a dead field, now removed.
+
+The probes were run first as tests/audit_probe.rs against main, before any fix. All four failed:
+  p1 seed:     acting=Candidate { carry: 0, leak: Q32_31(0) } with no evidence for it
+  p2 decide:   a decision with I and E[N] that are not the regulator's belief was receipted
+  p3 replay:   a log whose decision read a learned belief replays under history withheld
+  p4 panic:    panicked at crates/om-regulator/src/learning.rs:228:13 (index out of bounds)
+The probe file was then removed; each finding has a permanent test.
+
+FINDINGS
+
+F1  A seed learned with history withheld makes an unscored candidate act.  [fixed]
+  Claim: "ties go to the lower index, and index 0 is TODAY" (learning.rs); a seed carries one
+    run into the next (Regulator::with_learning, U5).
+  Code: under Learning::Withheld only candidate 0 is scored, so a key's learned sums are
+    [s, 0, 0, ...]. Given that seed, a Learning::Select regulator compares s against zeros and
+    candidate 1 (carry 0, no leak) acts on no evidence. That is what happens if a withheld arm's
+    learned map is ever saved as the next run's seed.
+  Fix: KeyLearning::uneven(learning) names the first candidate in force whose scored count
+    differs from TODAY's; Regulator::with_learning now returns Result and refuses such a seed
+    by name (site regulator.seed, key, candidate, both counts). replay_with refuses it too.
+    The bench runner (scripts/bench/update_rule) seeds Select from Select, so it is unaffected;
+    its call now ends in .expect("seed").
+  Test: tests/learning.rs a_seed_whose_candidates_did_not_score_the_same_steps_is_refused
+
+F2  A free-energy decision need not read the regulator's belief, so learning cannot be shown
+    from the log.  [fixed]
+  Claim: the receipts are the evidence (G-REG-1), and G-SHIP part 2 needs to show that
+    decisions read history. J-10e/J-10f: I and E[N] are the stream's Beta belief's.
+  Code: Regulator::decide accepted any info_gain and expected_accepted on a draft option. The
+    caller (om-drive lane.rs:1085-1101) happens to read reg.belief(), but nothing checked it. A
+    made-up I or E[N] was receipted. Worse for the ship gate: a log whose decision read a
+    learned belief replayed under history withheld, receipt for receipt, rebuilding other
+    beliefs. A reviewer could not tell from the log whether a decision used history.
+  Fix: Regulator::bind_to_belief, called by decide for a version-2 Speculation decision about a
+    stream: each Speculate option's info_gain and expected_accepted, where given, must equal the
+    acting belief's information_gain(L) and expected_accepted(L), raw for raw, or decide refuses
+    and names the option, the length, both raw values and the acting candidate. Nothing is
+    minted on refusal. Replay re-runs decide, so a log with such a decision now replays only
+    under the learning and seed that wrote it. lib.rs "Stated limits" says so, and says a log
+    with no such decision still needs the manifest to bind the learning.
+  Not changed: decision.acceptance() (the level used only when no option carries E[N], version
+    3) is not bound; tests/objective.rs feeds it from the governor on purpose.
+  Tests: tests/learning.rs a_decision_whose_terms_are_not_the_streams_belief_is_refused,
+    a_log_with_a_decision_replays_only_under_the_learning_that_wrote_it. Two existing tests in
+    tests/objective.rs fabricated I = 0 or E[N] = 5/2 on stream options; they now use the
+    belief's values (E[N] at Beta(1,1), L=4 is 1/2+1/3+1/4+1/5, still unlike the plug-in 15/16).
+  Caller check: om-drive's 230 tests pass unchanged; the bench builds its options from
+    reg.belief() and passes.
+
+F3  StreamLearning panics on a candidate list longer than the set.  [fixed]
+  Code: StreamLearning::open/observe and KeyLearning::acting took &[Candidate] and indexed
+    fixed arrays of 12 by it. A 13-entry slice panicked (probe p4). A slice that was not a
+    prefix of SET, or a stream opened with one learning and stepped with another, would have
+    mixed candidates silently.
+  Fix: they take Learning; StreamLearning stores the Learning it was opened with and observe
+    uses it. The slice parameter is gone, so the panic and the mix cannot be written.
+
+F4  Rounding in leak_once and tempered was untested.  [test added]
+  Mutants: "<< with >>" in leak_once (truncate instead of round half up) and "/ with %" in
+    tempered survived: the tests allowed 2 raw units of slack.
+  Test: learning::tests::the_leak_and_the_tempering_round_half_up_exactly (exact raw values
+    worked in integers: the fourth leak is 8_293_564_667.5 raw; 3*4/10 tempered is
+    2_576_980_377.6 raw).
+
+F5  The out-of-range branch and the failure count were untested; one field was dead.
+  [test added, field removed]
+  Mutants: out_of_range += 1 to -= or *=, accepted < drafted to <=, and drafted_steps += 1 to
+    *= survived. drafted_steps was written and never read (only Debug/Eq saw it): removed.
+  Test: learning::tests::only_a_rejection_is_a_failure_and_a_zero_predictive_is_counted
+    (a fully accepted step adds no failure; after 1000 first-token rejections the no-leak
+    candidate gives a 16-of-16 accept a predictive below 2^-31, counted once, not summed).
+
+CHECKED AND HELD
+  - Silent fallbacks in src: unwrap_or at regulator.rs admit/release (a key with no learning yet
+    starts at the default, which is what Withheld did before J-11); belief.rs ln_wide
+    unwrap_or(i64::MIN) only fills the raw field of a refusal; operator.rs FRESH default is the
+    documented neutral state. Casts in hold.rs encode (rounds, tokens as u8) are bounded by
+    width/length checks in hold_round; hold is tests-only. selection.rs measured - predicted
+    fits (both checked <= MAX_COST). No HashMap reaches a receipt; BTreeMap throughout.
+  - Release folds every live stream of the sequence into its key's population before any state
+    changes; a refused fold leaves the regulator as it was.
+  - Recorded evidence replay: om-regulator has no committed run output of its own (the
+    PR-REG-LEARN-1 runner has not been run), so there was nothing to rerun and diff.
+
+SIZE AND DEPENDENCIES (owner's crate rule, 2026-12-23; sent to the om-ir split thread)
+  - Q32_31, used by om-torus, om-fixed, om-mind and om-server, lives in om_ir::regulator
+    (4,783 lines); it belongs in a small stable module of its own.
+  - selection.rs (1,528 lines, the SV-8 kernel-variant controller) uses only
+    receipt::policy_digest from this crate; om-intel depends on om-regulator for it alone.
+    It should be its own small crate or live in om-intel.
+  - About 1,570 lines have no caller outside tests: hold.rs (879), select.rs (361),
+    epistemic.rs (326). Feature-gate hold until wired; retire epistemic and select.
+  - om_ir::regulator mixes the interface om-drive builds (Decision, PlanOption, Policy, ...)
+    with the receipt codec; split interface from codec.
+  None of these is done in this PR.
+
+NOT TESTED, AND WHY
+  - The served path with learning: nothing outside om-regulator calls with_learning or
+    replay_with (no driver or server switch, no seed file, U4/U5 unbuilt). F1 and F2 harden
+    the library for when it is wired.
+  - cargo mutants on the rest of the crate (selection.rs, hold.rs, benefit.rs, belief.rs):
+    not in this run's scope; learning.rs and the code this PR adds were.
+  - No Mac and no Kaggle run (standing order); nothing here is a speed result.

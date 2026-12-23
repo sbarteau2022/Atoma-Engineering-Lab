@@ -7,12 +7,12 @@
 //! recorder").
 
 use super::common::*;
-use om_harness::{ModelError, ModelPort};
-use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     Message, ModelFailureKind, ModelReply, ModelRequest, ParamDecl, ParamType, Sampling,
     StopReason, ToolOffer,
 };
+use om_harness::{ModelError, ModelPort};
+use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource};
 use std::time::{Duration, Instant};
 
 fn request() -> ModelRequest {
@@ -436,7 +436,7 @@ fn a_lane_is_in_the_identity_and_in_every_request_body() {
 // give an id refused by name.
 #[test]
 fn a_run_is_interactive_with_its_workflow_from_the_plan_digest() {
-    use om_ir::harness::Digest32;
+    use om_ir::digest::Digest32;
     let mut d = [0u8; 32];
     d[0] = 0x2a;
     d[8] = 0xff;

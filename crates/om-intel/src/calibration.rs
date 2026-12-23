@@ -11,7 +11,7 @@
 //! width records, store version 4.
 //!
 //! Vocabulary: a record is keyed by the kernel registry's own operation, band
-//! and variant (`om_ir::kernel`) and holds nanoseconds per row of the pass,
+//! and variant (`om_engine_ir::kernel`) and holds nanoseconds per row of the pass,
 //! the unit of [`crate::kernels::Cost`]. Every record is a measurement: the
 //! store holds no prior and no estimate, because a variant without a
 //! measurement is measured by the controller before it is ranked. A width
@@ -44,12 +44,12 @@
 //! (checksum, atomic swap) is packet SV-9's.
 
 use crate::kernels::{Choices, Registry};
-use om_ir::core::{BandId, OperationId, VariantId};
-use om_ir::harness::Digest32;
-use om_ir::kernel::{Band, Family, KernelVariant, Operation};
-use om_ir::regulator::Policy;
-use om_ir::substrate::{AccelFeature, AcceleratorArch, GpuFamily, Substrate};
+use om_engine_ir::ids::{BandId, OperationId, VariantId};
+use om_engine_ir::kernel::{Band, Family, KernelVariant, Operation};
+use om_engine_ir::substrate::{AccelFeature, AcceleratorArch, GpuFamily, Substrate};
+use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
+use om_regulator::ir::regulator::Policy;
 use om_regulator::selection::{Candidate, Controller, LosslessReceipt, Site, Tuning, MAX_COST};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

@@ -6,12 +6,12 @@
 //! executor").
 
 use crate::common::*;
+use om_harness::ir::harness::{
+    AttemptBody, Digest32, Dispatch, Ended, GrantUse, Outcome, Plan, ReceiptBody, Termination,
+};
 use om_harness::{
     re_execute, replay, ChainDifference, Difference, DirStore, Entry, NotCarried, PacketReport,
     ReceiptLog,
-};
-use om_ir::harness::{
-    AttemptBody, Digest32, Dispatch, Ended, GrantUse, Outcome, Plan, ReceiptBody, Termination,
 };
 
 struct Base {

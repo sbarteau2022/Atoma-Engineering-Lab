@@ -9,7 +9,7 @@
 //! factor on the hold that stores it (§3.7.5 P-2). The predictor version is
 //! the ruler the residual was measured against.
 
-use crate::OmError;
+use om_ir::OmError;
 use std::fmt;
 
 /// 32 opaque bytes. Not a digest this crate computed.

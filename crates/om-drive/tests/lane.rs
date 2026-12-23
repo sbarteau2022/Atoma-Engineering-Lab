@@ -25,10 +25,10 @@ mod common;
 use common::*;
 use om_drive::lane::prefix_digest;
 use om_drive::{DraftLane, DraftLength, Driver, EngineSpec, LaneTables};
+use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, SnapshotId, StepPlan};
-use om_ir::model::Dtype;
-use om_ir::proposal::ProposalVerdict;
-use om_ir::regulator::{EventBody, Mode};
+use om_regulator::ir::proposal::ProposalVerdict;
+use om_regulator::ir::regulator::{EventBody, Mode};
 use om_sched::types::Request;
 use std::collections::BTreeMap;
 
@@ -330,7 +330,10 @@ fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
     // one under the lane's longest draft is refused by name, the base of
     // exactly MAX_DRAFTS opens.
     let policy_with_base = |l_base: u8| {
-        use om_ir::regulator::{Bases, Calibration, Policy, PolicyVersion, ThrottleRule, Q32_31};
+        use om_ir::q32::Q32_31;
+        use om_regulator::ir::regulator::{
+            Bases, Calibration, Policy, PolicyVersion, ThrottleRule,
+        };
         Policy::new(
             PolicyVersion(1),
             Bases::new(l_base, 1).unwrap(),
@@ -346,7 +349,7 @@ fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
         )
         .unwrap()
     };
-    let max = om_ir::regulator::MAX_DRAFTS;
+    let max = om_regulator::ir::regulator::MAX_DRAFTS;
     let mut under = drive_config(&f, Shape::small(), Mode::Shadow);
     under.regulator = policy_with_base(max - 1);
     let e = Driver::open(under, &spec, f.identity.clone())
@@ -561,8 +564,8 @@ fn the_prefix_digest_is_the_page_chain_hash() {
 fn a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it() {
     use om_drive::record::{ForwardLog, ForwardRecordClass};
     use om_drive::run::{run_with_env, ForwardEnv, FILE_FORWARD};
-    use om_ir::core::Phase;
-    use om_ir::kernel::Band;
+    use om_engine_ir::ids::Phase;
+    use om_engine_ir::kernel::Band;
     use std::num::NonZeroU32;
 
     let f = Fixture::new(false);
@@ -655,11 +658,11 @@ fn a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries
     use om_drive::policy::option_set_digest;
     use om_drive::record::{ForwardLog, ForwardRecordClass};
     use om_drive::run::{run_with_env, verify_run_with, ForwardEnv, FILE_FORWARD};
+    use om_engine_ir::ids::Phase;
+    use om_engine_ir::kernel::Operation;
+    use om_engine_ir::substrate::Backend;
     use om_intel::kernels::{needs, Entry, Registry, VARIANTS};
-    use om_ir::core::Phase;
-    use om_ir::kernel::Operation;
-    use om_ir::regulator::PlanAction;
-    use om_ir::substrate::Backend;
+    use om_regulator::ir::regulator::PlanAction;
 
     let f = Fixture::new(false);
     let spec = lane_spec(&f, DraftLength::Fixed(2));
@@ -721,4 +724,49 @@ fn a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries
     }
     assert!(drafted > 0, "the lane drafted nothing in this run");
     verify_run_with(&run.record.dir, run.record.digest, &spec, &env).unwrap();
+}
+
+/// Packet INT-7. What a drafted run's steps cost is read from its written
+/// logs by kind and rows, equals what the core held, and files the verify
+/// passes apart from decode and prompt steps; one call reads a cost, and a
+/// kind and row count that no step was measured at is refused by name.
+#[test]
+fn a_drafted_runs_costs_by_kind_are_read_from_its_logs_and_equal_the_cores() {
+    use om_drive::run::{row_cost, row_costs};
+    use om_sched::policy::RowKind;
+    let f = Fixture::new(false);
+    let spec = lane_spec(&f, DraftLength::MatchLength);
+    let (d, _) = drive(&f, one_at_a_time(), &spec, &reqs());
+    let held = d.core().row_costs();
+    let dir = Dir::new("lane-row-costs");
+    let rec = d.finish(&dir.file("run")).unwrap();
+    let read = row_costs(&rec.dir, &rec.manifest).unwrap();
+    assert_eq!(read, held);
+    for kind in [RowKind::Decode, RowKind::Prompt, RowKind::Verify] {
+        assert!(read.iter().any(|c| c.kind == kind), "{kind:?}: {read:?}");
+    }
+    let verify = read.iter().find(|c| c.kind == RowKind::Verify).unwrap();
+    assert!(verify.rows >= 2, "a verify pass holds a draft: {verify:?}");
+    assert_eq!(
+        row_cost(&read, RowKind::Verify, verify.rows).unwrap(),
+        (verify.mean_ns_per_row, verify.count)
+    );
+    let e = row_cost(&read, RowKind::Verify, 99)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("drive.row_cost") && e.contains("kind=Verify, rows=99") && e.contains("Verify:"),
+        "{e}"
+    );
+    // The width's costs are the decode steps and no others.
+    let widths = om_drive::run::width_costs(&rec.dir, &rec.manifest).unwrap();
+    let decode: Vec<(u32, u64)> = read
+        .iter()
+        .filter(|c| c.kind == RowKind::Decode)
+        .map(|c| (c.rows, c.count))
+        .collect();
+    assert_eq!(
+        widths.iter().map(|c| (c.rows, c.count)).collect::<Vec<_>>(),
+        decode
+    );
 }

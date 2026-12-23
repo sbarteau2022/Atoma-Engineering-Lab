@@ -9,17 +9,17 @@
 //!   independent JSON Schema evaluator over the rendered document (written
 //!   here on `serde_json`, standard JSON Schema meaning for each keyword the
 //!   rendering uses) and the loop's validator
-//!   (`om_ir::tool_args::check_arguments` on what the edge reads) say the
+//!   (`om_harness::ir::tool_args::check_arguments` on what the edge reads) say the
 //!   same, except on the cases the reader's module documentation lists as
 //!   stricter than JSON Schema, which are a table of their own where the
 //!   validator refuses and the evaluator accepts.
 //!
 //! Provenance: written in this repository (packet HAR-OFFER, 2026-12-20).
 
+use om_harness::ir::harness_loop::{CallArgs, Message, ModelRequest, Sampling, ToolOffer};
+use om_harness::ir::tool_args::check_arguments;
 use om_harness_mcp::{json, mcp_tool_id, tool_offer, ListedTool};
 use om_harness_model::wire::{parse_arguments_typed, render_request};
-use om_ir::harness_loop::{CallArgs, Message, ModelRequest, Sampling, ToolOffer};
-use om_ir::tool_args::check_arguments;
 use serde_json::Value;
 
 const SCHEMA: &str = r#"{
@@ -318,7 +318,7 @@ fn where_the_loop_is_stricter_than_the_rendered_schema_it_refuses() {
 /// could only guess the text of is refused, by that name, not passed on.
 #[test]
 fn the_chat_edge_takes_a_typed_request_or_refuses_it_by_name() {
-    use om_ir::harness_loop::{CallRef, ParamType};
+    use om_harness::ir::harness_loop::{CallRef, ParamType};
     let offer = offered();
     let mut request = ModelRequest {
         messages: vec![

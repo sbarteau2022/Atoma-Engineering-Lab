@@ -11,11 +11,12 @@
 //! and one set of four logs").
 #![allow(dead_code)]
 
-use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-use om_ir::core::{
-    AdapterDigest, ElementTypes, Fact, KernelFamily, MathClass, NumericProfile, WeightFormat,
+use om_core::ir::{
+    AdapterDigest, ElementTypes, KernelFamily, MathClass, NumericProfile, WeightFormat,
 };
-use om_ir::model::{
+use om_core::{Attach, GeometryExtras, Identity, ModelSource};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{
     Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
     ModelNumerics, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };
@@ -297,7 +298,7 @@ use om_drive::{
     regulator_policy, unit_weights, DriveConfig, DriveError, Driver, Ended, EngineSpec, Outcome,
     SchedPolicy,
 };
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::abi::PageRef;
 use om_sched::determinism::Mode as DetMode;
 use om_sched::record::Decision;

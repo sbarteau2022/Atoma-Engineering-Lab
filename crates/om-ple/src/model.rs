@@ -25,14 +25,14 @@ use crate::egress::{Egress, Proxies};
 use crate::session::Session;
 use crate::stream::{assemble, Fields, Held, Kept};
 use crate::tools::{image_keys, Image, ImageShelf};
+use om_harness::ir::harness::Digest32;
+use om_harness::ir::harness_loop::{
+    CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
+};
 use om_harness::{sha256, ModelError, ModelPort};
 use om_harness_mcp::json;
 use om_harness_model::wire;
 use om_hosted::http1::HttpError;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
-    CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
-};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 

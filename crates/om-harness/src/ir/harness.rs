@@ -1,8 +1,8 @@
 //! Typed harness IR: plans, packets, judges and receipt bodies
 //! (ONE_MIND.md §3.6, packet P5-04).
 //!
-//! Plain data and its canonical byte encoding. Nothing here hashes: `om-ir`
-//! has no SHA-256, so it only defines the bytes that `om-harness` hashes.
+//! Plain data and its canonical byte encoding. Nothing here hashes: this module
+//! only defines the bytes that the rest of `om-harness` hashes.
 //! No identifier is a `String`: a packet is named by its index in its plan,
 //! and a plan, a judge, an executor and a receipt are named by a [`Digest32`].
 //! The display label of a packet is bounded bytes and is not an identity.
@@ -111,7 +111,8 @@
 //! Time never appears in a receipt body. Replay equality does not depend on a
 //! clock.
 
-use crate::OmError;
+pub use om_ir::digest::Digest32;
+use om_ir::OmError;
 use std::fmt;
 
 /// First bytes of a plan encoding.
@@ -150,32 +151,6 @@ pub const MAX_TOOL_ARGUMENT_BYTES: usize = 1 << 20;
 pub const MAX_GRANT_CALLS: u32 = 1_000_000;
 /// Most output bytes one capability may allow per call.
 pub const MAX_GRANT_OUTPUT_BYTES: u64 = 1 << 30;
-
-/// A 32-byte digest. This type only carries the bytes; `om-harness` computes
-/// them (SHA-256).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Digest32(pub [u8; 32]);
-
-impl Digest32 {
-    /// All zero bytes. In a receipt it means "no previous receipt" (as `prev`)
-    /// and "no executor ran" (as the executor identity).
-    pub const ZERO: Digest32 = Digest32([0; 32]);
-}
-
-impl fmt::Display for Digest32 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for b in self.0 {
-            write!(f, "{b:02x}")?;
-        }
-        Ok(())
-    }
-}
-
-impl fmt::Debug for Digest32 {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Digest32({self})")
-    }
-}
 
 /// The decision a receipt records for one packet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -328,7 +303,7 @@ pub struct CapabilitySet {
 /// A struct literal is refused by the compiler:
 ///
 /// ```compile_fail,E0451
-/// use om_ir::harness::{Packet, Plan};
+/// use om_harness::ir::harness::{Packet, Plan};
 /// fn unchecked(packets: Vec<Packet>) -> Plan {
 ///     Plan { packets }
 /// }

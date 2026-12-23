@@ -8,12 +8,12 @@
 
 use super::agent_kit::*;
 use super::common::sha;
-use om_harness::{replay_loop, DeliverableStore, LoopLog, LoopRun};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     EntryKind, InputPoint, LoopEntryBody, LoopOutcome, LoopPlan, ModelFailureKind, StopReason,
     TurnBody, TurnShape,
 };
+use om_harness::{replay_loop, DeliverableStore, LoopLog, LoopRun};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 
 fn text(e: OmError) -> String {
@@ -233,7 +233,7 @@ fn replay_names_the_first_entry_of_a_consistent_forgery() {
 
     // A tail notice the loop would not have added.
     let err = forged_replay(&mut rig, &plan, &run, |k| {
-        first_turn(k).tail_notice = Some(om_ir::harness_loop::NoticeRole::IdleContinue)
+        first_turn(k).tail_notice = Some(om_harness::ir::harness_loop::NoticeRole::IdleContinue)
     });
     assert!(err.contains("an entry differs"), "{err}");
 

@@ -17,7 +17,7 @@
 //! adds none.
 
 use crate::kernel::{Kernel, Refuse, RunningQ};
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 use sha2::{Digest, Sha256};
 
 /// What the read itself found.

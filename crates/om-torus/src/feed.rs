@@ -12,7 +12,8 @@
 //! refused by name and is not read as zero.
 
 use om_fixed::cordic::div;
-use om_ir::regulator::{NoSurprise, Surprise, Q32_31};
+use om_ir::q32::Q32_31;
+use om_ir::surprise::{NoSurprise, Surprise};
 use om_ir::OmError;
 
 use crate::ledger::{LedgerQ, Refuse};

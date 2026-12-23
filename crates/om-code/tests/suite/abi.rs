@@ -7,7 +7,7 @@
 //! an `#include` against what the source text of the test says.
 //!
 //! What a proven `abi` link proves is stated once, in the module
-//! documentation of `om_ir::code_link` and of `om_code::link` (step 9):
+//! documentation of `om_harness::ir::code_link` and of `om_code::link` (step 9):
 //! the name is the same byte for byte, every C-family function of that
 //! name a parser read has one signature digest, at most one of them has a
 //! body, and no C-family file that was not parsed could hold another. It
@@ -18,7 +18,7 @@
 
 #[cfg(not(feature = "c-family"))]
 use crate::common::facts_of;
-use om_ir::code_graph::AbiRole;
+use om_harness::ir::code_graph::AbiRole;
 
 /// `(name, role)` of every ABI item of a Rust source, in the unit's order.
 fn rust_abi(src: &str) -> Vec<(String, AbiRole)> {
@@ -106,8 +106,8 @@ fn every_abi_item_points_at_a_function_symbol_of_its_unit() {
     for a in &f.abi {
         let s = &f.symbols[a.symbol as usize];
         let want = match a.role {
-            AbiRole::RustImport => om_ir::code_graph::SymbolKind::ExternFn,
-            _ => om_ir::code_graph::SymbolKind::Function,
+            AbiRole::RustImport => om_harness::ir::code_graph::SymbolKind::ExternFn,
+            _ => om_harness::ir::code_graph::SymbolKind::Function,
         };
         assert_eq!(s.kind, want);
         let text = crate::common::slice(src, s.span);
@@ -116,7 +116,7 @@ fn every_abi_item_points_at_a_function_symbol_of_its_unit() {
     }
     let bytes = f.encode().expect("encodes");
     assert_eq!(
-        om_ir::code_graph::UnitFacts::decode(&bytes).expect("decodes"),
+        om_harness::ir::code_graph::UnitFacts::decode(&bytes).expect("decodes"),
         f
     );
 }
@@ -169,7 +169,7 @@ fn without_the_feature_a_c_family_file_is_refused_naming_the_feature() {
 #[cfg(not(feature = "c-family"))]
 #[test]
 fn without_the_feature_an_abi_name_reads_c_family_not_read() {
-    use om_ir::code_link::{LinkKind, Reason, Standing};
+    use om_harness::ir::code_link::{LinkKind, Reason, Standing};
     let l = crate::common::link_files(&[
         ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n"),
         ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
@@ -219,8 +219,8 @@ mod linked {
     use om_code::seams::{
         enum_seams, find_symbols, refuse_c_family_enum, symbol_seams, Seam, SeamClass,
     };
-    use om_ir::code_graph::{AbiRole, Language, SymbolKind};
-    use om_ir::code_link::{
+    use om_harness::ir::code_graph::{AbiRole, Language, SymbolKind};
+    use om_harness::ir::code_link::{
         CodeGraph, HoleKind, LinkKind, Reason, Standing, UnitStanding, C_FAMILY_PACKAGE,
     };
     use std::collections::BTreeMap;
@@ -946,7 +946,7 @@ mod linked {
 
     #[test]
     fn an_abi_name_longer_than_a_path_segment_is_unreadable() {
-        use om_ir::code_graph::MAX_SEGMENT_BYTES;
+        use om_harness::ir::code_graph::MAX_SEGMENT_BYTES;
         let name = |n: usize| "n".repeat(n);
         let lib = |n: usize| {
             format!(
@@ -1182,7 +1182,7 @@ mod linked {
 
     #[test]
     fn more_declarations_than_a_link_has_hops_is_unproven() {
-        use om_ir::code_link::MAX_HOPS;
+        use om_harness::ir::code_link::MAX_HOPS;
         let build = |n: usize| {
             let paths: Vec<String> = (0..n).map(|i| format!("native/h{i:03}.h")).collect();
             let mut files = vec![("a/src/lib.rs", ONE_IMPORT)];

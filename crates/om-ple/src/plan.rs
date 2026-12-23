@@ -15,13 +15,13 @@ use crate::mcp::McpClient;
 use crate::model::{Settings, StreamPort};
 use crate::session::{Session, Task};
 use crate::tools::{PleTools, Seat};
-use om_harness::{
-    run_loop, DirStore, Engine, EnginePort, Executor, ModelPort, Reading, RunControl, ToolExecutor,
-};
-use om_ir::harness::{Capability, CapabilitySet};
-use om_ir::harness_loop::{
+use om_harness::ir::harness::{Capability, CapabilitySet};
+use om_harness::ir::harness_loop::{
     ArchivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ParamDecl, ParamType,
     RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+};
+use om_harness::{
+    run_loop, DirStore, Engine, EnginePort, Executor, ModelPort, Reading, RunControl, ToolExecutor,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};

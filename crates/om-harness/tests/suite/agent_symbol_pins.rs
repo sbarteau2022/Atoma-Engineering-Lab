@@ -20,11 +20,11 @@ use super::code_kit::{tree, Tree};
 use super::slice_code::{CALLS_RS, FREE_RS, KIND_RS, USE_RS};
 use om_harness::agent::code::CodePort;
 use om_harness::agent::sitrep::facts;
-use om_harness::{run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, WorkspacePort};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     EntryKind, FilePin, GraphPolicy, LoopOutcome, LoopPlan, Message, NativeCall, NoticeRole,
     PinRule, SymbolPin, ToolTarget, WholeWhy,
 };
+use om_harness::{run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, WorkspacePort};
 
 // ------------------------------------------------------------------ fixtures
 
@@ -83,7 +83,7 @@ fn workspace(kind: &str) -> Files {
 
 /// Reset at 500 permille, report 100 permille, a graph of depth 2 with the
 /// file budget `budget`, the code graph `graph`, symbol pins `pins`.
-fn pins_plan(graph: om_ir::harness::Digest32, budget: u16, pins: bool) -> LoopPlan {
+fn pins_plan(graph: om_ir::digest::Digest32, budget: u16, pins: bool) -> LoopPlan {
     let mut p = with_work(
         with_reset(parts(), 500, 100, 3),
         Some(GraphPolicy {

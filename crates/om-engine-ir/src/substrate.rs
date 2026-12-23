@@ -8,7 +8,7 @@
 //! (`rt_substrate_describe`) and is the first input of AtomaIntelligence
 //! (§3.4.4). A value the platform does not report is `None`, never a guess.
 
-use crate::OmError;
+use om_ir::OmError;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

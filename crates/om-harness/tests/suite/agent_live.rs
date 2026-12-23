@@ -13,16 +13,18 @@ use super::agent_reset::{big, get, resets_of, restate, with_reset, GOAL};
 use super::code_kit::tree;
 use super::slice_code::BASE;
 use om_harness::agent::code::CodePort;
+use om_harness::ir::harness::{
+    Budget, Capability, Command, Digest32, Ended, RefusalKind, ToolCall,
+};
+use om_harness::ir::harness_loop::{
+    decode_span, CallRefusal, Disposition, EntryKind, InputPoint, LivePolicy, LoopOutcome,
+    LoopPlan, LoopPlanParts, Message, ModelFailureKind, ModelReply, ModelRequest, NoticeRole,
+    SkipCause, StopReason, SummaryLabel, TurnShape, MIN_MODEL_CALL_MILLIS,
+};
 use om_harness::DeliverableStore;
 use om_harness::{
     run_loop_ports, CallLimits, Dispatched, Execution, LoopPorts, LoopRun, ModelError, ToolPort,
     WorkspacePort,
-};
-use om_ir::harness::{Budget, Capability, Command, Digest32, Ended, RefusalKind, ToolCall};
-use om_ir::harness_loop::{
-    decode_span, CallRefusal, Disposition, EntryKind, InputPoint, LivePolicy, LoopOutcome,
-    LoopPlan, LoopPlanParts, Message, ModelFailureKind, ModelReply, ModelRequest, NoticeRole,
-    SkipCause, StopReason, SummaryLabel, TurnShape, MIN_MODEL_CALL_MILLIS,
 };
 
 /// A hand-built tool port: every process call exits 0. Call `n` (from 0)

@@ -1070,6 +1070,7 @@ fn every_decision() -> Vec<Decision> {
             class: 1,
         },
         Decision::Width { width: 2 },
+        Decision::Drafted { seq: 4, drafts: 3 },
     ];
     for stop in [
         EvictStop::Satisfied,
@@ -1281,7 +1282,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(tags.len(), 25, "every decision tag was written: {tags:?}");
+    assert_eq!(tags.len(), 26, "every decision tag was written: {tags:?}");
     let mut etags = BTreeSet::new();
     for (i, e) in every_event().into_iter().enumerate() {
         let body = InputBody {

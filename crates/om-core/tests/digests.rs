@@ -42,13 +42,14 @@ use om_core::digest::{
     geometry_digest, identity_digest, logits_digest, outputs_digest, page_content_digest,
     state_content_digest,
 };
-use om_core::{request_open_digest, RequestOpen};
-use om_ir::core::{
-    AdapterDigest, Fact, Geometry, IdentityParts, IdentityRecord, PageRef, SamplingRule, TieRule,
+use om_core::ir::{
+    AdapterDigest, Geometry, IdentityParts, IdentityRecord, PageRef, SamplingRule, TieRule,
     WeightFormat,
 };
-use om_ir::harness::Digest32;
-use om_ir::model::{Dtype, ExpertGeometry, F32Bits, LogitSoftcap};
+use om_core::{request_open_digest, RequestOpen};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{Dtype, ExpertGeometry, F32Bits, LogitSoftcap};
+use om_ir::digest::Digest32;
 use std::collections::HashSet;
 
 fn hex(d: Digest32) -> String {

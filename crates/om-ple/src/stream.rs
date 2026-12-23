@@ -14,9 +14,9 @@
 //! call with no name) is a failure of the endpoint, to be asked again: never
 //! a reply.
 
+use om_harness::ir::harness_loop::{ModelFailureKind, MAX_CALL_ARGUMENT_BYTES, MAX_REPLY_CALLS};
 use om_harness::ModelError;
 use om_harness_mcp::json::{self, Node, Value};
-use om_ir::harness_loop::{ModelFailureKind, MAX_CALL_ARGUMENT_BYTES, MAX_REPLY_CALLS};
 
 /// The payload of every `data` event of an SSE body, in order.
 pub fn events(body: &[u8]) -> Vec<Vec<u8>> {

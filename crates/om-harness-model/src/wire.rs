@@ -96,13 +96,13 @@
 //! - Written against the documented shape of the API and the protocol peer of
 //!   this crate. The one real endpoint it has met is `om-server`.
 
-use om_harness::ModelError;
-use om_harness_mcp::arg_value;
-use om_harness_mcp::json::{self, Node, Value};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest,
     NativeCall, OtherKind, ParamDecl, ParamType, StopReason, ToolOffer, Usage, MAX_REASONING_BYTES,
 };
+use om_harness::ModelError;
+use om_harness_mcp::arg_value;
+use om_harness_mcp::json::{self, Node, Value};
 use om_ir::lane::Lane;
 
 /// What the strict reader says of a repeated member name.

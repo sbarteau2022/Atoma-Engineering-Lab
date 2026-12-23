@@ -32,7 +32,7 @@
 //! surface (domain [`SURFACE_DOMAIN`]) and `domain 0x00 rendering` for the
 //! body (domain [`BODY_DOMAIN`]).
 
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use sha2::{Digest, Sha256};
 

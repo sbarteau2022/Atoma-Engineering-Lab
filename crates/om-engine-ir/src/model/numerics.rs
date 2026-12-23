@@ -7,7 +7,7 @@
 //! Every type here is a closed enum or plain data. Nothing is a string and
 //! nothing is a default: a value is either stated, typed as absent where the
 //! model has no such part, or [`Fact::Unknown`], which makes an identity
-//! refuse (`om_ir::core`).
+//! refuse (`om_core::ir`).
 //!
 //! # Floats in a record: rule F32-1
 //!
@@ -35,7 +35,7 @@
 //! `om-ir` on `f64` inputs and in `om-discover` on config text.
 
 use super::{FfnKind, RotaryPairs};
-use crate::core::Fact;
+use crate::fact::Fact;
 
 /// The exact bit pattern of an `f32` (rule F32-1 above). `Eq` and `Hash`
 /// compare the bits, never the value, so no NaN or signed zero can make two
@@ -192,13 +192,13 @@ pub struct ExpertGeometry {
 /// How a rotary scaling extension of the checkpoint is stated. Only "none"
 /// can be stated: a checkpoint with a scaling extension (`linear`, `yarn`,
 /// `llama3`, `longrope`, ...) is refused at discovery, so there is no value
-/// to put here for it. (`om_ir::core` re-exports this type.)
+/// to put here for it. (`om_core::ir` re-exports this type.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RopeScaling {
     None,
 }
 
-/// How the weights are stored (`om_ir::core` re-exports this type). Mixed
+/// How the weights are stored (`om_core::ir` re-exports this type). Mixed
 /// quantization (some modules with their own bits or group size) is a base
 /// format and the digest of the overriding modules, which `om-discover`
 /// computes (`om-quant-overrides-v1`).

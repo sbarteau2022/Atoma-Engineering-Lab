@@ -11,11 +11,12 @@
 mod common;
 
 use common::*;
-use om_ir::regulator::{Bases, Caps, EventBody, Mode, ThrottleRule, Q32_31};
+use om_ir::q32::Q32_31;
 use om_ir::HoleId;
 use om_regulator::drift::{compose, DriftEstimator, DriftReading, Throttle, Widening};
 use om_regulator::fixed::{kappa_q, z_q};
 use om_regulator::holding::{NotEstimable, RhoEstimate};
+use om_regulator::ir::regulator::{Bases, Caps, EventBody, Mode, ThrottleRule};
 use om_regulator::operator::caps_for;
 
 /// Draft cap alone of `compose`, the other axis held at a harmless value.

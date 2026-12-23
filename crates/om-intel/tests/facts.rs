@@ -15,12 +15,12 @@
 //! handed").
 
 use om_discover::from_config_json;
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{Dtype, ModelFacts, WeightFormat};
 use om_intel::kernels::Machine;
 use om_intel::{resolve, select_kernels, Operator, Purpose};
-use om_ir::core::Fact;
-use om_ir::model::{Dtype, ModelFacts, WeightFormat};
 mod real_models;
-use om_ir::substrate::Substrate;
+use om_engine_ir::substrate::Substrate;
 use om_ir::OmError;
 use real_models::cloud_x86;
 

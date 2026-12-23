@@ -16,11 +16,11 @@ use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
 use om_harness::agent::graph;
 use om_harness::agent::sitrep::{facts_from_folder, graph_from_folder};
-use om_harness::{DirStore, LoopLog, WorkspaceFault, WorkspacePort};
-use om_harness_model::DirWorkspace;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     Disposition, EntryKind, Exclusion, GraphPolicy, HandedBody, LoopPlan, WorkspaceRef,
 };
+use om_harness::{DirStore, LoopLog, WorkspaceFault, WorkspacePort};
+use om_harness_model::DirWorkspace;
 use om_telemetry::DecisionKind;
 use std::path::PathBuf;
 

@@ -8,7 +8,7 @@
 
 mod common;
 use common::*;
-use om_ir::regulator::{DecisionPoint, EventBody, Mode, SkipReason, Subject};
+use om_regulator::ir::regulator::{DecisionPoint, EventBody, Mode, SkipReason, Subject};
 use om_sched::policy::policy_digest;
 use om_sched::record::{Decision, InputEvent};
 use om_sched::FcfsLazyLru;
@@ -225,7 +225,7 @@ fn recurrent_model_runs_and_verifies_in_shadow() {
         .core
         .entries()
         .iter()
-        .filter(|e| matches!(e, om_core::Entry::Step(s) if matches!(s.body().state_after, om_ir::core::Reported::Value(Some(_)))))
+        .filter(|e| matches!(e, om_core::Entry::Step(s) if matches!(s.body().state_after, om_core::ir::Reported::Value(Some(_)))))
         .count();
     assert!(with_state > 0);
 }

@@ -12,11 +12,12 @@
 //! Costs here are planted integers, not measurements: the tests state how the
 //! rule answers a cost stream, never how fast a kernel is.
 
-use om_ir::core::{BandId, OperationId, Phase, VariantId};
-use om_ir::harness::Digest32;
-use om_ir::kernel::{Band, KernelVariant, Operation};
-use om_ir::regulator::{
-    Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights, Q32_31,
+use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
+use om_engine_ir::kernel::{Band, KernelVariant, Operation};
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
+use om_regulator::ir::regulator::{
+    Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
 };
 use om_regulator::selection::{
     require_receipt, Candidate, Controller, Decision, ExplorationShare, InitialRule,

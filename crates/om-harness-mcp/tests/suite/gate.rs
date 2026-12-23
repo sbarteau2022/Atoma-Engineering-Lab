@@ -6,13 +6,13 @@
 //! executor").
 
 use crate::common::*;
+use om_harness::ir::harness::{
+    Dispatch, Ended, GrantUse, JudgeKind, Outcome, RefusalKind, Termination, Verdict,
+};
 use om_harness::{
     Engine, Escalation, Executor, PacketReport, ProcessConfig, ProcessExecutor, ToolExecutor,
 };
 use om_harness_mcp::{mcp_tool_id, McpStdio};
-use om_ir::harness::{
-    Dispatch, Ended, GrantUse, JudgeKind, Outcome, RefusalKind, Termination, Verdict,
-};
 use std::time::{Duration, Instant};
 
 const EMPTY_SHA: [u8; 32] = [
@@ -113,7 +113,7 @@ fn a_tool_packet_with_no_grant_gets_a_refused_receipt_that_names_the_missing_gra
     assert_eq!(body.termination, Termination::Refused);
     assert_eq!(body.outcome, Outcome::Escalate);
     assert_eq!(body.refusal, Some(RefusalKind::NoGrant));
-    assert_eq!(body.executor, om_ir::harness::Digest32::ZERO);
+    assert_eq!(body.executor, om_ir::digest::Digest32::ZERO);
     assert_eq!(body.tool_calls_used, 0);
     assert_eq!(body.output_len, 0);
     assert!(matches!(body.dispatch, Dispatch::Tool { grant: None, .. }));
@@ -463,12 +463,12 @@ fn a_server_s_claim_about_digests_is_not_what_the_receipt_holds() {
     assert_eq!(body.judges[0].verdict, Verdict::Fail);
 }
 
-fn hex_digest(text: &str) -> om_ir::harness::Digest32 {
+fn hex_digest(text: &str) -> om_ir::digest::Digest32 {
     let mut out = [0u8; 32];
     for (i, byte) in out.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
     }
-    om_ir::harness::Digest32(out)
+    om_ir::digest::Digest32(out)
 }
 
 #[test]
@@ -493,7 +493,7 @@ fn h_harness_01_with_no_executor_no_tool_packet_can_pass() {
     let body = report.log().receipts()[*receipt].body();
     assert_eq!(body.outcome, Outcome::Escalate);
     assert_eq!(body.termination, Termination::NotRun);
-    assert_eq!(body.executor, om_ir::harness::Digest32::ZERO);
+    assert_eq!(body.executor, om_ir::digest::Digest32::ZERO);
     assert_eq!(body.tool_calls_used, 0);
     assert!(report.log().attempts().is_empty());
     assert!(report
@@ -521,7 +521,7 @@ fn an_engine_with_only_a_tool_executor_cannot_run_process_packets() {
     assert!(matches!(cause, Escalation::NoExecutor { .. }), "{cause:?}");
     assert_eq!(
         report.log().receipts()[*receipt].body().executor,
-        om_ir::harness::Digest32::ZERO
+        om_ir::digest::Digest32::ZERO
     );
 }
 

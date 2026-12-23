@@ -1,0 +1,13 @@
+[package]
+name = "om-engine-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What the engine crates state about a model, a machine and a kernel: model description, hardware record, kernel vocabulary. Types and their encodings only; no caller's logic."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }

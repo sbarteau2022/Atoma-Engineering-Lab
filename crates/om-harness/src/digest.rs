@@ -19,7 +19,7 @@
 //!   call the output bytes are the result bytes the executor received.
 //! - **Tool identity** and **argument digest**: see [`crate::tool`].
 
-use om_ir::harness::{Digest32, JudgeKind, Plan};
+use crate::ir::harness::{Digest32, JudgeKind, Plan};
 use sha2::{Digest, Sha256};
 
 /// Hashed first in a judge definition digest; it names the scheme.

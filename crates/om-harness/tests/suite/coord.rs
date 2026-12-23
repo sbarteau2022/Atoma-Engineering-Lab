@@ -6,7 +6,7 @@
 //! evidence/review/coord-r22.txt. The model replies are a hand-built
 //! protocol case (see `agent_kit`); the calls run on the real process
 //! executor (`/bin/sh`). The proposal and done messages are built here with
-//! the `om_ir::harness_loop::bus` encoding, as the loop side (packet
+//! the `om_harness::ir::harness_loop::bus` encoding, as the loop side (packet
 //! COORD-1, not on this branch) will send them.
 
 use super::agent_kit::*;
@@ -15,12 +15,12 @@ use om_harness::coord::{
     read_tap_chain, replay_coordinator, CoordLog, Coordinator, MemBus, SpoolCoordinator,
     SpoolEndpoint,
 };
-use om_harness::{sha256, DirStore, LoopLog};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::bus::{
+use om_harness::ir::harness_loop::bus::{
     BusBody, BusMessage, CoordKind, CoordinatorPolicy, Proposal, Signal, Trigger, Verdict,
 };
-use om_ir::harness_loop::{EntryKind, LoopOutcome};
+use om_harness::ir::harness_loop::{EntryKind, LoopOutcome};
+use om_harness::{sha256, DirStore, LoopLog};
+use om_ir::digest::Digest32;
 use std::cell::RefCell;
 use std::rc::Rc;
 

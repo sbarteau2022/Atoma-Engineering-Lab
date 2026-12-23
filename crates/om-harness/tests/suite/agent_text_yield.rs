@@ -15,15 +15,15 @@ use super::agent_reset::{big, get, kinds_of, rechain, restate, turns_of, with_re
 use super::agent_turns::with_listed;
 use om_harness::agent::sitrep::{self, facts};
 use om_harness::agent::{TurnAnswer, TurnPort};
+use om_harness::ir::harness_loop::{
+    Disposition, EntryKind, LoopOutcome, LoopPlan, LoopPlanParts, Message, NoticeRole, StopReason,
+    TextYieldBody, TokenCeiling, TurnFrom, TurnPolicy, TurnSource, YieldNext,
+};
 use om_harness::{
     replay_loop, run_loop_ports, sha256, EnginePort, FaultSite, LoopLog, LoopPorts, LoopRun,
     ModelPort,
 };
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
-    Disposition, EntryKind, LoopOutcome, LoopPlan, LoopPlanParts, Message, NoticeRole, StopReason,
-    TextYieldBody, TokenCeiling, TurnFrom, TurnPolicy, TurnSource, YieldNext,
-};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::VecDeque;
 
@@ -52,7 +52,7 @@ fn port() -> TurnSource {
 }
 
 /// A reply the output limit cut, with no call.
-fn cut(text: &str) -> om_ir::harness_loop::ModelReply {
+fn cut(text: &str) -> om_harness::ir::harness_loop::ModelReply {
     reply(text, Vec::new(), StopReason::Length, usage(10, 5))
 }
 

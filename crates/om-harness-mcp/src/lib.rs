@@ -52,7 +52,7 @@
 //!
 //! ```compile_fail,E0277
 //! use om_harness::{Execution, Executor, ExecutorKind};
-//! use om_ir::harness::{Budget, Command, Digest32};
+//! use om_harness::ir::harness::{Budget, Command, Digest32};
 //! use om_ir::OmError;
 //!
 //! struct Mine;

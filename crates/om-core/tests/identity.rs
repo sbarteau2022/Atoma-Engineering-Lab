@@ -8,10 +8,11 @@
 mod common;
 
 use common::*;
+use om_core::ir::{KernelFamily, MathClass};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource, PageTag};
-use om_ir::core::{Fact, KernelFamily, MathClass};
-use om_ir::harness::Digest32;
-use om_ir::model::{Dtype, FfnKind, LayerFacts, ModelFacts, ModelNumerics};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{Dtype, FfnKind, LayerFacts, ModelFacts, ModelNumerics};
+use om_ir::digest::Digest32;
 
 fn err(r: Result<Identity, om_ir::OmError>) -> String {
     r.unwrap_err().to_string()
@@ -150,7 +151,7 @@ fn another_component_is_named_by_check() {
             i.profile.math_class = MathClass::MlxLazyGraph
         }),
         ("adapter", |i, _| {
-            i.adapter = om_ir::core::AdapterDigest::Present(Digest32([1; 32]))
+            i.adapter = om_core::ir::AdapterDigest::Present(Digest32([1; 32]))
         }),
     ];
     for (component, edit) in cases {
