@@ -17,6 +17,8 @@ Python is the check only. Nothing here is inside the model boundary.
 
 The ours text is rebuilt from the fixed file and its sha256 must be the one the reference states (ours_sha256), so
 a reference made from other ids is refused.
+
+Provenance: written in this repository (2026-12-23, PR-FX-ACC-1, ONE_MIND.md 3.4.5.5). No source counterpart.
 """
 import hashlib
 import os

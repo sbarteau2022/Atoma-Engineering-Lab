@@ -9,6 +9,8 @@ Per head line ("<layer> state head <h> worst ... at32k ... monotone ... stalled_
   census      stalled_share < 1e-9 (reported, decides nothing)
 Prints a summary and `verdict PASS` (no kill, prediction held everywhere), `verdict PREDICTION-MISSED` (no kill,
 prediction missed somewhere) or `verdict KILL`. Exit 0, 0, 1; 2 when a report is malformed or a layer is missing.
+
+Provenance: written in this repository (2026-12-23, PR-FX-ACC-1, ONE_MIND.md 3.4.5.5). No source counterpart.
 """
 import sys
 

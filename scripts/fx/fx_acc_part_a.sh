@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository (2026-12-23, PR-FX-ACC-1, ONE_MIND.md 3.4.5.5). No source counterpart.
 # PR-FX-ACC-1 part A (ONE_MIND.md section 6): every gated-delta layer of one checkpoint's capture
 # (scripts/fx/capture_gdn_inputs.py) through fx_gdn_real, JOBS at a time, then the reader.
 # Usage: scripts/fx/fx_acc_part_a.sh <capture dir> <label> <out dir> [JOBS]

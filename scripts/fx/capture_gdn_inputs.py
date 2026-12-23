@@ -14,6 +14,8 @@ checkpoint holds them in these types; a value that does not survive the round tr
 holds the shapes, eps, ids sha256 and the text's sha256.
 
 Python reads the checkpoint and runs mlx-lm only. Nothing here is inside the model boundary.
+
+Provenance: written in this repository (2026-12-23, PR-FX-ACC-1, ONE_MIND.md 3.4.5.5). No source counterpart.
 """
 import hashlib
 import os
