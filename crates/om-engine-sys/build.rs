@@ -7,12 +7,19 @@
 //! linked from `OM_MLX_ROOT`; a missing or wrong `OM_MLX_ROOT` stops the build
 //! with the path it looked at. `RT_TESTING` is never defined.
 //!
+//! It also states what it compiled (`ENGINE_BUILD`, packet INT-3): a digest
+//! of every file handed to the compiler and of every header those include,
+//! and the switches. A calibration store is filed under a digest of it, and cargo
+//! reruns this script when one of those files changes.
+//!
 //! Provenance: written in this repository: the hardware probe binding of
 //! ONE_MIND.md §3.4.3 and §3.4.4, added with AtomaIntelligence (2026-12-12)
 //! and extended by packets P2-15 and P2-37. It binds the C ABI of
 //! `native/rt`, which is carried under record IR-A-ENG-01 (§4.6) and has its
 //! own provenance there. No Rust source file is carried.
 
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use std::path::Path;
@@ -27,14 +34,6 @@ const MLX_PORTABLE: &[&str] = &[
     "rt_mlx_model_executor.cpp",
     "rt_paged_sdpa_portable.cpp",
     "rt_accel_mlx.cpp",
-];
-const MLX_HEADERS: &[&str] = &[
-    "rt_mlx_copy.h",
-    "rt_mlx_device.h",
-    "rt_qmv_rows.h",
-    "rt_mlx_model_executor.h",
-    "rt_paged_sdpa.h",
-    "rt_sampling.h",
 ];
 
 /// The name of a library that does not exist: linked under
@@ -138,16 +137,118 @@ fn mlx_root() -> Option<PathBuf> {
     Some(root)
 }
 
+/// `compiled` and every file they include by quotes, followed through. A
+/// quoted name is looked for beside the including file and in `rt`, the one
+/// include directory of this repository; MLX's own headers are MLX's and are
+/// stated by its version. Any other name that resolves to no file stops the
+/// build: the manifest would miss it.
+fn with_headers(compiled: Vec<PathBuf>, rt: &Path) -> BTreeSet<PathBuf> {
+    let mut pending = compiled;
+    let mut seen = BTreeSet::new();
+    while let Some(file) = pending.pop() {
+        let file = file
+            .canonicalize()
+            .unwrap_or_else(|e| panic!("om-engine-sys build: {} ({e})", file.display()));
+        if seen.contains(&file) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("om-engine-sys build: {} ({e})", file.display()));
+        let dir = file.parent().expect("a file has a directory");
+        for line in text.lines() {
+            let Some(name) = line
+                .trim_start()
+                .strip_prefix('#')
+                .and_then(|l| l.trim_start().strip_prefix("include"))
+                .and_then(|l| l.trim_start().strip_prefix('"'))
+                .and_then(|l| l.split('"').next())
+            else {
+                continue;
+            };
+            match [dir.join(name), rt.join(name)]
+                .into_iter()
+                .find(|p| p.is_file())
+            {
+                Some(header) => pending.push(header),
+                None => assert!(
+                    name.starts_with("mlx/") || name.starts_with("metal_cpp/"),
+                    "om-engine-sys build: {} includes {name}, which is not in {}",
+                    file.display(),
+                    rt.display()
+                ),
+            }
+        }
+        seen.insert(file);
+    }
+    seen
+}
+
+/// Writes `$OUT_DIR/engine_build.rs`, the value of `ENGINE_BUILD`: the named
+/// SHA-256 of each of `compiled` and their headers (paths from the repository
+/// root) and of MLX's version header when MLX is linked, and the switches: the target,
+/// the compiler's own version text, and the arguments every C++ file gets.
+/// The arguments name no directory of this checkout.
+fn write_engine_build(compiled: Vec<PathBuf>, mlx: Option<&Path>, compiler: &cc::Tool) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let rt = manifest.join("../../native/rt");
+    let repo = manifest
+        .join("../..")
+        .canonicalize()
+        .expect("the repository root");
+    let mut parts = Vec::new();
+    let mut file = |name: String, path: &Path| {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let bytes = std::fs::read(path)
+            .unwrap_or_else(|e| panic!("om-engine-sys build: {} ({e})", path.display()));
+        parts.push(format!(
+            "({name:?}, &{:?})",
+            Sha256::digest(bytes).as_slice()
+        ));
+    };
+    for path in with_headers(compiled, &rt) {
+        let name = path.strip_prefix(&repo).expect("inside the repository");
+        file(name.to_str().expect("UTF-8").to_owned(), &path);
+    }
+    if let Some(root) = mlx {
+        file("mlx/version.h".into(), &root.join("include/mlx/version.h"));
+    }
+    let version = std::process::Command::new(compiler.path())
+        .arg("--version")
+        .output()
+        .expect("the C++ compiler answers --version");
+    assert!(
+        version.status.success(),
+        "om-engine-sys build: {} --version failed",
+        compiler.path().display()
+    );
+    let mut args = String::new();
+    for arg in compiler.args() {
+        args += &arg
+            .to_string_lossy()
+            .replace(env!("CARGO_MANIFEST_DIR"), "<crate>");
+        args.push('\n');
+    }
+    let target = std::env::var("TARGET").expect("cargo sets TARGET");
+    for (name, value) in [
+        ("switch/target", target.as_str()),
+        (
+            "switch/compiler",
+            &*String::from_utf8_lossy(&version.stdout),
+        ),
+        ("switch/compiler-args", &args),
+    ] {
+        parts.push(format!("({name:?}, {value:?}.as_bytes())"));
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    std::fs::write(
+        out.join("engine_build.rs"),
+        format!("&[{}]", parts.join(",\n")),
+    )
+    .expect("OUT_DIR is writable");
+}
+
 fn main() {
     let rt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/rt");
-    for f in [
-        "rt_substrate.cpp",
-        "rt_accel_metal.mm",
-        "rt_abi.h",
-        "rt_internal.h",
-    ] {
-        println!("cargo:rerun-if-changed={}", rt.join(f).display());
-    }
     // The engine shell and the reference executor: the files
     // `native/rt/tests/run_tests.sh` links for its engine tests.
     const ENGINE: &[&str] = &[
@@ -162,22 +263,6 @@ fn main() {
         "rt_reference_executor.cpp",
         "rt_position.cpp",
     ];
-    for f in ENGINE {
-        println!("cargo:rerun-if-changed={}", rt.join(f).display());
-    }
-    for h in [
-        "rt_executor.h",
-        "rt_sha256.h",
-        "rt_content_tag.h",
-        "rt_plan_validator.h",
-        "rt_page_pool.h",
-        "rt_snapshot_store.h",
-        "rt_embed_pool.h",
-        "rt_attention_reference.h",
-        "rt_position.h",
-    ] {
-        println!("cargo:rerun-if-changed={}", rt.join(h).display());
-    }
     let mlx = mlx_root();
     let device = mlx.as_ref().map(|_| mlx_device());
     let mlx_cpu = device == Some(MlxDevice::Cpu);
@@ -221,12 +306,14 @@ fn main() {
         }
         build
     };
-    native()
-        .file(rt.join("rt_substrate.cpp"))
-        .compile("om_rt_substrate");
+    // Every file handed to the compiler, for `ENGINE_BUILD`.
+    let substrate = rt.join("rt_substrate.cpp");
+    let mut compiled = vec![substrate.clone()];
+    native().file(substrate).compile("om_rt_substrate");
     let mut engine = native();
     engine.flag("-pthread");
     for f in ENGINE {
+        compiled.push(rt.join(f));
         engine.file(rt.join(f));
     }
     if let Some(root) = &mlx {
@@ -238,11 +325,8 @@ fn main() {
             MLX_PORTABLE
         };
         for f in files {
-            println!("cargo:rerun-if-changed={}", rt.join(f).display());
+            compiled.push(rt.join(f));
             engine.file(rt.join(f));
-        }
-        for h in MLX_HEADERS {
-            println!("cargo:rerun-if-changed={}", rt.join(h).display());
         }
         let lib = root.join("lib");
         println!("cargo:rustc-link-search=native={}", lib.display());
@@ -255,7 +339,7 @@ fn main() {
     }
     engine.compile("om_rt_engine");
     let layout = Path::new(env!("CARGO_MANIFEST_DIR")).join("native/abi_layout.cpp");
-    println!("cargo:rerun-if-changed={}", layout.display());
+    compiled.push(layout.clone());
     native().file(layout).compile("om_abi_layout");
     // On macOS the accelerator half of the hardware record is Objective-C++
     // over Metal, compiled on its own so its flag reaches no C++ file.
@@ -263,6 +347,7 @@ fn main() {
     // (rt_accel_mlx.cpp, in MLX_PORTABLE); any other build answers
     // RT_UNSUPPORTED from rt_substrate.cpp.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        compiled.push(rt.join("rt_accel_metal.mm"));
         native()
             .file(rt.join("rt_accel_metal.mm"))
             .flag("-fobjc-arc")
@@ -279,14 +364,7 @@ fn main() {
                 "om-engine-sys: feature torus-kernel needs Metal (packet T-K1); this target has none"
             );
         }
-        println!(
-            "cargo:rerun-if-changed={}",
-            rt.join("rt_torus_kernel.mm").display()
-        );
-        println!(
-            "cargo:rerun-if-changed={}",
-            rt.join("rt_torus_kernel.h").display()
-        );
+        compiled.push(rt.join("rt_torus_kernel.mm"));
         native()
             .file(rt.join("rt_torus_kernel.mm"))
             .flag("-fobjc-arc")
@@ -295,4 +373,7 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=objc");
     }
+    // This script states the per-file flags, so it is one of the files.
+    compiled.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs"));
+    write_engine_build(compiled, mlx.as_deref(), &native().get_compiler());
 }

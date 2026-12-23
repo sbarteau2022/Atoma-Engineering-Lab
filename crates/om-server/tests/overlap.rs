@@ -19,13 +19,16 @@
 //!
 //! Provenance: written in this repository (2026-12-16, packet S-7b).
 
+#[path = "common/device.rs"]
+mod device;
+
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, Outcome,
 };
 use om_engine_sys::engine::{OverlapStats, PageId, SnapshotId};
 use om_ir::regulator::Mode;
 use om_sched::types::{FinishReason, Request, RequestSampling, SchedulerConfig};
-use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
+use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
 mod common;
 use common::passage;
 use std::path::PathBuf;
@@ -146,6 +149,8 @@ fn run(
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
+        width_seeds: None,
+        activation: None,
     };
     let mut d = Driver::open(cfg, &spec, identity.clone()).unwrap();
     let mut first = request(FIRST, passage(0, 70));
@@ -223,14 +228,15 @@ fn ends_leave_nothing(variable: &str) {
         max_running: Some(2),
         ..MlxConfig::default()
     };
-    let sched = plan(
+    let sched = plan_sourced(
         &spec.model.facts(),
         &attached.facts,
         attached.weights_bytes,
-        Some(8 << 30),
+        Some(&device::stated(8 << 30)),
         &cfg,
     )
-    .unwrap();
+    .unwrap()
+    .sched;
     let (full, _, off) = run(spec, identity, &sched, false, End::Length);
     assert_eq!(off, OverlapStats::default(), "off, nothing is enqueued");
     assert_eq!(full.tokens.len(), NEW_TOKENS as usize);
@@ -289,14 +295,15 @@ fn the_overlap_and_the_content_check_refuse_each_other_and_a_late_change() {
         ..MlxConfig::default()
     };
     let spec = &attached.spec;
-    let sched = plan(
+    let sched = plan_sourced(
         &spec.model.facts(),
         &attached.facts,
         attached.weights_bytes,
-        Some(8 << 30),
+        Some(&device::stated(8 << 30)),
         &cfg,
     )
-    .unwrap();
+    .unwrap()
+    .sched;
     let cfg = DriveConfig {
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         sched,
@@ -305,6 +312,8 @@ fn the_overlap_and_the_content_check_refuse_each_other_and_a_late_change() {
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
+        width_seeds: None,
+        activation: None,
     };
     let mut d = Driver::open(cfg, spec, attached.identity.clone()).unwrap();
     let e = d.engine_mut();

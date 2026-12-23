@@ -160,7 +160,7 @@ fn drive_with(
     if history == LengthHistory::InRun {
         // H-5: the record alone says the run read its history (the policy
         // digest), and the replay reproduces every plan and receipt.
-        let v = verify_run(&record.dir, record.digest, &f.spec).unwrap();
+        let v = verify_run(&record.dir, record.digest, &f.spec, None).unwrap();
         assert_eq!(v.plans_rerun as u64, steps, "{name}");
         assert_eq!(v.plans_failed_as_logged, 0, "{name}");
         assert_eq!(v.regulator_receipts as usize, receipts, "{name}");

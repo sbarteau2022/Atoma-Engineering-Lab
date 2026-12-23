@@ -1,0 +1,221 @@
+R22 CARD: ATOMAINTELLIGENCE, FROM BASELINE TO A RUNNABLE PR-AI-1 (packets INT-1 to INT-6)
+
+Written 2026-12-22 in this repository, before any packet was built. Owner's
+order (2026-12-22): use R22 and the brigade to tackle the whole mission laid
+out in the baseline; decompose, scope, give each agent a sitrep and a scoped
+typed code graph, quality gates and submission criteria.
+Base: main 42eea5e with PR 173 (PORT-1, 2c0d688) merged in. PR 173 gives the
+MLX CPU build a device record and a kernel set, so the served path can be
+tested in the cloud. If 173 changes before it merges, this work rebases on it.
+
+1. WHERE THE CODE STANDS (read, not inferred)
+  a. Two registries answer one question. om_intel::registry::REGISTRY holds
+     the oracle only, so resolve(Serve) answers H-KERNEL-01 on every machine.
+     om_intel::kernels holds the per-operation network, which binds the MLX
+     kernels that om-server really serves with (mlx.rs served_kernels).
+     `om-server intel` prints the first. A pinned test keeps the drift.
+  b. The served path passes the accelerator's working set to size_memory as
+     the budget (main.rs, attach). No rule id names it, the largest-buffer
+     clause (L20) is not enforced, and `intel` asks the operator for it.
+  c. SV-8's controller runs on the served path over scheduler widths
+     (--sched-policy fcfs-lane+width), and forgets what it learned at exit:
+     no seed costs. The calibration store has no caller: nobody computes a
+     device fingerprint, assigns an engine version, or reads or writes a file.
+  d. Every served band has at most one eligible kernel, so there is no
+     in-motion KERNEL choice to make today. Width is the choice that exists.
+     The joint/alone switch (SV-8-M1) needs a per-pass executor switch in
+     files PRs 117 and 175 are changing. It is out of scope and named.
+  e. om_intel::verify_cost has no reader.
+  f. No receipt says which activation a run was served under (G-AI-5).
+
+2. FRONTIER (EXTERNAL; evidence/intake/server-frontier/AUDIT.md 2.3, 4, 5;
+   web, 2026-12-22, search summaries only, no source read this time)
+  - llama.cpp fits a model by a dry run of the memory plan against the free
+    memory the device reports, less a margin (1024 MiB by default) a device.
+  - Offline tables of step time by batch size drive online batching
+    (reported by SABER, arXiv 2506.19677). A March 2026 paper hill-climbs
+    concurrency, batch and speculative width online (arXiv 2603.11340).
+  - Not found: a server that files its own measured step costs under
+    (device, engine build, weights) and seeds the next run from them with a
+    bit-exact replay. Absence in one search is not a novelty claim (N3).
+
+3. HYPOTHESES, each with the line that kills it
+  H-INT-1  One registry can answer both questions with no change to any
+           served kernel. Killed if served_kernels differs for any band on
+           the M1 record or the MLX CPU record.
+  H-INT-2  The device rule can take over the served budget with the same plan
+           wherever the pool fits the largest buffer. Killed if the M1 record
+           with the two baseline checkpoints gets another plan and the buffer
+           clause is not the stated cause.
+  H-INT-3  Seeding width costs from an earlier run cuts the steps before the
+           controller first holds the best width, on a fixed cost trace.
+           Killed if seeded needs as many or more steps than unseeded, or if
+           a seeded run does not replay byte for byte.
+  H-INT-5  An activation digest in the run manifest catches a changed
+           activation on verify-run. Killed if a run verifies under another.
+  None of these is a speed claim. Speed is PR-AI-1's, on the target machine.
+
+4. PACKETS (lane = the only files a packet may edit)
+  INT-1  One registry. Wave 1.
+  INT-3  Calibration keys that mean something. Wave 1.
+  INT-6  verify_cost reader; PR-AI-1 runner. Wave 1.
+  INT-2  AI-M0, the device budget rule. Wave 2, after INT-1.
+  INT-4  Learned width costs on the served path. Wave 2, after INT-3.
+  INT-5  Activation receipt. Wave 3, after INT-2.
+  Sitreps are in section 7.
+
+5. ADMISSION GATES (a submission is refused if any fails)
+  A1 Scope. Only lane files changed. Anything else needed is asked for first.
+  A2 Real. No synthetic numbers presented as measured, no stub, no silent
+     default. A missing input is a typed hole or a refusal naming the site.
+  A3 Wired. Reached from om-server, shown by naming the call chain. A symbol
+     only tests call fails this gate.
+  A4 Fails first. Each behaviour has a test that failed before the change;
+     paste the failing line and the passing count from the real log.
+  A5 Mutants. At least three faults planted in the packet's own logic, each
+     killed by a test. Name fault, test and message. Then revert them.
+  A6 Refactor parity. For each function whose body changed: what stays equal
+     and which test pins it. Existing tests are not weakened; a changed
+     expectation is listed with its reason.
+  A7 Concision certificate, signed after re-reading the whole diff:
+     every added item with its caller; no dead code, no duplicate of an
+     existing helper, no parameter with one value, no comment repeating code,
+     nothing a later refactor would remove. Items found and cut are listed.
+  A8 Replay. Anything that changes a decision is a function of logged or
+     digested inputs. verify-run still passes, and refuses the wrong inputs.
+  A9 Clean: fmt, clippy -D warnings on touched packages, tests of touched
+     crates and direct dependents, om-freeze boundary, prov, syn, holes.
+  A10 Docs text handed over, not edited: the exact 8.7 / 8.8 / 3.4.4 wording
+     and one adjustment-log row. The integrator writes ONE_MIND.md.
+  The integrator repeats A1, A4, A5 (with other faults) and A7 on every
+  submission. An agent's certificate is a claim, not a pass.
+
+6. PROTOCOL
+  One worktree, one branch, one CARGO_TARGET_DIR an agent. Commit locally,
+  never push. Stop rule: when the same approach has failed twice, stop
+  editing. Write what failed, where and why, what is now known, and a
+  redesigned approach that differs in kind, and return it to the coordinator.
+  At most two redesigns, then the packet closes with its finding. Failing
+  forward is accepted. Repeating a failed attempt is not.
+
+7. SITREPS
+INT-1 ONE REGISTRY
+  Goal   resolve(Serve) and `om-server intel` give the throughput set the
+         per-operation network really binds, or the network's own refusal.
+  Lane   om-intel src/registry.rs, src/resolve.rs, src/rule.rs, src/lib.rs,
+         tests/{real_inputs,facts,kernel_network}.rs; om-server src/intel.rs
+         and, for call sites only, src/mlx.rs, tests/transport.rs.
+  Need   Selection on the arch key (backend, arch id; AI-S2) for device
+         kernels; the oracle keeps its AI-S1 receipts. The per-operation
+         network is the one source: derive, do not copy its rows into a
+         second table. A receipt shown is a ledger row the network entry
+         already carries. An uncertified arch id is refused by name.
+  Trap   resolve() takes no accelerator today. The pinned drift test must be
+         replaced by its opposite, and machines with no device must still
+         answer H-KERNEL-01. served_kernels must not change (H-INT-1).
+INT-2 DEVICE BUDGET RULE AI-M0
+  Goal   One pure rule gives the budget to serve and to `intel --model`:
+         device working set (probed), lowered by the operator's number.
+  Lane   om-intel src/resolve.rs, src/rule.rs, src/lib.rs, tests/real_inputs.rs;
+         om-server src/{main,mlx,intel}.rs.
+  Need   Rule id in RuleId, source label, and the buffer clause: the page
+         pool is ONE MLX array (rt_page_pool.cpp:80), so pages x page bytes
+         may not exceed max_buffer_bytes; the plan is held to it and the plan
+         says so with both numbers. An unreported buffer limit is a note, not
+         a pass. An operator number above the working set is refused.
+  Trap   Q10 (margin below the working set) is the owner's open ruling: do
+         not add a margin; keep the served value. CPU kernel sets keep the
+         operator's statement unless the device record reports a set.
+INT-3 CALIBRATION KEYS THAT MEAN SOMETHING
+  Goal   A store file whose key is computed, not stated by a caller.
+  Lane   om-intel src/calibration.rs, tests/calibration.rs, src/lib.rs;
+         om-engine-sys build.rs and src (engine digest only).
+  Need   DeviceFingerprint from the hardware record and accelerator arch
+         (never a display name). Engine version as a digest of the native
+         sources and build switches that were compiled, so a changed kernel
+         voids the store. Width cost records (nanoseconds a row by width,
+         with sample count) beside the kernel records, canonical encoding,
+         next store version, older versions refused by name. Close N4: the
+         registry digest test must fail when any field selection reads
+         changes (mutant D1 of evidence/review/kernel-policy-R15.txt).
+  Trap   om-intel is pure: no file, clock or environment. No JSON.
+INT-4 LEARNED WIDTH COSTS ON THE SERVED PATH
+  Goal   A run under fcfs-lane+width starts from what earlier runs measured
+         and leaves what it measured.
+  Lane   om-regulator src/selection.rs (width seeds) and its tests; om-drive
+         src/{width,config,pipeline}.rs, tests/sc4_width.rs; om-server
+         src/{main,mlx,reference}.rs plus one new module for the file.
+  Need   Operator flag naming the store file; no flag, no change. Atomic
+         replace on write. Records come only from logged encode_ns and rows.
+         The seeds bind into the scheduler policy digest, and verify-run
+         needs the same seeds. A store under another key is refused by name.
+         Test H-INT-3 on a fixed cost trace.
+  Trap   Tail effects: a seed that is wrong must be corrected by measurement
+         within the controller's own stale rule; test that.
+INT-5 ACTIVATION RECEIPT
+  Goal   Every served run names the activation it ran under (G-AI-5).
+  Lane   om-intel src/resolve.rs; om-drive src/run.rs, config.rs, tests;
+         om-server src/{mlx,reference,main}.rs.
+  Need   Canonical digest over every resolved value with its rule and label,
+         kernels bound, device record and seeds; bound by the run manifest
+         (next version, earlier versions refused by name); shown by
+         GET /v1/engine; checked by verify-run.
+  Trap   Step receipts chain under the manifest. Do not widen the native ABI.
+INT-6 VERIFY COST READER, PR-AI-1 RUNNER
+  Goal   The measured verify cost is reachable, and PR-AI-1 can be run.
+  Lane   om-server src/intel.rs (one new report part), om-intel
+         src/verify_cost.rs if an accessor is missing; scripts/bench/ai1*.
+  Need   `om-server intel --model` prints the sat cells when the weights
+         digest and the arch match, with the table's own limits, else the
+         refusal. The runner drives om-server through arms A1, G, R and D of
+         PR-AI-1 over the axes the server exposes, names each axis it does
+         not expose, separates tuning and scoring workloads, records raw
+         rows, and refuses to print a verdict while the margin is unset.
+  Trap   Do not wire the table into a decision: the served MLX path refuses
+         drafts. Reuse scripts/bench/inf1_client.py. No result is claimed.
+
+8. NEXT STEPS THIS OPENS
+  1 PR-AI-1 frozen once the owner sets its margin. 2 SV-8-M1, the per-pass
+  joint/alone switch, after PRs 117 and 175. 3 Free-memory clause and margin
+  of AI-M0 once Q10 is ruled. 4 Working reserve measured at attach.
+
+9. RESULTS (coordinator's audit; the card above is as written before the build)
+  Every packet was built by one agent and audited by the coordinator with
+  faults of his own, planted after the agent's report. A fault that survives
+  sends the packet back for a test.
+  packet  faults planted  survived first  survived after  note
+  INT-1   arch, band      1               1               attach passing no
+          arch at all: fails closed, seen only with a device build
+  INT-3   audited by reading and by the packet's own faults
+  INT-6   18              7               1               scoring on the
+          tuning text: killed by the end-to-end case, which needs a server
+          and tokenizer files (AI1_SERVER, AI1_TOKENIZER_DIR)
+  INT-2   11              5               1               GET /v1/engine with
+          no arch: killed by the MLX CPU build of the same tests
+  INT-4   11              5               0
+  INT-5   17              4               0
+  H-INT-1 holds on the recorded M1 figures and the MLX CPU record.
+  H-INT-2 holds on the recorded M1 figures (4 sequences, 512 pages,
+          8 snapshots before and after). Not run on the M1.
+  H-INT-3 not killed: seeded, the best width is held from ask 0; unseeded,
+          from ask 3. The cost: the last change of answer is at ask 67
+          against 18. Reference engine, stated costs; no speed claim.
+  H-INT-5 holds per run: a changed attachment or logged value is refused by
+          name, two starts of one command give one digest. A value no log
+          states is held by digest only. Step receipts do not carry it.
+          Real 4-bit checkpoint, MLX CPU build: evidence/cloud/intel.
+  Corrections to the card
+  - INT-5 came back with two verify functions, one used by tests alone; the
+    coordinator made them one (gates A3 and A7).
+  - INT-5: verify-run of a reference run takes its spec from
+    reference::engine_spec, not from an attached engine.
+  - N4 and mutant D1 are in evidence/review/sv8-join-R15.txt, not
+    kernel-policy-R15.txt.
+  - INT-1 also needed main.rs, kernels.rs and a comment in pipeline.rs.
+    INT-2 also needed http.rs, and serve had no --device-budget to share.
+    INT-3 also needed kernel_network.rs, Cargo.toml and Cargo.lock.
+  - An entry's ledger rows carry no arch id, so INT-1 needed a small table
+    of the arch id each row was read on.
+  - INT-2 cut resolve() back to the verify plan: a serving plan is the
+    server's own, and one statement of it is enough.
+  - PR-AI-1's grid named five values om-server has no flag for.
