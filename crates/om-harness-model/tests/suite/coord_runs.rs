@@ -662,3 +662,143 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     assert_eq!(code(&o), 1, "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stderr).contains("--verifier and --stall-limit"));
 }
+
+/// Findings H-01 and H-03 (2026-12-23): `om-loop dispatch recover-coord`
+/// finishes the coordinator of a dispatch whose dispatcher died after an
+/// answer's `Sent` entry reached the journal and before the answer's file
+/// got its name in the agent's down queue (the file removed, a `.tmp-` left,
+/// as the dead writer leaves them). It sends the answer at its place once,
+/// closes the chain, writes its head and a recovery report, and refuses a
+/// second run.
+#[test]
+fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery() {
+    use om_harness::agent::ports::BusPort;
+    use om_harness::coord::{spool::file_name, Coordinator, SpoolCoordinator, SpoolEndpoint};
+    use om_harness::{LOOP_LOG_MAGIC, LOOP_LOG_VERSION};
+    use om_harness_model::coord_run::parse_dispatch_coord;
+    use om_ir::harness_loop::bus::Proposal;
+    use om_ir::harness_loop::LoopEntryBody;
+
+    let dir = TempDir::new("coord-recover");
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(out.join("plan")).unwrap();
+    let policy = policy_file(dir.path(), 16, 0, "own", "off");
+    std::fs::copy(&policy, out.join("plan/coord.txt")).unwrap();
+    let dc = parse_dispatch_coord(&std::fs::read(&policy).unwrap()).unwrap();
+    let agents = vec![b"a".to_vec(), b"b".to_vec()];
+    // Each agent's chain: its open entry.
+    let opened = |plan: u8| -> LoopLog {
+        let body = LoopEntryBody {
+            prev: Digest32::ZERO,
+            seq: 0,
+            kind: EntryKind::Open {
+                plan: Digest32([plan; 32]),
+                model: Digest32([9; 32]),
+                window: 1000,
+            },
+        }
+        .encode();
+        let digest = om_harness::sha256(&body);
+        let mut bytes = LOOP_LOG_MAGIC.to_vec();
+        bytes.extend_from_slice(&LOOP_LOG_VERSION.to_le_bytes());
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&body);
+        bytes.extend_from_slice(&digest.0);
+        LoopLog::decode_verified(&bytes, digest).unwrap()
+    };
+    let (la, lb) = (opened(1), opened(2));
+    let spool = out.join("spool");
+    let mut side = SpoolCoordinator::open(&spool, &agents).unwrap();
+    let mut ea = SpoolEndpoint::open(&spool, b"a").unwrap();
+    let mut eb = SpoolEndpoint::open(&spool, b"b").unwrap();
+    ea.sealed(&la.entries()[0]).unwrap();
+    eb.sealed(&lb.entries()[0]).unwrap();
+    let proposal = BusMessage {
+        agent: b"a".to_vec(),
+        run: la.entries()[0].digest(),
+        seq: 1,
+        body: BusBody::Proposal(Box::new(Proposal {
+            goal: Digest32([5; 32]),
+            number: 1,
+            trigger: Trigger::StallLimit { stalled: 2 },
+            tried: vec![],
+            findings: vec![],
+            failed_calls: vec![],
+            known: vec![],
+            why: b"the check keeps failing".to_vec(),
+            approach: b"approach X".to_vec(),
+            research: None,
+            hypothesis: None,
+            ask: None,
+        })),
+    }
+    .encode()
+    .unwrap();
+    ea.send(&proposal).unwrap();
+    {
+        let store = DirStore::open(out.join("coord/store")).unwrap();
+        let mut c = Coordinator::open_journaled(
+            dc.coordinator,
+            &agents,
+            store,
+            None,
+            &out.join("coord/coord.log"),
+        )
+        .unwrap();
+        c.pump(&mut side).unwrap();
+        // The process dies here: the chain is never closed.
+    }
+    let down = spool.join("a/down");
+    let answer: Vec<_> = std::fs::read_dir(&down)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(answer.len(), 1);
+    let name = answer[0]
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    std::fs::remove_file(&answer[0]).unwrap();
+    std::fs::write(down.join(format!(".tmp-{name}")), b"half").unwrap();
+
+    let o = om_loop_args(&["dispatch", "recover-coord", out.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", shown(&o));
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    for line in [
+        "torn_bytes 0",
+        "completed 0",
+        "stale_tmp_removed 1",
+        "sent_again 1",
+        "already_there 0",
+    ] {
+        assert!(text.contains(line), "{line}: {text}");
+    }
+    // The answer is back at its place, once, and the agent reads it.
+    let names: Vec<String> = std::fs::read_dir(&down)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, std::slice::from_ref(&name));
+    let got = ea.poll().unwrap();
+    assert_eq!(got.len(), 1);
+    let message = om_harness::sha256(&got[0]);
+    assert_eq!(file_name(1, &message), name);
+    assert!(
+        text.contains(&format!("message a 1 {message} delivered")),
+        "{text}"
+    );
+    // The chain is closed and verifies at the head written.
+    let log = coord_log(&out);
+    assert!(log.closed());
+    assert!(matches!(
+        log.entries().last().unwrap().body().kind,
+        CoordKind::Close { sent: 1, took: 1 }
+    ));
+    let report = std::fs::read_to_string(out.join("coord/recovery.txt")).unwrap();
+    assert_eq!(report, text);
+    // A closed coordinator has nothing to recover.
+    let o = om_loop_args(&["dispatch", "recover-coord", out.to_str().unwrap()]);
+    assert!(!o.status.success());
+    assert!(shown(&o).contains("closed"), "{}", shown(&o));
+}

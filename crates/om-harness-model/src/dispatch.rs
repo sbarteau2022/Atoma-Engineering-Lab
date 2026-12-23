@@ -306,10 +306,12 @@ use om_harness::agent::code::CodePort;
 use om_harness::agent::slice::{Decomposition, Manifest, Merged};
 use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::coord::{
-    read_tap_chain, replay_coordinator, CoordLog, Coordinator, SpoolCoordinator,
+    read_journal, read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState,
+    SpoolCoordinator,
 };
 use om_harness::{replay_loop, sha256, DirStore, LoopLog, WorkspacePort};
 use om_ir::harness::Digest32;
+use om_ir::harness_loop::bus::CoordKind;
 use om_ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
 use std::collections::VecDeque;
 use std::fs;
@@ -1794,8 +1796,17 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             let mut side =
                 SpoolCoordinator::open(&out.join(DISPATCH_SPOOL), &agents).map_err(coord_err)?;
             let store = DirStore::open(out.join(COORD_STORE)).map_err(coord_err)?;
-            let mut coordinator =
-                Coordinator::open(dc.coordinator, &agents, store, None).map_err(coord_err)?;
+            // Findings H-01/H-03: each entry is on disk before it is acted
+            // on; `dispatch recover-coord OUT` finishes a coordinator that
+            // died.
+            let mut coordinator = Coordinator::open_journaled(
+                dc.coordinator,
+                &agents,
+                store,
+                None,
+                &out.join(COORD_LOG),
+            )
+            .map_err(coord_err)?;
             {
                 let mut pump = || -> Result<(), String> {
                     coordinator.pump(&mut side).map(|_| ()).map_err(coord_err)
@@ -1812,10 +1823,9 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             // What the last children sealed after the last look.
             coordinator.pump(&mut side).map_err(coord_err)?;
             let closed = coordinator.close().map_err(coord_err)?;
-            let head = closed
-                .log
-                .write_new(&out.join(COORD_LOG))
-                .map_err(coord_err)?;
+            // The journal is the chain's log file: every entry, `Close`
+            // last, is on disk.
+            let head = closed.log.head();
             write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
             let mut body = format!(
                 "kind coordinator\nfile {}\npolicy {}\n",
@@ -2451,7 +2461,8 @@ fn usage(why: &str) -> ExitCode {
          --template FILE --out OUT [--parallel N] [--stop-on-failure] [--coord FILE]\n       \
          om-loop dispatch --retry-failed PREV --workspace DIR --out OUT [--template FILE] [--parallel N] \
          [--stop-on-failure] [--repeat-same-plan] [--coord FILE]\n       \
-         om-loop dispatch verify OUT"
+         om-loop dispatch verify OUT\n       \
+         om-loop dispatch recover-coord OUT"
     );
     ExitCode::from(2)
 }
@@ -2540,8 +2551,111 @@ fn earlier(prev: &Path) -> Result<Start, String> {
     })
 }
 
+/// `om-loop dispatch recover-coord OUT` (findings H-01 and H-03): the
+/// coordinator of a dispatch whose dispatcher died, finished from what is on
+/// disk. Its journal (`coord/coord.log`, a torn last frame dropped), its
+/// store and the agents' taps rebuild every decision; the operation the dead
+/// process began runs to its end; every persisted message whose place in
+/// its agent's down queue is empty is written there, none twice; the chain
+/// is closed and its head written to `coord/coord.head`. `coord/recovery.txt`
+/// says what was found and the state each message reached (persisted,
+/// delivered, acknowledged by the agent's chain). Refused when the head file
+/// exists: that coordinator closed.
+fn recover_coord(out: &Path) -> Result<String, String> {
+    let at = |why: String| format!("recover-coord: {why}");
+    if out.join(COORD_HEAD).exists() {
+        return Err(at(format!(
+            "{COORD_HEAD} exists: this coordinator closed, and there is nothing to recover"
+        )));
+    }
+    let bytes =
+        fs::read(out.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
+    let dc = parse_dispatch_coord(&bytes).map_err(at)?;
+    let journal = out.join(COORD_LOG);
+    let opened = read_journal(&journal).map_err(|e| at(e.to_string()))?;
+    let agents: Vec<Vec<u8>> = match opened.log.entries().first().map(|e| &e.body().kind) {
+        Some(CoordKind::Open { agents, .. }) => agents.clone(),
+        _ => {
+            return Err(at(format!(
+                "{COORD_LOG} holds no open entry: the coordinator died before it began, and no \
+                 message can have gone down"
+            )))
+        }
+    };
+    let spool = out.join(DISPATCH_SPOOL);
+    let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
+    for a in &agents {
+        if let Some(t) = read_tap_chain(&spool, a).map_err(|e| at(e.to_string()))? {
+            taps.push((a.clone(), t));
+        }
+    }
+    let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, l)| (a.as_slice(), l)).collect();
+    let store = DirStore::open(out.join(COORD_STORE)).map_err(|e| at(e.to_string()))?;
+    let (mut c, found) =
+        Coordinator::recover(&journal, dc.coordinator, &agents, store, None, &chains)
+            .map_err(|e| at(e.to_string()))?;
+    let (mut side, stale) =
+        SpoolCoordinator::reopen(&spool, &c.positions()).map_err(|e| at(e.to_string()))?;
+    let reconciled = c.reconcile(&mut side).map_err(|e| at(e.to_string()))?;
+    let mut on_disk = |agent: &[u8], seq: u32, message: Digest32| -> Result<bool, om_ir::OmError> {
+        Ok(spool
+            .join(String::from_utf8_lossy(agent).as_ref())
+            .join("down")
+            .join(om_harness::coord::spool::file_name(
+                u64::from(seq),
+                &message,
+            ))
+            .is_file())
+    };
+    let states = c
+        .delivery(&chains, &mut on_disk)
+        .map_err(|e| at(e.to_string()))?;
+    let closed = c.close().map_err(|e| at(e.to_string()))?;
+    let head = closed.log.head();
+    let mut report = format!(
+        "recovered {COORD_LOG}\nentries_on_disk {}\ntorn_bytes {}\ncompleted {}\n\
+         stale_tmp_removed {stale}\nsent_again {}\nalready_there {}\nhead {head}\n",
+        found.entries_on_disk,
+        found.torn_bytes,
+        found.completed,
+        reconciled.sent_again,
+        reconciled.already_there,
+    );
+    for m in &states {
+        let state = match m.state {
+            DeliveryState::Persisted => "persisted",
+            DeliveryState::Delivered => "delivered",
+            DeliveryState::Acknowledged => "acknowledged",
+        };
+        report.push_str(&format!(
+            "message {} {} {} {state}\n",
+            String::from_utf8_lossy(&m.agent),
+            m.seq,
+            m.message
+        ));
+    }
+    write(&out.join("coord/recovery.txt"), report.as_bytes())?;
+    write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
+    Ok(report)
+}
+
 /// `om-loop dispatch ...` (the arguments after `dispatch`).
 pub fn dispatch_command(args: &[String]) -> ExitCode {
+    if args.first().map(String::as_str) == Some("recover-coord") {
+        let [_, dir] = args else {
+            return usage("recover-coord takes one directory");
+        };
+        return match recover_coord(Path::new(dir)) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("om-loop dispatch {why}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("verify") {
         let [_, dir] = args else {
             return usage("verify takes one directory");

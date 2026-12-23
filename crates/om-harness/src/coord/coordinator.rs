@@ -45,12 +45,45 @@
 //! the request is rendered again and its digest must be the recorded one.
 //! Every byte the replay would store must already be in the store, equal.
 //! The first difference is refused, naming the entry.
+//!
+//! # Delivery and recovery (findings H-01 and H-03, 2026-12-23)
+//!
+//! A down message passes through these states, each one a fact on disk:
+//!
+//! 1. **Prepared**: encoded and stored by digest in the store (synced).
+//! 2. **Persisted**: its `Sent` entry is in the chain's journal (appended
+//!    and synced, [`super::log::Journal`]) before any byte goes down.
+//! 3. **Delivered**: the file of its place is in the agent's down queue
+//!    (the bus delivers by place, so a second send of a delivered message is
+//!    [`Delivery::AlreadyThere`], never a second message).
+//! 4. **Acknowledged**: the agent's own chain holds an `Inbox` entry naming
+//!    the message's digest and place.
+//! 5. **Reconciled**: a recovery checked the place of every persisted
+//!    message and sent again each that was not delivered.
+//!
+//! An up message is stored before its `Took` entry is persisted, and the
+//! whole decision that follows it (the precedent, an `Asked` entry, the
+//! answer's `Sent`) is a function of the chain so far, the store and the
+//! agents' chains. So when a journaled coordinator dies, nothing it did
+//! lives only in memory: [`Coordinator::recover`] reads the journal (a torn
+//! last frame dropped), rebuilds every decision as replay does, checks each
+//! entry it mints against the one on disk, lets the last operation the dead
+//! process began run to its end (its new entries journaled), and
+//! [`Coordinator::reconcile`] then sends at its place every persisted
+//! message whose place is empty. A model answer recorded under `Asked` is
+//! read back, never asked again; a proposal whose `Asked` entry never
+//! reached the disk is asked again (at most one model call more per crash,
+//! and nothing that call said was acted on). [`Coordinator::delivery`] says
+//! which state each message reached.
+//!
+//! What a recovery cannot know: whether an agent read a message it has not
+//! yet acknowledged in its chain. That message is Delivered, and stays so.
 
 use super::answer::{
     model_request, precedent, render_proposal, rule_verdict, stop_text, usable_reply, ClosedRun,
     ModelAnswerer, ProposalSeen,
 };
-use super::log::CoordLog;
+use super::log::{read_journal, CoordLog, Journal};
 use super::monitor::{fired, nudge_text, read_chain, Grace, Planned};
 use crate::agent::LoopLog;
 use crate::agent::LoopReceipt;
@@ -63,6 +96,7 @@ use om_ir::harness_loop::bus::{
 use om_ir::harness_loop::{EntryKind, LoopEntryBody, ModelReply, ENTRY_MAGIC};
 use om_ir::OmError;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.coord: {what} ({detail})"))
@@ -72,11 +106,26 @@ fn name(agent: &[u8]) -> String {
     String::from_utf8_lossy(agent).into_owned()
 }
 
+/// How a down message reached its agent's queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// The message was written at its place now.
+    Written,
+    /// Its place already held these bytes: it was delivered before.
+    AlreadyThere,
+}
+
 /// The coordinator's side of a bus: it sends down to an agent, takes the
 /// agent's up messages and reads the agent's tap (its newly sealed chain
 /// entries). Each answers in arrival order and never twice.
+///
+/// `send_down` delivers message `seq` at place `seq` of the agent's down
+/// queue: a place that already holds the same bytes answers
+/// [`Delivery::AlreadyThere`] and changes nothing; a place held by other
+/// bytes, or past the next, is refused (module text, "Delivery and
+/// recovery").
 pub trait CoordinatorBus {
-    fn send_down(&mut self, agent: &[u8], message: &[u8]) -> Result<(), OmError>;
+    fn send_down(&mut self, agent: &[u8], seq: u32, message: &[u8]) -> Result<Delivery, OmError>;
     fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError>;
     fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError>;
 }
@@ -171,7 +220,63 @@ struct RecordedAsk {
 enum Answers<'m> {
     Rule,
     Live(ModelAnswerer<'m>),
-    Replay(BTreeMap<Digest32, RecordedAsk>),
+    /// Replay: every answer is a recorded one.
+    Replay,
+}
+
+/// Where an agent's bus reading stands, by its chain: the agent's chain
+/// entries read and the up messages taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BusPosition {
+    pub agent: Vec<u8>,
+    pub tap_read: u64,
+    pub up_taken: u32,
+}
+
+/// What [`Coordinator::recover`] found and did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recovery {
+    /// The whole entries the journal held.
+    pub entries_on_disk: usize,
+    /// The bytes of a torn last frame dropped from it.
+    pub torn_bytes: usize,
+    /// The journal held no whole header: the coordinator began again.
+    pub began_again: bool,
+    /// The entries minted to finish the operation the dead process began.
+    pub completed: usize,
+    /// Model calls made again for a proposal whose `Asked` entry never
+    /// reached the disk.
+    pub asked_again: u32,
+}
+
+/// Whether message `seq` of digest `message` is at its place in the
+/// agent's down queue ([`Coordinator::delivery`]).
+pub type IsDelivered<'a> = dyn FnMut(&[u8], u32, Digest32) -> Result<bool, OmError> + 'a;
+
+/// What [`Coordinator::reconcile`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reconciled {
+    /// Persisted messages whose place was empty: sent now.
+    pub sent_again: u32,
+    /// Persisted messages already at their place.
+    pub already_there: u32,
+}
+
+/// The state a down message reached (module text, "Delivery and recovery").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeliveryState {
+    Persisted,
+    Delivered,
+    Acknowledged,
+}
+
+/// One down message of the chain and the state it reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageState {
+    pub agent: Vec<u8>,
+    pub seq: u32,
+    pub message: Digest32,
+    pub state: DeliveryState,
 }
 
 /// What [`Coordinator::pump`] did.
@@ -202,6 +307,15 @@ pub struct Coordinator<'m, S: DeliverableStore> {
     policy: CoordinatorPolicy,
     store: S,
     log: CoordLog,
+    /// Each entry is appended here as it is minted, when journaled.
+    journal: Option<Journal>,
+    /// In recovery: the chain on disk, which each entry minted at its
+    /// index must equal.
+    expect: Option<CoordLog>,
+    /// Model answers recorded in a chain, by proposal (replay, recovery).
+    recorded: BTreeMap<Digest32, RecordedAsk>,
+    /// Model calls made in recovery for proposals with no recorded answer.
+    asked_again: u32,
     answers: Answers<'m>,
     agents: BTreeMap<Vec<u8>, Agent>,
     history: Vec<ProposalSeen>,
@@ -222,7 +336,31 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         store: S,
         model: Option<ModelAnswerer<'m>>,
     ) -> Result<Coordinator<'m, S>, OmError> {
-        let answers = match (&policy.answerer, model) {
+        let answers = Coordinator::<S>::answers(&policy, model)?;
+        Coordinator::start(policy, agents, store, answers, None)
+    }
+
+    /// [`Coordinator::open`] with a journal at `journal` (which must not
+    /// exist): every entry, `Open` first, is on disk before the coordinator
+    /// acts on it (module text, "Delivery and recovery"). At close the
+    /// journal is the chain's log file.
+    pub fn open_journaled(
+        policy: CoordinatorPolicy,
+        agents: &[Vec<u8>],
+        store: S,
+        model: Option<ModelAnswerer<'m>>,
+        journal: &Path,
+    ) -> Result<Coordinator<'m, S>, OmError> {
+        let answers = Coordinator::<S>::answers(&policy, model)?;
+        let journal = Journal::create(journal)?;
+        Coordinator::start(policy, agents, store, answers, Some(journal))
+    }
+
+    fn answers(
+        policy: &CoordinatorPolicy,
+        model: Option<ModelAnswerer<'m>>,
+    ) -> Result<Answers<'m>, OmError> {
+        Ok(match (&policy.answerer, model) {
             (AnswererPolicy::Rule, None) => Answers::Rule,
             (AnswererPolicy::Rule, Some(_)) => {
                 return Err(refuse(
@@ -246,8 +384,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 }
                 Answers::Live(m)
             }
-        };
-        Coordinator::start(policy, agents, store, answers)
+        })
     }
 
     fn start(
@@ -255,6 +392,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         agents: &[Vec<u8>],
         mut store: S,
         answers: Answers<'m>,
+        journal: Option<Journal>,
     ) -> Result<Coordinator<'m, S>, OmError> {
         let mut names = agents.to_vec();
         names.sort();
@@ -265,22 +403,237 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             ));
         }
         let policy_digest = store.put(&policy.encode()?)?;
-        let mut log = CoordLog::default();
-        log.mint(CoordKind::Open {
-            policy: policy_digest,
-            agents: names.clone(),
-        })?;
-        Ok(Coordinator {
+        let mut c = Coordinator {
             policy,
             store,
-            log,
+            log: CoordLog::default(),
+            journal,
+            expect: None,
+            recorded: BTreeMap::new(),
+            asked_again: 0,
             answers,
-            agents: names.into_iter().map(|n| (n, Agent::new())).collect(),
+            agents: names.iter().cloned().map(|n| (n, Agent::new())).collect(),
             history: Vec::new(),
             faults: Vec::new(),
             sent: 0,
             took: 0,
-        })
+        };
+        c.commit(CoordKind::Open {
+            policy: policy_digest,
+            agents: names,
+        })?;
+        Ok(c)
+    }
+
+    /// Mints one entry and makes it durable: in recovery, an entry at an
+    /// index the journal holds must be the one on disk (refused, naming the
+    /// entry, otherwise) and is not written again; any other entry is
+    /// appended to the journal and synced before this returns.
+    fn commit(&mut self, kind: CoordKind) -> Result<(), OmError> {
+        let index = self.log.mint(kind)?;
+        if let Some(expect) = &self.expect {
+            if let Some(held) = expect.entries().get(index) {
+                let made = &self.log.entries()[index];
+                if held.digest() != made.digest() {
+                    return Err(refuse(
+                        "recovery diverges from the journal",
+                        format!(
+                            "entry={index}, journal={:?}, rebuilt={:?}",
+                            held.body().kind,
+                            made.body().kind
+                        ),
+                    ));
+                }
+                return Ok(());
+            }
+        }
+        if let Some(j) = &mut self.journal {
+            j.append(&self.log)?;
+        }
+        Ok(())
+    }
+
+    /// Rebuilds a journaled coordinator that died from its journal at
+    /// `journal`, its store and the agents' chains as their taps hold them
+    /// (`chains`, each at least as far as the journal read it), and finishes
+    /// the operation the dead process began (module text, "Delivery and
+    /// recovery"). `policy`, `agents` and `model` are the dead process's:
+    /// the journal's `Open` must name this policy and these agents. A
+    /// journal with no whole header is begun again. Send nothing here; call
+    /// [`Coordinator::reconcile`] on the reopened bus next.
+    pub fn recover(
+        journal: &Path,
+        policy: CoordinatorPolicy,
+        agents: &[Vec<u8>],
+        store: S,
+        model: Option<ModelAnswerer<'m>>,
+        chains: &[(&[u8], &LoopLog)],
+    ) -> Result<(Coordinator<'m, S>, Recovery), OmError> {
+        let read = read_journal(journal)?;
+        let answers = Coordinator::<S>::answers(&policy, model)?;
+        if read.log.is_empty() {
+            // Nothing reached the disk: no effect can have begun.
+            if !read.no_header {
+                std::fs::remove_file(journal).map_err(|e| {
+                    refuse(
+                        "cannot remove a coordinator journal with no entry",
+                        format!("path={}, error=\"{e}\"", journal.display()),
+                    )
+                })?;
+            }
+            let j = Journal::create(journal)?;
+            let c = Coordinator::start(policy, agents, store, answers, Some(j))?;
+            return Ok((
+                c,
+                Recovery {
+                    torn_bytes: read.torn_bytes,
+                    began_again: true,
+                    completed: 1,
+                    ..Recovery::default()
+                },
+            ));
+        }
+        let record = read.log;
+        let mut names = agents.to_vec();
+        names.sort();
+        match &record.entries()[0].body().kind {
+            CoordKind::Open {
+                agents: opened,
+                policy: digest,
+            } => {
+                let given = sha256(&policy.encode()?);
+                if *digest != given || *opened != names {
+                    return Err(refuse(
+                        "the journal opened with another policy or other agents",
+                        format!("journal_policy={digest}, given_policy={given}"),
+                    ));
+                }
+            }
+            _ => unreachable!("a verified log begins with its open"),
+        }
+        let mut c = Coordinator {
+            policy,
+            store,
+            log: CoordLog::default(),
+            journal: Some(Journal::reopen(journal, record.len())?),
+            expect: Some(record.clone()),
+            recorded: recorded_asks(&record),
+            asked_again: 0,
+            answers,
+            agents: names.iter().cloned().map(|n| (n, Agent::new())).collect(),
+            history: Vec::new(),
+            faults: Vec::new(),
+            sent: 0,
+            took: 0,
+        };
+        let policy_digest = c.store.put(&c.policy.encode()?)?;
+        c.commit(CoordKind::Open {
+            policy: policy_digest,
+            agents: names,
+        })?;
+        drive(&mut c, &record, chains, true)?;
+        c.expect = None;
+        let recovery = Recovery {
+            entries_on_disk: record.len(),
+            torn_bytes: read.torn_bytes,
+            began_again: false,
+            completed: c.log.len() - record.len(),
+            asked_again: c.asked_again,
+        };
+        Ok((c, recovery))
+    }
+
+    /// Sends at its place every message the chain holds a `Sent` entry for
+    /// whose place is empty (the bus delivers by place: a delivered message
+    /// is never sent twice). Its bytes come from the store; a message the
+    /// store does not hold is refused.
+    pub fn reconcile(&mut self, bus: &mut dyn CoordinatorBus) -> Result<Reconciled, OmError> {
+        let mut done = Reconciled::default();
+        let sent: Vec<(Vec<u8>, Digest32, u32)> = self
+            .log
+            .entries()
+            .iter()
+            .filter_map(|e| match &e.body().kind {
+                CoordKind::Sent {
+                    agent,
+                    message,
+                    seq,
+                    ..
+                } => Some((agent.clone(), *message, *seq)),
+                _ => None,
+            })
+            .collect();
+        for (agent, message, seq) in sent {
+            let bytes = self.store.get(&message)?.ok_or_else(|| {
+                refuse(
+                    "the store does not hold a message the chain sent",
+                    format!("agent={}, seq={seq}, message={message}", name(&agent)),
+                )
+            })?;
+            match bus.send_down(&agent, seq, &bytes)? {
+                Delivery::Written => done.sent_again += 1,
+                Delivery::AlreadyThere => done.already_there += 1,
+            }
+        }
+        Ok(done)
+    }
+
+    /// Where each agent's bus reading stands by the chain: what a reopened
+    /// bus reads from ([`super::spool::SpoolCoordinator::reopen`]).
+    pub fn positions(&self) -> Vec<BusPosition> {
+        self.agents
+            .iter()
+            .map(|(n, a)| BusPosition {
+                agent: n.clone(),
+                tap_read: a.prefix.len() as u64,
+                up_taken: a.up,
+            })
+            .collect()
+    }
+
+    /// The state each down message of the chain reached: Persisted, then
+    /// Delivered when `delivered(agent, seq, message)` holds, then
+    /// Acknowledged when the agent's chain in `chains` holds an `Inbox` entry
+    /// naming it at its place.
+    pub fn delivery(
+        &self,
+        chains: &[(&[u8], &LoopLog)],
+        delivered: &mut IsDelivered<'_>,
+    ) -> Result<Vec<MessageState>, OmError> {
+        let mut out = Vec::new();
+        for e in self.log.entries() {
+            let CoordKind::Sent {
+                agent,
+                message,
+                seq,
+                ..
+            } = &e.body().kind
+            else {
+                continue;
+            };
+            let acknowledged = chains
+                .iter()
+                .filter(|(a, _)| *a == agent.as_slice())
+                .flat_map(|(_, log)| log.entries())
+                .any(|r| {
+                    matches!(&r.body().kind,
+                        EntryKind::Inbox { message: m, seq: s, .. } if m == message && s == seq)
+                });
+            let state = if acknowledged {
+                DeliveryState::Acknowledged
+            } else if delivered(agent, *seq, *message)? {
+                DeliveryState::Delivered
+            } else {
+                DeliveryState::Persisted
+            };
+            out.push(MessageState {
+                agent: agent.clone(),
+                seq: *seq,
+                message: *message,
+                state,
+            });
+        }
+        Ok(out)
     }
 
     pub fn policy(&self) -> &CoordinatorPolicy {
@@ -412,7 +765,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         let upto = a.prefix.len() as u64 - 1;
         let head = a.head;
         let quiet = a.done || a.closed.is_some();
-        self.log.mint(CoordKind::Read {
+        self.commit(CoordKind::Read {
             agent: agent.to_vec(),
             run,
             upto,
@@ -457,7 +810,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         Ok(sent)
     }
 
-    /// Encodes, stores and sends one down message, then mints `Sent`.
+    /// Encodes and stores one down message (Prepared), mints and journals
+    /// its `Sent` (Persisted), then sends it at its place (Delivered).
     fn emit(
         &mut self,
         bus: Option<&mut dyn CoordinatorBus>,
@@ -481,10 +835,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         }
         .encode()?;
         let digest = self.store.put(&bytes)?;
-        if let Some(bus) = bus {
-            bus.send_down(agent, &bytes)?;
-        }
-        self.log.mint(CoordKind::Sent {
+        self.commit(CoordKind::Sent {
             agent: agent.to_vec(),
             message: digest,
             body: tag,
@@ -492,6 +843,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         })?;
         self.agent_mut(agent)?.down = seq;
         self.sent += 1;
+        if let Some(bus) = bus {
+            bus.send_down(agent, seq, &bytes)?;
+        }
         Ok(digest)
     }
 
@@ -555,7 +909,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             ));
         }
         let digest = self.store.put(bytes)?;
-        self.log.mint(CoordKind::Took {
+        self.commit(CoordKind::Took {
             agent: agent.to_vec(),
             message: digest,
             body: msg.body.tag(),
@@ -619,9 +973,13 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         proposal: Digest32,
         user: Vec<u8>,
     ) -> Result<Option<Verdict>, OmError> {
-        let (request, reply): (Digest32, Option<ModelReply>) = match &mut self.answers {
-            Answers::Rule => unreachable!("the rule answerer asks no model"),
-            Answers::Live(m) => {
+        let recorded = self.recorded.get(&proposal).copied();
+        let (request, reply): (Digest32, Option<ModelReply>) = match (&mut self.answers, recorded) {
+            (Answers::Rule, _) => unreachable!("the rule answerer asks no model"),
+            (Answers::Live(m), None) => {
+                if self.expect.is_some() {
+                    self.asked_again += 1;
+                }
                 let request = model_request(user, m.sampling);
                 let request_digest = self.store.put(&request.encode()?)?;
                 match m.port.complete(&request, m.wall_millis) {
@@ -636,14 +994,14 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                     }
                 }
             }
-            Answers::Replay(recorded) => {
-                let Some(rec) = recorded.get(&proposal).copied() else {
-                    return Err(refuse(
-                        "the record holds no asked entry for a proposal the model answerer \
-                         would ask about",
-                        format!("agent={}, proposal={proposal}", name(agent)),
-                    ));
-                };
+            (Answers::Replay, None) => {
+                return Err(refuse(
+                    "the record holds no asked entry for a proposal the model answerer \
+                     would ask about",
+                    format!("agent={}, proposal={proposal}", name(agent)),
+                ));
+            }
+            (_, Some(rec)) => {
                 let sampling = match self.store.get(&rec.request)? {
                     Some(bytes) => om_ir::harness_loop::ModelRequest::decode(&bytes)?.sampling,
                     None => {
@@ -683,7 +1041,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             Some(r) => Some(self.store.put(&r.encode()?)?),
             None => None,
         };
-        self.log.mint(CoordKind::Asked {
+        self.commit(CoordKind::Asked {
             agent: agent.to_vec(),
             proposal,
             request,
@@ -727,7 +1085,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     }
 
     fn mint_close(&mut self) -> Result<(), OmError> {
-        self.log.mint(CoordKind::Close {
+        self.commit(CoordKind::Close {
             sent: self.sent,
             took: self.took,
         })?;
@@ -811,27 +1169,58 @@ pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
     }
     let answers = match policy.answerer {
         AnswererPolicy::Rule => Answers::Rule,
-        AnswererPolicy::Model { .. } => Answers::Replay(
-            recorded
-                .iter()
-                .filter_map(|e| match &e.body().kind {
-                    CoordKind::Asked {
-                        proposal,
-                        request,
-                        reply,
-                        ..
-                    } => Some((
-                        *proposal,
-                        RecordedAsk {
-                            request: *request,
-                            reply: *reply,
-                        },
-                    )),
-                    _ => None,
-                })
-                .collect(),
-        ),
+        AnswererPolicy::Model { .. } => Answers::Replay,
     };
+    let mut coord: Coordinator<'_, ReplayStore<'_, S>> =
+        Coordinator::start(*policy, agents, ReplayStore { inner: store }, answers, None)
+            .map_err(|cause| refuse("entry 0 does not open again", format!("cause=\"{cause}\"")))?;
+    coord.recorded = recorded_asks(log);
+    compare(log, &coord.log, 0, false)?;
+    drive(&mut coord, log, chains, false)?;
+    Ok(Replayed {
+        entries: coord.log.len(),
+        head: coord.log.head(),
+        sent: coord.sent,
+        took: coord.took,
+    })
+}
+
+/// The model answers a chain records, by proposal.
+fn recorded_asks(log: &CoordLog) -> BTreeMap<Digest32, RecordedAsk> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            CoordKind::Asked {
+                proposal,
+                request,
+                reply,
+                ..
+            } => Some((
+                *proposal,
+                RecordedAsk {
+                    request: *request,
+                    reply: *reply,
+                },
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Drives `coord` (opened, its `Open` minted) through the operations the
+/// record's entries begin: each `Read` reads the agent's chain from `chains`
+/// up to what it names, each `Took` takes the stored message, `Close`
+/// closes. Each entry minted is compared with the record's at its index.
+/// With `finish`, the last operation may mint entries past the record's end
+/// (the operation a dead process began: recovery); without, it may not
+/// (replay).
+fn drive<S: DeliverableStore>(
+    coord: &mut Coordinator<'_, S>,
+    log: &CoordLog,
+    chains: &[(&[u8], &LoopLog)],
+    finish: bool,
+) -> Result<(), OmError> {
+    let recorded = log.entries();
     let mut frames: BTreeMap<&[u8], (Vec<Vec<u8>>, usize)> = BTreeMap::new();
     for (agent, chain) in chains {
         frames.insert(
@@ -839,10 +1228,6 @@ pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
             (chain.entries().iter().map(tap_frame).collect(), 0usize),
         );
     }
-    let mut coord: Coordinator<'_, ReplayStore<'_, S>> =
-        Coordinator::start(*policy, agents, ReplayStore { inner: store }, answers)
-            .map_err(|cause| refuse("entry 0 does not open again", format!("cause=\"{cause}\"")))?;
-    compare(log, &coord.log, 0)?;
     let mut i = 1;
     while i < recorded.len() {
         let before = coord.log.len();
@@ -875,7 +1260,7 @@ pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
                 coord.step_inner(None, agent, &slice).map_err(at)?;
             }
             CoordKind::Took { agent, message, .. } => {
-                let bytes = store.get(message)?.ok_or_else(|| {
+                let bytes = coord.store.get(message)?.ok_or_else(|| {
                     refuse(
                         "the store does not hold a message the record took",
                         format!("entry={i}, message={message}"),
@@ -897,21 +1282,22 @@ pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
                 format!("entry={i}"),
             ));
         }
-        compare(log, &coord.log, before)?;
+        compare(log, &coord.log, before, finish)?;
         i = coord.log.len();
     }
-    Ok(Replayed {
-        entries: coord.log.len(),
-        head: coord.log.head(),
-        sent: coord.sent,
-        took: coord.took,
-    })
+    Ok(())
 }
 
 /// The entries `from..` of `rebuilt` against the record.
-fn compare(record: &CoordLog, rebuilt: &CoordLog, from: usize) -> Result<(), OmError> {
+fn compare(
+    record: &CoordLog,
+    rebuilt: &CoordLog,
+    from: usize,
+    finish: bool,
+) -> Result<(), OmError> {
     for (j, made) in rebuilt.entries().iter().enumerate().skip(from) {
         match record.entries().get(j) {
+            None if finish => {}
             None => {
                 return Err(refuse(
                     "replay makes an entry the record does not hold",
@@ -947,7 +1333,7 @@ mod tests {
         Message, ModelFailureKind, ModelRequest, Sampling, StopReason, Usage,
     };
     use std::collections::VecDeque;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1643,5 +2029,538 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(bus.endpoint(b"b").unwrap().poll().unwrap().is_empty());
+    }
+    // ---------------------------------------------------------------
+    // Crash at every boundary (findings H-01 and H-03, 2026-12-23).
+
+    use super::super::log::read_journal;
+    use super::super::spool::{read_tap_chain, SpoolCoordinator, SpoolEndpoint};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// The effects a coordinator has on disk (store puts, journal appends,
+    /// down sends), counted down; the one that finds the count at zero
+    /// fails as a dead process's would: nothing of it happens, or (a
+    /// `torn` send) half of it, a `.tmp-` file and no name.
+    #[derive(Clone)]
+    struct Crash {
+        left: Rc<Cell<u32>>,
+        torn: bool,
+    }
+
+    impl Crash {
+        fn never() -> Crash {
+            Crash {
+                left: Rc::new(Cell::new(u32::MAX)),
+                torn: false,
+            }
+        }
+
+        fn at(k: u32, torn: bool) -> Crash {
+            Crash {
+                left: Rc::new(Cell::new(k)),
+                torn,
+            }
+        }
+
+        /// True when this effect is the one that dies.
+        fn dies(&self) -> bool {
+            if self.left.get() == 0 {
+                return true;
+            }
+            self.left.set(self.left.get() - 1);
+            false
+        }
+
+        fn used(&self) -> u32 {
+            u32::MAX - self.left.get()
+        }
+    }
+
+    fn died() -> OmError {
+        OmError::Refused("test: the coordinator process died here".into())
+    }
+
+    struct CrashStore {
+        inner: DirStore,
+        crash: Crash,
+    }
+
+    impl crate::sealed::Sealed for CrashStore {}
+
+    impl DeliverableStore for CrashStore {
+        fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
+            if self.crash.dies() {
+                return Err(died());
+            }
+            self.inner.put(bytes)
+        }
+
+        fn get(&self, digest: &Digest32) -> Result<Option<Vec<u8>>, OmError> {
+            self.inner.get(digest)
+        }
+    }
+
+    struct CrashBus {
+        inner: SpoolCoordinator,
+        crash: Crash,
+    }
+
+    impl CoordinatorBus for CrashBus {
+        fn send_down(
+            &mut self,
+            agent: &[u8],
+            seq: u32,
+            message: &[u8],
+        ) -> Result<Delivery, OmError> {
+            if self.crash.dies() {
+                if self.crash.torn {
+                    let name = super::super::spool::file_name(
+                        u64::from(seq),
+                        &crate::digest::sha256(message),
+                    );
+                    let dir = self
+                        .inner
+                        .root()
+                        .join(String::from_utf8_lossy(agent).as_ref());
+                    std::fs::write(dir.join("down").join(format!(".tmp-{name}")), &message[..1])
+                        .unwrap();
+                }
+                return Err(died());
+            }
+            self.inner.send_down(agent, seq, message)
+        }
+
+        fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            self.inner.take_up(agent)
+        }
+
+        fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            self.inner.tap(agent)
+        }
+    }
+
+    /// The brigade the crash cases run: what the agents write before each
+    /// pump of the coordinator (phase 0: their chains; then two rounds of
+    /// proposals, the second amended on the first's precedent; then done).
+    struct Brigade {
+        root: PathBuf,
+        la: LoopLog,
+        lb: LoopLog,
+        ea: SpoolEndpoint,
+        eb: SpoolEndpoint,
+    }
+
+    const PHASES: usize = 4;
+
+    impl Brigade {
+        fn new(root: &Path) -> Brigade {
+            let la = repeats();
+            let lb = loop_log(vec![opened(2)]);
+            Brigade {
+                root: root.to_path_buf(),
+                ea: SpoolEndpoint::open(root, b"a").unwrap(),
+                eb: SpoolEndpoint::open(root, b"b").unwrap(),
+                la,
+                lb,
+            }
+        }
+
+        fn write(&mut self, phase: usize) {
+            let (ra, rb) = (self.la.entries()[0].digest(), self.lb.entries()[0].digest());
+            let p = |n, a: &str| BusBody::Proposal(Box::new(proposal(9, n, a)));
+            let done = BusBody::Done {
+                head: d(77),
+                entries: 9,
+            };
+            match phase {
+                0 => {
+                    for e in self.la.entries() {
+                        self.ea.sealed(e).unwrap();
+                    }
+                    for e in self.lb.entries() {
+                        self.eb.sealed(e).unwrap();
+                    }
+                }
+                1 => {
+                    self.ea.send(&up(b"a", ra, 1, p(1, "approach X"))).unwrap();
+                    self.eb.send(&up(b"b", rb, 1, p(1, "approach X"))).unwrap();
+                }
+                2 => {
+                    self.ea.send(&up(b"a", ra, 2, p(2, "approach Y"))).unwrap();
+                    self.eb.send(&up(b"b", rb, 2, p(2, "approach X"))).unwrap();
+                }
+                3 => {
+                    self.ea.send(&up(b"a", ra, 3, done.clone())).unwrap();
+                    self.eb.send(&up(b"b", rb, 3, done)).unwrap();
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        /// Every file name of each agent's down queue, in order.
+        fn down(&self) -> Vec<Vec<String>> {
+            [b"a", b"b"]
+                .iter()
+                .map(|a| {
+                    let mut v: Vec<String> = std::fs::read_dir(
+                        self.root
+                            .join(String::from_utf8_lossy(*a).as_ref())
+                            .join("down"),
+                    )
+                    .unwrap()
+                    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect();
+                    v.sort();
+                    v
+                })
+                .collect()
+        }
+    }
+
+    struct Ended {
+        log: Vec<u8>,
+        down: Vec<Vec<String>>,
+        effects: u32,
+        recovery: Option<(Recovery, Reconciled)>,
+    }
+
+    /// Runs the brigade with a coordinator that dies at `crash`, then (if it
+    /// died) recovers it from disk alone and runs the brigade to its end.
+    fn run_brigade(tag: &str, crash: Crash) -> Ended {
+        let (dir, _) = store(tag);
+        let root = dir.0.join("spool");
+        let journal = dir.0.join("coord.log");
+        let policy = CoordinatorPolicy::with_defaults(8);
+        let mut brigade = Brigade::new(&root);
+        let store_at = |crash: &Crash| CrashStore {
+            inner: DirStore::open(dir.0.join("store")).unwrap(),
+            crash: crash.clone(),
+        };
+        let bus = SpoolCoordinator::open(&root, &agents()).unwrap();
+        let mut bus = CrashBus {
+            inner: bus,
+            crash: crash.clone(),
+        };
+        // The first life: until the process dies, or to the end.
+        let mut phase = 0;
+        let mut first = (|| -> Result<Coordinator<'static, CrashStore>, OmError> {
+            let mut c =
+                Coordinator::open_journaled(policy, &agents(), store_at(&crash), None, &journal)?;
+            if let Some(j) = &mut c.journal {
+                j.fail_after = Some(crash.left.clone());
+            }
+            Ok(c)
+        })();
+        let mut died = first.is_err();
+        let mut written = false;
+        while !died && phase < PHASES {
+            brigade.write(phase);
+            written = true;
+            let c = first.as_mut().unwrap();
+            if c.pump(&mut bus).is_err() {
+                died = true;
+            } else {
+                phase += 1;
+                written = false;
+            }
+        }
+        let effects = crash.used();
+        let mut recovery = None;
+        let closed = if !died {
+            first.unwrap().close().unwrap()
+        } else {
+            // Everything in memory is gone with the process.
+            drop(first);
+            drop(bus);
+            let none = Crash::never();
+            let chains: Vec<(Vec<u8>, LoopLog)> = agents()
+                .into_iter()
+                .filter_map(|a| read_tap_chain(&root, &a).unwrap().map(|l| (a, l)))
+                .collect();
+            let given: Vec<(&[u8], &LoopLog)> =
+                chains.iter().map(|(a, l)| (a.as_slice(), l)).collect();
+            let (mut c, r) =
+                Coordinator::recover(&journal, policy, &agents(), store_at(&none), None, &given)
+                    .unwrap();
+            let (side, _) = SpoolCoordinator::reopen(&root, &c.positions()).unwrap();
+            let mut bus = CrashBus {
+                inner: side,
+                crash: none,
+            };
+            let rec = c.reconcile(&mut bus).unwrap();
+            recovery = Some((r, rec));
+            // The pump the process died in, again; then the rest.
+            if written {
+                c.pump(&mut bus).unwrap();
+                phase += 1;
+            }
+            while phase < PHASES {
+                brigade.write(phase);
+                c.pump(&mut bus).unwrap();
+                phase += 1;
+            }
+            c.close().unwrap()
+        };
+        // The journal is the chain's log file, as it is.
+        let on_disk = std::fs::read(&journal).unwrap();
+        assert_eq!(on_disk, closed.log.encode(), "{tag}");
+        let inner = &closed.store.inner;
+        replay_coordinator(
+            &CoordLog::decode_verified(&on_disk, closed.log.head()).unwrap(),
+            &policy,
+            inner,
+            &[(b"a", &brigade.la), (b"b", &brigade.lb)],
+        )
+        .unwrap();
+        Ended {
+            log: on_disk,
+            down: brigade.down(),
+            effects,
+            recovery,
+        }
+    }
+
+    #[test]
+    fn a_coordinator_killed_at_any_effect_recovers_with_nothing_lost_or_sent_twice() {
+        let whole = run_brigade("crash-none", Crash::never());
+        assert!(whole.recovery.is_none());
+        // The run the cases are measured against: nudge, four answers.
+        assert_eq!(whole.down.iter().map(Vec::len).collect::<Vec<_>>(), [3, 2]);
+        let n = whole.effects;
+        assert!(n >= 20, "effects={n}");
+        let mut sent_again = 0;
+        let mut already_there = 0;
+        let mut completed = 0;
+        for torn in [false, true] {
+            for k in 0..n {
+                let tag = format!("crash-{k}-{torn}");
+                let got = run_brigade(&tag, Crash::at(k, torn));
+                // The same chain, byte for byte; the same down files, each
+                // once, and no temporary file left.
+                assert_eq!(got.log, whole.log, "{tag}");
+                assert_eq!(got.down, whole.down, "{tag}");
+                let (r, rec) = got.recovery.expect("it died");
+                sent_again += rec.sent_again;
+                already_there += rec.already_there;
+                completed += r.completed;
+            }
+        }
+        // Every kind of recovery happened somewhere in the matrix: a
+        // persisted message sent again, a delivered one left as it was, an
+        // operation finished by the recovery.
+        assert!(sent_again > 0 && already_there > 0 && completed > 0);
+    }
+
+    #[test]
+    fn a_torn_journal_tail_and_a_journal_from_another_run_are_handled() {
+        let (dir, _) = store("torn-tail");
+        let root = dir.0.join("spool");
+        let journal = dir.0.join("coord.log");
+        let policy = CoordinatorPolicy::with_defaults(8);
+        let mut brigade = Brigade::new(&root);
+        let mut bus = SpoolCoordinator::open(&root, &agents()).unwrap();
+        let mut c = Coordinator::open_journaled(
+            policy,
+            &agents(),
+            DirStore::open(dir.0.join("store")).unwrap(),
+            None,
+            &journal,
+        )
+        .unwrap();
+        brigade.write(0);
+        c.pump(&mut bus).unwrap();
+        let held = c.log().len();
+        drop(c);
+        // Half of a next frame, as a write the process did not finish.
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&journal)
+            .unwrap();
+        std::io::Write::write_all(&mut f, &[9, 0, 0, 0, 1, 2]).unwrap();
+        drop(f);
+        let chains = [
+            (b"a".as_slice(), &brigade.la),
+            (b"b".as_slice(), &brigade.lb),
+        ];
+        let (c, r) = Coordinator::recover(
+            &journal,
+            policy,
+            &agents(),
+            DirStore::open(dir.0.join("store")).unwrap(),
+            None,
+            &chains,
+        )
+        .unwrap();
+        assert_eq!((r.entries_on_disk, r.torn_bytes, r.completed), (held, 6, 0));
+        assert_eq!(read_journal(&journal).unwrap().log.len(), held);
+        drop(c);
+        // Another policy, or other agents: refused, naming why.
+        let other = CoordinatorPolicy::with_defaults(9);
+        let e = Coordinator::recover(
+            &journal,
+            other,
+            &agents(),
+            DirStore::open(dir.0.join("store")).unwrap(),
+            None,
+            &chains,
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("another policy"), "{e}");
+        // A chain that is not the one the journal read: refused at the entry.
+        let changed = loop_log(vec![opened(3)]);
+        let e = Coordinator::recover(
+            &journal,
+            policy,
+            &agents(),
+            DirStore::open(dir.0.join("store")).unwrap(),
+            None,
+            &[(b"a".as_slice(), &brigade.la), (b"b".as_slice(), &changed)],
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("diverges"), "{e}");
+    }
+
+    #[test]
+    fn delivery_states_follow_the_disk_and_the_agents_chains() {
+        let (dir, _) = store("states");
+        let root = dir.0.join("spool");
+        let policy = CoordinatorPolicy::with_defaults(8);
+        let mut brigade = Brigade::new(&root);
+        let mut bus = SpoolCoordinator::open(&root, &agents()).unwrap();
+        let mut c = Coordinator::open_journaled(
+            policy,
+            &agents(),
+            DirStore::open(dir.0.join("store")).unwrap(),
+            None,
+            &dir.0.join("coord.log"),
+        )
+        .unwrap();
+        brigade.write(0);
+        c.pump(&mut bus).unwrap();
+        brigade.write(1);
+        c.pump(&mut bus).unwrap();
+        // a acknowledges its nudge (place 1) in its chain; b's answer's file
+        // is removed, as if never delivered.
+        let nudge = match &c.log().entries()[2].body().kind {
+            CoordKind::Sent {
+                message, seq: 1, ..
+            } => *message,
+            other => panic!("{other:?}"),
+        };
+        let mut la = brigade.la.clone();
+        la.mint(taken(nudge, 1));
+        let b_down = root.join("b/down");
+        for e in std::fs::read_dir(&b_down).unwrap() {
+            std::fs::remove_file(e.unwrap().path()).unwrap();
+        }
+        let mut on_disk = |agent: &[u8], seq: u32, message: Digest32| -> Result<bool, OmError> {
+            let dir = root
+                .join(String::from_utf8_lossy(agent).as_ref())
+                .join("down");
+            Ok(dir
+                .join(super::super::spool::file_name(u64::from(seq), &message))
+                .is_file())
+        };
+        let states = c
+            .delivery(&[(b"a", &la), (b"b", &brigade.lb)], &mut on_disk)
+            .unwrap();
+        let got: Vec<(&[u8], u32, DeliveryState)> = states
+            .iter()
+            .map(|m| (m.agent.as_slice(), m.seq, m.state))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (b"a".as_slice(), 1, DeliveryState::Acknowledged),
+                (b"a".as_slice(), 2, DeliveryState::Delivered),
+                (b"b".as_slice(), 1, DeliveryState::Persisted),
+            ]
+        );
+        // Reconcile sends b's answer again at its place, once.
+        let r = c.reconcile(&mut bus).unwrap();
+        assert_eq!((r.sent_again, r.already_there), (1, 2));
+        assert_eq!(c.reconcile(&mut bus).unwrap().sent_again, 0);
+    }
+    #[test]
+    fn a_recorded_model_answer_is_never_asked_again_and_an_unrecorded_one_is_asked_once() {
+        let policy = CoordinatorPolicy {
+            answerer: AnswererPolicy::Model { identity: d(7) },
+            ..CoordinatorPolicy::with_defaults(8)
+        };
+        let la = loop_log(vec![opened(1)]);
+        let ra = la.entries()[0].digest();
+        let p1 = up(
+            b"a",
+            ra,
+            1,
+            BusBody::Proposal(Box::new(proposal(9, 1, "X"))),
+        );
+        let model = |replies: usize| HandBuilt {
+            identity: d(7),
+            script: (0..replies)
+                .map(|_| Ok(said("Check the empty input first.", false)))
+                .collect(),
+            requests: vec![],
+        };
+        // Journal appends: Open, Read, Took, Asked, Sent. `cut` appends
+        // reach the disk; the next one dies.
+        let run = |tag: &str, cut: Option<u32>| -> (Vec<u8>, usize, Recovery) {
+            let (dir, _) = store(tag);
+            let journal = dir.0.join("coord.log");
+            let mut first = model(1);
+            {
+                let answerer = ModelAnswerer::new(&mut first, sampling(), 5_000);
+                let mut c = Coordinator::open_journaled(
+                    policy,
+                    &agents(),
+                    DirStore::open(dir.0.join("store")).unwrap(),
+                    Some(answerer),
+                    &journal,
+                )
+                .unwrap();
+                if let Some(k) = cut {
+                    c.journal.as_mut().unwrap().fail_after = Some(Rc::new(Cell::new(k - 1)));
+                }
+                let mut bus = MemBus::new(&agents()).unwrap();
+                c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
+                match c.take(&mut bus, b"a", &p1) {
+                    Ok(_) => assert!(cut.is_none()),
+                    Err(_) => assert!(cut.is_some()),
+                }
+            }
+            let asked_first = first.requests.len();
+            let mut second = model(1);
+            let answerer = ModelAnswerer::new(&mut second, sampling(), 5_000);
+            let (mut c, r) = Coordinator::recover(
+                &journal,
+                policy,
+                &agents(),
+                DirStore::open(dir.0.join("store")).unwrap(),
+                Some(answerer),
+                &[(b"a", &la)],
+            )
+            .unwrap();
+            let mut bus = MemBus::new(&agents()).unwrap();
+            c.reconcile(&mut bus).unwrap();
+            let closed = c.close().unwrap();
+            drop(closed);
+            assert_eq!(second.requests.len() as u32, r.asked_again, "{tag}");
+            (std::fs::read(&journal).unwrap(), asked_first, r)
+        };
+        let (whole, _, _) = run("ask-none", None);
+        // Died before `Asked` reached the disk: asked once more.
+        let (log, asked, r) = run("ask-before", Some(3));
+        assert_eq!((asked, r.asked_again, r.completed), (1, 1, 2));
+        assert_eq!(log, whole);
+        // Died after `Asked`, before `Sent`: the recorded answer is read
+        // back, no model call.
+        let (log, asked, r) = run("ask-after", Some(4));
+        assert_eq!((asked, r.asked_again, r.completed), (1, 0, 1));
+        assert_eq!(log, whole);
     }
 }
