@@ -23,7 +23,8 @@ use om_ir::OmError;
 use std::ffi::c_char;
 use std::mem::{offset_of, size_of};
 
-pub const RT_ABI_VERSION: u32 = 3;
+/// 4 since packet FX-5a: `rt_mlx_settings` gained `math` and `reserved`.
+pub const RT_ABI_VERSION: u32 = 4;
 
 pub const RT_LAYER_FULL_ATTENTION: u32 = 1;
 pub const RT_LAYER_GATED_DELTA: u32 = 2;
@@ -96,6 +97,9 @@ pub const RT_MATH_LIBRARY: u32 = 0;
 pub const RT_MATH_PINNED: u32 = 1;
 /// Pinned math plus the exact quantized matrix-vector product (packet T-S1d).
 pub const RT_MATH_EXACT: u32 = 2;
+/// The whole step in block fixed point (packet FX-5a). Chosen at creation only, through
+/// `rt_mlx_settings::math`; `rt_engine_set_math` refuses it on an engine created otherwise.
+pub const RT_MATH_FIXED: u32 = 3;
 
 /// `rt_engine_set_gdn_verify` modes (packet GDN-REPLAY).
 pub const RT_GDN_VERIFY_KEEP: u32 = 0;
@@ -236,7 +240,7 @@ pub struct rt_weight_conventions {
     pub norm_offset: [f32; RT_NORM_ROLE_COUNT],
 }
 
-/// `rt_mlx_settings`: the MLX executor's switches (additive to ABI v3).
+/// `rt_mlx_settings`: the MLX executor's switches (ABI v4: `math` and `reserved` added).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rt_mlx_settings {
@@ -246,6 +250,10 @@ pub struct rt_mlx_settings {
     pub profile: u32,
     pub ignored_prefix_count: u32,
     pub test_arm: u32,
+    /// `RT_MATH_*`, the math the engine is created with (ABI v4).
+    pub math: u32,
+    /// Must be 0.
+    pub reserved: u32,
     pub ignored_prefixes: *const *const c_char,
 }
 
@@ -506,7 +514,7 @@ const _: () = {
     assert!(size_of::<rt_quant_rule>() == 16);
     assert!(size_of::<rt_weights_desc>() == 104);
     assert!(size_of::<rt_weight_conventions>() == 48);
-    assert!(size_of::<rt_mlx_settings>() == 32);
+    assert!(size_of::<rt_mlx_settings>() == 40);
     assert!(size_of::<rt_overlap_stats>() == 32);
     assert!(size_of::<rt_memory_stats>() == 32);
     assert!(size_of::<rt_error>() == 260);
@@ -565,8 +573,8 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
         gd_l2_eps, norm_offset,
     }
     rt_mlx_settings {
-        abi_version, attn_read, moe_path, profile, ignored_prefix_count, test_arm,
-        ignored_prefixes,
+        abi_version, attn_read, moe_path, profile, ignored_prefix_count, test_arm, math,
+        reserved, ignored_prefixes,
     }
     rt_overlap_stats { on, held, enqueued, used, dropped }
     rt_memory_stats { active_bytes, cache_bytes, peak_active_bytes, cache_limit_bytes }
@@ -658,7 +666,7 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 256, "226 fields and 30 struct sizes");
+        assert_eq!(header.len(), 258, "228 fields and 30 struct sizes");
     }
 
     /// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): `rt_substrate` and
@@ -705,7 +713,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=256, header=255)"
+             (rust=258, header=257)"
         );
     }
 }
