@@ -12,8 +12,8 @@
 //! compared with ([`crate::mind_read`]) are formulas for a two-matrix block
 //! that no read path feeds. The served block is gated: three matrices. This
 //! module states the block as it is, gives the reads that could replace it,
-//! and counts every row where it is read, so the kill line is read off the
-//! code path.
+//! and counts every row where the read uses it, so the kill line is read off
+//! the code path.
 //!
 //! A gated block has, per unit `j`, a gate row, an up row and a value row
 //! (column `j` of the output projection). Its coefficient is
@@ -71,7 +71,8 @@ pub enum Select {
     CoefTopK(usize),
 }
 
-/// Rows and scalars one read touched. Incremented where a row is read.
+/// Rows and scalars one read touched, the entry checks left out. Incremented
+/// where a row is used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Touched {
     pub key_rows: u64,
@@ -88,8 +89,12 @@ pub struct RowCost {
     pub side: u32,
 }
 
-/// Every row and scalar is read through this, so the counts are of what the
-/// read did and are not computed from the sizes afterwards.
+/// Every row and scalar the arithmetic of a read uses goes through this, so
+/// the counts are of what the read needed and are not computed from the sizes
+/// afterwards. They are not every byte the call looked at: the entry checks
+/// ([`rows_fit`]) read every row once, to refuse a scalar that is not finite
+/// even in a row the read then does not need, and that pass is not counted.
+/// A store that vouches for its rows does not need it.
 #[derive(Default)]
 struct Meter {
     touched: Touched,
@@ -312,7 +317,9 @@ impl Touched {
 /// The bytes one token reads from a block's own weights in the checkpoint's
 /// layout: `units` rows of length `d` for the up matrix, as many again for the
 /// gate matrix when the block is gated, and `d` rows of length `units` for the
-/// output projection.
+/// output projection. It equals [`Touched::bytes`] of the whole block only
+/// where both `d` and `units` are multiples of the cost's group: a partial
+/// group is paid for along the rows as they are stored.
 pub fn block_bytes(d: usize, units: usize, gated: bool, cost: RowCost) -> Result<u64, Refuse> {
     if d == 0 || units == 0 {
         return Err(Refuse::Empty);
