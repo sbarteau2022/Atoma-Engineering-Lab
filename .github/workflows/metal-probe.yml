@@ -1,0 +1,51 @@
+# Temporary: does a GitHub-hosted macOS runner compile and run our Metal kernels? Removed before the PR.
+name: metal-probe
+on:
+  push:
+    branches: [submit/metal-cloud-ci]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - name: Machine
+        run: |
+          sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.memsize; clang++ --version
+          system_profiler SPDisplaysDataType || true
+          cat > "$RUNNER_TEMP/d.m" <<'X'
+          #import <Metal/Metal.h>
+          int main(void){ id<MTLDevice> d = MTLCreateSystemDefaultDevice(); if(!d){puts("no Metal device");return 1;}
+          printf("device=%s unified=%d ws=%llu\n", d.name.UTF8String, d.hasUnifiedMemory, d.recommendedMaxWorkingSetSize);
+          for (int f=1001; f<=1010; f++) printf("apple%d=%d ", f-1000, [d supportsFamily:(MTLGPUFamily)f]);
+          printf("metal3=%d\n", [d supportsFamily:(MTLGPUFamily)5001]); return 0; }
+          X
+          clang -fobjc-arc -framework Metal -framework Foundation "$RUNNER_TEMP/d.m" -o "$RUNNER_TEMP/d" && "$RUNNER_TEMP/d"
+      - name: MLX
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          "$RUNNER_TEMP/mlx/bin/pip" install --quiet "mlx==0.32.5" huggingface_hub
+          echo "OM_MLX_ROOT=$("$RUNNER_TEMP/mlx/bin/python" -I -c 'import mlx.core, os; print(os.path.dirname(mlx.core.__file__))')" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/mlx/bin/python" -I -c 'import mlx.core as mx; print(mx.device_info(), mx.default_device()); a=mx.random.normal((256,256)); print((a@a).sum())'
+      - name: Each MLX suite
+        if: ${{ !cancelled() }}
+        run: |
+          rc=0
+          for t in test_substrate test_mlx_step_program test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_pmath test_qmv_rows test_paged_decode test_mlx_model_executor; do
+            s=$(date +%s); echo "::group::$t"
+            if OUT_DIR="$RUNNER_TEMP/rt" native/rt/tests/run_tests.sh $t; then r=PASS; else r=FAIL; rc=1; fi
+            echo "::endgroup::"; echo "RESULT $t $r $(( $(date +%s) - s ))s"
+          done
+          exit $rc
+      - name: Paged attention on the real checkpoint
+        if: ${{ !cancelled() }}
+        run: |
+          "$RUNNER_TEMP/mlx/bin/python" -I -c "from huggingface_hub import snapshot_download as s; s('mlx-community/Qwen3.5-0.8B-8bit', local_dir='$RUNNER_TEMP/m8')"
+          OUT_DIR="$RUNNER_TEMP/rt" native/rt/tests/run_paged_sdpa_tests.sh "$OM_MLX_ROOT" "$RUNNER_TEMP/m8/model.safetensors"
