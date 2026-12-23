@@ -21,6 +21,9 @@ twice). That is the evidence a CUDA row needs before om-server serves on CUDA.
 
 With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
 times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
+With KAGGLE0_MODE=math steps 3 and 4 are replaced by the math kernels on CUDA (ONE_MIND §8.4.24, "Same tokens on
+any device"): native/rt/tests/run_tests.sh built with OM_MLX_DEVICE=cuda runs the pinned and exact kernels through
+rt_mlx_kernel.h (mx::fast::cuda_kernel) and checks them bit for bit against the C++ twin. No weights are needed.
 A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
 `KAGGLE0_REF` line is read the same way).
 
@@ -110,6 +113,8 @@ def main():
 
     lab = f"{WORK}/lab"
     step("2-clone", f"git clone --quiet --branch {REF} {REPO} {lab} && git -C {lab} rev-parse HEAD", env)
+    if MODE == "math":
+        return math_kernels(lab, env)
     for label, (repo, _) in CHECKPOINTS.items():
         step(f"2-weights-{label}", f"{py} -c \"from huggingface_hub import snapshot_download; "
              f"print(snapshot_download('{repo}', local_dir='{WORK}/models/{label}'))\"", env)
@@ -185,6 +190,15 @@ def judge_mlx3(lab, binary, env):
         path = os.path.join(OUT, name)
         if os.path.exists(path):
             print(f"[kaggle0] ==== {name}\n" + open(path).read()[-6000:], flush=True)
+    return finish(lab)
+
+
+def math_kernels(lab, env):
+    """The pinned and exact kernels on this GPU against the C++ twin, bit for bit, then the twins' own suites."""
+    for name, tests in (("4-math-cuda", "test_mlx_pmath test_mlx_exact_qmv"), ("4-math-twin", "test_pmath test_exact_qmv")):
+        step(name, f"cd {lab} && native/rt/tests/run_tests.sh {tests}", env)
+        with open(os.path.join(OUT, name + ".log")) as f:
+            print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-80:]), flush=True)
     return finish(lab)
 
 

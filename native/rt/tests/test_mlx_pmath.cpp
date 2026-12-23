@@ -75,7 +75,7 @@ int bf16_steps(uint16_t a, uint16_t b) {
 
 RT_TEST(the_device_ops_are_the_cpp_twin_bit_for_bit) {
     const mx::Stream s = stream();
-    std::fprintf(stderr, "  device: %s\n", on_gpu() ? "gpu (the Metal kernels)" : "cpu (the PinnedCpu primitive)");
+    std::fprintf(stderr, "  device: %s\n", on_gpu() ? "gpu (the Metal or CUDA kernels)" : "cpu (the PinnedCpu primitive)");
     const std::vector<uint16_t> x = all_bf16(), w = shuffled_bf16();
     const mx::array ax = bf16_of(x, kShape), aw = bf16_of(w, kShape);
 

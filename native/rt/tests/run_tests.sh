@@ -35,7 +35,11 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
     done
     MLX_FLAGS=(-DRT_HAVE_MLX_EXECUTOR -isystem "$OM_MLX_ROOT/include")
     # Off macOS the build names its MLX device (rt_mlx_device.h, packet PORT-0): MLX's CPU library here.
-    if [ "$(uname -s)" != Darwin ]; then MLX_FLAGS+=(-DRT_MLX_DEVICE_CPU); fi
+    # OM_MLX_DEVICE=cuda (packet PORT-2): MLX's CUDA library, where the math kernel suites run their kernels on the GPU
+    # through rt_mlx_kernel.h and compare them with the C++ twin.
+    if [ "$(uname -s)" != Darwin ]; then
+        if [ "${OM_MLX_DEVICE:-cpu}" = cuda ]; then MLX_FLAGS+=(-DRT_MLX_DEVICE_CUDA); else MLX_FLAGS+=(-DRT_MLX_DEVICE_CPU); fi
+    fi
     if [ "$(uname -s)" = Darwin ]; then
         ALL_TESTS+=("${MLX_TESTS[@]}")
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
