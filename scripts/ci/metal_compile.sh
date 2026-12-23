@@ -24,7 +24,7 @@ grep -q 'metal_stdlib' "$work/utils.metal" || { echo "MLX's utils preamble was n
 
 compile() { # <kernel text> <log>
     { cat "$work/utils.metal"; echo '#line 1 "kernel"'; cat "$1"; } >"$2.metal"
-    xcrun -sdk macosx metal -std="$STD" -w -c "$2.metal" -o /dev/null >"$2.log" 2>&1
+    xcrun -sdk macosx metal -std="$STD" -w -c "$2.metal" -o "$2.air" >"$2.log" 2>&1
 }
 export -f compile
 export work STD
@@ -43,14 +43,21 @@ plant "a local named half" 's/const int ex = e_x\[v\];/&  int half = 0;/' "half"
 plant "a constant input cast to device" 's/const device int32_t\* e_x/const constant int32_t* e_x/; s/const int ex = e_x\[v\];/& const device int* c = (const device int*)e_x;/' "address space"
 
 n=$(find "$text" -name '*.metal' | wc -l | tr -d ' ')
-find "$text" -name '*.metal' -print0 | xargs -0 -P "$(sysctl -n hw.ncpu)" -n 1 bash -c '
-    b=$(basename "$1" .metal); compile "$1" "$work/k.$b" && rm -f "$work/k.$b.metal" "$work/k.$b.log" || touch "$work/k.$b.failed"' _
-bad=0
+# One broken text goes through the same loop as the real ones, so a loop that compiles nothing cannot read as a pass.
+mkdir "$work/in"
+find "$text" -name '*.metal' -exec cp {} "$work/in/" \;
+cp "$work/planted.txt" "$work/in/planted_break.metal"
+find "$work/in" -name '*.metal' -print0 | xargs -0 -P "$(sysctl -n hw.ncpu)" -n 1 bash -c '
+    b=$(basename "$1" .metal)
+    if compile "$1" "$work/k.$b" && [ -s "$work/k.$b.air" ]; then touch "$work/k.$b.ok"; else touch "$work/k.$b.failed"; fi
+    rm -f "$work/k.$b.metal" "$work/k.$b.air"' _
+[ -e "$work/k.planted_break.failed" ] || { echo "the broken text in the loop was not refused" >&2; exit 1; }
+rm "$work/k.planted_break.failed"
+ok=$(find "$work" -maxdepth 1 -name 'k.*.ok' | wc -l | tr -d ' ')
 for f in "$work"/k.*.failed; do
     [ -e "$f" ] || continue
-    bad=$((bad + 1))
     echo "DOES NOT COMPILE: $(basename "$f" .failed)"
     head -20 "${f%.failed}.log"
 done
-echo "$((n - bad)) of $n kernel texts compile ($STD)"
-[ "$n" -gt 0 ] && [ "$bad" -eq 0 ]
+echo "$ok of $n kernel texts compile ($STD)"
+[ "$n" -gt 0 ] && [ "$ok" -eq "$n" ]
