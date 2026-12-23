@@ -485,8 +485,8 @@ fn the_comparison_catches_each_kind_of_difference() {
     assert!(e.contains("RT_OUT_OF_PAGES"), "{e}");
     let e = compare(
         &alter(
-            "#define RT_ABI_VERSION 3u",
             "#define RT_ABI_VERSION 4u",
+            "#define RT_ABI_VERSION 5u",
             &abi_h,
         ),
         &internal_h,

@@ -348,3 +348,25 @@ inline const char* rtpm_metal_header() {
     static const char* text = RTPM_METAL_PRELUDE RTPM_SOURCE(RTPM_EMIT_TEXT);
     return text;
 }
+
+// The same macros for CUDA (NVRTC through mx::fast::cuda_kernel, rt_mlx_kernel.h): bit casts by intrinsic, the one
+// fused multiply-add by __fmaf_rn. MLX compiles with --device-as-default-execution-space, so `inline` functions are
+// device functions.
+#define RTPM_CUDA_PRELUDE                                                                                    \
+    "#define RTPM_FN inline\n"                                                                               \
+    "typedef unsigned int rtpm_u32;\n"                                                                       \
+    "typedef int rtpm_i32;\n"                                                                                \
+    "typedef unsigned short rtpm_u16;\n"                                                                     \
+    "#define RTPM_F(bits) __uint_as_float((rtpm_u32)(bits))\n"                                               \
+    "#define RTPM_BITS(x) __float_as_uint(x)\n"                                                              \
+    "#define RTPM_FMA(a, b, c) __fmaf_rn((float)(a), (float)(b), (float)(c))\n"                              \
+    "#define RTPM_ISNAN(x) isnan(x)\n"                                                                       \
+    "#define RTPM_ISINF(x) isinf(x)\n"                                                                       \
+    "#define RTPM_INF RTPM_F(0x7f800000u)\n"                                                                 \
+    "#define RTPM_NAN RTPM_F(0x7fc00000u)\n"
+
+// The functions as CUDA text.
+inline const char* rtpm_cuda_header() {
+    static const char* text = RTPM_CUDA_PRELUDE RTPM_SOURCE(RTPM_EMIT_TEXT);
+    return text;
+}

@@ -114,6 +114,7 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
             // The build before sent no lane (packet SC-3 added it).
             "--no-lane",
             "--pre-pipefail-shell",
+            "--unjailed-shell",
         ],
     );
     ok(&result);
@@ -221,6 +222,7 @@ fn with_no_option_the_plan_is_prefix_stable_and_the_requests_are_the_build_befor
             "100000",
             "--no-lane",
             "--pre-pipefail-shell",
+            "--unjailed-shell",
         ],
     ));
     let (plan_before, log_before) = read_run(&before);

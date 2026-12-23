@@ -143,7 +143,14 @@ fn a_run_that_ends_in_an_error_leaves_its_transcript_its_faults_and_its_partial_
     let dir = TempDir::new("recorder-abort");
     let out = dir.path().join("run");
     let task = task_file(&dir);
-    let args = ["--context-window", "8192", "--tokens-unlimited"];
+    // Unjailed: a jailed shell cannot reach the run's store (finding F-C1;
+    // tests/suite/shell_jail.rs), and this test needs it to.
+    let args = [
+        "--context-window",
+        "8192",
+        "--tokens-unlimited",
+        "--unjailed-shell",
+    ];
     let result = record(&peer, &out, &task, &args);
     let stderr = String::from_utf8_lossy(&result.stderr).to_string();
     assert_eq!(result.status.code(), Some(1), "{stderr}");

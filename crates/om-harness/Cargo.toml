@@ -12,3 +12,5 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 sha2 = "0.10.9"
+# The shell jail: Landlock, behind the one crate allowed unsafe for it.
+om-jail = { path = "../om-jail" }
