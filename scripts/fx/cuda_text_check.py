@@ -11,6 +11,8 @@ MLX at the same version, for mlx/backend/cuda/device/*.cuh), and NVRTC_SITE, a d
 Usage: scripts/fx/cuda_text_check.py [--per-kernel N | --all] [--work DIR]
 By default the first, the last and N - 2 evenly spaced distinct texts of each kernel are compiled (N = 4): a
 kernel's texts differ only in their template constants.
+
+Provenance: written in this repository (2026-12-23, packet FX-CUDA). No source counterpart.
 """
 import ctypes, glob, hashlib, os, re, subprocess, sys, tempfile
 
