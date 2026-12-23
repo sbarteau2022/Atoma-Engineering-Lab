@@ -1,0 +1,26 @@
+=== test_mlx_pmath
+  device: gpu (the Metal or CUDA kernels)
+  silu vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 1518 off (worst 917)
+  swiglu vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 2228 off (worst 16324)
+  sig_mul vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 1285 off (worst 15190)
+  gd gates vs the exact graph: g worst relative pinned 6.28e-06, library 8.67e-06 (254 NaN inputs); beta worst pinned 0 steps, library 109
+  unexpected exception: [metal_kernel] No Metal back-end.
+PASS the_device_ops_are_the_cpp_twin_bit_for_bit
+PASS a_strided_input_is_read_as_its_values
+PASS the_pinned_ops_are_the_exact_graph_within_a_step
+FAIL the_metal_build_gives_the_digests
+4 tests, 1 failures
+=== test_mlx_exact_qmv
+  device: gpu (Metal or CUDA kernels)
+PASS device_equals_the_twin_bit_for_bit
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  bits=8: error/|terms| exact mean 0.000101 max 0.000974; library mean 0.000345 max 0.00188; exact correctly rounded 8192 of 8192
+  bits=4: error/|terms| exact mean 0.000101 max 0.000757; library mean 0.000419 max 0.0024; exact correctly rounded 8189 of 8192
+PASS error_against_double_with_the_library_beside_it
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+
+=== summary: 1 passed, 1 failed
+  PASS test_mlx_exact_qmv
+  FAIL test_mlx_pmath (run)
+  MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows
