@@ -32,6 +32,7 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Boundary transducer | Ids equal to the reference tokenizer on every Unicode scalar and the baseline prompts. | R-019 |
 | Regulator | Receipts and replay built; shadow mode; drift estimator is a named hole. | regulator-R15 |
 | Persistent embedded mind | Built, empty: embedded SurrealDB copy cloned bucket by bucket from a home, a bad bucket refused by name, cold start with no server, withdrawal that syncs, reads served from memory. Cloud CPU: 100,000 atoms mint in 218 s and reopen in 1.06 s. Nothing minted yet. | ONE_MIND §3.5.4 |
+| D-2 block kernel | Built, not served: the toroidal score with a conjunction order `b` (pairs multiplied inside blocks, blocks summed), exact features, bit-equal to the pair kernel at `b = 1`. No measurement on a model; PR-BLOCK-1 is a draft. | ONE_MIND §3.7.11 |
 
 Full ledger: ONE_MIND §9. Preregistrations: §6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
 <!-- /block:status -->

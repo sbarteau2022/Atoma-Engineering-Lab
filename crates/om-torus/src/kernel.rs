@@ -292,19 +292,19 @@ impl RunningQ {
 }
 
 /// Q32.31 holds magnitudes below `2^32`. Outside that is a refusal, not a clamp.
-fn q(x: f64) -> Result<Q32_31, Refuse> {
+pub(crate) fn q(x: f64) -> Result<Q32_31, Refuse> {
     if !x.is_finite() || x.abs() >= 4_294_967_296.0 {
         return Err(Refuse::Overflow);
     }
     Ok(om_fixed::cordic::from_f64(x))
 }
 
-fn add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
+pub(crate) fn add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
     a.0.checked_add(b.0).map(Q32_31).ok_or(Refuse::Overflow)
 }
 
 /// The product, shifted by 31 bits as [`om_fixed::cordic::mul`] does, checked.
-fn mul(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
+pub(crate) fn mul(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
     let wide = (i128::from(a.0) * i128::from(b.0)) >> 31;
     i64::try_from(wide)
         .map(Q32_31)
@@ -352,7 +352,7 @@ pub fn phi(n: u32, theta: f64) -> Vec<f64> {
     f
 }
 
-fn phi_q(n: u32, theta: f64) -> Result<Vec<Q32_31>, Refuse> {
+pub(crate) fn phi_q(n: u32, theta: f64) -> Result<Vec<Q32_31>, Refuse> {
     let c = coeffs(n);
     let t = q(theta)?;
     let mut f = Vec::with_capacity(2 * n as usize + 1);

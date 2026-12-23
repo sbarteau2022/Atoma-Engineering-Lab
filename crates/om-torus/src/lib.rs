@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod block;
 pub mod clock;
 pub mod feed;
 pub mod hold;

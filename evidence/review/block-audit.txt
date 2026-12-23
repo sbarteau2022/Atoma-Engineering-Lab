@@ -1,0 +1,26 @@
+ORCHESTRATOR MUTANTS: packet BLOCK-1 (om-torus::block), 2026-12-23
+Not an R15 review: written by the thread that built the packet. Each mutant was applied to
+crates/om-torus/src/block.rs alone, `cargo test -p om-torus` was run, the file was restored
+and compared byte for byte with the original.
+
+M1  The block tensor is built in the other index order (f64 and Q32.31 paths).
+    The score is unchanged (a permutation of features on both sides), so no property
+    test can see it. CAUGHT by tests/block_vectors.rs
+    the_vector_file_regenerates_and_its_hash_is_pinned: the state words move.
+M2  The floor is dropped from the f64 readout's normaliser (z starts at 0).
+    CAUGHT by five tests: b2_normaliser_positive_and_readout_in_the_hull,
+    b3_the_sum_ties_what_the_product_separates,
+    order_one_single_pair_is_the_pair_kernel_bit_for_bit, q32_readout_against_f64,
+    running_state_equals_the_direct_sum.
+M3  head_value multiplies the blocks instead of summing them.
+    CAUGHT by three tests: b3_mixed_second_difference,
+    b3_the_sum_ties_what_the_product_separates, running_state_equals_the_direct_sum.
+M4  BlockRunningQ::push assigns self.z before the sums w and wv are checked, so a refusal
+    raised by w or wv would leave a half-written state.
+    SURVIVED, and is equivalent: the first feature of every block is sqrt(c_0)^b >= 1,
+    so its accumulator is at least the weight sum at every step under the same leak, and
+    the checked loop over z refuses before w or wv can. The refusal at w or wv cannot be
+    reached while z is computed first. Kept as written (z, s, w, wv assigned together
+    after every check) so the property does not depend on that argument.
+
+Three planted faults fail a test; one is shown equivalent with its reason.

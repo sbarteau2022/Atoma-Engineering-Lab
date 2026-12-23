@@ -1,0 +1,82 @@
+R22 CARD: conjunction order for the D-2 kernel (packet BLOCK, ONE_MIND 8.4.36)
+Written 2026-12-23 by the orchestrator (Claude cloud session for Stewart) BEFORE the build.
+Labels as ONE_MIND 0.2. Nothing here is MEASURED on a model.
+
+1. IDEA AND GROUNDING
+  1.1 The idea. ONE_MIND 3.7.1 Part K scores one phase pair with (1 + cos D)^n and notes
+      that the coded form sums pairs, "a different operator from softmax over the whole
+      head". Add one integer, the conjunction order b: multiply the pair scores inside
+      blocks of b pairs, sum the blocks. b = 1 is today's sum. b = P is the product.
+  1.2 Why it matters. A sum over pairs is additively separable. What one pair contributes
+      cannot depend on another, so a head cannot require two things of a key at once.
+      That is the gap between this operator and softmax, and gate T6 rests on it.
+  1.3 What it is not. Not a faster softmax for the served model (3.7.1, "what toroidal
+      attention names"). Not a claim that order helps a trained model. Not an address.
+  1.4 Code it lands in. crates/om-torus/src/kernel.rs (P6-02): Kernel, Running, RunningQ,
+      phi, the private phi_q and checked q, add, mul. One pair, scalar value, state
+      2(2n+1)+2. No multi-pair operator exists in the crate. Consumer today: om-server
+      d2 verify (pair kernel only). Nothing in the served path reads om-torus::kernel.
+  1.5 Neighbours in the plan. T-2 and T-4 (reference and Metal kernel for D-2), T6
+      (decoupling test), 3.7.9 Construction row (the regulator buys n; it can buy b the
+      same way), PR-RECALL-1 (the kernel as a recall read).
+
+2. FRONTIER (FRONTIER.md re-read 2026-12-23; three web searches the same day)
+  2.1 Already in FRONTIER.md: linear and gated-delta recurrences (LIT-A-ATTN, among them
+      Kimi Delta Attention, Gated DeltaNet-2, Log-Linear Attention). None scores a
+      product over feature groups; all keep a fixed or logarithmic state. EXTERNAL.
+  2.2 New, LIT-A-ATTN-37: PolySketchFormer (Kacham, Mirrokni, Zhong; ICML 2024). Softmax
+      replaced by a normalised polynomial of the whole-head inner product; degree 4 or
+      more reported comparable to softmax on GPT-2-small style models; linear time by
+      sketching. EXTERNAL. Relevance: its kernel keeps cross-terms between dimensions,
+      and that is the form reported to carry a language model. Its route is approximate.
+  2.3 Not audited (named so nobody assumes it was): random-feature attention (Performer),
+      tensor sketches of product kernels, a 2026 survey of attention as numerical
+      approximation (arXiv 2604.01757, found, not read).
+  2.4 What need not be re-measured: that a whole-head polynomial score can train to
+      softmax quality (2.2). What nobody published that we found: an exact, non-negative,
+      fixed-point product kernel on phase pairs with a state pinned bit for bit.
+
+3. HYPOTHESIS, BOUND, FALSIFIER (R14)
+  3.1 Proved before any build (ONE_MIND 3.7.11): B1 exact features of length (2n+1)^b
+      with positive coefficients; B2 K4 unchanged; B3 the sum has zero mixed second
+      difference, the product has [g(a)-g(b)][g(c)-g(d)]; B5 the softmax bracket of a
+      block; B6 the state count.
+  3.2 The bound that can kill the idea (B7). On the diagonal, b pairs at degree n equal
+      one pair at degree nb. Degree nb costs 2nb+1 numbers, the block (2n+1)^b. So order
+      can never win on sharpness. It can win only where pairs interact.
+  3.3 The ceiling (B5). Every (n, b) is bracketed by softmax over unit phases. A real
+      head also weighs pairs by magnitude, which this score drops. So the headroom is
+      (phase-only softmax) minus (b = 1), measured first; if it is small the cycle stops.
+  3.4 H-BLOCK-1. At equal state words, b = 3, n = 1 puts more weight on a real head's
+      own top 8 keys than b = 1, n = 4. Falsifier: it does not, on any softmax layer.
+      Preregistration: PR-BLOCK-1 (ONE_MIND 6), DRAFT, to be frozen by someone else.
+
+4. WHERE THE LAST ENGINEERING WINS CAME FROM
+  4.1 Fixed-state recurrences won on decode cost (2.1). 4.2 Whole-head polynomial scores
+  won on quality at linear time (2.2). 4.3 In this repository: K4's repair (non-negative
+  score, floor) and the Q32.31 parity rule are what made the pair kernel certifiable.
+  The block kernel is the smallest step that takes 4.2's cross-terms and keeps 4.3.
+
+5. PREDICTED NEXT STEPS
+  5.1 BLOCK-2: capture a softmax head's q and k from the executor (beside DIST-5's emit).
+  5.2 BLOCK-3: the PR-BLOCK-1 reader; the headroom gate is read before any other arm.
+  5.3 If order pays: which pairs share a block becomes the question (control PERM says
+      whether it matters); then per-block weights; then the Metal state for a block.
+  5.4 If order does not pay: record the null; keep b = 1; the product stays only as an
+      option of the construction rule for T6.
+
+6. RISKS AND CONTROLS
+  6.1 Width. (2n+1)^b grows fast. Refused above 4,096 by name; no silent truncation.
+  6.2 Q32.31 range. A block feature is bounded by c_max^(b/2); pushes that overflow are
+      refused and leave the state (tested).
+  6.3 Equivalence to the certified kernel. At b = 1, P = 1 the state and readout must be
+      bit-equal to kernel::Running and RunningQ (tested in f64 and Q32.31).
+  6.4 Honest scope. The value is a scalar, as in kernel. Vector values, per-pair weights
+      and a served caller are not built and are said so in 8.4.36.
+
+7. OPEN QUESTIONS FOR THE OWNER
+  7.1 Thresholds of PR-BLOCK-1 (headroom, margin, share of heads). Set at freeze.
+  7.2 Is consecutive pairing the convention you want for blocks, or should the pairing
+      come from the Stern-Brocot schedule you named in 3.7.9's postulates?
+  7.3 Should the regulator's construction rule price b in state words, in multiply-adds,
+      or in both?
