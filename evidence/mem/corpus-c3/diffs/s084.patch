@@ -1,0 +1,482 @@
+diff --git a/crates/om-ir/src/harness_loop.rs b/crates/om-ir/src/harness_loop.rs
+index 7feb357..48ceb82 100644
+--- a/crates/om-ir/src/harness_loop.rs
++++ b/crates/om-ir/src/harness_loop.rs
+@@ -6197,235 +6197,14 @@ impl LoopEntryBody {
+         let seq = r.u64("sequence number")?;
+         let (kat, kind_tag) = r.tag("entry kind")?;
+         let kind = match kind_tag {
+-            0x01 => {
+-                let plan = r.digest("plan digest")?;
+-                let model = r.digest("model identity")?;
+-                let wat = r.at();
+-                let window = r.u32("context window")?;
+-                if window == 0 {
+-                    return Err(r.refuse_at(wat, "the context window is 0", "window=0"));
+-                }
+-                EntryKind::Open {
+-                    plan,
+-                    model,
+-                    window,
+-                }
+-            }
+-            0x02 => {
+-                let tat = r.at();
+-                let turn = r.u32("turn")?;
+-                if turn == 0 {
+-                    return Err(r.refuse_at(tat, "an input names turn 0", "turn=0"));
+-                }
+-                let (pat, ptag) = r.tag("input point")?;
+-                let point = match ptag {
+-                    0x01 => InputPoint::TurnStart,
+-                    0x02 => InputPoint::BeforeCall(r.u32("call index")?),
+-                    0x03 => InputPoint::AfterWait(r.u32("retry attempt")?),
+-                    0x04 => InputPoint::AfterModel(nonzero_u32(
+-                        &mut r,
+-                        "model attempt",
+-                        "a reading after a model attempt names attempt 0",
+-                    )?),
+-                    0x05 => InputPoint::AfterTool(r.u32("call index")?),
+-                    0x06 => InputPoint::BeforeWait(nonzero_u32(
+-                        &mut r,
+-                        "failed attempt",
+-                        "a reading before a retry wait names attempt 0",
+-                    )?),
+-                    other => return Err(r.unknown_tag("input point", pat, other)),
+-                };
+-                EntryKind::Input {
+-                    turn,
+-                    point,
+-                    elapsed_millis: r.u64("elapsed milliseconds")?,
+-                    cancelled: r.bool_("cancelled")?,
+-                }
+-            }
+-            0x03 => {
+-                let turn = r.u32("turn")?;
+-                let call = r.u32("call")?;
+-                let eat = r.at();
+-                let executor = r.digest("executor identity")?;
+-                if executor == Digest32::ZERO {
+-                    return Err(r.refuse_at(
+-                        eat,
+-                        "an intent names no executor",
+-                        "executor=0000000000000000",
+-                    ));
+-                }
+-                EntryKind::Intent {
+-                    turn,
+-                    call,
+-                    executor,
+-                    dispatch: read_dispatch(&mut r)?,
+-                    args: r.digest("arguments digest")?,
+-                }
+-            }
+-            0x04 => {
+-                let tat = r.at();
+-                let turn = r.u32("turn")?;
+-                if turn == 0 {
+-                    return Err(r.refuse_at(tat, "a turn receipt names turn 0", "turn=0"));
+-                }
+-                let (sat, stag) = r.tag("turn shape")?;
+-                let shape = match stag {
+-                    0x01 => TurnShape::Normal,
+-                    0x02 => TurnShape::Summary,
+-                    other => return Err(r.unknown_tag("turn shape", sat, other)),
+-                };
+-                let lead_notice = read_opt_role(&mut r)?;
+-                let request = r.digest("request digest")?;
+-                let request_len = r.u64("request length")?;
+-                let fc = r.count("failures", MAX_RECORDED_FAILURES)?;
+-                let mut failures = Vec::with_capacity(fc);
+-                for _ in 0..fc {
+-                    let (fat, f) = r.tag("failure kind")?;
+-                    failures.push(
+-                        ModelFailureKind::from_tag(f)
+-                            .ok_or_else(|| r.unknown_tag("failure kind", fat, f))?,
+-                    );
+-                }
+-                let (rat, rtag) = r.tag("reply record")?;
+-                let reply = match rtag {
+-                    0x01 => None,
+-                    0x02 => {
+-                        let digest = r.digest("reply digest")?;
+-                        let len = r.u64("reply length")?;
+-                        let usage = Usage {
+-                            prompt_tokens: r.u32("prompt tokens")?,
+-                            completion_tokens: r.u32("completion tokens")?,
+-                        };
+-                        let (sat, s) = r.tag("stop reason")?;
+-                        let stop = match s {
+-                            0x01 => StopReason::Stop,
+-                            0x02 => StopReason::ToolCalls,
+-                            0x03 => StopReason::Length,
+-                            0x04 => StopReason::Filtered,
+-                            0x05 => StopReason::Other,
+-                            other => return Err(r.unknown_tag("stop reason", sat, other)),
+-                        };
+-                        Some(ReplyRecord {
+-                            digest,
+-                            len,
+-                            usage,
+-                            stop,
+-                        })
+-                    }
+-                    other => return Err(r.unknown_tag("reply record", rat, other)),
+-                };
+-                let tail_notice = read_opt_role(&mut r)?;
+-                let cc = r.count("calls", MAX_TURN_CALLS)?;
+-                let mut calls = Vec::with_capacity(cc);
+-                for _ in 0..cc {
+-                    calls.push(CallRecord {
+-                        id: r.digest("call id digest")?,
+-                        name: r.digest("call name digest")?,
+-                        args: r.digest("call arguments digest")?,
+-                        disposition: read_disposition(&mut r)?,
+-                        shown: r.digest("shown digest")?,
+-                    });
+-                }
+-                EntryKind::Turn(TurnBody {
+-                    turn,
+-                    shape,
+-                    lead_notice,
+-                    request,
+-                    request_len,
+-                    failures,
+-                    reply,
+-                    tail_notice,
+-                    calls,
+-                    tokens_total: r.u64("tokens total")?,
+-                    tool_calls_total: r.u32("tool calls total")?,
+-                    idle_turns: r.u32("idle turns")?,
+-                })
+-            }
+-            0x05 => {
+-                let (oat, otag) = r.tag("outcome")?;
+-                let outcome = match otag {
+-                    0x01 => LoopOutcome::Finished,
+-                    0x02 => LoopOutcome::IdleLimit,
+-                    0x03 => LoopOutcome::TurnLimit,
+-                    0x04 => LoopOutcome::TokenCeiling,
+-                    0x05 => LoopOutcome::TimeBudget,
+-                    0x06 => LoopOutcome::ToolCallLimit,
+-                    0x07 => LoopOutcome::ContextWindow,
+-                    0x08 => LoopOutcome::Cancelled,
+-                    0x09 => {
+-                        let (fat, f) = r.tag("failure kind")?;
+-                        LoopOutcome::ModelFailed(
+-                            ModelFailureKind::from_tag(f)
+-                                .ok_or_else(|| r.unknown_tag("failure kind", fat, f))?,
+-                        )
+-                    }
+-                    0x0a => LoopOutcome::Stalled,
+-                    0x0b => LoopOutcome::ReportUnrenderable,
+-                    0x0c => LoopOutcome::ReadbackFailed,
+-                    0x0d => LoopOutcome::TurnsDone,
+-                    0x0e => LoopOutcome::TurnSourceFailed,
+-                    other => return Err(r.unknown_tag("outcome", oat, other)),
+-                };
+-                let turns = r.u32("turns")?;
+-                let tool_calls = r.u32("tool calls")?;
+-                let tokens = r.u64("tokens")?;
+-                let (sat, stag) = r.tag("summary")?;
+-                let summary = match stag {
+-                    0x01 => None,
+-                    0x02 => {
+-                        let (lat, l) = r.tag("summary label")?;
+-                        let label = match l {
+-                            0x01 => SummaryLabel::FinishClaim,
+-                            0x02 => SummaryLabel::PartialLastText,
+-                            0x03 => SummaryLabel::TimeSummary,
+-                            other => return Err(r.unknown_tag("summary label", lat, other)),
+-                        };
+-                        Some(SummaryRecord {
+-                            label,
+-                            digest: r.digest("summary digest")?,
+-                        })
+-                    }
+-                    other => return Err(r.unknown_tag("summary", sat, other)),
+-                };
+-                EntryKind::Close {
+-                    outcome,
+-                    turns,
+-                    tool_calls,
+-                    tokens,
+-                    summary,
+-                }
+-            }
+-            0x06 => {
+-                let turn = nonzero_u32(&mut r, "turn", "an archive step names turn 0")?;
+-                let index =
+-                    nonzero_u32(&mut r, "archive index", "an archive step names archive 0")?;
+-                let span = r.digest("span digest")?;
+-                let span_len = r.u64("span length")?;
+-                let messages = nonzero_u32(
+-                    &mut r,
+-                    "archived messages",
+-                    "an archive step moves no message",
+-                )?;
+-                EntryKind::Archive {
+-                    turn,
+-                    index,
+-                    span,
+-                    span_len,
+-                    messages,
+-                    pinned: r.digest("pinned head digest")?,
+-                }
+-            }
++            0x01 => read_open(&mut r)?,
++            0x02 => read_input(&mut r)?,
++            0x03 => read_intent(&mut r)?,
++            0x04 => read_turn(&mut r)?,
++            0x05 => read_close(&mut r)?,
++            0x06 => read_archive_entry(&mut r)?,
+             0x07 => EntryKind::Attempt(read_attempt(&mut r)?),
+-            0x08 => {
+-                let turn = nonzero_u32(&mut r, "turn", "a served request id names turn 0")?;
+-                let attempt =
+-                    nonzero_u32(&mut r, "attempt", "a served request id names attempt 0")?;
+-                EntryKind::Served {
+-                    turn,
+-                    attempt,
+-                    request_id: r.u64("request id")?,
+-                }
+-            }
++            0x08 => read_served(&mut r)?,
+             0x09 => EntryKind::Reset(read_reset_body(&mut r)?),
+             0x0a => EntryKind::Handed(read_handed_body(&mut r)?),
+             0x0b => EntryKind::UserTurn(read_user_turn(&mut r)?),
+@@ -6436,6 +6215,234 @@ impl LoopEntryBody {
+     }
+ }
+ 
++fn read_open(r: &mut Reader<'_>) -> Result<EntryKind, OmError> {
++    let plan = r.digest("plan digest")?;
++    let model = r.digest("model identity")?;
++    let wat = r.at();
++    let window = r.u32("context window")?;
++    if window == 0 {
++        return Err(r.refuse_at(wat, "the context window is 0", "window=0"));
++    }
++    Ok(EntryKind::Open {
++        plan,
++        model,
++        window,
++    })
++}
++
++fn read_input(r: &mut Reader<'_>) -> Result<EntryKind, OmError> {
++    let tat = r.at();
++    let turn = r.u32("turn")?;
++    if turn == 0 {
++        return Err(r.refuse_at(tat, "an input names turn 0", "turn=0"));
++    }
++    let (pat, ptag) = r.tag("input point")?;
++    let point = match ptag {
++        0x01 => InputPoint::TurnStart,
++        0x02 => InputPoint::BeforeCall(r.u32("call index")?),
++        0x03 => InputPoint::AfterWait(r.u32("retry attempt")?),
++        0x04 => InputPoint::AfterModel(nonzero_u32(
++            r,
++            "model attempt",
++            "a reading after a model attempt names attempt 0",
++        )?),
++        0x05 => InputPoint::AfterTool(r.u32("call index")?),
++        0x06 => InputPoint::BeforeWait(nonzero_u32(
++            r,
++            "failed attempt",
++            "a reading before a retry wait names attempt 0",
++        )?),
++        other => return Err(r.unknown_tag("input point", pat, other)),
++    };
++    Ok(EntryKind::Input {
++        turn,
++        point,
++        elapsed_millis: r.u64("elapsed milliseconds")?,
++        cancelled: r.bool_("cancelled")?,
++    })
++}
++
++fn read_intent(r: &mut Reader<'_>) -> Result<EntryKind, OmError> {
++    let turn = r.u32("turn")?;
++    let call = r.u32("call")?;
++    let eat = r.at();
++    let executor = r.digest("executor identity")?;
++    if executor == Digest32::ZERO {
++        return Err(r.refuse_at(
++            eat,
++            "an intent names no executor",
++            "executor=0000000000000000",
++        ));
++    }
++    Ok(EntryKind::Intent {
++        turn,
++        call,
++        executor,
++        dispatch: read_dispatch(r)?,
++        args: r.digest("arguments digest")?,
++    })
++}
++
++fn read_turn(r: &mut Reader<'_>) -> Result<EntryKind, OmError> {
++    let tat = r.at();
++    let turn = r.u32("turn")?;
++    if turn == 0 {
++        return Err(r.refuse_at(tat, "a turn receipt names turn 0", "turn=0"));
++    }
++    let (sat, stag) = r.tag("turn shape")?;
++    let shape = match stag {
++        0x01 => TurnShape::Normal,
++        0x02 => TurnShape::Summary,
++        other => return Err(r.unknown_tag("turn shape", sat, other)),
++    };
++    let lead_notice = read_opt_role(r)?;
++    let request = r.digest("request digest")?;
++    let request_len = r.u64("request length")?;
++    let fc = r.count("failures", MAX_RECORDED_FAILURES)?;
++    let mut failures = Vec::with_capacity(fc);
++    for _ in 0..fc {
++        let (fat, f) = r.tag("failure kind")?;
++        failures.push(
++            ModelFailureKind::from_tag(f).ok_or_else(|| r.unknown_tag("failure kind", fat, f))?,
++        );
++    }
++    let (rat, rtag) = r.tag("reply record")?;
++    let reply = match rtag {
++        0x01 => None,
++        0x02 => {
++            let digest = r.digest("reply digest")?;
++            let len = r.u64("reply length")?;
++            let usage = Usage {
++                prompt_tokens: r.u32("prompt tokens")?,
++                completion_tokens: r.u32("completion tokens")?,
++            };
++            let (sat, s) = r.tag("stop reason")?;
++            let stop = match s {
++                0x01 => StopReason::Stop,
++                0x02 => StopReason::ToolCalls,
++                0x03 => StopReason::Length,
++                0x04 => StopReason::Filtered,
++                0x05 => StopReason::Other,
++                other => return Err(r.unknown_tag("stop reason", sat, other)),
++            };
++            Some(ReplyRecord {
++                digest,
++                len,
++                usage,
++                stop,
++            })
++        }
++        other => return Err(r.unknown_tag("reply record", rat, other)),
++    };
++    let tail_notice = read_opt_role(r)?;
++    let cc = r.count("calls", MAX_TURN_CALLS)?;
++    let mut calls = Vec::with_capacity(cc);
++    for _ in 0..cc {
++        calls.push(CallRecord {
++            id: r.digest("call id digest")?,
++            name: r.digest("call name digest")?,
++            args: r.digest("call arguments digest")?,
++            disposition: read_disposition(r)?,
++            shown: r.digest("shown digest")?,
++        });
++    }
++    Ok(EntryKind::Turn(TurnBody {
++        turn,
++        shape,
++        lead_notice,
++        request,
++        request_len,
++        failures,
++        reply,
++        tail_notice,
++        calls,
++        tokens_total: r.u64("tokens total")?,
++        tool_calls_total: r.u32("tool calls total")?,
++        idle_turns: r.u32("idle turns")?,
++    }))
++}
++
++fn read_close(r: &mut Reader<'_>) -> Result<EntryKind, OmError> {
++    let (oat, otag) = r.tag("outcome")?;
++    let outcome = match otag {
++        0x01 => LoopOutcome::Finished,
++        0x02 => LoopOutcome::IdleLimit,
++        0x03 => LoopOutcome::TurnLimit,
++        0x04 => LoopOutcome::TokenCeiling,
++        0x05 => LoopOutcome::TimeBudget,
++        0x06 => LoopOutcome::ToolCallLimit,
++        0x07 => LoopOutcome::ContextWindow,
++        0x08 => LoopOutcome::Cancelled,
++        0x09 => {
++            let (fat, f) = r.tag("failure kind")?;
++            LoopOutcome::ModelFailed(
++                ModelFailureKind::from_tag(f)
++                    .ok_or_else(|| r.unknown_tag("failure kind", fat, f))?,
++            )
++        }
++        0x0a => LoopOutcome::Stalled,
++        0x0b => LoopOutcome::ReportUnrenderable,
++        0x0c => LoopOutcome::ReadbackFailed,
++        0x0d => LoopOutcome::TurnsDone,
++        0x0e => LoopOutcome::TurnSourceFailed,
++        other => return Err(r.unknown_tag("outcome", oat, other)),
++    };
++    let turns = r.u32("turns")?;
++    let tool_calls = r.u32("tool calls")?;
++    let tokens = r.u64("tokens")?;
++    let (sat, stag) = r.tag("summary")?;
++    let summary = match stag {
++        0x01 => None,
++        0x02 => {
++            let (lat, l) = r.tag("summary label")?;
++            let label = match l {
++                0x01 => SummaryLabel::FinishClaim,
++                0x02 => SummaryLabel::PartialLastText,
++                0x03 => SummaryLabel::TimeSummary,
++                other => return Err(r.unknown_tag("summary label", lat, other)),
++            };
++            Some(SummaryRecord {
++                label,
++                digest: r.digest("summary digest")?,
++            })
++        }
++        other => return Err(r.unknown_tag("summary", sat, other)),
++    };
++    Ok(EntryKind::Close {
++        outcome,
++        turns,
++        tool_calls,
++        tokens,
++        summary,
++    })
++}
++
++fn read_archive_entry(r: &mut Reader<'_>) -> Result<EntryKind, OmError> {
++    let turn = nonzero_u32(r, "turn", "an archive step names turn 0")?;
++    let index = nonzero_u32(r, "archive index", "an archive step names archive 0")?;
++    let span = r.digest("span digest")?;
++    let span_len = r.u64("span length")?;
++    let messages = nonzero_u32(r, "archived messages", "an archive step moves no message")?;
++    Ok(EntryKind::Archive {
++        turn,
++        index,
++        span,
++        span_len,
++        messages,
++        pinned: r.digest("pinned head digest")?,
++    })
++}
++
++fn read_served(r: &mut Reader<'_>) -> Result<EntryKind, OmError> {
++    let turn = nonzero_u32(r, "turn", "a served request id names turn 0")?;
++    let attempt = nonzero_u32(r, "attempt", "a served request id names attempt 0")?;
++    Ok(EntryKind::Served {
++        turn,
++        attempt,
++        request_id: r.u64("request id")?,
++    })
++}
++
+ fn read_user_turn(r: &mut Reader<'_>) -> Result<UserTurnBody, OmError> {
+     let index = nonzero_u32(r, "user turn index", "a user turn entry names turn 0")?;
+     let aat = r.at();

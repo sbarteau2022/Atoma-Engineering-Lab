@@ -1,0 +1,58 @@
+diff --git a/crates/om-sched/src/machine/support.rs b/crates/om-sched/src/machine/support.rs
+index f550dfa..de70421 100644
+--- a/crates/om-sched/src/machine/support.rs
++++ b/crates/om-sched/src/machine/support.rs
+@@ -37,6 +37,13 @@ pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
+     }
+ }
+ 
++pub(super) fn dag_cfg(recurrent: bool) -> SchedulerConfig {
++    SchedulerConfig {
++        prefix_index: crate::types::PrefixIndex::Dag,
++        ..cfg(recurrent, true)
++    }
++}
++
+ pub(super) fn pool(c: &SchedulerConfig) -> (Vec<PageRef>, Vec<SnapRef>) {
+     (
+         (0..c.page_count)
+diff --git a/crates/om-sched/src/machine/typed_tests.rs b/crates/om-sched/src/machine/typed_tests.rs
+index 745e5d0..f56f6fa 100644
+--- a/crates/om-sched/src/machine/typed_tests.rs
++++ b/crates/om-sched/src/machine/typed_tests.rs
+@@ -13,13 +13,6 @@ use crate::log::Body;
+ use crate::types::PrefixIndex;
+ use om_ir::text::SpanKind;
+ 
+-fn dag_cfg(recurrent: bool) -> SchedulerConfig {
+-    SchedulerConfig {
+-        prefix_index: PrefixIndex::Dag,
+-        ..cfg(recurrent, true)
+-    }
+-}
+-
+ fn sp(kind: SpanKind, start: u32, end: u32) -> Span {
+     Span { kind, start, end }
+ }
+diff --git a/crates/om-sched/src/machine/writer_tests.rs b/crates/om-sched/src/machine/writer_tests.rs
+index 3792baf..05726cd 100644
+--- a/crates/om-sched/src/machine/writer_tests.rs
++++ b/crates/om-sched/src/machine/writer_tests.rs
+@@ -15,17 +15,9 @@
+ 
+ use super::support::*;
+ use super::*;
+-use crate::types::PrefixIndex;
+ use om_ir::text::SpanKind;
+ use std::collections::BTreeSet;
+ 
+-fn dag_cfg(recurrent: bool) -> SchedulerConfig {
+-    SchedulerConfig {
+-        prefix_index: PrefixIndex::Dag,
+-        ..cfg(recurrent, true)
+-    }
+-}
+-
+ fn sp(kind: SpanKind, start: u32, end: u32) -> Span {
+     Span { kind, start, end }
+ }

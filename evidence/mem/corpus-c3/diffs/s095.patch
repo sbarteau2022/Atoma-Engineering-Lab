@@ -1,0 +1,167 @@
+diff --git a/crates/om-harness/tests/suite/common/mod.rs b/crates/om-harness/tests/suite/common/mod.rs
+index 321abcc..9fd4e19 100644
+--- a/crates/om-harness/tests/suite/common/mod.rs
++++ b/crates/om-harness/tests/suite/common/mod.rs
+@@ -8,6 +8,7 @@ use om_ir::harness::{
+     Action, Budget, Command, Digest32, Dispatch, Ended, JudgeKind, Outcome, Packet, Plan,
+     ReceiptBody, Termination, Verdict,
+ };
++use om_ir::OmError;
+ use sha2::{Digest, Sha256};
+ use std::path::{Path, PathBuf};
+ use std::sync::atomic::{AtomicUsize, Ordering};
+@@ -51,6 +52,14 @@ pub fn sha(bytes: &[u8]) -> Digest32 {
+     Digest32(Sha256::digest(bytes).into())
+ }
+ 
++/// Extract the text of a refusal, panicking on any other error.
++pub fn refusal(e: OmError) -> String {
++    match e {
++        OmError::Refused(text) => text,
++        other => panic!("expected a refusal, got {other:?}"),
++    }
++}
++
+ /// A digest from 64 hex digits.
+ pub fn hex(text: &str) -> Digest32 {
+     assert_eq!(text.len(), 64, "{text}");
+diff --git a/crates/om-harness/tests/suite/encoding.rs b/crates/om-harness/tests/suite/encoding.rs
+index 5350d70..79f04e7 100644
+--- a/crates/om-harness/tests/suite/encoding.rs
++++ b/crates/om-harness/tests/suite/encoding.rs
+@@ -9,14 +9,6 @@ use om_harness::{plan_digest, ReceiptLog};
+ use om_ir::harness::{
+     Action, Budget, Command, Digest32, JudgeKind, Outcome, Packet, Plan, ReceiptBody,
+ };
+-use om_ir::OmError;
+-
+-fn refusal(e: OmError) -> String {
+-    match e {
+-        OmError::Refused(text) => text,
+-        other => panic!("expected a refusal, got {other:?}"),
+-    }
+-}
+ 
+ fn real_run() -> (Plan, ReceiptLog) {
+     let dir = TempDir::new("encoding-real");
+diff --git a/crates/om-harness/tests/suite/executor.rs b/crates/om-harness/tests/suite/executor.rs
+index 08d5123..bff3a00 100644
+--- a/crates/om-harness/tests/suite/executor.rs
++++ b/crates/om-harness/tests/suite/executor.rs
+@@ -8,7 +8,6 @@ use om_harness::{
+     Executor, ProcessConfig, ProcessExecutor, MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_SCHEME,
+ };
+ use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
+-use om_ir::OmError;
+ use sha2::{Digest, Sha256};
+ use std::time::{Duration, Instant};
+ 
+@@ -22,13 +21,6 @@ fn run(exec: &ProcessExecutor, command: &Command) -> (Ended, Vec<u8>) {
+     (done.ended, done.output)
+ }
+ 
+-fn refusal(e: OmError) -> String {
+-    match e {
+-        OmError::Refused(text) => text,
+-        other => panic!("expected a refusal, got {other:?}"),
+-    }
+-}
+-
+ #[test]
+ fn echo_runs_and_its_stdout_and_exit_code_come_back() {
+     let dir = TempDir::new("echo");
+diff --git a/crates/om-harness/tests/suite/log_file.rs b/crates/om-harness/tests/suite/log_file.rs
+index 4851599..543cbff 100644
+--- a/crates/om-harness/tests/suite/log_file.rs
++++ b/crates/om-harness/tests/suite/log_file.rs
+@@ -6,16 +6,8 @@
+ use crate::common::*;
+ use om_harness::{ReceiptLog, LOG_MAGIC, LOG_VERSION, MAX_BODY_BYTES};
+ use om_ir::harness::{Digest32, Outcome};
+-use om_ir::OmError;
+ use std::fs;
+ 
+-fn refusal(e: OmError) -> String {
+-    match e {
+-        OmError::Refused(text) => text,
+-        other => panic!("expected a refusal, got {other:?}"),
+-    }
+-}
+-
+ fn real_log(dir: &TempDir) -> ReceiptLog {
+     let mut s = store(dir.path(), "a");
+     run_real(&three_packet_plan(), dir.path(), &mut s)
+diff --git a/crates/om-harness/tests/suite/replay.rs b/crates/om-harness/tests/suite/replay.rs
+index 015c21a..25a81ab 100644
+--- a/crates/om-harness/tests/suite/replay.rs
++++ b/crates/om-harness/tests/suite/replay.rs
+@@ -10,7 +10,6 @@ use om_harness::{
+     re_execute, replay, DeliverableStore, Difference, DirStore, Engine, Mismatch, ReceiptLog,
+ };
+ use om_ir::harness::{Action, Digest32, Ended, Outcome, Plan, ReceiptBody, Termination, Verdict};
+-use om_ir::OmError;
+ use std::fs;
+ 
+ struct Fixture {
+@@ -34,13 +33,6 @@ fn fixture(tag: &str) -> Fixture {
+     }
+ }
+ 
+-fn refusal(e: OmError) -> String {
+-    match e {
+-        OmError::Refused(text) => text,
+-        other => panic!("expected a refusal, got {other:?}"),
+-    }
+-}
+-
+ #[test]
+ fn replay_of_a_real_run_is_identical() {
+     let f = fixture("replay-identical");
+diff --git a/crates/om-harness/tests/suite/resume.rs b/crates/om-harness/tests/suite/resume.rs
+index 7070044..52592e3 100644
+--- a/crates/om-harness/tests/suite/resume.rs
++++ b/crates/om-harness/tests/suite/resume.rs
+@@ -9,7 +9,7 @@ use om_harness::{
+     replay, DeliverableStore, DirStore, Engine, Escalation, NotCarried, PacketReport, ReceiptLog,
+ };
+ use om_ir::harness::{Action, Digest32, Outcome, Plan, Verdict};
+-use om_ir::{HoleId, OmError};
++use om_ir::HoleId;
+ use std::fs;
+ use std::path::Path;
+ 
+@@ -35,13 +35,6 @@ fn runs(dir: &Path) -> String {
+     fs::read_to_string(dir.join("runs.txt")).unwrap_or_default()
+ }
+ 
+-fn refusal(e: OmError) -> String {
+-    match e {
+-        OmError::Refused(text) => text,
+-        other => panic!("expected a refusal, got {other:?}"),
+-    }
+-}
+-
+ /// A first run, its log written to a file and read back against its head.
+ fn first_run(dir: &TempDir, store: &mut DirStore, plan: &Plan) -> ReceiptLog {
+     let report = run_real(plan, dir.path(), store);
+diff --git a/crates/om-harness/tests/suite/store.rs b/crates/om-harness/tests/suite/store.rs
+index a83dc20..811c825 100644
+--- a/crates/om-harness/tests/suite/store.rs
++++ b/crates/om-harness/tests/suite/store.rs
+@@ -6,16 +6,8 @@
+ use crate::common::*;
+ use om_harness::{DeliverableStore, DirStore};
+ use om_ir::harness::Digest32;
+-use om_ir::OmError;
+ use std::fs;
+ 
+-fn refusal(e: OmError) -> String {
+-    match e {
+-        OmError::Refused(text) => text,
+-        other => panic!("expected a refusal, got {other:?}"),
+-    }
+-}
+-
+ #[test]
+ fn bytes_come_back_under_the_sha256_they_were_stored_by() {
+     let dir = TempDir::new("store-roundtrip");

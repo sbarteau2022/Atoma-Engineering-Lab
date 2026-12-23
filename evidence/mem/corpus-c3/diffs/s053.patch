@@ -1,0 +1,87 @@
+diff --git a/crates/om-drive/tests/batch_solo.rs b/crates/om-drive/tests/batch_solo.rs
+index 21385bd..c11fc39 100644
+--- a/crates/om-drive/tests/batch_solo.rs
++++ b/crates/om-drive/tests/batch_solo.rs
+@@ -228,19 +228,6 @@ fn gated_delta_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4() {
+     widths(true);
+ }
+ 
+-/// The pages the decision log granted to `seq`, in grant order.
+-fn granted(d: &Driver, seq: u64) -> Vec<PageRef> {
+-    d.decision_log()
+-        .receipts()
+-        .iter()
+-        .filter_map(|r| match &r.body().decision {
+-            Decision::Granted { seq: s, pages } if *s == seq => Some(pages.clone()),
+-            _ => None,
+-        })
+-        .flatten()
+-        .collect()
+-}
+-
+ fn page(p: PageRef) -> PageId {
+     PageId {
+         index: p.index,
+diff --git a/crates/om-drive/tests/common/mod.rs b/crates/om-drive/tests/common/mod.rs
+index 107ab20..d8d59b0 100644
+--- a/crates/om-drive/tests/common/mod.rs
++++ b/crates/om-drive/tests/common/mod.rs
+@@ -297,7 +297,9 @@ use om_drive::{
+     regulator_policy, unit_weights, DriveConfig, DriveError, Driver, Ended, EngineSpec, Outcome,
+ };
+ use om_ir::regulator::Mode;
++use om_sched::abi::PageRef;
+ use om_sched::determinism::Mode as DetMode;
++use om_sched::record::Decision;
+ use om_sched::types::{Request, RequestSampling, SchedulerConfig};
+ 
+ /// A model, an identity attached to it, and the engine spec of the run.
+@@ -606,3 +608,16 @@ pub fn read_logs(rec: &om_drive::RunRecord) -> Logs {
+         .unwrap(),
+     }
+ }
++
++/// The pages the decision log granted to `seq`, in grant order.
++pub fn granted(d: &Driver, seq: u64) -> Vec<PageRef> {
++    d.decision_log()
++        .receipts()
++        .iter()
++        .filter_map(|r| match &r.body().decision {
++            Decision::Granted { seq: s, pages } if *s == seq => Some(pages.clone()),
++            _ => None,
++        })
++        .flatten()
++        .collect()
++}
+diff --git a/crates/om-drive/tests/ragged_invariance.rs b/crates/om-drive/tests/ragged_invariance.rs
+index 1efb3eb..c3c0074 100644
+--- a/crates/om-drive/tests/ragged_invariance.rs
++++ b/crates/om-drive/tests/ragged_invariance.rs
+@@ -48,7 +48,7 @@ use common::*;
+ use om_drive::{Driver, Outcome};
+ use om_engine_sys::engine::{PageId, SnapshotId};
+ use om_ir::regulator::Mode;
+-use om_sched::abi::{PageRef, SnapRef};
++use om_sched::abi::SnapRef;
+ use om_sched::record::{Decision, InputEvent};
+ use om_sched::types::{FinishReason, Request};
+ use std::collections::BTreeMap;
+@@ -122,18 +122,6 @@ fn plans(d: &Driver) -> Plans {
+         .collect()
+ }
+ 
+-fn granted(d: &Driver, seq: u64) -> Vec<PageRef> {
+-    d.decision_log()
+-        .receipts()
+-        .iter()
+-        .filter_map(|r| match &r.body().decision {
+-            Decision::Granted { seq: s, pages } if *s == seq => Some(pages.clone()),
+-            _ => None,
+-        })
+-        .flatten()
+-        .collect()
+-}
+-
+ /// Tokens computed so far for each sequence: the prefix-cache hit plus the
+ /// sum of its query lengths.
+ fn computed(d: &Driver) -> BTreeMap<u64, u32> {

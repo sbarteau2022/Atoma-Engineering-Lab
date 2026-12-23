@@ -1,0 +1,20 @@
+outcome: Finished
+turns: 43
+tool_calls: 33
+tokens_reported: 775751
+http_exchanges: 43
+log_head: 32a54499de98a1e10a9ab6f416de69ae5228b35e4f51a6ee8bbbd3a7d5ee5555
+plan_digest: a75e2306a6854acfbe325bd7dca767d4783da3b8fabdbfbf585fd20cf404cc62
+lane: class=0 agent=none workflow=14936898062241717927
+replay: the same chain
+wall_millis: 2400000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 2400000 + 1000 + 30000 = 2431000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+code_graph: sha256=9ba131885f5cb8bfd57b8360994f8a141919c79dfe715d13908ae40fb9df6aff files=784 file_level_only=314
+code_c_family: not read (this build has no c-family feature): 130 C-family files are at file level only
+frontier: this run opens no goal
+summary (FinishClaim): Refactored `UnitFacts::decode` in `crates/om-ir/src/code_graph.rs` into seven smaller named helpers without changing behaviour: `read_preamble`, `read_symbols`, `read_modules`, `read_references`, `read_matches`, `read_holes`, and `read_abi`. `decode` retains its original signature and now orchestrates reader setup, the helpers, `r.finish`, `UnitFacts` construction, and `check_facts`. Parsing code was moved verbatim (only `&mut r` adjusted to `r` where the reader is already a mutable reference), so error messages and control flow are unchanged. `decode`'s callers (`om-code` tests and `om-ir` tests) are unaffected. Verification: `cargo test -p om-ir` (245 passed), `cargo clippy -p om-ir --all-targets -- -D warnings` (clean), `cargo fmt -p om-ir` (clean), `cargo test -p om-code` (90 passed).
+failed_attempts: 0
+faults: 0

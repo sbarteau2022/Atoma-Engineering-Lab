@@ -123,13 +123,17 @@ pub use agent::{
     LOOP_LOG_MAGIC, LOOP_LOG_VERSION,
 };
 pub use agent::{file_key, ListFault, Listing, WorkspaceFault, WorkspacePort};
-pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
+pub use digest::{
+    argv_digest, empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME,
+};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};
 pub use executor::{
     check_label, CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,
-    MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_LABEL_SCHEME, PROCESS_EXECUTOR_SCHEME,
+    MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_JAIL_SCHEME, PROCESS_EXECUTOR_LABEL_SCHEME,
+    PROCESS_EXECUTOR_SCHEME,
 };
 pub use judge::{evaluate, outcome_of};
+pub use om_jail::{self as jail, Jail};
 pub use receipt::{
     Attempt, AuditFile, Entry, Receipt, ReceiptLog, LOG_MAGIC, LOG_VERSION, MAX_BODY_BYTES,
 };

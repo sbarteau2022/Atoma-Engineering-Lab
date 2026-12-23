@@ -1,0 +1,192 @@
+budget 87040 median_candidate_ids 211998.0 median_pressure 2.4356 scored_lookups 576
+left_out_total 0 of 96
+budget_used 8192
+positives 955 cost_over_budget 0
+session s001 held lookups 0
+session s002 held lookups 0
+session s003 held lookups 0
+session s004 held lookups 0
+session s005 held lookups 0
+session s006 held lookups 0
+session s007 held lookups 0
+session s008 held lookups 0
+session s009 held lookups 0
+session s011 held lookups 0
+session s012 held lookups 0
+session s014 held lookups 0
+session s017 held lookups 0
+session s019 held lookups 0
+session s025 held lookups 0
+session s028 held lookups 0
+session s029 held lookups 0
+session s031 held lookups 0
+session s047 held lookups 0
+session s048 held lookups 0
+session s050 held lookups 0
+session s056 held lookups 0
+session s069 held lookups 0
+session s074 held lookups 0
+session s075 held lookups 0
+session s089 held lookups 0
+session s096 held lookups 0
+fit session s010 graph_nodes 108 TH nodes 43 steps 4000 settled 1 loss 0.011309 TE nodes 43 steps 4000 settled 1 loss 0.012360 THT nodes 43 steps 4000 settled 1 loss 0.024341 unfit 0
+session s010 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=1/1 (10000bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s013 graph_nodes 128 TH nodes 68 steps 6000 settled 1 loss 0.010006 TE nodes 68 steps 4000 settled 1 loss 0.013254 THT nodes 68 steps 4000 settled 1 loss 0.024771 unfit 0
+session s013 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=1/1 (10000bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s015 graph_nodes 147 TH nodes 68 steps 6400 settled 1 loss 0.009949 TE nodes 68 steps 4000 settled 1 loss 0.013244 THT nodes 68 steps 4000 settled 1 loss 0.025628 unfit 0
+session s015 held lookups 5 TH=0/5 (0bp) TE=0/5 (0bp) THR=0/5 (0bp) THT=0/5 (0bp) SP=2/5 (4000bp) W=2/5 (4000bp) MRU=0/5 (0bp) BM25=0/5 (0bp) POP=0/5 (0bp) THP=0/5 (0bp) THRP=0/5 (0bp) THTP=0/5 (0bp)
+fit session s016 graph_nodes 153 TH nodes 68 steps 6400 settled 1 loss 0.009936 TE nodes 68 steps 4000 settled 1 loss 0.013243 THT nodes 68 steps 4000 settled 1 loss 0.025805 unfit 0
+session s016 held lookups 7 TH=7/14 (5000bp) TE=7/14 (5000bp) THR=7/14 (5000bp) THT=7/14 (5000bp) SP=8/14 (5714bp) W=8/14 (5714bp) MRU=7/14 (5000bp) BM25=1/14 (714bp) POP=7/14 (5000bp) THP=7/14 (5000bp) THRP=7/14 (5000bp) THTP=7/14 (5000bp)
+fit session s018 graph_nodes 166 TH nodes 81 steps 8400 settled 1 loss 0.010469 TE nodes 81 steps 4000 settled 1 loss 0.014113 THT nodes 81 steps 4000 settled 1 loss 0.021783 unfit 0
+session s018 held lookups 8 TH=0/8 (0bp) TE=0/8 (0bp) THR=0/8 (0bp) THT=0/8 (0bp) SP=0/8 (0bp) W=0/8 (0bp) MRU=0/8 (0bp) BM25=1/8 (1250bp) POP=0/8 (0bp) THP=0/8 (0bp) THRP=0/8 (0bp) THTP=0/8 (0bp)
+fit session s020 graph_nodes 180 TH nodes 95 steps 9200 settled 1 loss 0.008735 TE nodes 95 steps 4000 settled 1 loss 0.012123 THT nodes 95 steps 4000 settled 1 loss 0.022249 unfit 0
+session s020 held lookups 13 TH=0/13 (0bp) TE=0/13 (0bp) THR=0/13 (0bp) THT=0/13 (0bp) SP=0/13 (0bp) W=0/13 (0bp) MRU=0/13 (0bp) BM25=1/13 (769bp) POP=13/13 (10000bp) THP=0/13 (0bp) THRP=4/13 (3077bp) THTP=0/13 (0bp)
+fit session s021 graph_nodes 188 TH nodes 103 steps 6800 settled 1 loss 0.010391 TE nodes 103 steps 4000 settled 1 loss 0.012771 THT nodes 103 steps 4000 settled 1 loss 0.027784 unfit 0
+session s021 held lookups 9 TH=9/9 (10000bp) TE=9/9 (10000bp) THR=9/9 (10000bp) THT=9/9 (10000bp) SP=9/9 (10000bp) W=9/9 (10000bp) MRU=9/9 (10000bp) BM25=0/9 (0bp) POP=9/9 (10000bp) THP=9/9 (10000bp) THRP=9/9 (10000bp) THTP=9/9 (10000bp)
+fit session s022 graph_nodes 198 TH nodes 113 steps 4800 settled 1 loss 0.010201 TE nodes 113 steps 4000 settled 1 loss 0.011985 THT nodes 113 steps 4000 settled 1 loss 0.025110 unfit 0
+session s022 held lookups 9 TH=0/9 (0bp) TE=0/9 (0bp) THR=0/9 (0bp) THT=0/9 (0bp) SP=0/9 (0bp) W=0/9 (0bp) MRU=0/9 (0bp) BM25=0/9 (0bp) POP=0/9 (0bp) THP=0/9 (0bp) THRP=0/9 (0bp) THTP=0/9 (0bp)
+fit session s023 graph_nodes 215 TH nodes 198 steps 9200 settled 1 loss 0.005620 TE nodes 198 steps 4000 settled 1 loss 0.008704 THT nodes 198 steps 4000 settled 1 loss 0.027545 unfit 0
+session s023 held lookups 13 TH=21/23 (9130bp) TE=21/23 (9130bp) THR=2/23 (870bp) THT=9/23 (3913bp) SP=21/23 (9130bp) W=21/23 (9130bp) MRU=0/23 (0bp) BM25=0/23 (0bp) POP=0/23 (0bp) THP=9/23 (3913bp) THRP=0/23 (0bp) THTP=0/23 (0bp)
+fit session s024 graph_nodes 234 TH nodes 217 steps 9200 settled 1 loss 0.005804 TE nodes 217 steps 4000 settled 1 loss 0.008798 THT nodes 217 steps 4000 settled 1 loss 0.026584 unfit 0
+session s024 held lookups 7 TH=9/11 (8182bp) TE=9/11 (8182bp) THR=7/11 (6364bp) THT=3/11 (2727bp) SP=9/11 (8182bp) W=7/11 (6364bp) MRU=0/11 (0bp) BM25=0/11 (0bp) POP=7/11 (6364bp) THP=7/11 (6364bp) THRP=7/11 (6364bp) THTP=5/11 (4545bp)
+fit session s026 graph_nodes 254 TH nodes 228 steps 9200 settled 1 loss 0.006360 TE nodes 228 steps 4000 settled 1 loss 0.009272 THT nodes 228 steps 4000 settled 1 loss 0.028998 unfit 0
+session s026 held lookups 9 TH=9/9 (10000bp) TE=9/9 (10000bp) THR=9/9 (10000bp) THT=9/9 (10000bp) SP=9/9 (10000bp) W=9/9 (10000bp) MRU=9/9 (10000bp) BM25=0/9 (0bp) POP=0/9 (0bp) THP=9/9 (10000bp) THRP=9/9 (10000bp) THTP=9/9 (10000bp)
+fit session s027 graph_nodes 258 TH nodes 228 steps 9200 settled 1 loss 0.006364 TE nodes 228 steps 4000 settled 1 loss 0.009338 THT nodes 228 steps 4000 settled 1 loss 0.029897 unfit 0
+session s027 held lookups 8 TH=0/8 (0bp) TE=0/8 (0bp) THR=0/8 (0bp) THT=0/8 (0bp) SP=0/8 (0bp) W=0/8 (0bp) MRU=0/8 (0bp) BM25=0/8 (0bp) POP=0/8 (0bp) THP=0/8 (0bp) THRP=0/8 (0bp) THTP=0/8 (0bp)
+fit session s030 graph_nodes 278 TH nodes 235 steps 4000 settled 1 loss 0.009284 TE nodes 235 steps 4000 settled 1 loss 0.010157 THT nodes 235 steps 4000 settled 1 loss 0.028078 unfit 0
+session s030 held lookups 8 TH=11/19 (5789bp) TE=11/19 (5789bp) THR=2/19 (1053bp) THT=2/19 (1053bp) SP=11/19 (5789bp) W=11/19 (5789bp) MRU=7/19 (3684bp) BM25=0/19 (0bp) POP=4/19 (2105bp) THP=3/19 (1579bp) THRP=1/19 (526bp) THTP=1/19 (526bp)
+fit session s032 graph_nodes 296 TH nodes 253 steps 4400 settled 1 loss 0.008460 TE nodes 253 steps 4000 settled 1 loss 0.009686 THT nodes 253 steps 4000 settled 1 loss 0.029597 unfit 0
+session s032 held lookups 5 TH=2/5 (4000bp) TE=2/5 (4000bp) THR=2/5 (4000bp) THT=2/5 (4000bp) SP=2/5 (4000bp) W=4/5 (8000bp) MRU=0/5 (0bp) BM25=5/5 (10000bp) POP=0/5 (0bp) THP=0/5 (0bp) THRP=0/5 (0bp) THTP=0/5 (0bp)
+fit session s033 graph_nodes 319 TH nodes 276 steps 5200 settled 1 loss 0.009540 TE nodes 276 steps 4000 settled 1 loss 0.010513 THT nodes 276 steps 4000 settled 1 loss 0.031445 unfit 0
+session s033 held lookups 11 TH=8/20 (4000bp) TE=8/20 (4000bp) THR=8/20 (4000bp) THT=8/20 (4000bp) SP=8/20 (4000bp) W=8/20 (4000bp) MRU=0/20 (0bp) BM25=17/20 (8500bp) POP=0/20 (0bp) THP=10/20 (5000bp) THRP=0/20 (0bp) THTP=18/20 (9000bp)
+fit session s034 graph_nodes 330 TH nodes 287 steps 4000 settled 1 loss 0.009521 TE nodes 287 steps 4000 settled 1 loss 0.010195 THT nodes 287 steps 4000 settled 1 loss 0.032450 unfit 0
+session s034 held lookups 14 TH=13/20 (6500bp) TE=13/20 (6500bp) THR=0/20 (0bp) THT=5/20 (2500bp) SP=13/20 (6500bp) W=13/20 (6500bp) MRU=0/20 (0bp) BM25=13/20 (6500bp) POP=0/20 (0bp) THP=0/20 (0bp) THRP=0/20 (0bp) THTP=13/20 (6500bp)
+fit session s035 graph_nodes 335 TH nodes 292 steps 4000 settled 1 loss 0.010385 TE nodes 292 steps 4000 settled 1 loss 0.010506 THT nodes 292 steps 4000 settled 1 loss 0.032580 unfit 0
+session s035 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s036 graph_nodes 342 TH nodes 299 steps 5200 settled 1 loss 0.009516 TE nodes 299 steps 4000 settled 1 loss 0.010370 THT nodes 299 steps 4000 settled 1 loss 0.031621 unfit 0
+session s036 held lookups 10 TH=3/10 (3000bp) TE=3/10 (3000bp) THR=3/10 (3000bp) THT=3/10 (3000bp) SP=3/10 (3000bp) W=3/10 (3000bp) MRU=0/10 (0bp) BM25=0/10 (0bp) POP=10/10 (10000bp) THP=3/10 (3000bp) THRP=3/10 (3000bp) THTP=3/10 (3000bp)
+fit session s037 graph_nodes 353 TH nodes 310 steps 5600 settled 1 loss 0.009480 TE nodes 310 steps 4000 settled 1 loss 0.010402 THT nodes 310 steps 4000 settled 1 loss 0.031405 unfit 0
+session s037 held lookups 16 TH=15/17 (8824bp) TE=15/17 (8824bp) THR=0/17 (0bp) THT=0/17 (0bp) SP=15/17 (8824bp) W=15/17 (8824bp) MRU=0/17 (0bp) BM25=0/17 (0bp) POP=0/17 (0bp) THP=0/17 (0bp) THRP=0/17 (0bp) THTP=0/17 (0bp)
+fit session s038 graph_nodes 371 TH nodes 328 steps 4000 settled 1 loss 0.010109 TE nodes 328 steps 4000 settled 1 loss 0.010213 THT nodes 328 steps 4000 settled 1 loss 0.031606 unfit 0
+session s038 held lookups 6 TH=4/11 (3636bp) TE=4/11 (3636bp) THR=1/11 (909bp) THT=1/11 (909bp) SP=4/11 (3636bp) W=4/11 (3636bp) MRU=4/11 (3636bp) BM25=8/11 (7273bp) POP=0/11 (0bp) THP=4/11 (3636bp) THRP=1/11 (909bp) THTP=1/11 (909bp)
+fit session s039 graph_nodes 372 TH nodes 329 steps 4000 settled 1 loss 0.010203 TE nodes 329 steps 4000 settled 1 loss 0.010214 THT nodes 327 steps 4000 settled 1 loss 0.031820 unfit 0
+session s039 held lookups 7 TH=1/7 (1429bp) TE=1/7 (1429bp) THR=1/7 (1429bp) THT=1/7 (1429bp) SP=1/7 (1429bp) W=1/7 (1429bp) MRU=0/7 (0bp) BM25=0/7 (0bp) POP=7/7 (10000bp) THP=6/7 (8571bp) THRP=1/7 (1429bp) THTP=6/7 (8571bp)
+fit session s040 graph_nodes 384 TH nodes 341 steps 4400 settled 1 loss 0.010046 TE nodes 341 steps 4000 settled 1 loss 0.010168 THT nodes 341 steps 4000 settled 1 loss 0.031239 unfit 0
+session s040 held lookups 8 TH=4/8 (5000bp) TE=4/8 (5000bp) THR=0/8 (0bp) THT=0/8 (0bp) SP=5/8 (6250bp) W=5/8 (6250bp) MRU=0/8 (0bp) BM25=0/8 (0bp) POP=0/8 (0bp) THP=0/8 (0bp) THRP=0/8 (0bp) THTP=0/8 (0bp)
+fit session s041 graph_nodes 391 TH nodes 348 steps 4000 settled 1 loss 0.009922 TE nodes 348 steps 4000 settled 1 loss 0.010038 THT nodes 348 steps 4000 settled 1 loss 0.032913 unfit 0
+session s041 held lookups 14 TH=0/27 (0bp) TE=0/27 (0bp) THR=0/27 (0bp) THT=0/27 (0bp) SP=0/27 (0bp) W=0/27 (0bp) MRU=0/27 (0bp) BM25=0/27 (0bp) POP=0/27 (0bp) THP=0/27 (0bp) THRP=0/27 (0bp) THTP=0/27 (0bp)
+fit session s042 graph_nodes 422 TH nodes 392 steps 7200 settled 1 loss 0.009904 TE nodes 392 steps 4000 settled 1 loss 0.012619 THT nodes 392 steps 4000 settled 1 loss 0.031197 unfit 0
+session s042 held lookups 13 TH=16/32 (5000bp) TE=16/32 (5000bp) THR=1/32 (312bp) THT=1/32 (312bp) SP=16/32 (5000bp) W=16/32 (5000bp) MRU=0/32 (0bp) BM25=12/32 (3750bp) POP=0/32 (0bp) THP=18/32 (5625bp) THRP=0/32 (0bp) THTP=0/32 (0bp)
+fit session s043 graph_nodes 429 TH nodes 399 steps 8000 settled 1 loss 0.009800 TE nodes 399 steps 4000 settled 1 loss 0.012684 THT nodes 397 steps 4000 settled 1 loss 0.032480 unfit 0
+session s043 held lookups 12 TH=11/12 (9167bp) TE=11/12 (9167bp) THR=0/12 (0bp) THT=0/12 (0bp) SP=11/12 (9167bp) W=11/12 (9167bp) MRU=0/12 (0bp) BM25=11/12 (9167bp) POP=0/12 (0bp) THP=6/12 (5000bp) THRP=0/12 (0bp) THTP=0/12 (0bp)
+fit session s044 graph_nodes 434 TH nodes 404 steps 6800 settled 1 loss 0.010242 TE nodes 404 steps 4000 settled 1 loss 0.012746 THT nodes 404 steps 4000 settled 1 loss 0.033958 unfit 0
+session s044 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s045 graph_nodes 437 TH nodes 407 steps 8000 settled 1 loss 0.010025 TE nodes 407 steps 4000 settled 1 loss 0.012878 THT nodes 405 steps 4000 settled 1 loss 0.032301 unfit 0
+session s045 held lookups 9 TH=4/22 (1818bp) TE=4/22 (1818bp) THR=1/22 (455bp) THT=2/22 (909bp) SP=4/22 (1818bp) W=4/22 (1818bp) MRU=8/22 (3636bp) BM25=0/22 (0bp) POP=8/22 (3636bp) THP=10/22 (4545bp) THRP=6/22 (2727bp) THTP=8/22 (3636bp)
+fit session s046 graph_nodes 439 TH nodes 409 steps 6800 settled 1 loss 0.010435 TE nodes 409 steps 4000 settled 1 loss 0.012902 THT nodes 409 steps 4000 settled 1 loss 0.034370 unfit 0
+session s046 held lookups 9 TH=5/19 (2632bp) TE=4/19 (2105bp) THR=1/19 (526bp) THT=2/19 (1053bp) SP=6/19 (3158bp) W=4/19 (2105bp) MRU=4/19 (2105bp) BM25=4/19 (2105bp) POP=0/19 (0bp) THP=6/19 (3158bp) THRP=2/19 (1053bp) THTP=4/19 (2105bp)
+fit session s049 graph_nodes 472 TH nodes 421 steps 7600 settled 1 loss 0.010804 TE nodes 421 steps 4000 settled 1 loss 0.013576 THT nodes 421 steps 4000 settled 1 loss 0.036113 unfit 0
+session s049 held lookups 9 TH=1/10 (1000bp) TE=1/10 (1000bp) THR=1/10 (1000bp) THT=1/10 (1000bp) SP=1/10 (1000bp) W=1/10 (1000bp) MRU=0/10 (0bp) BM25=0/10 (0bp) POP=9/10 (9000bp) THP=1/10 (1000bp) THRP=1/10 (1000bp) THTP=1/10 (1000bp)
+fit session s051 graph_nodes 496 TH nodes 458 steps 6400 settled 1 loss 0.010715 TE nodes 458 steps 4000 settled 1 loss 0.013139 THT nodes 456 steps 4000 settled 1 loss 0.036055 unfit 0
+session s051 held lookups 11 TH=15/26 (5769bp) TE=15/26 (5769bp) THR=3/26 (1154bp) THT=3/26 (1154bp) SP=15/26 (5769bp) W=15/26 (5769bp) MRU=0/26 (0bp) BM25=15/26 (5769bp) POP=9/26 (3462bp) THP=13/26 (5000bp) THRP=5/26 (1923bp) THTP=5/26 (1923bp)
+fit session s052 graph_nodes 500 TH nodes 462 steps 7200 settled 1 loss 0.010770 TE nodes 462 steps 4000 settled 1 loss 0.013040 THT nodes 462 steps 4000 settled 1 loss 0.035320 unfit 0
+session s052 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s053 graph_nodes 506 TH nodes 474 steps 7200 settled 1 loss 0.010734 TE nodes 474 steps 4000 settled 1 loss 0.013078 THT nodes 474 steps 4000 settled 1 loss 0.036088 unfit 0
+session s053 held lookups 6 TH=5/6 (8333bp) TE=5/6 (8333bp) THR=5/6 (8333bp) THT=5/6 (8333bp) SP=5/6 (8333bp) W=5/6 (8333bp) MRU=0/6 (0bp) BM25=0/6 (0bp) POP=0/6 (0bp) THP=3/6 (5000bp) THRP=5/6 (8333bp) THTP=5/6 (8333bp)
+fit session s054 graph_nodes 515 TH nodes 483 steps 6400 settled 1 loss 0.010919 TE nodes 483 steps 4400 settled 1 loss 0.013081 THT nodes 483 steps 4000 settled 1 loss 0.036296 unfit 0
+session s054 held lookups 7 TH=14/17 (8235bp) TE=14/17 (8235bp) THR=8/17 (4706bp) THT=8/17 (4706bp) SP=14/17 (8235bp) W=14/17 (8235bp) MRU=0/17 (0bp) BM25=0/17 (0bp) POP=0/17 (0bp) THP=0/17 (0bp) THRP=0/17 (0bp) THTP=4/17 (2353bp)
+fit session s055 graph_nodes 532 TH nodes 500 steps 6000 settled 1 loss 0.010591 TE nodes 500 steps 4000 settled 1 loss 0.012942 THT nodes 500 steps 4000 settled 1 loss 0.036427 unfit 0
+session s055 held lookups 15 TH=2/26 (769bp) TE=2/26 (769bp) THR=2/26 (769bp) THT=11/26 (4231bp) SP=2/26 (769bp) W=16/26 (6154bp) MRU=16/26 (6154bp) BM25=0/26 (0bp) POP=10/26 (3846bp) THP=0/26 (0bp) THRP=3/26 (1154bp) THTP=13/26 (5000bp)
+fit session s057 graph_nodes 546 TH nodes 514 steps 6400 settled 1 loss 0.010633 TE nodes 514 steps 4000 settled 1 loss 0.012952 THT nodes 514 steps 4000 settled 1 loss 0.037056 unfit 0
+session s057 held lookups 15 TH=14/15 (9333bp) TE=14/15 (9333bp) THR=0/15 (0bp) THT=0/15 (0bp) SP=14/15 (9333bp) W=14/15 (9333bp) MRU=0/15 (0bp) BM25=0/15 (0bp) POP=0/15 (0bp) THP=14/15 (9333bp) THRP=0/15 (0bp) THTP=0/15 (0bp)
+fit session s058 graph_nodes 552 TH nodes 520 steps 7200 settled 1 loss 0.010443 TE nodes 520 steps 4000 settled 1 loss 0.012972 THT nodes 520 steps 4000 settled 1 loss 0.035669 unfit 0
+session s058 held lookups 14 TH=15/15 (10000bp) TE=2/15 (1333bp) THR=2/15 (1333bp) THT=2/15 (1333bp) SP=5/15 (3333bp) W=15/15 (10000bp) MRU=15/15 (10000bp) BM25=0/15 (0bp) POP=0/15 (0bp) THP=15/15 (10000bp) THRP=15/15 (10000bp) THTP=2/15 (1333bp)
+fit session s059 graph_nodes 555 TH nodes 523 steps 7200 settled 1 loss 0.010279 TE nodes 523 steps 4000 settled 1 loss 0.013004 THT nodes 523 steps 4000 settled 1 loss 0.036102 unfit 0
+session s059 held lookups 9 TH=9/21 (4286bp) TE=9/21 (4286bp) THR=7/21 (3333bp) THT=12/21 (5714bp) SP=9/21 (4286bp) W=8/21 (3810bp) MRU=0/21 (0bp) BM25=0/21 (0bp) POP=7/21 (3333bp) THP=15/21 (7143bp) THRP=9/21 (4286bp) THTP=15/21 (7143bp)
+fit session s060 graph_nodes 560 TH nodes 528 steps 6800 settled 1 loss 0.010357 TE nodes 528 steps 4800 settled 1 loss 0.012930 THT nodes 528 steps 4000 settled 1 loss 0.036670 unfit 0
+session s060 held lookups 11 TH=6/19 (3158bp) TE=6/19 (3158bp) THR=0/19 (0bp) THT=0/19 (0bp) SP=6/19 (3158bp) W=6/19 (3158bp) MRU=0/19 (0bp) BM25=0/19 (0bp) POP=0/19 (0bp) THP=10/19 (5263bp) THRP=0/19 (0bp) THTP=0/19 (0bp)
+fit session s061 graph_nodes 565 TH nodes 533 steps 7200 settled 1 loss 0.010492 TE nodes 533 steps 4000 settled 1 loss 0.013269 THT nodes 531 steps 4000 settled 1 loss 0.036800 unfit 0
+session s061 held lookups 10 TH=16/19 (8421bp) TE=16/19 (8421bp) THR=3/19 (1579bp) THT=3/19 (1579bp) SP=16/19 (8421bp) W=16/19 (8421bp) MRU=0/19 (0bp) BM25=9/19 (4737bp) POP=0/19 (0bp) THP=0/19 (0bp) THRP=0/19 (0bp) THTP=0/19 (0bp)
+fit session s062 graph_nodes 569 TH nodes 537 steps 6000 settled 1 loss 0.010648 TE nodes 537 steps 4000 settled 1 loss 0.013133 THT nodes 537 steps 4000 settled 1 loss 0.038097 unfit 0
+session s062 held lookups 12 TH=0/24 (0bp) TE=0/24 (0bp) THR=0/24 (0bp) THT=0/24 (0bp) SP=21/24 (8750bp) W=21/24 (8750bp) MRU=0/24 (0bp) BM25=10/24 (4167bp) POP=0/24 (0bp) THP=0/24 (0bp) THRP=0/24 (0bp) THTP=0/24 (0bp)
+fit session s063 graph_nodes 581 TH nodes 537 steps 7200 settled 1 loss 0.010497 TE nodes 537 steps 4000 settled 1 loss 0.013142 THT nodes 537 steps 4000 settled 1 loss 0.036079 unfit 0
+session s063 held lookups 9 TH=2/21 (952bp) TE=1/21 (476bp) THR=7/21 (3333bp) THT=3/21 (1429bp) SP=1/21 (476bp) W=1/21 (476bp) MRU=0/21 (0bp) BM25=3/21 (1429bp) POP=8/21 (3810bp) THP=3/21 (1429bp) THRP=6/21 (2857bp) THTP=2/21 (952bp)
+fit session s064 graph_nodes 583 TH nodes 539 steps 6800 settled 1 loss 0.010645 TE nodes 539 steps 4000 settled 1 loss 0.013151 THT nodes 539 steps 4000 settled 1 loss 0.036268 unfit 0
+session s064 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s065 graph_nodes 594 TH nodes 550 steps 6800 settled 1 loss 0.010583 TE nodes 550 steps 4000 settled 1 loss 0.013199 THT nodes 550 steps 4000 settled 1 loss 0.036238 unfit 0
+session s065 held lookups 11 TH=13/19 (6842bp) TE=13/19 (6842bp) THR=11/19 (5789bp) THT=9/19 (4737bp) SP=16/19 (8421bp) W=9/19 (4737bp) MRU=8/19 (4211bp) BM25=10/19 (5263bp) POP=0/19 (0bp) THP=16/19 (8421bp) THRP=1/19 (526bp) THTP=3/19 (1579bp)
+fit session s066 graph_nodes 598 TH nodes 554 steps 6800 settled 1 loss 0.010943 TE nodes 554 steps 4000 settled 1 loss 0.013171 THT nodes 554 steps 4000 settled 1 loss 0.037400 unfit 0
+session s066 held lookups 8 TH=3/8 (3750bp) TE=3/8 (3750bp) THR=3/8 (3750bp) THT=3/8 (3750bp) SP=3/8 (3750bp) W=3/8 (3750bp) MRU=0/8 (0bp) BM25=0/8 (0bp) POP=0/8 (0bp) THP=7/8 (8750bp) THRP=3/8 (3750bp) THTP=7/8 (8750bp)
+fit session s067 graph_nodes 604 TH nodes 560 steps 6800 settled 1 loss 0.010896 TE nodes 560 steps 4000 settled 1 loss 0.013535 THT nodes 560 steps 4000 settled 1 loss 0.037819 unfit 0
+session s067 held lookups 7 TH=6/7 (8571bp) TE=6/7 (8571bp) THR=1/7 (1429bp) THT=1/7 (1429bp) SP=6/7 (8571bp) W=6/7 (8571bp) MRU=0/7 (0bp) BM25=0/7 (0bp) POP=0/7 (0bp) THP=6/7 (8571bp) THRP=1/7 (1429bp) THTP=1/7 (1429bp)
+fit session s068 graph_nodes 609 TH nodes 565 steps 6800 settled 1 loss 0.010835 TE nodes 565 steps 4000 settled 1 loss 0.013211 THT nodes 565 steps 4000 settled 1 loss 0.037010 unfit 0
+session s068 held lookups 13 TH=1/25 (400bp) TE=0/25 (0bp) THR=0/25 (0bp) THT=0/25 (0bp) SP=3/25 (1200bp) W=12/25 (4800bp) MRU=0/25 (0bp) BM25=0/25 (0bp) POP=0/25 (0bp) THP=0/25 (0bp) THRP=0/25 (0bp) THTP=0/25 (0bp)
+fit session s070 graph_nodes 613 TH nodes 567 steps 6400 settled 1 loss 0.010944 TE nodes 567 steps 4000 settled 1 loss 0.013410 THT nodes 565 steps 4000 settled 1 loss 0.036881 unfit 0
+session s070 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s071 graph_nodes 616 TH nodes 570 steps 6000 settled 1 loss 0.011019 TE nodes 570 steps 4000 settled 1 loss 0.013415 THT nodes 570 steps 4000 settled 1 loss 0.038387 unfit 0
+session s071 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s072 graph_nodes 621 TH nodes 570 steps 6800 settled 1 loss 0.010936 TE nodes 570 steps 4000 settled 1 loss 0.013442 THT nodes 570 steps 4000 settled 1 loss 0.038071 unfit 0
+session s072 held lookups 9 TH=5/22 (2273bp) TE=5/22 (2273bp) THR=0/22 (0bp) THT=0/22 (0bp) SP=5/22 (2273bp) W=7/22 (3182bp) MRU=0/22 (0bp) BM25=0/22 (0bp) POP=16/22 (7273bp) THP=19/22 (8636bp) THRP=5/22 (2273bp) THTP=9/22 (4091bp)
+fit session s073 graph_nodes 625 TH nodes 574 steps 6800 settled 1 loss 0.010877 TE nodes 574 steps 4000 settled 1 loss 0.013419 THT nodes 574 steps 4000 settled 1 loss 0.038623 unfit 0
+session s073 held lookups 8 TH=10/19 (5263bp) TE=5/19 (2632bp) THR=3/19 (1579bp) THT=1/19 (526bp) SP=7/19 (3684bp) W=10/19 (5263bp) MRU=6/19 (3158bp) BM25=0/19 (0bp) POP=0/19 (0bp) THP=2/19 (1053bp) THRP=4/19 (2105bp) THTP=0/19 (0bp)
+fit session s076 graph_nodes 631 TH nodes 580 steps 6400 settled 1 loss 0.011140 TE nodes 580 steps 4000 settled 1 loss 0.013685 THT nodes 580 steps 4000 settled 1 loss 0.038005 unfit 0
+session s076 held lookups 12 TH=17/19 (8947bp) TE=17/19 (8947bp) THR=1/19 (526bp) THT=1/19 (526bp) SP=17/19 (8947bp) W=17/19 (8947bp) MRU=0/19 (0bp) BM25=2/19 (1053bp) POP=0/19 (0bp) THP=6/19 (3158bp) THRP=1/19 (526bp) THTP=1/19 (526bp)
+fit session s077 graph_nodes 636 TH nodes 585 steps 6400 settled 1 loss 0.011276 TE nodes 585 steps 4000 settled 1 loss 0.013758 THT nodes 585 steps 4000 settled 1 loss 0.037656 unfit 0
+session s077 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s078 graph_nodes 641 TH nodes 590 steps 5200 settled 1 loss 0.011782 TE nodes 590 steps 4000 settled 1 loss 0.013717 THT nodes 590 steps 4000 settled 1 loss 0.037633 unfit 0
+session s078 held lookups 8 TH=0/8 (0bp) TE=0/8 (0bp) THR=0/8 (0bp) THT=0/8 (0bp) SP=0/8 (0bp) W=0/8 (0bp) MRU=0/8 (0bp) BM25=0/8 (0bp) POP=0/8 (0bp) THP=0/8 (0bp) THRP=0/8 (0bp) THTP=0/8 (0bp)
+fit session s079 graph_nodes 647 TH nodes 596 steps 4400 settled 1 loss 0.012218 TE nodes 596 steps 4000 settled 1 loss 0.013821 THT nodes 594 steps 4000 settled 1 loss 0.038904 unfit 0
+session s079 held lookups 18 TH=33/47 (7021bp) TE=38/47 (8085bp) THR=27/47 (5745bp) THT=20/47 (4255bp) SP=28/47 (5957bp) W=26/47 (5532bp) MRU=18/47 (3830bp) BM25=19/47 (4043bp) POP=18/47 (3830bp) THP=23/47 (4894bp) THRP=18/47 (3830bp) THTP=18/47 (3830bp)
+fit session s080 graph_nodes 656 TH nodes 605 steps 4000 settled 1 loss 0.012587 TE nodes 605 steps 4000 settled 1 loss 0.013912 THT nodes 605 steps 4000 settled 1 loss 0.038755 unfit 0
+session s080 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s081 graph_nodes 662 TH nodes 611 steps 6000 settled 1 loss 0.011787 TE nodes 611 steps 4000 settled 1 loss 0.013998 THT nodes 611 steps 4000 settled 1 loss 0.038466 unfit 0
+session s081 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s082 graph_nodes 663 TH nodes 612 steps 6800 settled 1 loss 0.011479 TE nodes 612 steps 4000 settled 1 loss 0.014128 THT nodes 612 steps 4000 settled 1 loss 0.039075 unfit 0
+session s082 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s083 graph_nodes 664 TH nodes 613 steps 5200 settled 1 loss 0.012016 TE nodes 613 steps 4000 settled 1 loss 0.014042 THT nodes 613 steps 4000 settled 1 loss 0.038751 unfit 0
+session s083 held lookups 11 TH=10/29 (3448bp) TE=10/29 (3448bp) THR=0/29 (0bp) THT=0/29 (0bp) SP=8/29 (2759bp) W=13/29 (4483bp) MRU=0/29 (0bp) BM25=10/29 (3448bp) POP=21/29 (7241bp) THP=11/29 (3793bp) THRP=6/29 (2069bp) THTP=1/29 (345bp)
+fit session s084 graph_nodes 667 TH nodes 616 steps 6000 settled 1 loss 0.011756 TE nodes 616 steps 4000 settled 1 loss 0.014214 THT nodes 614 steps 4000 settled 1 loss 0.038939 unfit 0
+session s084 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=1/1 (10000bp) THP=1/1 (10000bp) THRP=1/1 (10000bp) THTP=1/1 (10000bp)
+fit session s085 graph_nodes 670 TH nodes 621 steps 6800 settled 1 loss 0.011550 TE nodes 621 steps 4000 settled 1 loss 0.014085 THT nodes 619 steps 4000 settled 1 loss 0.038760 unfit 0
+session s085 held lookups 10 TH=2/11 (1818bp) TE=2/11 (1818bp) THR=2/11 (1818bp) THT=2/11 (1818bp) SP=2/11 (1818bp) W=2/11 (1818bp) MRU=0/11 (0bp) BM25=0/11 (0bp) POP=0/11 (0bp) THP=2/11 (1818bp) THRP=0/11 (0bp) THTP=2/11 (1818bp)
+fit session s086 graph_nodes 676 TH nodes 627 steps 4000 settled 1 loss 0.012555 TE nodes 627 steps 4000 settled 1 loss 0.014292 THT nodes 627 steps 4000 settled 1 loss 0.039016 unfit 0
+session s086 held lookups 10 TH=0/10 (0bp) TE=0/10 (0bp) THR=0/10 (0bp) THT=0/10 (0bp) SP=0/10 (0bp) W=0/10 (0bp) MRU=0/10 (0bp) BM25=0/10 (0bp) POP=0/10 (0bp) THP=6/10 (6000bp) THRP=9/10 (9000bp) THTP=0/10 (0bp)
+fit session s087 graph_nodes 687 TH nodes 638 steps 4000 settled 1 loss 0.012878 TE nodes 638 steps 4000 settled 1 loss 0.014269 THT nodes 638 steps 4000 settled 1 loss 0.038650 unfit 0
+session s087 held lookups 9 TH=6/16 (3750bp) TE=6/16 (3750bp) THR=1/16 (625bp) THT=6/16 (3750bp) SP=8/16 (5000bp) W=8/16 (5000bp) MRU=0/16 (0bp) BM25=0/16 (0bp) POP=0/16 (0bp) THP=0/16 (0bp) THRP=0/16 (0bp) THTP=0/16 (0bp)
+fit session s088 graph_nodes 691 TH nodes 642 steps 4000 settled 1 loss 0.013039 TE nodes 642 steps 4000 settled 1 loss 0.014498 THT nodes 642 steps 4000 settled 1 loss 0.039927 unfit 0
+session s088 held lookups 1 TH=0/1 (0bp) TE=0/1 (0bp) THR=0/1 (0bp) THT=0/1 (0bp) SP=0/1 (0bp) W=0/1 (0bp) MRU=0/1 (0bp) BM25=0/1 (0bp) POP=0/1 (0bp) THP=0/1 (0bp) THRP=0/1 (0bp) THTP=0/1 (0bp)
+fit session s090 graph_nodes 703 TH nodes 646 steps 5200 settled 1 loss 0.012931 TE nodes 646 steps 4000 settled 1 loss 0.014539 THT nodes 646 steps 4000 settled 1 loss 0.039478 unfit 0
+session s090 held lookups 13 TH=0/32 (0bp) TE=0/32 (0bp) THR=0/32 (0bp) THT=0/32 (0bp) SP=14/32 (4375bp) W=14/32 (4375bp) MRU=0/32 (0bp) BM25=9/32 (2812bp) POP=0/32 (0bp) THP=0/32 (0bp) THRP=0/32 (0bp) THTP=0/32 (0bp)
+fit session s091 graph_nodes 709 TH nodes 646 steps 4000 settled 1 loss 0.013144 TE nodes 646 steps 4000 settled 1 loss 0.014535 THT nodes 646 steps 4000 settled 1 loss 0.040110 unfit 0
+session s091 held lookups 11 TH=25/29 (8621bp) TE=25/29 (8621bp) THR=14/29 (4828bp) THT=0/29 (0bp) SP=19/29 (6552bp) W=20/29 (6897bp) MRU=0/29 (0bp) BM25=6/29 (2069bp) POP=0/29 (0bp) THP=0/29 (0bp) THRP=0/29 (0bp) THTP=0/29 (0bp)
+fit session s092 graph_nodes 712 TH nodes 649 steps 4000 settled 1 loss 0.013163 TE nodes 649 steps 4000 settled 1 loss 0.014524 THT nodes 647 steps 4000 settled 1 loss 0.039089 unfit 0
+session s092 held lookups 13 TH=20/22 (9091bp) TE=20/22 (9091bp) THR=3/22 (1364bp) THT=3/22 (1364bp) SP=20/22 (9091bp) W=20/22 (9091bp) MRU=0/22 (0bp) BM25=0/22 (0bp) POP=0/22 (0bp) THP=20/22 (9091bp) THRP=3/22 (1364bp) THTP=3/22 (1364bp)
+fit session s093 graph_nodes 716 TH nodes 653 steps 6000 settled 1 loss 0.012591 TE nodes 653 steps 4000 settled 1 loss 0.014623 THT nodes 653 steps 4000 settled 1 loss 0.039401 unfit 0
+session s093 held lookups 12 TH=11/12 (9167bp) TE=11/12 (9167bp) THR=11/12 (9167bp) THT=11/12 (9167bp) SP=11/12 (9167bp) W=11/12 (9167bp) MRU=0/12 (0bp) BM25=0/12 (0bp) POP=0/12 (0bp) THP=0/12 (0bp) THRP=0/12 (0bp) THTP=0/12 (0bp)
+fit session s094 graph_nodes 725 TH nodes 662 steps 4000 settled 1 loss 0.013138 TE nodes 662 steps 4000 settled 1 loss 0.014566 THT nodes 660 steps 4000 settled 1 loss 0.039516 unfit 0
+session s094 held lookups 14 TH=0/32 (0bp) TE=0/32 (0bp) THR=0/32 (0bp) THT=0/32 (0bp) SP=14/32 (4375bp) W=14/32 (4375bp) MRU=0/32 (0bp) BM25=1/32 (312bp) POP=0/32 (0bp) THP=0/32 (0bp) THRP=0/32 (0bp) THTP=0/32 (0bp)
+fit session s095 graph_nodes 732 TH nodes 662 steps 4400 settled 1 loss 0.013085 TE nodes 662 steps 4000 settled 1 loss 0.014615 THT nodes 662 steps 4000 settled 1 loss 0.040191 unfit 0
+session s095 held lookups 7 TH=14/17 (8235bp) TE=14/17 (8235bp) THR=3/17 (1765bp) THT=3/17 (1765bp) SP=8/17 (4706bp) W=14/17 (8235bp) MRU=0/17 (0bp) BM25=8/17 (4706bp) POP=0/17 (0bp) THP=0/17 (0bp) THRP=0/17 (0bp) THTP=1/17 (588bp)
+gap TH-MRU held n=69 mean 2683.3bp ci95 [1865.2, 3541.2] ABOVE_0 above 37 below 2 median 952.4bp [0.0, 3000.0]
+gap TH-POP held n=69 mean 2053.1bp ci95 [880.7, 3181.1] ABOVE_0 above 34 below 10 median 0.0bp [0.0, 3191.5]
+gap TH-BM25 held n=69 mean 2039.5bp ci95 [988.2, 3098.0] ABOVE_0 above 36 below 11 median 526.3bp [0.0, 2272.7]
+gap TH-THR held n=69 mean 2010.4bp ci95 [1334.2, 2741.8] ABOVE_0 above 30 below 1 median 0.0bp [0.0, 1276.6]
+gap TH-THT held n=69 mean 1988.3bp ci95 [1278.1, 2735.3] ABOVE_0 above 28 below 3 median 0.0bp [0.0, 909.1]
+gap TH-TE held n=69 mean 168.7bp ci95 [-10.5, 464.5] CONTAINS_0 above 5 below 1 median 0.0bp [0.0, 0.0]
+gap W-MRU held n=69 mean 3144.6bp ci95 [2354.7, 3972.0] ABOVE_0 above 41 below 1 median 1818.2bp [0.0, 4000.0]
+gap W-BM25 held n=69 mean 2500.8bp ci95 [1494.9, 3497.4] ABOVE_0 above 39 below 9 median 1489.4bp [0.0, 3684.2]
+gap W-POP held n=69 mean 2514.3bp ci95 [1341.9, 3653.2] ABOVE_0 above 39 below 9 median 2105.3bp [0.0, 4000.0]
+gap THP-POP held n=69 mean 1229.6bp ci95 [313.9, 2135.7] ABOVE_0 above 24 below 8 median 0.0bp [0.0, 0.0]
+gap THP-THRP held n=69 mean 1206.3bp ci95 [610.2, 1874.5] ABOVE_0 above 22 below 6 median 0.0bp [0.0, 0.0]
+gap THP-THTP held n=69 mean 979.6bp ci95 [335.1, 1654.9] ABOVE_0 above 22 below 6 median 0.0bp [0.0, 0.0]
+gap TH-W held n=69 mean -461.3bp ci95 [-889.3, -95.4] AT_OR_BELOW_0 above 7 below 12 median 0.0bp [0.0, 0.0]
+gap TH-SP held n=69 mean -167.3bp ci95 [-577.6, 218.6] CONTAINS_0 above 7 below 10 median 0.0bp [0.0, 0.0]
+gap THR-MRU held n=69 mean 672.9bp ci95 [102.3, 1261.5] ABOVE_0 above 25 below 7 median 0.0bp [0.0, 0.0]
+gap THR-POP held n=69 mean 42.6bp ci95 [-841.7, 888.3] CONTAINS_0 above 23 below 12 median 0.0bp [0.0, 0.0]
+gap THR-BM25 held n=69 mean 29.1bp ci95 [-870.2, 932.8] CONTAINS_0 above 26 below 19 median 0.0bp [0.0, 0.0]
+gap THRP-POP held n=69 mean 23.3bp ci95 [-737.3, 764.0] CONTAINS_0 above 13 below 11 median 0.0bp [0.0, 0.0]
+unfit_sessions 0 of 69
+reading address_lookup HELPS
+reading hyperbolic_over_flat UNDETERMINED
+reading walk_over_baselines HOLDS
+reading address_adds_to_popularity HOLDS

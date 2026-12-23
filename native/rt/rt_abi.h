@@ -60,7 +60,11 @@
 extern "C" {
 #endif
 
-#define RT_ABI_VERSION 3u
+/* 4 since packet FX-5a (ONE_MIND.md 3.4.5.5): rt_mlx_settings gained `math`
+ * and `reserved` (32 -> 40 bytes), because RT_MATH_FIXED sizes the pools and
+ * must be known when the engine is created. Every other struct is the v3
+ * one; the "stays 3" notes below were true when written. */
+#define RT_ABI_VERSION 4u
 
 /* Status codes (int32_t). */
 #define RT_OK 0
@@ -533,11 +537,17 @@ typedef struct rt_mlx_settings {
     uint32_t profile;              /* 0/1: one timing line per sequence step on stderr */
     uint32_t ignored_prefix_count;
     uint32_t test_arm;             /* RT_MLX_ARM_*; 0 outside packet U-1's arm */
+    /* RT_MATH_* (ABI v4, packet FX-5a). The math the engine is created with.
+     * RT_MATH_FIXED is only taken here: its K/V rows and recurrent state are
+     * block fixed point, so the page and snapshot sizes depend on it. LIBRARY,
+     * PINNED and EXACT may still be changed by rt_engine_set_math. */
+    uint32_t math;
+    uint32_t reserved;             /* must be 0 */
     /* Tensor-name prefixes of towers this executor does not run (a vision
      * tower, for example). A tensor outside weights.prefix and under none of
      * these is RT_INVALID_ARGUMENT naming it. */
     const char* const* ignored_prefixes;
-} rt_mlx_settings; /* 32 bytes */
+} rt_mlx_settings; /* 40 bytes */
 
 /* Always refused (RT_UNSUPPORTED, after the model and pool descriptors are
  * checked; the weights and settings are only required non-NULL) since
@@ -941,6 +951,19 @@ int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint
  * every device, alone or batched. RT_UNSUPPORTED, naming the matrix, for a
  * checkpoint with a matrix the exact kernel cannot take. */
 #define RT_MATH_EXACT 2u
+/* Packet FX-5a (ONE_MIND.md 3.4.5.5): the whole served step in block fixed
+ * point (rt_fx_*.h): integer sums and one defined rounding per op, so the
+ * token ids and the K/V and state bytes are the same on any device that
+ * runs the twins' arithmetic. Chosen at creation only (rt_mlx_settings.math);
+ * rt_engine_set_math(RT_MATH_FIXED) on an engine created otherwise is
+ * RT_INVALID_ARGUMENT, and an engine created with it refuses every other mode
+ * (RT_UNSUPPORTED). Under it the K/V pages and snapshots hold FX words, not
+ * bfloat16 or float32: rt_page_read/write, rt_snapshot_read/write and
+ * rt_kv_slot_get are RT_UNSUPPORTED (the raw calls copy the bytes as they
+ * are). FX-5a serves one sequence at a time, token by token, greedy only; a
+ * draft, an embed span, emit_logits, an MoE layer, the step program and the
+ * overlapped step are RT_UNSUPPORTED by name. */
+#define RT_MATH_FIXED 3u
 int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err);
 /* `pinned_nodes` counts the pinned ops the executor has put in its graphs
  * (a compiled step's ops count once, when traced). */
@@ -1132,7 +1155,7 @@ RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
 RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_weight_conventions) == 48, "rt_weight_conventions layout");
 RT_STATIC_ASSERT(RT_NORM_ROLE_COUNT == 6u, "rt_weight_conventions.norm_offset holds one entry per norm role");
-RT_STATIC_ASSERT(sizeof(rt_mlx_settings) == 32, "rt_mlx_settings layout");
+RT_STATIC_ASSERT(sizeof(rt_mlx_settings) == 40, "rt_mlx_settings layout");
 RT_STATIC_ASSERT(sizeof(rt_overlap_stats) == 32, "rt_overlap_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_memory_stats) == 32, "rt_memory_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_step_detail) == 384, "rt_step_detail layout");

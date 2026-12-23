@@ -1,0 +1,129 @@
+diff --git a/crates/om-harness/src/agent/slice.rs b/crates/om-harness/src/agent/slice.rs
+index a5a5302..26dd02f 100644
+--- a/crates/om-harness/src/agent/slice.rs
++++ b/crates/om-harness/src/agent/slice.rs
+@@ -2288,6 +2288,9 @@ fn moved_surfaces(
+ /// each changed only its own symbols (the file is then put together from
+ /// the base and each owner's spans, see [`Merged::spliced`]), and the seams
+ /// computed from the code graphs. `base_port` is the base tree's graph.
++type ChangedPaths<'a> = Vec<(&'a [u8], Vec<usize>)>;
++type AppliedMerge = (Manifest, Vec<(Vec<u8>, Vec<u8>)>);
++
+ pub fn merge_code(
+     d: &Decomposition,
+     base: &Manifest,
+@@ -2295,7 +2298,32 @@ pub fn merge_code(
+     submissions: &[CodeSubmission<'_>],
+ ) -> Result<Merged, OmError> {
+     let dispatch = dispatch_check_code(d, base, base_port)?;
+-    let mut sets: Vec<(ChangeSet, &CodeSubmission<'_>, &ResolvedSlice)> = Vec::new();
++    let sets = collect_change_sets(&dispatch, base, base_port, submissions)?;
++    let by_path = paths_changed_by(&sets)?;
++    let (manifest, spliced) = apply_changes(base, base_port, &sets, &by_path)?;
++    let moved = moved_file_seams(&dispatch, &manifest);
++    let moved_symbols = moved_symbol_seams(&dispatch, &sets);
++    let code_moved = computed_seams(&dispatch, base_port, &sets)?;
++    Ok(Merged {
++        digest: manifest.digest(),
++        manifest,
++        changes: sets.into_iter().map(|(c, _, _)| c).collect(),
++        moved,
++        code: dispatch.code,
++        moved_symbols,
++        code_moved,
++        spliced,
++        splice_proofs: Vec::new(),
++    })
++}
++
++fn collect_change_sets<'a, 'd>(
++    dispatch: &'d Dispatch,
++    base: &Manifest,
++    base_port: &dyn CodePort,
++    submissions: &'a [CodeSubmission<'a>],
++) -> Result<Vec<(ChangeSet, &'a CodeSubmission<'a>, &'d ResolvedSlice)>, OmError> {
++    let mut sets: Vec<(ChangeSet, &'a CodeSubmission<'a>, &'d ResolvedSlice)> = Vec::new();
+     for sub in submissions {
+         let Some(resolved) = dispatch.slice(&sub.slice) else {
+             return Err(refuse(
+@@ -2313,6 +2341,12 @@ pub fn merge_code(
+         sets.push((set, sub, resolved));
+     }
+     sets.sort_by(|a, b| a.0.slice.cmp(&b.0.slice));
++    Ok(sets)
++}
++
++fn paths_changed_by<'a>(
++    sets: &'a [(ChangeSet, &'a CodeSubmission<'a>, &'a ResolvedSlice)],
++) -> Result<ChangedPaths<'a>, OmError> {
+     // Who changed each path. Two slices may share one only by symbol.
+     let mut by_path: Vec<(&[u8], Vec<usize>)> = Vec::new();
+     for (i, (set, _, resolved)) in sets.iter().enumerate() {
+@@ -2339,9 +2373,18 @@ pub fn merge_code(
+             }
+         }
+     }
++    Ok(by_path)
++}
++
++fn apply_changes(
++    base: &Manifest,
++    base_port: &dyn CodePort,
++    sets: &[(ChangeSet, &CodeSubmission<'_>, &ResolvedSlice)],
++    by_path: &[(&[u8], Vec<usize>)],
++) -> Result<AppliedMerge, OmError> {
+     let mut entries = base.entries.clone();
+     let mut spliced: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+-    for (path, who) in &by_path {
++    for (path, who) in by_path {
+         let at = entries.binary_search_by(|e| e.path.as_slice().cmp(path));
+         if who.len() >= 2 {
+             let Ok(i) = at else {
+@@ -2392,7 +2435,11 @@ pub fn merge_code(
+         commit: base.commit.clone(),
+         entries,
+     };
+-    let moved = dispatch
++    Ok((manifest, spliced))
++}
++
++fn moved_file_seams(dispatch: &Dispatch, manifest: &Manifest) -> Vec<MovedSeam> {
++    dispatch
+         .seams
+         .iter()
+         .filter_map(|s| {
+@@ -2405,7 +2452,13 @@ pub fn merge_code(
+                 new: now,
+             })
+         })
+-        .collect();
++        .collect()
++}
++
++fn moved_symbol_seams(
++    dispatch: &Dispatch,
++    sets: &[(ChangeSet, &CodeSubmission<'_>, &ResolvedSlice)],
++) -> Vec<MovedSymbol> {
+     // The declared symbol seams: moved when the owner's tree gives another
+     // surface, and also when it cannot say.
+     let mut moved_symbols = Vec::new();
+@@ -2444,18 +2497,7 @@ pub fn merge_code(
+         }
+     }
+     moved_symbols.sort();
+-    let code_moved = computed_seams(&dispatch, base_port, &sets)?;
+-    Ok(Merged {
+-        digest: manifest.digest(),
+-        manifest,
+-        changes: sets.into_iter().map(|(c, _, _)| c).collect(),
+-        moved,
+-        code: dispatch.code,
+-        moved_symbols,
+-        code_moved,
+-        spliced,
+-        splice_proofs: Vec::new(),
+-    })
++    moved_symbols
+ }
+ 
+ /// One file two or more slices changed by symbol: the base bytes with each

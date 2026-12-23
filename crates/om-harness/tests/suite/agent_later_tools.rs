@@ -11,9 +11,10 @@
 //! answers are typed values written here. Every run below is a real run of
 //! the loop and every replay a real replay.
 
+use super::agent_kit::replays;
 use super::agent_kit::*;
 use super::agent_reset::{
-    big, get, kinds_of, rechain, replays, resets_of, restate, shown_in, turns_of, with_reset, GOAL,
+    big, get, kinds_of, rechain, resets_of, restate, shown_in, turns_of, with_reset, GOAL,
 };
 use super::agent_turns::{with_listed, yielding};
 use om_harness::agent::sitrep::{self, facts, render};

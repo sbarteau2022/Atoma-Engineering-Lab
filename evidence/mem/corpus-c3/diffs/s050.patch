@@ -1,0 +1,297 @@
+diff --git a/crates/om-harness-model/tests/suite/code4_symbols.rs b/crates/om-harness-model/tests/suite/code4_symbols.rs
+index 4c37101..8631fba 100644
+--- a/crates/om-harness-model/tests/suite/code4_symbols.rs
++++ b/crates/om-harness-model/tests/suite/code4_symbols.rs
+@@ -9,6 +9,7 @@
+ //! Provenance: written in this repository (packet CODE-4, 2026-12-19). No
+ //! code from other repositories; every file below is written by the test.
+ 
++use super::common::om_loop_args as om_loop;
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+@@ -56,13 +57,6 @@ pub fn is_a(k: &Kind) -> bool {
+ }
+ ";
+ 
+-fn om_loop(args: &[&str]) -> Output {
+-    Command::new(recorder_path())
+-        .args(args)
+-        .output()
+-        .expect("om-loop did not start")
+-}
+-
+ fn ok(result: &Output) -> String {
+     assert!(
+         result.status.success(),
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..8072e48 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -9,7 +9,7 @@ use om_ir::harness::Digest32;
+ use sha2::{Digest, Sha256};
+ use std::io::{BufRead, BufReader};
+ use std::path::{Path, PathBuf};
+-use std::process::{Child, Command, Stdio};
++use std::process::{Child, Command, Output, Stdio};
+ use std::sync::atomic::{AtomicUsize, Ordering};
+ use std::sync::OnceLock;
+ 
+@@ -212,3 +212,38 @@ pub fn dead_base() -> String {
+     drop(listener);
+     format!("http://{addr}")
+ }
++
++/// Shared copy of the `om_loop` helper used by the option test modules that
++/// drive `om-loop` with a fixed context window and a token ceiling.
++pub fn om_loop_ceiling(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
++    Command::new(recorder_path())
++        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
++        .arg(out)
++        .args(["--context-window", "8192", "--token-ceiling", "200000"])
++        .args(extra)
++        .arg(task)
++        .output()
++        .expect("om-loop did not start")
++}
++
++/// Shared copy of the `om_loop` helper used by the option test modules that
++/// drive `om-loop` with a fixed context window and unlimited tokens.
++pub fn om_loop_unlimited(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
++    Command::new(recorder_path())
++        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
++        .arg(out)
++        .args(["--context-window", "8192", "--tokens-unlimited"])
++        .args(extra)
++        .arg(task)
++        .output()
++        .expect("om-loop did not start")
++}
++
++/// Shared copy of the `om_loop` helper used by the modules that pass the
++/// full argument list straight to `om-loop`.
++pub fn om_loop_args(args: &[&str]) -> Output {
++    Command::new(recorder_path())
++        .args(args)
++        .output()
++        .expect("om-loop did not start")
++}
+diff --git a/crates/om-harness-model/tests/suite/ctx1b_options.rs b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+index 152316e..1350c82 100644
+--- a/crates/om-harness-model/tests/suite/ctx1b_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+@@ -12,6 +12,7 @@
+ //!
+ //! Provenance: written in this repository (packet CTX-1b, 2026-12-19).
+ 
++use super::common::om_loop_unlimited as om_loop;
+ use super::common::*;
+ use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+@@ -24,17 +25,6 @@ use std::process::{Command, Output};
+ 
+ const TASK: &str = "Look at the pump and say what is wrong.";
+ 
+-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+-    Command::new(recorder_path())
+-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+-        .arg(out)
+-        .args(["--context-window", "8192", "--tokens-unlimited"])
+-        .args(extra)
+-        .arg(task)
+-        .output()
+-        .expect("om-loop did not start")
+-}
+-
+ fn ok(result: &Output) {
+     assert!(
+         result.status.success(),
+diff --git a/crates/om-harness-model/tests/suite/ctx2_options.rs b/crates/om-harness-model/tests/suite/ctx2_options.rs
+index 27172c3..8f768bc 100644
+--- a/crates/om-harness-model/tests/suite/ctx2_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx2_options.rs
+@@ -12,6 +12,7 @@
+ //!
+ //! Provenance: written in this repository (packet CTX-2, 2026-12-19).
+ 
++use super::common::om_loop_unlimited as om_loop;
+ use super::common::*;
+ use om_harness::agent::graph;
+ use om_harness::agent::sitrep::{facts_from_folder, graph_from_folder};
+@@ -23,23 +24,12 @@ use om_ir::harness_loop::{
+ };
+ use om_telemetry::DecisionKind;
+ use std::path::{Path, PathBuf};
+-use std::process::{Command, Output};
++use std::process::Output;
+ 
+ const TASK: &str = "Look at the pump and say what is wrong.";
+ const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+ const A_RS: &str = "pub fn a() -> u32 {\n    1\n}\n";
+ 
+-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+-    Command::new(recorder_path())
+-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+-        .arg(out)
+-        .args(["--context-window", "8192", "--tokens-unlimited"])
+-        .args(extra)
+-        .arg(task)
+-        .output()
+-        .expect("om-loop did not start")
+-}
+-
+ fn ok(result: &Output) {
+     assert!(
+         result.status.success(),
+diff --git a/crates/om-harness-model/tests/suite/ctx3_slices.rs b/crates/om-harness-model/tests/suite/ctx3_slices.rs
+index d9d1d66..41ed9dd 100644
+--- a/crates/om-harness-model/tests/suite/ctx3_slices.rs
++++ b/crates/om-harness-model/tests/suite/ctx3_slices.rs
+@@ -11,6 +11,7 @@
+ //! Provenance: written in this repository (packet CTX-3, 2026-12-19). No
+ //! code from other repositories; every file below is written by the test.
+ 
++use super::common::om_loop_args as om_loop;
+ use super::common::*;
+ use om_harness::agent::slice::Manifest;
+ use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
+@@ -25,13 +26,6 @@ use std::process::{Command, Output};
+ const TASK: &str = "Add the packet to the ledger.";
+ const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+ 
+-fn om_loop(args: &[&str]) -> Output {
+-    Command::new(recorder_path())
+-        .args(args)
+-        .output()
+-        .expect("om-loop did not start")
+-}
+-
+ fn ok(result: &Output) -> String {
+     assert!(
+         result.status.success(),
+diff --git a/crates/om-harness-model/tests/suite/har_args.rs b/crates/om-harness-model/tests/suite/har_args.rs
+index e678743..1c93c5f 100644
+--- a/crates/om-harness-model/tests/suite/har_args.rs
++++ b/crates/om-harness-model/tests/suite/har_args.rs
+@@ -10,6 +10,7 @@
+ //! found by RELAY-1 result 1; rewritten for packet HAR-NOTICE, found by
+ //! RELAY-1 result 3).
+ 
++use super::common::om_loop_ceiling as om_loop;
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+@@ -18,18 +19,7 @@ use om_ir::harness_loop::{
+     LOOP_PLAN_VERSION_LIVE,
+ };
+ use std::path::{Path, PathBuf};
+-use std::process::{Command, Output};
+-
+-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+-    Command::new(recorder_path())
+-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+-        .arg(out)
+-        .args(["--context-window", "8192", "--token-ceiling", "200000"])
+-        .args(extra)
+-        .arg(task)
+-        .output()
+-        .expect("om-loop did not start")
+-}
++use std::process::Output;
+ 
+ fn ok(result: &Output) {
+     assert!(
+diff --git a/crates/om-harness-model/tests/suite/har_live.rs b/crates/om-harness-model/tests/suite/har_live.rs
+index b5f6369..6993202 100644
+--- a/crates/om-harness-model/tests/suite/har_live.rs
++++ b/crates/om-harness-model/tests/suite/har_live.rs
+@@ -8,6 +8,7 @@
+ //! Provenance: written in this repository (packet HAR-LIVE, 2026-12-19,
+ //! found by eight live runs through the relay).
+ 
++use super::common::om_loop_ceiling as om_loop;
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+@@ -15,20 +16,9 @@ use om_ir::harness_loop::{
+     CallRefusal, Disposition, EntryKind, LoopPlan, NoticeRole, SkipCause, TurnBody, TurnShape,
+ };
+ use std::path::{Path, PathBuf};
+-use std::process::{Command, Output};
++use std::process::Output;
+ use std::time::Instant;
+ 
+-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+-    Command::new(recorder_path())
+-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+-        .arg(out)
+-        .args(["--context-window", "8192", "--token-ceiling", "200000"])
+-        .args(extra)
+-        .arg(task)
+-        .output()
+-        .expect("om-loop did not start")
+-}
+-
+ fn ok(result: &Output) {
+     assert!(
+         result.status.success(),
+diff --git a/crates/om-harness-model/tests/suite/loop2_options.rs b/crates/om-harness-model/tests/suite/loop2_options.rs
+index f8c8029..33ea287 100644
+--- a/crates/om-harness-model/tests/suite/loop2_options.rs
++++ b/crates/om-harness-model/tests/suite/loop2_options.rs
+@@ -7,6 +7,7 @@
+ //!
+ //! Provenance: written in this repository (packet LOOP-2, 2026-12-18).
+ 
++use super::common::om_loop_unlimited as om_loop;
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+@@ -17,17 +18,6 @@ use om_ir::harness_loop::{
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+ 
+-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+-    Command::new(recorder_path())
+-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+-        .arg(out)
+-        .args(["--context-window", "8192", "--tokens-unlimited"])
+-        .args(extra)
+-        .arg(task)
+-        .output()
+-        .expect("om-loop did not start")
+-}
+-
+ fn ok(result: &Output) {
+     assert!(
+         result.status.success(),
+diff --git a/crates/om-harness-model/tests/suite/turn_options.rs b/crates/om-harness-model/tests/suite/turn_options.rs
+index d4b1c5b..fe00c7b 100644
+--- a/crates/om-harness-model/tests/suite/turn_options.rs
++++ b/crates/om-harness-model/tests/suite/turn_options.rs
+@@ -11,6 +11,7 @@
+ //! Provenance: written in this repository (packet HAR-TURN, 2026-12-19). No
+ //! code from other repositories.
+ 
++use super::common::om_loop_unlimited as om_loop;
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_harness_model::turns_file::write_turns;
+@@ -25,17 +26,6 @@ const TASK: &str = "Say what the pump does.";
+ const SECOND: &str = "Now say what the valve does.";
+ const THIRD: &str = "And last, the gauge.\nOne line is enough.";
+ 
+-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+-    Command::new(recorder_path())
+-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+-        .arg(out)
+-        .args(["--context-window", "8192", "--tokens-unlimited"])
+-        .args(extra)
+-        .arg(task)
+-        .output()
+-        .expect("om-loop did not start")
+-}
+-
+ fn ok(result: &Output) {
+     assert!(
+         result.status.success(),

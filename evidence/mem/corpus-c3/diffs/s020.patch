@@ -1,0 +1,109 @@
+diff --git a/crates/om-ir/src/code_link.rs b/crates/om-ir/src/code_link.rs
+index c6c280d..ab7fd20 100644
+--- a/crates/om-ir/src/code_link.rs
++++ b/crates/om-ir/src/code_link.rs
+@@ -1148,7 +1148,7 @@ fn check_strict<T>(list: &[T], key: impl Fn(&T) -> Vec<u8>, what: &str) -> Resul
+     Ok(())
+ }
+ 
+-fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
++fn check_graph_counts(g: &CodeGraph) -> Result<(), Broken> {
+     for (what, n) in [
+         ("units", g.units.len()),
+         ("crates", g.crates.len()),
+@@ -1164,6 +1164,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+             ));
+         }
+     }
++    Ok(())
++}
++
++fn check_units(g: &CodeGraph) -> Result<(), Broken> {
+     for (i, u) in g.units.iter().enumerate() {
+         if !utf8_within(&u.path, 1, MAX_NAME_BYTES) {
+             return Err(broken(
+@@ -1184,6 +1188,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+             ));
+         }
+     }
++    Ok(())
++}
++
++fn check_crates(g: &CodeGraph) -> Result<(), Broken> {
+     for (i, c) in g.crates.iter().enumerate() {
+         for (field, v) in [
+             ("root", &c.root),
+@@ -1216,6 +1224,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+             ));
+         }
+     }
++    Ok(())
++}
++
++fn check_symbols(g: &CodeGraph) -> Result<(), Broken> {
+     for (i, s) in g.symbols.iter().enumerate() {
+         if s.krate as usize >= g.crates.len() {
+             return Err(broken(
+@@ -1259,6 +1271,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+             ));
+         }
+     }
++    Ok(())
++}
++
++fn check_parent_chains(g: &CodeGraph) -> Result<(), Broken> {
+     // Parent chains end: each walk is cut at a symbol already known to end.
+     let mut ends = vec![false; g.symbols.len()];
+     for i in 0..g.symbols.len() {
+@@ -1281,6 +1297,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+             ends[p] = true;
+         }
+     }
++    Ok(())
++}
++
++fn check_proven_links(g: &CodeGraph) -> Result<(), Broken> {
+     for (i, l) in g.proven.iter().enumerate() {
+         let what = format!("proven={i}");
+         check_symbol_index(g, l.from, &what)?;
+@@ -1334,6 +1354,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+         }
+     }
+     check_strict(&g.proven, proven_bytes, "proven links")?;
++    Ok(())
++}
++
++fn check_claimed_links(g: &CodeGraph) -> Result<(), Broken> {
+     for (i, l) in g.claimed.iter().enumerate() {
+         let what = format!("claimed={i}");
+         check_symbol_index(g, l.from, &what)?;
+@@ -1373,6 +1397,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+         }
+     }
+     check_strict(&g.claimed, claimed_bytes, "claimed links")?;
++    Ok(())
++}
++
++fn check_holes(g: &CodeGraph) -> Result<(), Broken> {
+     for (i, h) in g.holes.iter().enumerate() {
+         let what = format!("hole={i}");
+         if h.unit as usize >= g.units.len() {
+@@ -1400,6 +1428,18 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+     Ok(())
+ }
+ 
++fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
++    check_graph_counts(g)?;
++    check_units(g)?;
++    check_crates(g)?;
++    check_symbols(g)?;
++    check_parent_chains(g)?;
++    check_proven_links(g)?;
++    check_claimed_links(g)?;
++    check_holes(g)?;
++    Ok(())
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

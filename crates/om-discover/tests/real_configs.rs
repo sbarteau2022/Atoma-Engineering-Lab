@@ -15,10 +15,12 @@
 #[path = "../../om-intel/tests/real_models/mod.rs"]
 mod real_models;
 
+use real_models::half_split;
+
 use om_discover::{family_of, from_config_json};
 use om_ir::model::{
     Attention, Convention, Dtype, FamilyStatus, FfnKind, LayerDescription, LayerKind, Mixer,
-    ModelDescription, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
+    ModelDescription, Origin, Position, RopeKind, RopeOrigin, Span,
 };
 
 const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");
@@ -45,14 +47,6 @@ fn attention(l: &LayerDescription) -> Attention {
     match l.mixer {
         Mixer::Attention(a) => a,
         other => panic!("expected attention, got {other:?}"),
-    }
-}
-
-fn half_split(dims: u32, freq_dims: u32, partner_offset: u32) -> RotaryPairs {
-    RotaryPairs {
-        dims,
-        freq_dims,
-        layout: RopeLayout::HalfSplit { partner_offset },
     }
 }
 

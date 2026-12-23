@@ -1,0 +1,81 @@
+diff --git a/crates/om-harness/src/agent/slice.rs b/crates/om-harness/src/agent/slice.rs
+index a5a5302..a2e79e3 100644
+--- a/crates/om-harness/src/agent/slice.rs
++++ b/crates/om-harness/src/agent/slice.rs
+@@ -1510,6 +1510,17 @@ pub struct CodeMoved {
+ 
+ impl Merged {
+     pub fn text(&self) -> String {
++        let mut out = self.summary_text();
++        out.push_str(&self.moved_seams_text());
++        if self.code.is_some() {
++            out.push_str(&self.code_text());
++            out.push_str(&self.spliced_text());
++        }
++        out
++    }
++
++    /// The merged header and the per-submission change sets.
++    pub fn summary_text(&self) -> String {
+         let mut out = format!(
+             "merged sha256={} files={}\n",
+             self.digest,
+@@ -1518,7 +1529,12 @@ impl Merged {
+         for c in &self.changes {
+             out.push_str(&c.text());
+         }
+-        out.push_str(&format!("moved seams {}\n", self.moved.len()));
++        out
++    }
++
++    /// The moved (declared) seams section.
++    pub fn moved_seams_text(&self) -> String {
++        let mut out = format!("moved seams {}\n", self.moved.len());
+         for m in &self.moved {
+             out.push_str(&format!(
+                 "  moved owner={} reader={} path={} {} -> {}\n",
+@@ -1529,9 +1545,15 @@ impl Merged {
+                 m.new.map(|d| d.to_string()).unwrap_or_else(|| "-".into())
+             ));
+         }
++        out
++    }
++
++    /// The code-graph section. Empty when this merge has no code graph.
++    pub fn code_text(&self) -> String {
+         let Some(code) = &self.code else {
+-            return out;
++            return String::new();
+         };
++        let mut out = String::new();
+         out.push_str(&format!("code sha256={code}\n"));
+         out.push_str(&format!(
+             "moved symbol seams {}\n",
+@@ -1567,6 +1589,13 @@ impl Merged {
+             "computed seams sha256={}\n",
+             sha256(self.seams_text().as_bytes())
+         ));
++        out.push_str(&self.code_moved_text());
++        out
++    }
++
++    /// The per-class computed-seam listing.
++    pub fn code_moved_text(&self) -> String {
++        let mut out = String::new();
+         // The audit order: soft, hard, file, abi, use. A reader must act
+         // on the hard, FILE and ABI seams, so each is printed; the soft
+         // and use seams are counted for each reader slice and file, with
+@@ -1619,7 +1648,12 @@ impl Merged {
+                 }
+             }
+         }
+-        out.push_str(&format!("spliced {}\n", self.spliced.len()));
++        out
++    }
++
++    /// The spliced-files section.
++    pub fn spliced_text(&self) -> String {
++        let mut out = format!("spliced {}\n", self.spliced.len());
+         for (p, b) in &self.spliced {
+             let proof = match self.splice_proofs.iter().find(|x| x.path == *p) {
+                 Some(x) => format!(

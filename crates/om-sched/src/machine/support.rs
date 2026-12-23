@@ -38,6 +38,13 @@ pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
     }
 }
 
+pub(super) fn dag_cfg(recurrent: bool) -> SchedulerConfig {
+    SchedulerConfig {
+        prefix_index: crate::types::PrefixIndex::Dag,
+        ..cfg(recurrent, true)
+    }
+}
+
 pub(super) fn pool(c: &SchedulerConfig) -> (Vec<PageRef>, Vec<SnapRef>) {
     (
         (0..c.page_count)

@@ -1,0 +1,78 @@
+diff --git a/crates/om-harness/src/agent/log.rs b/crates/om-harness/src/agent/log.rs
+index c101103..eb182e4 100644
+--- a/crates/om-harness/src/agent/log.rs
++++ b/crates/om-harness/src/agent/log.rs
+@@ -36,7 +36,7 @@
+ //! plan chain: an edit, a truncation or a reordering relative to a head the
+ //! caller holds, and nothing more.
+ 
+-use crate::digest::sha256;
++use crate::digest::{frame_bytes, sha256};
+ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome, ENTRY_MAGIC,
+@@ -124,14 +124,6 @@ pub struct LoopLog {
+     entries: Vec<LoopReceipt>,
+ }
+ 
+-fn frame_bytes(body: &[u8], digest: &Digest32) -> Vec<u8> {
+-    let mut out = Vec::with_capacity(body.len() + 36);
+-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+-    out.extend_from_slice(body);
+-    out.extend_from_slice(&digest.0);
+-    out
+-}
+-
+ fn header_bytes() -> Vec<u8> {
+     let mut out = Vec::new();
+     out.extend_from_slice(LOOP_LOG_MAGIC);
+diff --git a/crates/om-harness/src/digest.rs b/crates/om-harness/src/digest.rs
+index 7bde036..00c21a9 100644
+--- a/crates/om-harness/src/digest.rs
++++ b/crates/om-harness/src/digest.rs
+@@ -30,6 +30,16 @@ pub fn sha256(bytes: &[u8]) -> Digest32 {
+     Digest32(Sha256::digest(bytes).into())
+ }
+ 
++/// The bytes of one log frame: `body_len:u32` (little-endian), then `body`,
++/// then the 32-byte `digest`.
++pub(crate) fn frame_bytes(body: &[u8], digest: &Digest32) -> Vec<u8> {
++    let mut out = Vec::with_capacity(body.len() + 36);
++    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
++    out.extend_from_slice(body);
++    out.extend_from_slice(&digest.0);
++    out
++}
++
+ /// The digest of a plan's canonical encoding.
+ pub fn plan_digest(plan: &Plan) -> Digest32 {
+     sha256(&plan.encode())
+diff --git a/crates/om-harness/src/receipt.rs b/crates/om-harness/src/receipt.rs
+index d072076..f7a1d08 100644
+--- a/crates/om-harness/src/receipt.rs
++++ b/crates/om-harness/src/receipt.rs
+@@ -55,7 +55,7 @@
+ //! compares against can build a different log that verifies. The head must be
+ //! kept somewhere the log's writer cannot reach.
+ 
+-use crate::digest::sha256;
++use crate::digest::{frame_bytes, sha256};
+ use om_ir::harness::{AttemptBody, Digest32, ReceiptBody, ATTEMPT_MAGIC, RECEIPT_MAGIC};
+ use om_ir::OmError;
+ use std::fs::{self, File, OpenOptions};
+@@ -213,15 +213,6 @@ impl Entry<'_> {
+     }
+ }
+ 
+-/// The bytes of one log frame.
+-fn frame_bytes(body: &[u8], digest: &Digest32) -> Vec<u8> {
+-    let mut out = Vec::with_capacity(body.len() + 36);
+-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+-    out.extend_from_slice(body);
+-    out.extend_from_slice(&digest.0);
+-    out
+-}
+-
+ fn header_bytes() -> Vec<u8> {
+     let mut out = Vec::new();
+     out.extend_from_slice(LOG_MAGIC);

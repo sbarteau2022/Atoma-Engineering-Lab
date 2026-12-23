@@ -14,7 +14,7 @@ use super::agent_graph::{
     full_run, handed_of, key_of, read, run_ws, walk, with_work, Files, A_RS, B_RS, COMMIT, DEPTH_2,
 };
 use super::agent_kit::*;
-use super::agent_reset::{big, kinds_of, rechain, replays, restate, shown_in, with_reset, GOAL};
+use super::agent_reset::{big, kinds_of, rechain, restate, shown_in, with_reset, GOAL};
 use om_harness::agent::graph::{self, Node};
 use om_harness::agent::sitrep::{facts, render, SliceFact};
 use om_harness::agent::slice::{

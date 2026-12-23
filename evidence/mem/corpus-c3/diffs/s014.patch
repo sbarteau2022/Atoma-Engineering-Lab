@@ -1,0 +1,290 @@
+diff --git a/crates/om-frontier/src/types.rs b/crates/om-frontier/src/types.rs
+index ff14853..6790d65 100644
+--- a/crates/om-frontier/src/types.rs
++++ b/crates/om-frontier/src/types.rs
+@@ -714,121 +714,18 @@ impl Event {
+     pub fn decode(bytes: &[u8]) -> Result<Event, OmError> {
+         let mut d = Dec::new(bytes);
+         let ev = match d.u8()? {
+-            0x01 => {
+-                let goal = d.digest()?;
+-                let entry = match d.u8()? {
+-                    0 => EntryReason::Owner,
+-                    1 => EntryReason::RepeatLimit,
+-                    2 => EntryReason::CheckerPastBudget,
+-                    3 => EntryReason::Blocked,
+-                    t => return Err(refuse("unknown entry reason tag", format!("tag={t}"))),
+-                };
+-                let max_rounds = d.u32()?;
+-                let max_tokens = d.u64()?;
+-                let max_millis = d.u64()?;
+-                let n = d.u32()?;
+-                let mut skills = Vec::new();
+-                for _ in 0..n {
+-                    skills.push((d.bytes()?, d.digest()?));
+-                }
+-                Event::Open {
+-                    goal,
+-                    entry,
+-                    max_rounds,
+-                    max_tokens,
+-                    max_millis,
+-                    skills,
+-                }
+-            }
+-            0x02 => {
+-                let stage = Stage::from_tag(d.u8()?)?;
+-                let attempt = d.u8()?;
+-                let document = d.digest()?;
+-                let n = d.u32()?;
+-                let mut sources = Vec::new();
+-                for _ in 0..n {
+-                    sources.push(SourceReceipt {
+-                        locator: d.bytes()?,
+-                        content: d.digest()?,
+-                    });
+-                }
+-                let typed = get_opt_digest(&mut d)?;
+-                let usage = get_usage(&mut d)?;
+-                let check = get_check(&mut d)?;
+-                Event::StageAttempt {
+-                    stage,
+-                    attempt,
+-                    document,
+-                    sources,
+-                    typed,
+-                    usage,
+-                    check,
+-                }
+-            }
+-            0x03 => {
+-                let stage = Stage::from_tag(d.u8()?)?;
+-                let attempt = d.u8()?;
+-                let approval = match d.u8()? {
+-                    0 => Approval::Approved,
+-                    1 => Approval::Rejected(d.digest()?),
+-                    t => return Err(refuse("unknown approval tag", format!("tag={t}"))),
+-                };
+-                Event::Decision {
+-                    stage,
+-                    attempt,
+-                    approval,
+-                }
+-            }
+-            0x04 => Event::Pinned {
+-                document: d.digest()?,
+-                prereg: d.digest()?,
+-            },
+-            0x05 => Event::Baseline {
+-                readings: get_readings(&mut d)?,
+-            },
+-            0x06 => Event::CycleStart {
+-                round: d.u32()?,
+-                readings: get_readings(&mut d)?,
+-            },
+-            0x07 => Event::Redesign {
+-                round: d.u32()?,
+-                amendment: d.digest()?,
+-                usage: get_usage(&mut d)?,
+-            },
+-            0x08 => Event::Plan {
+-                round: d.u32()?,
+-                attempt: d.u8()?,
+-                orders: get_digests(&mut d)?,
+-                refused: get_opt_digest(&mut d)?,
+-                usage: get_usage(&mut d)?,
+-            },
+-            0x09 => Event::MergeIntent {
+-                round: d.u32()?,
+-                order: d.bytes()?,
+-                snapshot: d.digest()?,
+-                usage: get_usage(&mut d)?,
+-            },
+-            0x0a => Event::OrderDone {
+-                round: d.u32()?,
+-                order: d.bytes()?,
+-                signature: d.digest()?,
+-                contract: d.digest()?,
+-                verdict: get_verdict(&mut d)?,
+-                usage: get_usage(&mut d)?,
+-                readings: get_readings(&mut d)?,
+-            },
+-            0x0b => Event::CycleEnd {
+-                round: d.u32()?,
+-                strikes: d.u32()?,
+-            },
+-            0x0c => Event::Close {
+-                status: match d.u8()? {
+-                    0 => Status::Complete,
+-                    1 => Status::Capped,
+-                    2 => Status::Blocked(d.digest()?),
+-                    t => return Err(refuse("unknown status tag", format!("tag={t}"))),
+-                },
+-            },
++            0x01 => decode_open(&mut d)?,
++            0x02 => decode_stage_attempt(&mut d)?,
++            0x03 => decode_decision(&mut d)?,
++            0x04 => decode_pinned(&mut d)?,
++            0x05 => decode_baseline(&mut d)?,
++            0x06 => decode_cycle_start(&mut d)?,
++            0x07 => decode_redesign(&mut d)?,
++            0x08 => decode_plan(&mut d)?,
++            0x09 => decode_merge_intent(&mut d)?,
++            0x0a => decode_order_done(&mut d)?,
++            0x0b => decode_cycle_end(&mut d)?,
++            0x0c => decode_close(&mut d)?,
+             t => return Err(refuse("unknown event tag", format!("tag={t}"))),
+         };
+         d.end()?;
+@@ -836,6 +733,151 @@ impl Event {
+     }
+ }
+ 
++fn decode_open(d: &mut Dec) -> Result<Event, OmError> {
++    let goal = d.digest()?;
++    let entry = match d.u8()? {
++        0 => EntryReason::Owner,
++        1 => EntryReason::RepeatLimit,
++        2 => EntryReason::CheckerPastBudget,
++        3 => EntryReason::Blocked,
++        t => return Err(refuse("unknown entry reason tag", format!("tag={t}"))),
++    };
++    let max_rounds = d.u32()?;
++    let max_tokens = d.u64()?;
++    let max_millis = d.u64()?;
++    let n = d.u32()?;
++    let mut skills = Vec::new();
++    for _ in 0..n {
++        skills.push((d.bytes()?, d.digest()?));
++    }
++    Ok(Event::Open {
++        goal,
++        entry,
++        max_rounds,
++        max_tokens,
++        max_millis,
++        skills,
++    })
++}
++
++fn decode_stage_attempt(d: &mut Dec) -> Result<Event, OmError> {
++    let stage = Stage::from_tag(d.u8()?)?;
++    let attempt = d.u8()?;
++    let document = d.digest()?;
++    let n = d.u32()?;
++    let mut sources = Vec::new();
++    for _ in 0..n {
++        sources.push(SourceReceipt {
++            locator: d.bytes()?,
++            content: d.digest()?,
++        });
++    }
++    let typed = get_opt_digest(d)?;
++    let usage = get_usage(d)?;
++    let check = get_check(d)?;
++    Ok(Event::StageAttempt {
++        stage,
++        attempt,
++        document,
++        sources,
++        typed,
++        usage,
++        check,
++    })
++}
++
++fn decode_decision(d: &mut Dec) -> Result<Event, OmError> {
++    let stage = Stage::from_tag(d.u8()?)?;
++    let attempt = d.u8()?;
++    let approval = match d.u8()? {
++        0 => Approval::Approved,
++        1 => Approval::Rejected(d.digest()?),
++        t => return Err(refuse("unknown approval tag", format!("tag={t}"))),
++    };
++    Ok(Event::Decision {
++        stage,
++        attempt,
++        approval,
++    })
++}
++
++fn decode_pinned(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::Pinned {
++        document: d.digest()?,
++        prereg: d.digest()?,
++    })
++}
++
++fn decode_baseline(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::Baseline {
++        readings: get_readings(d)?,
++    })
++}
++
++fn decode_cycle_start(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::CycleStart {
++        round: d.u32()?,
++        readings: get_readings(d)?,
++    })
++}
++
++fn decode_redesign(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::Redesign {
++        round: d.u32()?,
++        amendment: d.digest()?,
++        usage: get_usage(d)?,
++    })
++}
++
++fn decode_plan(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::Plan {
++        round: d.u32()?,
++        attempt: d.u8()?,
++        orders: get_digests(d)?,
++        refused: get_opt_digest(d)?,
++        usage: get_usage(d)?,
++    })
++}
++
++fn decode_merge_intent(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::MergeIntent {
++        round: d.u32()?,
++        order: d.bytes()?,
++        snapshot: d.digest()?,
++        usage: get_usage(d)?,
++    })
++}
++
++fn decode_order_done(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::OrderDone {
++        round: d.u32()?,
++        order: d.bytes()?,
++        signature: d.digest()?,
++        contract: d.digest()?,
++        verdict: get_verdict(d)?,
++        usage: get_usage(d)?,
++        readings: get_readings(d)?,
++    })
++}
++
++fn decode_cycle_end(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::CycleEnd {
++        round: d.u32()?,
++        strikes: d.u32()?,
++    })
++}
++
++fn decode_close(d: &mut Dec) -> Result<Event, OmError> {
++    Ok(Event::Close {
++        status: match d.u8()? {
++            0 => Status::Complete,
++            1 => Status::Capped,
++            2 => Status::Blocked(d.digest()?),
++            t => return Err(refuse("unknown status tag", format!("tag={t}"))),
++        },
++    })
++}
++
+ pub(crate) fn get_gate(d: &mut Dec) -> Result<Gate, OmError> {
+     let name = d.bytes()?;
+     let program = d.bytes()?;

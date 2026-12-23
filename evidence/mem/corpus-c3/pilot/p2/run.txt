@@ -1,0 +1,20 @@
+outcome: Finished
+turns: 46
+tool_calls: 33
+tokens_reported: 853993
+http_exchanges: 46
+log_head: a92a3f5431771d3c787e0c03d31d4076ea5b0d2de024175c211acc1f238348f9
+plan_digest: 1509e75293524e324aa6c6c06fa18fb1c02aa5933492b2c0939b63b4621da8fe
+lane: class=0 agent=none workflow=3624925542784370965
+replay: the same chain
+wall_millis: 2400000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 2400000 + 1000 + 30000 = 2431000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+code_graph: sha256=9ba131885f5cb8bfd57b8360994f8a141919c79dfe715d13908ae40fb9df6aff files=784 file_level_only=314
+code_c_family: not read (this build has no c-family feature): 130 C-family files are at file level only
+frontier: this run opens no goal
+summary (FinishClaim): Refactored `check_reset_call` in `crates/om-harness/src/agent/sitrep.rs` into smaller named helpers without changing behaviour or its signature. Extracted `reset_due`, `restate_tool_name`, `recall_tool_name`, `is_restate_call`, `is_recall_call`, `judged_reset_readback`, and per-disposition helpers `check_reset_restated`, `check_reset_readback_wrong`, `check_reset_readback_due_refusal`, `check_reset_readback_not_due`, `check_reset_no_such_cut`, `check_reset_report_recalled`, and `check_reset_no_pending_due`. `check_reset_call` now computes `due`, `is_restate`, and `is_recall`, then dispatches. The single caller at line 2610 is unchanged. Tests, clippy (`-D warnings`), and fmt all pass.
+failed_attempts: 0
+faults: 0

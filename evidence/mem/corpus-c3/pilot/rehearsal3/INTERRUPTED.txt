@@ -1,0 +1,2 @@
+local fault at s001 attempt 1 2026-12-21T21:01:13Z: see sessions/s001.rec1.log
+resumed 2026-12-21T21:03:48Z

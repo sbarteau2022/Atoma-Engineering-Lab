@@ -1,0 +1,217 @@
+diff --git a/crates/om-freeze/src/freeze.rs b/crates/om-freeze/src/freeze.rs
+index 00befc5..f64ab77 100644
+--- a/crates/om-freeze/src/freeze.rs
++++ b/crates/om-freeze/src/freeze.rs
+@@ -92,6 +92,23 @@ pub fn find_root(start: &Path) -> Result<PathBuf, String> {
+     Err(format!("no {DOCUMENT} found from {}", start.display()))
+ }
+ 
++/// Walk up from the crate directory to the workspace root whose `Cargo.toml`
++/// mentions `crates/om-freeze`.
++pub fn workspace_root() -> PathBuf {
++    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
++    loop {
++        if dir.join("Cargo.toml").exists() {
++            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
++            if body.contains("crates/om-freeze") {
++                return dir;
++            }
++        }
++        if !dir.pop() {
++            panic!("could not find workspace root");
++        }
++    }
++}
++
+ /// Recompute every entry against the text. Fails on an empty freeze file,
+ /// a changed block, a missing or unterminated block, repeated markers, or a
+ /// second entry for one id. [`verify_root`] also reads the block at each
+diff --git a/crates/om-freeze/src/lib.rs b/crates/om-freeze/src/lib.rs
+index 6360fe2..bfb734c 100644
+--- a/crates/om-freeze/src/lib.rs
++++ b/crates/om-freeze/src/lib.rs
+@@ -37,7 +37,7 @@ pub use doc::{
+ };
+ pub use freeze::{
+     block, document_at, enter, find_root, freeze_commit, introducing_commit, parse_freeze,
+-    sha256_hex, utc_date, verify_root, verify_text, Entry, DOCUMENT, FREEZE_FILE,
++    sha256_hex, utc_date, verify_root, verify_text, workspace_root, Entry, DOCUMENT, FREEZE_FILE,
+ };
+ pub use holes::{check_holes, hole_codes};
+ pub use intake::{
+diff --git a/crates/om-freeze/tests/boundary.rs b/crates/om-freeze/tests/boundary.rs
+index 35c52ad..3c11163 100644
+--- a/crates/om-freeze/tests/boundary.rs
++++ b/crates/om-freeze/tests/boundary.rs
+@@ -7,6 +7,8 @@
+ //!
+ //! Provenance: written in this repository (packets H-1, K-3 and K-8, ONE_MIND.md §8.4.5, §8.4.6).
+ 
++mod common;
++use common::*;
+ use om_freeze::boundary::{
+     check_boundary, check_boundary_paths, check_boundary_with_doc, read_layout,
+     Finding as BoundaryFinding,
+@@ -593,20 +595,3 @@ fn k3_a_constructed_tree_reports_each_kind_of_finding() {
+         "{findings:?}"
+     );
+ }
+-
+-/// Walk up from this test file to find the workspace `Cargo.toml` that lists
+-/// `crates/om-freeze` as a member.
+-fn workspace_root() -> PathBuf {
+-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+-    loop {
+-        if dir.join("Cargo.toml").exists() {
+-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+-            if body.contains("crates/om-freeze") {
+-                return dir;
+-            }
+-        }
+-        if !dir.pop() {
+-            panic!("could not find workspace root");
+-        }
+-    }
+-}
+diff --git a/crates/om-freeze/tests/claims.rs b/crates/om-freeze/tests/claims.rs
+index 33de78b..b12c866 100644
+--- a/crates/om-freeze/tests/claims.rs
++++ b/crates/om-freeze/tests/claims.rs
+@@ -3,11 +3,11 @@
+ //! Provenance: written in this repository with `crates/om-freeze/src/claims.rs`
+ //! (packet R-1, §8.4.7 wave 7). No source.
+ 
++mod common;
++use common::*;
+ use om_freeze::claims::{
+     check_claims, check_claims_from_doc, extract_claims, extract_ledger, Finding as ClaimsFinding,
+ };
+-use std::fs;
+-use std::path::PathBuf;
+ 
+ const CLEAN_DOC: &str = "\
+ # ONE MIND
+@@ -185,18 +185,3 @@ fn check_claims_on_the_real_workspace_passes_today() {
+             .join("\n")
+     );
+ }
+-
+-fn workspace_root() -> PathBuf {
+-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+-    loop {
+-        if dir.join("Cargo.toml").exists() {
+-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+-            if body.contains("crates/om-freeze") {
+-                return dir;
+-            }
+-        }
+-        if !dir.pop() {
+-            panic!("could not find workspace root");
+-        }
+-    }
+-}
+diff --git a/crates/om-freeze/tests/common/mod.rs b/crates/om-freeze/tests/common/mod.rs
+new file mode 100644
+index 0000000..cfb7bad
+--- /dev/null
++++ b/crates/om-freeze/tests/common/mod.rs
+@@ -0,0 +1,3 @@
++//! Shared helpers for the om-freeze integration tests.
++
++pub use om_freeze::workspace_root;
+diff --git a/crates/om-freeze/tests/doc.rs b/crates/om-freeze/tests/doc.rs
+index f70e14e..7db9189 100644
+--- a/crates/om-freeze/tests/doc.rs
++++ b/crates/om-freeze/tests/doc.rs
+@@ -2,6 +2,8 @@
+ //!
+ //! Provenance: written in this repository (packets H-2 and K-5, ONE_MIND.md §8.4.5, §8.4.6).
+ 
++mod common;
++use common::*;
+ use om_freeze::doc::{
+     check_doc, check_doc_with, Finding as DocFinding, ALLOWED_MARKDOWN, ALLOWED_ROOT_DIRS,
+     ALLOWED_ROOT_FILES,
+@@ -787,18 +789,3 @@ fn k5_the_live_ledger_check_runs_and_every_finding_names_its_gate() {
+         assert!(f.to_string().contains("(G-DOC-"), "{f}");
+     }
+ }
+-
+-fn workspace_root() -> PathBuf {
+-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+-    loop {
+-        if dir.join("Cargo.toml").exists() {
+-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+-            if body.contains("crates/om-freeze") {
+-                return dir;
+-            }
+-        }
+-        if !dir.pop() {
+-            panic!("could not find workspace root");
+-        }
+-    }
+-}
+diff --git a/crates/om-freeze/tests/intake.rs b/crates/om-freeze/tests/intake.rs
+index e055754..9fc09af 100644
+--- a/crates/om-freeze/tests/intake.rs
++++ b/crates/om-freeze/tests/intake.rs
+@@ -2,6 +2,8 @@
+ //!
+ //! Provenance: written in this repository (packets H-4 and K-4, ONE_MIND.md §8.4.5, §8.4.6).
+ 
++mod common;
++use common::*;
+ use om_freeze::intake::{
+     check_intake_parity, check_intake_parity_with_doc, Finding as IntakeFinding,
+ };
+@@ -454,18 +456,3 @@ fn k4_the_live_checker_runs_and_every_finding_names_its_gate() {
+         assert!(f.to_string().contains("(G-"), "{f}");
+     }
+ }
+-
+-fn workspace_root() -> PathBuf {
+-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+-    loop {
+-        if dir.join("Cargo.toml").exists() {
+-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+-            if body.contains("crates/om-freeze") {
+-                return dir;
+-            }
+-        }
+-        if !dir.pop() {
+-            panic!("could not find workspace root");
+-        }
+-    }
+-}
+diff --git a/crates/om-freeze/tests/prov.rs b/crates/om-freeze/tests/prov.rs
+index 85f7e02..3e2e081 100644
+--- a/crates/om-freeze/tests/prov.rs
++++ b/crates/om-freeze/tests/prov.rs
+@@ -6,6 +6,8 @@
+ //! the checker it tests and only the checker's own word list file may hold
+ //! the words as written.
+ 
++mod common;
++use common::*;
+ use om_freeze::prov::{
+     check_prov_syn, check_prov_syn_with, read_forbidden_words, Finding as ProvFinding,
+ };
+@@ -367,18 +369,3 @@ fn the_live_checker_runs_and_every_finding_names_its_gate() {
+         assert!(t.contains("(G-PROV") || t.contains("(G-SYN"), "{t}");
+     }
+ }
+-
+-fn workspace_root() -> PathBuf {
+-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+-    loop {
+-        if dir.join("Cargo.toml").exists() {
+-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+-            if body.contains("crates/om-freeze") {
+-                return dir;
+-            }
+-        }
+-        if !dir.pop() {
+-            panic!("could not find workspace root");
+-        }
+-    }
+-}

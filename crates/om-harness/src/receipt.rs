@@ -55,7 +55,7 @@
 //! compares against can build a different log that verifies. The head must be
 //! kept somewhere the log's writer cannot reach.
 
-use crate::digest::sha256;
+use crate::digest::{frame_bytes, sha256};
 use om_ir::harness::{AttemptBody, Digest32, ReceiptBody, ATTEMPT_MAGIC, RECEIPT_MAGIC};
 use om_ir::OmError;
 use std::fs::{self, File, OpenOptions};
@@ -211,15 +211,6 @@ impl Entry<'_> {
             Entry::Receipt(r) => r.digest,
         }
     }
-}
-
-/// The bytes of one log frame.
-fn frame_bytes(body: &[u8], digest: &Digest32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(body.len() + 36);
-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    out.extend_from_slice(body);
-    out.extend_from_slice(&digest.0);
-    out
 }
 
 fn header_bytes() -> Vec<u8> {

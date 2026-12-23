@@ -6,6 +6,8 @@
 //! the checker it tests and only the checker's own word list file may hold
 //! the words as written.
 
+mod common;
+use common::*;
 use om_freeze::prov::{
     check_prov_syn, check_prov_syn_with, read_forbidden_words, Finding as ProvFinding,
 };
@@ -365,20 +367,5 @@ fn the_live_checker_runs_and_every_finding_names_its_gate() {
     for f in &findings {
         let t = f.to_string();
         assert!(t.contains("(G-PROV") || t.contains("(G-SYN"), "{t}");
-    }
-}
-
-fn workspace_root() -> PathBuf {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    loop {
-        if dir.join("Cargo.toml").exists() {
-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-            if body.contains("crates/om-freeze") {
-                return dir;
-            }
-        }
-        if !dir.pop() {
-            panic!("could not find workspace root");
-        }
     }
 }

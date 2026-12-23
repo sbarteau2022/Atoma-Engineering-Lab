@@ -1,0 +1,62 @@
+diff --git a/crates/om-server/tests/text_routes.rs b/crates/om-server/tests/text_routes.rs
+index f93e287..6c71fcc 100644
+--- a/crates/om-server/tests/text_routes.rs
++++ b/crates/om-server/tests/text_routes.rs
+@@ -41,6 +41,10 @@ use tokio::task::JoinHandle;
+ 
+ type HttpClient = Client<HttpConnector, Full<Bytes>>;
+ 
++mod common;
++
++use common::post;
++
+ const WAIT: Duration = Duration::from_secs(10);
+ 
+ struct Running {
+@@ -82,15 +86,6 @@ fn client(version: Version) -> HttpClient {
+     b.build_http()
+ }
+ 
+-fn post(addr: SocketAddr, path: &str, body: &str) -> Request<Full<Bytes>> {
+-    Request::builder()
+-        .method(Method::POST)
+-        .uri(format!("http://{addr}{path}"))
+-        .header("content-type", "application/json")
+-        .body(Full::new(Bytes::from(body.to_owned())))
+-        .unwrap()
+-}
+-
+ /// Status and parsed JSON body of the answer to one POST.
+ async fn answer(
+     v: Version,
+diff --git a/crates/om-server/tests/transport.rs b/crates/om-server/tests/transport.rs
+index 0c518e3..c8bb43c 100644
+--- a/crates/om-server/tests/transport.rs
++++ b/crates/om-server/tests/transport.rs
+@@ -27,6 +27,10 @@ use tokio::task::JoinHandle;
+ 
+ type HttpClient = Client<HttpConnector, Full<Bytes>>;
+ 
++mod common;
++
++use common::post;
++
+ const WAIT: Duration = Duration::from_secs(10);
+ 
+ struct Running {
+@@ -75,15 +79,6 @@ fn get(addr: SocketAddr, path: &str) -> Request<Full<Bytes>> {
+         .unwrap()
+ }
+ 
+-fn post(addr: SocketAddr, path: &str, body: &str) -> Request<Full<Bytes>> {
+-    Request::builder()
+-        .method(Method::POST)
+-        .uri(format!("http://{addr}{path}"))
+-        .header("content-type", "application/json")
+-        .body(Full::new(Bytes::from(body.to_owned())))
+-        .unwrap()
+-}
+-
+ async fn body_json(resp: hyper::Response<hyper::body::Incoming>) -> serde_json::Value {
+     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+     serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("not JSON ({e}): {bytes:?}"))

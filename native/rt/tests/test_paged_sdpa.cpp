@@ -904,6 +904,103 @@ void test_write_first(const RealLayer3Tensors& t, const std::string& arch) {
     std::printf("write_first: %d (P, ctx, layout) cases bitwise equal to paged_sdpa and MLX, pool equal to the host write; faults refused\n", checked);
 }
 
+// Packet ATT: each row of paged_sdpa_streams is paged_sdpa of that sequence alone, byte for byte. Sequence i holds
+// tokens [off_i, off_i + ctx_i) of the real tensors, each in its own pages of one shared pool.
+void test_streams(const RealLayer3Tensors& t, const std::string& arch, const std::vector<std::vector<uint32_t>>& mixes,
+                  uint32_t P) {
+    const uint32_t slot_base = 64, page_floats = slot_base + 2 * P * uint32_t(t.Hkv * t.D) + 32;
+    int checked = 0;
+    for (const auto& ctxs : mixes) {
+        const int M = int(ctxs.size());
+        std::vector<std::vector<uint32_t>> tables;
+        uint32_t pages = 1;
+        for (const uint32_t ctx : ctxs) pages += (ctx + P - 1) / P;
+        std::vector<uint16_t> bits(size_t(pages) * page_floats, 0x7FC0u);  // NaN wherever no sequence wrote
+        uint32_t next = pages - 1;                                         // handed out downwards, never page 0
+        const auto k_bits = to_bf16_bits(t.k_all), v_bits = to_bf16_bits(t.v_all);
+        const size_t len = size_t(t.k_all.shape(1));
+        const auto off = [&](int i) { return uint32_t(i) * 3u; };
+        for (int i = 0; i < M; ++i) {
+            tables.emplace_back((ctxs[size_t(i)] + P - 1) / P);
+            for (uint32_t& page : tables.back()) page = next--;
+            for (uint32_t tok = 0; tok < ctxs[size_t(i)]; ++tok)
+                for (int h = 0; h < t.Hkv; ++h) {
+                    const size_t src = (size_t(h) * len + off(i) + tok) * size_t(t.D),
+                                 dst = size_t(tables.back()[tok / P]) * page_floats + slot_base +
+                                       (size_t(tok % P) * size_t(t.Hkv) + size_t(h)) * size_t(t.D);
+                    std::memcpy(&bits[dst], &k_bits[src], size_t(t.D) * 2);
+                    std::memcpy(&bits[dst + size_t(P) * size_t(t.Hkv * t.D)], &v_bits[src], size_t(t.D) * 2);
+                }
+        }
+        const mx::array pool(reinterpret_cast<const mx::bfloat16_t*>(bits.data()), mx::Shape{int(pages), int(page_floats)},
+                             mx::bfloat16);
+        for (const int fresh : {1, 2}) {  // 2: a step run before the last one's rows are in the pages
+            std::vector<mx::array> qs, ks, vs;
+            for (int i = 0; i < M; ++i) {
+                const int at = int(off(i) + ctxs[size_t(i)]);
+                const auto part = [&](const mx::array& a, int from, int to) {
+                    return mx::expand_dims(mx::slice(a, {0, from, 0}, {a.shape(0), to, t.D}), 0);
+                };
+                qs.push_back(part(t.q_all, at + fresh - 1, at + fresh));
+                ks.push_back(part(t.k_all, at, at + fresh));
+                vs.push_back(part(t.v_all, at, at + fresh));
+            }
+            const auto got = to_bf16_bits(rt::paged_sdpa_streams(
+                mx::concatenate(qs, 0), mx::concatenate(ks, 0), mx::concatenate(vs, 0),
+                rt::PagedKvStreams{&pool, tables, ctxs, P, page_floats, slot_base}, t.scale, arch));
+            const size_t row = size_t(t.Hq) * size_t(t.D);
+            for (int i = 0; i < M; ++i) {
+                const uint32_t ctx = ctxs[size_t(i)];
+                const std::vector<uint32_t> bt = tables[size_t(i)].empty() ? std::vector<uint32_t>{0} : tables[size_t(i)];
+                const mx::array table(bt.data(), mx::Shape{int(bt.size())}, mx::uint32);
+                const rt::PagedKvView kv{&pool, &table, ctx, P, page_floats, slot_base};
+                const auto alone = to_bf16_bits(rt::paged_sdpa(
+                    mx::contiguous(mx::squeeze(qs[size_t(i)], 0)), mx::contiguous(mx::squeeze(ks[size_t(i)], 0)),
+                    mx::contiguous(mx::squeeze(vs[size_t(i)], 0)), kv, t.scale,
+                    rt::paged_sdpa_select(arch, int(ctx) + fresh, t.Hq, t.Hkv, 1, t.D)));
+                char label[160];
+                std::snprintf(label, sizeof label, "streams row == paged_sdpa alone (M=%d row=%d ctx=%u new=%d P=%u)", M, i, ctx, fresh, P);
+                expect_true(std::memcmp(got.data() + size_t(i) * row, alone.data(), row * 2) == 0, label);
+                ++checked;
+            }
+        }
+        // A table one page short, and one that names a page the pool does not have, are refused before a launch.
+        const auto q1 = mx::zeros({M, t.Hq, 1, t.D}, mx::bfloat16), kv1 = mx::zeros({M, t.Hkv, 1, t.D}, mx::bfloat16);
+        for (const bool shorter : {true, false}) {
+            auto wrong = tables;
+            if (wrong.back().empty()) continue;
+            if (shorter) wrong.back().pop_back();
+            else wrong.back().back() = pages;
+            expect_throws_containing([&] {
+                (void)rt::paged_sdpa_streams(q1, kv1, kv1, rt::PagedKvStreams{&pool, wrong, ctxs, P, page_floats, slot_base},
+                                             t.scale, arch);
+            }, shorter ? "block_table too short" : "outside the pool", "streams bad block table");
+        }
+    }
+    std::printf("streams: %d rows bitwise equal to paged_sdpa of the sequence alone (P=%u); bad tables refused\n", checked, P);
+}
+
+// Packet ATT: one mx::fast::rope over rows with an offset each is the rope of each row with its own offset.
+void test_streams_rotation(const RealLayer3Tensors& t) {
+    const int M = 8;
+    const auto x = mx::contiguous(mx::reshape(mx::transpose(mx::slice(t.q_all, {0, 0, 0}, {t.Hq, M, t.D}), {1, 0, 2}),
+                                              {M, t.Hq, 1, t.D}));
+    int differ = 0;
+    for (int from = 0; from < 32768; from += M) {
+        std::vector<int> at(size_t(M), 0);
+        std::iota(at.begin(), at.end(), from);
+        const auto all = to_bf16_bits(mx::fast::rope(x, 64, false, 1e7f, 1.0f, mx::array(at.data(), mx::Shape{M}, mx::int32)));
+        const size_t row = size_t(t.Hq) * size_t(t.D);
+        for (int i = 0; i < M; ++i) {
+            const auto one = to_bf16_bits(mx::fast::rope(mx::contiguous(mx::slice(x, {i, 0, 0, 0}, {i + 1, t.Hq, 1, t.D})),
+                                                         64, false, 1e7f, 1.0f, at[size_t(i)]));
+            differ += std::memcmp(all.data() + size_t(i) * row, one.data(), row * 2) != 0;
+        }
+    }
+    expect_true(differ == 0, "rope of 8 rows == rope of each row (offsets 0..32767)");
+    std::printf("streams rotation: 32768 offsets, %d differ\n", differ);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "Usage: %s <path/to/Qwen3.5-0.8B-8bit/model.safetensors>\n", argv[0]);
@@ -922,6 +1019,16 @@ int main(int argc, char** argv) {
     test_gqa_head_split(tensors, arch);
     test_runs_parity_and_refusals(tensors, arch);
     test_write_first(tensors, arch);
+    for (const uint32_t P : {16u, 256u}) {
+        const std::vector<uint32_t> near{4100, 4095, 4096, 1023, 1024, P, P + 1, 0};
+        std::vector<std::vector<uint32_t>> mixes;
+        for (size_t m = 2; m <= near.size(); ++m) mixes.emplace_back(near.begin(), near.begin() + long(m));
+        mixes.push_back({8191, 5000, 4500, 6000});
+        mixes.push_back({P - 1, 1, 700, 3});
+        mixes.push_back({4097});
+        test_streams(tensors, arch, mixes, P);
+    }
+    test_streams_rotation(tensors);
     report_metal_pso_limits(arch);
 
     if (g_failed != 0) {

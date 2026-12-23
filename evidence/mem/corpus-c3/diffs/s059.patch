@@ -1,0 +1,85 @@
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..37cf5a0 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -127,6 +127,29 @@ pub fn recorder_path() -> PathBuf {
+     PathBuf::from(env!("CARGO_BIN_EXE_om-loop"))
+ }
+ 
++/// Runs `om-loop index` over `out` into `dir/telemetry.db`, once plain and
++/// once with `--verify`, asserting both succeed. Shared by the option suites
++/// that exercise indexing after a recorded run.
++pub fn indexed(dir: &TempDir, out: &Path) {
++    let db = dir.path().join("telemetry.db");
++    for flags in [&[][..], &["--verify"][..]] {
++        let done = Command::new(recorder_path())
++            .arg("index")
++            .args(flags)
++            .arg(&db)
++            .arg(out)
++            .output()
++            .unwrap();
++        assert!(
++            done.status.success(),
++            "status={} stdout={} stderr={}",
++            done.status,
++            String::from_utf8_lossy(&done.stdout),
++            String::from_utf8_lossy(&done.stderr)
++        );
++    }
++}
++
+ /// A running protocol peer (see `examples/protocol_peer.rs`): a real server
+ /// process serving one fixture per connection. It is stopped, by its own
+ /// handle, when dropped.
+diff --git a/crates/om-harness-model/tests/suite/loop2_options.rs b/crates/om-harness-model/tests/suite/loop2_options.rs
+index f8c8029..ebd3e72 100644
+--- a/crates/om-harness-model/tests/suite/loop2_options.rs
++++ b/crates/om-harness-model/tests/suite/loop2_options.rs
+@@ -140,21 +140,6 @@ fn the_hooks_option_records_the_readings_and_the_servers_request_id() {
+     indexed(&dir, &out);
+ }
+ 
+-/// `om-loop index` takes the run and `--verify` proves the file holds it.
+-fn indexed(dir: &TempDir, out: &Path) {
+-    let db = dir.path().join("telemetry.db");
+-    for flags in [&[][..], &["--verify"][..]] {
+-        let done = Command::new(recorder_path())
+-            .arg("index")
+-            .args(flags)
+-            .arg(&db)
+-            .arg(out)
+-            .output()
+-            .unwrap();
+-        ok(&done);
+-    }
+-}
+-
+ #[test]
+ fn the_build_tool_option_refuses_the_build_until_research_and_a_hypothesis_are_held() {
+     let peer = Peer::start(&[
+diff --git a/crates/om-harness-model/tests/suite/turn_options.rs b/crates/om-harness-model/tests/suite/turn_options.rs
+index d4b1c5b..4ecf0de 100644
+--- a/crates/om-harness-model/tests/suite/turn_options.rs
++++ b/crates/om-harness-model/tests/suite/turn_options.rs
+@@ -92,20 +92,6 @@ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+     (plan, log)
+ }
+ 
+-fn indexed(dir: &TempDir, out: &Path) {
+-    let db = dir.path().join("telemetry.db");
+-    for flags in [&[][..], &["--verify"][..]] {
+-        let done = Command::new(recorder_path())
+-            .arg("index")
+-            .args(flags)
+-            .arg(&db)
+-            .arg(out)
+-            .output()
+-            .unwrap();
+-        ok(&done);
+-    }
+-}
+-
+ /// H-TURN-9: the session through the command. Three yields: the first two
+ /// each deliver the next turn from the file, the third finds none and the
+ /// run ends `TurnsDone`. The chain, the replay, `run.txt` and telemetry

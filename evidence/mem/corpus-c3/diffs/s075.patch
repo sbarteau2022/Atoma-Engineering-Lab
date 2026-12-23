@@ -1,0 +1,84 @@
+diff --git a/crates/om-discover/tests/real_configs.rs b/crates/om-discover/tests/real_configs.rs
+index 4058221..bba5130 100644
+--- a/crates/om-discover/tests/real_configs.rs
++++ b/crates/om-discover/tests/real_configs.rs
+@@ -15,10 +15,12 @@
+ #[path = "../../om-intel/tests/real_models/mod.rs"]
+ mod real_models;
+ 
++use real_models::half_split;
++
+ use om_discover::{family_of, from_config_json};
+ use om_ir::model::{
+     Attention, Convention, Dtype, FamilyStatus, FfnKind, LayerDescription, LayerKind, Mixer,
+-    ModelDescription, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
++    ModelDescription, Origin, Position, RopeKind, RopeOrigin, Span,
+ };
+ 
+ const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");
+@@ -48,14 +50,6 @@ fn attention(l: &LayerDescription) -> Attention {
+     }
+ }
+ 
+-fn half_split(dims: u32, freq_dims: u32, partner_offset: u32) -> RotaryPairs {
+-    RotaryPairs {
+-        dims,
+-        freq_dims,
+-        layout: RopeLayout::HalfSplit { partner_offset },
+-    }
+-}
+-
+ #[test]
+ fn qwen3_6_is_a_gated_delta_hybrid_with_sparse_experts() {
+     let m = read(QWEN36);
+diff --git a/crates/om-discover/tests/real_facts.rs b/crates/om-discover/tests/real_facts.rs
+index f051c57..e6810bb 100644
+--- a/crates/om-discover/tests/real_facts.rs
++++ b/crates/om-discover/tests/real_facts.rs
+@@ -20,12 +20,16 @@
+ //! files into the model identity").
+ 
+ use om_discover::from_config_json;
++
++#[path = "../../om-intel/tests/real_models/mod.rs"]
++mod real_models;
++
+ use om_ir::core::Fact::{self, Known, NotApplicable, Unknown};
+ use om_ir::model::{
+     Convention, Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LayerKind, LogitSoftcap,
+-    ModelDescription, ModelFacts, PositionFacts, RopeFacts, RopeKind, RopeLayout, RopeScaling,
+-    RotaryPairs,
++    ModelDescription, ModelFacts, PositionFacts, RopeFacts, RopeKind, RopeScaling, RotaryPairs,
+ };
++use real_models::half_split;
+ use serde_json::Value;
+ use std::collections::{BTreeMap, BTreeSet};
+ 
+@@ -64,14 +68,6 @@ const EPS_1E6: u32 = 0x3586_37bd; // 1e-6
+ const EPS_1E5: u32 = 0x3727_c5ac; // 1e-5
+ const SCALE_128: u32 = 0x3db5_04f3; // 128^-0.5
+ 
+-fn half_split(dims: u32, freq_dims: u32, partner_offset: u32) -> RotaryPairs {
+-    RotaryPairs {
+-        dims,
+-        freq_dims,
+-        layout: RopeLayout::HalfSplit { partner_offset },
+-    }
+-}
+-
+ fn rope(kind: RopeKind, fraction: u32, pairs: RotaryPairs, theta: u32) -> Fact<PositionFacts> {
+     Known(PositionFacts::Rope(RopeFacts {
+         kind,
+diff --git a/crates/om-intel/tests/real_models/mod.rs b/crates/om-intel/tests/real_models/mod.rs
+index 2f5592c..ed660b6 100644
+--- a/crates/om-intel/tests/real_models/mod.rs
++++ b/crates/om-intel/tests/real_models/mod.rs
+@@ -39,7 +39,7 @@ const EPS_1E6: u32 = 0x3586_37bd; // 1e-6
+ const EPS_1E5: u32 = 0x3727_c5ac; // 1e-5
+ const SCALE_HEAD_128: u32 = 0x3db5_04f3; // 1 / sqrt(128)
+ 
+-fn half_split(dims: u32, freq_dims: u32, partner_offset: u32) -> RotaryPairs {
++pub fn half_split(dims: u32, freq_dims: u32, partner_offset: u32) -> RotaryPairs {
+     RotaryPairs {
+         dims,
+         freq_dims,

@@ -1,0 +1,216 @@
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..2cc7dc6 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -4,8 +4,10 @@
+ //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+ //! recorder").
+ 
++use om_harness::LoopLog;
+ use om_harness_model::{HttpConfig, HttpModelPort};
+ use om_ir::harness::Digest32;
++use om_ir::harness_loop::{EntryKind, TurnBody};
+ use sha2::{Digest, Sha256};
+ use std::io::{BufRead, BufReader};
+ use std::path::{Path, PathBuf};
+@@ -212,3 +214,14 @@ pub fn dead_base() -> String {
+     drop(listener);
+     format!("http://{addr}")
+ }
++
++/// The `TurnBody` entries of a verified log, in order.
++pub fn turns(log: &LoopLog) -> Vec<TurnBody> {
++    log.entries()
++        .iter()
++        .filter_map(|e| match &e.body().kind {
++            EntryKind::Turn(t) => Some(t.clone()),
++            _ => None,
++        })
++        .collect()
++}
+diff --git a/crates/om-harness-model/tests/suite/ctx1b_options.rs b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+index 152316e..59b8409 100644
+--- a/crates/om-harness-model/tests/suite/ctx1b_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+@@ -16,7 +16,7 @@ use super::common::*;
+ use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+-    CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan, ResetBody, ResetPolicy, TurnBody,
++    CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan, ResetBody, ResetPolicy,
+ };
+ use om_telemetry::DecisionKind;
+ use std::path::{Path, PathBuf};
+@@ -84,18 +84,6 @@ fn resets(log: &LoopLog) -> Vec<ResetBody> {
+         .collect()
+ }
+ 
+-fn turns(log: &LoopLog) -> Vec<TurnBody> {
+-    log.entries()
+-        .iter()
+-        .filter_map(|e| {
+-            let EntryKind::Turn(t) = &e.body().kind else {
+-                return None;
+-            };
+-            Some(t.clone())
+-        })
+-        .collect()
+-}
+-
+ fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+     format!("call\t{id}\t{tool}\t{args}")
+ }
+diff --git a/crates/om-harness-model/tests/suite/ctx2_options.rs b/crates/om-harness-model/tests/suite/ctx2_options.rs
+index 27172c3..37f56b5 100644
+--- a/crates/om-harness-model/tests/suite/ctx2_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx2_options.rs
+@@ -19,7 +19,7 @@ use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
+ use om_harness_model::DirWorkspace;
+ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+-    Disposition, EntryKind, Exclusion, GraphPolicy, HandedBody, LoopPlan, TurnBody, WorkspaceRef,
++    Disposition, EntryKind, Exclusion, GraphPolicy, HandedBody, LoopPlan, WorkspaceRef,
+ };
+ use om_telemetry::DecisionKind;
+ use std::path::{Path, PathBuf};
+@@ -75,18 +75,6 @@ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+     (plan, log)
+ }
+ 
+-fn turns(log: &LoopLog) -> Vec<TurnBody> {
+-    log.entries()
+-        .iter()
+-        .filter_map(|e| {
+-            let EntryKind::Turn(t) = &e.body().kind else {
+-                return None;
+-            };
+-            Some(t.clone())
+-        })
+-        .collect()
+-}
+-
+ fn handed(log: &LoopLog) -> Vec<HandedBody> {
+     log.entries()
+         .iter()
+diff --git a/crates/om-harness-model/tests/suite/har_args.rs b/crates/om-harness-model/tests/suite/har_args.rs
+index e678743..6949dc0 100644
+--- a/crates/om-harness-model/tests/suite/har_args.rs
++++ b/crates/om-harness-model/tests/suite/har_args.rs
+@@ -14,8 +14,7 @@ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+-    ArgFault, CallRefusal, Disposition, EntryKind, LoopPlan, NoticeRole, TurnBody,
+-    LOOP_PLAN_VERSION_LIVE,
++    ArgFault, CallRefusal, Disposition, LoopPlan, NoticeRole, LOOP_PLAN_VERSION_LIVE,
+ };
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+@@ -71,16 +70,6 @@ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+     (plan, log)
+ }
+ 
+-fn turns(log: &LoopLog) -> Vec<TurnBody> {
+-    log.entries()
+-        .iter()
+-        .filter_map(|e| match &e.body().kind {
+-            EntryKind::Turn(t) => Some(t.clone()),
+-            _ => None,
+-        })
+-        .collect()
+-}
+-
+ /// A disposition without the executor's identity, which names the run
+ /// folder's path.
+ fn placeless(d: &Disposition) -> Disposition {
+diff --git a/crates/om-harness-model/tests/suite/har_live.rs b/crates/om-harness-model/tests/suite/har_live.rs
+index b5f6369..74727f1 100644
+--- a/crates/om-harness-model/tests/suite/har_live.rs
++++ b/crates/om-harness-model/tests/suite/har_live.rs
+@@ -11,9 +11,7 @@
+ use super::common::*;
+ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+-use om_ir::harness_loop::{
+-    CallRefusal, Disposition, EntryKind, LoopPlan, NoticeRole, SkipCause, TurnBody, TurnShape,
+-};
++use om_ir::harness_loop::{CallRefusal, Disposition, LoopPlan, NoticeRole, SkipCause, TurnShape};
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+ use std::time::Instant;
+@@ -65,16 +63,6 @@ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+     (plan, log)
+ }
+ 
+-fn turns(log: &LoopLog) -> Vec<TurnBody> {
+-    log.entries()
+-        .iter()
+-        .filter_map(|e| match &e.body().kind {
+-            EntryKind::Turn(t) => Some(t.clone()),
+-            _ => None,
+-        })
+-        .collect()
+-}
+-
+ fn count(hay: &[u8], needle: &[u8]) -> usize {
+     hay.windows(needle.len()).filter(|w| *w == needle).count()
+ }
+diff --git a/crates/om-harness-model/tests/suite/hw1_options.rs b/crates/om-harness-model/tests/suite/hw1_options.rs
+index 06343fb..8d61de1 100644
+--- a/crates/om-harness-model/tests/suite/hw1_options.rs
++++ b/crates/om-harness-model/tests/suite/hw1_options.rs
+@@ -15,7 +15,7 @@ use om_harness::{
+ use om_harness_mcp::{file_sha256, verify_manifest_json};
+ use om_harness_model::{HttpConfig, HttpModelPort};
+ use om_ir::harness::{Digest32, Dispatch, Ended};
+-use om_ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget, TurnBody};
++use om_ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget};
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+ 
+@@ -66,16 +66,6 @@ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+     (plan, log)
+ }
+ 
+-fn turns(log: &LoopLog) -> Vec<TurnBody> {
+-    log.entries()
+-        .iter()
+-        .filter_map(|e| match &e.body().kind {
+-            EntryKind::Turn(t) => Some(t.clone()),
+-            _ => None,
+-        })
+-        .collect()
+-}
+-
+ fn run_txt(out: &Path) -> String {
+     std::fs::read_to_string(out.join("run.txt")).unwrap()
+ }
+diff --git a/crates/om-harness-model/tests/suite/loop2_options.rs b/crates/om-harness-model/tests/suite/loop2_options.rs
+index f8c8029..46b3672 100644
+--- a/crates/om-harness-model/tests/suite/loop2_options.rs
++++ b/crates/om-harness-model/tests/suite/loop2_options.rs
+@@ -12,7 +12,6 @@ use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan, NoteKind,
+-    TurnBody,
+ };
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+@@ -65,16 +64,6 @@ fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+     (plan, log)
+ }
+ 
+-fn turns(log: &LoopLog) -> Vec<TurnBody> {
+-    log.entries()
+-        .iter()
+-        .filter_map(|e| match &e.body().kind {
+-            EntryKind::Turn(t) => Some(t.clone()),
+-            _ => None,
+-        })
+-        .collect()
+-}
+-
+ fn run_txt(out: &Path) -> String {
+     std::fs::read_to_string(out.join("run.txt")).unwrap()
+ }

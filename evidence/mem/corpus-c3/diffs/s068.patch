@@ -1,0 +1,117 @@
+diff --git a/crates/om-sched/src/machine.rs b/crates/om-sched/src/machine.rs
+index 748dd84..cf6163d 100644
+--- a/crates/om-sched/src/machine.rs
++++ b/crates/om-sched/src/machine.rs
+@@ -469,11 +469,7 @@ fn eff_chunk(cfg: &SchedulerConfig) -> u32 {
+     }
+ }
+ 
+-fn validate_open(
+-    cfg: &SchedulerConfig,
+-    pages: &[PageRef],
+-    snapshots: &[SnapRef],
+-) -> Result<(), Refusal> {
++fn validate_open_prefix_index(cfg: &SchedulerConfig) -> Result<(), Refusal> {
+     if cfg.prefix_index == PrefixIndex::Dag && (!cfg.prefix_cache || cfg.persist) {
+         return Err(Refusal::new(
+             RefusalKind::ConfigPrefixIndex,
+@@ -481,6 +477,10 @@ fn validate_open(
+             [u64::from(cfg.prefix_cache), u64::from(cfg.persist), 0],
+         ));
+     }
++    Ok(())
++}
++
++fn validate_open_dag_budget(cfg: &SchedulerConfig) -> Result<(), Refusal> {
+     // A planned chunk is never trimmed, and decodes are planned first, so a
+     // budget below chunk + (max_running - 1) can hold a prompt back while
+     // other requests decode (outside review of DAG-2a, N1). Refused here.
+@@ -498,6 +498,10 @@ fn validate_open(
+             ],
+         ));
+     }
++    Ok(())
++}
++
++fn validate_open_page_tokens(cfg: &SchedulerConfig) -> Result<(), Refusal> {
+     if cfg.page_tokens == 0 || !cfg.page_tokens.is_power_of_two() {
+         return Err(Refusal::new(
+             RefusalKind::ConfigPageTokens,
+@@ -505,6 +509,10 @@ fn validate_open(
+             [u64::from(cfg.page_tokens), 0, 0],
+         ));
+     }
++    Ok(())
++}
++
++fn validate_open_limits(cfg: &SchedulerConfig) -> Result<(), Refusal> {
+     let cap = MAX_SEQS_PER_PLAN as u64;
+     if cfg.max_running == 0
+         || cfg.max_seqs_per_step == 0
+@@ -521,6 +529,10 @@ fn validate_open(
+             ],
+         ));
+     }
++    Ok(())
++}
++
++fn validate_open_budget(cfg: &SchedulerConfig) -> Result<(), Refusal> {
+     if cfg.token_budget == 0
+         || cfg.prefill_chunk == 0
+         || cfg.vocab_size == 0
+@@ -537,9 +549,21 @@ fn validate_open(
+             ],
+         ));
+     }
++    Ok(())
++}
++
++fn validate_open_queue(cfg: &SchedulerConfig) -> Result<(), Refusal> {
+     if cfg.max_waiting == 0 {
+         return Err(Refusal::new(RefusalKind::ConfigQueue, 0, [0, 0, 0]));
+     }
++    Ok(())
++}
++
++fn validate_open_pool(
++    cfg: &SchedulerConfig,
++    pages: &[PageRef],
++    snapshots: &[SnapRef],
++) -> Result<(), Refusal> {
+     let free_pages: BTreeSet<_> = pages.iter().map(|&p| pkey(p)).collect();
+     let free_snaps: BTreeSet<_> = snapshots.iter().map(|&s| skey(s)).collect();
+     let bad_pool = free_pages.len() != pages.len()
+@@ -559,6 +583,10 @@ fn validate_open(
+             [pages.len() as u64, snapshots.len() as u64, 0],
+         ));
+     }
++    Ok(())
++}
++
++fn validate_open_recurrent(cfg: &SchedulerConfig, snapshots: &[SnapRef]) -> Result<(), Refusal> {
+     if cfg.has_recurrent && snapshots.len() < 2 {
+         return Err(Refusal::new(
+             RefusalKind::ConfigRecurrentSnapshots,
+@@ -591,6 +619,22 @@ fn validate_open(
+     Ok(())
+ }
+ 
++fn validate_open(
++    cfg: &SchedulerConfig,
++    pages: &[PageRef],
++    snapshots: &[SnapRef],
++) -> Result<(), Refusal> {
++    validate_open_prefix_index(cfg)?;
++    validate_open_dag_budget(cfg)?;
++    validate_open_page_tokens(cfg)?;
++    validate_open_limits(cfg)?;
++    validate_open_budget(cfg)?;
++    validate_open_queue(cfg)?;
++    validate_open_pool(cfg, pages, snapshots)?;
++    validate_open_recurrent(cfg, snapshots)?;
++    Ok(())
++}
++
+ impl SchedulerCore {
+     /// Opens a core over a pool and seals the opening input. `pages` and
+     /// `snapshots` are every engine page and snapshot this scheduler may use,

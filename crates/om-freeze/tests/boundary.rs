@@ -7,6 +7,8 @@
 //!
 //! Provenance: written in this repository (packets H-1, K-3 and K-8, ONE_MIND.md §8.4.5, §8.4.6).
 
+mod common;
+use common::*;
 use om_freeze::boundary::{
     check_boundary, check_boundary_paths, check_boundary_with_doc, read_layout,
     Finding as BoundaryFinding,
@@ -592,21 +594,4 @@ fn k3_a_constructed_tree_reports_each_kind_of_finding() {
         ],
         "{findings:?}"
     );
-}
-
-/// Walk up from this test file to find the workspace `Cargo.toml` that lists
-/// `crates/om-freeze` as a member.
-fn workspace_root() -> PathBuf {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    loop {
-        if dir.join("Cargo.toml").exists() {
-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-            if body.contains("crates/om-freeze") {
-                return dir;
-            }
-        }
-        if !dir.pop() {
-            panic!("could not find workspace root");
-        }
-    }
 }

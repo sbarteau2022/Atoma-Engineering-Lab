@@ -1,0 +1,20 @@
+outcome: Finished
+turns: 51
+tool_calls: 32
+tokens_reported: 961465
+http_exchanges: 51
+log_head: c1b4580e14ad1e96d7c6f35fee3ead29721ead505270072b6e5cf6c744640b1a
+plan_digest: d6ed28086e0a425b7896f9e7760d608f6c265d84f6a1f73957345cf7a4856aa0
+lane: class=0 agent=none workflow=6575829873613925846
+replay: the same chain
+wall_millis: 2400000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 2400000 + 1000 + 30000 = 2431000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+code_graph: sha256=9ba131885f5cb8bfd57b8360994f8a141919c79dfe715d13908ae40fb9df6aff files=784 file_level_only=314
+code_c_family: not read (this build has no c-family feature): 130 C-family files are at file level only
+frontier: this run opens no goal
+summary (FinishClaim): Refactored `ReceiptBody::encode_into` in crates/om-ir/src/regulator.rs by extracting the event-payload encoding into `EventBody::encode_into` and then into per-body methods: `AdmitBody::encode_into`, `ObserveBody::encode_into`, `SkipBody::encode_into`, `ReleaseBody::encode_into`, `ProposeBody::encode_into`, `OutcomeBody::encode_into`, `ScoredBody::encode_into`, and `DecideBody::encode_into`. `ReceiptBody::encode_into` now writes only the receipt header and delegates the event. All methods keep the signature `pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S)`. Tests, clippy, and fmt pass; callers (om-regulator, om-harness) are unchanged. Nothing left undone.
+failed_attempts: 0
+faults: 0

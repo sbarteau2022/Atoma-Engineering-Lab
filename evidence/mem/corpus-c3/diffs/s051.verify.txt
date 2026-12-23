@@ -1,0 +1,6 @@
+diff_files 1 insertions_deletions  1 file changed, 37 insertions(+), 3 deletions(-)
+PASS cargo check -p om-harness --all-targets
+PASS cargo test -p om-harness
+PASS cargo clippy -p om-harness --all-targets -- -D warnings
+PASS cargo fmt -p om-harness -- --check
+fn_lines_after 16

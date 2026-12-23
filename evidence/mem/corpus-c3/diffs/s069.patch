@@ -1,0 +1,282 @@
+diff --git a/crates/om-harness/src/agent/mod.rs b/crates/om-harness/src/agent/mod.rs
+index 7fe9101..9508209 100644
+--- a/crates/om-harness/src/agent/mod.rs
++++ b/crates/om-harness/src/agent/mod.rs
+@@ -63,7 +63,15 @@ pub use run::{
+ pub use sitrep::{
+     facts as sitrep_facts, facts_from_folder as sitrep_facts_from_folder,
+     readback as sitrep_readback, render as sitrep_render, verify as sitrep_verify,
+-    verify_folder as sitrep_verify_folder, Rendered, Restated, RestatedAttempt, RestatedGate,
+-    RestatedGoal, SitrepFacts,
++    verify_archives as sitrep_verify_archives, verify_attempts as sitrep_verify_attempts,
++    verify_calls as sitrep_verify_calls, verify_chain as sitrep_verify_chain,
++    verify_commands as sitrep_verify_commands, verify_folder as sitrep_verify_folder,
++    verify_gates as sitrep_verify_gates, verify_goal as sitrep_verify_goal,
++    verify_hooks as sitrep_verify_hooks, verify_memory as sitrep_verify_memory,
++    verify_model_failures as sitrep_verify_model_failures, verify_open as sitrep_verify_open,
++    verify_phases as sitrep_verify_phases, verify_plan as sitrep_verify_plan,
++    verify_policy as sitrep_verify_policy, verify_resets as sitrep_verify_resets,
++    verify_standing as sitrep_verify_standing, verify_user_turns as sitrep_verify_user_turns,
++    Rendered, Restated, RestatedAttempt, RestatedGate, RestatedGoal, SitrepFacts,
+ };
+ pub use workspace::{file_key, ListFault, Listing, WorkspaceFault, WorkspacePort};
+diff --git a/crates/om-harness/src/agent/sitrep.rs b/crates/om-harness/src/agent/sitrep.rs
+index 8d25475..f697ee6 100644
+--- a/crates/om-harness/src/agent/sitrep.rs
++++ b/crates/om-harness/src/agent/sitrep.rs
+@@ -4512,13 +4512,51 @@ pub fn verify<S: DeliverableStore + ?Sized>(
+     store: &S,
+ ) -> Result<(), OmError> {
+     let d = facts(log, plan, store)?;
+-    same!("chain", held, d, head, entries);
+-    same!("goal", held.goal, d.goal, text, digest, at, shown_at);
+-    same!("plan", held.plan, d.plan, digest, model, window, at);
++    verify_chain(held, &d)?;
++    verify_goal(held, &d)?;
++    verify_plan(held, &d)?;
++    verify_standing(held, &d)?;
++    verify_calls(held, &d)?;
++    verify_model_failures(held, &d)?;
++    verify_gates(held, &d)?;
++    verify_commands(held, &d)?;
++    verify_archives(held, &d)?;
++    verify_open(held, &d)?;
++    verify_policy(held, &d)?;
++    verify_user_turns(held, &d)?;
++    verify_phases(held, &d)?;
++    verify_attempts(held, &d)?;
++    verify_memory(held, &d)?;
++    verify_hooks(held, &d)?;
++    verify_resets(held, &d)?;
++    // Every field is compared above; this is the whole value, so a field
++    // added to the facts and left out of the lists above still fails here.
++    if *held != d {
++        return Err(differ("facts".to_string()));
++    }
++    Ok(())
++}
++
++pub fn verify_chain(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same!("chain", held, derived, head, entries);
++    Ok(())
++}
++
++pub fn verify_goal(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same!("goal", held.goal, derived.goal, text, digest, at, shown_at);
++    Ok(())
++}
++
++pub fn verify_plan(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same!("plan", held.plan, derived.plan, digest, model, window, at);
++    Ok(())
++}
++
++pub fn verify_standing(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
+     same!(
+         "standing",
+         held.standing,
+-        d.standing,
++        derived.standing,
+         turns_used,
+         turns_max,
+         tool_calls_used,
+@@ -4538,29 +4576,54 @@ pub fn verify<S: DeliverableStore + ?Sized>(
+         stalled_total,
+         stall_limit
+     );
+-    same_list("calls", &held.calls, &d.calls, |n, h, d| {
++    Ok(())
++}
++
++pub fn verify_calls(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same_list("calls", &held.calls, &derived.calls, |n, h, d| {
+         same!(n, h, d, turn, index, tool, id, args, shown, outcome, at);
+         Ok(())
+     })?;
++    Ok(())
++}
++
++pub fn verify_model_failures(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
+     same_list(
+         "model_failures",
+         &held.model_failures,
+-        &d.model_failures,
++        &derived.model_failures,
+         |n, h, d| {
+             same!(n, h, d, turn, attempt, kind, gave_up, at);
+             Ok(())
+         },
+     )?;
+-    same!("gates", held.gates, d.gates, finish_tool, verifier);
+-    same_list("gates.rows", &held.gates.rows, &d.gates.rows, |n, h, d| {
+-        same!(n, h, d, attempt, turn, call, detail, at);
+-        Ok(())
+-    })?;
+-    same_list("commands", &held.commands, &d.commands, |n, h, d| {
++    Ok(())
++}
++
++pub fn verify_gates(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same!("gates", held.gates, derived.gates, finish_tool, verifier);
++    same_list(
++        "gates.rows",
++        &held.gates.rows,
++        &derived.gates.rows,
++        |n, h, d| {
++            same!(n, h, d, attempt, turn, call, detail, at);
++            Ok(())
++        },
++    )?;
++    Ok(())
++}
++
++pub fn verify_commands(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same_list("commands", &held.commands, &derived.commands, |n, h, d| {
+         same!(n, h, d, turn, index, args, command, intent_at, at);
+         Ok(())
+     })?;
+-    same_list("archives", &held.archives, &d.archives, |n, h, d| {
++    Ok(())
++}
++
++pub fn verify_archives(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same_list("archives", &held.archives, &derived.archives, |n, h, d| {
+         same!(
+             n,
+             h,
+@@ -4576,11 +4639,19 @@ pub fn verify<S: DeliverableStore + ?Sized>(
+         );
+         Ok(())
+     })?;
+-    same_list("open", &held.open, &d.open, |_, _, _| Ok(()))?;
++    Ok(())
++}
++
++pub fn verify_open(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same_list("open", &held.open, &derived.open, |_, _, _| Ok(()))?;
++    Ok(())
++}
++
++pub fn verify_policy(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
+     same!(
+         "policy",
+         held.policy,
+-        d.policy,
++        derived.policy,
+         hooks,
+         phases,
+         stall_limit,
+@@ -4589,16 +4660,33 @@ pub fn verify<S: DeliverableStore + ?Sized>(
+         turns,
+         at
+     );
+-    same_list("user_turns", &held.user_turns, &d.user_turns, |n, h, d| {
+-        same!(n, h, d, index, after_turn, text, digest, from, at);
+-        Ok(())
+-    })?;
++    Ok(())
++}
++
++pub fn verify_user_turns(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same_list(
++        "user_turns",
++        &held.user_turns,
++        &derived.user_turns,
++        |n, h, d| {
++            same!(n, h, d, index, after_turn, text, digest, from, at);
++            Ok(())
++        },
++    )?;
++    Ok(())
++}
++
++pub fn verify_phases(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
+     for (name, h, r) in [
+-        ("phases.research", &held.phases.research, &d.phases.research),
++        (
++            "phases.research",
++            &held.phases.research,
++            &derived.phases.research,
++        ),
+         (
+             "phases.hypotheses",
+             &held.phases.hypotheses,
+-            &d.phases.hypotheses,
++            &derived.phases.hypotheses,
+         ),
+     ] {
+         same_list(name, h, r, |n, h, d| {
+@@ -4606,8 +4694,12 @@ pub fn verify<S: DeliverableStore + ?Sized>(
+             Ok(())
+         })?;
+     }
+-    same!("phases", held.phases, d.phases, missing);
+-    same_list("attempts", &held.attempts, &d.attempts, |n, h, d| {
++    same!("phases", held.phases, derived.phases, missing);
++    Ok(())
++}
++
++pub fn verify_attempts(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same_list("attempts", &held.attempts, &derived.attempts, |n, h, d| {
+         same!(
+             n,
+             h,
+@@ -4631,29 +4723,41 @@ pub fn verify<S: DeliverableStore + ?Sized>(
+         );
+         Ok(())
+     })?;
+-    same_list("memory", &held.memory, &d.memory, |n, h, d| {
++    Ok(())
++}
++
++pub fn verify_memory(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same_list("memory", &held.memory, &derived.memory, |n, h, d| {
+         same!(n, h, d, op, turn, call, text, memory, answer, at);
+         Ok(())
+     })?;
++    Ok(())
++}
++
++pub fn verify_hooks(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
+     same_list(
+         "hooks.served",
+         &held.hooks.served,
+-        &d.hooks.served,
++        &derived.hooks.served,
+         |n, h, d| {
+             same!(n, h, d, turn, attempt, request_id, at);
+             Ok(())
+         },
+     )?;
+     for (name, h, r) in [
+-        ("hooks.model", &held.hooks.model, &d.hooks.model),
+-        ("hooks.tools", &held.hooks.tools, &d.hooks.tools),
++        ("hooks.model", &held.hooks.model, &derived.hooks.model),
++        ("hooks.tools", &held.hooks.tools, &derived.hooks.tools),
+     ] {
+         same_list(name, h, r, |n, h, d| {
+             same!(n, h, d, turn, index, millis, from, to);
+             Ok(())
+         })?;
+     }
+-    same_list("resets", &held.resets, &d.resets, |n, h, d| {
++    Ok(())
++}
++
++pub fn verify_resets(held: &SitrepFacts, derived: &SitrepFacts) -> Result<(), OmError> {
++    same_list("resets", &held.resets, &derived.resets, |n, h, d| {
+         same!(
+             n,
+             h,
+@@ -4676,11 +4780,6 @@ pub fn verify<S: DeliverableStore + ?Sized>(
+         );
+         Ok(())
+     })?;
+-    // Every field is compared above; this is the whole value, so a field
+-    // added to the facts and left out of the lists above still fails here.
+-    if *held != d {
+-        return Err(differ("facts".to_string()));
+-    }
+     Ok(())
+ }
+ 

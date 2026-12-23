@@ -1,0 +1,6 @@
+diff_files 1 insertions_deletions  1 file changed, 26 insertions(+), 2 deletions(-)
+PASS cargo check -p om-discover --all-targets
+PASS cargo test -p om-discover
+PASS cargo clippy -p om-discover --all-targets -- -D warnings
+PASS cargo fmt -p om-discover -- --check
+fn_lines_after 5

@@ -295,6 +295,10 @@ pub struct MlxSettings {
     /// One timing line per sequence step on stderr. Not a measurement.
     pub profile: bool,
     pub test_arm: TestArm,
+    /// The math the engine is created with (ABI v4, packet FX-5a). `Fixed`
+    /// is taken only here; `Library`, `Pinned` and `Exact` may still be
+    /// changed by `set_math` before the first step.
+    pub math: Math,
     /// Tensor-name prefixes of towers the executor does not run. A tensor
     /// outside the weights' prefix and under none of these is refused.
     pub ignored_prefixes: Vec<String>,
@@ -351,6 +355,24 @@ pub enum Math {
     /// Pinned math plus the exact quantized matrix-vector product in every
     /// quantized product of the step (packet T-S1d, ONE_MIND 3.4.5.4).
     Exact,
+    /// The whole step in block fixed point (packet FX-5a, ONE_MIND 3.4.5.5):
+    /// integer sums and one defined rounding an op, so the tokens and the
+    /// K/V and state bytes do not depend on the device. Chosen at creation
+    /// (`MlxSettings::math`) and never changed after; the pools then hold
+    /// fixed-point words, so the float page and snapshot calls are refused.
+    Fixed,
+}
+
+impl Math {
+    /// The `RT_MATH_*` code.
+    pub const fn code(self) -> u32 {
+        match self {
+            Math::Library => abi::RT_MATH_LIBRARY,
+            Math::Pinned => abi::RT_MATH_PINNED,
+            Math::Exact => abi::RT_MATH_EXACT,
+            Math::Fixed => abi::RT_MATH_FIXED,
+        }
+    }
 }
 
 /// How a verify pass keeps the gated-delta state of its rows (packet
@@ -1704,6 +1726,8 @@ impl Engine {
                 )
             })?,
             test_arm: settings.test_arm.code(),
+            math: settings.math.code(),
+            reserved: 0,
             ignored_prefixes: if pointers.is_empty() {
                 std::ptr::null()
             } else {
@@ -1961,12 +1985,7 @@ impl Engine {
     /// that has no pinned math.
     pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
         let mut err = blank_error();
-        let raw = match mode {
-            Math::Library => abi::RT_MATH_LIBRARY,
-            Math::Pinned => abi::RT_MATH_PINNED,
-            Math::Exact => abi::RT_MATH_EXACT,
-        };
-        let status = sys::set_math(&mut self.handle, raw, &mut err);
+        let status = sys::set_math(&mut self.handle, mode.code(), &mut err);
         if status != abi::RT_OK {
             return Err(engine_error("set_math", status, &err));
         }
@@ -1984,6 +2003,7 @@ impl Engine {
             abi::RT_MATH_LIBRARY => Math::Library,
             abi::RT_MATH_PINNED => Math::Pinned,
             abi::RT_MATH_EXACT => Math::Exact,
+            abi::RT_MATH_FIXED => Math::Fixed,
             other => {
                 return Err(OmError::Refused(format!(
                     "engine.math_stats: the engine reports a math this crate does not know (mode={other})"
@@ -2487,10 +2507,58 @@ impl Engine {
             pending.seq_ids.len() + pending.drafts,
             pending.logits_floats,
         );
+        self.await_collect_detail(&pending, &mut result, &mut err)?;
+        let logits_floats = pending.logits_floats;
+        let capture = if self.capture {
+            Some(self.take_capture(&pending).map_err(RunFailure::Binding)?)
+        } else {
+            None
+        };
+        let r = &result.result;
+        self.check_result_identity(&pending, &result)?;
+        let failed_step = r.status != abi::RT_OK;
+        // A failed step may return fewer logits than it was asked for; the
+        // count is checked only for a step that succeeded.
+        if !failed_step {
+            self.check_logits_count(&pending, &result, logits_floats)?;
+        }
+        let seqs = self.build_seqs(&pending, &result)?;
+        let logits = if failed_step {
+            Vec::new()
+        } else {
+            result.logits[..logits_floats].to_vec()
+        };
+        Ok(StepReport {
+            plan_id: r.plan_id,
+            status: r.status,
+            failure: message(&result.detail.failure),
+            seqs,
+            logits,
+            receipt_sha256: r.receipt_sha256,
+            encode_ns: r.encode_ns,
+            gpu_ns: r.gpu_ns,
+            timeline: Timeline {
+                submit_ns: result.detail.submit_ns,
+                start_ns: result.detail.start_ns,
+                exec_end_ns: result.detail.exec_end_ns,
+                done_ns: result.detail.done_ns,
+            },
+            capture,
+        })
+    }
+
+    /// Waits for `sys::collect_detail` to report the step finished, polling
+    /// with the collect deadline. Returns `RunFailure::Binding` on timeout and
+    /// `RunFailure::Engine` on any other non-OK status.
+    fn await_collect_detail(
+        &mut self,
+        pending: &Pending,
+        result: &mut ResultBuf,
+        err: &mut abi::rt_error,
+    ) -> Result<(), RunFailure> {
         let started = Instant::now();
         loop {
-            let status =
-                sys::collect_detail(&mut self.handle, pending.ticket, &mut result, &mut err);
+            let status = sys::collect_detail(&mut self.handle, pending.ticket, result, err);
             match status {
                 abi::RT_OK => break,
                 abi::RT_NOT_READY => {
@@ -2512,17 +2580,21 @@ impl Engine {
                     return Err(RunFailure::Engine(EngineRefusal {
                         site: "collect",
                         status: other,
-                        message: message(&err),
+                        message: message(err),
                     }))
                 }
             }
         }
-        let logits_floats = pending.logits_floats;
-        let capture = if self.capture {
-            Some(self.take_capture(&pending).map_err(RunFailure::Binding)?)
-        } else {
-            None
-        };
+        Ok(())
+    }
+
+    /// Checks that the collected result belongs to the submitted plan: same
+    /// plan id and the same number of sequences.
+    fn check_result_identity(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+    ) -> Result<(), RunFailure> {
         let r = &result.result;
         if r.plan_id != pending.plan_id || r.seq_count as usize != pending.seq_ids.len() {
             return Err(RunFailure::Binding(refuse(
@@ -2537,10 +2609,19 @@ impl Engine {
                 ),
             )));
         }
-        let failed_step = r.status != abi::RT_OK;
-        // A failed step may return fewer logits than it was asked for; the
-        // count is checked only for a step that succeeded.
-        if !failed_step && r.logits_count != logits_floats as u64 {
+        Ok(())
+    }
+
+    /// Checks that a successful step returned the number of logits the plan
+    /// asked for.
+    fn check_logits_count(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+        logits_floats: usize,
+    ) -> Result<(), RunFailure> {
+        let r = &result.result;
+        if r.logits_count != logits_floats as u64 {
             return Err(RunFailure::Binding(refuse(
                 "run",
                 "the engine returned another number of logits than the plan asked for",
@@ -2550,6 +2631,17 @@ impl Engine {
                 ),
             )));
         }
+        Ok(())
+    }
+
+    /// Builds the per-sequence reports, slicing each sequence's tokens out of
+    /// the returned token buffer and validating their range.
+    fn build_seqs(
+        &self,
+        pending: &Pending,
+        result: &ResultBuf,
+    ) -> Result<Vec<SeqReport>, RunFailure> {
+        let r = &result.result;
         let mut seqs = Vec::with_capacity(pending.seq_ids.len());
         for (planned, got) in pending.seq_ids.iter().zip(&result.seqs) {
             if got.seq_id != *planned {
@@ -2593,28 +2685,7 @@ impl Engine {
                 snapshot_out: SnapshotId::from_raw(got.snapshot_out),
             });
         }
-        let logits = if failed_step {
-            Vec::new()
-        } else {
-            result.logits[..logits_floats].to_vec()
-        };
-        Ok(StepReport {
-            plan_id: r.plan_id,
-            status: r.status,
-            failure: message(&result.detail.failure),
-            seqs,
-            logits,
-            receipt_sha256: r.receipt_sha256,
-            encode_ns: r.encode_ns,
-            gpu_ns: r.gpu_ns,
-            timeline: Timeline {
-                submit_ns: result.detail.submit_ns,
-                start_ns: result.detail.start_ns,
-                exec_end_ns: result.detail.exec_end_ns,
-                done_ns: result.detail.done_ns,
-            },
-            capture,
-        })
+        Ok(seqs)
     }
 
     /// Reads every page and snapshot `pending` may have written from the

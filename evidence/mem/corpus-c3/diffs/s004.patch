@@ -1,0 +1,206 @@
+diff --git a/crates/om-discover/src/weights.rs b/crates/om-discover/src/weights.rs
+index b526972..d5ecdcf 100644
+--- a/crates/om-discover/src/weights.rs
++++ b/crates/om-discover/src/weights.rs
+@@ -15,7 +15,7 @@
+ 
+ use crate::cfg::{as_object, as_str, as_u32, parse, present, refuse, show, Cfg, Obj};
+ use crate::checkpoint::{read_text, weight_files};
+-use crate::family::{weights_defaults, WEIGHTS_FAMILY_TYPES};
++use crate::family::{weights_defaults, WeightsDefaults, WEIGHTS_FAMILY_TYPES};
+ use crate::safetensors::read_header;
+ use om_engine_sys::weights::{
+     GatedDeltaGeometry, MoeGeometry, QuantRule, TensorNaming, WeightsDesc,
+@@ -50,6 +50,42 @@ pub fn weights_from_config(
+     let root_type = present(c.root, "model_type")
+         .map(|v| as_str("model_type", v))
+         .transpose()?;
++    check_supported_family(model_type, root_type)?;
++    check_sparse_layout(&c)?;
++    let prefix = tensor_name_prefix(tensor_names)?;
++    if shards.is_empty() {
++        return Err(refuse("shards", "no .safetensors shards", "shards=0"));
++    }
++
++    let (quant_group_size, quant_bits, quant_rules) = read_quantization(&c)?;
++
++    let defaults = weights_defaults(model_type, root_type);
++    let moe = read_moe(&c, &defaults)?;
++    let gated_delta = read_gated_delta(&c)?;
++
++    Ok(WeightsDesc {
++        naming: TensorNaming::SafetensorsV1,
++        shards,
++        prefix: prefix.to_string(),
++        quant_group_size,
++        quant_bits,
++        quant_rules,
++        norm_eps: supplied(
++            c.f64_opt("rms_norm_eps")?.map(|eps| eps as f32),
++            defaults.norm_eps,
++        ),
++        attn_output_gate: supplied(c.bool_opt("attn_output_gate")?, defaults.attn_output_gate),
++        attn_qk_norm: Supplied::reference_default(defaults.attn_qk_norm),
++        moe,
++        gated_delta,
++        tie_embeddings: supplied(c.bool_opt("tie_word_embeddings")?, defaults.tie_embeddings),
++    })
++}
++
++fn check_supported_family(
++    model_type: Option<&str>,
++    root_type: Option<&str>,
++) -> Result<(), OmError> {
+     let known = |t: Option<&str>| t.is_some_and(|t| WEIGHTS_FAMILY_TYPES.contains(&t));
+     let stated = |t: Option<&str>| t.map_or("not stated".to_string(), |t| format!("{t:?}"));
+     if !known(model_type) && !known(root_type) {
+@@ -64,6 +100,10 @@ pub fn weights_from_config(
+             ),
+         ));
+     }
++    Ok(())
++}
++
++fn check_sparse_layout(c: &Cfg) -> Result<(), OmError> {
+     if let Some(step) = c.u32_opt("decoder_sparse_step")? {
+         if step != 1 {
+             return Err(refuse(
+@@ -82,6 +122,10 @@ pub fn weights_from_config(
+             ));
+         }
+     }
++    Ok(())
++}
++
++fn tensor_name_prefix(tensor_names: &[String]) -> Result<String, OmError> {
+     let prefix = if tensor_names
+         .iter()
+         .any(|n| n.starts_with("language_model.model."))
+@@ -108,10 +152,10 @@ pub fn weights_from_config(
+             format!("looked_for={probe}, names={}", tensor_names.len()),
+         ));
+     }
+-    if shards.is_empty() {
+-        return Err(refuse("shards", "no .safetensors shards", "shards=0"));
+-    }
++    Ok(prefix.to_string())
++}
+ 
++fn read_quantization(c: &Cfg) -> Result<(u32, u32, Vec<QuantRule>), OmError> {
+     let (q_key, q_value) =
+         match present(c.root, "quantization") {
+             Some(v) => ("quantization", v),
+@@ -157,9 +201,11 @@ pub fn weights_from_config(
+         });
+     }
+     quant_rules.sort_by(|a, b| a.module.cmp(&b.module));
++    Ok((group_size, bits, quant_rules))
++}
+ 
+-    let defaults = weights_defaults(model_type, root_type);
+-    let moe = match c.u32_opt("num_experts")? {
++fn read_moe(c: &Cfg, defaults: &WeightsDefaults) -> Result<Option<MoeGeometry>, OmError> {
++    match c.u32_opt("num_experts")? {
+         Some(experts) if experts > 0 => {
+             let Some(top_k) = c.u32_opt("num_experts_per_tok")? else {
+                 return Err(refuse(
+@@ -168,16 +214,19 @@ pub fn weights_from_config(
+                     format!("num_experts={experts}"),
+                 ));
+             };
+-            Some(MoeGeometry {
++            Ok(Some(MoeGeometry {
+                 experts,
+                 top_k,
+                 intermediate: c.u32_opt("moe_intermediate_size")?,
+                 shared_intermediate: c.u32_opt("shared_expert_intermediate_size")?,
+                 norm_topk_prob: supplied(c.bool_opt("norm_topk_prob")?, defaults.norm_topk_prob),
+-            })
++            }))
+         }
+-        _ => None,
+-    };
++        _ => Ok(None),
++    }
++}
++
++fn read_gated_delta(c: &Cfg) -> Result<Option<GatedDeltaGeometry>, OmError> {
+     const GATED_DELTA_KEYS: [&str; 5] = [
+         "linear_num_key_heads",
+         "linear_num_value_heads",
+@@ -189,50 +238,31 @@ pub fn weights_from_config(
+     for (slot, key) in stated.iter_mut().zip(GATED_DELTA_KEYS) {
+         *slot = c.u32_opt(key)?;
+     }
+-    let gated_delta = if stated.iter().all(Option::is_none) {
+-        None
+-    } else {
+-        let mut values = [0u32; 5];
+-        for ((value, slot), key) in values.iter_mut().zip(stated).zip(GATED_DELTA_KEYS) {
+-            *value = slot.ok_or_else(|| {
+-                let present: Vec<&str> = GATED_DELTA_KEYS
+-                    .iter()
+-                    .zip(stated)
+-                    .filter_map(|(k, s)| s.map(|_| *k))
+-                    .collect();
+-                refuse(
+-                    key,
+-                    "the checkpoint states part of the gated-delta geometry and not this value",
+-                    format!("stated={}", present.join("|")),
+-                )
+-            })?;
+-        }
+-        Some(GatedDeltaGeometry {
+-            key_heads: values[0],
+-            value_heads: values[1],
+-            key_dim: values[2],
+-            value_dim: values[3],
+-            conv_kernel: values[4],
+-        })
+-    };
+-
+-    Ok(WeightsDesc {
+-        naming: TensorNaming::SafetensorsV1,
+-        shards,
+-        prefix: prefix.to_string(),
+-        quant_group_size: group_size,
+-        quant_bits: bits,
+-        quant_rules,
+-        norm_eps: supplied(
+-            c.f64_opt("rms_norm_eps")?.map(|eps| eps as f32),
+-            defaults.norm_eps,
+-        ),
+-        attn_output_gate: supplied(c.bool_opt("attn_output_gate")?, defaults.attn_output_gate),
+-        attn_qk_norm: Supplied::reference_default(defaults.attn_qk_norm),
+-        moe,
+-        gated_delta,
+-        tie_embeddings: supplied(c.bool_opt("tie_word_embeddings")?, defaults.tie_embeddings),
+-    })
++    if stated.iter().all(Option::is_none) {
++        return Ok(None);
++    }
++    let mut values = [0u32; 5];
++    for ((value, slot), key) in values.iter_mut().zip(stated).zip(GATED_DELTA_KEYS) {
++        *value = slot.ok_or_else(|| {
++            let present: Vec<&str> = GATED_DELTA_KEYS
++                .iter()
++                .zip(stated)
++                .filter_map(|(k, s)| s.map(|_| *k))
++                .collect();
++            refuse(
++                key,
++                "the checkpoint states part of the gated-delta geometry and not this value",
++                format!("stated={}", present.join("|")),
++            )
++        })?;
++    }
++    Ok(Some(GatedDeltaGeometry {
++        key_heads: values[0],
++        value_heads: values[1],
++        key_dim: values[2],
++        value_dim: values[3],
++        conv_kernel: values[4],
++    }))
+ }
+ 
+ /// Read `config.json` and the tensor names of a checkpoint directory (from

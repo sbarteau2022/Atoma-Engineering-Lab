@@ -14,9 +14,9 @@ use super::agent_kit::*;
 use super::common::sha;
 use om_harness::{replay_loop, LoopRun};
 use om_ir::harness_loop::{
-    ArgFault, CallArgs, CallRef, CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan,
-    LoopPlanParts, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoticeRole,
-    StopReason, TurnBody, MAX_CALL_ID_BYTES,
+    ArgFault, CallArgs, CallRef, CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlanParts,
+    Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoticeRole, StopReason,
+    TurnBody, MAX_CALL_ID_BYTES,
 };
 
 pub fn stable_parts() -> LoopPlanParts {
@@ -34,13 +34,6 @@ pub fn turns(run: &LoopRun) -> Vec<TurnBody> {
             _ => None,
         })
         .collect()
-}
-
-pub fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
-    let again = replay_loop(plan, &run.log, &mut rig.store)
-        .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
-    assert_eq!(again.log.encode(), run.log.encode());
-    assert_eq!(again.log.head(), run.log.head());
 }
 
 /// A call with these raw argument bytes, which the edge could not read.

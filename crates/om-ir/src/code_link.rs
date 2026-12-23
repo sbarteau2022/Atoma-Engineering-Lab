@@ -866,179 +866,12 @@ impl CodeGraph {
     pub fn decode(bytes: &[u8]) -> Result<CodeGraph, OmError> {
         let mut r = Reader::for_site(bytes, 0, SITE);
         r.header(GRAPH_MAGIC, GRAPH_VERSION, "code graph")?;
-        let n = count(&mut r, "units")?;
-        let mut units = Vec::with_capacity(n.min(4096));
-        for _ in 0..n {
-            let path = text(&mut r, "unit path", 1, MAX_NAME_BYTES)?;
-            let file_key = r.digest("file key")?;
-            let facts = r.digest("facts digest")?;
-            let byte_len = r.u64("byte length")?;
-            let at = r.at();
-            let tag = r.u8("unit language")?;
-            let language =
-                Language::from_tag(tag).ok_or_else(|| r.unknown_tag("unit language", at, tag))?;
-            let at = r.at();
-            let standing = match r.u8("unit standing")? {
-                0x01 => UnitStanding::Placed,
-                0x02 => UnitStanding::Unplaced,
-                0x03 => UnitStanding::Refused,
-                0x04 => UnitStanding::Floored,
-                t => return Err(r.unknown_tag("unit standing", at, t)),
-            };
-            units.push(GraphUnit {
-                path,
-                file_key,
-                facts,
-                byte_len,
-                language,
-                standing,
-            });
-        }
-        let n = count(&mut r, "crates")?;
-        let mut crates = Vec::with_capacity(n.min(4096));
-        for _ in 0..n {
-            let root = text(&mut r, "crate root", 1, MAX_NAME_BYTES)?;
-            let package = text(&mut r, "package", 1, MAX_NAME_BYTES)?;
-            let at = r.at();
-            let tag = r.u8("target kind")?;
-            let kind =
-                TargetKind::from_tag(tag).ok_or_else(|| r.unknown_tag("target kind", at, tag))?;
-            let target = text(&mut r, "target name", 1, MAX_NAME_BYTES)?;
-            let root_unit = r.u32("root unit")?;
-            crates.push(GraphCrate {
-                root,
-                package,
-                kind,
-                target,
-                root_unit,
-            });
-        }
-        let n = count(&mut r, "symbols")?;
-        let mut symbols = Vec::with_capacity(n.min(4096));
-        for _ in 0..n {
-            let id = r.digest("symbol id")?;
-            let at = r.at();
-            let tag = r.u8("symbol kind")?;
-            let kind =
-                SymbolKind::from_tag(tag).ok_or_else(|| r.unknown_tag("symbol kind", at, tag))?;
-            let krate = r.u32("symbol crate")?;
-            let qpath = text(&mut r, "qualified path", 0, MAX_QPATH_BYTES)?;
-            let unit = r.u32("symbol unit")?;
-            let span = read_span(&mut r)?;
-            let line = r.u32("symbol line")?;
-            let parent = read_opt(&mut r, "symbol parent")?;
-            symbols.push(GraphSymbol {
-                id,
-                kind,
-                krate,
-                qpath,
-                unit,
-                span,
-                line,
-                parent,
-            });
-        }
-        let n = count(&mut r, "proven links")?;
-        let mut proven = Vec::with_capacity(n.min(4096));
-        for _ in 0..n {
-            let (kind, catch_all) = read_kind(&mut r)?;
-            let from = r.u32("link source")?;
-            let to = r.u32("link target")?;
-            let site = read_site(&mut r)?;
-            let at = r.at();
-            let h = r.u32("hops")? as usize;
-            if h > MAX_HOPS {
-                return Err(r.refuse_at(
-                    at,
-                    "more hops than the limit",
-                    format!("count={h}, max={MAX_HOPS}"),
-                ));
-            }
-            let mut via = Vec::with_capacity(h);
-            for _ in 0..h {
-                let unit = r.u32("hop unit")?;
-                let span = read_span(&mut r)?;
-                via.push(Hop { unit, span });
-            }
-            proven.push(ProvenLink {
-                kind,
-                catch_all,
-                from,
-                to,
-                site,
-                via,
-            });
-        }
-        let n = count(&mut r, "claimed links")?;
-        let mut claimed = Vec::with_capacity(n.min(4096));
-        for _ in 0..n {
-            let (kind, catch_all) = read_kind(&mut r)?;
-            let from = r.u32("link source")?;
-            let site = read_site(&mut r)?;
-            let path = read_path(&mut r)?;
-            let at = r.at();
-            let standing = match r.u8("claim")? {
-                0x01 => {
-                    let c = count(&mut r, "candidates")?;
-                    let mut candidates = Vec::with_capacity(c.min(4096));
-                    for _ in 0..c {
-                        candidates.push(r.u32("candidate")?);
-                    }
-                    Standing::Ambiguous { candidates }
-                }
-                0x02 => Standing::ByName {
-                    candidates: r.u32("by-name candidates")?,
-                },
-                0x03 => Standing::External,
-                0x04 => {
-                    let at = r.at();
-                    let tag = r.u8("reason")?;
-                    let reason =
-                        Reason::from_tag(tag).ok_or_else(|| r.unknown_tag("reason", at, tag))?;
-                    Standing::Unresolved { reason }
-                }
-                0x05 => {
-                    let c = count(&mut r, "candidates")?;
-                    let mut candidates = Vec::with_capacity(c.min(4096));
-                    for _ in 0..c {
-                        candidates.push(r.u32("candidate")?);
-                    }
-                    Standing::Unproven { candidates }
-                }
-                t => return Err(r.unknown_tag("claim", at, t)),
-            };
-            claimed.push(ClaimedLink {
-                kind,
-                catch_all,
-                from,
-                site,
-                path,
-                standing,
-            });
-        }
-        let n = count(&mut r, "holes")?;
-        let mut holes = Vec::with_capacity(n.min(4096));
-        for _ in 0..n {
-            let unit = r.u32("hole unit")?;
-            let line = r.u32("hole line")?;
-            let at = r.at();
-            let tag = r.u8("hole kind")?;
-            let kind =
-                HoleKind::from_tag(tag).ok_or_else(|| r.unknown_tag("hole kind", at, tag))?;
-            let detail = text(&mut r, "hole detail", 1, MAX_NAME_BYTES)?;
-            let c = count(&mut r, "hole names")?;
-            let mut names = Vec::with_capacity(c.min(4096));
-            for _ in 0..c {
-                names.push(text(&mut r, "hole name", 1, 256)?);
-            }
-            holes.push(FileHole {
-                unit,
-                line,
-                kind,
-                detail,
-                names,
-            });
-        }
+        let units = read_units(&mut r)?;
+        let crates = read_crates(&mut r)?;
+        let symbols = read_symbols(&mut r)?;
+        let proven = read_proven_links(&mut r)?;
+        let claimed = read_claimed_links(&mut r)?;
+        let holes = read_holes(&mut r)?;
         r.finish("code graph")?;
         let g = CodeGraph {
             units,
@@ -1054,6 +887,223 @@ impl CodeGraph {
 }
 
 // ------------------------------------------------------------------- reading
+
+fn read_unit(r: &mut Reader<'_>) -> Result<GraphUnit, OmError> {
+    let path = text(r, "unit path", 1, MAX_NAME_BYTES)?;
+    let file_key = r.digest("file key")?;
+    let facts = r.digest("facts digest")?;
+    let byte_len = r.u64("byte length")?;
+    let at = r.at();
+    let tag = r.u8("unit language")?;
+    let language =
+        Language::from_tag(tag).ok_or_else(|| r.unknown_tag("unit language", at, tag))?;
+    let at = r.at();
+    let standing = match r.u8("unit standing")? {
+        0x01 => UnitStanding::Placed,
+        0x02 => UnitStanding::Unplaced,
+        0x03 => UnitStanding::Refused,
+        0x04 => UnitStanding::Floored,
+        t => return Err(r.unknown_tag("unit standing", at, t)),
+    };
+    Ok(GraphUnit {
+        path,
+        file_key,
+        facts,
+        byte_len,
+        language,
+        standing,
+    })
+}
+
+fn read_units(r: &mut Reader<'_>) -> Result<Vec<GraphUnit>, OmError> {
+    let n = count(r, "units")?;
+    let mut units = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        units.push(read_unit(r)?);
+    }
+    Ok(units)
+}
+
+fn read_crate(r: &mut Reader<'_>) -> Result<GraphCrate, OmError> {
+    let root = text(r, "crate root", 1, MAX_NAME_BYTES)?;
+    let package = text(r, "package", 1, MAX_NAME_BYTES)?;
+    let at = r.at();
+    let tag = r.u8("target kind")?;
+    let kind = TargetKind::from_tag(tag).ok_or_else(|| r.unknown_tag("target kind", at, tag))?;
+    let target = text(r, "target name", 1, MAX_NAME_BYTES)?;
+    let root_unit = r.u32("root unit")?;
+    Ok(GraphCrate {
+        root,
+        package,
+        kind,
+        target,
+        root_unit,
+    })
+}
+
+fn read_crates(r: &mut Reader<'_>) -> Result<Vec<GraphCrate>, OmError> {
+    let n = count(r, "crates")?;
+    let mut crates = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        crates.push(read_crate(r)?);
+    }
+    Ok(crates)
+}
+
+fn read_symbol(r: &mut Reader<'_>) -> Result<GraphSymbol, OmError> {
+    let id = r.digest("symbol id")?;
+    let at = r.at();
+    let tag = r.u8("symbol kind")?;
+    let kind = SymbolKind::from_tag(tag).ok_or_else(|| r.unknown_tag("symbol kind", at, tag))?;
+    let krate = r.u32("symbol crate")?;
+    let qpath = text(r, "qualified path", 0, MAX_QPATH_BYTES)?;
+    let unit = r.u32("symbol unit")?;
+    let span = read_span(r)?;
+    let line = r.u32("symbol line")?;
+    let parent = read_opt(r, "symbol parent")?;
+    Ok(GraphSymbol {
+        id,
+        kind,
+        krate,
+        qpath,
+        unit,
+        span,
+        line,
+        parent,
+    })
+}
+
+fn read_symbols(r: &mut Reader<'_>) -> Result<Vec<GraphSymbol>, OmError> {
+    let n = count(r, "symbols")?;
+    let mut symbols = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        symbols.push(read_symbol(r)?);
+    }
+    Ok(symbols)
+}
+
+fn read_proven_link(r: &mut Reader<'_>) -> Result<ProvenLink, OmError> {
+    let (kind, catch_all) = read_kind(r)?;
+    let from = r.u32("link source")?;
+    let to = r.u32("link target")?;
+    let site = read_site(r)?;
+    let at = r.at();
+    let h = r.u32("hops")? as usize;
+    if h > MAX_HOPS {
+        return Err(r.refuse_at(
+            at,
+            "more hops than the limit",
+            format!("count={h}, max={MAX_HOPS}"),
+        ));
+    }
+    let mut via = Vec::with_capacity(h);
+    for _ in 0..h {
+        let unit = r.u32("hop unit")?;
+        let span = read_span(r)?;
+        via.push(Hop { unit, span });
+    }
+    Ok(ProvenLink {
+        kind,
+        catch_all,
+        from,
+        to,
+        site,
+        via,
+    })
+}
+
+fn read_proven_links(r: &mut Reader<'_>) -> Result<Vec<ProvenLink>, OmError> {
+    let n = count(r, "proven links")?;
+    let mut proven = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        proven.push(read_proven_link(r)?);
+    }
+    Ok(proven)
+}
+
+fn read_claimed_link(r: &mut Reader<'_>) -> Result<ClaimedLink, OmError> {
+    let (kind, catch_all) = read_kind(r)?;
+    let from = r.u32("link source")?;
+    let site = read_site(r)?;
+    let path = read_path(r)?;
+    let at = r.at();
+    let standing = match r.u8("claim")? {
+        0x01 => {
+            let c = count(r, "candidates")?;
+            let mut candidates = Vec::with_capacity(c.min(4096));
+            for _ in 0..c {
+                candidates.push(r.u32("candidate")?);
+            }
+            Standing::Ambiguous { candidates }
+        }
+        0x02 => Standing::ByName {
+            candidates: r.u32("by-name candidates")?,
+        },
+        0x03 => Standing::External,
+        0x04 => {
+            let at = r.at();
+            let tag = r.u8("reason")?;
+            let reason = Reason::from_tag(tag).ok_or_else(|| r.unknown_tag("reason", at, tag))?;
+            Standing::Unresolved { reason }
+        }
+        0x05 => {
+            let c = count(r, "candidates")?;
+            let mut candidates = Vec::with_capacity(c.min(4096));
+            for _ in 0..c {
+                candidates.push(r.u32("candidate")?);
+            }
+            Standing::Unproven { candidates }
+        }
+        t => return Err(r.unknown_tag("claim", at, t)),
+    };
+    Ok(ClaimedLink {
+        kind,
+        catch_all,
+        from,
+        site,
+        path,
+        standing,
+    })
+}
+
+fn read_claimed_links(r: &mut Reader<'_>) -> Result<Vec<ClaimedLink>, OmError> {
+    let n = count(r, "claimed links")?;
+    let mut claimed = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        claimed.push(read_claimed_link(r)?);
+    }
+    Ok(claimed)
+}
+
+fn read_hole(r: &mut Reader<'_>) -> Result<FileHole, OmError> {
+    let unit = r.u32("hole unit")?;
+    let line = r.u32("hole line")?;
+    let at = r.at();
+    let tag = r.u8("hole kind")?;
+    let kind = HoleKind::from_tag(tag).ok_or_else(|| r.unknown_tag("hole kind", at, tag))?;
+    let detail = text(r, "hole detail", 1, MAX_NAME_BYTES)?;
+    let c = count(r, "hole names")?;
+    let mut names = Vec::with_capacity(c.min(4096));
+    for _ in 0..c {
+        names.push(text(r, "hole name", 1, 256)?);
+    }
+    Ok(FileHole {
+        unit,
+        line,
+        kind,
+        detail,
+        names,
+    })
+}
+
+fn read_holes(r: &mut Reader<'_>) -> Result<Vec<FileHole>, OmError> {
+    let n = count(r, "holes")?;
+    let mut holes = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        holes.push(read_hole(r)?);
+    }
+    Ok(holes)
+}
 
 fn count(r: &mut Reader<'_>, field: &str) -> Result<usize, OmError> {
     let at = r.at();
@@ -1148,7 +1198,7 @@ fn check_strict<T>(list: &[T], key: impl Fn(&T) -> Vec<u8>, what: &str) -> Resul
     Ok(())
 }
 
-fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+fn check_graph_counts(g: &CodeGraph) -> Result<(), Broken> {
     for (what, n) in [
         ("units", g.units.len()),
         ("crates", g.crates.len()),
@@ -1164,6 +1214,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
             ));
         }
     }
+    Ok(())
+}
+
+fn check_units(g: &CodeGraph) -> Result<(), Broken> {
     for (i, u) in g.units.iter().enumerate() {
         if !utf8_within(&u.path, 1, MAX_NAME_BYTES) {
             return Err(broken(
@@ -1184,6 +1238,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
             ));
         }
     }
+    Ok(())
+}
+
+fn check_crates(g: &CodeGraph) -> Result<(), Broken> {
     for (i, c) in g.crates.iter().enumerate() {
         for (field, v) in [
             ("root", &c.root),
@@ -1216,6 +1274,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
             ));
         }
     }
+    Ok(())
+}
+
+fn check_symbols(g: &CodeGraph) -> Result<(), Broken> {
     for (i, s) in g.symbols.iter().enumerate() {
         if s.krate as usize >= g.crates.len() {
             return Err(broken(
@@ -1259,6 +1321,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
             ));
         }
     }
+    Ok(())
+}
+
+fn check_parent_chains(g: &CodeGraph) -> Result<(), Broken> {
     // Parent chains end: each walk is cut at a symbol already known to end.
     let mut ends = vec![false; g.symbols.len()];
     for i in 0..g.symbols.len() {
@@ -1281,6 +1347,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
             ends[p] = true;
         }
     }
+    Ok(())
+}
+
+fn check_proven_links(g: &CodeGraph) -> Result<(), Broken> {
     for (i, l) in g.proven.iter().enumerate() {
         let what = format!("proven={i}");
         check_symbol_index(g, l.from, &what)?;
@@ -1334,6 +1404,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
         }
     }
     check_strict(&g.proven, proven_bytes, "proven links")?;
+    Ok(())
+}
+
+fn check_claimed_links(g: &CodeGraph) -> Result<(), Broken> {
     for (i, l) in g.claimed.iter().enumerate() {
         let what = format!("claimed={i}");
         check_symbol_index(g, l.from, &what)?;
@@ -1373,6 +1447,10 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
         }
     }
     check_strict(&g.claimed, claimed_bytes, "claimed links")?;
+    Ok(())
+}
+
+fn check_holes(g: &CodeGraph) -> Result<(), Broken> {
     for (i, h) in g.holes.iter().enumerate() {
         let what = format!("hole={i}");
         if h.unit as usize >= g.units.len() {
@@ -1397,6 +1475,18 @@ fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
         }
     }
     check_strict(&g.holes, hole_bytes, "holes")?;
+    Ok(())
+}
+
+fn check_graph(g: &CodeGraph) -> Result<(), Broken> {
+    check_graph_counts(g)?;
+    check_units(g)?;
+    check_crates(g)?;
+    check_symbols(g)?;
+    check_parent_chains(g)?;
+    check_proven_links(g)?;
+    check_claimed_links(g)?;
+    check_holes(g)?;
     Ok(())
 }
 

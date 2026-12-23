@@ -253,132 +253,190 @@ impl Progress {
     pub fn fold(entries: &[crate::log::Entry]) -> Progress {
         let mut p = Progress::default();
         for e in entries {
-            match &e.event {
-                Event::Open {
-                    goal,
-                    max_rounds,
-                    max_tokens,
-                    max_millis,
-                    ..
-                } => {
-                    p.goal = Some(*goal);
-                    p.max_rounds = *max_rounds;
-                    p.max_tokens = *max_tokens;
-                    p.max_millis = *max_millis;
-                }
-                Event::StageAttempt {
-                    stage,
-                    attempt,
-                    document,
-                    typed,
-                    usage,
-                    check,
-                    ..
-                } => {
-                    add(&mut p.used, usage);
-                    let s = &mut p.stages[*stage as usize];
-                    s.attempts = *attempt;
-                    match check {
-                        StageCheck::Passed => s.awaiting = Some((*attempt, *document, *typed)),
-                        StageCheck::AttemptFailed(r) | StageCheck::PreregInvalid(r) => {
-                            s.failed += 1;
-                            s.feedback = Some(*r);
-                        }
-                        other => {
-                            s.failed += 1;
-                            s.feedback = Some(sha(format!("{other:?}").as_bytes()));
-                        }
-                    }
-                }
-                Event::Decision {
-                    stage, approval, ..
-                } => {
-                    let s = &mut p.stages[*stage as usize];
-                    let got = s.awaiting.take();
-                    match approval {
-                        Approval::Approved => {
-                            s.approved = got.map(|(_, d, _)| d);
-                            s.approved_typed = got.and_then(|(_, _, t)| t);
-                        }
-                        Approval::Rejected(r) => {
-                            s.failed += 1;
-                            s.feedback = Some(*r);
-                        }
-                    }
-                }
-                Event::Pinned { document, prereg } => p.pinned = Some((*document, *prereg)),
-                Event::Baseline { readings } => {
-                    p.baseline = Some(readings.clone());
-                    p.reference = readings.clone();
-                }
-                Event::CycleStart { round, readings } => {
-                    p.round = *round;
-                    p.cycle_open = true;
-                    p.redesigned = false;
-                    p.plan_attempts = 0;
-                    p.plan_feedback = None;
-                    p.orders = None;
-                    p.done.clear();
-                    p.kept_this_round = false;
-                    p.reference = readings.clone();
-                }
-                Event::Redesign {
-                    round,
-                    amendment,
-                    usage,
-                } => {
-                    add(&mut p.used, usage);
-                    p.amendments.push((*round, *amendment));
-                    p.redesigned = true;
-                    p.strikes = 0;
-                }
-                Event::Plan {
-                    attempt,
-                    orders,
-                    refused,
-                    usage,
-                    ..
-                } => {
-                    add(&mut p.used, usage);
-                    p.plan_attempts = *attempt;
-                    match refused {
-                        None => p.orders = Some(orders.clone()),
-                        Some(r) => p.plan_feedback = Some(*r),
-                    }
-                }
-                Event::MergeIntent {
-                    round,
-                    order,
-                    snapshot,
-                    usage,
-                } => p.intent = Some((*round, order.clone(), *snapshot, *usage)),
-                Event::OrderDone {
-                    order,
-                    signature,
-                    verdict,
-                    usage,
-                    readings,
-                    ..
-                } => {
-                    add(&mut p.used, usage);
-                    p.intent = None;
-                    p.done.push(order.clone());
-                    if *verdict == OrderVerdict::Kept {
-                        p.kept_this_round = true;
-                        p.reference = readings.clone();
-                    } else {
-                        p.failed_signatures.push(*signature);
-                        p.lessons.push((order.clone(), verdict.clone()));
-                    }
-                }
-                Event::CycleEnd { strikes, .. } => {
-                    p.cycle_open = false;
-                    p.strikes = *strikes;
-                }
-                Event::Close { status } => p.closed = Some(status.clone()),
-            }
+            p.apply_entry(&e.event);
         }
         p
+    }
+
+    /// Apply one log entry to this progress, dispatching to a handler per
+    /// event variant. Behaviour is identical to the former single `fold` body.
+    fn apply_entry(&mut self, event: &Event) {
+        use crate::types::Event;
+        match event {
+            Event::Open {
+                goal,
+                max_rounds,
+                max_tokens,
+                max_millis,
+                ..
+            } => self.apply_open(*goal, *max_rounds, *max_tokens, *max_millis),
+            Event::StageAttempt {
+                stage,
+                attempt,
+                document,
+                typed,
+                usage,
+                check,
+                ..
+            } => self.apply_stage_attempt(*stage, *attempt, *document, *typed, usage, check),
+            Event::Decision {
+                stage, approval, ..
+            } => self.apply_decision(*stage, approval),
+            Event::Pinned { document, prereg } => self.apply_pinned(*document, *prereg),
+            Event::Baseline { readings } => self.apply_baseline(readings),
+            Event::CycleStart { round, readings } => self.apply_cycle_start(*round, readings),
+            Event::Redesign {
+                round,
+                amendment,
+                usage,
+            } => self.apply_redesign(*round, *amendment, usage),
+            Event::Plan {
+                attempt,
+                orders,
+                refused,
+                usage,
+                ..
+            } => self.apply_plan(*attempt, orders, refused, usage),
+            Event::MergeIntent {
+                round,
+                order,
+                snapshot,
+                usage,
+            } => self.apply_merge_intent(*round, order, *snapshot, *usage),
+            Event::OrderDone {
+                order,
+                signature,
+                verdict,
+                usage,
+                readings,
+                ..
+            } => self.apply_order_done(order, *signature, verdict, usage, readings),
+            Event::CycleEnd { strikes, .. } => self.apply_cycle_end(*strikes),
+            Event::Close { status } => self.apply_close(status),
+        }
+    }
+
+    fn apply_open(&mut self, goal: Digest32, max_rounds: u32, max_tokens: u64, max_millis: u64) {
+        self.goal = Some(goal);
+        self.max_rounds = max_rounds;
+        self.max_tokens = max_tokens;
+        self.max_millis = max_millis;
+    }
+
+    fn apply_stage_attempt(
+        &mut self,
+        stage: Stage,
+        attempt: u8,
+        document: Digest32,
+        typed: Option<Digest32>,
+        usage: &Usage,
+        check: &StageCheck,
+    ) {
+        add(&mut self.used, usage);
+        let s = &mut self.stages[stage as usize];
+        s.attempts = attempt;
+        match check {
+            StageCheck::Passed => s.awaiting = Some((attempt, document, typed)),
+            StageCheck::AttemptFailed(r) | StageCheck::PreregInvalid(r) => {
+                s.failed += 1;
+                s.feedback = Some(*r);
+            }
+            other => {
+                s.failed += 1;
+                s.feedback = Some(sha(format!("{other:?}").as_bytes()));
+            }
+        }
+    }
+
+    fn apply_decision(&mut self, stage: Stage, approval: &Approval) {
+        let s = &mut self.stages[stage as usize];
+        let got = s.awaiting.take();
+        match approval {
+            Approval::Approved => {
+                s.approved = got.map(|(_, d, _)| d);
+                s.approved_typed = got.and_then(|(_, _, t)| t);
+            }
+            Approval::Rejected(r) => {
+                s.failed += 1;
+                s.feedback = Some(*r);
+            }
+        }
+    }
+
+    fn apply_pinned(&mut self, document: Digest32, prereg: Digest32) {
+        self.pinned = Some((document, prereg));
+    }
+
+    fn apply_baseline(&mut self, readings: &[GateReading]) {
+        self.baseline = Some(readings.to_vec());
+        self.reference = readings.to_vec();
+    }
+
+    fn apply_cycle_start(&mut self, round: u32, readings: &[GateReading]) {
+        self.round = round;
+        self.cycle_open = true;
+        self.redesigned = false;
+        self.plan_attempts = 0;
+        self.plan_feedback = None;
+        self.orders = None;
+        self.done.clear();
+        self.kept_this_round = false;
+        self.reference = readings.to_vec();
+    }
+
+    fn apply_redesign(&mut self, round: u32, amendment: Digest32, usage: &Usage) {
+        add(&mut self.used, usage);
+        self.amendments.push((round, amendment));
+        self.redesigned = true;
+        self.strikes = 0;
+    }
+
+    fn apply_plan(
+        &mut self,
+        attempt: u8,
+        orders: &[Digest32],
+        refused: &Option<Digest32>,
+        usage: &Usage,
+    ) {
+        add(&mut self.used, usage);
+        self.plan_attempts = attempt;
+        match refused {
+            None => self.orders = Some(orders.to_vec()),
+            Some(r) => self.plan_feedback = Some(*r),
+        }
+    }
+
+    fn apply_merge_intent(&mut self, round: u32, order: &[u8], snapshot: Digest32, usage: Usage) {
+        self.intent = Some((round, order.to_vec(), snapshot, usage));
+    }
+
+    fn apply_order_done(
+        &mut self,
+        order: &[u8],
+        signature: Digest32,
+        verdict: &OrderVerdict,
+        usage: &Usage,
+        readings: &[GateReading],
+    ) {
+        add(&mut self.used, usage);
+        self.intent = None;
+        self.done.push(order.to_vec());
+        if *verdict == OrderVerdict::Kept {
+            self.kept_this_round = true;
+            self.reference = readings.to_vec();
+        } else {
+            self.failed_signatures.push(signature);
+            self.lessons.push((order.to_vec(), verdict.clone()));
+        }
+    }
+
+    fn apply_cycle_end(&mut self, strikes: u32) {
+        self.cycle_open = false;
+        self.strikes = strikes;
+    }
+
+    fn apply_close(&mut self, status: &Status) {
+        self.closed = Some(status.clone());
     }
 
     fn over_budget(&self) -> bool {
@@ -818,22 +876,22 @@ fn check_plan(orders: &[Order], prereg: &Prereg, failed: &[Digest32]) -> Result<
     Ok(())
 }
 
-fn stage_attempt(
-    cx: &mut Ctx,
+type TargetTree = std::collections::BTreeMap<String, Vec<u8>>;
+
+fn stage_feedback(cx: &Ctx, p: &Progress, stage: Stage) -> Option<Vec<u8>> {
+    let s = &p.stages[stage as usize];
+    s.feedback.as_ref().map(|d| {
+        cx.blobs
+            .get(d)
+            .unwrap_or_else(|_| b"the last attempt did not pass".to_vec())
+    })
+}
+
+fn approved_stage_documents(
+    cx: &Ctx,
     p: &Progress,
     stage: Stage,
-    attempt: u8,
-    ports: &mut dyn FrontierPorts,
-) -> Result<(), OmError> {
-    let s = &p.stages[stage as usize];
-    let feedback = match &s.feedback {
-        Some(d) => Some(
-            cx.blobs
-                .get(d)
-                .unwrap_or_else(|_| b"the last attempt did not pass".to_vec()),
-        ),
-        None => None,
-    };
+) -> Result<Vec<(Stage, Vec<u8>)>, OmError> {
     let mut approved = Vec::new();
     for st in Stage::ALL {
         if st >= stage {
@@ -843,9 +901,87 @@ fn stage_attempt(
             approved.push((st, cx.blobs.get(&d)?));
         }
     }
+    Ok(approved)
+}
+
+fn read_target_and_snapshot(cx: &Ctx) -> Result<(TargetTree, Vec<u8>), OmError> {
     let before = tree::read_tree(&cx.target)?;
     let all: Vec<String> = before.keys().cloned().collect();
     let snap = tree::snapshot(&cx.target, &all)?;
+    Ok((before, snap))
+}
+
+fn restore_target_if_changed(
+    cx: &Ctx,
+    before: &TargetTree,
+    after: &TargetTree,
+    snap: &[u8],
+) -> Result<bool, OmError> {
+    let target_changed = !tree::changed_paths(before, after).is_empty();
+    if target_changed {
+        // Put the target back exactly: files from the snapshot, extra files removed.
+        for extra in after.keys().filter(|k| !before.contains_key(*k)) {
+            let _ = fs::remove_file(cx.target.join(extra));
+        }
+        tree::restore(&cx.target, snap)?;
+    }
+    Ok(target_changed)
+}
+
+fn stage_check(
+    cx: &mut Ctx,
+    stage: Stage,
+    text: &[u8],
+    sources: &[SourceReceipt],
+    skills_loaded: &[String],
+    target_changed: bool,
+    prereg: &Option<Prereg>,
+) -> Result<StageCheck, OmError> {
+    let required = match stage {
+        Stage::Research => cx.spec.research_skill.clone(),
+        Stage::Design | Stage::Preregistration => cx.spec.math_skill.clone(),
+        Stage::Audit => None,
+    };
+    let mut distinct: Vec<&[u8]> = sources.iter().map(|s| s.locator.as_slice()).collect();
+    distinct.sort();
+    distinct.dedup();
+    let check = if let Some(req) =
+        required.filter(|r| !skills_loaded.contains(r) || cx.skills.load(r).is_err())
+    {
+        StageCheck::SkillMissing(req.into_bytes())
+    } else if stage == Stage::Research && distinct.len() < MIN_SOURCES {
+        StageCheck::TooFewSources(distinct.len() as u32)
+    } else if matches!(stage, Stage::Research | Stage::Audit) && target_changed {
+        StageCheck::TargetChanged
+    } else if matches!(stage, Stage::Design | Stage::Preregistration)
+        && text.len() < MIN_DOCUMENT_BYTES
+    {
+        StageCheck::DocumentShort(text.len() as u64)
+    } else if stage == Stage::Preregistration {
+        match prereg.as_ref().map(check_prereg) {
+            None => StageCheck::PreregInvalid(
+                cx.blobs
+                    .put(b"the preregistration stage gave no typed preregistration")?,
+            ),
+            Some(Err(why)) => StageCheck::PreregInvalid(cx.blobs.put(why.as_bytes())?),
+            Some(Ok(())) => StageCheck::Passed,
+        }
+    } else {
+        StageCheck::Passed
+    };
+    Ok(check)
+}
+
+fn stage_attempt(
+    cx: &mut Ctx,
+    p: &Progress,
+    stage: Stage,
+    attempt: u8,
+    ports: &mut dyn FrontierPorts,
+) -> Result<(), OmError> {
+    let feedback = stage_feedback(cx, p, stage);
+    let approved = approved_stage_documents(cx, p, stage)?;
+    let (before, snap) = read_target_and_snapshot(cx)?;
     let req = StageRequest {
         stage,
         attempt,
@@ -857,14 +993,7 @@ fn stage_attempt(
     };
     let answer = ports.stage(&req)?;
     let after = tree::read_tree(&cx.target)?;
-    let target_changed = !tree::changed_paths(&before, &after).is_empty();
-    if target_changed {
-        // Put the target back exactly: files from the snapshot, extra files removed.
-        for extra in after.keys().filter(|k| !before.contains_key(*k)) {
-            let _ = fs::remove_file(cx.target.join(extra));
-        }
-        tree::restore(&cx.target, &snap)?;
-    }
+    let target_changed = restore_target_if_changed(cx, &before, &after, &snap)?;
     let (document, sources, usage, check, typed) = match answer {
         StageAnswer::Blocked { decision, usage } => {
             let d = cx.blobs.put(&decision)?;
@@ -892,38 +1021,15 @@ fn stage_attempt(
             usage,
         } => {
             let d = cx.blobs.put(&text)?;
-            let required = match stage {
-                Stage::Research => cx.spec.research_skill.clone(),
-                Stage::Design | Stage::Preregistration => cx.spec.math_skill.clone(),
-                Stage::Audit => None,
-            };
-            let mut distinct: Vec<&[u8]> = sources.iter().map(|s| s.locator.as_slice()).collect();
-            distinct.sort();
-            distinct.dedup();
-            let check = if let Some(req) =
-                required.filter(|r| !skills_loaded.contains(r) || cx.skills.load(r).is_err())
-            {
-                StageCheck::SkillMissing(req.into_bytes())
-            } else if stage == Stage::Research && distinct.len() < MIN_SOURCES {
-                StageCheck::TooFewSources(distinct.len() as u32)
-            } else if matches!(stage, Stage::Research | Stage::Audit) && target_changed {
-                StageCheck::TargetChanged
-            } else if matches!(stage, Stage::Design | Stage::Preregistration)
-                && text.len() < MIN_DOCUMENT_BYTES
-            {
-                StageCheck::DocumentShort(text.len() as u64)
-            } else if stage == Stage::Preregistration {
-                match prereg.as_ref().map(check_prereg) {
-                    None => StageCheck::PreregInvalid(
-                        cx.blobs
-                            .put(b"the preregistration stage gave no typed preregistration")?,
-                    ),
-                    Some(Err(why)) => StageCheck::PreregInvalid(cx.blobs.put(why.as_bytes())?),
-                    Some(Ok(())) => StageCheck::Passed,
-                }
-            } else {
-                StageCheck::Passed
-            };
+            let check = stage_check(
+                cx,
+                stage,
+                &text,
+                &sources,
+                &skills_loaded,
+                target_changed,
+                &prereg,
+            )?;
             if check == StageCheck::Passed {
                 crate::log::write_replace(&cx.dir.join(stage.document()), &text)?;
             }

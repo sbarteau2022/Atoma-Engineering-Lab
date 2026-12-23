@@ -252,6 +252,7 @@ pub fn main(args: &[String]) -> ! {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: om_engine_sys::engine::TestArm::Off,
+        math: om_engine_sys::engine::Math::Library,
         ignored_prefixes: ignored.clone(),
     };
     let engine = Engine::mlx(

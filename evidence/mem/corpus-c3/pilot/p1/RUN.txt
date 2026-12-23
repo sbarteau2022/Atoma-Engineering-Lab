@@ -1,0 +1,4 @@
+session s001 model=Beam-1.0-501B-A23B window=131072 workspace_commit=9d1768938deefbb88d00df0332076492084451d4e6ba9162348d4275c0f85cb0
+focus crates/om-ir/src/regulator.rs encode_into line 1954 lines 227 crate om-ir
+commit 1d4fddea
+start 2026-12-21T18:32:01Z end 2026-12-21T18:34:29Z om-loop exit 0 verify exit 0

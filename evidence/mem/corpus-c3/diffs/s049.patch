@@ -1,0 +1,228 @@
+diff --git a/crates/om-harness/src/engineering.rs b/crates/om-harness/src/engineering.rs
+index 6e38472..5e3c745 100644
+--- a/crates/om-harness/src/engineering.rs
++++ b/crates/om-harness/src/engineering.rs
+@@ -100,8 +100,57 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+         return Err("manifest requires at least one component".to_string());
+     }
+ 
++    let components = parse_components(&component_items, &mut findings)?;
++    check_box_overlaps(&components, &mut findings);
++
++    let connection_items = items(map, "connections", "connections")?;
++    let (connections, graph) = parse_connections(&components, &connection_items, &mut findings)?;
++
++    let routes = items(map, "required_routes", "required_routes")?;
++    check_required_routes(&graph, &routes, &mut findings)?;
++
++    let clearances = items(map, "clearances", "clearances")?;
++    check_clearances(&components, &clearances, &units, &mut findings)?;
++
++    let states = items(map, "states", "states")?;
++    if !states.is_empty()
++        && (unit_text(map, "time_unit").is_none() || unit_text(map, "flow_unit").is_none())
++    {
++        return Err("states require time_unit and flow_unit".to_string());
++    }
++    let flow_unit = unit_text(map, "flow_unit").unwrap_or_default();
++    let junction_items = junction_list(map)?;
++    let junctions = parse_junctions(&components, &junction_items, &mut findings)?;
++
++    check_states(
++        &components,
++        &junctions,
++        &states,
++        &connections,
++        &flow_unit,
++        &mut findings,
++    )?;
++
++    Ok(Report {
++        passed: findings.is_empty(),
++        checks: Checks {
++            components: components.len(),
++            connections: connections.len(),
++            states: states.len(),
++            junctions: junctions.len(),
++        },
++        findings,
++        input_sha256: sha256(canonical).to_string(),
++        scope: SCOPE,
++    })
++}
++
++fn parse_components(
++    component_items: &[Value],
++    findings: &mut Vec<Finding>,
++) -> Result<Vec<(String, Box6)>, String> {
+     let mut components: Vec<(String, Box6)> = Vec::new();
+-    for c in &component_items {
++    for c in component_items {
+         let cmap = object(c, "components")?;
+         let cid = id_of(field(cmap, "id"), "component id")?;
+         if components.iter().any(|(id, _)| id == &cid) {
+@@ -141,7 +190,10 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+         }
+         components.push((cid, Box6 { pos, dim }));
+     }
++    Ok(components)
++}
+ 
++fn check_box_overlaps(components: &[(String, Box6)], findings: &mut Vec<Finding>) {
+     // Lines 75-85. A nonpositive box is not tested for overlap.
+     for i in 0..components.len() {
+         if components[i].1.dim.iter().any(|d| *d <= 0.0) {
+@@ -160,14 +212,19 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+             }
+         }
+     }
++}
+ 
+-    let connection_items = items(map, "connections", "connections")?;
+-    let mut connections: Vec<(String, String, String)> = Vec::new();
+-    let mut graph: Vec<(String, Vec<String>)> = components
++fn parse_connections(
++    components: &[(String, Box6)],
++    connection_items: &[Value],
++    findings: &mut Vec<Finding>,
++) -> Result<(Connections, Graph), String> {
++    let mut connections: Connections = Vec::new();
++    let mut graph: Graph = components
+         .iter()
+         .map(|(id, _)| (id.clone(), Vec::new()))
+         .collect();
+-    for e in &connection_items {
++    for e in connection_items {
+         let emap = object(e, "connections")?;
+         let eid = id_of(field(emap, "id"), "connection id")?;
+         if connections.iter().any(|(id, _, _)| id == &eid) {
+@@ -189,9 +246,15 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+         }
+         connections.push((eid, src, dst));
+     }
++    Ok((connections, graph))
++}
+ 
+-    let routes = items(map, "required_routes", "required_routes")?;
+-    for route in &routes {
++fn check_required_routes(
++    graph: &[(String, Vec<String>)],
++    route_items: &[Value],
++    findings: &mut Vec<Finding>,
++) -> Result<(), String> {
++    for route in route_items {
+         let rmap = object(route, "required_routes")?;
+         let src = id_of(field(rmap, "from"), "route from")?;
+         let dst = id_of(field(rmap, "to"), "route to")?;
+@@ -206,7 +269,7 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+             ));
+             continue;
+         }
+-        if !reaches(&graph, &src, &dst) {
++        if !reaches(graph, &src, &dst) {
+             // Line 111.
+             findings.push(finding(
+                 "disconnected_route",
+@@ -215,9 +278,16 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+             ));
+         }
+     }
++    Ok(())
++}
+ 
+-    let clearances = items(map, "clearances", "clearances")?;
+-    for gap in &clearances {
++fn check_clearances(
++    components: &[(String, Box6)],
++    clearance_items: &[Value],
++    units: &str,
++    findings: &mut Vec<Finding>,
++) -> Result<(), String> {
++    for gap in clearance_items {
+         let gmap = object(gap, "clearances")?;
+         let left = id_of(field(gmap, "a"), "clearance a")?;
+         let right = id_of(field(gmap, "b"), "clearance b")?;
+@@ -263,17 +333,16 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+             ));
+         }
+     }
++    Ok(())
++}
+ 
+-    let states = items(map, "states", "states")?;
+-    if !states.is_empty()
+-        && (unit_text(map, "time_unit").is_none() || unit_text(map, "flow_unit").is_none())
+-    {
+-        return Err("states require time_unit and flow_unit".to_string());
+-    }
+-    let flow_unit = unit_text(map, "flow_unit").unwrap_or_default();
+-    let junction_items = junction_list(map)?;
++fn parse_junctions(
++    components: &[(String, Box6)],
++    junction_items: &[Value],
++    findings: &mut Vec<Finding>,
++) -> Result<Vec<String>, String> {
+     let mut junctions = Vec::new();
+-    for node in &junction_items {
++    for node in junction_items {
+         let name = id_of(Some(node), "junction")?;
+         if !components.iter().any(|(id, _)| id == &name) {
+             // Line 138.
+@@ -285,7 +354,17 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+         }
+         junctions.push(name);
+     }
++    Ok(junctions)
++}
+ 
++fn check_states(
++    components: &[(String, Box6)],
++    junctions: &[String],
++    states: &[Value],
++    connections: &[(String, String, String)],
++    flow_unit: &str,
++    findings: &mut Vec<Finding>,
++) -> Result<(), String> {
+     let connection_ids: Vec<&str> = connections.iter().map(|(id, _, _)| id.as_str()).collect();
+     let mut previous: Option<f64> = None;
+     for (index, state) in states.iter().enumerate() {
+@@ -324,7 +403,7 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+         if mismatch {
+             continue;
+         }
+-        for node in &junctions {
++        for node in junctions {
+             if !components.iter().any(|(id, _)| id == node) {
+                 continue;
+             }
+@@ -350,19 +429,7 @@ pub fn verify(manifest: &Value, canonical: &[u8]) -> Result<Report, String> {
+             }
+         }
+     }
+-
+-    Ok(Report {
+-        passed: findings.is_empty(),
+-        checks: Checks {
+-            components: components.len(),
+-            connections: connections.len(),
+-            states: states.len(),
+-            junctions: junctions.len(),
+-        },
+-        findings,
+-        input_sha256: sha256(canonical).to_string(),
+-        scope: SCOPE,
+-    })
++    Ok(())
+ }
+ 
+ fn finding(code: &str, id: &str, detail: &str) -> Finding {
+@@ -443,6 +510,9 @@ fn number(value: Option<&Value>, name: &str) -> Result<f64, String> {
+     }
+ }
+ 
++type Connections = Vec<(String, String, String)>;
++type Graph = Vec<(String, Vec<String>)>;
++
+ struct Box6 {
+     pos: [f64; 3],
+     dim: [f64; 3],
