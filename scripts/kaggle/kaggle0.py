@@ -33,6 +33,8 @@ where a decode step's time goes, part by part, ours against mlx-lm on this GPU, 
 With KAGGLE0_MODE=fixed steps 3 and 4 are the 13 PR-MLX-3 cases in fixed-point math (`parity fixed`, packet FX-5a,
 "same output on every device"): both checkpoints, twice (A and B), on this GPU through the FX kernels. The files
 name no device, so the thread compares them byte for byte with the cloud CPU's run of the same commit.
+With KAGGLE0_MODE=fxacc step 4 is PR-FX-ACC-1 part B (ONE_MIND 3.4.5.5): mlx-lm's float32 pass over each case and
+the fixed run's ids (evidence/cloud/fixed), and gate 3 of PR-MLX-3 on the fixed tokens. No build of ours.
 A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
 `KAGGLE0_REF` line is read the same way).
 
@@ -140,6 +142,8 @@ def main():
         return row_ops(lab, env)
     if MODE == "fixed":
         return fixed_parity(lab, env)
+    if MODE == "fxacc":
+        return fx_accuracy(lab, env)
     parity = f"{lab}/sandbox/mlx-executor/parity"
     if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
         print("[kaggle0] stopping: the parity runner did not build", flush=True)
@@ -328,6 +332,30 @@ def fixed_parity(lab, env):
                 data = open(path, "rb").read()
                 print(f"[kaggle0] ==== {label}-fixed-{run}.txt sha256 {hashlib.sha256(data).hexdigest()}\n"
                       + data.decode(errors="replace"), flush=True)
+    return finish(lab)
+
+
+def fx_accuracy(lab, env):
+    """PR-FX-ACC-1 part B (ONE_MIND section 3.4.5.5): mlx-lm's float32 pass and its two bf16 computations over each
+    PR-MLX-3 case followed by the ids the fixed-point run chose (the committed cloud CPU files, which equal the T4's
+    byte for byte), then gate 3 of PR-MLX-3 on the fixed run's 33 tokens. Needs no build of ours."""
+    pylib = env["PYTHONPATH"]
+    step("4-mlx-lm", f"python3 -m pip install --quiet --target {pylib} 'mlx-lm==0.32.2' 'mlx[cuda12]==0.32.5' "
+         f"&& python3 -c 'import mlx_lm, mlx.core as mx; print(mx.__version__, mx.default_device())'", env)
+    for label in CHECKPOINTS:
+        fixed, ours, ref = (f"{lab}/evidence/cloud/fixed/{label}-cpu-A.txt", f"{WORK}/fxacc/{label}/ours",
+                            f"{WORK}/fxacc/{label}/ref")
+        step(f"4-ours-{label}", f"cd {lab} && python3 -I -B scripts/fx/fx_acc_tokens.py ours {fixed} {label} {ours} "
+             f"&& cp {ours}/{label}-ours.txt {OUT}/{label}-fixed-ours.txt", env)
+        step(f"4-ref-{label}", f"mkdir -p {ref} && cd {lab} && python3 -B sandbox/mlx-executor/parity/reference.py "
+             f"mlx3 {WORK}/models/{label} evidence/m1/mlx3/cases-mlx3.txt {ours} {ref} {label} && "
+             f"cp {ref}/{label}-reference3.txt {OUT}/{label}-fixed-reference3.txt", env)
+        step(f"4-judge-{label}", f"cd {lab} && python3 -I -B scripts/fx/fx_acc_tokens.py judge {fixed} "
+             f"{ref}/{label}-reference3.txt {label} {OUT}/{label}-fxacc-report.txt", env)
+    for label in CHECKPOINTS:
+        path = os.path.join(OUT, f"{label}-fxacc-report.txt")
+        if os.path.exists(path):
+            print(f"[kaggle0] ==== {label}-fxacc-report.txt\n" + open(path).read()[-12000:], flush=True)
     return finish(lab)
 
 
