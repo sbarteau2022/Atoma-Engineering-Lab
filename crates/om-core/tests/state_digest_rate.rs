@@ -76,7 +76,8 @@ fn state_digest_rate() {
     }
     // The leaves alone at every width this processor has, also where `lanes`
     // picks its SHA instructions: what a host without them would take.
-    let leaves: Vec<&[u8]> = src.chunks_exact(STATE_LEAF_BYTES).collect();
+    let (leaves, _) = src.as_chunks::<STATE_LEAF_BYTES>();
+    let leaves: Vec<&[u8]> = leaves.iter().map(|l| &l[..]).collect();
     for n in sha256_lanes::widths() {
         for at_once in [1, 4] {
             let times = (0..ROUNDS)

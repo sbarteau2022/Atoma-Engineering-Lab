@@ -124,8 +124,8 @@ mod x86 {
         compress(&mut state, &[&pad[..]; N]);
         from_fn(|i| {
             let mut out = [0u8; 32];
-            for (bytes, word) in out.chunks_exact_mut(4).zip(&state) {
-                bytes.copy_from_slice(&word.0[i].to_be_bytes());
+            for (bytes, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(&state) {
+                *bytes = word.0[i].to_be_bytes();
             }
             out
         })
