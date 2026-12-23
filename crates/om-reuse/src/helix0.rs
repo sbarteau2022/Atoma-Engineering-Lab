@@ -495,6 +495,68 @@ fn of_session<'a>(c: &Corpus<'a>, all: &[ScoredLookup<'a>], k: usize) -> OfSessi
     out
 }
 
+/// One line per scored lookup and one per candidate of it, for a reading of
+/// why a key does or does not tell files apart (packet WHY-1). Everything on a
+/// `C` line but its last two fields is known when the lookup is asked.
+///
+/// ```text
+/// L session name request step own...        the files read so far, latest first
+/// C session request step file pop gap places reads y at
+/// ```
+///
+/// `pop`: earlier sessions that read the file. `gap`: how many sessions back
+/// the latest of them is. `places`: the step places (bits 0 to 3) it was read
+/// at. `reads`: its reads in earlier sessions. `y`: 1 if this session reads it
+/// later. `at`: the step ordinal of that first later read, `-` for none.
+fn rows(c: &Corpus<'_>, all: &[ScoredLookup<'_>]) -> String {
+    let mut out = String::new();
+    for (k, i, l) in all {
+        let step = c.tracks[*k].step.get(*i).copied().unwrap_or(0);
+        let mut own: Vec<&str> = Vec::new();
+        for e in c.evs.iter().rev().filter(|e| e.sess == *k && e.req <= *i) {
+            if !own.contains(&e.file) {
+                own.push(e.file);
+            }
+        }
+        let _ = writeln!(
+            out,
+            "L\t{k}\t{}\t{i}\t{step}\t{}",
+            c.sessions[*k].name,
+            own.join("\t")
+        );
+        // Per candidate: the sessions that read it, its reads, its places.
+        let mut seen: BTreeMap<&str, (BTreeSet<usize>, u32, u8)> = BTreeMap::new();
+        let mut later: BTreeMap<&str, u32> = BTreeMap::new();
+        for (e, cell) in c.evs.iter().zip(c.cells) {
+            if !l.cands.contains_key(e.file) {
+                continue;
+            }
+            if e.sess < *k {
+                let s = seen.entry(e.file).or_default();
+                s.0.insert(e.sess);
+                s.1 += 1;
+                if let Some(cell) = cell {
+                    s.2 |= 1 << cell.step;
+                }
+            } else if e.sess == *k && e.req > *i {
+                let at = c.tracks[*k].step.get(e.req).copied().unwrap_or(0);
+                later.entry(e.file).or_insert(at);
+            }
+        }
+        for (f, (by, reads, places)) in &seen {
+            let gap = by.last().map_or(0, |s| k - s);
+            let at = later.get(f).map_or("-".to_string(), u32::to_string);
+            let _ = writeln!(
+                out,
+                "C\t{k}\t{i}\t{step}\t{f}\t{}\t{gap}\t{places}\t{reads}\t{}\t{at}",
+                by.len(),
+                u8::from(l.pos.contains(f))
+            );
+        }
+    }
+    out
+}
+
 /// `n * 10000 / d` as a number of basis points; 0 where `d` is 0.
 fn bp(n: f64, d: f64) -> f64 {
     if d > 0.0 {
@@ -513,7 +575,7 @@ fn counts_line(counts: &[u64; CELLS]) -> String {
 }
 
 /// `om-reuse helix0 --sessions DIR --tokenizer DIR --code-repo REPO --code-commit HEX
-/// --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR]`.
+/// --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR] [--rows FILE]`.
 ///
 /// Loads as `mem2d` loads, with the same left-out rules, and uses its budget:
 /// [`BUDGET_WORK`] with `--shell-root`, [`BUDGET_IDS`] without. Prints text
@@ -588,6 +650,10 @@ pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
         code: &code,
         budget,
     };
+    if let Some(f) = opt(args, "--rows") {
+        std::fs::write(f, rows(&corpus, &all))
+            .map_err(|e| OmError::Refused(format!("om-reuse: {f} ({e})")))?;
+    }
     let ks: Vec<usize> = (0..sessions.len())
         .filter(|k| all.iter().any(|l| l.0 == *k))
         .collect();

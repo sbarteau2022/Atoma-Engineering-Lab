@@ -27,6 +27,10 @@
 //!   each sealed chain entry to the tap) and [`SpoolCoordinator`] (the
 //!   coordinator's side).
 //!
+//! - [`contract`]: what an orchestrator hands a subagent and what it takes
+//!   back (packet WHY-1): the relational neighbourhood of the change, every
+//!   place of it answered, and a bound that is a question and not an end.
+//!
 //! The policy and the messages are `crate::ir::harness_loop::bus`
 //! (`CoordinatorPolicy`, `BusMessage`).
 //!
@@ -36,6 +40,7 @@
 //!   history, answers that grant tools, a slice or budget.
 
 pub mod answer;
+pub mod contract;
 pub mod coordinator;
 pub mod log;
 pub mod membus;

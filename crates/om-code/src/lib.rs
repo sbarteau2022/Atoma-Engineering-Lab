@@ -49,6 +49,7 @@
 pub mod bounds;
 #[cfg(feature = "c-family")]
 pub mod c_family;
+pub mod contract;
 pub mod link;
 pub mod manifest;
 pub mod port;

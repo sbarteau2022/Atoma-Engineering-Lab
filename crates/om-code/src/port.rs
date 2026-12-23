@@ -40,7 +40,7 @@ use om_harness::agent::code::{
 };
 use om_harness::agent::workspace::file_key;
 use om_harness::ir::code_graph::{ParseStatus, SymbolKind};
-use om_harness::ir::code_link::{CodeGraph, UnitStanding};
+use om_harness::ir::code_link::{CodeGraph, LinkKind, Standing, UnitStanding};
 use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -79,6 +79,307 @@ impl std::fmt::Display for BuildError {
 impl std::error::Error for BuildError {}
 
 impl LinkedCode {
+    /// Every file of the graph, by path.
+    pub fn paths(&self) -> impl Iterator<Item = &[u8]> {
+        self.files.keys().map(Vec::as_slice)
+    }
+
+    /// The definitions in other files that the symbols `own` name, each with
+    /// the kind of the first proven link to it, and how many names inside
+    /// them the link step claimed and could not resolve (packet WHY-1).
+    pub fn dependencies(&self, own: &[SymbolFact]) -> (Vec<(&'static str, SymbolFact)>, usize) {
+        let inside = |unit: u32, start: u32| {
+            self.graph.units.get(unit as usize).is_some_and(|u| {
+                own.iter()
+                    .any(|s| s.path == u.path && s.start <= start && start < s.end)
+            })
+        };
+        let mut out: BTreeMap<SymbolFact, &'static str> = BTreeMap::new();
+        for l in &self.graph.proven {
+            if matches!(
+                l.kind,
+                LinkKind::Defines | LinkKind::Contains | LinkKind::SameSymbol
+            ) || !inside(l.site.unit, l.site.span.start)
+            {
+                continue;
+            }
+            let to = &self.graph.symbols[l.to as usize];
+            // A module names a place to look, not a thing depended on.
+            if to.unit == l.site.unit || to.kind == SymbolKind::Module {
+                continue;
+            }
+            let file = &self.files[&self.graph.units[to.unit as usize].path];
+            let at = file.ids.iter().position(|id| *id == Some(l.to));
+            if let Some(at) = at {
+                out.entry(file.symbols[at].clone()).or_insert(l.kind.name());
+            }
+        }
+        let unresolved = self
+            .graph
+            .claimed
+            .iter()
+            .filter(|l| inside(l.site.unit, l.site.span.start))
+            .count();
+        (out.into_iter().map(|(s, k)| (k, s)).collect(), unresolved)
+    }
+
+    /// [`CodePort::seams`], and with `narrow` the file floor without the files
+    /// that cannot hold a value of a changed type, and without those of crates
+    /// that cannot name a changed item (packet WHY-1).
+    ///
+    /// The floor lists every file that calls *some* method of the name: 366
+    /// of them for a method called `push`. A file can call the changed one
+    /// only on a value of its type, and gets such a value only from an item
+    /// that names the type, or from one that names that item, and so on; so a
+    /// file that no chain of links ties to a changed file is left out, and
+    /// counted. The same holds of a trait's method: calling it needs the trait
+    /// or a type that has it. The floor also
+    /// lists every file that writes a changed name where the graph could not
+    /// follow it (`main`, `run`, `Command`); such a file is left out when no
+    /// chain of links leads from its crate to the crate of the change: nothing
+    /// can name an item of a binary from outside it. What this leans on: a name inside a macro the graph did not look into, or one it could
+    /// not resolve, makes no link, so a file tied by those alone is left out.
+    pub fn seams_of(
+        &self,
+        changed: &[(Vec<u8>, Vec<u8>)],
+        narrow: bool,
+    ) -> Result<(Vec<CodeSeam>, usize), CodeRefusal> {
+        let mut enums: Vec<u32> = Vec::new();
+        // Methods apart: a method's name alone ties nothing to it.
+        let mut ids: [Vec<u32>; 2] = Default::default();
+        let mut methods: BTreeSet<Vec<u8>> = BTreeSet::new();
+        let all: Vec<(&[u8], &[u8], SymbolKind)> = self
+            .all
+            .iter()
+            .map(|(p, n, k)| (p.as_slice(), n.as_slice(), *k))
+            .collect();
+        for (path, name) in changed {
+            let file = self.at_symbols(path)?;
+            let mut found = false;
+            for (fact, id) in file.symbols.iter().zip(&file.ids) {
+                if fact.name != *name {
+                    continue;
+                }
+                found = true;
+                let Some(id) = id else {
+                    return Err(CodeRefusal::FileLevelOnly {
+                        path: path.clone(),
+                        why: format!(
+                            "the linked graph holds no symbol for the definition of {} at bytes {}..{}",
+                            String::from_utf8_lossy(name),
+                            fact.start,
+                            fact.end
+                        ),
+                    });
+                };
+                let method = !method_names((path, name, fact.kind), &all).is_empty()
+                    && fact.kind == SymbolKind::Function;
+                ids[usize::from(method)].push(*id);
+                if fact.kind == SymbolKind::Enum {
+                    enums.push(*id);
+                }
+                methods.extend(method_names((path, name, fact.kind), &all));
+            }
+            if !found {
+                return Err(CodeRefusal::NoSuchSymbol {
+                    path: path.clone(),
+                    name: name.clone(),
+                });
+            }
+        }
+        let [others, own_methods] = ids;
+        let mut dropped: BTreeSet<u32> = BTreeSet::new();
+        let mut seams: Vec<Seam> = symbol_seams(&self.graph, &others);
+        if !enums.is_empty() {
+            seams.extend(enum_seams(&self.graph, &enums));
+        }
+        if narrow {
+            let crates = self.crates_that_can_name(changed);
+            seams.retain(|s| {
+                let keep = s.class != GraphClass::File || crates.contains(&s.unit);
+                if !keep {
+                    dropped.insert(s.unit);
+                }
+                keep
+            });
+        }
+        let mut by_name = method_floor(&self.graph, &methods);
+        by_name.extend(symbol_seams(&self.graph, &own_methods));
+        if narrow {
+            let reach = self.reach(changed);
+            by_name.retain(|s| {
+                let keep = s.class != GraphClass::File || reach.contains(&s.unit);
+                if !keep {
+                    dropped.insert(s.unit);
+                }
+                keep
+            });
+        }
+        seams.extend(by_name);
+        // A match is a hard or a soft seam; the same site as a plain use
+        // says nothing more.
+        let matched: BTreeSet<(u32, u32, u32)> = seams
+            .iter()
+            .filter(|s| matches!(s.class, GraphClass::Hard | GraphClass::Soft))
+            .map(|s| (s.unit, s.start, s.end))
+            .collect();
+        seams
+            .retain(|s| s.class != GraphClass::Use || !matched.contains(&(s.unit, s.start, s.end)));
+        seams.sort();
+        seams.dedup();
+        let mut out: Vec<CodeSeam> = Vec::new();
+        for s in seams {
+            let Some(unit) = self.graph.units.get(s.unit as usize) else {
+                continue;
+            };
+            let class = class_of(s.class);
+            if class == SeamClass::File {
+                // One FILE line for each file: the first reason is kept
+                // and the others are counted in it.
+                if let Some(first) = out
+                    .iter_mut()
+                    .find(|o| o.class == SeamClass::File && o.path == unit.path)
+                {
+                    if !first.why.ends_with(" (and more sites in this file)") {
+                        first.why.push_str(" (and more sites in this file)");
+                    }
+                    continue;
+                }
+            }
+            out.push(CodeSeam {
+                class,
+                path: unit.path.clone(),
+                line: s.line,
+                start: s.start,
+                end: s.end,
+                within: if class == SeamClass::File {
+                    None
+                } else {
+                    self.within(s.unit, s.start)
+                },
+                why: s.why,
+            });
+        }
+        out.sort();
+        dropped.retain(|u| {
+            let path = self.graph.units.get(*u as usize).map(|u| &u.path);
+            !out.iter().any(|s| Some(&s.path) == path)
+        });
+        Ok((out, dropped.len()))
+    }
+
+    /// The sites that write one of the names `types` in a path the link step
+    /// could not resolve, in the crates that can name an item of `path`.
+    /// `T::default()` on a derived `Default`
+    /// is one: no `impl` is written, so there is nothing to link to.
+    pub fn unresolved_through(&self, path: &[u8], types: &[&[u8]]) -> Vec<CodeSeam> {
+        let crates = self.crates_that_can_name(&[(path.to_vec(), Vec::new())]);
+        let mut out = Vec::new();
+        for l in &self.graph.claimed {
+            let through = matches!(l.standing, Standing::Unresolved { .. })
+                && crates.contains(&l.site.unit)
+                && l.path
+                    .segments
+                    .iter()
+                    .any(|s| types.contains(&s.as_slice()));
+            if through {
+                out.push(CodeSeam {
+                    class: SeamClass::Use,
+                    path: self.graph.units[l.site.unit as usize].path.clone(),
+                    line: l.site.line,
+                    start: l.site.span.start,
+                    end: l.site.span.end,
+                    within: self.within(l.site.unit, l.site.span.start),
+                    why: format!("{}, a path the graph could not resolve", l.path.text()),
+                });
+            }
+        }
+        out
+    }
+
+    /// The files of the crates from which a chain of links leads to a crate
+    /// of `changed`, that crate among them.
+    fn crates_that_can_name(&self, changed: &[(Vec<u8>, Vec<u8>)]) -> BTreeSet<u32> {
+        let g = &self.graph;
+        let krate = |symbol: &u32| g.symbols.get(*symbol as usize).map(|s| s.krate);
+        let mut links: BTreeSet<(u32, u32)> = BTreeSet::new();
+        for l in &g.proven {
+            links.extend(krate(&l.to).zip(krate(&l.from)));
+        }
+        for l in &g.claimed {
+            // Candidates of one crate (two `cfg` twins) lead there whichever
+            // is meant. Candidates of several are a name several crates have,
+            // and lead nowhere for certain.
+            if let Standing::Ambiguous { candidates } = &l.standing {
+                let to: BTreeSet<Option<u32>> = candidates.iter().map(krate).collect();
+                if to.len() == 1 {
+                    links.extend(to.into_iter().flatten().zip(krate(&l.from)));
+                }
+            }
+        }
+        let units: BTreeSet<u32> = changed
+            .iter()
+            .filter_map(|(path, _)| self.files.get(path)?.unit)
+            .collect();
+        let mut out: BTreeSet<u32> = g
+            .symbols
+            .iter()
+            .filter(|s| units.contains(&s.unit))
+            .map(|s| s.krate)
+            .collect();
+        loop {
+            let more: Vec<u32> = links
+                .iter()
+                .filter(|(to, from)| out.contains(to) && !out.contains(from))
+                .map(|(_, from)| *from)
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            out.extend(more);
+        }
+        g.symbols
+            .iter()
+            .filter(|s| out.contains(&s.krate))
+            .map(|s| s.unit)
+            .collect()
+    }
+
+    /// The files tied to the files of `changed` by a chain of links, each
+    /// naming something the next defines.
+    fn reach(&self, changed: &[(Vec<u8>, Vec<u8>)]) -> BTreeSet<u32> {
+        let g = &self.graph;
+        let unit_of = |symbol: &u32| g.symbols.get(*symbol as usize).map(|s| s.unit);
+        let mut users: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for l in &g.proven {
+            if !matches!(l.kind, LinkKind::Defines | LinkKind::Contains) {
+                if let Some(to) = unit_of(&l.to) {
+                    users.entry(to).or_default().insert(l.site.unit);
+                }
+            }
+        }
+        for l in &g.claimed {
+            if let Standing::Ambiguous { candidates } = &l.standing {
+                for to in candidates.iter().filter_map(unit_of) {
+                    users.entry(to).or_default().insert(l.site.unit);
+                }
+            }
+        }
+        let mut next: Vec<u32> = changed
+            .iter()
+            .filter_map(|(path, _)| self.files.get(path)?.unit)
+            .collect();
+        let mut out: BTreeSet<u32> = next.iter().copied().collect();
+        while let Some(u) = next.pop() {
+            for v in users.get(&u).into_iter().flatten() {
+                if out.insert(*v) {
+                    next.push(*v);
+                }
+            }
+        }
+        out
+    }
+
     /// Indexes and links `paths` (every listed path of the tree: the code
     /// files, the Cargo manifests the workspace is read from, and whatever
     /// else is listed, which is not read). `read` gives a listed file's
@@ -334,98 +635,7 @@ impl CodePort for LinkedCode {
     }
 
     fn seams(&self, changed: &[(Vec<u8>, Vec<u8>)]) -> Result<Vec<CodeSeam>, CodeRefusal> {
-        let mut enums: Vec<u32> = Vec::new();
-        let mut ids: Vec<u32> = Vec::new();
-        let mut methods: BTreeSet<Vec<u8>> = BTreeSet::new();
-        let all: Vec<(&[u8], &[u8], SymbolKind)> = self
-            .all
-            .iter()
-            .map(|(p, n, k)| (p.as_slice(), n.as_slice(), *k))
-            .collect();
-        for (path, name) in changed {
-            let file = self.at_symbols(path)?;
-            let mut found = false;
-            for (fact, id) in file.symbols.iter().zip(&file.ids) {
-                if fact.name != *name {
-                    continue;
-                }
-                found = true;
-                let Some(id) = id else {
-                    return Err(CodeRefusal::FileLevelOnly {
-                        path: path.clone(),
-                        why: format!(
-                            "the linked graph holds no symbol for the definition of {} at bytes {}..{}",
-                            String::from_utf8_lossy(name),
-                            fact.start,
-                            fact.end
-                        ),
-                    });
-                };
-                ids.push(*id);
-                if fact.kind == SymbolKind::Enum {
-                    enums.push(*id);
-                }
-                methods.extend(method_names((path, name, fact.kind), &all));
-            }
-            if !found {
-                return Err(CodeRefusal::NoSuchSymbol {
-                    path: path.clone(),
-                    name: name.clone(),
-                });
-            }
-        }
-        let mut seams: Vec<Seam> = Vec::new();
-        if !enums.is_empty() {
-            seams.extend(enum_seams(&self.graph, &enums));
-        }
-        seams.extend(symbol_seams(&self.graph, &ids));
-        seams.extend(method_floor(&self.graph, &methods));
-        // A match is a hard or a soft seam; the same site as a plain use
-        // says nothing more.
-        let matched: BTreeSet<(u32, u32, u32)> = seams
-            .iter()
-            .filter(|s| matches!(s.class, GraphClass::Hard | GraphClass::Soft))
-            .map(|s| (s.unit, s.start, s.end))
-            .collect();
-        seams
-            .retain(|s| s.class != GraphClass::Use || !matched.contains(&(s.unit, s.start, s.end)));
-        seams.sort();
-        seams.dedup();
-        let mut out: Vec<CodeSeam> = Vec::new();
-        for s in seams {
-            let Some(unit) = self.graph.units.get(s.unit as usize) else {
-                continue;
-            };
-            let class = class_of(s.class);
-            if class == SeamClass::File {
-                // One FILE line for each file: the first reason is kept
-                // and the others are counted in it.
-                if let Some(first) = out
-                    .iter_mut()
-                    .find(|o| o.class == SeamClass::File && o.path == unit.path)
-                {
-                    if !first.why.ends_with(" (and more sites in this file)") {
-                        first.why.push_str(" (and more sites in this file)");
-                    }
-                    continue;
-                }
-            }
-            out.push(CodeSeam {
-                class,
-                path: unit.path.clone(),
-                line: s.line,
-                start: s.start,
-                end: s.end,
-                within: if class == SeamClass::File {
-                    None
-                } else {
-                    self.within(s.unit, s.start)
-                },
-                why: s.why,
-            });
-        }
-        out.sort();
-        Ok(out)
+        self.seams_of(changed, false).map(|(seams, _)| seams)
     }
 
     fn outside_digest(&self, path: &[u8], cuts: &[(u32, u32)]) -> Result<Digest32, CodeRefusal> {
