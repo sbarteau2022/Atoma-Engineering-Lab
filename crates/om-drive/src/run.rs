@@ -532,6 +532,11 @@ fn check_activation(
 /// itself holds ([`om_sched::SchedulerCore::row_costs`]). A step's kind is
 /// read from its plan: the query tokens of its `Planned` decision and the
 /// drafts of the `Drafted` decision before it.
+///
+/// A log written before INT-7 holds no `Drafted` decision (tag 26), so a
+/// verify pass of a draft-lane run recorded then reads as a decode step of
+/// one row here. Such a run is not read by the width store (its policy is
+/// version 2, refused by digest); any other caller re-makes the run first.
 pub fn row_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<RowCost>, OmError> {
     let decisions =
         DecisionLog::decode_verified(&read(dir, FILE_DECISIONS)?, manifest.heads.decision)
