@@ -295,6 +295,10 @@ pub struct MlxSettings {
     /// One timing line per sequence step on stderr. Not a measurement.
     pub profile: bool,
     pub test_arm: TestArm,
+    /// The math the engine is created with (ABI v4, packet FX-5a). `Fixed`
+    /// is taken only here; `Library`, `Pinned` and `Exact` may still be
+    /// changed by `set_math` before the first step.
+    pub math: Math,
     /// Tensor-name prefixes of towers the executor does not run. A tensor
     /// outside the weights' prefix and under none of these is refused.
     pub ignored_prefixes: Vec<String>,
@@ -351,6 +355,24 @@ pub enum Math {
     /// Pinned math plus the exact quantized matrix-vector product in every
     /// quantized product of the step (packet T-S1d, ONE_MIND 3.4.5.4).
     Exact,
+    /// The whole step in block fixed point (packet FX-5a, ONE_MIND 3.4.5.5):
+    /// integer sums and one defined rounding an op, so the tokens and the
+    /// K/V and state bytes do not depend on the device. Chosen at creation
+    /// (`MlxSettings::math`) and never changed after; the pools then hold
+    /// fixed-point words, so the float page and snapshot calls are refused.
+    Fixed,
+}
+
+impl Math {
+    /// The `RT_MATH_*` code.
+    pub const fn code(self) -> u32 {
+        match self {
+            Math::Library => abi::RT_MATH_LIBRARY,
+            Math::Pinned => abi::RT_MATH_PINNED,
+            Math::Exact => abi::RT_MATH_EXACT,
+            Math::Fixed => abi::RT_MATH_FIXED,
+        }
+    }
 }
 
 /// How a verify pass keeps the gated-delta state of its rows (packet
@@ -1704,6 +1726,8 @@ impl Engine {
                 )
             })?,
             test_arm: settings.test_arm.code(),
+            math: settings.math.code(),
+            reserved: 0,
             ignored_prefixes: if pointers.is_empty() {
                 std::ptr::null()
             } else {
@@ -1961,12 +1985,7 @@ impl Engine {
     /// that has no pinned math.
     pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
         let mut err = blank_error();
-        let raw = match mode {
-            Math::Library => abi::RT_MATH_LIBRARY,
-            Math::Pinned => abi::RT_MATH_PINNED,
-            Math::Exact => abi::RT_MATH_EXACT,
-        };
-        let status = sys::set_math(&mut self.handle, raw, &mut err);
+        let status = sys::set_math(&mut self.handle, mode.code(), &mut err);
         if status != abi::RT_OK {
             return Err(engine_error("set_math", status, &err));
         }
@@ -1984,6 +2003,7 @@ impl Engine {
             abi::RT_MATH_LIBRARY => Math::Library,
             abi::RT_MATH_PINNED => Math::Pinned,
             abi::RT_MATH_EXACT => Math::Exact,
+            abi::RT_MATH_FIXED => Math::Fixed,
             other => {
                 return Err(OmError::Refused(format!(
                     "engine.math_stats: the engine reports a math this crate does not know (mode={other})"

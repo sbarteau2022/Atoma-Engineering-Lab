@@ -2,7 +2,7 @@
 //
 // The pinned math (rt_pmath.h) as MLX ops, for the executor's RT_MATH_PINNED: silu, swiglu, x * sigmoid(gate) and
 // the gated-delta gates in bfloat16 graphs. Each op is one node whose code is rt_pmath's on both devices: on a GPU
-// stream a Metal kernel (mx::fast::metal_kernel) whose header is rtpm_metal_header(), on a CPU stream the primitive
+// stream a GPU kernel (rt_mlx_kernel.h: Metal, or CUDA off Apple) whose header is rtpm_*_header(), on a CPU stream the primitive
 // PinnedCpu, which runs the same functions compiled as C++. Neither is fused by mx::compile (a custom node is not
 // elementwise to it), so a compiled step and a lazy step run the same code for these ops; the library ops they
 // replace are fused by compile on the CPU into kernels that take e^x from the host's libm (CI at 40fd6ab).
@@ -11,6 +11,7 @@
 // with rtpm_bf16 exactly where MLX's library graph rounds.
 #pragma once
 
+#include "rt_mlx_kernel.h"
 #include "rt_pmath.h"
 
 #include <mlx/allocator.h>
@@ -154,21 +155,9 @@ inline void need_bf16(const mx::array& a, PinnedOp op, const char* what) {
 inline mx::array bits(const mx::array& a, const mx::Stream& s) {
     return mx::view(mx::contiguous(a, false, s), mx::uint16, s);
 }
-// The pinned, exact and fixed-point kernels are Metal source. Off Apple the GPU device is MLX's CUDA backend (packet
-// PORT-2), where they do not exist: a GPU stream there is refused by name rather than handed Metal text.
-inline bool on_gpu(const mx::Stream& s) {
-#if defined(RT_METAL_TEXT)
-    (void)s;  // the Metal text capture records the kernel call (rt_mlx_device.h)
-    return true;
-#elif defined(__APPLE__)
-    return s.device == mx::Device::gpu;
-#else
-    if (s.device == mx::Device::gpu)
-        throw std::invalid_argument("rt pinned/exact/fixed math: its GPU kernels are Metal only; not on this build's "
-                                    "GPU (MLX CUDA, PORT-2). Use --math library there");
-    return false;
-#endif
-}
+// The pinned, exact and fixed-point kernels run on Metal (macOS) and on MLX's CUDA backend (PORT-2) from one text
+// (rt_mlx_kernel.h); a GPU of any other build is refused by name.
+inline bool on_gpu(const mx::Stream& s) { return rt_gpu_math_on(s); }
 inline std::tuple<int, int, int> launch(size_t n) {
     const int tg = n < 256 ? int(n) : 256;
     return {int(n), tg < 1 ? 1 : tg, 1};
@@ -185,10 +174,10 @@ inline mx::array elementwise(PinnedOp op, const mx::array& x, const std::optiona
     }
     mx::array y = mx::array(0.0f);
     if (on_gpu(s)) {
-        static const auto kernel1 = mx::fast::metal_kernel("rt_pinned_1", {"x"}, {"y"}, pinned_unary_metal_body(),
-                                                           rtpm_metal_header());
-        static const auto kernel2 = mx::fast::metal_kernel("rt_pinned_2", {"x", "w"}, {"y"}, pinned_binary_metal_body(),
-                                                           rtpm_metal_header());
+        static const auto kernel1 = rt::gpu_kernel("rt_pinned_1", {"x"}, {"y"}, pinned_unary_metal_body(),
+                                                   rtpm_metal_header(), rtpm_cuda_header());
+        static const auto kernel2 = rt::gpu_kernel("rt_pinned_2", {"x", "w"}, {"y"}, pinned_binary_metal_body(),
+                                                   rtpm_metal_header(), rtpm_cuda_header());
         const size_t n = x.size();
         const auto [gx, tx, one] = launch(n);
         y = (w ? kernel2 : kernel1)(in, {x.shape()}, {mx::uint16}, {gx, 1, one}, {tx, 1, 1},
@@ -229,9 +218,9 @@ inline std::vector<mlx::core::array> pinned_gd_gates(const mlx::core::array& a, 
                               mx::contiguous(a_log, false, s)};
     std::vector<mx::array> out;
     if (on_gpu(s)) {
-        static const auto kernel = mx::fast::metal_kernel("rt_pinned_gd_gates", {"a", "b", "dt_bias", "a_log"},
-                                                          {"g", "beta"}, pinned_gates_metal_body(),
-                                                          rtpm_metal_header());
+        static const auto kernel = rt::gpu_kernel("rt_pinned_gd_gates", {"a", "b", "dt_bias", "a_log"},
+                                                  {"g", "beta"}, pinned_gates_metal_body(), rtpm_metal_header(),
+                                                  rtpm_cuda_header());
         const size_t n = a.size();
         const auto [gx, tx, one] = launch(n);
         out = kernel(in, {a.shape(), a.shape()}, {mx::float32, mx::uint16}, {gx, 1, one}, {tx, 1, 1},

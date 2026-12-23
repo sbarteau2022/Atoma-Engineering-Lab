@@ -79,7 +79,7 @@ int bf16_steps(uint16_t a, uint16_t b) {
 
 RT_TEST(the_device_ops_are_the_cpp_twin_bit_for_bit) {
     const mx::Stream s = stream();
-    std::fprintf(stderr, "  device: %s\n", on_gpu() ? "gpu (the Metal kernels)" : "cpu (the PinnedCpu primitive)");
+    std::fprintf(stderr, "  device: %s\n", on_gpu() ? "gpu (the Metal or CUDA kernels)" : "cpu (the PinnedCpu primitive)");
     const std::vector<uint16_t> x = all_bf16(), w = shuffled_bf16();
     const mx::array ax = bf16_of(x, kShape), aw = bf16_of(w, kShape);
 
@@ -232,6 +232,7 @@ const char* digest_body() {
 )METAL";
 }
 
+// The name is the M1 packet's; off Apple the same text runs through mx::fast::cuda_kernel (rt_mlx_kernel.h).
 RT_TEST(the_metal_build_gives_the_digests) {
     if (!on_gpu()) {
         std::fprintf(stderr, "  not run: no GPU on this machine (the M1 runs it, MC-T-S1b step 1)\n");
@@ -242,7 +243,7 @@ RT_TEST(the_metal_build_gives_the_digests) {
     const std::vector<uint32_t> in = pmath_sweep();
     const mx::array x(in.begin(), {int(in.size())}, mx::uint32);
     static const auto kernel =
-        mx::fast::metal_kernel("rt_pmath_digest", {"x"}, {"y"}, digest_body(), rtpm_metal_header());
+        rt::gpu_kernel("rt_pmath_digest", {"x"}, {"y"}, digest_body(), rtpm_metal_header(), rtpm_cuda_header());
     const int n = int(in.size());
     for (int fn = 0; fn < 8; ++fn) {
         const mx::array y = kernel({x}, {mx::Shape{n}}, {mx::float32}, {n, 1, 1}, {256, 1, 1},

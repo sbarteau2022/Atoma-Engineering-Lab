@@ -6,7 +6,7 @@
 # The MLX suites are built with metal_text_capture.cpp between them and MLX's metal_kernel, and run: each launch
 # writes the text MLX would hand to Apple's compiler and returns zeros. The suites' own checks therefore fail and
 # their exit codes are not read (a crash or a hang is: it ends the capture). What decides this script is coverage:
-# every kernel name passed to metal_kernel under native/rt must have been captured at least once.
+# every kernel name passed to metal_kernel or gpu_kernel (rt_mlx_kernel.h) under native/rt must have been captured at least once.
 # scripts/ci/metal_compile.sh compiles the directory on a Mac.
 set -euo pipefail
 [ "$#" -eq 1 ] || { echo "usage: run_metal_text.sh <directory for the .metal files>" >&2; exit 2; }
@@ -29,8 +29,8 @@ FLAGS=(-std=c++20 -O1 -Wall -Wextra -Werror -pthread -DRT_TESTING -DRT_HAVE_MLX_
 LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$OM_MLX_ROOT/lib" -Wl,--wrap="$SYMBOL")
 STEP="rt_engine.cpp rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp"
 
-for suite in test_qmv_rows test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn metal_text_paged test_mlx_step_program; do
-    case "$suite" in metal_text_paged) srcs=rt_paged_sdpa.cpp ;; test_mlx_step_program) srcs=$STEP ;; *) srcs="" ;; esac
+for suite in test_qmv_rows test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn metal_text_paged test_mlx_step_program test_mlx_fx_step; do
+    case "$suite" in metal_text_paged) srcs=rt_paged_sdpa.cpp ;; test_mlx_step_program | test_mlx_fx_step) srcs=$STEP ;; *) srcs="" ;; esac
     files=(native/rt/tests/metal_text_capture.cpp "native/rt/tests/$suite.cpp")
     for s in $srcs; do files+=("native/rt/$s"); done
     "$CXX" "${FLAGS[@]}" "${files[@]}" "${LINK[@]}" -o "$OUT_DIR/$suite"
@@ -52,15 +52,17 @@ got = [p.name for p in pathlib.Path(sys.argv[1]).glob("*.metal")]
 want = {}
 for path in sorted([*pathlib.Path("native/rt").glob("*.h"), *pathlib.Path("native/rt").glob("*.cpp"),
                     *pathlib.Path("native/rt/tests").glob("test_mlx_*.cpp")]):
+    if path.name == "rt_mlx_kernel.h":
+        continue  # gpu_kernel itself, which passes its caller's name on
     code = re.sub(r"//[^\n]*", "", path.read_text())
-    for call in re.finditer(r"\bmetal_kernel\s*\(\s*", code):
+    for call in re.finditer(r"\b(?:metal|gpu)_kernel\s*\(\s*", code):
         name = re.match(r'"(\w+)"\s*(\+)?', code[call.end():])
         if not name:
-            sys.exit(f"{path}: a metal_kernel call whose name is not written at the call; the coverage check cannot read it")
+            sys.exit(f"{path}: a metal_kernel or gpu_kernel call whose name is not written at the call; the coverage check cannot read it")
         # A name built at run time is a stem ("..._r" + the row count).
         want[name[1]] = (path, bool(name[2]))
 if not want:
-    sys.exit("no metal_kernel call found under native/rt")
+    sys.exit("no kernel call found under native/rt")
 missing = 0
 others = sorted(want, key=len, reverse=True)
 for name, (path, stem) in sorted(want.items()):

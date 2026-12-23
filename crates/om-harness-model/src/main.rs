@@ -773,6 +773,13 @@ struct Args {
     no_builtin_tools: bool,
     /// `--pre-pipefail-shell`: the `shell` tool of before, `/bin/sh -c`.
     pre_pipefail_shell: bool,
+    /// `--unjailed-shell` (finding F-C1): the shell runs unconfined, with the
+    /// system message and tool description of before.
+    unjailed_shell: bool,
+    /// `--shell-read PATH`: read, list and execute under PATH in the jail.
+    shell_read: Vec<PathBuf>,
+    /// `--shell-write PATH`: every right under PATH in the jail.
+    shell_write: Vec<PathBuf>,
     /// Packet HAR-WALL-END: the plan's live policy reads the run control
     /// before a model failure closes the run (plan version 18). True under
     /// `--no-builtin-tools` without `--pre-wall-read-plan`.
@@ -949,7 +956,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
@@ -965,6 +972,9 @@ fn usage(why: &str) -> ExitCode {
          --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
          --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte but for the shell tool\n  \
          --pre-pipefail-shell       the shell tool of before, /bin/sh -c: a check piped into another command reads as a pass\n  \
+         --unjailed-shell           the shell of before 2026-12-23: not confined to the run's workspace, with the system message and description of before\n  \
+         --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
+         --shell-write PATH         the jailed shell may also change files under PATH (absolute; repeatable)\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
          --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does, and the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)\n  \
          --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
@@ -1024,6 +1034,9 @@ fn parse_args() -> Result<Args, String> {
     let mut legacy_history = false;
     let mut pre_live_plan = false;
     let mut pre_pipefail_shell = false;
+    let mut unjailed_shell = false;
+    let mut shell_read: Vec<PathBuf> = Vec::new();
+    let mut shell_write: Vec<PathBuf> = Vec::new();
     let mut summary_grace_seconds: Option<u64> = None;
     let mut build_tools: Vec<String> = Vec::new();
     let mut stall_limit = None;
@@ -1173,6 +1186,9 @@ fn parse_args() -> Result<Args, String> {
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
             "--pre-pipefail-shell" => pre_pipefail_shell = true,
+            "--unjailed-shell" => unjailed_shell = true,
+            "--shell-read" => shell_read.push(PathBuf::from(value("--shell-read")?)),
+            "--shell-write" => shell_write.push(PathBuf::from(value("--shell-write")?)),
             "--summary-grace-seconds" => {
                 summary_grace_seconds = Some(num(
                     "--summary-grace-seconds",
@@ -1521,7 +1537,22 @@ fn parse_args() -> Result<Args, String> {
             legacy_history,
             pre_live_plan,
             pre_pipefail_shell,
+            shell_jail_flags: unjailed_shell || !shell_read.is_empty() || !shell_write.is_empty(),
         })?;
+    }
+    if unjailed_shell && !(shell_read.is_empty() && shell_write.is_empty()) {
+        return Err(
+            "--unjailed-shell and --shell-read/--shell-write: the paths widen a jail, and the option runs without one"
+                .to_string(),
+        );
+    }
+    for (flag, paths) in [
+        ("--shell-read", &shell_read),
+        ("--shell-write", &shell_write),
+    ] {
+        if let Some(p) = paths.iter().find(|p| !p.is_absolute()) {
+            return Err(format!("{flag} {}: the path is not absolute", p.display()));
+        }
     }
     if text_yields && turn_flag.is_none() {
         return Err(
@@ -1634,6 +1665,9 @@ fn parse_args() -> Result<Args, String> {
         text_yields,
         no_builtin_tools,
         pre_pipefail_shell,
+        unjailed_shell,
+        shell_read,
+        shell_write,
         read_before_end,
         legacy_history,
         code,
@@ -1672,6 +1706,8 @@ struct NoBuiltinFlags {
     legacy_history: bool,
     pre_live_plan: bool,
     pre_pipefail_shell: bool,
+    /// `--unjailed-shell`, `--shell-read` or `--shell-write`.
+    shell_jail_flags: bool,
 }
 
 /// Packet HAR-SUITE-TOOLS: `--no-builtin-tools` beside what it cannot stand
@@ -1710,6 +1746,12 @@ fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
     if f.pre_pipefail_shell {
         return Err(
             "--no-builtin-tools and --pre-pipefail-shell: the option picks the shell tool, and the plan would offer none"
+                .to_string(),
+        );
+    }
+    if f.shell_jail_flags {
+        return Err(
+            "--no-builtin-tools and --unjailed-shell/--shell-read/--shell-write: the options confine the shell, and the plan would offer none"
                 .to_string(),
         );
     }
@@ -1978,6 +2020,12 @@ fn plan_for(
         )
     } else {
         (shell::DESCRIPTION, shell::PROGRAM, &shell::FIXED_ARGS[..])
+    };
+    // Finding F-C1: a jailed shell's description says where it can write.
+    let shell_description = if args.unjailed_shell {
+        shell_description.to_string()
+    } else {
+        format!("{shell_description}{}", shell::JAIL_NOTE)
     };
     let shell_tool = ToolDecl {
         offer: ToolOffer {
@@ -2284,6 +2332,13 @@ fn plan_for(
     } else {
         b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec()
     };
+    if !args.no_builtin_tools && !args.unjailed_shell {
+        system = format!(
+            "{} Use the tools by making tool calls. When you are done, call finish on its own.",
+            shell::JAILED_SYSTEM_OPENING
+        )
+        .into_bytes();
+    }
     if args.text_yields {
         system.extend_from_slice(b" A reply with no tool call is your answer to the user's current message and hands the turn back; the user's next message, if there is one, follows it.");
     }
@@ -2844,6 +2899,11 @@ fn run(args: Args) -> Result<(), String> {
     if !args.no_builtin_tools && !args.pre_pipefail_shell {
         shell::check()?;
     }
+    // Finding F-C1: refuse a machine without Landlock before anything is
+    // written, naming the flag that runs unconfined.
+    if !args.no_builtin_tools && !args.no_executor && !args.unjailed_shell {
+        om_harness::jail::abi()?;
+    }
     let plan = plan_for(
         &args,
         task.clone(),
@@ -2895,6 +2955,26 @@ fn run(args: Args) -> Result<(), String> {
             Some(label) => ProcessExecutor::labelled(config, label.as_bytes()),
         }
         .map_err(|e| e.to_string())?;
+        let executor = if args.unjailed_shell {
+            executor
+        } else {
+            // Finding F-C1: the jailed shell's own temporary directory
+            // (`TMPDIR`), beside `work`, so temporary files neither leave the
+            // jail nor enter the workspace the run is judged by.
+            let shell_tmp = out.join("shell-tmp");
+            fs::create_dir_all(&shell_tmp)
+                .map_err(|e| format!("cannot create {}: {e}", shell_tmp.display()))?;
+            let jail = om_harness::Jail::new(args.shell_read.clone(), args.shell_write.clone())?
+                .with_tmp(shell_tmp)?;
+            println!(
+                "shell jail: landlock abi={} handled={:#x} read={} write={} tmp=shell-tmp",
+                jail.abi(),
+                jail.handled(),
+                args.shell_read.len(),
+                args.shell_write.len(),
+            );
+            executor.jailed(jail).map_err(|e| e.to_string())?
+        };
         let engine = Engine::with_executor(executor);
         match mcp_executor {
             Some(tools) => engine.attach(tools).map_err(|e| e.to_string())?,

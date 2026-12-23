@@ -14,10 +14,20 @@ timing run (a T4 is not the chip any baseline row was taken on). Steps, each log
 Every step runs even if an earlier one failed, so one run brings back as much as it can; the summary file lists
 each step's exit status. Nothing here passes or fails a gate: the outputs are read afterwards.
 
+With KAGGLE0_MODE=mlx3 step 4 is replaced by PR-MLX-3 judged on this GPU (ONE_MIND §8.4.24, PORT-1): mlx-lm
+0.32.2's reference on run A's ids (sandbox/mlx-executor/parity/reference.py mlx3), the judge on A, B and the
+reference, the two-checkpoint verdict, and the recurrent kernel's known answer on this device (parity history,
+twice). That is the evidence a CUDA row needs before om-server serves on CUDA.
+
 With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
 times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
+With KAGGLE0_MODE=math steps 3 and 4 are replaced by the math kernels on CUDA (ONE_MIND §8.4.24, "Same tokens on
+any device"): native/rt/tests/run_tests.sh built with OM_MLX_DEVICE=cuda runs the pinned and exact kernels through
+rt_mlx_kernel.h (mx::fast::cuda_kernel) and checks them bit for bit against the C++ twin. No weights are needed.
 With KAGGLE0_MODE=rowops they are replaced by row_ops.py: which MLX operation gives a row other bits in a batch than
 alone (run 2 of packet RES found that a pass of several sequences does on this GPU). It also installs mlx-lm.
+With KAGGLE0_MODE=share they are packet RES's steps, then probe SHARE (§8.4.28) with both servers' engines in process:
+where a decode step's time goes, part by part, ours against mlx-lm on this GPU, at 1 and 4 streams.
 A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
 `KAGGLE0_REF` line is read the same way).
 
@@ -78,7 +88,7 @@ def main():
     env = dict(os.environ)
     env["PATH"] = os.path.expanduser("~/.cargo/bin") + ":" + env["PATH"]
 
-    step("0-machine", "nvidia-smi; ldd --version | head -1; nproc; free -g; python3 --version", env)
+    step("0-machine", "nvidia-smi; ldd --version | head -1; nproc; free -g; python3 --version; lscpu", env)
     step("1-rust", "curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && ~/.cargo/bin/rustc -V", env)
     # MLX's CUDA kernels are compiled at run time by NVRTC. MLX 0.32.5 (backend/cuda/jit_module.cpp,
     # include_path_args) takes the CUDA headers from <site-packages>/nvidia/cuda_runtime/include next to
@@ -107,6 +117,8 @@ def main():
 
     lab = f"{WORK}/lab"
     step("2-clone", f"git clone --quiet --branch {REF} {REPO} {lab} && git -C {lab} rev-parse HEAD", env)
+    if MODE == "math":
+        return math_kernels(lab, env)
     for label, (repo, _) in CHECKPOINTS.items():
         step(f"2-weights-{label}", f"{py} -c \"from huggingface_hub import snapshot_download; "
              f"print(snapshot_download('{repo}', local_dir='{WORK}/models/{label}'))\"", env)
@@ -114,6 +126,8 @@ def main():
 
     if MODE == "res":
         return packet_res(lab, env)
+    if MODE == "share":
+        return share(lab, env)
     if MODE == "rowops":
         return row_ops(lab, env)
     parity = f"{lab}/sandbox/mlx-executor/parity"
@@ -136,6 +150,8 @@ def main():
              f"&& echo '--- against the cloud CPU run' && python3 -I -B scripts/verify/port0_compare.py "
              f"evidence/cloud/port0/{label}-ours-A.txt {OUT}/{label}-ours-A.txt {WORK}/runs/{label}/A", env)
 
+    if MODE == "mlx3":
+        return judge_mlx3(lab, binary, env)
     step("4-tests", f"cd {lab} && cargo test --no-fail-fast -p om-engine-sys -p om-core -p om-drive "
          f"--features om-engine-sys/mlx,om-core/mlx,om-drive/mlx -- --test-threads=1", env)
     # The results themselves, into the console log as well (see `step`).
@@ -151,8 +167,56 @@ def main():
     return finish(lab)
 
 
+def judge_mlx3(lab, binary, env):
+    """PR-MLX-3 on this device: mlx-lm's reference on A's ids, the judge, the verdict, the known answer."""
+    # The reference imports mlx and mlx_lm from the --target directory, so it runs without -I (isolated mode
+    # ignores PYTHONPATH; v1's reference steps died on `import mlx`). The judge needs only the standard library.
+    pylib = env["PYTHONPATH"]
+    step("4-mlx-lm", f"python3 -m pip install --quiet --target {pylib} 'mlx-lm==0.32.2' 'mlx[cuda12]==0.32.5' "
+         f"&& python3 -c 'import mlx_lm, mlx.core as mx; print(mx.__version__, mx.default_device())'", env)
+    judgements = []
+    for label, (_, digest) in CHECKPOINTS.items():
+        runs, ref = f"{WORK}/runs/{label}", f"{WORK}/runs/{label}/ref"
+        step(f"4-ref-{label}", f"mkdir -p {ref} && cd {lab} && python3 -B sandbox/mlx-executor/parity/reference.py "
+             f"mlx3 {WORK}/models/{label} evidence/m1/mlx3/cases-mlx3.txt {runs}/A {ref} {label} && "
+             f"cp {ref}/{label}-reference3.txt {OUT}/", env)
+        out = f"{OUT}/{label}-judgement.txt"
+        judgements.append(out)
+        step(f"4-judge-{label}", f"cd {lab} && python3 -I -B scripts/verify/pr_mlx3_judge.py judge "
+             f"evidence/m1/mlx3/cases-mlx3.txt {ref}/{label}-reference3.txt {ref} {runs}/A {runs}/B {label} {out}", env)
+        # The recurrent kernel's known answer (H-KERNEL-PIN-01) on this device, twice: om-server pins it per device.
+        ids = f"{WORK}/one-token.u32"
+        with open(ids, "wb") as f:
+            f.write((248045).to_bytes(4, "little"))
+        for n in (1, 2):
+            step(f"4-answer-{label}-{n}", f"cd {lab} && {binary} history {WORK}/models/{label} {digest} gather-sdpa "
+                 f"vision_tower. {ids}:4 | head -1 | tee {OUT}/{label}-kernel-answer-{n}.txt", env)
+    step("4-verdict", f"set -o pipefail; cd {lab} && python3 -I -B scripts/verify/pr_mlx3_judge.py verdict {' '.join(judgements)} "
+         f"| tee {OUT}/verdict.txt", env)
+    for name in ["4-verdict.log"] + [f"{l}-kernel-answer-{n}.txt" for l in CHECKPOINTS for n in (1, 2)] + \
+            [f"4-judge-{l}.log" for l in CHECKPOINTS]:
+        path = os.path.join(OUT, name)
+        if os.path.exists(path):
+            print(f"[kaggle0] ==== {name}\n" + open(path).read()[-6000:], flush=True)
+    return finish(lab)
+
+
+def math_kernels(lab, env):
+    """The pinned and exact kernels on this GPU against the C++ twin, bit for bit, then the twins' own suites."""
+    for name, tests in (("4-math-cuda", "test_mlx_pmath test_mlx_exact_qmv"), ("4-math-twin", "test_pmath test_exact_qmv")):
+        step(name, f"cd {lab} && native/rt/tests/run_tests.sh {tests}", env)
+        with open(os.path.join(OUT, name + ".log")) as f:
+            print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-80:]), flush=True)
+    return finish(lab)
+
+
 def packet_res(lab, env):
     """Packet RES on this GPU: the same bits with it off and on, then the step times of each arm."""
+    res_steps(lab, env)
+    return finish(lab)
+
+
+def res_steps(lab, env):
     core = "cargo test --release -p om-core --features om-core/mlx --test mlx_real_model"
     drive = "cargo test --release -p om-drive --features om-drive/mlx --test mlx_residency"
     tail = "-- --nocapture --test-threads=1"
@@ -162,6 +226,39 @@ def packet_res(lab, env):
         step(name, f"cd {lab} && {cmd}", env)
         with open(os.path.join(OUT, name + ".log")) as f:
             print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-60:]), flush=True)
+
+
+def share(lab, env):
+    """Probe SHARE without the servers: each part of a decode step computed twice, in our engine and in mlx-lm's."""
+    res_steps(lab, env)  # the tree without the probe's patch: its bits and its step times
+    more, bench = f"{WORK}/pylib-lm", f"{lab}/scripts/bench"
+    lm = dict(env, PYTHONPATH=f"{env['PYTHONPATH']}:{more}")
+    step("6-mlx-lm", f"python3 -m pip install --quiet --target {more} mlx-lm==0.32.2", env)
+    step("6-text", f"git -C {lab} show 651cb11:ONE_MIND.md > {WORK}/text", env)
+    probe = "cargo test --release -p om-drive --features om-drive/mlx --test mlx_residency"
+    step("6-build", f"cd {lab} && git apply scripts/bench/rows_share.patch && {probe} --no-run", env)
+    parts = ["none", "matrices", "head", "attention", "recurrence", "rotation", "convolution", "all"]
+    for label in CHECKPOINTS:
+        d, model = f"{OUT}/share-{label}", f"{WORK}/models/{label}"
+        ids = f"{WORK}/prompts-{label}"
+        step(f"6-prompts-{label}", f"mkdir -p {d} && python3 {bench}/rows_share_inproc.py --prompts {model} "
+             f"{WORK}/text 4000 4 > {ids}", lm)
+        for repeat, order in ((1, parts), (2, parts[::-1])):
+            for part in order:
+                for engine, run, e in (
+                        ("ours", f"cd {lab} && {probe} step_stream -- --ignored --nocapture --test-threads=1",
+                         dict(env, OM_STEP_PROMPTS=ids, OM_STEP_MODEL=model)),
+                        ("mlxlm", f"python3 {bench}/rows_share_inproc.py {model} {ids}", lm)):
+                    name = f"{label}-{engine}-r{repeat}-{part}"
+                    ok = step(f"6-{name}", f"set -o pipefail; {run} 2> {d}/{name}.stderr | grep status > {d}/{name}.jsonl"
+                              f" && grep 'RT_SHARE part={part} ' {d}/{name}.stderr", dict(e, RT_SHARE=part))
+                    if not ok:  # run 1 spent an hour of GPU time on one engine alone: a split needs both
+                        print("[kaggle0] SHARE stops: a split needs every part of both engines\n"
+                              + open(f"{d}/{name}.stderr").read()[-3000:], flush=True)
+                        return finish(lab)
+        step(f"7-share-{label}", f"python3 -I {bench}/rows_share.py {d}", env)
+        with open(os.path.join(OUT, f"7-share-{label}.log")) as f:
+            print(f"[kaggle0] ==== share {label}\n" + f.read(), flush=True)
     return finish(lab)
 
 

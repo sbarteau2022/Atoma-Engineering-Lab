@@ -73,7 +73,7 @@ struct Shape {
 const Shape kShapes[] = {{1024, 1024}, {3584, 1024}, {1024, 3584}, {2048, 1024}, {1024, 2048}, {4096, 1024}};
 
 RT_TEST(device_equals_the_twin_bit_for_bit) {
-    std::printf("  device: %s\n", mx::default_device() == mx::Device::gpu ? "gpu (Metal kernels)" : "cpu (twin node)");
+    std::printf("  device: %s\n", mx::default_device() == mx::Device::gpu ? "gpu (Metal or CUDA kernels)" : "cpu (twin node)");
     uint64_t seed = 100;
     for (int bits : {8, 4})
         for (const Shape& sh : kShapes)
