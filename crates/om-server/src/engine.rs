@@ -117,13 +117,9 @@ pub enum EngineKind {
 
 /// One value a backend was attached or planned with, and where it was read:
 /// a field of the checkpoint's files, of the admitting ledger row, an
-/// executor requirement, an operator flag or a rule of the memory plan.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AttachFact {
-    pub name: &'static str,
-    pub value: String,
-    pub source: String,
-}
+/// executor requirement, an operator flag or a rule of the memory plan. It is
+/// the entry of the run's activation record (packet INT-5).
+pub use om_drive::ActivationEntry as AttachFact;
 
 /// What `GET /v1/engine` reports of a backend: what was asked of it, as
 /// numbers and words the operator gave, and the faults it could not pass on.
@@ -136,6 +132,9 @@ pub struct BackendInfo {
     /// reference executor no weights are loaded; the digest is the statement
     /// of which weights.
     pub identity: String,
+    /// The digest of the activation served under, in hex: what the run
+    /// manifest binds (packet INT-5).
+    pub activation: String,
     /// Where the run record is written at shutdown.
     pub run_dir: String,
     pub pages: u32,

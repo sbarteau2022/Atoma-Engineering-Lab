@@ -42,7 +42,7 @@ fn workload_runs_and_verifies() {
             "{mode:?}: steps={} stats={:?} drive={:?} reg={} bytes={:?}",
             run.steps, run.stats, run.drive, run.regulator_receipts, run.record.bytes
         );
-        let v = om_drive::verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+        let v = om_drive::verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
         println!("{v:?}");
     }
 }

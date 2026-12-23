@@ -807,6 +807,20 @@ impl NoVariant {
                 )
             })
             .collect();
+        // An entry of another device than the machine's says nothing about
+        // what is missing here: when some entry got past the device check,
+        // the device reasons are left out (PORT-1 put MLX entries on two
+        // devices). With no entry past it, the missing device is the hole.
+        let past_device: Vec<&Unfit> = in_band
+            .iter()
+            .copied()
+            .filter(|why| !matches!(why, Unfit::NoDevice(_)))
+            .collect();
+        let in_band = if past_device.is_empty() {
+            in_band
+        } else {
+            past_device
+        };
         if !self.unranked.is_empty() || !self.tied.is_empty() {
             HoleId::Calib01
         } else if !in_band.is_empty() && in_band.iter().all(|why| **why == Unfit::WeightsUnknown) {
@@ -1314,7 +1328,10 @@ pub fn check(registry: &[Entry]) -> Result<(), OmError> {
                     "two entries of one variant state two dequantization forms",
                 ));
             }
-            let overlap = other.operations.iter().any(|o| e.operations.contains(o))
+            // Entries on two devices never tie: `fit` keeps only the
+            // machine's own device (PORT-1 put MLX entries on two devices).
+            let overlap = other.device == e.device
+                && other.operations.iter().any(|o| e.operations.contains(o))
                 && other.phases.iter().any(|p| e.phases.contains(p))
                 && rows_overlap(other.rows, e.rows)
                 && contexts_overlap(other.context, e.context);

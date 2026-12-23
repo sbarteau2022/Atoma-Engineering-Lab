@@ -829,7 +829,7 @@ impl Device {
     pub const fn name(self) -> &'static str {
         match self {
             Device::Cpu => "cpu",
-            Device::Accelerator(AcceleratorKind::Metal) => "metal",
+            Device::Accelerator(kind) => kind.name(),
         }
     }
 }
