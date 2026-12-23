@@ -7500,3 +7500,75 @@ read_by       cloud session, 2026-12-15, verbatim passages
 #### C-HAR.1.4 Found and not read (titles and abstracts only)
 
 Meta-Harness (arXiv:2603.28052), MESH-Harness (2610.05300), HarnessFlow (2611.06254), Harmony Harness (2610.15150), Mixture of Self-Improving Branches (2609.37834), Recursive Harness Self-Improvement (2607.15524), Multi-Task Self-Evolving Harnesses (2609.38372), Self-Evolving Coding Agents via Harness-Policy Optimization (2610.22791), Co-Harness (2607.22688), SIA (2605.27276), HarnessX (2606.14249), VeRO (2602.22480), ActiveSaddler (2610.00906), SBCO (2608.10157), SoL-Pi (2609.20519), Learning from Research (2609.40169), Self-Evolving Agent Harness (2610.18813), Hierarchical Self-Improvement (2608.08466), Recursive Harness survey (2607.13104), Agent System and Harness Design survey (2606.20683); compaction: CompactionRL (2607.05378), CompAct-Bench (2611.25673), Context Window Lifecycle (2606.11213), Addressable Recall Compaction (2607.25066), MemPrice (2610.24955), Slipstream (2605.08580), ACON (2510.00615), Lost in Context Compaction (2608.11242), Memex(RL) (2603.04257), Continuous Context Management (2609.35540), MEMENTO (2611.00244), Persistent Context Graphs (2609.40118), rate-distortion view of compaction (2607.08032); code-as-action: ProgAgent (2610.14774), HyperTool (2606.13663), CaveAgent (2601.01569), OpenAI4S (2609.15096), CodeDelegator (2601.14914); NOOA's own paper (2607.20709) and Harness^2's (2610.14224) were known from their repositories and not re-read here.
+
+### C-HAR.2 Addendum (2026-12-23): the stage of the work as a memory key (for ONE_MIND §3.5.5, PR-MEM-2E)
+
+Search record: opened on 2026-12-23 by an R22 research agent of the cloud session, through a fetch tool that summarises pages; the four entries below are the ones PR-MEM-2E's grounding rests on. The agent's card (`evidence/review/helix-r22.txt`, part 3) holds these and ten more (recency in repeat consumption, periodic time features, the power-of-cosine density, circular and helical codes inside language models, grid and lap cells), with what each was opened as. The session that built packet HELIX-0 checked by web search that the two 2026 records exist under these numbers and where they were published; it rechecked no figure. Every figure below should be read against the PDF before it carries a decision.
+
+```text
+id            LIT-C-HAR-35
+aspect        C-HAR, B-DAG
+title         Structurally Aligned Subtask-Level Memory for Software Engineering Agents
+authors       Kangning Shen, Jingyuan Zhang, Chenxi Sun, Wencong Zeng, Yang Yue
+venue         ICML 2026, PMLR 306:111510-111521; arXiv:2602.21611v1
+date          2026-02-25
+links         https://arxiv.org/abs/2602.21611 ; https://proceedings.mlr.press/v306/shen26ad.html
+evidence      paper; HTML of v1 read through a summarising fetch; code not released per the agent's read
+claims        Each memory entry carries a stage category (ANALYZE, REPRODUCE, EDIT, VERIFY). Retrieval filters on the category exactly, then takes the nearest intent by cosine. SWE-bench Verified Pass@1 rises 2.3 to 6.8 points over four models (abstract: +4.7 mean). Ablation on one model: 56.1 with the category filter, 53.8 with global top-1, 52.2 with no memory, 51.1 with instance-level memory.
+value_to_us   The nearest neighbour of the phase address, and it is the control arm: a four-value stage used as an exact discrete key is the published win. Nothing opened shows a smooth kernel over stage beating that key. It is why PR-MEM-2E's stage B compares the kernel with the exact cell (BIN) and why ONE_MIND §3.5.5 owes the stage as a typed field first.
+disposition   baseline form for stage B (exact stage key); not reproduced
+repro         not reproduced by us; the ablation is one backbone, seeds not stated
+conflicts     none found
+read_by       R22 research agent of the cloud session for Stewart, 2026-12-23 (summarising fetch); existence and venue checked by web search the same day
+```
+
+```text
+id            LIT-C-HAR-36
+aspect        C-HAR, B-DAG
+title         REM: What to Store, When to Recall, What to Forget in Experience Memory for Coding Agents
+authors       Chen and 8 others (Yale, Amazon), as the agent read them; not verified
+venue         arXiv:2610.27377; a NeurIPS 2026 listing exists
+date          2026-10 (arXiv number); day not verified
+links         https://arxiv.org/pdf/2610.27377
+evidence      preprint; PDF read through a summarising fetch
+claims        Each finished trajectory is stored as a document in four phases (localize, understand, fix, verify), about 270 tokens. A larger record is held back until the run's first failed validation and removed after one exposure. Retrieval match@1 68.7% against 55.6% for the best other system (not a shared setup). Task resolution 27.6% against 24.9% with no memory, not significant (p = 0.22). The two strongest models lost 2.0 to 9.1 points under every memory condition (one run each).
+value_to_us   The timing signal that paid was an event in the work cycle (the first failed check), not a continuous phase, and forgetting after one pass was kept. Memory can cost a strong agent: PR-MEM-2E's recall of re-read files says nothing about that cost, and the block says so.
+disposition   design input (recall at a phase boundary; evict after one exposure); warning on what recall does not show
+repro         not reproduced by us
+conflicts     better retrieval with no significant task gain; read with LIT-C-HAR-35, which reports task gains
+read_by       R22 research agent of the cloud session for Stewart, 2026-12-23 (summarising fetch); existence checked by web search the same day
+```
+
+```text
+id            LIT-C-HAR-37
+aspect        C-HAR, B-DAG
+title         Agent Workflow Memory
+authors       Zora Zhiruo Wang, Jiayuan Mao, Daniel Fried, Graham Neubig
+venue         arXiv:2409.07429 (2024); ICML 2025 per the agent's read
+date          2024-09
+links         https://arxiv.org/abs/2409.07429
+evidence      paper; HTML of v1 read through a summarising fetch
+claims        Reusable routines induced from past trajectories and put in the agent's memory raise WebArena success from 23.5 to 35.5 (GPT-4) and cut steps from 7.9 to 5.9; online induction helps most as train and test drift apart. Rule-based induction does as well as a model (35.6 against 35.5). Memory is not selected by position in the task, time or recency.
+value_to_us   The win came from abstracting what recurs, not from a lookup key. That agent work recurs need not be re-measured; whether a key over the recurrence adds anything is what PR-MEM-2E measures.
+disposition   context; not a baseline for a file-read lookup
+repro         not reproduced by us
+conflicts     none found
+read_by       R22 research agent of the cloud session for Stewart, 2026-12-23 (summarising fetch)
+```
+
+```text
+id            LIT-C-HAR-38
+aspect        C-HAR, B-DAG
+title         Memp: Exploring Agent Procedural Memory
+authors       Fang and 8 others, as the agent read them; not verified
+venue         arXiv:2508.06433v3 (a Findings of ACL 2026 listing was seen in search and not opened)
+date          2025-08
+links         https://arxiv.org/abs/2508.06433
+evidence      preprint; HTML of v3 read through a summarising fetch
+claims        Procedural memory built from trajectories raises ALFWorld test success from 42.14 to 77.86 (GPT-4o). On TravelPlanner the retrieval key matters little: random sampling 74.59, query key 73.38, keyword key 76.02 (no memory 71.93). Retrieval is cosine similarity of task keys; step position, recency and phase are not used.
+value_to_us   A published case where the best key is 1.4 points above a random draw from the store and another key is below it: a prior against expecting much from any key, which is why PR-MEM-2E counts the ceiling before building an arm.
+disposition   prior only
+repro         not reproduced by us
+conflicts     none found
+read_by       R22 research agent of the cloud session for Stewart, 2026-12-23 (summarising fetch)
+```
