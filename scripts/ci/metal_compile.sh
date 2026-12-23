@@ -43,8 +43,8 @@ plant "a local named half" 's/const int ex = e_x\[v\];/&  int half = 0;/' "half"
 plant "a constant input cast to device" 's/const device int32_t\* e_x/const constant int32_t* e_x/; s/const int ex = e_x\[v\];/& const device int* c = (const device int*)e_x;/' "address space"
 
 n=$(find "$text" -name '*.metal' | wc -l | tr -d ' ')
-find "$text" -name '*.metal' -print0 | xargs -0 -P "$(sysctl -n hw.ncpu)" -I{} bash -c '
-    b=$(basename "$1" .metal); compile "$1" "$work/k.$b" && rm -f "$work/k.$b.metal" "$work/k.$b.log" || touch "$work/k.$b.failed"' _ {}
+find "$text" -name '*.metal' -print0 | xargs -0 -P "$(sysctl -n hw.ncpu)" -n 1 bash -c '
+    b=$(basename "$1" .metal); compile "$1" "$work/k.$b" && rm -f "$work/k.$b.metal" "$work/k.$b.log" || touch "$work/k.$b.failed"' _
 bad=0
 for f in "$work"/k.*.failed; do
     [ -e "$f" ] || continue
