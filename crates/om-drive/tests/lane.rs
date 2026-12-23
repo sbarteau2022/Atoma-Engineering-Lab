@@ -722,3 +722,48 @@ fn a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries
     assert!(drafted > 0, "the lane drafted nothing in this run");
     verify_run_with(&run.record.dir, run.record.digest, &spec, &env).unwrap();
 }
+
+/// Packet INT-7. What a drafted run's steps cost is read from its written
+/// logs by kind and rows, equals what the core held, and files the verify
+/// passes apart from decode and prompt steps; one call reads a cost, and a
+/// kind and row count that no step was measured at is refused by name.
+#[test]
+fn a_drafted_runs_costs_by_kind_are_read_from_its_logs_and_equal_the_cores() {
+    use om_drive::run::{row_cost, row_costs};
+    use om_sched::policy::RowKind;
+    let f = Fixture::new(false);
+    let spec = lane_spec(&f, DraftLength::MatchLength);
+    let (d, _) = drive(&f, one_at_a_time(), &spec, &reqs());
+    let held = d.core().row_costs();
+    let dir = Dir::new("lane-row-costs");
+    let rec = d.finish(&dir.file("run")).unwrap();
+    let read = row_costs(&rec.dir, &rec.manifest).unwrap();
+    assert_eq!(read, held);
+    for kind in [RowKind::Decode, RowKind::Prompt, RowKind::Verify] {
+        assert!(read.iter().any(|c| c.kind == kind), "{kind:?}: {read:?}");
+    }
+    let verify = read.iter().find(|c| c.kind == RowKind::Verify).unwrap();
+    assert!(verify.rows >= 2, "a verify pass holds a draft: {verify:?}");
+    assert_eq!(
+        row_cost(&read, RowKind::Verify, verify.rows).unwrap(),
+        (verify.mean_ns_per_row, verify.count)
+    );
+    let e = row_cost(&read, RowKind::Verify, 99)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("drive.row_cost") && e.contains("kind=Verify, rows=99") && e.contains("Verify:"),
+        "{e}"
+    );
+    // The width's costs are the decode steps and no others.
+    let widths = om_drive::run::width_costs(&rec.dir, &rec.manifest).unwrap();
+    let decode: Vec<(u32, u64)> = read
+        .iter()
+        .filter(|c| c.kind == RowKind::Decode)
+        .map(|c| (c.rows, c.count))
+        .collect();
+    assert_eq!(
+        widths.iter().map(|c| (c.rows, c.count)).collect::<Vec<_>>(),
+        decode
+    );
+}

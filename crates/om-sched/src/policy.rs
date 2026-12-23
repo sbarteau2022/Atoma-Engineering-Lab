@@ -228,7 +228,9 @@ pub struct AdmissionPreemptView<'a> {
 /// force when the step was planned, the rows it held, and the executor's
 /// `encode_ns` for it (from the logged step result) divided by its rows,
 /// rounded down, at least 1. A step whose `encode_ns` is 0 is no
-/// measurement and gives none.
+/// measurement and gives none. Only a decode step ([`RowKind::Decode`]) is
+/// read (packet INT-7): the width is the rows of a decode step, and a prompt
+/// chunk or a verify pass costs another amount per row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidthObservation {
     pub plan_width: u32,
@@ -240,6 +242,53 @@ pub struct WidthObservation {
 /// it and the mean of their `ns_per_row`, rounded down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidthCost {
+    pub rows: u32,
+    pub count: u64,
+    pub mean_ns_per_row: u64,
+}
+
+/// Packet INT-7. What a step's rows are, read from its plan and from
+/// nothing else. A prompt chunk, a decode token and a verify pass cost
+/// differently per row, so a measured step is filed under its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RowKind {
+    /// Every sequence of the step holds one query token and no draft.
+    Decode,
+    /// Some sequence holds more than one query token (a prompt chunk).
+    Prompt,
+    /// A sequence holds drafts after its query token. The core drafts only
+    /// for a step of one sequence, so these are rows of one sequence.
+    Verify,
+}
+
+impl RowKind {
+    /// The kind of a plan whose sequences hold `query_lens` query tokens and,
+    /// together, `drafts` drafts.
+    pub fn of(query_lens: impl IntoIterator<Item = u32>, drafts: u32) -> RowKind {
+        if drafts > 0 {
+            RowKind::Verify
+        } else if query_lens.into_iter().all(|q| q == 1) {
+            RowKind::Decode
+        } else {
+            RowKind::Prompt
+        }
+    }
+
+    /// The rows a step of this kind is filed under: the query token and the
+    /// drafts of a verify pass, the sequences of any other step.
+    pub fn rows(self, sequences: u32, drafts: u32) -> u32 {
+        match self {
+            RowKind::Verify => sequences + drafts,
+            RowKind::Decode | RowKind::Prompt => sequences,
+        }
+    }
+}
+
+/// Packet INT-7. The measured steps of one kind at one row count: how many,
+/// and the mean of their `encode_ns` over rows, rounded down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowCost {
+    pub kind: RowKind,
     pub rows: u32,
     pub count: u64,
     pub mean_ns_per_row: u64,

@@ -1,0 +1,35 @@
+Night review 2026-12-23, PR 195 (claude/project-thread-vsifyu): INT-7, a measured step is filed by kind of row
+(Prompt, Decode, Verify); the width rule reads decode steps only.
+
+Main merged up to: a45568b2 (no-op at review start), then a264e16474dc2aea6f4b20360f8c9b8c0554a8965a6a6a213966319b228bdf22
+(after PRs 196 and 192), clean merge.
+Changed: om-sched (policy.rs RowKind/RowCost, record.rs, machine.rs + tests), om-drive (run.rs row_costs/row_cost/
+width_costs, width.rs, tests lane.rs, sc4_width.rs), ONE_MIND (3 lines), adjustment-log/2026-12-23-int7-row-costs.row.
+
+Checks (cloud Linux, cargo +1.100.1, CARGO_TARGET_DIR outside the repo):
+- fmt --all --check ok; clippy -p om-sched -p om-drive -p om-server --all-targets -D warnings ok (before and after
+  the merge of main).
+- cargo test -p om-sched -p om-drive -p om-server: 51 test binaries, 648 passed, 0 failed (before the merge);
+  om-server lib after the merge: 98 passed, 0 failed.
+- om-freeze verify: 24 entries ok; check holes, boundary, doc, prov syn, claims, wiring, intake parity: all ok.
+- check_readme.py: README OK. fold_log.py --check-pr origin/main: rc 0.
+
+Mutants (one at a time; cargo test -p om-sched -p om-drive; file restored after each):
+- M1 RowKind::of ignores drafts (a verify pass reads as decode): CAUGHT (3 failing).
+- M2 RowKind::rows for Verify drops the drafts: CAUGHT (3).
+- M3 row_costs: NoPlan does not reset the pending draft count: SURVIVED. Equivalent under the machine:
+  Drafted is pushed only by ask_drafts, which build_plan calls after `chosen` is non-empty, and the plan is then
+  always built (Planned) or the step is refused with an error; no valid decision log holds Drafted then NoPlan.
+  The reset stays as a guard; no test can be written from a log the machine can produce. Not a defect.
+- M4 width_costs reads every kind, not Decode only: CAUGHT (3).
+- M5 row_costs: Planned does not reset the draft count: CAUGHT (3).
+
+Findings and fixes:
+F1 (doc, fixed in 2d3a9f75) crates/om-drive/src/run.rs row_costs: a decision log written before INT-7 holds no
+   Drafted decision (tag 26), so a verify pass of a draft-lane run recorded then is filed as a one-row decode step.
+   The width store is safe (its policy is version 2, refused by digest); the doc now says other callers must
+   re-make such a run. No recorded evidence reads row_costs over an older draft-lane log.
+
+No engine, executor or MLX/Metal code changed.
+
+CERTIFIED: PR 195 at 2d3a9f75f2b55ea3504c8714b15f2dea4979e7390d2e1a590d1672ebb9910bcd
