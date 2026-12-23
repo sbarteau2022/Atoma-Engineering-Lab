@@ -2522,6 +2522,13 @@ private:
     // and snapshot.
     void commit(const OwnedPlan& plan, const StepIn& in, const StepGraph& g, PagePool& pages, SnapshotStore& snapshots,
                 SeqOutput& so, uint64_t& bytes_out) const {
+#if defined(RT_MLX_DEVICE_CUDA)
+        // Before any host read below. On CUDA a buffer's first host read copies it to managed memory and frees the
+        // device copy (cuda/allocator.cpp, Buffer::raw_ptr), and a pass ahead that is still running reads this step's
+        // token, K/V and states there. 4ccce40b waited before the states only; the token and the K/V were read earlier
+        // (code audit 2026-12-23, B2 item 1).
+        if (!ahead_.empty()) mx::synchronize(*s_);
+#endif
         const rt_seq_plan& s = *in.plan;
         const uint32_t ctx = in.ctx, Q_len = s.query_len, D_draft = s.draft_count, P = layout_.page_tokens;
         const rt_page_ref* blocks = in.blocks;
@@ -2649,11 +2656,6 @@ private:
                 mx::eval(pend);
                 mx::synchronize(*s_);
             }
-#if defined(RT_MLX_DEVICE_CUDA)
-            // hold() makes the states readable by the host, which on CUDA frees their device buffers; a pass ahead that
-            // is still running reads them there.
-            if (!ahead_.empty()) mx::synchronize(*s_);
-#endif
             // Packet RES: the slot keeps the arrays themselves; the store writes its row only when something needs it.
             HeldState held;
             for (size_t ci = 0; ci < st_out.size(); ++ci) {
