@@ -1,0 +1,131 @@
+diff --git a/crates/om-drive/tests/common/mod.rs b/crates/om-drive/tests/common/mod.rs
+index 107ab20..0d4deff 100644
+--- a/crates/om-drive/tests/common/mod.rs
++++ b/crates/om-drive/tests/common/mod.rs
+@@ -298,7 +298,7 @@ use om_drive::{
+ };
+ use om_ir::regulator::Mode;
+ use om_sched::determinism::Mode as DetMode;
+-use om_sched::types::{Request, RequestSampling, SchedulerConfig};
++use om_sched::types::{LaneClass, Request, RequestSampling, SchedulerConfig};
+ 
+ /// A model, an identity attached to it, and the engine spec of the run.
+ pub struct Fixture {
+@@ -444,6 +444,27 @@ pub fn seeded(id: u64, prompt: Vec<u32>, max_new: u32, seed: u64) -> Request {
+     }
+ }
+ 
++/// Marks a request as background lane.
++pub fn background(mut r: Request) -> Request {
++    r.lane.class = LaneClass::BACKGROUND;
++    r
++}
++
++/// Background load: eight background requests (prompt 24, 8 new: 8 pages
++/// each at their end) at step 0, more than the pool holds at once. At step
++/// 6 one interactive request (prompt 8, 4 new: 3 pages) arrives behind
++/// them. With `load` false the background is absent.
++pub fn mixed(load: bool) -> Vec<(u64, Request)> {
++    let mut out = Vec::new();
++    if load {
++        for id in 1..=8u64 {
++            out.push((0, background(request(id, prompt(id as u32, 24), 8))));
++        }
++    }
++    out.push((6, request(20, prompt(20, 8), 4)));
++    out
++}
++
+ /// Runs to idle, checking the pool accounting after every step.
+ pub fn run_checked(d: &mut Driver) -> Result<(), DriveError> {
+     loop {
+diff --git a/crates/om-drive/tests/sc2_admission.rs b/crates/om-drive/tests/sc2_admission.rs
+index ae319b8..6a98b82 100644
+--- a/crates/om-drive/tests/sc2_admission.rs
++++ b/crates/om-drive/tests/sc2_admission.rs
+@@ -26,7 +26,7 @@ use common::*;
+ use om_drive::{DriveConfig, Driver, SchedPolicy};
+ use om_ir::regulator::Mode;
+ use om_sched::record::Decision;
+-use om_sched::types::{LaneClass, Request, SchedStats};
++use om_sched::types::{Request, SchedStats};
+ use std::collections::BTreeMap;
+ 
+ fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) -> DriveConfig {
+@@ -37,11 +37,6 @@ fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) ->
+     }
+ }
+ 
+-fn background(mut r: Request) -> Request {
+-    r.lane.class = LaneClass::BACKGROUND;
+-    r
+-}
+-
+ /// What one run measured.
+ struct Measured {
+     steps: u64,
+@@ -425,21 +420,6 @@ fn mixed_shape() -> Shape {
+     }
+ }
+ 
+-/// Background load: eight background requests (prompt 24, 8 new: 8 pages
+-/// each at their end) at step 0, more than the pool holds at once. At step
+-/// 6 one interactive request (prompt 8, 4 new: 3 pages) arrives behind
+-/// them. With `load` false the background is absent.
+-fn mixed(load: bool) -> Vec<(u64, Request)> {
+-    let mut out = Vec::new();
+-    if load {
+-        for id in 1..=8u64 {
+-            out.push((0, background(request(id, prompt(id as u32, 24), 8))));
+-        }
+-    }
+-    out.push((6, request(20, prompt(20, 8), 4)));
+-    out
+-}
+-
+ /// The stated bound (packet SC-2b): an interactive request arriving behind
+ /// background load gets its first token within 1 + 2 = 3 steps of its
+ /// arrival (the load-absent value plus 2). Background still finishes with
+diff --git a/crates/om-drive/tests/sc4_width.rs b/crates/om-drive/tests/sc4_width.rs
+index c1bc15f..4ee7a20 100644
+--- a/crates/om-drive/tests/sc4_width.rs
++++ b/crates/om-drive/tests/sc4_width.rs
+@@ -22,7 +22,7 @@ use common::*;
+ use om_drive::{DriveConfig, Driver, SchedPolicy, StepCost};
+ use om_ir::regulator::Mode;
+ use om_sched::record::Decision;
+-use om_sched::types::{LaneClass, Request, SchedStats};
++use om_sched::types::{Request, SchedStats};
+ use std::collections::BTreeMap;
+ 
+ /// R-035's aggregate decode rates at 1, 2 and 4 streams (23.70, 24.21,
+@@ -47,11 +47,6 @@ fn config(
+     }
+ }
+ 
+-fn background(mut r: Request) -> Request {
+-    r.lane.class = LaneClass::BACKGROUND;
+-    r
+-}
+-
+ struct Measured {
+     steps: u64,
+     stats: SchedStats,
+@@ -223,17 +218,6 @@ fn mixed_shape() -> Shape {
+     }
+ }
+ 
+-fn mixed(load: bool) -> Vec<(u64, Request)> {
+-    let mut out = Vec::new();
+-    if load {
+-        for id in 1..=8u64 {
+-            out.push((0, background(request(id, prompt(id as u32, 24), 8))));
+-        }
+-    }
+-    out.push((6, request(20, prompt(20, 8), 4)));
+-    out
+-}
+-
+ fn table() -> StepCost {
+     StepCost::Table(R035_STEP_NS.to_vec())
+ }

@@ -26,7 +26,7 @@
 //!   handle, so no read reaches the store (rule 1).
 //!
 //! What it is not. It does not rank (rule 5 is the DAG-4 address lookup,
-//! R-047, which reads the view). It does not mint by itself: T-7 and the
+//! R-050, which reads the view). It does not mint by itself: T-7 and the
 //! distillation protocol call [`Mind::mint`].
 //!
 //! The `surreal` feature. The engine sits behind it, off by default, as

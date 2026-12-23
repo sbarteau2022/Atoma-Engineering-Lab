@@ -259,6 +259,95 @@ pub fn convert_session(
     })
 }
 
+fn parse_number(s: &str, n: usize) -> Result<u64, OmError> {
+    s.parse::<u64>()
+        .map_err(|_| bad(format!("line {n}: number {s}")))
+}
+
+fn parse_field(line: &str, key: &str) -> Result<String, OmError> {
+    line.strip_prefix(key)
+        .and_then(|r| r.strip_prefix(' '))
+        .map(str::to_string)
+        .ok_or_else(|| bad(format!("expected {key}, got {line}")))
+}
+
+fn parse_session_header(line: &str, n: usize) -> Result<(String, Split, String), OmError> {
+    let w: Vec<&str> = line.split(' ').collect();
+    if w.len() != 4 || w[0] != "session" {
+        return Err(bad(format!("line {n}: expected session, got {line}")));
+    }
+    Ok((w[1].to_string(), Split::parse(w[2])?, w[3].to_string()))
+}
+
+fn parse_req_header(
+    w: &[&str],
+    n: usize,
+    prev_len: usize,
+) -> Result<(u64, u64, bool, usize, usize), OmError> {
+    let think_ms = parse_number(w[1], n)?;
+    let reply_len = parse_number(w[2], n)?;
+    let reply_tool = parse_number(w[3], n)? == 1;
+    let keep = parse_number(w[4], n)? as usize;
+    let add = parse_number(w[5], n)? as usize;
+    if keep > prev_len {
+        return Err(bad(format!("line {n}: keep {keep} > {prev_len}")));
+    }
+    Ok((think_ms, reply_len, reply_tool, keep, add))
+}
+
+fn parse_ids_line(
+    line: &str,
+    n: usize,
+    prev: &[TokenId],
+    keep: usize,
+    add: usize,
+) -> Result<Vec<TokenId>, OmError> {
+    let rest = line
+        .strip_prefix("ids")
+        .ok_or_else(|| bad(format!("line {n}: expected ids")))?;
+    let mut ids: Vec<TokenId> = prev[..keep].to_vec();
+    for t in rest.split(' ').filter(|t| !t.is_empty()) {
+        ids.push(parse_number(t, n)? as TokenId);
+    }
+    if ids.len() != keep + add {
+        return Err(bad(format!(
+            "line {n}: {} ids, want {}",
+            ids.len(),
+            keep + add
+        )));
+    }
+    Ok(ids)
+}
+
+fn parse_spans_line(line: &str, n: usize, ids_len: usize) -> Result<Vec<Span>, OmError> {
+    let rest = line
+        .strip_prefix("spans")
+        .ok_or_else(|| bad(format!("line {n}: expected spans")))?;
+    let mut spans = Vec::new();
+    for t in rest.split(' ').filter(|t| !t.is_empty()) {
+        let p: Vec<&str> = t.split(':').collect();
+        if p.len() != 3 {
+            return Err(bad(format!("line {n}: span {t}")));
+        }
+        let k = parse_number(p[0], n)? as usize;
+        let kind = *SpanKind::ALL
+            .get(k)
+            .ok_or_else(|| bad(format!("line {n}: kind {k}")))?;
+        spans.push(Span {
+            kind,
+            start: parse_number(p[1], n)? as u32,
+            end: parse_number(p[2], n)? as u32,
+        });
+    }
+    check_tiling(&spans, ids_len)?;
+    Ok(spans)
+}
+
+fn parse_call(rest: &str) -> (String, String) {
+    let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
+    (name.to_string(), args.to_string())
+}
+
 impl Corpus {
     pub fn write(&self) -> String {
         let mut o = String::new();
@@ -300,55 +389,52 @@ impl Corpus {
     }
 
     pub fn parse(text: &str) -> Result<Corpus, OmError> {
-        let mut lines = text.lines().enumerate();
-        let mut next = |want: &str| -> Result<(usize, String), OmError> {
-            let (n, l) = lines
-                .next()
-                .ok_or_else(|| bad(format!("ends before {want}")))?;
-            Ok((n + 1, l.to_string()))
-        };
-        let (_, m) = next("magic")?;
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let mut i = 0usize;
+
+        if i >= lines.len() {
+            return Err(bad("ends before magic".into()));
+        }
+        let m = lines[i].clone();
+        i += 1;
         if m != MAGIC {
             return Err(bad(format!("magic={m}")));
         }
-        let field = |l: &str, key: &str| -> Result<String, OmError> {
-            l.strip_prefix(key)
-                .and_then(|r| r.strip_prefix(' '))
-                .map(str::to_string)
-                .ok_or_else(|| bad(format!("expected {key}, got {l}")))
-        };
-        let tokenizer = field(&next("tokenizer")?.1, "tokenizer")?;
-        let template = field(&next("template")?.1, "template")?;
+
+        if i >= lines.len() {
+            return Err(bad("ends before tokenizer".into()));
+        }
+        let tok_line = lines[i].clone();
+        i += 1;
+        let tokenizer = parse_field(&tok_line, "tokenizer")?;
+
+        if i >= lines.len() {
+            return Err(bad("ends before template".into()));
+        }
+        let tpl_line = lines[i].clone();
+        i += 1;
+        let template = parse_field(&tpl_line, "template")?;
+
         let mut sessions = Vec::new();
-        let num = |s: &str, n: usize| -> Result<u64, OmError> {
-            s.parse::<u64>()
-                .map_err(|_| bad(format!("line {n}: number {s}")))
-        };
-        let mut pending: Option<(usize, String)> = None;
-        loop {
-            let (n, l) = match pending.take() {
-                Some(x) => x,
-                None => match lines.next() {
-                    Some((n, l)) => (n + 1, l.to_string()),
-                    None => break,
-                },
-            };
-            let w: Vec<&str> = l.split(' ').collect();
-            if w.len() != 4 || w[0] != "session" {
-                return Err(bad(format!("line {n}: expected session, got {l}")));
-            }
+        while i < lines.len() {
+            let n = i + 1;
+            let l = lines[i].clone();
+            i += 1;
+            let (name, split, run_head) = parse_session_header(&l, n)?;
             let mut s = Session {
-                name: w[1].to_string(),
-                split: Split::parse(w[2])?,
-                run_head: w[3].to_string(),
+                name,
+                split,
+                run_head,
                 requests: Vec::new(),
             };
             let mut prev: Vec<TokenId> = Vec::new();
             loop {
-                let (n, l) = lines
-                    .next()
-                    .map(|(n, l)| (n + 1, l.to_string()))
-                    .ok_or_else(|| bad(format!("session {} has no end", s.name)))?;
+                if i >= lines.len() {
+                    return Err(bad(format!("session {} has no end", s.name)));
+                }
+                let n = i + 1;
+                let l = lines[i].clone();
+                i += 1;
                 if l == "end" {
                     break;
                 }
@@ -357,76 +443,46 @@ impl Corpus {
                         .requests
                         .last_mut()
                         .ok_or_else(|| bad(format!("line {n}: call before req")))?;
-                    let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
-                    r.calls.push(Call {
-                        name: name.to_string(),
-                        args: args.to_string(),
-                    });
+                    let (name, args) = parse_call(rest);
+                    r.calls.push(Call { name, args });
                     continue;
                 }
                 let w: Vec<&str> = l.split(' ').collect();
                 if w.len() != 6 || w[0] != "req" {
                     return Err(bad(format!("line {n}: expected req, got {l}")));
                 }
-                let (keep, add) = (num(w[4], n)? as usize, num(w[5], n)? as usize);
-                if keep > prev.len() {
-                    return Err(bad(format!("line {n}: keep {keep} > {}", prev.len())));
+                let (think_ms, reply_len, reply_tool, keep, add) =
+                    parse_req_header(&w, n, prev.len())?;
+
+                if i >= lines.len() {
+                    return Err(bad("ids missing".into()));
                 }
-                let (n2, ids_line) = lines
-                    .next()
-                    .map(|(n, l)| (n + 1, l.to_string()))
-                    .ok_or_else(|| bad("ids missing".into()))?;
-                let rest = ids_line
-                    .strip_prefix("ids")
-                    .ok_or_else(|| bad(format!("line {n2}: expected ids")))?;
-                let mut ids: Vec<TokenId> = prev[..keep].to_vec();
-                for t in rest.split(' ').filter(|t| !t.is_empty()) {
-                    ids.push(num(t, n2)? as TokenId);
+                let n2 = i + 1;
+                let ids_line = lines[i].clone();
+                i += 1;
+                let ids = parse_ids_line(&ids_line, n2, &prev, keep, add)?;
+
+                if i >= lines.len() {
+                    return Err(bad("spans missing".into()));
                 }
-                if ids.len() != keep + add {
-                    return Err(bad(format!(
-                        "line {n2}: {} ids, want {}",
-                        ids.len(),
-                        keep + add
-                    )));
-                }
-                let (n3, sp_line) = lines
-                    .next()
-                    .map(|(n, l)| (n + 1, l.to_string()))
-                    .ok_or_else(|| bad("spans missing".into()))?;
-                let rest = sp_line
-                    .strip_prefix("spans")
-                    .ok_or_else(|| bad(format!("line {n3}: expected spans")))?;
-                let mut spans = Vec::new();
-                for t in rest.split(' ').filter(|t| !t.is_empty()) {
-                    let p: Vec<&str> = t.split(':').collect();
-                    if p.len() != 3 {
-                        return Err(bad(format!("line {n3}: span {t}")));
-                    }
-                    let k = num(p[0], n3)? as usize;
-                    let kind = *SpanKind::ALL
-                        .get(k)
-                        .ok_or_else(|| bad(format!("line {n3}: kind {k}")))?;
-                    spans.push(Span {
-                        kind,
-                        start: num(p[1], n3)? as u32,
-                        end: num(p[2], n3)? as u32,
-                    });
-                }
-                check_tiling(&spans, ids.len())?;
+                let n3 = i + 1;
+                let sp_line = lines[i].clone();
+                i += 1;
+                let spans = parse_spans_line(&sp_line, n3, ids.len())?;
+
                 prev = ids.clone();
                 s.requests.push(Request {
                     ids,
                     spans,
-                    reply_len: num(w[2], n)? as u32,
-                    reply_tool: num(w[3], n)? == 1,
-                    think_ms: num(w[1], n)?,
+                    reply_len: reply_len as u32,
+                    reply_tool,
+                    think_ms,
                     calls: Vec::new(),
                 });
             }
             sessions.push(s);
-            let _ = &mut pending;
         }
+
         Ok(Corpus {
             tokenizer,
             template,

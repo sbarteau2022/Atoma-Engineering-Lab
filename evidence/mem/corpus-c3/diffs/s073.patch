@@ -1,0 +1,195 @@
+diff --git a/crates/om-harness-mcp/src/offer.rs b/crates/om-harness-mcp/src/offer.rs
+index 7770249..03083e7 100644
+--- a/crates/om-harness-mcp/src/offer.rs
++++ b/crates/om-harness-mcp/src/offer.rs
+@@ -51,28 +51,62 @@ fn refuse(tool: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
+ /// `string_max_bytes` bounds a string property that states no `maxLength`.
+ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer, OmError> {
+     let name = tool.name.as_str();
++    check_string_max_bytes(name, string_max_bytes)?;
++    let input = tool.input_schema.as_slice();
++    let root = parse_schema_root(name, input)?;
++    let members = root
++        .as_object()
++        .expect("parse_schema_root ensures an object");
++    let fields = read_top_level_fields(name, members, input)?;
++    let mut params = read_params(name, fields.properties, input, string_max_bytes)?;
++    apply_required(name, &mut params, &fields.required)?;
++    params.sort_by(|a, b| a.name.cmp(&b.name));
++    Ok(ToolOffer {
++        name: tool.name.as_bytes().to_vec(),
++        description: tool.description.clone().unwrap_or_default().into_bytes(),
++        params,
++    })
++}
++
++fn check_string_max_bytes(tool: &str, string_max_bytes: u32) -> Result<(), OmError> {
+     if string_max_bytes == 0 || string_max_bytes > MAX_STRING_BYTES {
+         return Err(refuse(
+-            name,
++            tool,
+             "the default string bound is outside 1 ..= 1048576",
+             format!("string_max_bytes={string_max_bytes}"),
+         ));
+     }
+-    let input = tool.input_schema.as_slice();
++    Ok(())
++}
++
++fn parse_schema_root(tool: &str, input: &[u8]) -> Result<Node, OmError> {
+     let root = json::parse(input).map_err(|e| {
+         refuse(
+-            name,
++            tool,
+             "the input schema is not JSON",
+             format!("offset={}, why={}", e.offset, e.what),
+         )
+     })?;
+-    let Some(members) = root.as_object() else {
++    if root.as_object().is_none() {
+         return Err(refuse(
+-            name,
++            tool,
+             "the input schema is not an object",
+             format!("kind={}", root.kind()),
+         ));
+-    };
++    }
++    Ok(root)
++}
++
++struct TopLevelFields<'a> {
++    properties: Option<&'a Node>,
++    required: Vec<String>,
++}
++
++fn read_top_level_fields<'a>(
++    tool: &str,
++    members: &'a [json::Member],
++    input: &[u8],
++) -> Result<TopLevelFields<'a>, OmError> {
+     let mut properties: Option<&Node> = None;
+     let mut required: Vec<String> = Vec::new();
+     let mut typed = false;
+@@ -81,7 +115,7 @@ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer,
+             "type" => {
+                 if member.value.as_str() != Some("object") {
+                     return Err(refuse(
+-                        name,
++                        tool,
+                         "the input schema's type is not \"object\"",
+                         format!("type={}", shown(&member.value, input)),
+                     ));
+@@ -91,7 +125,7 @@ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer,
+             "properties" => {
+                 if !member.value.is_object() {
+                     return Err(refuse(
+-                        name,
++                        tool,
+                         "properties is not an object",
+                         format!("kind={}", member.value.kind()),
+                     ));
+@@ -101,7 +135,7 @@ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer,
+             "required" => {
+                 let Some(items) = member.value.as_array() else {
+                     return Err(refuse(
+-                        name,
++                        tool,
+                         "required is not an array",
+                         format!("kind={}", member.value.kind()),
+                     ));
+@@ -109,7 +143,7 @@ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer,
+                 for item in items {
+                     let Some(text) = item.as_str() else {
+                         return Err(refuse(
+-                            name,
++                            tool,
+                             "an entry of required is not a string",
+                             format!("kind={}", item.kind()),
+                         ));
+@@ -120,7 +154,7 @@ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer,
+             "additionalProperties" => {
+                 if member.value.as_bool() != Some(false) {
+                     return Err(refuse(
+-                        name,
++                        tool,
+                         "additionalProperties other than false cannot be offered (the loop checks named parameters only)",
+                         format!("additionalProperties={}", shown(&member.value, input)),
+                     ));
+@@ -129,7 +163,7 @@ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer,
+             "description" | "title" | "$schema" => {}
+             other => {
+                 return Err(refuse(
+-                    name,
++                    tool,
+                     "the input schema uses a keyword the loop cannot check",
+                     format!("keyword={other:?}"),
+                 ));
+@@ -138,22 +172,42 @@ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer,
+     }
+     if !typed {
+         return Err(refuse(
+-            name,
++            tool,
+             "the input schema does not say \"type\": \"object\"",
+             "type=absent",
+         ));
+     }
++    Ok(TopLevelFields {
++        properties,
++        required,
++    })
++}
++
++fn read_params(
++    tool: &str,
++    properties: Option<&Node>,
++    input: &[u8],
++    string_max_bytes: u32,
++) -> Result<Vec<ParamDecl>, OmError> {
+     let mut params = Vec::new();
+     for member in properties.and_then(Node::as_object).unwrap_or(&[]) {
+         params.push(param(
+-            name,
++            tool,
+             &member.key,
+             &member.value,
+             input,
+             string_max_bytes,
+         )?);
+     }
+-    for name_required in &required {
++    Ok(params)
++}
++
++fn apply_required(
++    tool: &str,
++    params: &mut [ParamDecl],
++    required: &[String],
++) -> Result<(), OmError> {
++    for name_required in required {
+         match params
+             .iter_mut()
+             .find(|p| p.name == name_required.as_bytes())
+@@ -161,19 +215,14 @@ pub fn tool_offer(tool: &ListedTool, string_max_bytes: u32) -> Result<ToolOffer,
+             Some(p) => p.required = true,
+             None => {
+                 return Err(refuse(
+-                    name,
++                    tool,
+                     "required names a property the schema does not declare",
+                     format!("property={name_required:?}"),
+                 ))
+             }
+         }
+     }
+-    params.sort_by(|a, b| a.name.cmp(&b.name));
+-    Ok(ToolOffer {
+-        name: tool.name.as_bytes().to_vec(),
+-        description: tool.description.clone().unwrap_or_default().into_bytes(),
+-        params,
+-    })
++    Ok(())
+ }
+ 
+ fn shown(node: &Node, input: &[u8]) -> String {

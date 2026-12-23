@@ -1,0 +1,193 @@
+diff --git a/crates/om-frontier/src/frontier.rs b/crates/om-frontier/src/frontier.rs
+index fc900c1..084c121 100644
+--- a/crates/om-frontier/src/frontier.rs
++++ b/crates/om-frontier/src/frontier.rs
+@@ -818,22 +818,22 @@ fn check_plan(orders: &[Order], prereg: &Prereg, failed: &[Digest32]) -> Result<
+     Ok(())
+ }
+ 
+-fn stage_attempt(
+-    cx: &mut Ctx,
++type TargetTree = std::collections::BTreeMap<String, Vec<u8>>;
++
++fn stage_feedback(cx: &Ctx, p: &Progress, stage: Stage) -> Option<Vec<u8>> {
++    let s = &p.stages[stage as usize];
++    s.feedback.as_ref().map(|d| {
++        cx.blobs
++            .get(d)
++            .unwrap_or_else(|_| b"the last attempt did not pass".to_vec())
++    })
++}
++
++fn approved_stage_documents(
++    cx: &Ctx,
+     p: &Progress,
+     stage: Stage,
+-    attempt: u8,
+-    ports: &mut dyn FrontierPorts,
+-) -> Result<(), OmError> {
+-    let s = &p.stages[stage as usize];
+-    let feedback = match &s.feedback {
+-        Some(d) => Some(
+-            cx.blobs
+-                .get(d)
+-                .unwrap_or_else(|_| b"the last attempt did not pass".to_vec()),
+-        ),
+-        None => None,
+-    };
++) -> Result<Vec<(Stage, Vec<u8>)>, OmError> {
+     let mut approved = Vec::new();
+     for st in Stage::ALL {
+         if st >= stage {
+@@ -843,9 +843,87 @@ fn stage_attempt(
+             approved.push((st, cx.blobs.get(&d)?));
+         }
+     }
++    Ok(approved)
++}
++
++fn read_target_and_snapshot(cx: &Ctx) -> Result<(TargetTree, Vec<u8>), OmError> {
+     let before = tree::read_tree(&cx.target)?;
+     let all: Vec<String> = before.keys().cloned().collect();
+     let snap = tree::snapshot(&cx.target, &all)?;
++    Ok((before, snap))
++}
++
++fn restore_target_if_changed(
++    cx: &Ctx,
++    before: &TargetTree,
++    after: &TargetTree,
++    snap: &[u8],
++) -> Result<bool, OmError> {
++    let target_changed = !tree::changed_paths(before, after).is_empty();
++    if target_changed {
++        // Put the target back exactly: files from the snapshot, extra files removed.
++        for extra in after.keys().filter(|k| !before.contains_key(*k)) {
++            let _ = fs::remove_file(cx.target.join(extra));
++        }
++        tree::restore(&cx.target, snap)?;
++    }
++    Ok(target_changed)
++}
++
++fn stage_check(
++    cx: &mut Ctx,
++    stage: Stage,
++    text: &[u8],
++    sources: &[SourceReceipt],
++    skills_loaded: &[String],
++    target_changed: bool,
++    prereg: &Option<Prereg>,
++) -> Result<StageCheck, OmError> {
++    let required = match stage {
++        Stage::Research => cx.spec.research_skill.clone(),
++        Stage::Design | Stage::Preregistration => cx.spec.math_skill.clone(),
++        Stage::Audit => None,
++    };
++    let mut distinct: Vec<&[u8]> = sources.iter().map(|s| s.locator.as_slice()).collect();
++    distinct.sort();
++    distinct.dedup();
++    let check = if let Some(req) =
++        required.filter(|r| !skills_loaded.contains(r) || cx.skills.load(r).is_err())
++    {
++        StageCheck::SkillMissing(req.into_bytes())
++    } else if stage == Stage::Research && distinct.len() < MIN_SOURCES {
++        StageCheck::TooFewSources(distinct.len() as u32)
++    } else if matches!(stage, Stage::Research | Stage::Audit) && target_changed {
++        StageCheck::TargetChanged
++    } else if matches!(stage, Stage::Design | Stage::Preregistration)
++        && text.len() < MIN_DOCUMENT_BYTES
++    {
++        StageCheck::DocumentShort(text.len() as u64)
++    } else if stage == Stage::Preregistration {
++        match prereg.as_ref().map(check_prereg) {
++            None => StageCheck::PreregInvalid(
++                cx.blobs
++                    .put(b"the preregistration stage gave no typed preregistration")?,
++            ),
++            Some(Err(why)) => StageCheck::PreregInvalid(cx.blobs.put(why.as_bytes())?),
++            Some(Ok(())) => StageCheck::Passed,
++        }
++    } else {
++        StageCheck::Passed
++    };
++    Ok(check)
++}
++
++fn stage_attempt(
++    cx: &mut Ctx,
++    p: &Progress,
++    stage: Stage,
++    attempt: u8,
++    ports: &mut dyn FrontierPorts,
++) -> Result<(), OmError> {
++    let feedback = stage_feedback(cx, p, stage);
++    let approved = approved_stage_documents(cx, p, stage)?;
++    let (before, snap) = read_target_and_snapshot(cx)?;
+     let req = StageRequest {
+         stage,
+         attempt,
+@@ -857,14 +935,7 @@ fn stage_attempt(
+     };
+     let answer = ports.stage(&req)?;
+     let after = tree::read_tree(&cx.target)?;
+-    let target_changed = !tree::changed_paths(&before, &after).is_empty();
+-    if target_changed {
+-        // Put the target back exactly: files from the snapshot, extra files removed.
+-        for extra in after.keys().filter(|k| !before.contains_key(*k)) {
+-            let _ = fs::remove_file(cx.target.join(extra));
+-        }
+-        tree::restore(&cx.target, &snap)?;
+-    }
++    let target_changed = restore_target_if_changed(cx, &before, &after, &snap)?;
+     let (document, sources, usage, check, typed) = match answer {
+         StageAnswer::Blocked { decision, usage } => {
+             let d = cx.blobs.put(&decision)?;
+@@ -892,38 +963,15 @@ fn stage_attempt(
+             usage,
+         } => {
+             let d = cx.blobs.put(&text)?;
+-            let required = match stage {
+-                Stage::Research => cx.spec.research_skill.clone(),
+-                Stage::Design | Stage::Preregistration => cx.spec.math_skill.clone(),
+-                Stage::Audit => None,
+-            };
+-            let mut distinct: Vec<&[u8]> = sources.iter().map(|s| s.locator.as_slice()).collect();
+-            distinct.sort();
+-            distinct.dedup();
+-            let check = if let Some(req) =
+-                required.filter(|r| !skills_loaded.contains(r) || cx.skills.load(r).is_err())
+-            {
+-                StageCheck::SkillMissing(req.into_bytes())
+-            } else if stage == Stage::Research && distinct.len() < MIN_SOURCES {
+-                StageCheck::TooFewSources(distinct.len() as u32)
+-            } else if matches!(stage, Stage::Research | Stage::Audit) && target_changed {
+-                StageCheck::TargetChanged
+-            } else if matches!(stage, Stage::Design | Stage::Preregistration)
+-                && text.len() < MIN_DOCUMENT_BYTES
+-            {
+-                StageCheck::DocumentShort(text.len() as u64)
+-            } else if stage == Stage::Preregistration {
+-                match prereg.as_ref().map(check_prereg) {
+-                    None => StageCheck::PreregInvalid(
+-                        cx.blobs
+-                            .put(b"the preregistration stage gave no typed preregistration")?,
+-                    ),
+-                    Some(Err(why)) => StageCheck::PreregInvalid(cx.blobs.put(why.as_bytes())?),
+-                    Some(Ok(())) => StageCheck::Passed,
+-                }
+-            } else {
+-                StageCheck::Passed
+-            };
++            let check = stage_check(
++                cx,
++                stage,
++                &text,
++                &sources,
++                &skills_loaded,
++                target_changed,
++                &prereg,
++            )?;
+             if check == StageCheck::Passed {
+                 crate::log::write_replace(&cx.dir.join(stage.document()), &text)?;
+             }

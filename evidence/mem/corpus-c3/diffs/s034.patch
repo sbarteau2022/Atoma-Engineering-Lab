@@ -1,0 +1,565 @@
+diff --git a/crates/om-ir/src/harness_loop.rs b/crates/om-ir/src/harness_loop.rs
+index 7feb357..7a612cb 100644
+--- a/crates/om-ir/src/harness_loop.rs
++++ b/crates/om-ir/src/harness_loop.rs
+@@ -5939,6 +5939,305 @@ fn put_summary(out: &mut Vec<u8>, s: &Option<SummaryRecord>) {
+     }
+ }
+ 
++/// Encodes the kind tag and payload of a loop entry.
++pub fn put_entry_kind(out: &mut Vec<u8>, kind: &EntryKind) {
++    match kind {
++        EntryKind::Open {
++            plan,
++            model,
++            window,
++        } => put_open(out, plan, model, *window),
++        EntryKind::Input {
++            turn,
++            point,
++            elapsed_millis,
++            cancelled,
++        } => put_input(out, *turn, point, *elapsed_millis, *cancelled),
++        EntryKind::Intent {
++            turn,
++            call,
++            executor,
++            dispatch,
++            args,
++        } => put_intent(out, *turn, *call, executor, dispatch, args),
++        EntryKind::Turn(t) => put_turn(out, t),
++        EntryKind::Close {
++            outcome,
++            turns,
++            tool_calls,
++            tokens,
++            summary,
++        } => put_close(out, outcome, *turns, *tool_calls, *tokens, summary),
++        EntryKind::Archive {
++            turn,
++            index,
++            span,
++            span_len,
++            messages,
++            pinned,
++        } => put_archive_entry(out, *turn, *index, span, *span_len, *messages, pinned),
++        EntryKind::Attempt(a) => put_attempt(out, a),
++        EntryKind::Served {
++            turn,
++            attempt,
++            request_id,
++        } => put_served(out, *turn, *attempt, *request_id),
++        EntryKind::Reset(b) => put_reset_body(out, b),
++        EntryKind::Handed(h) => put_handed_body(out, h),
++        EntryKind::UserTurn(u) => put_user_turn(out, u),
++    }
++}
++
++pub fn put_open(out: &mut Vec<u8>, plan: &Digest32, model: &Digest32, window: u32) {
++    put_u8(out, 0x01);
++    put_digest(out, plan);
++    put_digest(out, model);
++    out.extend_from_slice(&window.to_le_bytes());
++}
++
++pub fn put_input(
++    out: &mut Vec<u8>,
++    turn: u32,
++    point: &InputPoint,
++    elapsed_millis: u64,
++    cancelled: bool,
++) {
++    put_u8(out, 0x02);
++    out.extend_from_slice(&turn.to_le_bytes());
++    match point {
++        InputPoint::TurnStart => put_u8(out, 0x01),
++        InputPoint::BeforeCall(i) => {
++            put_u8(out, 0x02);
++            out.extend_from_slice(&i.to_le_bytes());
++        }
++        InputPoint::AfterWait(a) => {
++            put_u8(out, 0x03);
++            out.extend_from_slice(&a.to_le_bytes());
++        }
++        InputPoint::AfterModel(a) => {
++            put_u8(out, 0x04);
++            out.extend_from_slice(&a.to_le_bytes());
++        }
++        InputPoint::AfterTool(i) => {
++            put_u8(out, 0x05);
++            out.extend_from_slice(&i.to_le_bytes());
++        }
++        InputPoint::BeforeWait(a) => {
++            put_u8(out, 0x06);
++            out.extend_from_slice(&a.to_le_bytes());
++        }
++    }
++    out.extend_from_slice(&elapsed_millis.to_le_bytes());
++    put_bool(out, cancelled);
++}
++
++pub fn put_intent(
++    out: &mut Vec<u8>,
++    turn: u32,
++    call: u32,
++    executor: &Digest32,
++    dispatch: &Dispatch,
++    args: &Digest32,
++) {
++    put_u8(out, 0x03);
++    out.extend_from_slice(&turn.to_le_bytes());
++    out.extend_from_slice(&call.to_le_bytes());
++    put_digest(out, executor);
++    put_dispatch(out, dispatch);
++    put_digest(out, args);
++}
++
++pub fn put_turn(out: &mut Vec<u8>, t: &TurnBody) {
++    put_u8(out, 0x04);
++    out.extend_from_slice(&t.turn.to_le_bytes());
++    put_u8(
++        out,
++        match t.shape {
++            TurnShape::Normal => 0x01,
++            TurnShape::Summary => 0x02,
++        },
++    );
++    put_opt_role(out, &t.lead_notice);
++    put_digest(out, &t.request);
++    out.extend_from_slice(&t.request_len.to_le_bytes());
++    put_u32(out, t.failures.len());
++    for f in &t.failures {
++        put_u8(out, f.tag());
++    }
++    match &t.reply {
++        None => put_u8(out, 0x01),
++        Some(rep) => {
++            put_u8(out, 0x02);
++            put_digest(out, &rep.digest);
++            out.extend_from_slice(&rep.len.to_le_bytes());
++            out.extend_from_slice(&rep.usage.prompt_tokens.to_le_bytes());
++            out.extend_from_slice(&rep.usage.completion_tokens.to_le_bytes());
++            put_u8(out, stop_tag(rep.stop));
++        }
++    }
++    put_opt_role(out, &t.tail_notice);
++    put_u32(out, t.calls.len());
++    for c in &t.calls {
++        put_digest(out, &c.id);
++        put_digest(out, &c.name);
++        put_digest(out, &c.args);
++        put_disposition(out, &c.disposition);
++        put_digest(out, &c.shown);
++    }
++    out.extend_from_slice(&t.tokens_total.to_le_bytes());
++    out.extend_from_slice(&t.tool_calls_total.to_le_bytes());
++    out.extend_from_slice(&t.idle_turns.to_le_bytes());
++}
++
++pub fn put_close(
++    out: &mut Vec<u8>,
++    outcome: &LoopOutcome,
++    turns: u32,
++    tool_calls: u32,
++    tokens: u64,
++    summary: &Option<SummaryRecord>,
++) {
++    put_u8(out, 0x05);
++    match outcome {
++        LoopOutcome::Finished => put_u8(out, 0x01),
++        LoopOutcome::IdleLimit => put_u8(out, 0x02),
++        LoopOutcome::TurnLimit => put_u8(out, 0x03),
++        LoopOutcome::TokenCeiling => put_u8(out, 0x04),
++        LoopOutcome::TimeBudget => put_u8(out, 0x05),
++        LoopOutcome::ToolCallLimit => put_u8(out, 0x06),
++        LoopOutcome::ContextWindow => put_u8(out, 0x07),
++        LoopOutcome::Cancelled => put_u8(out, 0x08),
++        LoopOutcome::ModelFailed(kind) => {
++            put_u8(out, 0x09);
++            put_u8(out, kind.tag());
++        }
++        LoopOutcome::Stalled => put_u8(out, 0x0a),
++        LoopOutcome::ReportUnrenderable => put_u8(out, 0x0b),
++        LoopOutcome::ReadbackFailed => put_u8(out, 0x0c),
++        LoopOutcome::TurnsDone => put_u8(out, 0x0d),
++        LoopOutcome::TurnSourceFailed => put_u8(out, 0x0e),
++    }
++    out.extend_from_slice(&turns.to_le_bytes());
++    out.extend_from_slice(&tool_calls.to_le_bytes());
++    out.extend_from_slice(&tokens.to_le_bytes());
++    put_summary(out, summary);
++}
++
++pub fn put_archive_entry(
++    out: &mut Vec<u8>,
++    turn: u32,
++    index: u32,
++    span: &Digest32,
++    span_len: u64,
++    messages: u32,
++    pinned: &Digest32,
++) {
++    put_u8(out, 0x06);
++    out.extend_from_slice(&turn.to_le_bytes());
++    out.extend_from_slice(&index.to_le_bytes());
++    put_digest(out, span);
++    out.extend_from_slice(&span_len.to_le_bytes());
++    out.extend_from_slice(&messages.to_le_bytes());
++    put_digest(out, pinned);
++}
++
++pub fn put_attempt(out: &mut Vec<u8>, a: &AttemptBody) {
++    put_u8(out, 0x07);
++    out.extend_from_slice(&a.turn.to_le_bytes());
++    out.extend_from_slice(&a.call.to_le_bytes());
++    out.extend_from_slice(&a.number.to_le_bytes());
++    put_digest(out, &a.gate);
++    put_digest(out, &a.approach);
++    out.extend_from_slice(&a.answers.to_le_bytes());
++    put_digest(out, &a.cause);
++    put_digest(out, &a.changes);
++    match a.result {
++        GateResult::Passed(d) => {
++            put_u8(out, 0x01);
++            put_digest(out, &d);
++        }
++        GateResult::Failed(d) => {
++            put_u8(out, 0x02);
++            put_digest(out, &d);
++        }
++    }
++    put_bool(out, a.moved);
++    put_bool(out, a.stalled);
++    out.extend_from_slice(&a.stalled_total.to_le_bytes());
++}
++
++pub fn put_served(out: &mut Vec<u8>, turn: u32, attempt: u32, request_id: u64) {
++    put_u8(out, 0x08);
++    out.extend_from_slice(&turn.to_le_bytes());
++    out.extend_from_slice(&attempt.to_le_bytes());
++    out.extend_from_slice(&request_id.to_le_bytes());
++}
++
++pub fn put_reset_body(out: &mut Vec<u8>, b: &ResetBody) {
++    put_u8(out, 0x09);
++    out.extend_from_slice(&b.turn.to_le_bytes());
++    out.extend_from_slice(&b.number.to_le_bytes());
++    put_digest(out, &b.facts);
++    put_digest(out, &b.text);
++    out.extend_from_slice(&b.text_len.to_le_bytes());
++    out.extend_from_slice(&b.budget_tokens.to_le_bytes());
++    out.extend_from_slice(&b.budget_bytes.to_le_bytes());
++    out.extend_from_slice(&b.cuts.to_le_bytes());
++    out.extend_from_slice(&b.dropped_first.to_le_bytes());
++    out.extend_from_slice(&b.dropped_last.to_le_bytes());
++    put_digest(out, &b.dropped);
++    match b.memory {
++        ResetMemory::None => put_u8(out, 0x01),
++        ResetMemory::Committed { memory, answer } => {
++            put_u8(out, 0x02);
++            put_digest(out, &memory);
++            put_digest(out, &answer);
++        }
++        ResetMemory::Failed { memory } => {
++            put_u8(out, 0x03);
++            put_digest(out, &memory);
++        }
++    }
++}
++
++pub fn put_handed_body(out: &mut Vec<u8>, h: &HandedBody) {
++    put_u8(out, 0x0a);
++    out.extend_from_slice(&h.reset.to_le_bytes());
++    put_digest(out, &h.graph);
++    out.extend_from_slice(&h.entries.to_le_bytes());
++    put_digest(out, &h.neighbourhood);
++    out.extend_from_slice(&h.file_bytes.to_le_bytes());
++    out.extend_from_slice(&h.budget_bytes.to_le_bytes());
++    for keys in [&h.handed, &h.cut] {
++        out.extend_from_slice(&(keys.len() as u32).to_le_bytes());
++        for k in keys {
++            put_digest(out, k);
++        }
++    }
++}
++
++pub fn put_user_turn(out: &mut Vec<u8>, u: &UserTurnBody) {
++    put_u8(out, 0x0b);
++    out.extend_from_slice(&u.index.to_le_bytes());
++    out.extend_from_slice(&u.after_turn.to_le_bytes());
++    put_digest(out, &u.text);
++    out.extend_from_slice(&u.text_len.to_le_bytes());
++    match u.from {
++        TurnFrom::Plan => put_u8(out, 0x01),
++        TurnFrom::Port(id) => {
++            put_u8(out, 0x02);
++            put_digest(out, &id);
++        }
++    }
++}
++
++impl EntryKind {
++    /// Encodes this kind (tag + payload) into `out`.
++    pub fn encode(&self, out: &mut Vec<u8>) {
++        put_entry_kind(out, self);
++    }
++}
++
+ impl LoopEntryBody {
+     /// The canonical encoding (the `entry` production in the module docs).
+     pub fn encode(&self) -> Vec<u8> {
+@@ -5947,247 +6246,16 @@ impl LoopEntryBody {
+         out.extend_from_slice(&ENTRY_VERSION.to_le_bytes());
+         put_digest(&mut out, &self.prev);
+         out.extend_from_slice(&self.seq.to_le_bytes());
+-        match &self.kind {
+-            EntryKind::Open {
+-                plan,
+-                model,
+-                window,
+-            } => {
+-                put_u8(&mut out, 0x01);
+-                put_digest(&mut out, plan);
+-                put_digest(&mut out, model);
+-                out.extend_from_slice(&window.to_le_bytes());
+-            }
+-            EntryKind::Input {
+-                turn,
+-                point,
+-                elapsed_millis,
+-                cancelled,
+-            } => {
+-                put_u8(&mut out, 0x02);
+-                out.extend_from_slice(&turn.to_le_bytes());
+-                match point {
+-                    InputPoint::TurnStart => put_u8(&mut out, 0x01),
+-                    InputPoint::BeforeCall(i) => {
+-                        put_u8(&mut out, 0x02);
+-                        out.extend_from_slice(&i.to_le_bytes());
+-                    }
+-                    InputPoint::AfterWait(a) => {
+-                        put_u8(&mut out, 0x03);
+-                        out.extend_from_slice(&a.to_le_bytes());
+-                    }
+-                    InputPoint::AfterModel(a) => {
+-                        put_u8(&mut out, 0x04);
+-                        out.extend_from_slice(&a.to_le_bytes());
+-                    }
+-                    InputPoint::AfterTool(i) => {
+-                        put_u8(&mut out, 0x05);
+-                        out.extend_from_slice(&i.to_le_bytes());
+-                    }
+-                    InputPoint::BeforeWait(a) => {
+-                        put_u8(&mut out, 0x06);
+-                        out.extend_from_slice(&a.to_le_bytes());
+-                    }
+-                }
+-                out.extend_from_slice(&elapsed_millis.to_le_bytes());
+-                put_bool(&mut out, *cancelled);
+-            }
+-            EntryKind::Intent {
+-                turn,
+-                call,
+-                executor,
+-                dispatch,
+-                args,
+-            } => {
+-                put_u8(&mut out, 0x03);
+-                out.extend_from_slice(&turn.to_le_bytes());
+-                out.extend_from_slice(&call.to_le_bytes());
+-                put_digest(&mut out, executor);
+-                put_dispatch(&mut out, dispatch);
+-                put_digest(&mut out, args);
+-            }
+-            EntryKind::Turn(t) => {
+-                put_u8(&mut out, 0x04);
+-                out.extend_from_slice(&t.turn.to_le_bytes());
+-                put_u8(
+-                    &mut out,
+-                    match t.shape {
+-                        TurnShape::Normal => 0x01,
+-                        TurnShape::Summary => 0x02,
+-                    },
+-                );
+-                put_opt_role(&mut out, &t.lead_notice);
+-                put_digest(&mut out, &t.request);
+-                out.extend_from_slice(&t.request_len.to_le_bytes());
+-                put_u32(&mut out, t.failures.len());
+-                for f in &t.failures {
+-                    put_u8(&mut out, f.tag());
+-                }
+-                match &t.reply {
+-                    None => put_u8(&mut out, 0x01),
+-                    Some(rep) => {
+-                        put_u8(&mut out, 0x02);
+-                        put_digest(&mut out, &rep.digest);
+-                        out.extend_from_slice(&rep.len.to_le_bytes());
+-                        out.extend_from_slice(&rep.usage.prompt_tokens.to_le_bytes());
+-                        out.extend_from_slice(&rep.usage.completion_tokens.to_le_bytes());
+-                        put_u8(&mut out, stop_tag(rep.stop));
+-                    }
+-                }
+-                put_opt_role(&mut out, &t.tail_notice);
+-                put_u32(&mut out, t.calls.len());
+-                for c in &t.calls {
+-                    put_digest(&mut out, &c.id);
+-                    put_digest(&mut out, &c.name);
+-                    put_digest(&mut out, &c.args);
+-                    put_disposition(&mut out, &c.disposition);
+-                    put_digest(&mut out, &c.shown);
+-                }
+-                out.extend_from_slice(&t.tokens_total.to_le_bytes());
+-                out.extend_from_slice(&t.tool_calls_total.to_le_bytes());
+-                out.extend_from_slice(&t.idle_turns.to_le_bytes());
+-            }
+-            EntryKind::Close {
+-                outcome,
+-                turns,
+-                tool_calls,
+-                tokens,
+-                summary,
+-            } => {
+-                put_u8(&mut out, 0x05);
+-                match outcome {
+-                    LoopOutcome::Finished => put_u8(&mut out, 0x01),
+-                    LoopOutcome::IdleLimit => put_u8(&mut out, 0x02),
+-                    LoopOutcome::TurnLimit => put_u8(&mut out, 0x03),
+-                    LoopOutcome::TokenCeiling => put_u8(&mut out, 0x04),
+-                    LoopOutcome::TimeBudget => put_u8(&mut out, 0x05),
+-                    LoopOutcome::ToolCallLimit => put_u8(&mut out, 0x06),
+-                    LoopOutcome::ContextWindow => put_u8(&mut out, 0x07),
+-                    LoopOutcome::Cancelled => put_u8(&mut out, 0x08),
+-                    LoopOutcome::ModelFailed(kind) => {
+-                        put_u8(&mut out, 0x09);
+-                        put_u8(&mut out, kind.tag());
+-                    }
+-                    LoopOutcome::Stalled => put_u8(&mut out, 0x0a),
+-                    LoopOutcome::ReportUnrenderable => put_u8(&mut out, 0x0b),
+-                    LoopOutcome::ReadbackFailed => put_u8(&mut out, 0x0c),
+-                    LoopOutcome::TurnsDone => put_u8(&mut out, 0x0d),
+-                    LoopOutcome::TurnSourceFailed => put_u8(&mut out, 0x0e),
+-                }
+-                out.extend_from_slice(&turns.to_le_bytes());
+-                out.extend_from_slice(&tool_calls.to_le_bytes());
+-                out.extend_from_slice(&tokens.to_le_bytes());
+-                put_summary(&mut out, summary);
+-            }
+-            EntryKind::Archive {
+-                turn,
+-                index,
+-                span,
+-                span_len,
+-                messages,
+-                pinned,
+-            } => {
+-                put_u8(&mut out, 0x06);
+-                out.extend_from_slice(&turn.to_le_bytes());
+-                out.extend_from_slice(&index.to_le_bytes());
+-                put_digest(&mut out, span);
+-                out.extend_from_slice(&span_len.to_le_bytes());
+-                out.extend_from_slice(&messages.to_le_bytes());
+-                put_digest(&mut out, pinned);
+-            }
+-            EntryKind::Attempt(a) => {
+-                put_u8(&mut out, 0x07);
+-                out.extend_from_slice(&a.turn.to_le_bytes());
+-                out.extend_from_slice(&a.call.to_le_bytes());
+-                out.extend_from_slice(&a.number.to_le_bytes());
+-                put_digest(&mut out, &a.gate);
+-                put_digest(&mut out, &a.approach);
+-                out.extend_from_slice(&a.answers.to_le_bytes());
+-                put_digest(&mut out, &a.cause);
+-                put_digest(&mut out, &a.changes);
+-                match a.result {
+-                    GateResult::Passed(d) => {
+-                        put_u8(&mut out, 0x01);
+-                        put_digest(&mut out, &d);
+-                    }
+-                    GateResult::Failed(d) => {
+-                        put_u8(&mut out, 0x02);
+-                        put_digest(&mut out, &d);
+-                    }
+-                }
+-                put_bool(&mut out, a.moved);
+-                put_bool(&mut out, a.stalled);
+-                out.extend_from_slice(&a.stalled_total.to_le_bytes());
+-            }
+-            EntryKind::Served {
+-                turn,
+-                attempt,
+-                request_id,
+-            } => {
+-                put_u8(&mut out, 0x08);
+-                out.extend_from_slice(&turn.to_le_bytes());
+-                out.extend_from_slice(&attempt.to_le_bytes());
+-                out.extend_from_slice(&request_id.to_le_bytes());
+-            }
+-            EntryKind::Reset(b) => {
+-                put_u8(&mut out, 0x09);
+-                out.extend_from_slice(&b.turn.to_le_bytes());
+-                out.extend_from_slice(&b.number.to_le_bytes());
+-                put_digest(&mut out, &b.facts);
+-                put_digest(&mut out, &b.text);
+-                out.extend_from_slice(&b.text_len.to_le_bytes());
+-                out.extend_from_slice(&b.budget_tokens.to_le_bytes());
+-                out.extend_from_slice(&b.budget_bytes.to_le_bytes());
+-                out.extend_from_slice(&b.cuts.to_le_bytes());
+-                out.extend_from_slice(&b.dropped_first.to_le_bytes());
+-                out.extend_from_slice(&b.dropped_last.to_le_bytes());
+-                put_digest(&mut out, &b.dropped);
+-                match b.memory {
+-                    ResetMemory::None => put_u8(&mut out, 0x01),
+-                    ResetMemory::Committed { memory, answer } => {
+-                        put_u8(&mut out, 0x02);
+-                        put_digest(&mut out, &memory);
+-                        put_digest(&mut out, &answer);
+-                    }
+-                    ResetMemory::Failed { memory } => {
+-                        put_u8(&mut out, 0x03);
+-                        put_digest(&mut out, &memory);
+-                    }
+-                }
+-            }
+-            EntryKind::Handed(h) => {
+-                put_u8(&mut out, 0x0a);
+-                out.extend_from_slice(&h.reset.to_le_bytes());
+-                put_digest(&mut out, &h.graph);
+-                out.extend_from_slice(&h.entries.to_le_bytes());
+-                put_digest(&mut out, &h.neighbourhood);
+-                out.extend_from_slice(&h.file_bytes.to_le_bytes());
+-                out.extend_from_slice(&h.budget_bytes.to_le_bytes());
+-                for keys in [&h.handed, &h.cut] {
+-                    out.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+-                    for k in keys {
+-                        put_digest(&mut out, k);
+-                    }
+-                }
+-            }
+-            EntryKind::UserTurn(u) => {
+-                put_u8(&mut out, 0x0b);
+-                out.extend_from_slice(&u.index.to_le_bytes());
+-                out.extend_from_slice(&u.after_turn.to_le_bytes());
+-                put_digest(&mut out, &u.text);
+-                out.extend_from_slice(&u.text_len.to_le_bytes());
+-                match u.from {
+-                    TurnFrom::Plan => put_u8(&mut out, 0x01),
+-                    TurnFrom::Port(id) => {
+-                        put_u8(&mut out, 0x02);
+-                        put_digest(&mut out, &id);
+-                    }
+-                }
+-            }
+-        }
++        put_entry_kind(&mut out, &self.kind);
+         out
+     }
+ 
++    /// Encodes just the kind tag and its payload (the part after the
++    /// sequence number). Split out of [`Self::encode`] so each entry kind
++    /// has its own named encoder.
++    pub fn encode_kind(&self, out: &mut Vec<u8>) {
++        put_entry_kind(out, &self.kind);
++    }
+     /// Reads an entry back. `base` is the offset of `bytes[0]` in the stream
+     /// that holds it, added to every offset a refusal reports.
+     pub fn decode(bytes: &[u8], base: usize) -> Result<LoopEntryBody, OmError> {

@@ -1,0 +1,95 @@
+diff --git a/crates/om-harness-model/tests/suite/code4_symbols.rs b/crates/om-harness-model/tests/suite/code4_symbols.rs
+index 4c37101..f10c4c3 100644
+--- a/crates/om-harness-model/tests/suite/code4_symbols.rs
++++ b/crates/om-harness-model/tests/suite/code4_symbols.rs
+@@ -74,17 +74,6 @@ fn ok(result: &Output) -> String {
+     String::from_utf8(result.stdout.clone()).unwrap()
+ }
+ 
+-fn refused(result: &Output, code: i32) -> String {
+-    assert_eq!(
+-        result.status.code(),
+-        Some(code),
+-        "stdout={} stderr={}",
+-        String::from_utf8_lossy(&result.stdout),
+-        String::from_utf8_lossy(&result.stderr)
+-    );
+-    String::from_utf8(result.stderr.clone()).unwrap()
+-}
+-
+ fn s(p: &Path) -> &str {
+     p.to_str().unwrap()
+ }
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..cb00e12 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -9,7 +9,7 @@ use om_ir::harness::Digest32;
+ use sha2::{Digest, Sha256};
+ use std::io::{BufRead, BufReader};
+ use std::path::{Path, PathBuf};
+-use std::process::{Child, Command, Stdio};
++use std::process::{Child, Command, Output, Stdio};
+ use std::sync::atomic::{AtomicUsize, Ordering};
+ use std::sync::OnceLock;
+ 
+@@ -212,3 +212,15 @@ pub fn dead_base() -> String {
+     drop(listener);
+     format!("http://{addr}")
+ }
++
++/// Asserts that `result` exited with `code` and returns its stderr.
++pub fn refused(result: &Output, code: i32) -> String {
++    assert_eq!(
++        result.status.code(),
++        Some(code),
++        "stdout={} stderr={}",
++        String::from_utf8_lossy(&result.stdout),
++        String::from_utf8_lossy(&result.stderr)
++    );
++    String::from_utf8(result.stderr.clone()).unwrap()
++}
+diff --git a/crates/om-harness-model/tests/suite/ctx3_slices.rs b/crates/om-harness-model/tests/suite/ctx3_slices.rs
+index d9d1d66..a0f6cbf 100644
+--- a/crates/om-harness-model/tests/suite/ctx3_slices.rs
++++ b/crates/om-harness-model/tests/suite/ctx3_slices.rs
+@@ -43,17 +43,6 @@ fn ok(result: &Output) -> String {
+     String::from_utf8(result.stdout.clone()).unwrap()
+ }
+ 
+-fn refused(result: &Output, code: i32) -> String {
+-    assert_eq!(
+-        result.status.code(),
+-        Some(code),
+-        "stdout={} stderr={}",
+-        String::from_utf8_lossy(&result.stdout),
+-        String::from_utf8_lossy(&result.stderr)
+-    );
+-    String::from_utf8(result.stderr.clone()).unwrap()
+-}
+-
+ fn s(p: &Path) -> &str {
+     p.to_str().unwrap()
+ }
+diff --git a/crates/om-harness-model/tests/suite/turn_options.rs b/crates/om-harness-model/tests/suite/turn_options.rs
+index d4b1c5b..472c59e 100644
+--- a/crates/om-harness-model/tests/suite/turn_options.rs
++++ b/crates/om-harness-model/tests/suite/turn_options.rs
+@@ -46,17 +46,6 @@ fn ok(result: &Output) {
+     );
+ }
+ 
+-fn refused(result: &Output, code: i32) -> String {
+-    assert_eq!(
+-        result.status.code(),
+-        Some(code),
+-        "stdout={} stderr={}",
+-        String::from_utf8_lossy(&result.stdout),
+-        String::from_utf8_lossy(&result.stderr)
+-    );
+-    String::from_utf8(result.stderr.clone()).unwrap()
+-}
+-
+ fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+     format!("call\t{id}\t{tool}\t{args}")
+ }

@@ -7,72 +7,19 @@
 //!
 //! Provenance: written in this repository (packet LOOP-2, 2026-12-18).
 
+use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
-use om_harness::{replay_loop, DirStore, LoopLog};
-use om_ir::harness::Digest32;
+#[cfg(feature = "edge")]
+use om_harness::DirStore;
 use om_ir::harness_loop::{
-    CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan, NoteKind,
-    TurnBody,
+    CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, NoteKind,
 };
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(["--context-window", "8192", "--tokens-unlimited"])
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn ok(result: &Output) {
-    assert!(
-        result.status.success(),
-        "status={} stdout={} stderr={}",
-        result.status,
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-}
 
 fn task_file(dir: &TempDir) -> PathBuf {
     let path = dir.path().join("task.txt");
     std::fs::write(&path, "Look at the pump and say what is wrong.").unwrap();
     path
-}
-
-fn hex(text: &str) -> Digest32 {
-    let text = text.trim();
-    assert_eq!(text.len(), 64, "{text}");
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
-}
-
-/// The plan, the verified log, and the head replay reaches from the store
-/// the run left (nothing else: no endpoint, no executor, no memory).
-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
-    assert_eq!(again.log.head(), head, "replay gave another chain");
-    (plan, log)
-}
-
-fn turns(log: &LoopLog) -> Vec<TurnBody> {
-    log.entries()
-        .iter()
-        .filter_map(|e| match &e.body().kind {
-            EntryKind::Turn(t) => Some(t.clone()),
-            _ => None,
-        })
-        .collect()
 }
 
 fn run_txt(out: &Path) -> String {
@@ -138,21 +85,6 @@ fn the_hooks_option_records_the_readings_and_the_servers_request_id() {
         vec![(Some("shell"), true), (Some("finish"), false)]
     );
     indexed(&dir, &out);
-}
-
-/// `om-loop index` takes the run and `--verify` proves the file holds it.
-fn indexed(dir: &TempDir, out: &Path) {
-    let db = dir.path().join("telemetry.db");
-    for flags in [&[][..], &["--verify"][..]] {
-        let done = Command::new(recorder_path())
-            .arg("index")
-            .args(flags)
-            .arg(&db)
-            .arg(out)
-            .output()
-            .unwrap();
-        ok(&done);
-    }
 }
 
 #[test]

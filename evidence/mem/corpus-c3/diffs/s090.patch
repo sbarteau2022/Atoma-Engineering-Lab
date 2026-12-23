@@ -1,0 +1,127 @@
+diff --git a/crates/om-harness-model/src/wire.rs b/crates/om-harness-model/src/wire.rs
+index f8de177..2125f0a 100644
+--- a/crates/om-harness-model/src/wire.rs
++++ b/crates/om-harness-model/src/wire.rs
+@@ -501,7 +501,7 @@ fn read_reasoning(message: &Node) -> Result<Option<Vec<u8>>, ModelError> {
+     Ok(Some(text.as_bytes().to_vec()))
+ }
+ 
+-fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
++fn read_root(body: &[u8]) -> Result<Node, ModelError> {
+     let root = json::parse(body).map_err(|e| {
+         malformed(
+             "the reply is not strict JSON",
+@@ -514,7 +514,11 @@ fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
+             format!("kind={}", root.kind()),
+         ));
+     }
+-    let choices = field(&root, "choices", "$")?;
++    Ok(root)
++}
++
++fn read_choice(root: &Node) -> Result<&Node, ModelError> {
++    let choices = field(root, "choices", "$")?;
+     let Some(choices) = choices.as_array() else {
+         return Err(malformed(
+             "choices is not an array",
+@@ -534,6 +538,10 @@ fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
+             format!("kind={}", choice.kind()),
+         ));
+     }
++    Ok(choice)
++}
++
++fn read_message(choice: &Node) -> Result<&Node, ModelError> {
+     let message = field(choice, "message", "choices[0]")?;
+     if !message.is_object() {
+         return Err(malformed(
+@@ -541,24 +549,24 @@ fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
+             format!("kind={}", message.kind()),
+         ));
+     }
+-    let text = match message.get("content").map(|m| &m.value) {
+-        None => Vec::new(),
+-        Some(n) if matches!(n.value, Value::Null) => Vec::new(),
++    Ok(message)
++}
++
++fn read_content(message: &Node) -> Result<Vec<u8>, ModelError> {
++    match message.get("content").map(|m| &m.value) {
++        None => Ok(Vec::new()),
++        Some(n) if matches!(n.value, Value::Null) => Ok(Vec::new()),
+         Some(n) => match n.as_str() {
+-            Some(s) => s.as_bytes().to_vec(),
+-            None => {
+-                return Err(malformed(
+-                    "message content is neither a string nor null",
+-                    format!("at=choices[0].message.content, kind={}", n.kind()),
+-                ))
+-            }
++            Some(s) => Ok(s.as_bytes().to_vec()),
++            None => Err(malformed(
++                "message content is neither a string nor null",
++                format!("at=choices[0].message.content, kind={}", n.kind()),
++            )),
+         },
+-    };
+-    let reasoning = if reasoned {
+-        read_reasoning(message)?
+-    } else {
+-        None
+-    };
++    }
++}
++
++fn read_calls(message: &Node) -> Result<Vec<NativeCall>, ModelError> {
+     let mut calls = Vec::new();
+     if let Some(member) = message.get("tool_calls") {
+         match &member.value.value {
+@@ -579,6 +587,10 @@ fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
+             }
+         }
+     }
++    Ok(calls)
++}
++
++fn read_stop(choice: &Node, calls: &[NativeCall]) -> Result<StopReason, ModelError> {
+     let finish = field(choice, "finish_reason", "choices[0]")?;
+     let Some(finish) = finish.as_str() else {
+         return Err(malformed(
+@@ -599,6 +611,10 @@ fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
+             "at=choices[0]",
+         ));
+     }
++    Ok(stop)
++}
++
++fn read_usage(root: &Node) -> Result<Usage, ModelError> {
+     let Some(usage) = root.get("usage").map(|m| &m.value) else {
+         return Err(malformed(
+             "the reply reports no usage, and the loop never estimates a token count",
+@@ -611,10 +627,25 @@ fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
+             format!("kind={}", usage.kind()),
+         ));
+     }
+-    let usage = Usage {
++    Ok(Usage {
+         prompt_tokens: count(usage, "prompt_tokens", "usage")?,
+         completion_tokens: count(usage, "completion_tokens", "usage")?,
++    })
++}
++
++fn read_reply(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
++    let root = read_root(body)?;
++    let choice = read_choice(&root)?;
++    let message = read_message(choice)?;
++    let text = read_content(message)?;
++    let reasoning = if reasoned {
++        read_reasoning(message)?
++    } else {
++        None
+     };
++    let calls = read_calls(message)?;
++    let stop = read_stop(choice, &calls)?;
++    let usage = read_usage(&root)?;
+     Ok(ModelReply {
+         text,
+         calls,

@@ -8,6 +8,7 @@ use om_ir::harness::{
     Action, Budget, Command, Digest32, Dispatch, Ended, JudgeKind, Outcome, Packet, Plan,
     ReceiptBody, Termination, Verdict,
 };
+use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -49,6 +50,14 @@ impl Drop for TempDir {
 /// SHA-256 computed by `sha2` directly, not by the crate under test.
 pub fn sha(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
+}
+
+/// Extract the text of a refusal, panicking on any other error.
+pub fn refusal(e: OmError) -> String {
+    match e {
+        OmError::Refused(text) => text,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
 }
 
 /// A digest from 64 hex digits.

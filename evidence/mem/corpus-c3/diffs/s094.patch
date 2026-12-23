@@ -1,0 +1,350 @@
+diff --git a/crates/om-reuse/src/sim.rs b/crates/om-reuse/src/sim.rs
+index 828fb73..f444c97 100644
+--- a/crates/om-reuse/src/sim.rs
++++ b/crates/om-reuse/src/sim.rs
+@@ -240,6 +240,194 @@ pub struct Outcome {
+     pub evicted: u64,
+ }
+ 
++/// Precomputes, for the ORACLE arm, the arrival indices at which each node
++/// (by span id) is touched by a request's path.
++fn oracle_touches(w: &Work, ev: &[(u64, Ev, usize, usize)]) -> BTreeMap<SpanId, Vec<u32>> {
++    let mut touches: BTreeMap<SpanId, Vec<u32>> = BTreeMap::new();
++    let mut k = 0u32;
++    for &(_, kind, s, j) in ev {
++        if kind == Ev::Arrive {
++            for q in &w.reqs[s][j].path {
++                touches.entry(q.id).or_default().push(k);
++            }
++            k += 1;
++        }
++    }
++    touches
++}
++
++/// Handles a `Ready` event: the session becomes visible to session-aware arms.
++fn on_ready(s0: &mut S0, s: usize, t: u64) {
++    s0.arrive(s, t);
++}
++
++/// Handles a `Finish` event: unpin the request's path, free its reply ids,
++/// and record the finish with the session-aware state.
++fn on_finish(
++    dag: &mut Dag,
++    r: &Req,
++    running_reply: &mut u64,
++    s0: &mut S0,
++    s: usize,
++    t: u64,
++) -> Result<(), OmError> {
++    dag.unpin(&r.path.iter().map(|q| q.id).collect::<Vec<_>>())?;
++    *running_reply -= u64::from(r.reply);
++    s0.finish(s, t, r.answer);
++    Ok(())
++}
++
++/// Computes the reusable prefix for an arriving request, updates the outcome
++/// counters, records the reuse in the DAG and updates node ownership for
++/// cross-session hits.
++fn compute_reuse(
++    dag: &mut Dag,
++    w: &Work,
++    s: usize,
++    j: usize,
++    r: &Req,
++    owner: &mut BTreeMap<SpanId, (usize, u64, u64)>,
++    out: &mut Outcome,
++) -> Result<(), OmError> {
++    let hit = dag.lookup(&r.path)?;
++    let mut shared = if hit.reusable > 0 {
++        r.path[hit.reusable - 1].end
++    } else {
++        0
++    };
++    if let Some(sp) = w.corpus.sessions[w.sessions[s]].requests[j]
++        .spans
++        .get(hit.reusable)
++    {
++        let parent = hit.reusable.checked_sub(1).map(|i| r.path[i].id);
++        let ids = &w.corpus.sessions[w.sessions[s]].requests[j].ids;
++        if let Some(&(_, end)) = dag.shared_starts(parent, sp, ids, b"")?.first() {
++            shared = shared.max(end);
++        }
++    }
++    let limit = shared.min(r.len.saturating_sub(1));
++    let reused = limit / CHUNK * CHUNK;
++    out.reused += u64::from(reused);
++    out.recompute += u64::from(r.len - reused);
++    out.prompt += u64::from(r.len);
++    let count = r
++        .path
++        .iter()
++        .take_while(|q| q.end <= reused)
++        .count()
++        .min(hit.reusable);
++    if count > 0 {
++        dag.record_reuse(&r.path, count)?;
++        // M6: a hit by another session is a cross hit, and the
++        // hitter becomes the owner.
++        for q in &r.path[..count] {
++            if let Some(o) = owner.get_mut(&q.id) {
++                if o.0 != s {
++                    o.2 += 1;
++                }
++                o.0 = s;
++            }
++        }
++    }
++    Ok(())
++}
++
++/// Inserts the request's prompt into the DAG, records node ownership, and
++/// pins the request's path while it runs.
++fn insert_prompt_and_pin(
++    dag: &mut Dag,
++    w: &Work,
++    s: usize,
++    j: usize,
++    r: &Req,
++    owner: &mut BTreeMap<SpanId, (usize, u64, u64)>,
++    t: u64,
++) -> Result<(), OmError> {
++    let spans = &w.corpus.sessions[w.sessions[s]].requests[j].spans;
++    let ids = &w.corpus.sessions[w.sessions[s]].requests[j].ids;
++    dag.insert_prompt(spans, ids, b"")?;
++    for q in &r.path {
++        owner.entry(q.id).or_insert((s, t, 0));
++    }
++    dag.pin(&r.path.iter().map(|q| q.id).collect::<Vec<_>>())?;
++    Ok(())
++}
++
++/// Evicts, for the given arm, down to `ceiling` ids and returns the evicted
++/// node ids.
++#[allow(clippy::too_many_arguments)]
++fn evict_arm(
++    arm: Arm,
++    dag: &mut Dag,
++    ceiling: u64,
++    s0: &mut S0,
++    t: u64,
++    s: usize,
++    owner: &BTreeMap<SpanId, (usize, u64, u64)>,
++    touches: &BTreeMap<SpanId, Vec<u32>>,
++    arrival: u32,
++) -> Result<Vec<SpanId>, OmError> {
++    match arm {
++        Arm::H0 => dag.evict(Policy::Lru, ceiling),
++        Arm::V1 => dag.evict(Policy::Value, ceiling),
++        Arm::R1 => {
++            s0.expire(t);
++            let kinds: Vec<(u64, u64)> = om_ir::text::SpanKind::ALL
++                .iter()
++                .map(|&k| dag.kind_counts(k))
++                .collect();
++            // Lowest value density first (M6 R1 evicts the
++            // lowest density; its blocks were equal, spans are
++            // not): (rho_s + rho_x) x P(reuse | kind) x
++            // (32,768 + start), the recompute per id at the
++            // span's depth.
++            let value = |n: &Node| -> (u128, u128) {
++                let (o, birth, x) = owner.get(&n.id).copied().unwrap_or((s, t, 0));
++                let (seen, reused) = kinds[n.kind.index() as usize];
++                let c = 32_768 + u128::from(n.start);
++                let num = u128::from(reused + 1) * c;
++                let den = u128::from(seen + 2);
++                let rx =
++                    u128::from(x) * 1_000_000_000 / u128::from(t.saturating_sub(birth) + 10_000);
++                ((s0.rate(o, t) + rx) * num, den)
++            };
++            dag.evict_by(ceiling, |a, b| {
++                let (va, da) = value(a);
++                let (vb, db) = value(b);
++                let l = va.checked_mul(db);
++                let r = vb.checked_mul(da);
++                // Bounded far below 2^128 (rates under 10^8,
++                // counts under 10^4, depth under 10^6).
++                l.expect("om-reuse: R1 value overflow")
++                    .cmp(&r.expect("om-reuse: R1 value overflow"))
++                    .then(a.last_use.cmp(&b.last_use))
++            })
++        }
++        Arm::S0 => {
++            s0.expire(t);
++            let key = |n: &Node| -> u64 {
++                let (o, birth, x) = owner.get(&n.id).copied().unwrap_or((s, t, 0));
++                s0.e_next(o, t).min(S0::tau_x(t, birth, x))
++            };
++            dag.evict_by(ceiling, |a, b| {
++                key(b).cmp(&key(a)).then(a.last_use.cmp(&b.last_use))
++            })
++        }
++        Arm::Oracle => {
++            let next = |n: &Node| -> u32 {
++                touches.get(&n.id).map_or(u32::MAX, |v| {
++                    let i = v.partition_point(|&x| x <= arrival);
++                    v.get(i).copied().unwrap_or(u32::MAX)
++                })
++            };
++            dag.evict_by(ceiling, |a, b| {
++                next(b).cmp(&next(a)).then(a.last_use.cmp(&b.last_use))
++            })
++        }
++        Arm::Inf => unreachable!(),
++    }
++}
++
+ /// Replays one schedule through one arm.
+ fn replay(
+     w: &Work,
+@@ -257,15 +445,7 @@ fn replay(
+     // ORACLE: for each node, the arrival indices whose path holds it.
+     let mut touches: BTreeMap<SpanId, Vec<u32>> = BTreeMap::new();
+     if arm == Arm::Oracle {
+-        let mut k = 0u32;
+-        for &(_, kind, s, j) in ev {
+-            if kind == Ev::Arrive {
+-                for q in &w.reqs[s][j].path {
+-                    touches.entry(q.id).or_default().push(k);
+-                }
+-                k += 1;
+-            }
+-        }
++        touches = oracle_touches(w, ev);
+     }
+     let mut arrival = 0u32;
+     for &(t, kind, s, j) in ev {
+@@ -273,60 +453,13 @@ fn replay(
+         match kind {
+             // The request is at the server from here on: the session-aware
+             // arms see it (a queued request is not an idle session).
+-            Ev::Ready => s0.arrive(s, t),
++            Ev::Ready => on_ready(&mut s0, s, t),
+             Ev::Finish => {
+-                dag.unpin(&r.path.iter().map(|q| q.id).collect::<Vec<_>>())?;
+-                running_reply -= u64::from(r.reply);
+-                s0.finish(s, t, r.answer);
++                on_finish(&mut dag, r, &mut running_reply, &mut s0, s, t)?;
+             }
+             Ev::Arrive => {
+-                let hit = dag.lookup(&r.path)?;
+-                let mut shared = if hit.reusable > 0 {
+-                    r.path[hit.reusable - 1].end
+-                } else {
+-                    0
+-                };
+-                if let Some(sp) = w.corpus.sessions[w.sessions[s]].requests[j]
+-                    .spans
+-                    .get(hit.reusable)
+-                {
+-                    let parent = hit.reusable.checked_sub(1).map(|i| r.path[i].id);
+-                    let ids = &w.corpus.sessions[w.sessions[s]].requests[j].ids;
+-                    if let Some(&(_, end)) = dag.shared_starts(parent, sp, ids, b"")?.first() {
+-                        shared = shared.max(end);
+-                    }
+-                }
+-                let limit = shared.min(r.len.saturating_sub(1));
+-                let reused = limit / CHUNK * CHUNK;
+-                out.reused += u64::from(reused);
+-                out.recompute += u64::from(r.len - reused);
+-                out.prompt += u64::from(r.len);
+-                let count = r
+-                    .path
+-                    .iter()
+-                    .take_while(|q| q.end <= reused)
+-                    .count()
+-                    .min(hit.reusable);
+-                if count > 0 {
+-                    dag.record_reuse(&r.path, count)?;
+-                    // M6: a hit by another session is a cross hit, and the
+-                    // hitter becomes the owner.
+-                    for q in &r.path[..count] {
+-                        if let Some(o) = owner.get_mut(&q.id) {
+-                            if o.0 != s {
+-                                o.2 += 1;
+-                            }
+-                            o.0 = s;
+-                        }
+-                    }
+-                }
+-                let spans = &w.corpus.sessions[w.sessions[s]].requests[j].spans;
+-                let ids = &w.corpus.sessions[w.sessions[s]].requests[j].ids;
+-                dag.insert_prompt(spans, ids, b"")?;
+-                for q in &r.path {
+-                    owner.entry(q.id).or_insert((s, t, 0));
+-                }
+-                dag.pin(&r.path.iter().map(|q| q.id).collect::<Vec<_>>())?;
++                compute_reuse(&mut dag, w, s, j, r, &mut owner, &mut out)?;
++                insert_prompt_and_pin(&mut dag, w, s, j, r, &mut owner, t)?;
+                 running_reply += u64::from(r.reply);
+                 if arm != Arm::Inf {
+                     let mut ceiling = p.capacity_ids.saturating_sub(running_reply);
+@@ -335,65 +468,9 @@ fn replay(
+                         out.over += 1;
+                         ceiling = floor;
+                     }
+-                    let gone = match arm {
+-                        Arm::H0 => dag.evict(Policy::Lru, ceiling)?,
+-                        Arm::V1 => dag.evict(Policy::Value, ceiling)?,
+-                        Arm::R1 => {
+-                            s0.expire(t);
+-                            let kinds: Vec<(u64, u64)> = om_ir::text::SpanKind::ALL
+-                                .iter()
+-                                .map(|&k| dag.kind_counts(k))
+-                                .collect();
+-                            // Lowest value density first (M6 R1 evicts the
+-                            // lowest density; its blocks were equal, spans are
+-                            // not): (rho_s + rho_x) x P(reuse | kind) x
+-                            // (32,768 + start), the recompute per id at the
+-                            // span's depth.
+-                            let value = |n: &Node| -> (u128, u128) {
+-                                let (o, birth, x) = owner.get(&n.id).copied().unwrap_or((s, t, 0));
+-                                let (seen, reused) = kinds[n.kind.index() as usize];
+-                                let c = 32_768 + u128::from(n.start);
+-                                let num = u128::from(reused + 1) * c;
+-                                let den = u128::from(seen + 2);
+-                                let rx = u128::from(x) * 1_000_000_000
+-                                    / u128::from(t.saturating_sub(birth) + 10_000);
+-                                ((s0.rate(o, t) + rx) * num, den)
+-                            };
+-                            dag.evict_by(ceiling, |a, b| {
+-                                let (va, da) = value(a);
+-                                let (vb, db) = value(b);
+-                                let l = va.checked_mul(db);
+-                                let r = vb.checked_mul(da);
+-                                // Bounded far below 2^128 (rates under 10^8,
+-                                // counts under 10^4, depth under 10^6).
+-                                l.expect("om-reuse: R1 value overflow")
+-                                    .cmp(&r.expect("om-reuse: R1 value overflow"))
+-                                    .then(a.last_use.cmp(&b.last_use))
+-                            })?
+-                        }
+-                        Arm::S0 => {
+-                            s0.expire(t);
+-                            let key = |n: &Node| -> u64 {
+-                                let (o, birth, x) = owner.get(&n.id).copied().unwrap_or((s, t, 0));
+-                                s0.e_next(o, t).min(S0::tau_x(t, birth, x))
+-                            };
+-                            dag.evict_by(ceiling, |a, b| {
+-                                key(b).cmp(&key(a)).then(a.last_use.cmp(&b.last_use))
+-                            })?
+-                        }
+-                        Arm::Oracle => {
+-                            let next = |n: &Node| -> u32 {
+-                                touches.get(&n.id).map_or(u32::MAX, |v| {
+-                                    let i = v.partition_point(|&x| x <= arrival);
+-                                    v.get(i).copied().unwrap_or(u32::MAX)
+-                                })
+-                            };
+-                            dag.evict_by(ceiling, |a, b| {
+-                                next(b).cmp(&next(a)).then(a.last_use.cmp(&b.last_use))
+-                            })?
+-                        }
+-                        Arm::Inf => unreachable!(),
+-                    };
++                    let gone = evict_arm(
++                        arm, &mut dag, ceiling, &mut s0, t, s, &owner, &touches, arrival,
++                    )?;
+                     out.evicted += gone.len() as u64;
+                     for id in gone {
+                         owner.remove(&id);

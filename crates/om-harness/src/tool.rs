@@ -45,6 +45,7 @@
 //! digest of its tool list); that the work behind the bytes was done is not
 //! something any client-side check establishes.
 
+pub use crate::digest::argv_digest;
 use crate::digest::sha256;
 use crate::executor::{CallLimits, Execution, Executor, ExecutorKind};
 use crate::sealed::Sealed;

@@ -2,6 +2,8 @@
 //!
 //! Provenance: written in this repository (packets H-2 and K-5, ONE_MIND.md §8.4.5, §8.4.6).
 
+mod common;
+use common::*;
 use om_freeze::doc::{
     check_doc, check_doc_with, Finding as DocFinding, ALLOWED_MARKDOWN, ALLOWED_ROOT_DIRS,
     ALLOWED_ROOT_FILES,
@@ -785,20 +787,5 @@ fn k5_the_live_ledger_check_runs_and_every_finding_names_its_gate() {
     let findings = check_doc(&root).unwrap();
     for f in &findings {
         assert!(f.to_string().contains("(G-DOC-"), "{f}");
-    }
-}
-
-fn workspace_root() -> PathBuf {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    loop {
-        if dir.join("Cargo.toml").exists() {
-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-            if body.contains("crates/om-freeze") {
-                return dir;
-            }
-        }
-        if !dir.pop() {
-            panic!("could not find workspace root");
-        }
     }
 }

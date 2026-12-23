@@ -13,6 +13,7 @@
 //!                (--token-ceiling N | --tokens-unlimited)
 //!                [--context-window N] [--api-key-env VAR]
 //!                [--max-turns N] [--max-tool-calls N] [--wall-seconds N]
+//!                [--shell-seconds N]
 //!                [--model-call-seconds N] [--max-output-tokens N]
 //!                [--temperature-milli N] [--seed N] [--cancel-file PATH]
 //!                [--no-executor] [--executor-label LABEL] [--no-lane]
@@ -735,6 +736,7 @@ struct Args {
     max_tool_calls: u32,
     wall_seconds: u64,
     model_call_seconds: u64,
+    shell_seconds: u64,
     max_output_tokens: Option<u32>,
     temperature_milli: u16,
     seed: Option<u64>,
@@ -936,7 +938,7 @@ fn usage(why: &str) -> ExitCode {
     eprintln!("om-loop: {why}");
     eprintln!(
         "usage: om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
-         [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
+         [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] [--shell-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
@@ -994,6 +996,7 @@ fn parse_args() -> Result<Args, String> {
     let mut max_tool_calls = 200u32;
     let mut wall_seconds = 600u64;
     let mut model_call_seconds = 300u64;
+    let mut shell_seconds = 30u64;
     let mut max_output_tokens = None;
     let mut temperature_milli = 0u16;
     let mut seed = None;
@@ -1074,6 +1077,14 @@ fn parse_args() -> Result<Args, String> {
                 max_tool_calls = num("--max-tool-calls", value("--max-tool-calls")?)?
             }
             "--wall-seconds" => wall_seconds = num("--wall-seconds", value("--wall-seconds")?)?,
+            "--shell-seconds" => {
+                shell_seconds = num("--shell-seconds", value("--shell-seconds")?)?;
+                if shell_seconds == 0 || shell_seconds > 3600 {
+                    return Err(format!(
+                        "--shell-seconds {shell_seconds} is outside 1..=3600"
+                    ));
+                }
+            }
             "--model-call-seconds" => {
                 model_call_seconds = num("--model-call-seconds", value("--model-call-seconds")?)?
             }
@@ -1597,6 +1608,7 @@ fn parse_args() -> Result<Args, String> {
         max_tool_calls,
         wall_seconds,
         model_call_seconds,
+        shell_seconds,
         max_output_tokens,
         temperature_milli,
         seed,
@@ -1985,7 +1997,7 @@ fn plan_for(
             fixed_args: shell_args.iter().map(|a| a.as_bytes().to_vec()).collect(),
             confinement: Confinement::Unconfined,
             max_calls: args.max_tool_calls,
-            wall_millis: 30_000.min(wall),
+            wall_millis: (args.shell_seconds * 1000).min(wall),
             max_output_bytes: 1 << 20,
         }),
     };

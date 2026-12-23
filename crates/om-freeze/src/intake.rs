@@ -26,6 +26,7 @@
 //! with the existing `sha2` crate (already used by the freezer) and does
 //! not restat a file whose read fails for a reason other than "not found".
 
+use crate::hex_lower;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -558,16 +559,6 @@ fn split_hash_and_path(line: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((hash, path))
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
 }
 
 #[cfg(test)]

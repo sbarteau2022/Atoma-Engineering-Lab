@@ -1,0 +1,61 @@
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..3a2d7c1 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -40,6 +40,13 @@ impl Drop for TempDir {
+     }
+ }
+ 
++/// Writes the standard pump task text to `task.txt` in `dir` and returns its path.
++pub fn task_file(dir: &TempDir) -> PathBuf {
++    let path = dir.path().join("task.txt");
++    std::fs::write(&path, "Look at the pump and say what is wrong.").unwrap();
++    path
++}
++
+ pub fn sha(bytes: &[u8]) -> Digest32 {
+     Digest32(Sha256::digest(bytes).into())
+ }
+diff --git a/crates/om-harness-model/tests/suite/ctx1b_options.rs b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+index 152316e..c612f4d 100644
+--- a/crates/om-harness-model/tests/suite/ctx1b_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+@@ -19,7 +19,7 @@ use om_ir::harness_loop::{
+     CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan, ResetBody, ResetPolicy, TurnBody,
+ };
+ use om_telemetry::DecisionKind;
+-use std::path::{Path, PathBuf};
++use std::path::Path;
+ use std::process::{Command, Output};
+ 
+ const TASK: &str = "Look at the pump and say what is wrong.";
+@@ -45,12 +45,6 @@ fn ok(result: &Output) {
+     );
+ }
+ 
+-fn task_file(dir: &TempDir) -> PathBuf {
+-    let path = dir.path().join("task.txt");
+-    std::fs::write(&path, TASK).unwrap();
+-    path
+-}
+-
+ fn hex(text: &str) -> Digest32 {
+     let text = text.trim();
+     assert_eq!(text.len(), 64, "{text}");
+diff --git a/crates/om-harness-model/tests/suite/ctx2_options.rs b/crates/om-harness-model/tests/suite/ctx2_options.rs
+index 27172c3..ccd09ed 100644
+--- a/crates/om-harness-model/tests/suite/ctx2_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx2_options.rs
+@@ -50,12 +50,6 @@ fn ok(result: &Output) {
+     );
+ }
+ 
+-fn task_file(dir: &TempDir) -> PathBuf {
+-    let path = dir.path().join("task.txt");
+-    std::fs::write(&path, TASK).unwrap();
+-    path
+-}
+-
+ fn hex(text: &str) -> Digest32 {
+     let text = text.trim();
+     assert_eq!(text.len(), 64, "{text}");

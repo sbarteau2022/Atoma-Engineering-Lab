@@ -1,0 +1,5 @@
+DONE of 2026-12-21T23:04:06Z withdrawn 2026-12-22T00:04:23Z: 85 sessions were stopped by the upstream, not by themselves (Amendment 1)
+resumed 2026-12-22T00:04:23Z jobs 3 recorder ab5f1b41 blob 3b0b8cb2
+local fault 2026-12-22T02:04:42Z: the recorder was stopped by this machine's two-hour limit on a background command at about 02:04Z; s088 (loop finished, checks not run) and s089 (mid-loop) were in flight, no RUN.txt; what they left was set aside by hand as outage-s088-20261222T020442 and outage-s089-20261222T020442; s001-s087 kept
+resumed 2026-12-22T02:06:46Z jobs 3 recorder ab5f1b41 blob 3b0b8cb2
+note 2026-12-22T02:46:24Z: s078 was the third session in flight at the 02:04Z stop (no RUN.txt); it was missed when s088 and s089 were set aside by hand, so the session script cleared what it had left when it recorded s078 again from its start at 02:06:46Z; that partial record (about 15 minutes of work, never read) is lost, not set aside

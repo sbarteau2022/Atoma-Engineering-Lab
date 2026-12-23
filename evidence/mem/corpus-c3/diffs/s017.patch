@@ -1,0 +1,71 @@
+diff --git a/crates/om-drive/tests/common/mod.rs b/crates/om-drive/tests/common/mod.rs
+index 107ab20..8e954e4 100644
+--- a/crates/om-drive/tests/common/mod.rs
++++ b/crates/om-drive/tests/common/mod.rs
+@@ -359,6 +359,19 @@ impl Shape {
+     }
+ }
+ 
++/// 32 pages of 4 tokens, six running, budget 16, chunk 8, no prefix cache.
++pub fn mixed_shape() -> Shape {
++    Shape {
++        pages: 32,
++        max_running: 6,
++        max_seqs_per_step: 6,
++        token_budget: 16,
++        prefill_chunk: 8,
++        max_waiting: 64,
++        prefix_cache: false,
++    }
++}
++
+ pub fn sched_config(f: &Fixture, s: Shape) -> SchedulerConfig {
+     SchedulerConfig {
+         page_tokens: 4,
+diff --git a/crates/om-drive/tests/sc2_admission.rs b/crates/om-drive/tests/sc2_admission.rs
+index ae319b8..7051531 100644
+--- a/crates/om-drive/tests/sc2_admission.rs
++++ b/crates/om-drive/tests/sc2_admission.rs
+@@ -412,19 +412,6 @@ const PIN_FS: ([u64; 4], [u64; 4], u64, u64) = ([1, 2, 3, 4], [4, 4, 5, 5], 8, 8
+ 
+ // ------------------------------------------------------------ mixed lanes
+ 
+-/// 32 pages of 4 tokens, six running, budget 16, chunk 8, no prefix cache.
+-fn mixed_shape() -> Shape {
+-    Shape {
+-        pages: 32,
+-        max_running: 6,
+-        max_seqs_per_step: 6,
+-        token_budget: 16,
+-        prefill_chunk: 8,
+-        max_waiting: 64,
+-        prefix_cache: false,
+-    }
+-}
+-
+ /// Background load: eight background requests (prompt 24, 8 new: 8 pages
+ /// each at their end) at step 0, more than the pool holds at once. At step
+ /// 6 one interactive request (prompt 8, 4 new: 3 pages) arrives behind
+diff --git a/crates/om-drive/tests/sc4_width.rs b/crates/om-drive/tests/sc4_width.rs
+index c1bc15f..47bd0be 100644
+--- a/crates/om-drive/tests/sc4_width.rs
++++ b/crates/om-drive/tests/sc4_width.rs
+@@ -211,18 +211,6 @@ fn p1_long_first() -> Vec<Request> {
+         .collect()
+ }
+ 
+-fn mixed_shape() -> Shape {
+-    Shape {
+-        pages: 32,
+-        max_running: 6,
+-        max_seqs_per_step: 6,
+-        token_budget: 16,
+-        prefill_chunk: 8,
+-        max_waiting: 64,
+-        prefix_cache: false,
+-    }
+-}
+-
+ fn mixed(load: bool) -> Vec<(u64, Request)> {
+     let mut out = Vec::new();
+     if load {

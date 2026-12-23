@@ -9,7 +9,7 @@ use om_harness::{
     replay, DeliverableStore, DirStore, Engine, Escalation, NotCarried, PacketReport, ReceiptLog,
 };
 use om_ir::harness::{Action, Digest32, Outcome, Plan, Verdict};
-use om_ir::{HoleId, OmError};
+use om_ir::HoleId;
 use std::fs;
 use std::path::Path;
 
@@ -33,13 +33,6 @@ fn recording_plan() -> Plan {
 
 fn runs(dir: &Path) -> String {
     fs::read_to_string(dir.join("runs.txt")).unwrap_or_default()
-}
-
-fn refusal(e: OmError) -> String {
-    match e {
-        OmError::Refused(text) => text,
-        other => panic!("expected a refusal, got {other:?}"),
-    }
 }
 
 /// A first run, its log written to a file and read back against its head.

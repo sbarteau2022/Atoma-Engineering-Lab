@@ -1,0 +1,769 @@
+# corpus c2: pool 176 files, seed 4104639817372847000, freeze 697d0ae99743090ad6eee4a1cc88ca5187bfacec993b24eeb78dec0d3c3b0fef
+## s001
+Read crates/om-freeze/src/freeze.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-freeze/src/freeze.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-freeze/src/freeze.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-freeze/src/freeze.rs depend on most? Read it and explain what crates/om-freeze/src/freeze.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-freeze/src/freeze.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s002
+Read crates/om-intel/src/resolve.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-intel/src/resolve.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-intel/src/resolve.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-intel/src/resolve.rs depend on most? Read it and explain what crates/om-intel/src/resolve.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-intel/src/resolve.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s003
+Read crates/om-harness-model/src/wire.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness-model/src/wire.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness-model/src/wire.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness-model/src/wire.rs depend on most? Read it and explain what crates/om-harness-model/src/wire.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness-model/src/wire.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s004
+Read crates/om-intel/src/calibration.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-intel/src/calibration.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-intel/src/calibration.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-intel/src/calibration.rs depend on most? Read it and explain what crates/om-intel/src/calibration.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-intel/src/calibration.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s005
+Read crates/om-harness/src/agent/replay.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/agent/replay.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/agent/replay.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/agent/replay.rs depend on most? Read it and explain what crates/om-harness/src/agent/replay.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/agent/replay.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s006
+Read crates/om-drive/src/pipeline.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-drive/src/pipeline.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-drive/src/pipeline.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-drive/src/pipeline.rs depend on most? Read it and explain what crates/om-drive/src/pipeline.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-drive/src/pipeline.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s007
+Read crates/om-torus/src/mind_read_scaled.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-torus/src/mind_read_scaled.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-torus/src/mind_read_scaled.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-torus/src/mind_read_scaled.rs depend on most? Read it and explain what crates/om-torus/src/mind_read_scaled.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-torus/src/mind_read_scaled.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s008
+Read crates/om-engine-sys/src/raw.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-engine-sys/src/raw.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-engine-sys/src/raw.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-engine-sys/src/raw.rs depend on most? Read it and explain what crates/om-engine-sys/src/raw.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-engine-sys/src/raw.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s009
+Read crates/om-drive/src/lane.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-drive/src/lane.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-drive/src/lane.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-drive/src/lane.rs depend on most? Read it and explain what crates/om-drive/src/lane.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-drive/src/lane.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s010
+Read crates/om-harness/src/agent/run.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/agent/run.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/agent/run.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/agent/run.rs depend on most? Read it and explain what crates/om-harness/src/agent/run.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/agent/run.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s011
+Read crates/om-engine-sys/src/lib.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-engine-sys/src/lib.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-engine-sys/src/lib.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-engine-sys/src/lib.rs depend on most? Read it and explain what crates/om-engine-sys/src/lib.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-engine-sys/src/lib.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s012
+Read crates/om-sched/src/machine/ahead_tests.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/machine/ahead_tests.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/machine/ahead_tests.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/machine/ahead_tests.rs depend on most? Read it and explain what crates/om-sched/src/machine/ahead_tests.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/machine/ahead_tests.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s013
+Read crates/om-ir/src/harness_loop.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-ir/src/harness_loop.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-ir/src/harness_loop.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-ir/src/harness_loop.rs depend on most? Read it and explain what crates/om-ir/src/harness_loop.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-ir/src/harness_loop.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s014
+Read crates/om-harness/src/engine.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/engine.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/engine.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/engine.rs depend on most? Read it and explain what crates/om-harness/src/engine.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/engine.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s015
+Read crates/om-harness-model/src/campaign.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness-model/src/campaign.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness-model/src/campaign.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness-model/src/campaign.rs depend on most? Read it and explain what crates/om-harness-model/src/campaign.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness-model/src/campaign.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s016
+Read crates/om-harness-model/src/http.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness-model/src/http.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness-model/src/http.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness-model/src/http.rs depend on most? Read it and explain what crates/om-harness-model/src/http.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness-model/src/http.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s017
+Read crates/om-harness/src/agent/graph.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/agent/graph.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/agent/graph.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/agent/graph.rs depend on most? Read it and explain what crates/om-harness/src/agent/graph.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/agent/graph.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s018
+Read crates/om-code/src/render.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-code/src/render.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-code/src/render.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-code/src/render.rs depend on most? Read it and explain what crates/om-code/src/render.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-code/src/render.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s019
+Read crates/om-transduce/src/split.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-transduce/src/split.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-transduce/src/split.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-transduce/src/split.rs depend on most? Read it and explain what crates/om-transduce/src/split.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-transduce/src/split.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s020
+Read crates/om-telemetry/src/project.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-telemetry/src/project.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-telemetry/src/project.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-telemetry/src/project.rs depend on most? Read it and explain what crates/om-telemetry/src/project.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-telemetry/src/project.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s021
+Read crates/om-memory/src/entry.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-memory/src/entry.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-memory/src/entry.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-memory/src/entry.rs depend on most? Read it and explain what crates/om-memory/src/entry.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-memory/src/entry.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s022
+Read crates/om-regulator/src/select.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-regulator/src/select.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-regulator/src/select.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-regulator/src/select.rs depend on most? Read it and explain what crates/om-regulator/src/select.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-regulator/src/select.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s023
+Read crates/om-drive/src/run.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-drive/src/run.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-drive/src/run.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-drive/src/run.rs depend on most? Read it and explain what crates/om-drive/src/run.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-drive/src/run.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s024
+Read crates/om-harness/src/executor.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/executor.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/executor.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/executor.rs depend on most? Read it and explain what crates/om-harness/src/executor.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/executor.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s025
+Read crates/om-torus/src/ledger.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-torus/src/ledger.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-torus/src/ledger.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-torus/src/ledger.rs depend on most? Read it and explain what crates/om-torus/src/ledger.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-torus/src/ledger.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s026
+Read crates/om-torus/src/clock.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-torus/src/clock.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-torus/src/clock.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-torus/src/clock.rs depend on most? Read it and explain what crates/om-torus/src/clock.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-torus/src/clock.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s027
+Read crates/om-sched/src/machine/typed_tests.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/machine/typed_tests.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/machine/typed_tests.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/machine/typed_tests.rs depend on most? Read it and explain what crates/om-sched/src/machine/typed_tests.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/machine/typed_tests.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s028
+Read crates/om-ir/src/core.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-ir/src/core.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-ir/src/core.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-ir/src/core.rs depend on most? Read it and explain what crates/om-ir/src/core.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-ir/src/core.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s029
+Read crates/om-discover/src/family.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-discover/src/family.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-discover/src/family.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-discover/src/family.rs depend on most? Read it and explain what crates/om-discover/src/family.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-discover/src/family.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s030
+Read crates/om-server/src/reference.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/reference.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/reference.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/reference.rs depend on most? Read it and explain what crates/om-server/src/reference.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/reference.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s031
+Read crates/om-code/src/c_family.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-code/src/c_family.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-code/src/c_family.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-code/src/c_family.rs depend on most? Read it and explain what crates/om-code/src/c_family.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-code/src/c_family.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s032
+Read crates/om-sched/src/types.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/types.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/types.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/types.rs depend on most? Read it and explain what crates/om-sched/src/types.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/types.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s033
+Read crates/om-harness/src/agent/shown.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/agent/shown.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/agent/shown.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/agent/shown.rs depend on most? Read it and explain what crates/om-harness/src/agent/shown.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/agent/shown.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s034
+Read crates/om-sched/src/machine/draft_tests.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/machine/draft_tests.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/machine/draft_tests.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/machine/draft_tests.rs depend on most? Read it and explain what crates/om-sched/src/machine/draft_tests.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/machine/draft_tests.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s035
+Read crates/om-engine-sys/src/engine.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-engine-sys/src/engine.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-engine-sys/src/engine.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-engine-sys/src/engine.rs depend on most? Read it and explain what crates/om-engine-sys/src/engine.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-engine-sys/src/engine.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s036
+Read crates/om-server/src/http.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/http.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/http.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/http.rs depend on most? Read it and explain what crates/om-server/src/http.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/http.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s037
+Read crates/om-transduce/src/ingress.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-transduce/src/ingress.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-transduce/src/ingress.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-transduce/src/ingress.rs depend on most? Read it and explain what crates/om-transduce/src/ingress.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-transduce/src/ingress.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s038
+Read crates/om-transduce/src/program.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-transduce/src/program.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-transduce/src/program.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-transduce/src/program.rs depend on most? Read it and explain what crates/om-transduce/src/program.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-transduce/src/program.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s039
+Read crates/om-harness-mcp/src/stdio.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness-mcp/src/stdio.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness-mcp/src/stdio.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness-mcp/src/stdio.rs depend on most? Read it and explain what crates/om-harness-mcp/src/stdio.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness-mcp/src/stdio.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s040
+Read crates/om-regulator/src/retired.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-regulator/src/retired.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-regulator/src/retired.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-regulator/src/retired.rs depend on most? Read it and explain what crates/om-regulator/src/retired.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-regulator/src/retired.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s041
+Read crates/om-drive/src/writer.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-drive/src/writer.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-drive/src/writer.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-drive/src/writer.rs depend on most? Read it and explain what crates/om-drive/src/writer.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-drive/src/writer.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s042
+Read crates/om-server/src/text.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/text.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/text.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/text.rs depend on most? Read it and explain what crates/om-server/src/text.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/text.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s043
+Read crates/om-drive/src/driver.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-drive/src/driver.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-drive/src/driver.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-drive/src/driver.rs depend on most? Read it and explain what crates/om-drive/src/driver.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-drive/src/driver.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s044
+Read crates/om-drive/src/record.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-drive/src/record.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-drive/src/record.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-drive/src/record.rs depend on most? Read it and explain what crates/om-drive/src/record.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-drive/src/record.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s045
+Read crates/om-server/src/engine.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/engine.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/engine.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/engine.rs depend on most? Read it and explain what crates/om-server/src/engine.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/engine.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s046
+Read crates/om-drive/src/config.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-drive/src/config.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-drive/src/config.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-drive/src/config.rs depend on most? Read it and explain what crates/om-drive/src/config.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-drive/src/config.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s047
+Read crates/om-regulator/src/hold.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-regulator/src/hold.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-regulator/src/hold.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-regulator/src/hold.rs depend on most? Read it and explain what crates/om-regulator/src/hold.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-regulator/src/hold.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s048
+Read crates/om-bench/src/hyperbolicity.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-bench/src/hyperbolicity.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-bench/src/hyperbolicity.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-bench/src/hyperbolicity.rs depend on most? Read it and explain what crates/om-bench/src/hyperbolicity.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-bench/src/hyperbolicity.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s049
+Read crates/om-server/src/d2.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/d2.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/d2.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/d2.rs depend on most? Read it and explain what crates/om-server/src/d2.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/d2.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s050
+Read crates/om-sched/src/log.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/log.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/log.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/log.rs depend on most? Read it and explain what crates/om-sched/src/log.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/log.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s051
+Read crates/om-harness/src/tool.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/tool.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/tool.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/tool.rs depend on most? Read it and explain what crates/om-harness/src/tool.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/tool.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s052
+Read crates/om-torus/src/recall_store.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-torus/src/recall_store.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-torus/src/recall_store.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-torus/src/recall_store.rs depend on most? Read it and explain what crates/om-torus/src/recall_store.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-torus/src/recall_store.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s053
+Read crates/om-ir/src/model/numerics.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-ir/src/model/numerics.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-ir/src/model/numerics.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-ir/src/model/numerics.rs depend on most? Read it and explain what crates/om-ir/src/model/numerics.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-ir/src/model/numerics.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s054
+Read crates/om-code/src/bounds.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-code/src/bounds.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-code/src/bounds.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-code/src/bounds.rs depend on most? Read it and explain what crates/om-code/src/bounds.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-code/src/bounds.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s055
+Read crates/om-code/src/lib.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-code/src/lib.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-code/src/lib.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-code/src/lib.rs depend on most? Read it and explain what crates/om-code/src/lib.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-code/src/lib.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s056
+Read crates/om-server/src/mlx.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/mlx.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/mlx.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/mlx.rs depend on most? Read it and explain what crates/om-server/src/mlx.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/mlx.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s057
+Read crates/om-sched/src/machine/defect_tests.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/machine/defect_tests.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/machine/defect_tests.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/machine/defect_tests.rs depend on most? Read it and explain what crates/om-sched/src/machine/defect_tests.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/machine/defect_tests.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s058
+Read crates/om-code/src/rust.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-code/src/rust.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-code/src/rust.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-code/src/rust.rs depend on most? Read it and explain what crates/om-code/src/rust.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-code/src/rust.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s059
+Read crates/om-harness/src/agent/ports.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/agent/ports.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/agent/ports.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/agent/ports.rs depend on most? Read it and explain what crates/om-harness/src/agent/ports.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/agent/ports.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s060
+Read crates/om-torus/src/feed.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-torus/src/feed.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-torus/src/feed.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-torus/src/feed.rs depend on most? Read it and explain what crates/om-torus/src/feed.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-torus/src/feed.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s061
+Read crates/om-harness-mcp/src/rpc.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness-mcp/src/rpc.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness-mcp/src/rpc.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness-mcp/src/rpc.rs depend on most? Read it and explain what crates/om-harness-mcp/src/rpc.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness-mcp/src/rpc.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s062
+Read crates/om-bench/src/controls.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-bench/src/controls.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-bench/src/controls.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-bench/src/controls.rs depend on most? Read it and explain what crates/om-bench/src/controls.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-bench/src/controls.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s063
+Read crates/om-sched/src/refusal.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/refusal.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/refusal.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/refusal.rs depend on most? Read it and explain what crates/om-sched/src/refusal.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/refusal.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s064
+Read crates/om-sched/src/machine/support.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/machine/support.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/machine/support.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/machine/support.rs depend on most? Read it and explain what crates/om-sched/src/machine/support.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/machine/support.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s065
+Read crates/om-ir/src/text/template.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-ir/src/text/template.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-ir/src/text/template.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-ir/src/text/template.rs depend on most? Read it and explain what crates/om-ir/src/text/template.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-ir/src/text/template.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s066
+Read crates/om-intel/src/speculation.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-intel/src/speculation.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-intel/src/speculation.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-intel/src/speculation.rs depend on most? Read it and explain what crates/om-intel/src/speculation.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-intel/src/speculation.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s067
+Read crates/om-sched/src/machine/typed.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/machine/typed.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/machine/typed.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/machine/typed.rs depend on most? Read it and explain what crates/om-sched/src/machine/typed.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/machine/typed.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s068
+Read crates/om-core/src/log.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-core/src/log.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-core/src/log.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-core/src/log.rs depend on most? Read it and explain what crates/om-core/src/log.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-core/src/log.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s069
+Read crates/om-harness/src/agent/slice.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/agent/slice.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/agent/slice.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/agent/slice.rs depend on most? Read it and explain what crates/om-harness/src/agent/slice.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/agent/slice.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s070
+Read crates/om-server/src/intel.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/intel.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/intel.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/intel.rs depend on most? Read it and explain what crates/om-server/src/intel.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/intel.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s071
+Read crates/om-bench/src/graph.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-bench/src/graph.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-bench/src/graph.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-bench/src/graph.rs depend on most? Read it and explain what crates/om-bench/src/graph.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-bench/src/graph.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s072
+Read crates/om-memory/src/identity.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-memory/src/identity.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-memory/src/identity.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-memory/src/identity.rs depend on most? Read it and explain what crates/om-memory/src/identity.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-memory/src/identity.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s073
+Read crates/om-core/src/identity.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-core/src/identity.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-core/src/identity.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-core/src/identity.rs depend on most? Read it and explain what crates/om-core/src/identity.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-core/src/identity.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s074
+Read crates/om-sched/src/policy.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/policy.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/policy.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/policy.rs depend on most? Read it and explain what crates/om-sched/src/policy.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/policy.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s075
+Read crates/om-code/src/link.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-code/src/link.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-code/src/link.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-code/src/link.rs depend on most? Read it and explain what crates/om-code/src/link.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-code/src/link.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s076
+Read crates/om-server/src/relay.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/relay.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/relay.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/relay.rs depend on most? Read it and explain what crates/om-server/src/relay.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/relay.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s077
+Read crates/om-server/src/backend.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/backend.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/backend.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/backend.rs depend on most? Read it and explain what crates/om-server/src/backend.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/backend.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s078
+Read crates/om-ir/src/kernel.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-ir/src/kernel.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-ir/src/kernel.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-ir/src/kernel.rs depend on most? Read it and explain what crates/om-ir/src/kernel.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-ir/src/kernel.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s079
+Read crates/om-harness/src/replay.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/replay.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/replay.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/replay.rs depend on most? Read it and explain what crates/om-harness/src/replay.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/replay.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s080
+Read crates/om-drive/src/front.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-drive/src/front.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-drive/src/front.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-drive/src/front.rs depend on most? Read it and explain what crates/om-drive/src/front.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-drive/src/front.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s081
+Read crates/om-sched/src/machine.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/machine.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/machine.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/machine.rs depend on most? Read it and explain what crates/om-sched/src/machine.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/machine.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s082
+Read crates/om-intel/src/kernels.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-intel/src/kernels.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-intel/src/kernels.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-intel/src/kernels.rs depend on most? Read it and explain what crates/om-intel/src/kernels.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-intel/src/kernels.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s083
+Read crates/om-ir/src/substrate.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-ir/src/substrate.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-ir/src/substrate.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-ir/src/substrate.rs depend on most? Read it and explain what crates/om-ir/src/substrate.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-ir/src/substrate.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s084
+Read crates/om-ir/src/harness.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-ir/src/harness.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-ir/src/harness.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-ir/src/harness.rs depend on most? Read it and explain what crates/om-ir/src/harness.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-ir/src/harness.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s085
+Read crates/om-discover/src/describe.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-discover/src/describe.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-discover/src/describe.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-discover/src/describe.rs depend on most? Read it and explain what crates/om-discover/src/describe.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-discover/src/describe.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s086
+Read crates/om-harness/src/agent/workspace.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-harness/src/agent/workspace.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-harness/src/agent/workspace.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-harness/src/agent/workspace.rs depend on most? Read it and explain what crates/om-harness/src/agent/workspace.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-harness/src/agent/workspace.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s087
+Read crates/om-discover/src/vocabulary.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-discover/src/vocabulary.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-discover/src/vocabulary.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-discover/src/vocabulary.rs depend on most? Read it and explain what crates/om-discover/src/vocabulary.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-discover/src/vocabulary.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s088
+Read crates/om-sched/src/record.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/record.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/record.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/record.rs depend on most? Read it and explain what crates/om-sched/src/record.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/record.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s089
+Read crates/om-regulator/src/holding.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-regulator/src/holding.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-regulator/src/holding.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-regulator/src/holding.rs depend on most? Read it and explain what crates/om-regulator/src/holding.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-regulator/src/holding.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s090
+Read crates/om-freeze/src/intake.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-freeze/src/intake.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-freeze/src/intake.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-freeze/src/intake.rs depend on most? Read it and explain what crates/om-freeze/src/intake.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-freeze/src/intake.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s091
+Read crates/om-memory/src/store.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-memory/src/store.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-memory/src/store.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-memory/src/store.rs depend on most? Read it and explain what crates/om-memory/src/store.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-memory/src/store.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s092
+Read crates/om-server/src/reply.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-server/src/reply.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-server/src/reply.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-server/src/reply.rs depend on most? Read it and explain what crates/om-server/src/reply.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-server/src/reply.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s093
+Read crates/om-code/src/manifest.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-code/src/manifest.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-code/src/manifest.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-code/src/manifest.rs depend on most? Read it and explain what crates/om-code/src/manifest.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-code/src/manifest.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s094
+Read crates/om-freeze/src/wiring.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-freeze/src/wiring.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-freeze/src/wiring.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-freeze/src/wiring.rs depend on most? Read it and explain what crates/om-freeze/src/wiring.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-freeze/src/wiring.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s095
+Read crates/om-regulator/src/benefit.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-regulator/src/benefit.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-regulator/src/benefit.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-regulator/src/benefit.rs depend on most? Read it and explain what crates/om-regulator/src/benefit.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-regulator/src/benefit.rs relies on, each with the function that enforces it. Check the code again where you are unsure.
+## s096
+Read crates/om-sched/src/machine/log_tests.rs and explain what it does. Cite the functions you read.
+---
+Pick the function or type in crates/om-sched/src/machine/log_tests.rs that the rest of the repository depends on most, walk its seams, and explain one place outside crates/om-sched/src/machine/log_tests.rs that uses it. Read that code before you answer.
+---
+Which other file of the repository does crates/om-sched/src/machine/log_tests.rs depend on most? Read it and explain what crates/om-sched/src/machine/log_tests.rs takes from it.
+---
+Go back over what you read and list the invariants crates/om-sched/src/machine/log_tests.rs relies on, each with the function that enforces it. Check the code again where you are unsure.

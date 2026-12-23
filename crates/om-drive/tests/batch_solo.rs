@@ -228,19 +228,6 @@ fn gated_delta_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4() {
     widths(true);
 }
 
-/// The pages the decision log granted to `seq`, in grant order.
-fn granted(d: &Driver, seq: u64) -> Vec<PageRef> {
-    d.decision_log()
-        .receipts()
-        .iter()
-        .filter_map(|r| match &r.body().decision {
-            Decision::Granted { seq: s, pages } if *s == seq => Some(pages.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect()
-}
-
 fn page(p: PageRef) -> PageId {
     PageId {
         index: p.index,

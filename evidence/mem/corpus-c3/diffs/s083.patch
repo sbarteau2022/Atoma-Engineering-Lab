@@ -1,0 +1,420 @@
+diff --git a/crates/om-ir/src/harness_loop.rs b/crates/om-ir/src/harness_loop.rs
+index 7feb357..6cbfcf0 100644
+--- a/crates/om-ir/src/harness_loop.rs
++++ b/crates/om-ir/src/harness_loop.rs
+@@ -1501,195 +1501,12 @@ impl LoopPlan {
+         }
+         let sampling = read_sampling(&mut r)?;
+         let budget = read_budget(&mut r)?;
+-        let max_attempts = r.u32("retry attempts")?;
+-        let first_wait_millis = r.u64("retry first wait")?;
+-        let max_wait_millis = r.u64("retry max wait")?;
+-        let retry = RetryPolicy {
+-            max_attempts,
+-            first_wait_millis,
+-            max_wait_millis,
+-        };
+-        let mut wording = Vec::new();
+-        for field in [
+-            "time warning",
+-            "time up",
+-            "idle continue",
+-            "repeat warning",
+-            "truncated",
+-        ] {
+-            let at = r.at();
+-            let text = r.text("wording", 0, MAX_WORDING_BYTES)?;
+-            need_utf8(&r, at, field, &text)?;
+-            wording.push(text);
+-        }
+-        let mut wording = wording.into_iter();
+-        let mut next = || {
+-            wording
+-                .next()
+-                .expect("five wordings were read just above, and five are taken")
+-        };
+-        let texts = LoopTexts {
+-            time_warning: next(),
+-            time_up: next(),
+-            idle_continue: next(),
+-            repeat_warning: next(),
+-            truncated: next(),
+-        };
+-        let notice_count = r.count("notices", MAX_NOTICES)?;
+-        let mut notices = Vec::with_capacity(notice_count);
+-        for _ in 0..notice_count {
+-            let (at, tag) = r.tag("notice condition")?;
+-            let when = match tag {
+-                0x01 => NoticeWhen::TurnsRemaining(r.u32("turns remaining")?),
+-                0x02 => NoticeWhen::TurnsUsedPermille(r.u16("turns used permille")?),
+-                other => return Err(r.unknown_tag("notice condition", at, other)),
+-            };
+-            let at = r.at();
+-            let text = r.text("notice text", 0, MAX_WORDING_BYTES)?;
+-            need_utf8(&r, at, "notice text", &text)?;
+-            notices.push(NoticeRule { when, text });
+-        }
++        let retry = read_retry_policy(&mut r)?;
++        let texts = read_wordings(&mut r)?;
++        let notices = read_notices(&mut r)?;
+         let result_clip_bytes = r.u32("result clip")?;
+-        let grants_at = r.at();
+-        let grant_count = r.count("capabilities", MAX_CAPABILITIES)?;
+-        let mut grants: Vec<Capability> = Vec::with_capacity(grant_count);
+-        for _ in 0..grant_count {
+-            let at = r.at();
+-            let grant = crate::harness::read_capability(&mut r)?;
+-            if let Some(previous) = grants.last() {
+-                if grant.tool <= previous.tool {
+-                    return Err(r.refuse_at(
+-                        at,
+-                        "capabilities are not strictly ascending by tool, or a tool is granted twice",
+-                        format!("capability={}", grants.len()),
+-                    ));
+-                }
+-            }
+-            grants.push(grant);
+-        }
+-        let capabilities = CapabilitySet::new(grants).map_err(|cause| {
+-            r.refuse_at(
+-                grants_at,
+-                "the capabilities of the plan are not usable",
+-                format!("cause=\"{cause}\""),
+-            )
+-        })?;
+-        let mut policy = RunPolicy::default();
+-        let (archive, verifier) = match version {
+-            LOOP_PLAN_VERSION_POLICY
+-            | LOOP_PLAN_VERSION_RESET
+-            | LOOP_PLAN_VERSION_WORK
+-            | LOOP_PLAN_VERSION_SCOPE
+-            | LOOP_PLAN_VERSION_TURNS
+-            | LOOP_PLAN_VERSION_PREFIX
+-            | LOOP_PLAN_VERSION_CODE
+-            | LOOP_PLAN_VERSION_LIVE => {
+-                let (at, tag) = r.tag("policy plan archive")?;
+-                let archive = match tag {
+-                    0x01 => None,
+-                    0x02 => Some(read_archive(&mut r)?),
+-                    other => return Err(r.unknown_tag("policy plan archive", at, other)),
+-                };
+-                let (at, tag) = r.tag("policy plan verifier")?;
+-                let verifier = match tag {
+-                    0x01 => None,
+-                    0x02 => Some(FinishVerifier {
+-                        name: r.text("verifier name", 1, MAX_NAME_BYTES)?,
+-                    }),
+-                    other => return Err(r.unknown_tag("policy plan verifier", at, other)),
+-                };
+-                let at = r.at();
+-                policy = read_policy(&mut r)?;
+-                if version == LOOP_PLAN_VERSION_RESET {
+-                    policy.reset = Some(read_reset(&mut r)?);
+-                }
+-                if version == LOOP_PLAN_VERSION_PREFIX
+-                    || version == LOOP_PLAN_VERSION_CODE
+-                    || version == LOOP_PLAN_VERSION_LIVE
+-                {
+-                    // Version 9: the version 6 and 7 tails as written (empty
+-                    // is allowed), then the turns as an option. The version
+-                    // is the prefix-stable policy. Version 10 (packet
+-                    // CODE-4) is version 9 and then the code policy.
+-                    // Version 11 (packet HAR-LIVE) is version 9, then the
+-                    // code policy as an option, then the live policy.
+-                    read_work(&mut r, &mut policy)?;
+-                    read_scope(&mut r, &mut policy)?;
+-                    let (at, tag) = r.tag("plan turns")?;
+-                    policy.turns = match tag {
+-                        0x01 => None,
+-                        0x02 => Some(read_turns(&mut r)?),
+-                        other => return Err(r.unknown_tag("plan turns", at, other)),
+-                    };
+-                    policy.prefix_stable = true;
+-                    if version == LOOP_PLAN_VERSION_CODE {
+-                        read_code(&mut r, &mut policy)?;
+-                    }
+-                    if version == LOOP_PLAN_VERSION_LIVE {
+-                        let (at, tag) = r.tag("plan code")?;
+-                        match tag {
+-                            0x01 => {}
+-                            0x02 => read_code(&mut r, &mut policy)?,
+-                            other => return Err(r.unknown_tag("plan code", at, other)),
+-                        }
+-                        policy.live = Some(LivePolicy {
+-                            summary_grace_millis: r.u64("summary grace milliseconds")?,
+-                        });
+-                    }
+-                } else if version == LOOP_PLAN_VERSION_TURNS {
+-                    // Version 8: the version 6 and 7 tails, each as written
+-                    // (empty is allowed: the turns alone make the version),
+-                    // then the turns.
+-                    read_work(&mut r, &mut policy)?;
+-                    read_scope(&mut r, &mut policy)?;
+-                    policy.turns = Some(read_turns(&mut r)?);
+-                } else if version == LOOP_PLAN_VERSION_WORK || version == LOOP_PLAN_VERSION_SCOPE {
+-                    let work_at = r.at();
+-                    read_work(&mut r, &mut policy)?;
+-                    if version == LOOP_PLAN_VERSION_SCOPE {
+-                        let scope_at = r.at();
+-                        read_scope(&mut r, &mut policy)?;
+-                        if !policy.has_scope() {
+-                            // One plan, one byte string.
+-                            return Err(r.refuse_at(
+-                                scope_at,
+-                                "a version 7 plan whose workspace carries no exclusion and that names no slice",
+-                                "exclusions=0, slice=none",
+-                            ));
+-                        }
+-                    } else if policy.workspace.is_none() && policy.graph.is_none() {
+-                        // One plan, one byte string.
+-                        return Err(r.refuse_at(
+-                            work_at,
+-                            "a version 6 plan that names neither a workspace nor a graph policy",
+-                            "workspace=none, graph=none",
+-                        ));
+-                    }
+-                }
+-                if policy.is_empty() {
+-                    // One plan, one byte string: a plan that asks nothing
+-                    // is version 1, 2 or 3.
+-                    return Err(r.refuse_at(
+-                        at,
+-                        "a version 4 plan whose policy asks nothing",
+-                        "policy=empty",
+-                    ));
+-                }
+-                (archive, verifier)
+-            }
+-            LOOP_PLAN_VERSION_ARCHIVE => (Some(read_archive(&mut r)?), None),
+-            LOOP_PLAN_VERSION_VERIFIER => {
+-                let (at, tag) = r.tag("finish verifier archive")?;
+-                let archive = match tag {
+-                    0x01 => None,
+-                    0x02 => Some(read_archive(&mut r)?),
+-                    other => return Err(r.unknown_tag("finish verifier archive", at, other)),
+-                };
+-                let name = r.text("verifier name", 1, MAX_NAME_BYTES)?;
+-                (archive, Some(FinishVerifier { name }))
+-            }
+-            _ => (None, None),
+-        };
++        let capabilities = read_capabilities(&mut r)?;
++        let (archive, verifier, policy) = read_plan_policy(&mut r, version)?;
+         let parts = LoopPlanParts {
+             system,
+             task,
+@@ -1714,6 +1531,214 @@ impl LoopPlan {
+     }
+ }
+ 
++fn read_retry_policy(r: &mut Reader<'_>) -> Result<RetryPolicy, OmError> {
++    let max_attempts = r.u32("retry attempts")?;
++    let first_wait_millis = r.u64("retry first wait")?;
++    let max_wait_millis = r.u64("retry max wait")?;
++    Ok(RetryPolicy {
++        max_attempts,
++        first_wait_millis,
++        max_wait_millis,
++    })
++}
++
++fn read_wordings(r: &mut Reader<'_>) -> Result<LoopTexts, OmError> {
++    let mut wording = Vec::new();
++    for field in [
++        "time warning",
++        "time up",
++        "idle continue",
++        "repeat warning",
++        "truncated",
++    ] {
++        let at = r.at();
++        let text = r.text("wording", 0, MAX_WORDING_BYTES)?;
++        need_utf8(r, at, field, &text)?;
++        wording.push(text);
++    }
++    let mut wording = wording.into_iter();
++    let mut next = || {
++        wording
++            .next()
++            .expect("five wordings were read just above, and five are taken")
++    };
++    Ok(LoopTexts {
++        time_warning: next(),
++        time_up: next(),
++        idle_continue: next(),
++        repeat_warning: next(),
++        truncated: next(),
++    })
++}
++
++fn read_notices(r: &mut Reader<'_>) -> Result<Vec<NoticeRule>, OmError> {
++    let notice_count = r.count("notices", MAX_NOTICES)?;
++    let mut notices = Vec::with_capacity(notice_count);
++    for _ in 0..notice_count {
++        let (at, tag) = r.tag("notice condition")?;
++        let when = match tag {
++            0x01 => NoticeWhen::TurnsRemaining(r.u32("turns remaining")?),
++            0x02 => NoticeWhen::TurnsUsedPermille(r.u16("turns used permille")?),
++            other => return Err(r.unknown_tag("notice condition", at, other)),
++        };
++        let at = r.at();
++        let text = r.text("notice text", 0, MAX_WORDING_BYTES)?;
++        need_utf8(r, at, "notice text", &text)?;
++        notices.push(NoticeRule { when, text });
++    }
++    Ok(notices)
++}
++
++fn read_capabilities(r: &mut Reader<'_>) -> Result<CapabilitySet, OmError> {
++    let grants_at = r.at();
++    let grant_count = r.count("capabilities", MAX_CAPABILITIES)?;
++    let mut grants: Vec<Capability> = Vec::with_capacity(grant_count);
++    for _ in 0..grant_count {
++        let at = r.at();
++        let grant = crate::harness::read_capability(r)?;
++        if let Some(previous) = grants.last() {
++            if grant.tool <= previous.tool {
++                return Err(r.refuse_at(
++                    at,
++                    "capabilities are not strictly ascending by tool, or a tool is granted twice",
++                    format!("capability={}", grants.len()),
++                ));
++            }
++        }
++        grants.push(grant);
++    }
++    CapabilitySet::new(grants).map_err(|cause| {
++        r.refuse_at(
++            grants_at,
++            "the capabilities of the plan are not usable",
++            format!("cause=\"{cause}\""),
++        )
++    })
++}
++
++fn read_plan_policy(
++    r: &mut Reader<'_>,
++    version: u16,
++) -> Result<(Option<ArchivePolicy>, Option<FinishVerifier>, RunPolicy), OmError> {
++    let mut policy = RunPolicy::default();
++    let (archive, verifier) = match version {
++        LOOP_PLAN_VERSION_POLICY
++        | LOOP_PLAN_VERSION_RESET
++        | LOOP_PLAN_VERSION_WORK
++        | LOOP_PLAN_VERSION_SCOPE
++        | LOOP_PLAN_VERSION_TURNS
++        | LOOP_PLAN_VERSION_PREFIX
++        | LOOP_PLAN_VERSION_CODE
++        | LOOP_PLAN_VERSION_LIVE => {
++            let (at, tag) = r.tag("policy plan archive")?;
++            let archive = match tag {
++                0x01 => None,
++                0x02 => Some(read_archive(r)?),
++                other => return Err(r.unknown_tag("policy plan archive", at, other)),
++            };
++            let (at, tag) = r.tag("policy plan verifier")?;
++            let verifier = match tag {
++                0x01 => None,
++                0x02 => Some(FinishVerifier {
++                    name: r.text("verifier name", 1, MAX_NAME_BYTES)?,
++                }),
++                other => return Err(r.unknown_tag("policy plan verifier", at, other)),
++            };
++            let at = r.at();
++            policy = read_policy(r)?;
++            if version == LOOP_PLAN_VERSION_RESET {
++                policy.reset = Some(read_reset(r)?);
++            }
++            if version == LOOP_PLAN_VERSION_PREFIX
++                || version == LOOP_PLAN_VERSION_CODE
++                || version == LOOP_PLAN_VERSION_LIVE
++            {
++                // Version 9: the version 6 and 7 tails as written (empty
++                // is allowed), then the turns as an option. The version
++                // is the prefix-stable policy. Version 10 (packet
++                // CODE-4) is version 9 and then the code policy.
++                // Version 11 (packet HAR-LIVE) is version 9, then the
++                // code policy as an option, then the live policy.
++                read_work(r, &mut policy)?;
++                read_scope(r, &mut policy)?;
++                let (at, tag) = r.tag("plan turns")?;
++                policy.turns = match tag {
++                    0x01 => None,
++                    0x02 => Some(read_turns(r)?),
++                    other => return Err(r.unknown_tag("plan turns", at, other)),
++                };
++                policy.prefix_stable = true;
++                if version == LOOP_PLAN_VERSION_CODE {
++                    read_code(r, &mut policy)?;
++                }
++                if version == LOOP_PLAN_VERSION_LIVE {
++                    let (at, tag) = r.tag("plan code")?;
++                    match tag {
++                        0x01 => {}
++                        0x02 => read_code(r, &mut policy)?,
++                        other => return Err(r.unknown_tag("plan code", at, other)),
++                    }
++                    policy.live = Some(LivePolicy {
++                        summary_grace_millis: r.u64("summary grace milliseconds")?,
++                    });
++                }
++            } else if version == LOOP_PLAN_VERSION_TURNS {
++                // Version 8: the version 6 and 7 tails, each as written
++                // (empty is allowed: the turns alone make the version),
++                // then the turns.
++                read_work(r, &mut policy)?;
++                read_scope(r, &mut policy)?;
++                policy.turns = Some(read_turns(r)?);
++            } else if version == LOOP_PLAN_VERSION_WORK || version == LOOP_PLAN_VERSION_SCOPE {
++                let work_at = r.at();
++                read_work(r, &mut policy)?;
++                if version == LOOP_PLAN_VERSION_SCOPE {
++                    let scope_at = r.at();
++                    read_scope(r, &mut policy)?;
++                    if !policy.has_scope() {
++                        // One plan, one byte string.
++                        return Err(r.refuse_at(
++                            scope_at,
++                            "a version 7 plan whose workspace carries no exclusion and that names no slice",
++                            "exclusions=0, slice=none",
++                        ));
++                    }
++                } else if policy.workspace.is_none() && policy.graph.is_none() {
++                    // One plan, one byte string.
++                    return Err(r.refuse_at(
++                        work_at,
++                        "a version 6 plan that names neither a workspace nor a graph policy",
++                        "workspace=none, graph=none",
++                    ));
++                }
++            }
++            if policy.is_empty() {
++                // One plan, one byte string: a plan that asks nothing
++                // is version 1, 2 or 3.
++                return Err(r.refuse_at(
++                    at,
++                    "a version 4 plan whose policy asks nothing",
++                    "policy=empty",
++                ));
++            }
++            (archive, verifier)
++        }
++        LOOP_PLAN_VERSION_ARCHIVE => (Some(read_archive(r)?), None),
++        LOOP_PLAN_VERSION_VERIFIER => {
++            let (at, tag) = r.tag("finish verifier archive")?;
++            let archive = match tag {
++                0x01 => None,
++                0x02 => Some(read_archive(r)?),
++                other => return Err(r.unknown_tag("finish verifier archive", at, other)),
++            };
++            let name = r.text("verifier name", 1, MAX_NAME_BYTES)?;
++            (archive, Some(FinishVerifier { name }))
++        }
++        _ => (None, None),
++    };
++    Ok((archive, verifier, policy))
++}
++
+ fn put_archive(out: &mut Vec<u8>, a: &ArchivePolicy) {
+     out.extend_from_slice(&a.trigger_permille.to_le_bytes());
+     out.extend_from_slice(&a.keep_recent_turns.to_le_bytes());

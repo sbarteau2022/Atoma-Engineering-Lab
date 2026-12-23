@@ -1,0 +1,78 @@
+diff --git a/crates/om-server/tests/acting.rs b/crates/om-server/tests/acting.rs
+index 7326469..cdaae00 100644
+--- a/crates/om-server/tests/acting.rs
++++ b/crates/om-server/tests/acting.rs
+@@ -18,18 +18,9 @@ use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Outcome};
+ use om_ir::regulator::Mode;
+ use om_sched::types::{Request, RequestSampling};
+ use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
+-use std::path::{Path, PathBuf};
+-
+-/// `n` tokens of a committed PR-MLX-3 text.
+-fn passage(at: usize, n: usize) -> Vec<u32> {
+-    let path =
+-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/held-out/held-c.u32");
+-    let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+-    raw.as_chunks::<4>().0[at..at + n]
+-        .iter()
+-        .map(|b| u32::from_le_bytes(*b))
+-        .collect()
+-}
++mod common;
++use common::passage;
++use std::path::PathBuf;
+ 
+ fn request(id: u64, prompt: Vec<u32>) -> Request {
+     Request {
+diff --git a/crates/om-server/tests/common/mod.rs b/crates/om-server/tests/common/mod.rs
+index 4188257..aa7087a 100644
+--- a/crates/om-server/tests/common/mod.rs
++++ b/crates/om-server/tests/common/mod.rs
+@@ -519,3 +519,14 @@ pub fn tiny_qwen_folder(name: &str, real: &Path) -> (Dir, u32) {
+     std::fs::write(dir.file("model.safetensors"), weight_file()).unwrap();
+     (dir, ids)
+ }
++
++/// `n` tokens of the committed PR-MLX-3 text `held-c.u32`.
++pub fn passage(at: usize, n: usize) -> Vec<u32> {
++    let path =
++        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/held-out/held-c.u32");
++    let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
++    raw.as_chunks::<4>().0[at..at + n]
++        .iter()
++        .map(|b| u32::from_le_bytes(*b))
++        .collect()
++}
+diff --git a/crates/om-server/tests/overlap.rs b/crates/om-server/tests/overlap.rs
+index 4ef1f70..62e2061 100644
+--- a/crates/om-server/tests/overlap.rs
++++ b/crates/om-server/tests/overlap.rs
+@@ -26,7 +26,9 @@ use om_engine_sys::engine::{OverlapStats, PageId, SnapshotId};
+ use om_ir::regulator::Mode;
+ use om_sched::types::{FinishReason, Request, RequestSampling, SchedulerConfig};
+ use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
+-use std::path::{Path, PathBuf};
++mod common;
++use common::passage;
++use std::path::PathBuf;
+ 
+ const FIRST: u64 = 1;
+ const SECOND: u64 = 2;
+@@ -53,17 +55,6 @@ impl End {
+     }
+ }
+ 
+-/// `n` tokens of a committed PR-MLX-3 text.
+-fn passage(at: usize, n: usize) -> Vec<u32> {
+-    let path =
+-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/held-out/held-c.u32");
+-    let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+-    raw.as_chunks::<4>().0[at..at + n]
+-        .iter()
+-        .map(|b| u32::from_le_bytes(*b))
+-        .collect()
+-}
+-
+ fn request(id: u64, prompt: Vec<u32>) -> Request {
+     Request {
+         id,

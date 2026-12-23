@@ -1,0 +1,63 @@
+diff --git a/crates/om-harness/src/agent/graph.rs b/crates/om-harness/src/agent/graph.rs
+index bc6c5e4..2046e73 100644
+--- a/crates/om-harness/src/agent/graph.rs
++++ b/crates/om-harness/src/agent/graph.rs
+@@ -60,7 +60,7 @@ use super::sitrep::{self, At, CallOutcome, OpenItem, SitrepFacts};
+ use super::workspace;
+ use crate::digest::sha256;
+ use crate::store::DeliverableStore;
+-use om_ir::harness::Digest32;
++use om_ir::harness::{put_bytes, Digest32};
+ use om_ir::harness_loop::{
+     EntryKind, GraphPolicy, LoopPlan, MemoryAnswer, ResetMemory, SliceRole, ToolTarget,
+     REPORT_BYTES_PER_TOKEN,
+@@ -361,11 +361,6 @@ fn put_at(out: &mut Vec<u8>, at: &At) {
+     out.extend_from_slice(&at.receipt.0);
+ }
+ 
+-fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
+-    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+-    out.extend_from_slice(b);
+-}
+-
+ impl WorkGraph {
+     /// The canonical encoding:
+     ///
+diff --git a/crates/om-harness/src/agent/slice.rs b/crates/om-harness/src/agent/slice.rs
+index a5a5302..45d90a3 100644
+--- a/crates/om-harness/src/agent/slice.rs
++++ b/crates/om-harness/src/agent/slice.rs
+@@ -223,7 +223,7 @@
+ use super::code::{CodePort, CodeRefusal, CodeSeam, FileLevel, SeamClass, SymbolFact};
+ use super::workspace::{self, listable, WorkspacePort};
+ use crate::digest::sha256;
+-use om_ir::harness::Digest32;
++use om_ir::harness::{put_bytes, Digest32};
+ use om_ir::harness_loop::{
+     slice_rule_fault, slice_rule_matches, slice_rules_overlap, Exclusion, SliceRef, SymbolRule,
+     MAX_SLICE_SYMBOLS,
+@@ -281,11 +281,6 @@ fn valid_name(name: &[u8]) -> bool {
+             .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+ }
+ 
+-fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
+-    out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+-    out.extend_from_slice(b);
+-}
+-
+ /// The lines of a text, each with its number from 1; a final `\n` ends
+ /// the last line rather than starting an empty one.
+ fn lines_of<'a>(text: &'a str, site: &str) -> Result<Vec<(usize, &'a str)>, OmError> {
+diff --git a/crates/om-ir/src/harness.rs b/crates/om-ir/src/harness.rs
+index 4e39edc..d3a91c7 100644
+--- a/crates/om-ir/src/harness.rs
++++ b/crates/om-ir/src/harness.rs
+@@ -813,7 +813,7 @@ pub(crate) fn put_u32(out: &mut Vec<u8>, n: usize) {
+     out.extend_from_slice(&(n as u32).to_le_bytes());
+ }
+ 
+-pub(crate) fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
++pub fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+     put_u32(out, bytes.len());
+     out.extend_from_slice(bytes);
+ }

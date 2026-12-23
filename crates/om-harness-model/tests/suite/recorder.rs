@@ -10,17 +10,6 @@ use om_harness::{replay_loop, DirStore, LoopLog};
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{LoopOutcome, LoopPlan, ToolTarget};
 use std::path::Path;
-use std::process::{Command, Output};
-
-fn record(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
-        .arg(out)
-        .args(extra)
-        .arg(task)
-        .output()
-        .expect("the recorder did not start")
-}
 
 fn task_file(dir: &TempDir) -> std::path::PathBuf {
     let path = dir.path().join("task.txt");
@@ -347,6 +336,63 @@ fn a_run_that_repeats_a_call_and_never_finishes_may_open_a_frontier_goal() {
         ),
         "{run_txt}"
     );
+}
+
+/// `--shell-seconds` (2026-12-21, for agent sessions that build and test in a
+/// clone): the shell tool's per-call wall is the stated number of seconds, 30
+/// when the option is absent (the plan bytes of before), and a value outside
+/// 1..=3600 is refused before anything is written.
+#[test]
+fn shell_seconds_sets_the_shell_tools_wall_and_refuses_values_outside_its_range() {
+    fn shell_wall(out: &Path) -> u64 {
+        let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+        plan.parts()
+            .tools
+            .iter()
+            .find_map(|t| match &t.target {
+                ToolTarget::Process(p) if t.offer.name == b"shell" => Some(p.wall_millis),
+                _ => None,
+            })
+            .expect("the plan declares shell")
+    }
+    let base = ["--context-window", "8192", "--token-ceiling", "100000"];
+    let dir = TempDir::new("recorder-shell-seconds");
+    let task = task_file(&dir);
+
+    let peer = Peer::start(&["finish-call"]);
+    let plain = dir.path().join("plain");
+    let result = record(&peer, &plain, &task, &base);
+    assert!(result.status.success());
+    assert_eq!(shell_wall(&plain), 30_000);
+
+    let peer = Peer::start(&["finish-call"]);
+    let long = dir.path().join("long");
+    let mut args = base.to_vec();
+    args.extend(["--shell-seconds", "240"]);
+    let result = record(&peer, &long, &task, &args);
+    assert!(result.status.success());
+    assert_eq!(shell_wall(&long), 240_000);
+
+    // The run's own wall still bounds one call.
+    let peer = Peer::start(&["finish-call"]);
+    let capped = dir.path().join("capped");
+    let mut args = base.to_vec();
+    args.extend(["--shell-seconds", "240", "--wall-seconds", "100"]);
+    let result = record(&peer, &capped, &task, &args);
+    assert!(result.status.success());
+    assert_eq!(shell_wall(&capped), 100_000);
+
+    for bad in ["0", "3601"] {
+        let peer = Peer::start(&["finish-call"]);
+        let refused = dir.path().join(format!("refused-{bad}"));
+        let mut args = base.to_vec();
+        args.extend(["--shell-seconds", bad]);
+        let result = record(&peer, &refused, &task, &args);
+        assert!(!result.status.success(), "--shell-seconds {bad}");
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(err.contains("outside 1..=3600"), "{err}");
+        assert!(!refused.join("plan.bin").exists());
+    }
 }
 
 /// A check that fails and is piped into `tail`: the model is told its status

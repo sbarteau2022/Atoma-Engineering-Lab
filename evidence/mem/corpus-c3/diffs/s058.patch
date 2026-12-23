@@ -1,0 +1,132 @@
+diff --git a/crates/om-intel/tests/facts.rs b/crates/om-intel/tests/facts.rs
+index 73910aa..d94b2a0 100644
+--- a/crates/om-intel/tests/facts.rs
++++ b/crates/om-intel/tests/facts.rs
+@@ -18,8 +18,9 @@ use om_discover::from_config_json;
+ use om_intel::{resolve, select_kernels, Operator, Purpose};
+ use om_ir::core::Fact;
+ use om_ir::model::{Dtype, ModelFacts, WeightFormat};
+-use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
++mod real_models;
+ use om_ir::OmError;
++use real_models::cloud_x86;
+ 
+ const EXTRACTS: [(&str, &str); 5] = [
+     (
+@@ -44,20 +45,6 @@ const EXTRACTS: [(&str, &str); 5] = [
+     ),
+ ];
+ 
+-/// The cloud sandbox of §9 R-001, as the probe printed it on 2026-12-12.
+-fn cloud_x86() -> Substrate {
+-    Substrate {
+-        os: Os::Linux,
+-        arch: Arch::X86_64,
+-        logical_cores: 4,
+-        perf_cores: None,
+-        memory_bytes: 16_868_585_472,
+-        page_bytes: 4_096,
+-        backends: Backends::of(&[Backend::Reference]),
+-        cpu_name: Some("Intel(R) Xeon(R) Processor @ 2.30GHz".into()),
+-    }
+-}
+-
+ fn facts_of(json: &str) -> ModelFacts {
+     from_config_json(json)
+         .unwrap_or_else(|e| panic!("{e}"))
+diff --git a/crates/om-intel/tests/kernel_network.rs b/crates/om-intel/tests/kernel_network.rs
+index 7a0d2a2..c815da7 100644
+--- a/crates/om-intel/tests/kernel_network.rs
++++ b/crates/om-intel/tests/kernel_network.rs
+@@ -23,7 +23,10 @@ use om_ir::kernel::{
+ use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts, WeightFormat};
+ use om_ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption, Q32_31};
+ use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Backends, Os, Substrate};
++
++mod real_models;
+ use om_ir::HoleId;
++use real_models::cloud_x86;
+ 
+ const EXTRACTS: [(&str, &str); 5] = [
+     (
+@@ -48,20 +51,6 @@ const EXTRACTS: [(&str, &str); 5] = [
+     ),
+ ];
+ 
+-/// The cloud sandbox of §9 R-001, as the probe printed it on 2026-12-12.
+-fn cloud_x86() -> Substrate {
+-    Substrate {
+-        os: Os::Linux,
+-        arch: Arch::X86_64,
+-        logical_cores: 4,
+-        perf_cores: None,
+-        memory_bytes: 16_868_585_472,
+-        page_bytes: 4_096,
+-        backends: Backends::of(&[Backend::Reference]),
+-        cpu_name: Some("Intel(R) Xeon(R) Processor @ 2.30GHz".into()),
+-    }
+-}
+-
+ /// The owner's M1 of §9 R-003.
+ fn m1() -> Substrate {
+     Substrate {
+diff --git a/crates/om-intel/tests/real_inputs.rs b/crates/om-intel/tests/real_inputs.rs
+index ffee567..4c3c200 100644
+--- a/crates/om-intel/tests/real_inputs.rs
++++ b/crates/om-intel/tests/real_inputs.rs
+@@ -41,24 +41,10 @@ fn m1() -> Substrate {
+     }
+ }
+ 
+-/// The cloud sandbox of §9 R-001, as the probe printed it on 2026-12-12.
+-fn cloud_x86() -> Substrate {
+-    Substrate {
+-        os: Os::Linux,
+-        arch: Arch::X86_64,
+-        logical_cores: 4,
+-        perf_cores: None,
+-        memory_bytes: 16_868_585_472,
+-        page_bytes: 4_096,
+-        backends: Backends::of(&[Backend::Reference]),
+-        cpu_name: Some("Intel(R) Xeon(R) Processor @ 2.30GHz".into()),
+-    }
+-}
+-
+ // ------------------------------------------------------------------ models
+ 
+ mod real_models;
+-use real_models::{gemma4_e4b, muse_glimmer, nemotron_h, qwen36, qwq_32b};
++use real_models::{cloud_x86, gemma4_e4b, muse_glimmer, nemotron_h, qwen36, qwq_32b};
+ 
+ /// Resident weights of the 4-bit Qwen3.6-35B-A3B checkpoint as the source
+ /// states them: 18.63 GiB (`docs/RT_COMPLETION_PLAN.md`).
+diff --git a/crates/om-intel/tests/real_models/mod.rs b/crates/om-intel/tests/real_models/mod.rs
+index 2f5592c..8eca9d7 100644
+--- a/crates/om-intel/tests/real_models/mod.rs
++++ b/crates/om-intel/tests/real_models/mod.rs
+@@ -28,6 +28,7 @@ use om_ir::model::{
+     Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LogitSoftcap, ModelFacts, ModelNumerics,
+     PositionFacts, RopeFacts, RopeKind, RopeLayout, RopeScaling, RotaryPairs,
+ };
++use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
+ 
+ /// An `f32` by its bit pattern.
+ pub const fn f(bits: u32) -> F32Bits {
+@@ -284,3 +285,17 @@ pub fn qwq_32b() -> ModelFacts {
+         numerics: numerics(EPS_1E6, LogitSoftcap::Absent, false),
+     }
+ }
++
++/// The cloud sandbox of §9 R-001, as the probe printed it on 2026-12-12.
++pub fn cloud_x86() -> Substrate {
++    Substrate {
++        os: Os::Linux,
++        arch: Arch::X86_64,
++        logical_cores: 4,
++        perf_cores: None,
++        memory_bytes: 16_868_585_472,
++        page_bytes: 4_096,
++        backends: Backends::of(&[Backend::Reference]),
++        cpu_name: Some("Intel(R) Xeon(R) Processor @ 2.30GHz".into()),
++    }
++}

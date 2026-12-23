@@ -1,0 +1,378 @@
+diff --git a/crates/om-freeze/src/doc.rs b/crates/om-freeze/src/doc.rs
+index 580fafe..d932309 100644
+--- a/crates/om-freeze/src/doc.rs
++++ b/crates/om-freeze/src/doc.rs
+@@ -379,6 +379,33 @@ fn has_reason(cell: &str) -> bool {
+ /// ledger or `root` is not a git repository, since nothing could be checked.
+ pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
+     let labels = read_labels(doc)?;
++    let (header, rows) = parse_ledger_table(doc)?;
++    if rows.is_empty() {
++        return Err("§9 has no ledger row".into());
++    }
++    let (c_label, c_commit, c_evidence, c_command) = ledger_columns(&header)?;
++    let shallow = git_is_shallow(root)?;
++
++    let mut findings: Vec<Finding> = Vec::new();
++    let mut seen: Vec<String> = Vec::new();
++    let ctx = LedgerRowContext {
++        root,
++        header: &header,
++        labels: &labels,
++        c_label,
++        c_commit,
++        c_evidence,
++        c_command,
++        shallow,
++    };
++    for c in &rows {
++        check_ledger_row(&ctx, c, &mut seen, &mut findings)?;
++    }
++    Ok(findings)
++}
++
++/// Parse the first contiguous table of §9 into its header and data rows.
++pub fn parse_ledger_table(doc: &str) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+     let section = section_lines(doc, "## 9. ").ok_or("§9 (`## 9. `) not found")?;
+     // The ledger is the first contiguous table of §9. Later tables in §9
+     // (such as §9.1 Claims, packet R-1) are read by their own gate.
+@@ -387,26 +414,31 @@ pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
+         .skip_while(|l| !l.starts_with('|'))
+         .take_while(|l| l.starts_with('|'));
+     let header = cells(table.next().ok_or("§9 has no ledger table")?);
++    let rows: Vec<Vec<String>> = table
++        .map(|l| cells(l))
++        .filter(|c| !c.is_empty() && !c[0].chars().all(|ch| ch == '-' || ch == ':'))
++        .collect();
++    Ok((header, rows))
++}
++
++/// Resolve the four ledger columns by name.
++pub fn ledger_columns(header: &[String]) -> Result<(usize, usize, usize, usize), String> {
+     let col = |name: &str| -> Result<usize, String> {
+         header
+             .iter()
+             .position(|h| h.trim_matches('*') == name)
+             .ok_or(format!("§9 ledger header has no `{name}` column"))
+     };
+-    let (c_label, c_commit, c_evidence, c_command) = (
++    Ok((
+         col("Label")?,
+         col("Commit")?,
+         col("Evidence")?,
+         col("Reproduce")?,
+-    );
+-    let rows: Vec<Vec<String>> = table
+-        .map(|l| cells(l))
+-        .filter(|c| !c.is_empty() && !c[0].chars().all(|ch| ch == '-' || ch == ':'))
+-        .collect();
+-    if rows.is_empty() {
+-        return Err("§9 has no ledger row".into());
+-    }
++    ))
++}
+ 
++/// Probe git and report whether the repository is shallow.
++pub fn git_is_shallow(root: &Path) -> Result<bool, String> {
+     let probe = run_git(root, &["rev-parse", "--git-dir"])?;
+     if !probe.status.success() {
+         return Err(format!(
+@@ -419,137 +451,185 @@ pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
+         String::from_utf8_lossy(&run_git(root, &["rev-parse", "--is-shallow-repository"])?.stdout)
+             .trim()
+             == "true";
++    Ok(shallow)
++}
+ 
+-    let mut findings: Vec<Finding> = Vec::new();
+-    let mut seen: Vec<String> = Vec::new();
+-    for c in &rows {
+-        let row = c[0].trim_matches('`').to_string();
+-        if seen.contains(&row) {
+-            findings.push(finding(&row, "Row", "the id appears twice in the ledger"));
+-        }
+-        seen.push(row.clone());
+-        if c.len() != header.len() {
+-            findings.push(finding(
+-                &row,
+-                "cells",
+-                format!(
+-                    "has {} cells and the ledger header has {} ({}), so the fields cannot be read",
+-                    c.len(),
+-                    header.len(),
+-                    header.join(", ")
+-                ),
+-            ));
+-            continue;
+-        }
++/// Context shared while checking the rows of one ledger.
++pub struct LedgerRowContext<'a> {
++    pub root: &'a Path,
++    pub header: &'a [String],
++    pub labels: &'a [String],
++    pub c_label: usize,
++    pub c_commit: usize,
++    pub c_evidence: usize,
++    pub c_command: usize,
++    pub shallow: bool,
++}
+ 
+-        // Label.
+-        let label = c[c_label].trim_matches('*').trim();
+-        let word = label
+-            .split(|ch: char| !ch.is_alphanumeric())
+-            .next()
+-            .unwrap_or("");
+-        if label.is_empty() {
+-            findings.push(finding(&row, "Label", "empty"));
+-        } else if !labels.iter().any(|l| l == word) {
+-            findings.push(finding(
+-                &row,
+-                "Label",
+-                format!("`{word}` is not a label of §0.2 ({})", labels.join(", ")),
+-            ));
+-        }
++/// Check one ledger row, appending findings. Returns an error only when a
++/// git command fails while resolving a commit.
++pub fn check_ledger_row(
++    ctx: &LedgerRowContext<'_>,
++    c: &[String],
++    seen: &mut Vec<String>,
++    findings: &mut Vec<Finding>,
++) -> Result<(), String> {
++    let row = c[0].trim_matches('`').to_string();
++    if seen.contains(&row) {
++        findings.push(finding(&row, "Row", "the id appears twice in the ledger"));
++    }
++    seen.push(row.clone());
++    if c.len() != ctx.header.len() {
++        findings.push(finding(
++            &row,
++            "cells",
++            format!(
++                "has {} cells and the ledger header has {} ({}), so the fields cannot be read",
++                c.len(),
++                ctx.header.len(),
++                ctx.header.join(", ")
++            ),
++        ));
++        return Ok(());
++    }
+ 
+-        // Commit.
+-        let ids: Vec<&str> = code_spans(&c[c_commit])
+-            .into_iter()
+-            .filter(|s| is_commit_id(s))
+-            .collect();
+-        if ids.is_empty() {
++    findings.extend(check_ledger_label(&row, &c[ctx.c_label], ctx.labels));
++    findings.extend(check_ledger_commit(
++        ctx.root,
++        &row,
++        &c[ctx.c_commit],
++        ctx.shallow,
++    )?);
++    findings.extend(check_ledger_evidence(ctx.root, &row, &c[ctx.c_evidence]));
++    findings.extend(check_ledger_reproduce(ctx.root, &row, &c[ctx.c_command]));
++    Ok(())
++}
++
++/// Check the Label cell of one ledger row.
++pub fn check_ledger_label(row: &str, label_cell: &str, labels: &[String]) -> Vec<Finding> {
++    let mut findings = Vec::new();
++    let label = label_cell.trim_matches('*').trim();
++    let word = label
++        .split(|ch: char| !ch.is_alphanumeric())
++        .next()
++        .unwrap_or("");
++    if label.is_empty() {
++        findings.push(finding(row, "Label", "empty"));
++    } else if !labels.iter().any(|l| l == word) {
++        findings.push(finding(
++            row,
++            "Label",
++            format!("`{word}` is not a label of §0.2 ({})", labels.join(", ")),
++        ));
++    }
++    findings
++}
++
++/// Check the Commit cell of one ledger row.
++pub fn check_ledger_commit(
++    root: &Path,
++    row: &str,
++    commit_cell: &str,
++    shallow: bool,
++) -> Result<Vec<Finding>, String> {
++    let mut findings = Vec::new();
++    let ids: Vec<&str> = code_spans(commit_cell)
++        .into_iter()
++        .filter(|s| is_commit_id(s))
++        .collect();
++    if ids.is_empty() {
++        findings.push(finding(
++            row,
++            "Commit",
++            "has no commit id (a backticked hex id of 7 to 40 digits)",
++        ));
++    }
++    for id in ids {
++        let problem = match standing(root, id)? {
++            Standing::InHistory => continue,
++            Standing::Unknown if shallow => format!(
++                "`{id}` is not in this repository; the clone is shallow, so fetch the full history"
++            ),
++            Standing::Unknown => format!("`{id}` is not a commit in this repository"),
++            Standing::Ambiguous => format!("`{id}` is an ambiguous short id; write more digits"),
++            Standing::NotAncestor => {
++                format!("`{id}` exists but is not in the history of HEAD")
++            }
++        };
++        findings.push(finding(row, "Commit", problem));
++    }
++    Ok(findings)
++}
++
++/// Check the Evidence cell of one ledger row.
++pub fn check_ledger_evidence(root: &Path, row: &str, evidence_cell: &str) -> Vec<Finding> {
++    let mut findings = Vec::new();
++    let paths: Vec<&str> = code_spans(evidence_cell)
++        .into_iter()
++        .filter(|s| is_path_span(s))
++        .collect();
++    if evidence_cell.is_empty() {
++        findings.push(finding(row, "Evidence", "empty"));
++    } else if paths.is_empty() {
++        if !has_reason(evidence_cell) {
+             findings.push(finding(
+-                &row,
+-                "Commit",
+-                "has no commit id (a backticked hex id of 7 to 40 digits)",
++                row,
++                "Evidence",
++                "names no evidence path and gives no reason there is none",
+             ));
+         }
+-        for id in ids {
+-            let problem = match standing(root, id)? {
+-                Standing::InHistory => continue,
+-                Standing::Unknown if shallow => format!(
+-                    "`{id}` is not in this repository; the clone is shallow, so fetch the full history"
+-                ),
+-                Standing::Unknown => format!("`{id}` is not a commit in this repository"),
+-                Standing::Ambiguous => format!("`{id}` is an ambiguous short id; write more digits"),
+-                Standing::NotAncestor => {
+-                    format!("`{id}` exists but is not in the history of HEAD")
+-                }
+-            };
+-            findings.push(finding(&row, "Commit", problem));
+-        }
+-
+-        // Evidence.
+-        let evidence = &c[c_evidence];
+-        let paths: Vec<&str> = code_spans(evidence)
+-            .into_iter()
+-            .filter(|s| is_path_span(s))
++    } else if !has_reason(evidence_cell) {
++        // A short path such as `run/` may sit beside another path of the
++        // same cell, so the parent of each path is a base too.
++        let bases: Vec<PathBuf> = paths
++            .iter()
++            .filter_map(|p| Path::new(p.trim_end_matches('/')).parent())
++            .map(Path::to_path_buf)
+             .collect();
+-        if evidence.is_empty() {
+-            findings.push(finding(&row, "Evidence", "empty"));
+-        } else if paths.is_empty() {
+-            if !has_reason(evidence) {
++        for p in &paths {
++            let p = p.trim_end_matches('/');
++            let found =
++                root.join(p).exists() || bases.iter().any(|b| root.join(b).join(p).exists());
++            if !found {
+                 findings.push(finding(
+-                    &row,
++                    row,
+                     "Evidence",
+-                    "names no evidence path and gives no reason there is none",
++                    format!("`{p}` does not exist and the cell gives no reason"),
+                 ));
+             }
+-        } else if !has_reason(evidence) {
+-            // A short path such as `run/` may sit beside another path of the
+-            // same cell, so the parent of each path is a base too.
+-            let bases: Vec<PathBuf> = paths
+-                .iter()
+-                .filter_map(|p| Path::new(p.trim_end_matches('/')).parent())
+-                .map(Path::to_path_buf)
+-                .collect();
+-            for p in &paths {
+-                let p = p.trim_end_matches('/');
+-                let found =
+-                    root.join(p).exists() || bases.iter().any(|b| root.join(b).join(p).exists());
+-                if !found {
+-                    findings.push(finding(
+-                        &row,
+-                        "Evidence",
+-                        format!("`{p}` does not exist and the cell gives no reason"),
+-                    ));
+-                }
+-            }
+         }
++    }
++    findings
++}
+ 
+-        // Reproduce.
+-        let spans = code_spans(&c[c_command]);
+-        if spans.is_empty() {
++/// Check the Reproduce cell of one ledger row.
++pub fn check_ledger_reproduce(root: &Path, row: &str, command_cell: &str) -> Vec<Finding> {
++    let mut findings = Vec::new();
++    let spans = code_spans(command_cell);
++    if spans.is_empty() {
++        findings.push(finding(
++            row,
++            "Reproduce",
++            "has no command (a backticked command)",
++        ));
++    }
++    for span in spans {
++        let first = span.split_whitespace().next().unwrap_or("");
++        let top = first.split('/').next().unwrap_or("");
++        if first.contains('/')
++            && !first.contains(['=', '<', '>', '*'])
++            && !first.starts_with(['/', '-', '~'])
++            && root.join(top).is_dir()
++            && !root.join(first).exists()
++        {
+             findings.push(finding(
+-                &row,
++                row,
+                 "Reproduce",
+-                "has no command (a backticked command)",
++                format!("the command starts with `{first}`, which does not exist"),
+             ));
+         }
+-        for span in spans {
+-            let first = span.split_whitespace().next().unwrap_or("");
+-            let top = first.split('/').next().unwrap_or("");
+-            if first.contains('/')
+-                && !first.contains(['=', '<', '>', '*'])
+-                && !first.starts_with(['/', '-', '~'])
+-                && root.join(top).is_dir()
+-                && !root.join(first).exists()
+-            {
+-                findings.push(finding(
+-                    &row,
+-                    "Reproduce",
+-                    format!("the command starts with `{first}`, which does not exist"),
+-                ));
+-            }
+-        }
+     }
+-    Ok(findings)
++    findings
+ }
+ 
+ #[cfg(test)]

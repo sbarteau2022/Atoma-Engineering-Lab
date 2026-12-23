@@ -9,14 +9,6 @@ use om_harness::{plan_digest, ReceiptLog};
 use om_ir::harness::{
     Action, Budget, Command, Digest32, JudgeKind, Outcome, Packet, Plan, ReceiptBody,
 };
-use om_ir::OmError;
-
-fn refusal(e: OmError) -> String {
-    match e {
-        OmError::Refused(text) => text,
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-}
 
 fn real_run() -> (Plan, ReceiptLog) {
     let dir = TempDir::new("encoding-real");

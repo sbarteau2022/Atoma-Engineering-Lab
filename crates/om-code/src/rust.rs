@@ -761,196 +761,229 @@ impl<'a> Collector<'a> {
         let at = item.span();
         let body = tokens(item);
         match item {
-            Item::Const(c) => {
-                let mut s = Surface::new();
-                s.piece(attr_tokens(&c.attrs));
-                s.piece(tokens(&c.vis));
-                s.piece(tokens(&c.ident));
-                s.piece(generics_tokens(&c.generics));
-                s.piece(tokens(&*c.ty));
-                let name = self.ident_bytes(&c.ident);
-                let id = self.symbol(SymbolKind::Const, name, visibility(&c.vis), at, &s, body);
-                self.within(id, |v| visit::visit_item_const(v, c));
-            }
-            Item::Enum(e) => {
-                let name = self.ident_bytes(&e.ident);
-                let vis = visibility(&e.vis);
-                let id = self.symbol(
-                    SymbolKind::Enum,
-                    name,
-                    vis,
-                    at,
-                    &Self::whole(body.clone()),
-                    body,
-                );
-                self.inherited.push(vis);
-                self.within(id, |v| visit::visit_item_enum(v, e));
-                self.inherited.pop();
-            }
-            Item::ExternCrate(x) => {
-                let seg = self.ident_bytes(&x.ident);
-                let alias = x.rename.as_ref().map(|(_, a)| a.to_string().into_bytes());
-                let start = self.span(x.ident.span());
-                let end = match &x.rename {
-                    Some((_, a)) => self.span(a.span()),
-                    None => start,
-                };
-                self.reference(
-                    CodePath {
-                        global: false,
-                        qself: false,
-                        segments: vec![seg],
-                    },
-                    Place::Import { alias, glob: false },
-                    Span {
-                        start: start.start,
-                        end: end.end,
-                    },
-                );
-            }
-            Item::Fn(f) => {
-                let mut s = Surface::new();
-                s.piece(attr_tokens(&f.attrs));
-                s.piece(tokens(&f.vis));
-                s.piece(tokens(&f.sig));
-                let name = self.ident_bytes(&f.sig.ident);
-                let id = self.symbol(SymbolKind::Function, name, visibility(&f.vis), at, &s, body);
-                self.abi_export(id, &f.sig, &f.attrs);
-                self.within(id, |v| visit::visit_item_fn(v, f));
-            }
-            Item::ForeignMod(m) => {
-                self.foreign_c.push(is_c_abi(&m.abi));
-                visit::visit_item_foreign_mod(self, m);
-                self.foreign_c.pop();
-            }
+            Item::Const(c) => self.item_const(c, at, body),
+            Item::Enum(e) => self.item_enum(e, at, body),
+            Item::ExternCrate(x) => self.item_extern_crate(x),
+            Item::Fn(f) => self.item_fn(f, at, body),
+            Item::ForeignMod(m) => self.item_foreign_mod(m),
             Item::Impl(i) => self.item_impl(i, at, body),
-            Item::Macro(m) => {
-                let is_rules = m.mac.path.is_ident("macro_rules");
-                match (&m.ident, is_rules) {
-                    (Some(ident), true) => {
-                        let exported = m.attrs.iter().any(|a| a.path().is_ident("macro_export"));
-                        let vis = if exported {
-                            Visibility::Public
-                        } else {
-                            Visibility::Private
-                        };
-                        let name = self.ident_bytes(ident);
-                        let id = self.symbol(
-                            SymbolKind::MacroDef,
-                            name,
-                            vis,
-                            at,
-                            &Self::whole(body.clone()),
-                            body,
-                        );
-                        // The body is a hole (packet CODE-2): what it
-                        // expands to is code nobody parsed, and a match on
-                        // an enum written there is a seam the link step
-                        // can only see at file level.
-                        let span = self.span(m.mac.span());
-                        self.within(id, |v| v.hole(&m.mac, span));
-                    }
-                    _ => self.visit_macro(&m.mac),
-                }
-            }
-            Item::Mod(m) => {
-                let mut s = Surface::new();
-                s.piece(attr_tokens(&m.attrs));
-                s.piece(tokens(&m.vis));
-                s.piece(tokens(&m.ident));
-                let name = self.ident_bytes(&m.ident);
-                let id = self.symbol(SymbolKind::Module, name, visibility(&m.vis), at, &s, body);
-                self.syms[id].module = Some((m.content.is_some(), path_attribute(&m.attrs)));
-                self.within(id, |v| visit::visit_item_mod(v, m));
-            }
-            Item::Static(st) => {
-                let mut s = Surface::new();
-                s.piece(attr_tokens(&st.attrs));
-                s.piece(tokens(&st.vis));
-                s.piece(tokens(&st.mutability));
-                s.piece(tokens(&st.ident));
-                s.piece(tokens(&*st.ty));
-                let name = self.ident_bytes(&st.ident);
-                let id = self.symbol(SymbolKind::Static, name, visibility(&st.vis), at, &s, body);
-                self.within(id, |v| visit::visit_item_static(v, st));
-            }
-            Item::Struct(st) => {
-                let name = self.ident_bytes(&st.ident);
-                let id = self.symbol(
-                    SymbolKind::Struct,
-                    name,
-                    visibility(&st.vis),
-                    at,
-                    &Self::whole(body.clone()),
-                    body,
-                );
-                self.within(id, |v| visit::visit_item_struct(v, st));
-            }
-            Item::Trait(t) => {
-                let mut s = Surface::new();
-                s.piece(attr_tokens(&t.attrs));
-                s.piece(tokens(&t.vis));
-                s.piece(tokens(&t.unsafety));
-                s.piece(tokens(&t.auto_token));
-                s.piece(tokens(&t.ident));
-                s.piece(generics_tokens(&t.generics));
-                s.piece(tokens(&t.supertraits));
-                for ti in &t.items {
-                    s.piece(trait_item_signature(ti));
-                }
-                let name = self.ident_bytes(&t.ident);
-                let vis = visibility(&t.vis);
-                let id = self.symbol(SymbolKind::Trait, name, vis, at, &s, body);
-                self.inherited.push(vis);
-                self.within(id, |v| visit::visit_item_trait(v, t));
-                self.inherited.pop();
-            }
-            Item::TraitAlias(t) => {
-                let name = self.ident_bytes(&t.ident);
-                let id = self.symbol(
-                    SymbolKind::Trait,
-                    name,
-                    visibility(&t.vis),
-                    at,
-                    &Self::whole(body.clone()),
-                    body,
-                );
-                self.within(id, |v| visit::visit_item_trait_alias(v, t));
-            }
-            Item::Type(t) => {
-                let name = self.ident_bytes(&t.ident);
-                let id = self.symbol(
-                    SymbolKind::TypeAlias,
-                    name,
-                    visibility(&t.vis),
-                    at,
-                    &Self::whole(body.clone()),
-                    body,
-                );
-                self.within(id, |v| visit::visit_item_type(v, t));
-            }
-            Item::Union(u) => {
-                let name = self.ident_bytes(&u.ident);
-                let id = self.symbol(
-                    SymbolKind::Struct,
-                    name,
-                    visibility(&u.vis),
-                    at,
-                    &Self::whole(body.clone()),
-                    body,
-                );
-                self.within(id, |v| visit::visit_item_union(v, u));
-            }
-            Item::Use(u) => {
-                let mut prefix = Vec::new();
-                self.use_tree(&u.tree, &mut prefix, u.leading_colon.is_some());
-            }
+            Item::Macro(m) => self.item_macro(m, at, body),
+            Item::Mod(m) => self.item_mod(m, at, body),
+            Item::Static(st) => self.item_static(st, at, body),
+            Item::Struct(st) => self.item_struct(st, at, body),
+            Item::Trait(t) => self.item_trait(t, at, body),
+            Item::TraitAlias(t) => self.item_trait_alias(t, at, body),
+            Item::Type(t) => self.item_type(t, at, body),
+            Item::Union(u) => self.item_union(u, at, body),
+            Item::Use(u) => self.item_use(u),
             Item::Verbatim(ts) => self.unread(ts, "item"),
             _ => self.refuse(
                 at,
                 "an item kind this build of syn added is not modelled".to_string(),
             ),
         }
+    }
+
+    fn item_const(&mut self, c: &syn::ItemConst, at: proc_macro2::Span, body: TokenStream) {
+        let mut s = Surface::new();
+        s.piece(attr_tokens(&c.attrs));
+        s.piece(tokens(&c.vis));
+        s.piece(tokens(&c.ident));
+        s.piece(generics_tokens(&c.generics));
+        s.piece(tokens(&*c.ty));
+        let name = self.ident_bytes(&c.ident);
+        let id = self.symbol(SymbolKind::Const, name, visibility(&c.vis), at, &s, body);
+        self.within(id, |v| visit::visit_item_const(v, c));
+    }
+
+    fn item_enum(&mut self, e: &syn::ItemEnum, at: proc_macro2::Span, body: TokenStream) {
+        let name = self.ident_bytes(&e.ident);
+        let vis = visibility(&e.vis);
+        let id = self.symbol(
+            SymbolKind::Enum,
+            name,
+            vis,
+            at,
+            &Self::whole(body.clone()),
+            body,
+        );
+        self.inherited.push(vis);
+        self.within(id, |v| visit::visit_item_enum(v, e));
+        self.inherited.pop();
+    }
+
+    fn item_extern_crate(&mut self, x: &syn::ItemExternCrate) {
+        let seg = self.ident_bytes(&x.ident);
+        let alias = x.rename.as_ref().map(|(_, a)| a.to_string().into_bytes());
+        let start = self.span(x.ident.span());
+        let end = match &x.rename {
+            Some((_, a)) => self.span(a.span()),
+            None => start,
+        };
+        self.reference(
+            CodePath {
+                global: false,
+                qself: false,
+                segments: vec![seg],
+            },
+            Place::Import { alias, glob: false },
+            Span {
+                start: start.start,
+                end: end.end,
+            },
+        );
+    }
+
+    fn item_fn(&mut self, f: &syn::ItemFn, at: proc_macro2::Span, body: TokenStream) {
+        let mut s = Surface::new();
+        s.piece(attr_tokens(&f.attrs));
+        s.piece(tokens(&f.vis));
+        s.piece(tokens(&f.sig));
+        let name = self.ident_bytes(&f.sig.ident);
+        let id = self.symbol(SymbolKind::Function, name, visibility(&f.vis), at, &s, body);
+        self.abi_export(id, &f.sig, &f.attrs);
+        self.within(id, |v| visit::visit_item_fn(v, f));
+    }
+
+    fn item_foreign_mod(&mut self, m: &syn::ItemForeignMod) {
+        self.foreign_c.push(is_c_abi(&m.abi));
+        visit::visit_item_foreign_mod(self, m);
+        self.foreign_c.pop();
+    }
+
+    fn item_macro(&mut self, m: &syn::ItemMacro, at: proc_macro2::Span, body: TokenStream) {
+        let is_rules = m.mac.path.is_ident("macro_rules");
+        match (&m.ident, is_rules) {
+            (Some(ident), true) => {
+                let exported = m.attrs.iter().any(|a| a.path().is_ident("macro_export"));
+                let vis = if exported {
+                    Visibility::Public
+                } else {
+                    Visibility::Private
+                };
+                let name = self.ident_bytes(ident);
+                let id = self.symbol(
+                    SymbolKind::MacroDef,
+                    name,
+                    vis,
+                    at,
+                    &Self::whole(body.clone()),
+                    body,
+                );
+                // The body is a hole (packet CODE-2): what it
+                // expands to is code nobody parsed, and a match on
+                // an enum written there is a seam the link step
+                // can only see at file level.
+                let span = self.span(m.mac.span());
+                self.within(id, |v| v.hole(&m.mac, span));
+            }
+            _ => self.visit_macro(&m.mac),
+        }
+    }
+
+    fn item_mod(&mut self, m: &syn::ItemMod, at: proc_macro2::Span, body: TokenStream) {
+        let mut s = Surface::new();
+        s.piece(attr_tokens(&m.attrs));
+        s.piece(tokens(&m.vis));
+        s.piece(tokens(&m.ident));
+        let name = self.ident_bytes(&m.ident);
+        let id = self.symbol(SymbolKind::Module, name, visibility(&m.vis), at, &s, body);
+        self.syms[id].module = Some((m.content.is_some(), path_attribute(&m.attrs)));
+        self.within(id, |v| visit::visit_item_mod(v, m));
+    }
+
+    fn item_static(&mut self, st: &syn::ItemStatic, at: proc_macro2::Span, body: TokenStream) {
+        let mut s = Surface::new();
+        s.piece(attr_tokens(&st.attrs));
+        s.piece(tokens(&st.vis));
+        s.piece(tokens(&st.mutability));
+        s.piece(tokens(&st.ident));
+        s.piece(tokens(&*st.ty));
+        let name = self.ident_bytes(&st.ident);
+        let id = self.symbol(SymbolKind::Static, name, visibility(&st.vis), at, &s, body);
+        self.within(id, |v| visit::visit_item_static(v, st));
+    }
+
+    fn item_struct(&mut self, st: &syn::ItemStruct, at: proc_macro2::Span, body: TokenStream) {
+        let name = self.ident_bytes(&st.ident);
+        let id = self.symbol(
+            SymbolKind::Struct,
+            name,
+            visibility(&st.vis),
+            at,
+            &Self::whole(body.clone()),
+            body,
+        );
+        self.within(id, |v| visit::visit_item_struct(v, st));
+    }
+
+    fn item_trait(&mut self, t: &syn::ItemTrait, at: proc_macro2::Span, body: TokenStream) {
+        let mut s = Surface::new();
+        s.piece(attr_tokens(&t.attrs));
+        s.piece(tokens(&t.vis));
+        s.piece(tokens(&t.unsafety));
+        s.piece(tokens(&t.auto_token));
+        s.piece(tokens(&t.ident));
+        s.piece(generics_tokens(&t.generics));
+        s.piece(tokens(&t.supertraits));
+        for ti in &t.items {
+            s.piece(trait_item_signature(ti));
+        }
+        let name = self.ident_bytes(&t.ident);
+        let vis = visibility(&t.vis);
+        let id = self.symbol(SymbolKind::Trait, name, vis, at, &s, body);
+        self.inherited.push(vis);
+        self.within(id, |v| visit::visit_item_trait(v, t));
+        self.inherited.pop();
+    }
+
+    fn item_trait_alias(
+        &mut self,
+        t: &syn::ItemTraitAlias,
+        at: proc_macro2::Span,
+        body: TokenStream,
+    ) {
+        let name = self.ident_bytes(&t.ident);
+        let id = self.symbol(
+            SymbolKind::Trait,
+            name,
+            visibility(&t.vis),
+            at,
+            &Self::whole(body.clone()),
+            body,
+        );
+        self.within(id, |v| visit::visit_item_trait_alias(v, t));
+    }
+
+    fn item_type(&mut self, t: &syn::ItemType, at: proc_macro2::Span, body: TokenStream) {
+        let name = self.ident_bytes(&t.ident);
+        let id = self.symbol(
+            SymbolKind::TypeAlias,
+            name,
+            visibility(&t.vis),
+            at,
+            &Self::whole(body.clone()),
+            body,
+        );
+        self.within(id, |v| visit::visit_item_type(v, t));
+    }
+
+    fn item_union(&mut self, u: &syn::ItemUnion, at: proc_macro2::Span, body: TokenStream) {
+        let name = self.ident_bytes(&u.ident);
+        let id = self.symbol(
+            SymbolKind::Struct,
+            name,
+            visibility(&u.vis),
+            at,
+            &Self::whole(body.clone()),
+            body,
+        );
+        self.within(id, |v| visit::visit_item_union(v, u));
+    }
+
+    fn item_use(&mut self, u: &syn::ItemUse) {
+        let mut prefix = Vec::new();
+        self.use_tree(&u.tree, &mut prefix, u.leading_colon.is_some());
     }
 
     fn item_impl(&mut self, i: &syn::ItemImpl, at: proc_macro2::Span, body: TokenStream) {

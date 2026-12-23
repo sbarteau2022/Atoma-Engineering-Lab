@@ -79,6 +79,8 @@ use crate::pipeline::ForwardEnv;
 use crate::pipeline::Ran;
 use crate::pipeline::{build_engine, Executed, Logs, Pipeline, ServedDepth};
 use crate::policy::{refuse, RegSide};
+use crate::record::mode_of;
+use crate::record::mode_tag;
 use crate::record::ForwardLog;
 use crate::record::StepKernels;
 #[cfg(feature = "test-seam")]
@@ -151,23 +153,6 @@ pub struct RunManifest {
     /// core log's `time_budget_ms`.
     pub ms_per_tick: u32,
     pub counts: RunCounts,
-}
-
-fn mode_tag(m: Mode) -> u8 {
-    match m {
-        Mode::Off => 1,
-        Mode::Shadow => 2,
-        Mode::Acting => 3,
-    }
-}
-
-fn mode_of(tag: u8) -> Option<Mode> {
-    match tag {
-        1 => Some(Mode::Off),
-        2 => Some(Mode::Shadow),
-        3 => Some(Mode::Acting),
-        _ => None,
-    }
 }
 
 fn manifest_digest(body: &[u8]) -> Digest32 {

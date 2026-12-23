@@ -49,7 +49,7 @@ published one (A-MEM style links).
     walks equal recency (R-044); a joined graph over sessions, files and symbols reads
     tree-like (R-045); an address lookup helps over MRU, BM25 and popularity by about 2,000 bp
     on corpus c2, and a personalised-PageRank walk (W) is ahead of the address by 461 bp
-    (R-047); hyperbolic over flat is UNDETERMINED (169 bp, CI [-10, 465]); PR-SIG-2 (R-046)
+    (R-050); hyperbolic over flat is UNDETERMINED (169 bp, CI [-10, 465]); PR-SIG-2 (R-046)
     found a mixed-curvature fit 21.5% under flat in distortion (a fit, not retrieval).
     Consequence: a dream's candidate generator must carry BOTH the hyperbolic and the flat
     address, and the walk, and may not assume hyperbolic wins. Owner's framing (2026-12-21):
@@ -167,7 +167,7 @@ N8  Complementary learning systems. McClelland, McNaughton & O'Reilly 1995 (Psyc
 N9  Generalisation by recurrence over episodes at retrieval time. Kumaran & McClelland 2012
     (Psych Rev 119:573, REMERGE) [F].
     -> M, and it is the NULL. REMERGE gets transitive inference with no consolidation, by
-       recurrent similarity at query time. Our waking walk (W, personalised PageRank, R-047)
+       recurrent similarity at query time. Our waking walk (W, personalised PageRank, R-050)
        is that. If the query-time walk already finds every link a dream would admit, the
        dream adds only latency. Arm N therefore keeps the walk on; D must beat N WITH the
        walk (H-DR-2), or the dream is not built further.
@@ -345,7 +345,7 @@ L8  A-MEM. Xu, Liang, Mei, Gao, Tan & Zhang 2025 (NeurIPS 2025, arXiv 2502.12110
     its own connections": arm L. NOTE what we refuse from it: memory evolution rewrites old
     notes, which would break replay; our links never rewrite an atom.
 L9  HippoRAG. Gutiérrez et al. 2024 (NeurIPS, hippocampal indexing theory, personalised
-    PageRank over a knowledge graph) [F]. Already our waking walk W (R-047). Generator G3.
+    PageRank over a knowledge graph) [F]. Already our waking walk W (R-050). Generator G3.
 L10 Generative agents' reflection. Park et al. 2023 (UIST) [F]: periodic synthesis of higher
     level memories. Analogy for COMPOSE; their reflections are text the model writes, which
     would enter answers unverified. REFUSE that path.
