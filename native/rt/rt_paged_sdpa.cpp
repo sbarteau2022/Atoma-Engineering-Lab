@@ -1058,6 +1058,103 @@ const mx::fast::CustomKernelFunction& vec2p1_rows_tiled_kernel(int rr) {
     return it->second;
 }
 
+// Packet ATT (ONE_MIND.md B1-BATCH-M2): one new token of each of M sequences in one launch. The bodies of kVec1 and
+// kVec2p1 with their index block replaced and nothing else: every simdgroup computes what it computes in its sequence's
+// own launch. meta holds kStreamMeta numbers a launched sequence: the eight of paged_sdpa, then where its block table
+// starts in block_table and which row of q, new_k and new_v is its own.
+constexpr int kStreamMeta = 10;
+
+const char* kVec1StreamsFrom = R"METAL(
+  const int N = int(meta[0]);
+  const int ctx = int(meta[1]);
+  const int P = int(meta[2]);
+  const int page_floats = int(meta[3]);
+  const int slot_base = int(meta[4]);
+  const int Hkv = int(meta[5]);
+  const int L = int(meta[6]);
+  const int gqa_factor = int(meta[7]);
+
+  const int q_batch_head_idx = tid.x;
+  const int q_seq_idx = tid.y;
+  const int kv_head_idx = q_batch_head_idx / gqa_factor;)METAL";
+
+const char* kVec1StreamsTo = R"METAL(
+  const int q_batch_head_idx = tid.x;
+  const int q_seq_idx = tid.y;
+  const int stream = q_batch_head_idx / (KVH * GQA);
+  const int sm = stream * 10;
+  const int N = int(meta[sm + 0]);
+  const int ctx = int(meta[sm + 1]);
+  const int P = int(meta[sm + 2]);
+  const int page_floats = int(meta[sm + 3]);
+  const int slot_base = int(meta[sm + 4]);
+  const int Hkv = KVH;
+  const int L = int(meta[sm + 6]);
+  const int table_at = int(meta[sm + 8]);
+  const int from = int(meta[sm + 9]);
+  const int new_at = from * KVH * L * D;
+  const int q_head_idx = q_batch_head_idx - stream * KVH * GQA;
+  const int kv_head_idx = q_head_idx / GQA;)METAL";
+
+// Heads that do not fit in one group move to other groups, as in kPass1IndexTiled; a group that holds them all is tile 0.
+const char* kPass1IndexStreams = R"METAL(
+  const uint simd_lid = thread_index_in_simdgroup;
+
+  const int stream = int(tid.x) / KVH;
+  const int sm = stream * 10;
+  const int N = int(meta[sm + 0]);
+  const int ctx = int(meta[sm + 1]);
+  const int P = int(meta[sm + 2]);
+  const int page_floats = int(meta[sm + 3]);
+  const int slot_base = int(meta[sm + 4]);
+  const int Hkv = KVH;
+  const int L = int(meta[sm + 6]);
+  const int table_at = int(meta[sm + 8]);
+  const int from = int(meta[sm + 9]);
+  const int new_at = from * KVH * L * D;
+
+  const int kv_head_idx = int(tid.x) - stream * KVH;
+  const int k_lane_base = slot_base + kv_head_idx * D;
+  const int v_lane_base = slot_base + P * Hkv * D + kv_head_idx * D;
+  const int q_seq_len = 1;
+  const int q_seq_idx = 0;
+  const int block_idx = int(tid.z);
+  const int q_in_gqa = int(tid.y) * int(tptg.y) + int(tidtg.y);
+  if (q_in_gqa >= GQA) {
+    return;
+  }
+  const int q_head_idx = GQA * kv_head_idx + q_in_gqa;
+  const int q_batch_head_idx = stream * KVH * GQA + q_head_idx;)METAL";
+
+// The reads of q, new_k, new_v and block_table, moved to the sequence's own rows of each.
+std::string stream_reads(std::string s) {
+    const auto all = [&](const std::string& from, const std::string& to, int times) {
+        int n = 0;
+        for (size_t p = 0; (p = s.find(from, p)) != std::string::npos; p += to.size(), ++n) s.replace(p, from.size(), to);
+        if (n != times) throw std::logic_error("paged_sdpa_streams: the kernel body reads '" + from + "' elsewhere than expected");
+    };
+    const int loops = s.find("k_reg") == std::string::npos ? 1 : 2;
+    all("(kv_pool, new_k, block_table,", "(kv_pool, new_k + new_at, block_table + table_at,", loops);
+    all("(kv_pool, new_v, block_table,", "(kv_pool, new_v + new_at, block_table + table_at,", loops);
+    all("queries = q + o_offset * D", "queries = q + (from * KVH * GQA + q_head_idx) * D", 1);
+    return s;
+}
+
+const mx::fast::CustomKernelFunction& vec1_streams_kernel() {
+    static const auto k = mx::fast::metal_kernel(
+        "rt_paged_sdpa_vector_streams", {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"}, {"out"},
+        stream_reads(indexed_copy(kVec1, kVec1StreamsFrom, kVec1StreamsTo)), kHeader);
+    return k;
+}
+
+const mx::fast::CustomKernelFunction& vec2p1_streams_kernel() {
+    static const auto k = mx::fast::metal_kernel(
+        "rt_paged_sdpa_vector_2pass_1_streams",
+        {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"}, {"partials", "sums", "maxs"},
+        stream_reads(indexed_copy(kVec2p1, kPass1Index, kPass1IndexStreams)), kHeader);
+    return k;
+}
+
 struct TileYZ {
     int y = 0;
     int z = 0;
@@ -1882,6 +1979,102 @@ mx::array paged_sdpa_rows(const mx::array& q, const mx::array& new_k, const mx::
     return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, M, D}}, {mx::bfloat16},
                            {Hq * p2_threads, M, 1}, {p2_threads, 1, 1}, p2_templ, std::nullopt,
                            false, s)[0];
+}
+
+mx::array paged_sdpa_streams(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
+                             const PagedKvStreams& kv, float scale, const std::string& arch, mx::StreamOrDevice s) {
+    const char* site = "paged_sdpa_streams";
+    const auto bad = [&](const std::string& what) { throw std::invalid_argument(std::string(site) + ": " + what); };
+    const int M = int(kv.ctx.size());
+    if (M < 1) bad("no sequences (ctx is empty)");
+    if (q.ndim() != 4 || new_k.ndim() != 4 || new_v.shape() != new_k.shape() || q.shape(2) != 1)
+        bad("expected q [M,Hq,1,D] and matching new_k/new_v [M,Hkv,n_new,D]");
+    const int Hq = q.shape(1), D = q.shape(3), Hkv = new_k.shape(1), n_new = new_k.shape(2);
+    if (q.shape(0) != M || new_k.shape(0) != M || new_k.shape(3) != D || n_new < 1)
+        bad("shapes disagree (sequences=" + std::to_string(M) + ", q_rows=" + std::to_string(q.shape(0)) +
+            ", k_rows=" + std::to_string(new_k.shape(0)) + ", n_new=" + std::to_string(n_new) + ")");
+    if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 || new_v.dtype() != mx::bfloat16)
+        bad("q, new_k and new_v must all be bfloat16");
+    if (kv.block_tables.size() != size_t(M)) bad("one block table a sequence (tables=" + std::to_string(kv.block_tables.size()) + ")");
+    if (!kv.pool) bad("kv.pool is null");
+
+    std::vector<uint32_t> table;
+    // Launches: the sequences whose own launch is the same kernel with the same split.
+    struct Launch { PagedSdpaSelect sel; std::vector<int> rows; std::vector<uint32_t> meta; };
+    std::vector<Launch> launches;
+    for (int i = 0; i < M; ++i) {
+        const auto& bt = kv.block_tables[size_t(i)];
+        const uint32_t ctx = kv.ctx[size_t(i)], N = ctx + uint32_t(n_new);
+        const auto sel = paged_sdpa_select(arch, int(N), Hq, Hkv, 1, D);
+        if (sel.kind == PagedSdpaSelect::kUnsupported) bad("sequence " + std::to_string(i) + ": " + sel.refusal);
+        // The checks of its own launch: the slot inside the page, the pool's size, a table that covers ctx.
+        const uint32_t none = 0;
+        const mx::array t(bt.empty() ? &none : bt.data(), mx::Shape{int(bt.size())}, mx::uint32);
+        validate_kv_view(site, {kv.pool, &t, ctx, kv.page_tokens, kv.page_floats, kv.slot_base}, Hkv, D);
+        for (const uint32_t page : bt)
+            if (page >= uint32_t(kv.pool->shape(0)))
+                bad("sequence " + std::to_string(i) + ": block table names a page outside the pool (page=" +
+                    std::to_string(page) + ", pages=" + std::to_string(kv.pool->shape(0)) + ")");
+        size_t g = 0;
+        while (g < launches.size() && (launches[g].sel.kind != sel.kind || launches[g].sel.blocks != sel.blocks)) ++g;
+        if (g == launches.size()) launches.push_back({sel, {}, {}});
+        launches[g].rows.push_back(i);
+        for (const uint32_t v : {N, ctx, kv.page_tokens, kv.page_floats, kv.slot_base, uint32_t(Hkv), uint32_t(n_new),
+                                 uint32_t(Hq / Hkv), uint32_t(table.size()), uint32_t(i)})
+            launches[g].meta.push_back(v);
+        table.insert(table.end(), bt.begin(), bt.end());
+    }
+    if (table.empty()) table.push_back(0);
+    const mx::array tables(table.data(), mx::Shape{int(table.size())}, mx::uint32);
+    const mx::array sc(&scale, mx::Shape{1}, mx::float32);
+    const int gqa = Hq / Hkv, P = int(kv.page_tokens), pt = P <= 1024 && is_power_of_two(P) ? P : 0;
+    const int reduction = kLanes * kPass2Simds;
+
+    std::vector<mx::array> outs;
+    std::vector<int> order;
+    for (const Launch& l : launches) {
+        const int R = int(l.rows.size());
+        order.insert(order.end(), l.rows.begin(), l.rows.end());
+        const mx::array meta(l.meta.data(), mx::Shape{R * kStreamMeta}, mx::uint32);
+        const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, tables, meta, sc};
+        std::vector<std::pair<std::string, mx::fast::TemplateArg>> templ{
+            {"T", mx::bfloat16}, {"D", D}, {"V", D}, {"DO_CAUSAL", false}, {"PT", pt}, {"KVH", Hkv}, {"GQA", gqa}};
+        const mx::Shape out_shape{R * Hq, 1, D};
+        if (l.sel.kind == PagedSdpaSelect::kVector1Pass) {
+            const auto limit = pipeline_maximum("vec1_streams", vec1_streams_kernel(), ins, {out_shape}, {mx::bfloat16}, templ);
+            if (reduction > limit.maximum)
+                bad("launch refused: pipeline_maximum=" + std::to_string(limit.maximum) +
+                    " is below the ordered reduction of " + std::to_string(reduction) + " threads");
+            outs.push_back(vec1_streams_kernel()(ins, {out_shape}, {mx::bfloat16}, {R * Hq * reduction, 1, 1},
+                                                 {reduction, 1, 1}, templ, std::nullopt, false, s)[0]);
+            continue;
+        }
+        const int blocks = l.sel.blocks;
+        templ.push_back({"TK", 4});
+        templ.push_back({"BLOCKS", blocks});
+        const std::vector<mx::Shape> shapes{mx::Shape{R * Hq * blocks * D}, mx::Shape{R * Hq * blocks},
+                                            mx::Shape{R * Hq * blocks}};
+        const std::vector<mx::Dtype> dtypes{mx::bfloat16, mx::float32, mx::float32};
+        const int p2_max = pass2_maximum(D, blocks);
+        if (reduction > p2_max) throw std::invalid_argument(pass2_order_refusal(site, D, blocks, p2_max));
+        const auto limit = pipeline_maximum("vec2p1_streams", vec2p1_streams_kernel(), ins, shapes, dtypes, templ);
+        const TileYZ tile = choose_tile(limit.maximum, gqa, 1);
+        if (tile.y < 1)
+            bad("launch refused: pipeline_maximum=" + std::to_string(limit.maximum) + " is below one simdgroup of " +
+                std::to_string(kLanes) + " lanes");
+        const int tiles = (gqa + tile.y - 1) / tile.y;
+        const auto p1 = vec2p1_streams_kernel()(ins, shapes, dtypes, {R * Hkv * kLanes, tiles * tile.y, blocks},
+                                                {kLanes, tile.y, 1}, templ, std::nullopt, false, s);
+        // The second pass reads one query head at a time and knows no sequence: it is paged_sdpa's own.
+        outs.push_back(vec2p2_kernel()({p1[0], p1[1], p1[2]}, {out_shape}, {mx::bfloat16}, {R * Hq * reduction, 1, 1},
+                                       {reduction, 1, 1}, {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}},
+                                       std::nullopt, false, s)[0]);
+    }
+    if (outs.size() == 1) return mx::reshape(outs[0], {M, Hq, 1, D}, s);
+    std::vector<int> back(size_t(M), 0);
+    for (int at = 0; at < M; ++at) back[size_t(order[size_t(at)])] = at;
+    return mx::take(mx::reshape(mx::concatenate(outs, 0, s), {M, Hq, 1, D}, s),
+                    mx::array(back.data(), mx::Shape{M}, mx::int32), 0, s);
 }
 
 void paged_sdpa_print_pipeline_maxima() {
