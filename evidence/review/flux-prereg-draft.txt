@@ -22,8 +22,12 @@ Question. ONE_MIND 3.7.1 W6 proposes that, if the push on the clock's offset is 
 depend on content and kept inside the lock range, a slowing recovery and a growing swing are
 visible before the run stalls. The card defines that push (P-FLUX) and derives that the two
 standard readings of the offset, its variance and its lag-1 autocorrelation over a window,
-cannot fire earlier than a level detector on the same series (card 4.6, 4.7). This block
-measures whether recorded runs agree with the bound or with W6 as proposed.
+cannot fire earlier than the best reading of the same series (card 4.7 (i), a theorem), and
+predicts that for a change of mean they fire later than a level detector (card 4.6, 4.9: a
+prediction, not a theorem; corrected after the R15 review, F1, which built a change that is
+not of the mean and that the offset's autocorrelation sees and no level detector does). This
+block measures whether recorded runs agree with the bound and the prediction or with W6 as
+proposed.
 
 Precondition, refused by name until met (a run under this block is void until all hold).
   (a) Stage A: at least one run directory of a served or driven run on real weights with a

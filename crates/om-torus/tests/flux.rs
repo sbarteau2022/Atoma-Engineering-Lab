@@ -37,10 +37,34 @@ fn flux_refusals_name_the_cause() {
     for s0 in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e-12] {
         assert_eq!(new(K, 0.9, s0), Refuse::Scale, "s0 = {s0}");
     }
-    assert_eq!(
-        Flux::new(4.0, K, 0.9, 0.5).unwrap_err(),
-        Refuse::Clock(clock::Refuse::Step)
-    );
+    // A K that is 1 in Q32.31, and a scale past the range of Q32.31 (which
+    // would saturate to one value under many names), are refused.
+    assert_eq!(new(0.999_999_999_9, 0.9, 0.5), Refuse::Coupling);
+    for s0 in [5e9, 1e300] {
+        assert_eq!(new(K, 0.9, s0), Refuse::Scale, "s0 = {s0}");
+    }
+    // A step within K of half a turn could trip the sampling gate on a push
+    // the bound allows (R15 review F3: at 2.99 every stalled step slipped, at
+    // -3.0 every busy one). Refused when the instrument is built.
+    for step in [4.0, 2.99, -3.0, 3.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            Flux::new(step, K, 0.9, 0.5).unwrap_err(),
+            Refuse::Step,
+            "step = {step}"
+        );
+    }
+    for step in [2.9, -2.9, 0.0] {
+        let f = Flux::new(step, K, 0.95, 0.5).unwrap();
+        let mut state = f.start();
+        for t in 0..600 {
+            let s = if t % 2 == 0 {
+                ratio(0.5, 0.5)
+            } else {
+                ratio(1e-6, 0.9)
+            };
+            state.step(&f, s).unwrap();
+        }
+    }
     for n in [0, MIN_WINDOW - 1, MAX_WINDOW + 1] {
         assert_eq!(Window::new(n).unwrap_err(), Refuse::Window, "n = {n}");
     }
@@ -61,6 +85,22 @@ fn flux_refusals_name_the_cause() {
     }
     assert_eq!((state.steps(), state.ratio_steps()), (0, 0));
 
+    // A state is stepped only by the arguments that started it: its bound is
+    // theirs (R15 review F4: another beta took the offset to 1.43 rad against
+    // a bound of asin(0.5) = 0.52).
+    let narrow = flux(0.5, 0.5);
+    let mut state = narrow.start();
+    for other in [
+        flux(0.99, 0.5),
+        flux(0.5, 2.0),
+        Flux::new(0.2, K, 0.5, 0.5).unwrap(),
+    ] {
+        let before = state.clone();
+        assert_eq!(state.step(&other, ratio(0.5, 0.5)), Err(Refuse::Flux));
+        assert_eq!(state, before);
+    }
+    state.step(&narrow, ratio(0.5, 0.5)).unwrap();
+
     // A sample at the limit is refused and the window keeps what it had.
     let mut w = Window::new(4).unwrap();
     w.push(Q32_31(MAX_SAMPLE - 1)).unwrap();
@@ -69,6 +109,16 @@ fn flux_refusals_name_the_cause() {
         assert_eq!(w.push(Q32_31(raw)), Err(Refuse::Sample));
     }
     assert_eq!(w.len(), 2);
+    // The same on a full window: a refused sample does not drop the oldest.
+    let mut full = Window::new(4).unwrap();
+    for raw in [-1i64, -1, -1, 0] {
+        full.push(Q32_31(raw)).unwrap();
+    }
+    let before = full.clone();
+    assert_eq!(full.push(Q32_31(MAX_SAMPLE)), Err(Refuse::Sample));
+    assert_eq!(full, before);
+    // The mean is a floor, also below zero: -3/4 reads -1, not 0.
+    assert_eq!(full.stats().unwrap().mean, Q32_31(-1));
 }
 
 /// Planted fault 1, level for change: a loop is perfectly predictable, so
@@ -245,32 +295,50 @@ fn flux_window_equals_a_recount_of_the_last_n() {
 /// under a stall and never passes `asin(beta)`: the lock cannot slip.
 #[test]
 fn flux_offset_stays_inside_the_lock_range() {
-    for beta in [0.5, 0.9, 0.99] {
-        let f = flux(beta, 0.5);
-        let mut state = f.start();
-        let edge = beta.asin() + 2f64.powi(-20);
-        let mut last = Q32_31::ZERO;
-        for _ in 0..10_000 {
-            let r = state.step(&f, ratio(0.5, 0.5)).unwrap();
-            assert_eq!(
-                r.pushed,
-                Pushed::Ratio {
-                    retired: Q32_31::ZERO,
-                    push: f.bound()
-                }
+    // Bounds in units of 2^-31, set from what the R15 review saw over 133
+    // (K, beta) pairs: at most 5 units over the edge, a settling fall of at
+    // most 3 units, and a stall ending within 6 units of asin(beta).
+    const OVER: i64 = 16;
+    const FALL: i64 = 4;
+    for k in [K, 0.6] {
+        for beta in [0.5, 0.9, 0.99] {
+            let f = Flux::new(STEP, k, beta, 0.5).unwrap();
+            let mut state = f.start();
+            let lock = from_f64(beta.asin());
+            let mut last = Q32_31::ZERO;
+            for _ in 0..10_000 {
+                let r = state.step(&f, ratio(0.5, 0.5)).unwrap();
+                assert_eq!(
+                    r.pushed,
+                    Pushed::Ratio {
+                        retired: Q32_31::ZERO,
+                        push: f.bound()
+                    }
+                );
+                assert!(
+                    r.offset.0 >= last.0 - FALL,
+                    "K = {k}, beta = {beta}: the offset fell"
+                );
+                assert!(
+                    r.offset.0 <= lock.0 + OVER,
+                    "K = {k}, beta = {beta}: {:?}",
+                    r.offset
+                );
+                last = r.offset;
+            }
+            // A stall settles at the lock point of its push: sin psi* = beta.
+            assert!(
+                (last.0 - lock.0).abs() <= OVER,
+                "K = {k}, beta = {beta}: {} units from the lock point",
+                last.0 - lock.0
             );
-            assert!(r.offset.0 >= last.0, "beta = {beta}: the offset fell");
-            assert!(r.offset.to_f64() <= edge, "beta = {beta}: {:?}", r.offset);
-            last = r.offset;
+            assert_eq!((state.steps(), state.ratio_steps()), (10_000, 10_000));
         }
-        // A stall settles at the lock point of its push: sin psi* = beta.
-        assert!((last.to_f64() - beta.asin()).abs() < 1e-3, "beta = {beta}");
-        assert_eq!((state.steps(), state.ratio_steps()), (10_000, 10_000));
     }
     // Any mix of retirements stays inside the same range, and a run that
     // retires a great deal on every cycle stays at rest.
     let f = flux(0.95, 0.5);
-    let edge = from_f64(0.95f64.asin() + 2f64.powi(-20));
+    let edge = Q32_31(from_f64(0.95f64.asin()).0 + 16);
     let mut state = f.start();
     let mut seed = 20_261_223u64;
     for _ in 0..5_000 {
@@ -289,8 +357,8 @@ fn flux_offset_stays_inside_the_lock_range() {
 }
 
 /// The bound of the card, part 4.7 (i): the offset is a function of the
-/// pushes and of nothing else, so two different runs that push alike cannot
-/// be told apart by any reading of the clock.
+/// pushes and of nothing else, so no reading of the clock can tell apart two
+/// runs that push alike.
 #[test]
 fn flux_offset_is_a_function_of_the_pushes_alone() {
     let f = flux(0.9, 0.5);
@@ -314,21 +382,17 @@ fn flux_offset_is_a_function_of_the_pushes_alone() {
             })
             .collect()
     };
-    let (a, b) = (run(&low), run(&high));
-    // Replaying the first run's pushes through a bare clock gives its offsets.
+    // Replaying each run's pushes through a bare clock, which has never seen
+    // a probability, gives that run's offsets bit for bit.
     let bare = clock::Clock::new(STEP, K, 0.0, 0.0).unwrap();
-    let mut state = bare.start_q();
-    for (push, offset) in &a {
-        // The push crosses the clock as an f64 that carries its bits.
-        assert_eq!(from_f64(push.to_f64()), *push);
-        let _ = state.advance(bare, push.to_f64()).unwrap();
-        assert_eq!(state.offset_q().unwrap(), *offset);
-    }
-    // Where the two runs pushed the same bits, they have the same offsets.
-    let same = a.iter().zip(&b).take_while(|(x, y)| x.0 == y.0).count();
-    assert!(same >= 1);
-    for (x, y) in a.iter().zip(&b).take(same) {
-        assert_eq!(x.1, y.1);
+    for series in [&low, &high] {
+        let mut state = bare.start_q();
+        for (push, offset) in run(series) {
+            // The push crosses the clock as an f64 that carries its bits.
+            assert_eq!(from_f64(push.to_f64()), push);
+            let _ = state.advance(bare, push.to_f64()).unwrap();
+            assert_eq!(state.offset_q().unwrap(), offset);
+        }
     }
     // To first order the offset is an exponentially weighted mean of the
     // pushes: around a steady push, x' = lam x + d with lam = 1 - K cos psi*.
@@ -345,5 +409,7 @@ fn flux_offset_is_a_function_of_the_pushes_alone() {
         let x = state.offset().unwrap() - psi;
         worst = worst.max((x - ewma).abs());
     }
-    assert!(worst < 2e-4, "the offset left its weighted mean by {worst}");
+    // 5e-6 holds lam to about 1%: with lam = 1 - K the same loop leaves by
+    // 1.07e-4 (R15 review F2, which found the first bound of 2e-4 passed it).
+    assert!(worst < 5e-6, "the offset left its weighted mean by {worst}");
 }

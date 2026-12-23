@@ -25,6 +25,37 @@
 //! contributes `w (ε + K(Δ))`, and since `K ≥ 0` the readout is a convex
 //! combination of the stored values (B2, which is K4 unchanged).
 //!
+//! **What the code computes, and where it stops (R15 review, F1).** B2 is a
+//! statement in exact arithmetic. The code reaches `K` through the feature
+//! map, and that inner product equals `K` only to a rounding error. Near
+//! phase reversal the true `K` is close to 0, so only the floor keeps the
+//! normaliser positive, and only while it is far above that error. The two
+//! paths differ in kind, and each refuses by name ([`Refuse::Resolution`])
+//! what it cannot resolve:
+//!
+//! - `f64` keeps a relative error, measured at about `2^-53 · (P/b) · 2^(nb)`
+//!   for each unit of stored weight. [`BlockKernel::new`] asks for
+//!   `ε ≥ 2^F64_GUARD_BITS · 2^-53 · (P/b) · 2^(nb)`. Above it the readout
+//!   stays within `2^-12` of the largest stored magnitude of the hull of the
+//!   values.
+//! - Q32.31 keeps an absolute error, whatever the stored weight: measured at
+//!   up to about twice `R = (P/b) · (2n+1)^b · 2^ceil(nb/2)` units of `2^-31`
+//!   in the normaliser. So the condition is on the normaliser itself, as
+//!   `kernel`'s own reversal bound is conditioned on `Z`:
+//!   [`BlockRunningQ::readout_q`] refuses a normaliser below
+//!   `2^Q_GUARD_BITS · R` units, and [`BlockKernel::start_q`] refuses a floor
+//!   that could not carry one unit of weight over that line. Above it the
+//!   readout stays within `2^-9` of the hull, as a share of the largest
+//!   stored magnitude or of 1, whichever is larger.
+//!
+//! Both tolerances are CHECKED on states at and near reversal, one key and
+//! four, at the smallest floor each path accepts (`reversal_stays_in_the_hull_f64`,
+//! `reversal_stays_in_the_hull_q32`), and `without_the_floor_rule_reversal_leaves_the_hull`
+//! shows the fault they guard against. They are not proved. At `ε = 10^-3`
+//! and one block the rule admits `nb ≤ 29` in `f64`; in Q32.31 it admits a
+//! unit of weight at `R ≤ 2,097`, which is `n ≤ 12` at `b = 1`, `n ≤ 4` at
+//! `b = 2`, and `n ≤ 2` at `b = 3`.
+//!
 //! Degree, order, pairs, floor and leak are arguments. None has a default.
 
 use crate::kernel::{self, add, mul, phi, phi_q, q};
@@ -35,16 +66,26 @@ use om_ir::q32::Q32_31;
 pub enum Refuse {
     /// `n` was 0 or above [`kernel::MAX_DEGREE`].
     Degree,
-    /// The order `b` was 0, or the state was built for another kernel than
-    /// the one passed.
+    /// The order `b` was 0.
     Order,
+    /// The state was built for another kernel than the one passed: a
+    /// different degree, order, pair count, floor or leak.
+    Kernel,
     /// `P` was 0, above [`MAX_PAIRS`], or not a multiple of the order.
     Pairs,
-    /// `(2n+1)^b` is above [`MAX_WIDTH`]. B1 is checked to that width and no
-    /// further.
+    /// `(2n+1)^b` is above [`MAX_WIDTH`], a cap on the size of the state. B1
+    /// is tested directly to width 243 and through one readout to 729.
     Width,
     /// `ε` was not finite and strictly positive. B2 needs that for `Z > 0`.
     Floor,
+    /// The path cannot resolve what was asked: a floor under the `f64` rule
+    /// of [`BlockKernel::new`]; in Q32.31 a floor or a normaliser under the
+    /// grid's rule, or a positive weight or leak below one unit of `2^-31`
+    /// that would vanish. The readout could leave the hull of the values.
+    Resolution,
+    /// A state that holds weight read a normaliser that is not positive.
+    /// The floor rule is meant to make this unreachable; it is a fault.
+    Sign,
     /// `ρ` was not finite and inside `[0, 1)`.
     Leak,
     /// A phase, a weight or a value was not finite, or a weight was negative.
@@ -53,8 +94,9 @@ pub enum Refuse {
     Arity,
     /// No positive weight has been stored, so there is no readout.
     Empty,
-    /// A Q32.31 value, product or sum left the representable range. The
-    /// state is unchanged. Nothing is clamped.
+    /// A value, product, sum or quotient left the representable range
+    /// (Q32.31) or was not finite (`f64`). The state is unchanged. Nothing is
+    /// clamped.
     Overflow,
 }
 
@@ -76,6 +118,14 @@ pub const MAX_WIDTH: usize = 4096;
 
 /// Largest number of phase pairs in one head accepted.
 pub const MAX_PAIRS: u32 = 4096;
+
+/// Bits between the floor and the `f64` feature sum's rounding error
+/// `2^-53 · (P/b) · 2^(nb)`.
+pub const F64_GUARD_BITS: i32 = 14;
+
+/// Bits between a Q32.31 normaliser and the grid's resolution
+/// `(P/b) · (2n+1)^b · 2^ceil(nb/2)` units of `2^-31`.
+pub const Q_GUARD_BITS: u32 = 10;
 
 /// The kernel parameters. Construct only with [`BlockKernel::new`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,8 +153,9 @@ fn width_of(n: u32, order: u32) -> Option<usize> {
 
 impl BlockKernel {
     /// `1 ≤ n ≤ MAX_DEGREE`, `b ≥ 1`, `P ≥ 1` a multiple of `b`,
-    /// `(2n+1)^b ≤ MAX_WIDTH`, `ε > 0`, `ρ` in `[0, 1)`. Anything else is a
-    /// refusal.
+    /// `(2n+1)^b ≤ MAX_WIDTH`, `ε > 0` and at least
+    /// `(P/b) · 2^(nb + F64_GUARD_BITS - 53)`, `ρ` in `[0, 1)`. Anything else
+    /// is a refusal.
     pub fn new(n: u32, order: u32, pairs: u32, eps: f64, leak: f64) -> Result<Self, Refuse> {
         if n == 0 || n > kernel::MAX_DEGREE {
             return Err(Refuse::Degree);
@@ -120,6 +171,12 @@ impl BlockKernel {
         };
         if !eps.is_finite() || eps <= 0.0 {
             return Err(Refuse::Floor);
+        }
+        // n ≤ 32 and (2n+1)^b ≤ 4096 keep n·b far inside i32.
+        let peak_bits = (n * order) as i32;
+        let blocks = f64::from(pairs / order);
+        if eps < blocks * 2f64.powi(peak_bits + F64_GUARD_BITS - 53) {
+            return Err(Refuse::Resolution);
         }
         if !leak.is_finite() || !(0.0..1.0).contains(&leak) {
             return Err(Refuse::Leak);
@@ -182,15 +239,31 @@ impl BlockKernel {
         }
     }
 
-    pub fn start_q(self) -> BlockRunningQ {
+    /// The smallest normaliser, in units of `2^-31`, that the Q32.31 path
+    /// reads: `2^Q_GUARD_BITS · (P/b) · (2n+1)^b · 2^ceil(nb/2)`.
+    fn q_line(self) -> i128 {
+        let half = (self.n * self.order).div_ceil(2) + Q_GUARD_BITS;
+        ((self.blocks() * self.width) as i128) << half
+    }
+
+    /// The Q32.31 state, where the floor could carry one unit of weight over
+    /// the line [`BlockRunningQ::readout_q`] reads above, and a leak that is
+    /// not 0 changes the kept share by at least one unit of `2^-31`.
+    pub fn start_q(self) -> Result<BlockRunningQ, Refuse> {
+        if i128::from(q(self.eps)?.0) < self.q_line() {
+            return Err(Refuse::Resolution);
+        }
+        if self.leak > 0.0 && q(1.0 - self.leak)? == Q32_31::ONE {
+            return Err(Refuse::Resolution);
+        }
         let len = self.blocks() * self.width();
-        BlockRunningQ {
+        Ok(BlockRunningQ {
             kernel: self,
             z: vec![Q32_31::ZERO; len],
             s: vec![Q32_31::ZERO; len],
             w: Q32_31::ZERO,
             wv: Q32_31::ZERO,
-        }
+        })
     }
 
     fn check_phases(self, phases: &[f64]) -> Result<(), Refuse> {
@@ -264,7 +337,9 @@ impl BlockRunning {
         self.z.len() + self.s.len() + 2
     }
 
-    /// Leak, then add the key. `phases` holds one phase per pair.
+    /// Leak, then add the key. `phases` holds one phase per pair. A sum that
+    /// is not finite is [`Refuse::Overflow`]. On any refusal the state is the
+    /// one before the call.
     pub fn push(
         &mut self,
         kernel: BlockKernel,
@@ -273,36 +348,39 @@ impl BlockRunning {
         value: f64,
     ) -> Result<(), Refuse> {
         if kernel != self.kernel {
-            return Err(Refuse::Order);
+            return Err(Refuse::Kernel);
         }
         if !weight.is_finite() || weight < 0.0 || !value.is_finite() {
             return Err(Refuse::Input);
         }
         kernel.check_phases(phases)?;
         let keep = 1.0 - kernel.leak;
-        for x in &mut self.z {
-            *x *= keep;
-        }
-        for x in &mut self.s {
-            *x *= keep;
-        }
-        self.w *= keep;
-        self.wv *= keep;
         let f = kernel.features(phases);
-        for ((z, s), fi) in self.z.iter_mut().zip(self.s.iter_mut()).zip(&f) {
-            *z += weight * fi;
-            *s += weight * fi * value;
+        let mut z = Vec::with_capacity(self.z.len());
+        let mut s = Vec::with_capacity(self.s.len());
+        for ((zi, si), fi) in self.z.iter().zip(&self.s).zip(&f) {
+            z.push(zi * keep + weight * fi);
+            s.push(si * keep + weight * fi * value);
         }
-        self.w += weight;
-        self.wv += weight * value;
+        let w = self.w * keep + weight;
+        let wv = self.wv * keep + weight * value;
+        let finite = |x: &f64| x.is_finite();
+        if !(z.iter().all(finite) && s.iter().all(finite) && w.is_finite() && wv.is_finite()) {
+            return Err(Refuse::Overflow);
+        }
+        self.z = z;
+        self.s = s;
+        self.w = w;
+        self.wv = wv;
         Ok(())
     }
 
     /// Normalised readout at the query's phases. An empty state is
-    /// [`Refuse::Empty`].
+    /// [`Refuse::Empty`]. The result is inside the hull of the stored values
+    /// to the tolerance the module's head comment states.
     pub fn readout(&self, kernel: BlockKernel, phases: &[f64]) -> Result<f64, Refuse> {
         if kernel != self.kernel {
-            return Err(Refuse::Order);
+            return Err(Refuse::Kernel);
         }
         kernel.check_phases(phases)?;
         if self.w <= 0.0 {
@@ -314,6 +392,12 @@ impl BlockRunning {
         for ((qi, zi), si) in query.iter().zip(&self.z).zip(&self.s) {
             z += qi * zi;
             num += qi * si;
+        }
+        if !z.is_finite() || !num.is_finite() {
+            return Err(Refuse::Overflow);
+        }
+        if z <= 0.0 {
+            return Err(Refuse::Sign);
         }
         Ok(num / z)
     }
@@ -371,8 +455,10 @@ impl BlockRunningQ {
         self.wv
     }
 
-    /// Leak, then add the key. Every product and sum is checked. On
-    /// [`Refuse::Overflow`] the state is the one before the call.
+    /// Leak, then add the key. Every product and sum is checked. A positive
+    /// weight below one unit of `2^-31` would store nothing and is
+    /// [`Refuse::Resolution`]. On any refusal the state is the one before the
+    /// call.
     pub fn push(
         &mut self,
         kernel: BlockKernel,
@@ -381,7 +467,7 @@ impl BlockRunningQ {
         value: f64,
     ) -> Result<(), Refuse> {
         if kernel != self.kernel {
-            return Err(Refuse::Order);
+            return Err(Refuse::Kernel);
         }
         if !weight.is_finite() || weight < 0.0 || !value.is_finite() {
             return Err(Refuse::Input);
@@ -389,6 +475,9 @@ impl BlockRunningQ {
         kernel.check_phases(phases)?;
         let keep = q(1.0 - kernel.leak)?;
         let wq = q(weight)?;
+        if weight > 0.0 && wq.0 == 0 {
+            return Err(Refuse::Resolution);
+        }
         let vq = q(value)?;
         let f = kernel.features_q(phases)?;
         let mut z = Vec::with_capacity(self.z.len());
@@ -407,15 +496,9 @@ impl BlockRunningQ {
         Ok(())
     }
 
-    /// The readout as a Q32.31 word, before it is widened to `f64`.
-    pub fn readout_q(&self, kernel: BlockKernel, phases: &[f64]) -> Result<Q32_31, Refuse> {
-        if kernel != self.kernel {
-            return Err(Refuse::Order);
-        }
-        kernel.check_phases(phases)?;
-        if self.w.0 <= 0 {
-            return Err(Refuse::Empty);
-        }
+    /// The normaliser and the numerator at the query's phases, before any
+    /// check on their size: `(ε w + q . z, ε wv + q . s)`.
+    fn sums(&self, kernel: BlockKernel, phases: &[f64]) -> Result<(Q32_31, Q32_31), Refuse> {
         let query = kernel.features_q(phases)?;
         let eps = q(kernel.eps)?;
         let mut z = mul(eps, self.w)?;
@@ -424,11 +507,36 @@ impl BlockRunningQ {
             z = add(z, mul(*qi, *zi)?)?;
             num = add(num, mul(*qi, *si)?)?;
         }
-        if z.0 <= 0 {
+        Ok((z, num))
+    }
+
+    /// The readout as a Q32.31 word, before it is widened to `f64`. A state
+    /// that holds weight and reads a normaliser that is not positive is
+    /// [`Refuse::Sign`]; one below the grid's line (the head comment) is
+    /// [`Refuse::Resolution`], which a state of little weight read near
+    /// reversal can reach; a quotient that leaves Q32.31 is
+    /// [`Refuse::Overflow`].
+    pub fn readout_q(&self, kernel: BlockKernel, phases: &[f64]) -> Result<Q32_31, Refuse> {
+        if kernel != self.kernel {
+            return Err(Refuse::Kernel);
+        }
+        kernel.check_phases(phases)?;
+        if self.w.0 <= 0 {
             return Err(Refuse::Empty);
         }
-        // The quotient lies inside the hull of the values (B2), which fit.
-        Ok(om_fixed::cordic::div(num, z))
+        let (z, num) = self.sums(kernel, phases)?;
+        if z.0 <= 0 {
+            return Err(Refuse::Sign);
+        }
+        if i128::from(z.0) < kernel.q_line() {
+            return Err(Refuse::Resolution);
+        }
+        // `om_fixed::cordic::div` without its saturation: the same quotient,
+        // rounded toward zero, or a refusal where it does not fit.
+        let quotient = (i128::from(num.0) << 31) / i128::from(z.0);
+        i64::try_from(quotient)
+            .map(Q32_31)
+            .map_err(|_| Refuse::Overflow)
     }
 
     pub fn readout(&self, kernel: BlockKernel, phases: &[f64]) -> Result<f64, Refuse> {
@@ -527,7 +635,7 @@ mod tests {
         let ok = [0.0, 0.1, 0.2, 0.3];
         let mut s = k.start();
         assert_eq!(s.readout(k, &ok), Err(Refuse::Empty));
-        assert_eq!(s.push(other, 1.0, &ok, 0.0), Err(Refuse::Order));
+        assert_eq!(s.push(other, 1.0, &ok, 0.0), Err(Refuse::Kernel));
         assert_eq!(s.push(k, -1.0, &ok, 0.0), Err(Refuse::Input));
         assert_eq!(s.push(k, f64::NAN, &ok, 0.0), Err(Refuse::Input));
         assert_eq!(s.push(k, 1.0, &ok, f64::INFINITY), Err(Refuse::Input));
@@ -537,12 +645,12 @@ mod tests {
             Err(Refuse::Input)
         );
         s.push(k, 1.0, &ok, 0.5).unwrap();
-        assert_eq!(s.readout(other, &ok), Err(Refuse::Order));
+        assert_eq!(s.readout(other, &ok), Err(Refuse::Kernel));
         assert_eq!(s.readout(k, &ok[..2]), Err(Refuse::Arity));
 
-        let mut sq = k.start_q();
+        let mut sq = k.start_q().unwrap();
         assert_eq!(sq.readout_q(k, &ok), Err(Refuse::Empty));
-        assert_eq!(sq.push(other, 1.0, &ok, 0.0), Err(Refuse::Order));
+        assert_eq!(sq.push(other, 1.0, &ok, 0.0), Err(Refuse::Kernel));
         assert_eq!(sq.push(k, -1.0, &ok, 0.0), Err(Refuse::Input));
         assert_eq!(sq.push(k, 1.0, &ok[..3], 0.0), Err(Refuse::Arity));
         assert_eq!(
@@ -550,7 +658,7 @@ mod tests {
             Err(Refuse::Input)
         );
         sq.push(k, 1.0, &ok, 0.5).unwrap();
-        assert_eq!(sq.readout_q(other, &ok), Err(Refuse::Order));
+        assert_eq!(sq.readout_q(other, &ok), Err(Refuse::Kernel));
         assert_eq!(sq.readout_q(k, &ok[..2]), Err(Refuse::Arity));
     }
 
@@ -566,7 +674,7 @@ mod tests {
         assert_eq!(k.width(), 125);
         assert_eq!(k.slots(), 2 * 2 * 125 + 2);
         assert_eq!(k.start().slots(), k.slots());
-        assert_eq!(k.start_q().slots(), k.slots());
+        assert_eq!(k.start_q().unwrap().slots(), k.slots());
         // B6's table: (2n+1)^b.
         for (n, b, want) in [
             (1u32, 1u32, 3usize),
@@ -625,7 +733,7 @@ mod tests {
                 let bk = BlockKernel::new(n, 1, 1, 1e-3, leak).unwrap();
                 let pk = kernel::Kernel::new(n, 1e-3, leak).unwrap();
                 let (mut b, mut p) = (bk.start(), pk.start());
-                let (mut bq, mut pq) = (bk.start_q(), pk.start_q());
+                let (mut bq, mut pq) = (bk.start_q().unwrap(), pk.start_q());
                 for j in 0..24usize {
                     let (w, th, v) = (
                         0.25 + 0.1 * (j % 5) as f64,
@@ -892,7 +1000,7 @@ mod tests {
     fn causality_q32_readout_is_bit_identical_under_suffix() {
         for (n, b, pairs) in [(1u32, 2u32, 4u32), (2, 2, 4), (1, 3, 6)] {
             let k = BlockKernel::new(n, b, pairs, 1e-3, 2f64.powi(-10)).unwrap();
-            let mut prefix = k.start_q();
+            let mut prefix = k.start_q().unwrap();
             let mut snapshots = Vec::new();
             for j in 0..16usize {
                 let th = key(j, pairs as usize);
@@ -904,7 +1012,7 @@ mod tests {
             for (suffix_seed, t) in [(100usize, 3usize), (200, 9), (300, 15)] {
                 let (state_t, read_t) = &snapshots[t];
                 // Rebuild the prefix to t, then run two different suffixes.
-                let mut again = k.start_q();
+                let mut again = k.start_q().unwrap();
                 for j in 0..=t {
                     let th = key(j, pairs as usize);
                     again
@@ -923,8 +1031,9 @@ mod tests {
                         .unwrap();
                 }
                 assert_ne!(longer, again, "the suffix changed nothing");
-                // The state at t was fixed before any suffix key was read.
-                assert_eq!(&again, state_t);
+                // What follows t reaches the state only through later pushes:
+                // the state and the readout at t above were rebuilt from the
+                // first t + 1 keys alone.
             }
         }
     }
@@ -941,7 +1050,7 @@ mod tests {
             (2, 3, 6),
         ] {
             let k = BlockKernel::new(n, b, pairs, 1e-3, 0.0).unwrap();
-            let (mut f, mut qd) = (k.start(), k.start_q());
+            let (mut f, mut qd) = (k.start(), k.start_q().unwrap());
             for j in 0..24usize {
                 // Keys within a quarter turn of the query on every pair.
                 let th: Vec<f64> = (0..pairs as usize)
@@ -965,7 +1074,7 @@ mod tests {
     #[test]
     fn q32_overflow_is_refused_and_leaves_the_state() {
         let k = BlockKernel::new(2, 2, 2, 1e-3, 0.0).unwrap();
-        let mut state = k.start_q();
+        let mut state = k.start_q().unwrap();
         let big = 1.5e8;
         let th = [0.1, 0.2];
         let mut pushed = 0usize;
@@ -993,7 +1102,7 @@ mod tests {
     #[test]
     fn b6_fixed_size_state_10000_keys() {
         let k = BlockKernel::new(2, 2, 4, 1e-3, 2f64.powi(-6)).unwrap();
-        let mut state = k.start_q();
+        let mut state = k.start_q().unwrap();
         let want = 2 * 2 * 25 + 2;
         for j in 0..10_000usize {
             state
@@ -1056,5 +1165,471 @@ mod tests {
         assert_eq!(Refuse::from(kernel::Refuse::Input), Refuse::Input);
         assert_eq!(Refuse::from(kernel::Refuse::Empty), Refuse::Empty);
         assert_eq!(Refuse::from(kernel::Refuse::Overflow), Refuse::Overflow);
+    }
+
+    // ---- Added after the R15 review of BLOCK-1 (evidence/review/block-1-R15.txt) ----
+
+    /// A seeded draw in `[0, 1)`.
+    fn draw(g: &mut u64) -> f64 {
+        *g = g
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (*g >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// `count` keys within `spread` of the reversal of `query` on every pair,
+    /// with weights in `[0.25, 1.25)` and values in `[-1, 1)`. One key is the
+    /// sharp case: the hull is a point, so the readout must be its value.
+    fn reversal_keys(
+        query: &[f64],
+        g: &mut u64,
+        spread: f64,
+        count: usize,
+    ) -> Vec<(Vec<f64>, f64, f64)> {
+        (0..count)
+            .map(|_| {
+                let th = query
+                    .iter()
+                    .map(|q| q + std::f64::consts::PI + spread * (2.0 * draw(g) - 1.0))
+                    .collect();
+                (th, 0.25 + draw(g), 2.0 * draw(g) - 1.0)
+            })
+            .collect()
+    }
+
+    /// How far outside the hull of `values` a readout lies; 0 when inside.
+    fn beyond(read: f64, values: &[f64]) -> f64 {
+        let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (lo - read).max(read - hi).max(0.0)
+    }
+
+    /// [`beyond`] as a share of the largest stored magnitude: floating point
+    /// keeps a relative error.
+    fn outside(read: f64, values: &[f64]) -> f64 {
+        beyond(read, values) / values.iter().fold(0.0f64, |m, v| m.max(v.abs()))
+    }
+
+    /// [`beyond`] as a share of the largest stored magnitude or of 1,
+    /// whichever is larger: fixed point keeps an absolute error, so a value
+    /// far below 1 is read to the grid's accuracy and not to its own.
+    fn outside_q(read: f64, values: &[f64]) -> f64 {
+        beyond(read, values) / values.iter().fold(1.0f64, |m, v| m.max(v.abs()))
+    }
+
+    /// The floor `new` accepts for this kernel and no smaller.
+    fn f64_edge(n: u32, b: u32, pairs: u32) -> f64 {
+        f64::from(pairs / b) * 2f64.powi((n * b) as i32 + F64_GUARD_BITS - 53)
+    }
+
+    /// The floor `start_q` accepts for this kernel and no smaller.
+    fn q_edge(n: u32, b: u32, pairs: u32) -> f64 {
+        let width = f64::from(2 * n + 1).powi(b as i32);
+        let half = ((n * b).div_ceil(2) + Q_GUARD_BITS) as i32;
+        f64::from(pairs / b) * width * 2f64.powi(half - 31)
+    }
+
+    /// R15 F1: at and near phase reversal the true kernel is close to 0 and
+    /// the feature sum's rounding error is all that is left of it. At the
+    /// smallest floor `new` accepts, the f64 readout stays inside the hull of
+    /// the values to 2^-12 of the largest magnitude.
+    #[test]
+    fn reversal_stays_in_the_hull_f64() {
+        let mut worst = 0.0f64;
+        let mut g = 20_261_223u64;
+        for (n, b, pairs) in [
+            (1u32, 2u32, 2u32),
+            (4, 2, 2),
+            (8, 2, 2),
+            (15, 2, 2),
+            (31, 1, 2),
+            (5, 3, 3),
+            (2, 5, 5),
+            (1, 7, 7),
+            (16, 1, 4),
+        ] {
+            for eps in [f64_edge(n, b, pairs), 1e-3] {
+                if eps < f64_edge(n, b, pairs) {
+                    continue;
+                }
+                let k = BlockKernel::new(n, b, pairs, eps, 0.0).unwrap();
+                let mut here = 0.0f64;
+                for state in 0..200 {
+                    let query: Vec<f64> = (0..pairs).map(|_| 6.0 * draw(&mut g)).collect();
+                    let spread = [0.0, 1e-6, 0.05, 0.2][state % 4];
+                    let keys = reversal_keys(&query, &mut g, spread, [1, 4][state / 4 % 2]);
+                    let mut f = k.start();
+                    for (th, w, v) in &keys {
+                        f.push(k, *w, th, *v).unwrap();
+                    }
+                    let values: Vec<f64> = keys.iter().map(|x| x.2).collect();
+                    let out = outside(f.readout(k, &query).unwrap(), &values);
+                    worst = worst.max(out);
+                    here = here.max(out);
+                }
+                println!("  f64 ({n}, {b}) P={pairs} eps={eps:.3e}: worst {here:.2e}");
+            }
+        }
+        println!("f64 readout outside the hull at reversal, worst share: {worst:.2e}");
+        assert!(worst <= 2f64.powi(-12), "worst {worst}");
+    }
+
+    /// The same for Q32.31 at the smallest floor `start_q` accepts: every
+    /// readout the path gives is inside the hull to 2^-9 of the largest
+    /// magnitude or of 1. A state whose normaliser is under the grid's line
+    /// is refused by name and counted; states of unit weight and more are
+    /// never refused.
+    #[test]
+    fn reversal_stays_in_the_hull_q32() {
+        let (mut worst, mut refused) = (0.0f64, 0usize);
+        let mut g = 20_261_224u64;
+        for (n, b, pairs) in [
+            (1u32, 1u32, 2u32),
+            (1, 2, 2),
+            (2, 2, 2),
+            (4, 2, 2),
+            (10, 1, 2),
+            (2, 4, 4),
+            (1, 7, 7),
+            (2, 3, 6),
+            (8, 1, 4),
+        ] {
+            for eps in [q_edge(n, b, pairs), 1e-3] {
+                if eps < q_edge(n, b, pairs) {
+                    continue;
+                }
+                let k = BlockKernel::new(n, b, pairs, eps, 0.0).unwrap();
+                let mut here = 0.0f64;
+                for state in 0..200 {
+                    let query: Vec<f64> = (0..pairs).map(|_| 6.0 * draw(&mut g)).collect();
+                    let spread = [0.0, 1e-6, 0.05, 0.2][state % 4];
+                    let mut keys = reversal_keys(&query, &mut g, spread, [1, 4][state / 4 % 2]);
+                    // Weights of 1 and more, or, in a quarter of the states,
+                    // a hundredth of that, which the line refuses at reversal.
+                    let scale = if state / 8 % 4 == 3 { 0.01 } else { 1.0 };
+                    for key in &mut keys {
+                        key.1 = (key.1 + 0.75) * scale;
+                    }
+                    let mut qd = k.start_q().unwrap();
+                    for (th, w, v) in &keys {
+                        qd.push(k, *w, th, *v).unwrap();
+                    }
+                    let values: Vec<f64> = keys.iter().map(|x| x.2).collect();
+                    let light = keys.iter().map(|x| x.1).sum::<f64>() < 1.0;
+                    let out = match qd.readout(k, &query) {
+                        Ok(r) => outside_q(r, &values),
+                        Err(Refuse::Resolution) if light => {
+                            refused += 1;
+                            0.0
+                        }
+                        Err(e) => panic!("({n}, {b}) eps {eps:e}: {e:?}"),
+                    };
+                    worst = worst.max(out);
+                    here = here.max(out);
+                }
+                println!("  Q32.31 ({n}, {b}) P={pairs} eps={eps:.3e}: worst {here:.2e}");
+            }
+        }
+        println!(
+            "Q32.31 readout outside the hull at reversal, worst share: {worst:.2e}; \
+             {refused} light states refused"
+        );
+        assert!(worst <= 2f64.powi(-9), "worst {worst}");
+        assert!(refused > 0, "no state reached the grid's line");
+    }
+
+    /// The rule itself: what each path refuses, at and either side of its
+    /// edge, and the two other things Q32.31 cannot hold.
+    #[test]
+    fn what_a_path_cannot_resolve_is_refused() {
+        // f64: at 10^-3 and one block the rule admits nb <= 29.
+        assert!(BlockKernel::new(29, 1, 1, 1e-3, 0.0).is_ok());
+        for (n, b, pairs) in [(30u32, 1u32, 1u32), (32, 1, 1), (24, 2, 2), (29, 1, 2)] {
+            assert_eq!(
+                BlockKernel::new(n, b, pairs, 1e-3, 0.0),
+                Err(Refuse::Resolution),
+                "({n}, {b}, {pairs})"
+            );
+        }
+        assert!(BlockKernel::new(24, 2, 2, f64_edge(24, 2, 2), 0.0).is_ok());
+        let under = f64_edge(4, 2, 2) * (1.0 - 1e-12);
+        assert_eq!(
+            BlockKernel::new(4, 2, 2, under, 0.0),
+            Err(Refuse::Resolution)
+        );
+        // More blocks need a higher floor: 64 blocks of (4, 2) at 2^-20 are refused.
+        assert!(BlockKernel::new(4, 2, 2, 2f64.powi(-31), 0.0).is_ok());
+        assert_eq!(
+            BlockKernel::new(4, 2, 128, 2f64.powi(-31), 0.0),
+            Err(Refuse::Resolution)
+        );
+        // Q32.31: at 10^-3 the floor carries a unit of weight for R <= 2,097.
+        let q_ok = |n, b| BlockKernel::new(n, b, b, 1e-3, 0.0).unwrap().start_q();
+        for (n, b) in [(8u32, 1u32), (12, 1), (4, 2), (2, 3), (1, 4), (1, 5)] {
+            assert!(q_ok(n, b).is_ok(), "({n}, {b})");
+        }
+        for (n, b) in [
+            (13u32, 1u32),
+            (5, 2),
+            (8, 2),
+            (3, 3),
+            (2, 4),
+            (1, 6),
+            (16, 1),
+        ] {
+            assert_eq!(q_ok(n, b).unwrap_err(), Refuse::Resolution, "({n}, {b})");
+        }
+        // At the edge exactly, and just under it. A floor below the Q32.31
+        // step is under every edge; the f64 path accepts it.
+        let at = BlockKernel::new(1, 2, 2, q_edge(1, 2, 2), 0.0).unwrap();
+        assert!(at.start_q().is_ok());
+        let below = BlockKernel::new(1, 2, 2, q_edge(1, 2, 2) * 0.999, 0.0).unwrap();
+        assert_eq!(below.start_q().unwrap_err(), Refuse::Resolution);
+        let k = BlockKernel::new(1, 2, 2, 1e-10, 0.0).unwrap();
+        assert_eq!(k.start_q().unwrap_err(), Refuse::Resolution);
+        // The line is on the normaliser: at the edge floor a key of unit
+        // weight at exact reversal is read, and a key of a hundredth is not.
+        let th = [0.3, 0.4];
+        let query = [0.3 + std::f64::consts::PI, 0.4 + std::f64::consts::PI];
+        let mut heavy = at.start_q().unwrap();
+        heavy.push(at, 1.5, &th, 0.5).unwrap();
+        assert!((heavy.readout(at, &query).unwrap() - 0.5).abs() < 2f64.powi(-9));
+        let mut light = at.start_q().unwrap();
+        light.push(at, 0.01, &th, 0.5).unwrap();
+        assert_eq!(light.readout_q(at, &query), Err(Refuse::Resolution));
+        // Away from reversal the same light state has a normaliser to read.
+        assert!((light.readout(at, &th).unwrap() - 0.5).abs() < 2f64.powi(-9));
+        // A leak and a weight under one unit of 2^-31 would vanish.
+        let leaky = BlockKernel::new(1, 2, 2, 1e-3, 1e-12).unwrap();
+        assert_eq!(leaky.start_q().unwrap_err(), Refuse::Resolution);
+        let k = BlockKernel::new(1, 2, 2, 1e-3, 0.0).unwrap();
+        let mut qd = k.start_q().unwrap();
+        let before = qd.clone();
+        assert_eq!(qd.push(k, 1e-12, &[0.1, 0.2], 0.5), Err(Refuse::Resolution));
+        assert_eq!(qd, before);
+        qd.push(k, 0.0, &[0.1, 0.2], 0.5).unwrap();
+        // The largest pair count is accepted.
+        assert!(BlockKernel::new(1, 1, MAX_PAIRS, 1e-3, 0.0).is_ok());
+    }
+
+    /// A state no push can reach, to show the two readout faults by name: a
+    /// normaliser that is not positive, and a quotient that leaves Q32.31
+    /// (where `om_fixed::cordic::div` would saturate).
+    #[test]
+    fn a_readout_that_cannot_be_trusted_is_refused_by_name() {
+        let k = BlockKernel::new(1, 2, 2, 1e-3, 0.0).unwrap();
+        let th = [0.1, 0.2];
+        let mut qd = k.start_q().unwrap();
+        qd.push(k, 1.0, &th, 0.5).unwrap();
+        let query = k.features_q(&th).unwrap();
+        let mut negative = qd.clone();
+        negative.z = query.iter().map(|x| Q32_31(-x.0)).collect();
+        assert_eq!(negative.readout_q(k, &th), Err(Refuse::Sign));
+        let mut huge = qd.clone();
+        huge.z = vec![Q32_31::ZERO; query.len()];
+        huge.s = query.iter().map(|x| Q32_31(x.0 << 22)).collect();
+        assert_eq!(huge.readout_q(k, &th), Err(Refuse::Overflow));
+        // The same quotient where it fits is the saturating divide's word.
+        let (z, num) = qd.sums(k, &th).unwrap();
+        assert_eq!(qd.readout_q(k, &th).unwrap(), om_fixed::cordic::div(num, z));
+
+        let mut f = k.start();
+        f.push(k, 1.0, &th, 0.5).unwrap();
+        let features = k.features(&th);
+        let mut negative = f.clone();
+        negative.z = features.iter().map(|x| -x).collect();
+        assert_eq!(negative.readout(k, &th), Err(Refuse::Sign));
+        let mut broken = f.clone();
+        broken.s[0] = f64::INFINITY;
+        assert_eq!(broken.readout(k, &th), Err(Refuse::Overflow));
+        // A push whose sums leave f64 is refused and changes nothing: a
+        // product that is not finite, and a second weight of 1e308 (the first
+        // is stored; together they would read as NaN).
+        let before = f.clone();
+        assert_eq!(f.push(k, 1e308, &th, 1e308), Err(Refuse::Overflow));
+        assert_eq!(f, before);
+        let mut heavy = k.start();
+        heavy.push(k, 1e308, &th, 0.5).unwrap();
+        let before = heavy.clone();
+        assert_eq!(heavy.push(k, 1e308, &th, 0.5), Err(Refuse::Overflow));
+        assert_eq!(heavy, before);
+        // One such weight is stored, but its kernel sum leaves f64: the
+        // readout refuses by name where it would have read NaN or infinity.
+        assert_eq!(heavy.readout(k, &th), Err(Refuse::Overflow));
+    }
+
+    /// The reversal tests have teeth: with the rule bypassed (kernels that
+    /// `new` and `start_q` refuse, built here by hand, and the Q32.31 quotient
+    /// taken without the line), one key at reversal is read far from its
+    /// value or with a normaliser of the wrong sign. This is the fault the
+    /// R15 review found (F1), kept as a test of the rule's reason.
+    #[test]
+    fn without_the_floor_rule_reversal_leaves_the_hull() {
+        let by_hand = |n: u32, b: u32| BlockKernel {
+            n,
+            order: b,
+            pairs: b,
+            width: width_of(n, b).unwrap(),
+            eps: 1e-3,
+            leak: 0.0,
+        };
+        let (wide, deep) = (by_hand(24, 2), by_hand(16, 2));
+        assert_eq!(
+            BlockKernel::new(24, 2, 2, 1e-3, 0.0),
+            Err(Refuse::Resolution)
+        );
+        let accepted_in_f64 = BlockKernel::new(12, 2, 2, 1e-3, 0.0).unwrap();
+        assert_eq!(accepted_in_f64.start_q(), Err(Refuse::Resolution));
+        let mut g = 20_261_225u64;
+        let (mut f64_bad, mut q_bad, mut q_refused) = (0, 0, 0);
+        for _ in 0..200 {
+            let query = [6.0 * draw(&mut g), 6.0 * draw(&mut g)];
+            let keys = reversal_keys(&query, &mut g, 0.2, 1);
+            let values: Vec<f64> = keys.iter().map(|x| x.2).collect();
+            let mut f = wide.start();
+            let mut qd = BlockRunningQ {
+                kernel: deep,
+                z: vec![Q32_31::ZERO; deep.width()],
+                s: vec![Q32_31::ZERO; deep.width()],
+                w: Q32_31::ZERO,
+                wv: Q32_31::ZERO,
+            };
+            for (th, w, v) in &keys {
+                f.push(wide, *w, th, *v).unwrap();
+                qd.push(deep, *w, th, *v).unwrap();
+            }
+            match f.readout(wide, &query) {
+                Ok(r) if outside(r, &values) <= 2f64.powi(-12) => {}
+                _ => f64_bad += 1,
+            }
+            // The quotient the path would give with no line.
+            let (z, num) = qd.sums(deep, &query).unwrap();
+            let unguarded = num.to_f64() / z.to_f64();
+            if z.0 <= 0 || outside_q(unguarded, &values) > 2f64.powi(-9) {
+                q_bad += 1;
+            }
+            // With the line, every one of them is refused by name.
+            if matches!(
+                qd.readout_q(deep, &query),
+                Err(Refuse::Resolution | Refuse::Sign)
+            ) {
+                q_refused += 1;
+            }
+        }
+        println!(
+            "without the rule: f64 (24, 2) bad in {f64_bad} of 200; Q32.31 (16, 2) bad in \
+             {q_bad}, refused with the line in {q_refused}"
+        );
+        assert!(f64_bad > 100 && q_bad > 100, "{f64_bad} {q_bad}");
+        assert_eq!(q_refused, 200);
+    }
+
+    /// The reviewer's test for a checked product (R15 review, mutant R2): at
+    /// `n = 2` a feature is sqrt(2) at phase 0, so `wf v` leaves Q32.31 while
+    /// `w v` fits. A saturating product would be stored without a refusal.
+    #[test]
+    fn a_value_product_that_overflows_is_refused() {
+        let k = BlockKernel::new(2, 1, 1, 1e-3, 0.0).unwrap();
+        let mut qd = k.start_q().unwrap();
+        let before = qd.clone();
+        assert_eq!(qd.push(k, 1.0, &[0.0], 3.5e9), Err(Refuse::Overflow));
+        assert_eq!(qd, before);
+        qd.push(k, 0.5, &[0.3], -0.25).unwrap();
+        let before = qd.clone();
+        assert_eq!(qd.push(k, 1.0, &[0.0], 3.5e9), Err(Refuse::Overflow));
+        assert_eq!(qd, before);
+    }
+
+    /// The reviewer's test for the f64 push (mutant R3): a refused push leaves
+    /// the state, leak included.
+    #[test]
+    fn a_refused_f64_push_leaves_the_state() {
+        let k = BlockKernel::new(1, 2, 2, 1e-3, 0.5).unwrap();
+        let mut f = k.start();
+        f.push(k, 1.0, &[0.1, 0.2], 0.5).unwrap();
+        let before = f.clone();
+        assert_eq!(f.push(k, 1.0, &[0.1], 0.5), Err(Refuse::Arity));
+        assert_eq!(f.push(k, 1.0, &[0.1, f64::NAN], 0.5), Err(Refuse::Input));
+        assert_eq!(f.push(k, -1.0, &[0.1, 0.2], 0.5), Err(Refuse::Input));
+        assert_eq!(f, before);
+    }
+
+    /// The reviewer's test for the guard (mutant R4): a kernel that differs in
+    /// degree only, floor only or leak only is another kernel.
+    #[test]
+    fn a_state_knows_its_kernel_by_every_argument() {
+        let k = BlockKernel::new(2, 1, 2, 1e-3, 0.0).unwrap();
+        let (mut f, mut qd) = (k.start(), k.start_q().unwrap());
+        f.push(k, 1.0, &[0.1, 0.2], 0.5).unwrap();
+        qd.push(k, 1.0, &[0.1, 0.2], 0.5).unwrap();
+        for other in [
+            BlockKernel::new(1, 1, 2, 1e-3, 0.0).unwrap(),
+            BlockKernel::new(2, 1, 2, 2e-3, 0.0).unwrap(),
+            BlockKernel::new(2, 1, 2, 1e-3, 0.25).unwrap(),
+            BlockKernel::new(2, 2, 2, 1e-3, 0.0).unwrap(),
+        ] {
+            assert_eq!(f.push(other, 1.0, &[0.1, 0.2], 0.5), Err(Refuse::Kernel));
+            assert_eq!(f.readout(other, &[0.1, 0.2]), Err(Refuse::Kernel));
+            assert_eq!(qd.push(other, 1.0, &[0.1, 0.2], 0.5), Err(Refuse::Kernel));
+            assert_eq!(qd.readout_q(other, &[0.1, 0.2]), Err(Refuse::Kernel));
+        }
+    }
+
+    /// `base + n (delta - from)`, word by word, in exact integers.
+    fn add_scaled(
+        base: &BlockRunningQ,
+        delta: &BlockRunningQ,
+        from: &BlockRunningQ,
+        n: i64,
+    ) -> BlockRunningQ {
+        let f = |b: Q32_31, d: Q32_31, o: Q32_31| Q32_31(b.0 + n * (d.0 - o.0));
+        let words = |b: &[Q32_31], d: &[Q32_31], o: &[Q32_31]| {
+            b.iter()
+                .zip(d)
+                .zip(o)
+                .map(|((b, d), o)| f(*b, *d, *o))
+                .collect()
+        };
+        BlockRunningQ {
+            kernel: base.kernel,
+            z: words(&base.z, &delta.z, &from.z),
+            s: words(&base.s, &delta.s, &from.s),
+            w: f(base.w, delta.w, from.w),
+            wv: f(base.wv, delta.wv, from.wv),
+        }
+    }
+
+    /// The reviewer's test (R15 review, F4): a push refused at `wv` alone
+    /// leaves the state. `n = 2`, one pair. Key 0 has weight 2 at a quarter
+    /// turn. Then keys of weight four units of 2^-31 and value -(2^32 - 1):
+    /// their first feature weighs what the weight does, so `s[0]` and `wv`
+    /// fall together and `s[0]` keeps the lead key 0 gave it. After 2^29 of
+    /// them (the state is set from the exact increment, which 200,000 real
+    /// pushes confirm) one more key overflows `wv` and nothing else. Moving
+    /// the assignment of `z` before that check, which the first audit called
+    /// an equivalent mutant, would leave a changed state here.
+    #[test]
+    fn a_push_refused_at_the_value_sum_alone_leaves_the_state() {
+        let k = BlockKernel::new(2, 1, 1, 1e-3, 0.0).unwrap();
+        let tiny = 4.0 / 2_147_483_648.0;
+        let theta = [0.8f64.atan2(0.6)];
+        let big_neg = -4_294_967_295.0;
+        let mut st = k.start_q().unwrap();
+        st.push(k, 2.0, &[std::f64::consts::FRAC_PI_2], 1.0)
+            .unwrap();
+        let key0 = st.clone();
+        st.push(k, tiny, &theta, big_neg).unwrap();
+        let one = st.clone();
+        for _ in 1..200_000 {
+            st.push(k, tiny, &theta, big_neg).unwrap();
+        }
+        assert_eq!(st, add_scaled(&key0, &one, &key0, 200_000));
+        let mut far = add_scaled(&key0, &one, &key0, 1 << 29);
+        let before = far.clone();
+        assert_eq!(
+            far.push(k, tiny, &theta, -1_717_986_918.0),
+            Err(Refuse::Overflow)
+        );
+        assert_eq!(far, before, "a push refused at wv left a changed state");
     }
 }

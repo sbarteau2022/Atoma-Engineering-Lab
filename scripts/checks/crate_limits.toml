@@ -38,12 +38,13 @@ dependents = ["om-drive", "om-intel", "om-server"]
 src_lines = 3600
 dependents = ["om-harness-model", "om-hosted", "om-reuse"]
 
-# 8300 since packet BLOCK-1 (2026-12-23): block.rs adds 1,060 lines, 640 of them its unit tests, kept beside the
-# code as kernel.rs keeps its own. No dependent was added.
-# 8700 since packet FLUX-CLK-1 (2026-12-23): flux.rs adds 385 lines. It drives the clock of this crate through a
-# state only this crate can step, so it sits beside clock.rs. No dependent was added.
+# 8900 since packet BLOCK-1 (2026-12-23): block.rs adds 1,635 lines, 1,043 of them its unit tests, kept beside the
+# code because they need its private fields, as kernel.rs keeps its own. 583 of those test lines came with the fix
+# after its R15 review. No dependent was added.
+# 9400 since packet FLUX-CLK-1 (2026-12-23): flux.rs adds about 470 lines. The packet placed it beside feed.rs and
+# clock.rs, whose public state it steps. No dependent was added.
 [om-torus]
-src_lines = 8700
+src_lines = 9400
 dependents = ["om-drive", "om-regulator", "om-server"]
 
 [om-transduce]
