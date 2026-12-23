@@ -9,6 +9,7 @@
 #endif
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -80,6 +81,22 @@ RT_TEST(two_passes_tiled) {
     setenv("RT_METAL_TEXT_PASS1_THREADS", "32", 1);
     every_launch("s", 2000, /*tiled=*/true);
     every_rows_launch();
+    unsetenv("RT_METAL_TEXT_PASS1_THREADS");
+}
+
+// A threads value the capture cannot read is refused by name, never taken as 0 threads (night review 2026-12-23).
+RT_TEST(pass1_threads_refused_by_name) {
+    for (const char* bad : {"", "0", "32x", "1025", "-4"}) {
+        setenv("RT_METAL_TEXT_PASS1_THREADS", bad, 1);
+        bool named = false;
+        try {
+            every_launch("s", 2000, /*tiled=*/true);
+        } catch (const std::exception& e) {
+            named = std::string(e.what()).find("RT_METAL_TEXT_PASS1_THREADS") != std::string::npos;
+        }
+        if (!named) std::fprintf(stderr, "  not refused by name: RT_METAL_TEXT_PASS1_THREADS='%s'\n", bad);
+        CHECK(named);
+    }
     unsetenv("RT_METAL_TEXT_PASS1_THREADS");
 }
 

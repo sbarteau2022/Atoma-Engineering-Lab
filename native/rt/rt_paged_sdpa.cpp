@@ -1390,7 +1390,14 @@ PagedPipelineMax pipeline_maximum(
     const std::string at(site);
     const char* set = std::getenv("RT_METAL_TEXT_PASS1_THREADS");
     const bool first_pass = at.rfind("vec2p1", 0) == 0 || at.rfind("rows", 0) == 0;
-    return {at, set && first_pass ? std::atoi(set) : 1024};
+    if (!set || !first_pass) return {at, 1024};
+    // A value that is not a whole number from 1 to 1,024 is refused by name, never read as 0 (atoi).
+    char* end = nullptr;
+    const long threads = std::strtol(set, &end, 10);
+    if (end == set || *end != '\0' || threads < 1 || threads > 1024)
+        throw std::invalid_argument("pipeline_maximum: RT_METAL_TEXT_PASS1_THREADS is not a whole number from 1 to 1024 (value=" +
+                                    std::string(set) + ")");
+    return {at, static_cast<int>(threads)};
 }
 
 #else
