@@ -9,7 +9,9 @@ runs scripts/ple/baseline.py. No task text goes to a model provider.
 
 The harnesses run side by side unless --in-turn is given: two T4s wrote 43
 tokens a second for one request and 110 for four at once (2026-12-23), so
-sharing them costs each harness little and saves most of the GPU hours.
+sharing them saves GPU hours. Each of three then gets about 22 a second, a
+tenth of a hosted model's speed: 45 minutes were too few for any harness to
+finish the made-up task, hence the longer --minutes.
 
 HF_TOKEN is for Google's gated dataset alone, and is dropped once the task is
 on disk. The dataset may not be posted: the notebook must be private, which
@@ -34,7 +36,7 @@ import baseline  # noqa: E402
 KIT = ("https://github.com/google-research/ple", "40357c9")
 MODEL = ("gemma-4-26b", "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/"
          "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf")
-CONTEXT = 393216  # for all requests together; one may have 262144
+CONTEXT = 393216  # for all requests together (measured to fit); one may have 262144
 SCRATCH = pathlib.Path("/tmp/ple")
 
 
@@ -86,8 +88,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--task", default="wind-diaphragm-shear")
     ap.add_argument("--repeats", type=int, default=3)
-    ap.add_argument("--minutes", type=int, default=90)
-    ap.add_argument("--hours", type=float, default=8, help="for the runs, setting up not counted")
+    ap.add_argument("--minutes", type=int, default=150)
+    ap.add_argument("--hours", type=float, default=8.5, help="for the runs, setting up not counted")
     ap.add_argument("--arms", default="rust-solo,rust-team,google")
     ap.add_argument("--in-turn", action="store_true", help="one harness at a time")
     ap.add_argument("--out", type=pathlib.Path, default=pathlib.Path("/kaggle/working/baseline"))
@@ -123,7 +125,7 @@ def main():
                             "--arms", a.arms, "--repeats", str(a.repeats), "--hours", str(a.hours),
                             # Three leads shorten their history at about 100,000 tokens each, which
                             # leaves room in the server's context for subagents.
-                            "--window", "125000", "--plain-image", *(["--in-turn"] if a.in_turn else [])],
+                            "--window", "125000", "--plain-image", "--stop-if-empty", *(["--in-turn"] if a.in_turn else [])],
                            check=True)
         finally:
             server.terminate()

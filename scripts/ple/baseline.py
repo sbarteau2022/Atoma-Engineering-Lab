@@ -179,6 +179,8 @@ def main():
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--in-turn", action="store_true", help="one harness at a time")
     ap.add_argument("--hours", type=float, default=1000, help="start no run that could end later than this")
+    ap.add_argument("--stop-if-empty", action="store_true",
+                    help="no further repeat after one in which no harness delivered a file")
     ap.add_argument("--window", type=int, default=262144, help="the context every harness is told it has")
     ap.add_argument("--plain-image", action="store_true",
                     help="build the task's Dockerfile as it is: the Debian mirror is within reach")
@@ -265,6 +267,9 @@ def main():
                 print(f"{', '.join(group)}: not started, the hours are used up", flush=True)
                 continue
             play(group)
+        if a.stop_if_empty and not any(table[n]["delivered"] for n in names if n in table):
+            print(f"round {turn + 1}: no harness delivered a file, so no further round is run", flush=True)
+            break
     for arm in arms if a.repeats > 1 else ():
         scores = [r["score"] for n, r in table.items() if n.startswith(f"{arm}.")]
         good = [s for s in scores if s is not None]
