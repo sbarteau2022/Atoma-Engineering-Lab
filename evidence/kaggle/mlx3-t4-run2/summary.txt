@@ -1,0 +1,26 @@
+KAGGLE-0 step 1, ref claude/project-thread-xk6xsc, commit 7b6f3be37d4e707fd5fbdeb165d59185bb007072dcd7092aa244337f03731a6d
+0-machine	exit 0	1 s
+1-rust	exit 0	12 s
+1-mlx	exit 0	93 s
+2-clone	exit 0	8 s
+2-weights-8bit	exit 0	4 s
+2-weights-4bit	exit 0	4 s
+3-build-parity	exit 0	68 s
+3-mlx2-8bit-A	exit 0	159 s
+3-mlx2-8bit-B	exit 0	36 s
+3-replay-8bit	exit 0	0 s
+3-compare-8bit	exit 0	0 s
+3-mlx2-4bit-A	exit 0	137 s
+3-mlx2-4bit-B	exit 0	41 s
+3-replay-4bit	exit 0	0 s
+3-compare-4bit	exit 0	0 s
+4-mlx-lm	exit 0	92 s
+4-ref-8bit	exit 0	309 s
+4-judge-8bit	exit 0	98 s
+4-answer-8bit-1	exit 0	8 s
+4-answer-8bit-2	exit 0	7 s
+4-ref-4bit	exit 0	292 s
+4-judge-4bit	exit 1	101 s
+4-answer-4bit-1	exit 0	5 s
+4-answer-4bit-2	exit 0	5 s
+4-verdict	exit 1	0 s

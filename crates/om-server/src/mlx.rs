@@ -134,12 +134,9 @@ pub const PROVEN: &[Proven] = &[
         name: "Qwen3.5-0.8B 8-bit",
         row: "R-030",
         kernel_answer: "77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9",
-        off_metal: &[DeviceProof {
-            device: AcceleratorKind::MlxCpu,
-            row: "R-052",
-            kernel_answer: "ea73ebddd3eb0c560bdc2b961d636cbe36cdf5d504c90b7da4b6c29c1725ab6d",
-            run_files: "evidence/cloud/port1/",
-        }],
+        // R-052 (PR-MLX-3 judged on the MLX CPU build) failed gate 2 on
+        // both checkpoints, so neither is served off Metal.
+        off_metal: &[],
         page_tokens: 64,
         ran_without: &["vision_tower."],
     },
@@ -148,12 +145,9 @@ pub const PROVEN: &[Proven] = &[
         name: "Qwen3.5-0.8B 4-bit",
         row: "R-030",
         kernel_answer: "efc9f28742677c91d9aea111ba2a178d8580616aaf665adc0a6d76780635b68b",
-        off_metal: &[DeviceProof {
-            device: AcceleratorKind::MlxCpu,
-            row: "R-052",
-            kernel_answer: "7126bb5c0ce8835d55049e46da57472a51aa89de670436111c8083765c00e641",
-            run_files: "evidence/cloud/port1/",
-        }],
+        // R-052 (PR-MLX-3 judged on the MLX CPU build) failed gate 2 on
+        // both checkpoints, so neither is served off Metal.
+        off_metal: &[],
         page_tokens: 64,
         ran_without: &["vision_tower."],
     },
@@ -665,13 +659,11 @@ pub fn served_bands(page_tokens: u32) -> Vec<Band> {
 /// [`served_kernels`] refuses a selection that is not this: the registry
 /// and the executor must name the same kernel for every band served.
 ///
-/// On the MLX CPU device (a build with `OM_MLX_DEVICE=cpu`, packet PORT-1)
-/// every `linear` and the head are `mx::quantized_matmul` on MLX's CPU
-/// backend at any rows ([`KernelVariant::MlxQmmCpu`]), and every attention
-/// is the gather read: the paged read and `rt_qmv_rows` are Metal kernels a
-/// non-Metal build refuses. On the CUDA device no variant names what MLX's
-/// CUDA backend runs for `linear` yet, so it has none here and serving is
-/// refused (H-KERNEL-01) until a CUDA parity row certifies one.
+/// Off Metal (the MLX CPU and CUDA devices, packet PORT-1) no variant names
+/// what MLX runs for `linear` and the head: R-052, PR-MLX-3 judged on the CPU
+/// build, failed, and no CUDA row exists. So they have none here and serving
+/// is refused (H-KERNEL-01). The paged read and `rt_qmv_rows` are Metal
+/// kernels a non-Metal build refuses.
 pub fn executor_runs(
     device: AcceleratorKind,
     read: AttnRead,
@@ -681,7 +673,6 @@ pub fn executor_runs(
     use KernelVariant::*;
     if device != AcceleratorKind::Metal {
         return Some(match operation {
-            Operation::Linear | Operation::Head if device == AcceleratorKind::MlxCpu => MlxQmmCpu,
             Operation::Linear | Operation::Head => return None,
             Operation::AttentionPaged if read == AttnRead::GatherSdpa => MlxSdpa,
             Operation::AttentionPaged => return None,
@@ -1507,23 +1498,19 @@ mod tests {
                 p.pinned_answer_on(AcceleratorKind::Metal),
                 p.pinned_answer()
             );
-            let cpu = p.on(AcceleratorKind::MlxCpu).unwrap();
-            assert_eq!(cpu.row, "R-052");
-            assert_ne!(
-                cpu.kernel_answer, p.kernel_answer,
-                "MLX's CPU backend rounds otherwise"
-            );
-            assert_eq!(
-                hex(&p.pinned_answer_on(AcceleratorKind::MlxCpu).unwrap()),
-                cpu.kernel_answer
-            );
-            let e = p.on(AcceleratorKind::Cuda).unwrap_err().to_string();
-            assert!(
-                e.contains("H-ENGINE-01")
-                    && e.contains("device=cuda")
-                    && e.contains("rows_on=metal|mlx-cpu"),
-                "{e}"
-            );
+            // R-052 failed: the MLX CPU device and CUDA are both refused by
+            // name, and only Metal holds a row.
+            for device in [AcceleratorKind::MlxCpu, AcceleratorKind::Cuda] {
+                let e = p.on(device).unwrap_err().to_string();
+                assert!(
+                    e.contains("H-ENGINE-01")
+                        && e.contains(&format!("device={}", device.name()))
+                        && e.contains("rows_on=metal")
+                        && !e.contains("rows_on=metal|"),
+                    "{e}"
+                );
+                assert!(p.pinned_answer_on(device).is_err());
+            }
         }
     }
 
@@ -1885,33 +1872,24 @@ mod tests {
         )
     }
 
-    /// PORT-1: on the MLX CPU device every band binds the CPU entries, the
-    /// read is the gather read, and no Metal kernel is named anywhere.
+    /// PORT-1: R-052 (PR-MLX-3 judged on the MLX CPU build) failed, so the
+    /// registry holds no entry on the MLX CPU device and serving there is
+    /// refused by name, as on CUDA. The executor's own table still says
+    /// what it would run there.
     #[test]
-    fn the_mlx_cpu_device_binds_the_cpu_kernels_and_the_gather_read() {
+    fn the_mlx_cpu_device_is_refused_while_no_cpu_row_certifies_its_kernels() {
         let (substrate, cpu) = cloud_mlx_cpu();
         let machine = Machine {
             substrate: &substrate,
             accelerator: Some(&cpu),
         };
-        let k = served_kernels(&machine, &dense_4bit(), page()).unwrap();
-        assert_eq!(k.attn_read, AttnRead::GatherSdpa);
-        assert_eq!(k.bands.len(), served_bands(page()).len());
-        use KernelVariant::*;
-        for (b, list) in &k.bands {
-            for (op, v) in list {
-                assert!(
-                    ![MlxQmv, MlxQmm, MlxQmatmulDispatch, RtQmvRows, RtPagedSdpa].contains(v),
-                    "{b} {op}: {v}"
-                );
-                if matches!(op, Operation::Linear | Operation::Head) {
-                    assert_eq!(*v, MlxQmmCpu, "{b} {op}");
-                }
-                if *op == Operation::AttentionPaged {
-                    assert_eq!(*v, MlxSdpa, "{b}");
-                }
-            }
-        }
+        let e = served_kernels(&machine, &dense_4bit(), page())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("H-KERNEL-01"), "{e}");
+        assert!(om_intel::kernels::VARIANTS
+            .iter()
+            .all(|v| v.device != om_ir::kernel::Device::Accelerator(AcceleratorKind::MlxCpu)));
         // The same machine on Metal's record binds Metal's kernels: the
         // device, not the substrate class, picks the set. On Linux they are
         // not certified, so the Metal record is refused there by name.
