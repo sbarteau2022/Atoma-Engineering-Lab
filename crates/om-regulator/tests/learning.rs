@@ -159,7 +159,7 @@ fn a_seed_carries_one_run_into_the_next_and_equals_one_long_run() {
 }
 
 #[test]
-fn keys_learn_apart_and_a_stream_that_never_drafted_teaches_nothing() {
+fn keys_learn_apart_and_a_stream_that_never_drafted_adds_no_count() {
     let p = policy(Mode::Shadow, ThrottleRule::Proportional);
     let mut reg = Regulator::with_learning(p, Learning::Select, &BTreeMap::new());
     let (a, b) = (key(1), key(2));
@@ -173,7 +173,14 @@ fn keys_learn_apart_and_a_stream_that_never_drafted_teaches_nothing() {
     let live = *reg.belief(SeqId(1), a).unwrap();
     reg.release(SeqId(0)).unwrap();
     assert_eq!(reg.learned()[&a].population().streams(), 1);
-    assert_eq!(reg.learned()[&b], KeyLearning::default());
+    // Key b never drafted: one stream older, no count, no score.
+    let quiet = reg.learned()[&b];
+    assert_eq!(quiet.population().streams(), 1);
+    assert_eq!(
+        quiet.population().alpha(),
+        KeyLearning::default().population().alpha()
+    );
+    assert_eq!(quiet.accumulated(0), KeyLearning::default().accumulated(0));
     assert_eq!(
         reg.belief(SeqId(1), a),
         Some(&live),

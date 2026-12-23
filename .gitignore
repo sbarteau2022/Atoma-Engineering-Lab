@@ -7,3 +7,4 @@
 __pycache__/
 .DS_Store
 /scripts/bench/lane_rules/target
+/scripts/bench/update_rule/target

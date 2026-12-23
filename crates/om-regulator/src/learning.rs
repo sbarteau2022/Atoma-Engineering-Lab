@@ -132,8 +132,8 @@ impl Population {
         self.streams
     }
 
-    /// U1. One finished stream that drafted: leak once toward `Beta(1, 1)`,
-    /// then add its accepted tokens and its rejections. Refuses a count that
+    /// U1. One finished stream: leak once toward `Beta(1, 1)`, then add its
+    /// accepted tokens and its rejections (none, if it never drafted). Refuses a count that
     /// does not fit, before any state changes.
     pub fn absorb(&mut self, successes: u64, failures: u64) -> Result<(), BeliefRefusal> {
         let raw = |n: u64, term: &'static str| -> Result<i64, BeliefRefusal> {
@@ -278,13 +278,14 @@ impl StreamLearning {
         Ok(())
     }
 
-    /// U1. The stream ends: its counts go to the population. A stream that
-    /// never drafted observed no trial and leaves the population, and its
-    /// clock, as they were.
+    /// U1. The stream ends: the population leaks once and takes the
+    /// stream's counts. A stream that never drafted adds no count and still
+    /// moves the clock: the lane's knowledge is one stream older. This is
+    /// what lets a lane the regulator stopped drafting on be tried again:
+    /// with no new trial the population relaxes to `Beta(1, 1)` at the leak's
+    /// rate (stabilised forgetting with no data), the carried prior weakens
+    /// with it, and the information term of the objective returns.
     pub fn close(&self, key: &mut KeyLearning) -> Result<(), BeliefRefusal> {
-        if self.drafted_steps == 0 {
-            return Ok(());
-        }
         key.population.absorb(self.successes, self.failures)
     }
 }
@@ -443,8 +444,36 @@ mod tests {
         let (k0, s0) = (key, s);
         s.observe(&mut key, set, 0, 0).unwrap();
         assert_eq!((key, s), (k0, s0));
+    }
+
+    #[test]
+    fn a_stream_that_never_drafted_adds_no_count_and_moves_the_clock() {
+        let set = Learning::Select.candidates();
+        let mut key = KeyLearning::default();
+        key.population.absorb(10, 40).unwrap();
+        let before = key.population;
+        let s = StreamLearning::open(&key, set).unwrap();
         s.close(&mut key).unwrap();
-        assert_eq!(key, k0, "a stream that never drafted moves no clock");
+        assert_eq!(key.population.streams(), 2);
+        // 1 + 0.98·(11 − 1) and 1 + 0.98·(41 − 1): toward Beta(1, 1), nothing
+        // added (the leak's raw value is 0.98 to within 2^-31).
+        let (a, b) = (key.population.alpha(), key.population.beta());
+        assert!((a.0 - q(10.8).0).abs() <= 2 && (b.0 - q(40.2).0).abs() <= 2);
+        // Left alone, the lane is forgotten and the carried prior with it.
+        for _ in 0..400 {
+            StreamLearning::open(&key, set)
+                .unwrap()
+                .close(&mut key)
+                .unwrap();
+        }
+        let (a, b) = key.population.tempered(64);
+        assert!(
+            a.to_f64() < 1.01 && b.to_f64() < 1.02,
+            "({}, {})",
+            a.to_f64(),
+            b.to_f64()
+        );
+        assert!(before.tempered(64).1.to_f64() > 40.0);
     }
 
     #[test]
