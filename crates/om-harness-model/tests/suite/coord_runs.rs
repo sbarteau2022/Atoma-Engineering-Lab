@@ -674,10 +674,10 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
 fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery() {
     use om_harness::agent::ports::BusPort;
     use om_harness::coord::{spool::file_name, Coordinator, SpoolCoordinator, SpoolEndpoint};
-    use om_harness::{LOOP_LOG_MAGIC, LOOP_LOG_VERSION};
-    use om_harness_model::coord_run::parse_dispatch_coord;
     use om_harness::ir::harness_loop::bus::Proposal;
     use om_harness::ir::harness_loop::LoopEntryBody;
+    use om_harness::{LOOP_LOG_MAGIC, LOOP_LOG_VERSION};
+    use om_harness_model::coord_run::parse_dispatch_coord;
 
     let dir = TempDir::new("coord-recover");
     let out = dir.path().join("out");
