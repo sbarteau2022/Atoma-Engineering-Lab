@@ -12,6 +12,7 @@
 #![cfg(feature = "mlx")]
 
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
+use om_drive::width::WidthSeeds;
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MlxSource, Outcome,
 };
@@ -26,6 +27,7 @@ use om_ir::harness::Digest32;
 use om_ir::model::Dtype;
 use om_ir::regulator::Mode;
 use om_sched::types::{Lane, Request, RequestSampling, SchedulerConfig};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const PAGE: u32 = 16;
@@ -34,8 +36,14 @@ const PAGE: u32 = 16;
 const REQUESTS: [(usize, u32); 3] = [(14, 9), (13, 6), (5, 9)];
 
 fn passage(at: usize, n: usize) -> Vec<u32> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/held-out/held-c.u32");
+    held("held-c.u32", at, n)
+}
+
+/// `n` ids of a committed PR-MLX-3 text.
+fn held(name: &str, at: usize, n: usize) -> Vec<u32> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../evidence/m1/mlx3/held-out")
+        .join(name);
     let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     raw.as_chunks::<4>().0[at..at + n]
         .iter()
@@ -128,8 +136,19 @@ fn open(
         unreachable!()
     };
     (source.overlap, source.state_residency) = (overlap, residency);
-    let sched = SchedulerConfig {
-        page_tokens: PAGE,
+    let sched = sched(&spec, PAGE, page_count, snapshot_count, max_running);
+    Driver::open(config(sched), &spec, identity.clone()).unwrap()
+}
+
+fn sched(
+    spec: &EngineSpec,
+    page_tokens: u32,
+    page_count: u32,
+    snapshot_count: u32,
+    max_running: u32,
+) -> SchedulerConfig {
+    SchedulerConfig {
+        page_tokens,
         page_count,
         snapshot_count,
         vocab_size: spec.model.vocab_size,
@@ -137,16 +156,19 @@ fn open(
         mode: om_sched::determinism::Mode::Deterministic,
         max_running,
         max_seqs_per_step: max_running,
-        token_budget: max_running * PAGE,
-        prefill_chunk: PAGE,
+        token_budget: max_running * page_tokens,
+        prefill_chunk: page_tokens,
         prefix_cache: false,
         spill_snapshots: false,
-        max_waiting: 4,
+        max_waiting: 8,
         persist: false,
         prefix_index: om_sched::PrefixIndex::Pages,
         checkpoint_stride: Some(3),
-    };
-    let cfg = DriveConfig {
+    }
+}
+
+fn config(sched: SchedulerConfig) -> DriveConfig {
+    DriveConfig {
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         sched,
         ms_per_tick: 1,
@@ -156,8 +178,7 @@ fn open(
         step_cost: om_drive::StepCost::Reported,
         width_seeds: None,
         activation: None,
-    };
-    Driver::open(cfg, &spec, identity.clone()).unwrap()
+    }
 }
 
 fn request(i: usize, prompt: Vec<u32>, max_new_tokens: u32) -> Request {
@@ -333,5 +354,146 @@ fn step_rate() {
                 assert_eq!(first.get_or_insert_with(|| tokens.clone()), &tokens);
             }
         }
+    }
+}
+
+/// One run of [`width_sway`]: eight requests at once with `max_running`
+/// sequences admitted, as the server's defaults run them (pages of 64 tokens,
+/// states kept, the pass ahead). Returns tokens a second over the run, the
+/// median wait for a first token in ms, the median rate of a stream once it
+/// has started, the tokens, and the step costs by width that the run's own
+/// record holds.
+fn sway_run(
+    spec: &EngineSpec,
+    identity: &Identity,
+    max_running: u32,
+    seeds: Option<Option<WidthSeeds>>,
+) -> (f64, f64, f64, Vec<Vec<u32>>, BTreeMap<u32, u64>) {
+    const STREAMS: usize = 8;
+    const PROMPT: usize = 112;
+    const NEW: u32 = 96;
+    const SERVED_PAGE: u32 = 64;
+    let mut spec = spec.clone();
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let pages = max_running * (PROMPT as u32 + NEW).div_ceil(SERVED_PAGE);
+    let mut cfg = config(sched(
+        &spec,
+        SERVED_PAGE,
+        pages,
+        6 * max_running,
+        max_running,
+    ));
+    if let Some(seeds) = seeds {
+        cfg.sched_policy = om_drive::SchedPolicy::FcfsLaneWidth;
+        cfg.width_seeds = seeds;
+    }
+    let mut driver = Driver::open(cfg, &spec, identity.clone()).unwrap();
+    let clock = std::time::Instant::now();
+    for i in 0..STREAMS {
+        let prompt = held("held-d.u32", i * 128, PROMPT);
+        driver.submit(request(i, prompt, NEW)).unwrap();
+    }
+    let mut tokens = vec![Vec::new(); STREAMS];
+    let mut seen = [(0.0, 0.0); STREAMS];
+    while !driver.core().is_idle() {
+        driver.step().unwrap();
+        let now = clock.elapsed().as_secs_f64();
+        for (id, token) in driver.take_produced() {
+            let i = id as usize - 1;
+            if tokens[i].is_empty() {
+                seen[i].0 = now;
+            }
+            seen[i].1 = now;
+            tokens[i].push(token);
+        }
+    }
+    let total = tokens.iter().map(Vec::len).sum::<usize>() as f64 / clock.elapsed().as_secs_f64();
+    driver.run_until_idle().unwrap();
+    let dir = std::env::temp_dir().join(format!("om-width-sway-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let record = driver.finish(&dir).unwrap();
+    let costs = om_drive::run::width_costs(&record.dir, &record.manifest)
+        .unwrap()
+        .iter()
+        .map(|c| (c.rows, c.mean_ns_per_row))
+        .collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let rate = |i: usize| (tokens[i].len() - 1) as f64 / (seen[i].1 - seen[i].0);
+    let first = median((0..STREAMS).map(|i| seen[i].0 * 1e3).collect());
+    let stream = median((0..STREAMS).map(rate).collect());
+    (total, first, stream, tokens, costs)
+}
+
+fn median(mut of: Vec<f64>) -> f64 {
+    of.sort_by(f64::total_cmp);
+    (of[(of.len() - 1) / 2] + of[of.len() / 2]) / 2.0
+}
+
+/// EXPLORATORY, no margin and no verdict (ONE_MIND.md PR-AI-1): how far
+/// throughput moves with the width the scheduler is given, each round as a
+/// percentage of width 4, which is what the server resolves for these
+/// checkpoints. `again` is width 4 a second time: what it reads is noise.
+/// `learned` is width 8 under the width policy, each round started from what
+/// the round before measured. It drives the engine and not the server, so it
+/// runs on a device whose kernels the server does not certify, and says
+/// nothing of their correctness beyond the texts being equal.
+#[test]
+#[ignore = "prints times"]
+fn width_sway() {
+    const ROUNDS: usize = 3;
+    const ARMS: [(&str, u32); 5] = [
+        ("w4", 4),
+        ("again", 4),
+        ("w2", 2),
+        ("w8", 8),
+        ("learned", 8),
+    ];
+    for variable in ["OM_MLX_MODEL_8BIT", "OM_MLX_MODEL_4BIT"] {
+        let Some(dir) = std::env::var_os(variable).map(PathBuf::from) else {
+            println!("not run ({variable} unset)");
+            continue;
+        };
+        let (spec, identity) = attach(&dir);
+        // The first run warms the device's kernels and is not read.
+        let (.., text, _) = sway_run(&spec, &identity, 4, None);
+        let mut learned: Option<WidthSeeds> = None;
+        let mut rates = vec![Vec::new(); ARMS.len()];
+        let mut other_text = Vec::new();
+        for round in 0..ROUNDS {
+            for turn in 0..ARMS.len() {
+                let arm = (turn + round) % ARMS.len();
+                let (name, width) = ARMS[arm];
+                let seeds = (name == "learned").then(|| learned.clone());
+                let (total, first, stream, tokens, costs) =
+                    sway_run(&spec, &identity, width, seeds);
+                println!(
+                    "{variable} round={round} arm={name} max_running={width} tok_s={total:.3} \
+                     ttft_ms={first:.0} stream_tok_s={stream:.3} ns_per_row={costs:?}"
+                );
+                rates[arm].push(total);
+                if tokens != text {
+                    other_text.push(format!("{name} round {round}"));
+                }
+                if name == "learned" && !costs.is_empty() {
+                    learned = Some(WidthSeeds {
+                        source: Digest32([0; 32]),
+                        costs,
+                    });
+                }
+            }
+        }
+        for (arm, (name, _)) in ARMS.iter().enumerate().skip(1) {
+            let against: Vec<String> = (0..ROUNDS)
+                .map(|r| format!("{:+.1}%", 100.0 * (rates[arm][r] / rates[0][r] - 1.0)))
+                .collect();
+            println!(
+                "{variable} SWAY {name} against w4 by round: {}",
+                against.join(" ")
+            );
+        }
+        assert!(other_text.is_empty(), "other text: {other_text:?}");
     }
 }

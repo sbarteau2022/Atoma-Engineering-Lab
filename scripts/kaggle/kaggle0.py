@@ -16,6 +16,8 @@ each step's exit status. Nothing here passes or fails a gate: the outputs are re
 
 With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its bit-equality tests, then the step
 times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
+With KAGGLE0_MODE=sway they are replaced by the exploratory width sweep of PR-AI-1 (om-drive's `width_sway`): how far
+throughput moves with the scheduler's width, against width 4 on the same T4. No margin, no verdict.
 With KAGGLE0_MODE=rowops they are replaced by row_ops.py: which MLX operation gives a row other bits in a batch than
 alone (run 2 of packet RES found that a pass of several sequences does on this GPU). It also installs mlx-lm.
 A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
@@ -114,6 +116,8 @@ def main():
 
     if MODE == "res":
         return packet_res(lab, env)
+    if MODE == "sway":
+        return sway(lab, env)
     if MODE == "rowops":
         return row_ops(lab, env)
     parity = f"{lab}/sandbox/mlx-executor/parity"
@@ -162,6 +166,16 @@ def packet_res(lab, env):
         step(name, f"cd {lab} && {cmd}", env)
         with open(os.path.join(OUT, name + ".log")) as f:
             print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-60:]), flush=True)
+    return finish(lab)
+
+
+def sway(lab, env):
+    """PR-AI-1, exploratory: throughput by scheduler width on this GPU."""
+    name = "4-sway"
+    step(name, f"cd {lab} && cargo test --release -p om-drive --features om-drive/mlx --test mlx_residency "
+         f"width_sway -- --nocapture --test-threads=1 --ignored", env)
+    with open(os.path.join(OUT, name + ".log")) as f:
+        print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-60:]), flush=True)
     return finish(lab)
 
 
