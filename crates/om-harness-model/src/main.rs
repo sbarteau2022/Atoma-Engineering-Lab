@@ -45,29 +45,9 @@
 //! option the plan this recorder builds is fixed and small: the tool
 //! `finish` and one tool, `shell`, which runs
 //! `/bin/bash -o pipefail -c <script>` (`om_harness_model::shell` says why) with an empty environment but
-//! `PATH` in a scratch directory (`DIR/work`).
-//!
-//! The shell is confined in two layers, and the run record states both
-//! (audit finding H-05, 2026-12-23):
-//! - **The plan's argument layer** (`ProcessTool::confinement`, contract
-//!   C102 a) is `Unconfined`: the plan filters no argument of the script.
-//!   This is a statement about the plan only; it says nothing about the
-//!   operating system.
-//! - **The executor's operating-system layer** is a Landlock jail by default
-//!   (`om_harness_model::shell`, `om-jail`): the script can change files only
-//!   in `DIR/work` and `DIR/shell-tmp`, read the system directories, and
-//!   nothing else. `--unjailed-shell` runs it with no jail, as before
-//!   2026-12-23. Each command's process tree (the group it leads and every
-//!   descendant seen) is ended and checked gone when its call ends
-//!   (`om_jail::tree`, finding H-04); `--unsupervised-shell` ends only the
-//!   shell's own process, as before. The executor's identity binds both
-//!   choices (schemes `om-harness-process-executor-jail-v1` and
-//!   `-tree-v1`), and `run.txt` holds a `shell-confinement:` line naming
-//!   each layer.
-//!
-//! The jail limits files, not the network or signals (`om-jail` says what
-//! Landlock does not govern), so run the recorder only where a model with
-//! such a shell is acceptable. The token
+//! `PATH` in a scratch directory (`DIR/work`). It is confined in two layers
+//! (finding H-05; `executor_lines` says each, and `run.txt` states both), so
+//! run the recorder only where a model with such a shell is acceptable. The token
 //! ceiling must be stated, a number or explicitly unlimited (C50 b). The
 //! endpoint's context window comes from `--context-window` or from the
 //! endpoint's `/v1/models`, where `om-server` reports it; the run does not
@@ -2588,6 +2568,24 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
 /// binds a label (empty without `--executor-label`); and finding H-05: the
 /// `shell-confinement:` line, both layers of the shell's confinement, for
 /// every run whose engine holds the shell executor.
+///
+/// The two layers (audit finding H-05, 2026-12-23):
+/// - **The plan's argument layer** (`ProcessTool::confinement`, contract
+///   C102 a) is `Unconfined`: the plan filters no argument of the script.
+///   This is a statement about the plan only; it says nothing about the
+///   operating system.
+/// - **The executor's operating-system layer** is a Landlock jail by default
+///   (`om_harness_model::shell`, `om-jail`): the script can change files only
+///   in `DIR/work` and `DIR/shell-tmp`, read the system directories, and
+///   nothing else. `--unjailed-shell` runs it with no jail, as before
+///   2026-12-23. Each command's process tree (the group it leads and every
+///   descendant seen) is ended and checked gone when its call ends
+///   (`om_jail::tree`, finding H-04); `--unsupervised-shell` ends only the
+///   shell's own process, as before. The executor's identity binds both
+///   choices (schemes `om-harness-process-executor-jail-v1` and `-tree-v1`).
+///
+/// The jail limits files, not the network or signals (`om-jail` says what
+/// Landlock does not govern).
 fn executor_lines(args: &Args) -> String {
     let mut out = match &args.executor_label {
         None => String::new(),
