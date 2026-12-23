@@ -435,7 +435,10 @@ pub struct MlxConfig {
     /// The math of the transcendental ops (`--math`, packet T-S1c): `Library`
     /// (the default, MLX's own) or `Pinned` (rt_pmath: the same bits on the
     /// CPU and the GPU, compiled or not). Library by default until the M1
-    /// measures the pinned kernels (MC-T-S1b).
+    /// measures the pinned kernels (MC-T-S1b). `Fixed` (packet FX-5a) runs
+    /// the whole step in block fixed point; the engine is created with it
+    /// (om-drive does that), and it serves with `--overlap off` and
+    /// `--step-program off` only ([`check_math`]).
     pub math: Math,
     /// One `RT_PROFILE` timing line per sequence step on stderr
     /// (`--step-profile`): build, encode (Metal commands recorded on the host),
@@ -883,6 +886,7 @@ pub fn settings(facts: &MlxFacts) -> MlxSettings {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: TestArm::Off,
+        math: Math::Library,
         ignored_prefixes: facts.ignored_prefixes.value.clone(),
     }
 }
@@ -1213,6 +1217,30 @@ pub fn check_step_program(cfg: &MlxConfig) -> Result<(), OmError> {
     Ok(())
 }
 
+/// Packet FX-5a. `--math fixed` serves the lazy step only: the engine refuses
+/// the overlapped step and the step program under fixed-point math, so the
+/// server refuses the flags first and says which flag to change.
+pub fn check_math(cfg: &MlxConfig) -> Result<(), OmError> {
+    if cfg.math != Math::Fixed {
+        return Ok(());
+    }
+    if cfg.overlap {
+        return Err(OmError::Refused(
+            "server.mlx: --math fixed with --overlap on: fixed-point math has no overlapped step \
+             (packet FX-5a serves the lazy step only); pass --overlap off"
+                .into(),
+        ));
+    }
+    if cfg.step_program != StepProgram::Off {
+        return Err(OmError::Refused(format!(
+            "server.mlx: --math fixed with --step-program {}: fixed-point math has no step \
+             program (packet FX-5a serves the lazy step only); pass --step-program off",
+            step_program_name(cfg.step_program)
+        )));
+    }
+    Ok(())
+}
+
 /// The `--step-program` value of a mode.
 pub fn step_program_name(p: StepProgram) -> &'static str {
     match p {
@@ -1238,6 +1266,7 @@ pub fn math_name(m: Math) -> &'static str {
         Math::Library => "library",
         Math::Pinned => "pinned",
         Math::Exact => "exact",
+        Math::Fixed => "fixed",
     }
 }
 
@@ -1247,7 +1276,8 @@ pub fn parse_math(v: &str) -> Result<Math, String> {
         "library" => Ok(Math::Library),
         "pinned" => Ok(Math::Pinned),
         "exact" => Ok(Math::Exact),
-        v => Err(format!("--math {v}: need library, pinned or exact")),
+        "fixed" => Ok(Math::Fixed),
+        v => Err(format!("--math {v}: need library, pinned, exact or fixed")),
     }
 }
 
@@ -1284,6 +1314,7 @@ pub fn start(
     )?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
     check_step_program(cfg)?;
+    check_math(cfg)?;
     let mut lines = facts.lines();
     if let Executor::Mlx(source) = &spec.executor {
         lines.extend(convention_lines(&source.weights.conventions));
@@ -1363,9 +1394,33 @@ mod tests {
     }
 
     #[test]
+    fn fixed_math_is_refused_with_the_overlapped_step_or_a_step_program() {
+        let fixed = MlxConfig {
+            math: Math::Fixed,
+            ..MlxConfig::default()
+        };
+        let e = check_math(&fixed).unwrap_err().to_string();
+        assert!(e.contains("--overlap off"), "{e}");
+        let e = check_math(&MlxConfig {
+            overlap: false,
+            step_program: StepProgram::Compiled,
+            ..fixed.clone()
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("--step-program off"), "{e}");
+        assert!(check_math(&MlxConfig {
+            overlap: false,
+            ..fixed
+        })
+        .is_ok());
+        assert!(check_math(&MlxConfig::default()).is_ok());
+    }
+
+    #[test]
     fn the_math_is_the_library_by_default_and_parses_both_names() {
         assert_eq!(MlxConfig::default().math, Math::Library);
-        for m in [Math::Library, Math::Pinned, Math::Exact] {
+        for m in [Math::Library, Math::Pinned, Math::Exact, Math::Fixed] {
             assert_eq!(parse_math(math_name(m)), Ok(m));
         }
         assert!(parse_math("fast").is_err());

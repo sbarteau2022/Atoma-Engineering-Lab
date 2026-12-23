@@ -413,7 +413,7 @@ mod tests {
         );
 
         let d = raw.raw();
-        assert_eq!(d.abi_version, 3);
+        assert_eq!(d.abi_version, 4);
         assert_eq!(d.layer_count, 4);
         assert_eq!(d.layers, l.as_ptr());
         assert_eq!((d.hidden_size, d.vocab_size), (32, 512));

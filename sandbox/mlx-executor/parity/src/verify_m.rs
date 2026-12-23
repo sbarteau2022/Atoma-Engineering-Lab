@@ -524,6 +524,7 @@ pub fn main(args: &[String]) -> ! {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: TestArm::Verify,
+        math: om_engine_sys::engine::Math::Library,
         ignored_prefixes: ignored.clone(),
     };
     let pool = PoolConfig {
