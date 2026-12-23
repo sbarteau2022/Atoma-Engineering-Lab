@@ -14,6 +14,7 @@
 //! implementation that could agree with the first by accident.
 
 use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource, SchedPolicy};
+use crate::journal::{CheckpointParts, Journal};
 use crate::lane::{DraftLane, DraftingPolicy, LaneState, LaneTables};
 use crate::map;
 use crate::policy::{
@@ -49,6 +50,7 @@ use om_sched::{Completion, Decision, DecisionLog, InputLog, NoAhead, Output, Sch
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// How many whole-step failures the pipeline remembers the text of. More
 /// would grow with the run; the ones that fall out are counted
@@ -153,6 +155,18 @@ pub(crate) struct Pipeline {
     /// Stage OFF. Where evicted checkpoints are spilled and restored from,
     /// once attached ([`Pipeline::attach_restore_points`]).
     restore: Option<crate::restore::RestoreStore>,
+    /// Packet WAL-1. The run's journal, once attached
+    /// ([`Pipeline::attach_journal`]).
+    journal: Option<JournalSide>,
+}
+
+/// Packet WAL-1. The driver's side of the journal: what it has handed the
+/// writer so far.
+struct JournalSide {
+    journal: Arc<Mutex<Journal>>,
+    /// Frames of the inputs, decisions, regulator and forward logs already
+    /// handed over.
+    sent: [usize; 4],
 }
 
 /// Builds the engine a configuration describes and checks it against the
@@ -589,6 +603,7 @@ impl Pipeline {
             failures_lost: 0,
             dead: None,
             restore: None,
+            journal: None,
         };
         p.keep(&applied)?;
         Ok(p)
@@ -733,6 +748,137 @@ impl Pipeline {
         }
         self.restore = Some(crate::restore::RestoreStore::open(dir)?);
         Ok(())
+    }
+
+    /// Packet WAL-1. Starts writing the run into `dir` as it goes (see
+    /// [`crate::journal`]): creates the files with their headers and takes
+    /// the first checkpoint, of the logs as they stand (the Open). Refused
+    /// after the first step, a second time, or on a directory that is not
+    /// empty.
+    pub fn attach_journal(
+        &mut self,
+        dir: &std::path::Path,
+        ms_per_tick: u32,
+    ) -> Result<(), OmError> {
+        if self.journal.is_some() {
+            return Err(refuse("drive.journal", "the run already has a journal", ""));
+        }
+        if self.inputs.len() != 1 {
+            return Err(refuse(
+                "drive.journal",
+                "a journal is attached before anything but the Open is applied",
+                format!("inputs={}", self.inputs.len()),
+            ));
+        }
+        let regulator = self.regulator_log().ok_or_else(|| {
+            refuse(
+                "drive.journal",
+                "a replay has no live regulator log to write",
+                "",
+            )
+        })?;
+        let core = self.rec.log()?;
+        let headers = [
+            InputLog::encode_header(),
+            DecisionLog::encode_header(),
+            core.encode_header(),
+            regulator.encode_header(),
+            self.forward.encode_header(),
+        ];
+        let mut extra = Vec::new();
+        if let Some(seeds) = &self.width_seeds {
+            extra.push((crate::run::FILE_WIDTH_SEEDS, seeds.encode()));
+        }
+        if let Some(a) = &self.activation {
+            extra.push((crate::run::FILE_ACTIVATION, a.encode()));
+        }
+        let journal = Journal::create(dir, headers, &extra)?;
+        self.journal = Some(JournalSide {
+            journal: Arc::new(Mutex::new(journal)),
+            sent: [0; 4],
+        });
+        self.checkpoint(ms_per_tick)?;
+        self.rec.sync()
+    }
+
+    /// Packet WAL-1. Hands the writer the frames gained since the last
+    /// checkpoint and queues a checkpoint behind them. Nothing without a
+    /// journal.
+    pub fn checkpoint(&mut self, ms_per_tick: u32) -> Result<(), OmError> {
+        let Some(side) = &self.journal else {
+            return Ok(());
+        };
+        let shared = self.shared.borrow();
+        let RegSide::Live { log: reg, .. } = &shared.reg else {
+            return Err(refuse(
+                "drive.journal",
+                "a replay has no live regulator log to write",
+                "",
+            ));
+        };
+        let parts = CheckpointParts {
+            tails: [
+                self.inputs.encode_frames(side.sent[0]),
+                self.decisions.encode_frames(side.sent[1]),
+                reg.encode_frames(side.sent[2]),
+                self.forward.encode_frames(side.sent[3]),
+            ],
+            counts: [
+                self.inputs.len() as u64,
+                self.decisions.len() as u64,
+                reg.receipts().len() as u64,
+                self.forward.len() as u64,
+            ],
+            heads: [
+                self.inputs.head(),
+                self.decisions.head(),
+                reg.head(),
+                self.forward.head(),
+            ],
+            sched_policy: self.core.policy_digest(),
+            regulator_policy: om_regulator::policy_digest(reg.policy()),
+            regulator_mode: reg.policy().mode(),
+            ms_per_tick,
+            activation: self
+                .activation
+                .as_ref()
+                .map(crate::activation::Activation::digest),
+        };
+        let sent = [
+            self.inputs.len(),
+            self.decisions.len(),
+            reg.receipts().len(),
+            self.forward.len(),
+        ];
+        drop(shared);
+        let journal = Arc::clone(&side.journal);
+        self.rec.checkpoint(parts, journal)?;
+        if let Some(side) = &mut self.journal {
+            side.sent = sent;
+        }
+        Ok(())
+    }
+
+    /// Refuses a pipeline stopped by a fault: its logs are not a run to close.
+    pub(crate) fn alive_for_finish(&self) -> Result<(), OmError> {
+        if let Some(why) = &self.dead {
+            return Err(refuse(
+                "drive.finish",
+                "the driver stopped after a fault",
+                format!("fault=\"{why}\""),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Packet WAL-1. The journal, when one is attached.
+    pub(crate) fn journal(&self) -> Option<Arc<Mutex<Journal>>> {
+        self.journal.as_ref().map(|s| Arc::clone(&s.journal))
+    }
+
+    /// Packet WAL-1. Waits for every checkpoint queued so far to be on disk.
+    pub fn sync_journal(&self) -> Result<(), OmError> {
+        self.rec.sync()
     }
 
     /// Stage OFF. The store, when one is attached.

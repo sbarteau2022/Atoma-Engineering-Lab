@@ -791,6 +791,14 @@ impl CoreLog {
                 format!("request_id={id}, open={}", self.open.len()),
             ));
         }
+        let mut out = self.encode_header();
+        out.extend_from_slice(&self.encode_frames(0));
+        Ok(out)
+    }
+
+    /// The file's header alone (magic, version, identity): what a log
+    /// written as it grows starts with.
+    pub fn encode_header(&self) -> Vec<u8> {
         let identity = self.identity.encode();
         let mut out = Vec::new();
         out.extend_from_slice(LOG_MAGIC);
@@ -801,7 +809,17 @@ impl CoreLog {
         out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&(identity.len() as u32).to_le_bytes());
         out.extend_from_slice(&identity);
-        for entry in &self.entries {
+        out
+    }
+
+    /// The frames of entries `from..`, as they stand in the file; empty when
+    /// `from` is at or past the end. Unlike [`CoreLog::encode`] this does not
+    /// refuse an open request: a log written as it grows holds the steps of
+    /// requests that have not closed yet, and
+    /// [`CoreLog::decode_verified_unclosed`] reads it back.
+    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for entry in self.entries.iter().skip(from) {
             let (kind, body, digest, measured, link) = match entry {
                 Entry::Step(s) => (
                     KIND_STEP,
@@ -826,12 +844,27 @@ impl CoreLog {
             out.extend_from_slice(&measured);
             out.extend_from_slice(&link.0);
         }
-        Ok(out)
+        out
     }
 
     /// Reads a log back and accepts it only if everything in the module
     /// documentation holds.
     pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<CoreLog, OmError> {
+        Self::decode(bytes, expected_head, false)
+    }
+
+    /// As [`CoreLog::decode_verified`], for a log cut where a run stopped
+    /// unclosed (a fault or a kill): a request may have steps and no request
+    /// receipt yet. Every other check holds; the open requests stay open in
+    /// the log returned.
+    pub fn decode_verified_unclosed(
+        bytes: &[u8],
+        expected_head: Digest32,
+    ) -> Result<CoreLog, OmError> {
+        Self::decode(bytes, expected_head, true)
+    }
+
+    fn decode(bytes: &[u8], expected_head: Digest32, unclosed: bool) -> Result<CoreLog, OmError> {
         let mut at = Cursor { bytes, pos: 0 };
         let magic = at.take(LOG_MAGIC.len(), "kind tag", None)?;
         if magic != LOG_MAGIC {
@@ -974,7 +1007,7 @@ impl CoreLog {
             log.head = link;
             frame += 1;
         }
-        if let Some((id, state)) = log.open.iter().next() {
+        if let Some((id, state)) = log.open.iter().next().filter(|_| !unclosed) {
             return Err(refuse(
                 "a request has steps and no request receipt",
                 format!(

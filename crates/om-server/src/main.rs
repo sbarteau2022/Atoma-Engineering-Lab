@@ -36,7 +36,7 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
-                  [--restore-points DIR]
+                  [--restore-points DIR] [--checkpoint-every STEPS]
                   [--draft lookup|recall [--draft-len N] [--efe-beta B]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]
@@ -47,9 +47,10 @@ const USAGE: &str =
                   [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
                   [--step-profile] [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--restore-points DIR] [--pipeline-depth 1|2] [--sched-policy P]
+                  [--restore-points DIR] [--checkpoint-every STEPS]
+                  [--pipeline-depth 1|2] [--sched-policy P]
                   [--step-cost reported] [--width-costs FILE]]
-       om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
+       om-server verify-run --run-dir DIR (--manifest-digest HEX | --unclosed) --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N] [--efe-beta B]
                   [--recall-store FILE] [--recall-rule R]]
                  [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
@@ -156,6 +157,12 @@ const USAGE: &str =
                   later prompt reuses it. A file whose bytes differ from what
                   was written stops the run by name. Never inside --run-dir.
                   Off by default.
+  --checkpoint-every STEPS
+                  with --engine: the run record is written into --run-dir as
+                  the run goes (each log appended and synced to disk) with a
+                  checkpoint every STEPS steps (default 1). A run that dies
+                  (a fault, a kill) keeps its record up to the last
+                  checkpoint; verify-run --unclosed checks it.
   --model DIR     with --engine: the checkpoint folder whose shape, weights
                   digest (every weight file is read once to hash it),
                   vocabulary and chat template the run stands for
@@ -293,7 +300,11 @@ const USAGE: &str =
                   inputs on a fresh engine built from the --model folder: the
                   reference one unless --engine mlx is given. The run must
                   have been made on this machine with this engine build: what
-                  it was attached as is computed again and must be equal
+                  it was attached as is computed again and must be equal.
+                  --unclosed, in place of --manifest-digest: a run that did
+                  not close (no manifest.bin: it stopped on a fault or was
+                  killed) is checked up to its last whole checkpoint; prints
+                  the checkpoint's digest, the bytes past it and the fault
   intel           identify this machine, print what AtomaIntelligence resolves
                   for it and the hole behind everything it cannot resolve yet
   intel --model   read the checkpoint in DIR (config.json and the safetensors
@@ -354,7 +365,9 @@ enum Command {
     VerifyRun {
         engine: EngineName,
         run_dir: PathBuf,
-        manifest_digest: [u8; 32],
+        /// `None` with `--unclosed`: the run is checked up to its last
+        /// checkpoint (packet WAL-1).
+        manifest_digest: Option<[u8; 32]>,
         model: PathBuf,
         /// The draft lane the run was served with (`--draft`).
         draft: Option<DraftLane>,
@@ -887,6 +900,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 mlx_config.restore_points = Some(dir);
                 engine_flags.push(("--restore-points", None));
             }
+            "--checkpoint-every" => {
+                let v = args.next().ok_or("--checkpoint-every needs a step count")?;
+                let n = parse_count("--checkpoint-every", &v)?;
+                config.checkpoint_every = n;
+                mlx_config.checkpoint_every = n;
+                engine_flags.push(("--checkpoint-every", None));
+            }
             "--draft" => {
                 let v = args.next().ok_or("--draft needs lookup or recall")?;
                 draft.draft(&v)?;
@@ -994,6 +1014,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
 fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut run_dir = None;
     let mut digest = None;
+    let mut unclosed = false;
     let mut model = None;
     let mut engine = EngineName::Reference;
     let mut draft = DraftFlags::default();
@@ -1010,6 +1031,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
                         .map_err(|e| format!("--manifest-digest {v}: {e}"))?,
                 );
             }
+            "--unclosed" => unclosed = true,
             "--model" => model = Some(PathBuf::from(value("a checkpoint directory")?)),
             "--engine" => engine = EngineName::parse(&value("mlx or reference")?)?,
             "--draft" => draft.draft(&value("lookup or recall")?)?,
@@ -1048,7 +1070,17 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
         math,
         engine,
         run_dir: run_dir.ok_or("verify-run needs --run-dir DIR")?,
-        manifest_digest: digest.ok_or("verify-run needs --manifest-digest HEX")?,
+        manifest_digest: match (digest, unclosed) {
+            (Some(d), false) => Some(d),
+            (None, true) => None,
+            (None, false) => {
+                return Err("verify-run needs --manifest-digest HEX, or --unclosed".into())
+            }
+            (Some(_), true) => return Err(
+                "verify-run: --unclosed checks a run that has no manifest; drop --manifest-digest"
+                    .into(),
+            ),
+        },
         model: model.ok_or("verify-run needs --model DIR")?,
     })
 }
@@ -2128,7 +2160,7 @@ fn attach(
 fn verify(
     engine: EngineName,
     run_dir: &std::path::Path,
-    digest: [u8; 32],
+    digest: Option<[u8; 32]>,
     model: &std::path::Path,
     draft: Option<DraftLane>,
     step_program: StepProgram,
@@ -2163,13 +2195,35 @@ fn verify(
             return ExitCode::FAILURE;
         }
     };
-    match om_drive::verify_run(run_dir, Digest32(digest), &spec, Some(&attached)) {
-        Ok(v) => {
+    let verified = match digest {
+        Some(d) => om_drive::verify_run(run_dir, Digest32(d), &spec, Some(&attached)).inspect(|v| {
             println!(
                 "om-server: run verified (dir={}, manifest={})",
                 run_dir.display(),
                 v.manifest.digest()
             );
+        }),
+        None => om_drive::verify_unclosed(run_dir, &spec, Some(&attached)).map(|u| {
+            println!(
+                "om-server: unclosed run verified up to its last checkpoint (dir={}, checkpoint={} seq={}, manifest_at_checkpoint={})",
+                run_dir.display(),
+                u.checkpoint_digest,
+                u.checkpoint.seq,
+                u.verified.manifest.digest()
+            );
+            println!(
+                "  checkpoints={} torn_checkpoint_bytes={} bytes_past_checkpoint(inputs,decisions,core,regulator,forward)={:?}",
+                u.checkpoints, u.torn_checkpoint_bytes, u.bytes_past_checkpoint
+            );
+            match &u.fault {
+                Some(f) => println!("  {}", f.trim_end().replace('\n', "\n  ")),
+                None => println!("  fault: none recorded (the run was killed, or the machine stopped)"),
+            }
+            u.verified
+        }),
+    };
+    match verified {
+        Ok(v) => {
             println!(
                 "  inputs={} plans_rerun={} plans_failed_as_logged={} decisions={} core_entries={} regulator_receipts={}",
                 v.inputs,
@@ -2499,7 +2553,7 @@ async fn run(
                 }
             }
             Err(e) => {
-                eprintln!("om-server: cannot write the run record: {e}");
+                eprintln!("om-server: the run did not close: {e}");
                 code = ExitCode::FAILURE;
             }
         }
@@ -2893,6 +2947,7 @@ mod tests {
             sched_policy: "fcfs-lazy-lru",
             ingress: 64,
             faults: Arc::default(),
+            liveness: om_server::engine::Liveness::default(),
         };
         let bound: SocketAddr = "127.0.0.1:9".parse().unwrap();
         let lines = start_lines(bound, "L", &info(2, 1, Some("draft_lane")));
@@ -3102,6 +3157,7 @@ mod tests {
                 sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
                 width_costs: None,
                 restore_points: None,
+                checkpoint_every: 1,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.
@@ -3240,7 +3296,7 @@ mod tests {
             Ok(Command::VerifyRun {
                 engine: EngineName::Reference,
                 run_dir: "/r".into(),
-                manifest_digest: [0xab; 32],
+                manifest_digest: Some([0xab; 32]),
                 model: "/m".into(),
                 draft: None,
                 step_program: StepProgram::Off,

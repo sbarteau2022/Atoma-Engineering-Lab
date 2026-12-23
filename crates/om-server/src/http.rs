@@ -207,7 +207,22 @@ async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Bod
     let method = req.method();
     let resp = match path {
         "/healthz" => match *method {
-            Method::GET | Method::HEAD => text(StatusCode::OK, "ok\n"),
+            // Packet WAL-1 (audit B1 item 5): a server whose engine thread
+            // has ended is not healthy, whatever the edge still answers.
+            Method::GET | Method::HEAD => match engine_stopped(&state) {
+                None => text(StatusCode::OK, "ok\n"),
+                Some(why) => {
+                    let mut resp = Response::new(
+                        Full::new(Bytes::from(format!("engine stopped: {why}\n"))).boxed(),
+                    );
+                    *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                    resp.headers_mut().insert(
+                        CONTENT_TYPE,
+                        HeaderValue::from_static("text/plain; charset=utf-8"),
+                    );
+                    resp
+                }
+            },
             _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/engine" => match *method {
@@ -248,6 +263,15 @@ fn labelled(state: &State, mut resp: Response<Body>) -> Response<Body> {
             .insert("x-om-engine", HeaderValue::from_static(REFERENCE_HEADER));
     }
     resp
+}
+
+/// Why the engine behind the server ended, `None` while it runs or when no
+/// engine is linked (an unlinked server's routes fail with the hole).
+fn engine_stopped(state: &State) -> Option<String> {
+    state
+        .engine
+        .backend_info()
+        .and_then(|b| b.liveness.stopped_why())
 }
 
 fn engine_info(state: &State) -> Response<Body> {
@@ -325,6 +349,9 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     engine["cancel_refusals"] = r.faults.cancel_refusals().into();
     engine["pump_faults"] = r.faults.pump_faults().into();
     engine["lost_faults"] = r.faults.lost_faults().into();
+    let stopped = r.liveness.stopped_why();
+    engine["alive"] = stopped.is_none().into();
+    engine["stopped_why"] = stopped.into();
     engine
 }
 
@@ -937,6 +964,7 @@ mod tests {
             sched_policy: "fcfs-lazy-lru",
             ingress: 4,
             faults,
+            liveness: Default::default(),
         };
         let j = backend_json(&info);
         assert_eq!(j["prefix"], "dag");
