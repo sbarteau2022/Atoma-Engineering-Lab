@@ -5,8 +5,11 @@
 
 Needs two T4 GPUs and the internet. It fetches an open model, serves it with
 llama.cpp on 127.0.0.1, builds om-ple, puts nodocker.py in Docker's place and
-runs scripts/ple/baseline.py, one harness at a time. No task text goes to a
-model provider.
+runs scripts/ple/baseline.py. No task text goes to a model provider.
+
+The harnesses run side by side unless --in-turn is given: two T4s wrote 43
+tokens a second for one request and 110 for four at once (2026-12-23), so
+sharing them costs each harness little and saves most of the GPU hours.
 
 HF_TOKEN is for Google's gated dataset alone, and is dropped once the task is
 on disk. The dataset may not be posted: the notebook must be private, which
@@ -31,7 +34,7 @@ import baseline  # noqa: E402
 KIT = ("https://github.com/google-research/ple", "40357c9")
 MODEL = ("gemma-4-26b", "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/"
          "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf")
-CONTEXT = 262144
+CONTEXT = 393216  # for all requests together; one may have 262144
 SCRATCH = pathlib.Path("/tmp/ple")
 
 
@@ -64,7 +67,7 @@ def side_by_side(*jobs):
 def serve(log):
     server = subprocess.Popen(
         [SCRATCH / "llama" / "bin" / "llama-server", "-m", SCRATCH / "model.gguf", "--alias", MODEL[0],
-         "-ngl", "99", "-c", str(CONTEXT), "-np", "4", "--kv-unified", "-fa", "on", "--jinja",
+         "-ngl", "99", "-c", str(CONTEXT), "-np", "6", "--kv-unified", "-fa", "on", "--jinja",
          "--chat-template-kwargs", '{"enable_thinking":true}', "--metrics",
          "--host", "127.0.0.1", "--port", "8080"], stdout=log, stderr=log)
     for _ in range(600):
@@ -83,9 +86,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--task", default="wind-diaphragm-shear")
     ap.add_argument("--repeats", type=int, default=3)
-    ap.add_argument("--minutes", type=int, default=45)
+    ap.add_argument("--minutes", type=int, default=90)
     ap.add_argument("--hours", type=float, default=8, help="for the runs, setting up not counted")
     ap.add_argument("--arms", default="rust-solo,rust-team,google")
+    ap.add_argument("--in-turn", action="store_true", help="one harness at a time")
     ap.add_argument("--out", type=pathlib.Path, default=pathlib.Path("/kaggle/working/baseline"))
     a = ap.parse_args()
     SCRATCH.mkdir(exist_ok=True)
@@ -116,12 +120,16 @@ def main():
             subprocess.run([sys.executable, baseline.LAB / "scripts" / "ple" / "baseline.py", "--kit", SCRATCH / "kit",
                             "--out", a.out, "--model", MODEL[0], "--base-url", "http://127.0.0.1:8080/v1",
                             "--task", a.task, "--cache", SCRATCH / "dataset", "--minutes", str(a.minutes),
-                            "--arms", a.arms, "--repeats", str(a.repeats), "--in-turn", "--hours", str(a.hours),
-                            # Below the server's whole context, so that a lead has room beside its subagents.
-                            "--window", "150000", "--plain-image"], check=True)
+                            "--arms", a.arms, "--repeats", str(a.repeats), "--hours", str(a.hours),
+                            # Three leads shorten their history at about 100,000 tokens each, which
+                            # leaves room in the server's context for subagents.
+                            "--window", "125000", "--plain-image", *(["--in-turn"] if a.in_turn else [])],
+                           check=True)
         finally:
             server.terminate()
-            subprocess.run(["bash", "-c", f"nvidia-smi; tail -n 60 {SCRATCH}/server.log"], check=False)
+            subprocess.run(["bash", "-c", f"nvidia-smi --query-gpu=memory.used --format=csv; "
+                            f"grep -ciE 'context size|failed to find|n_tokens = 0, trunc' {SCRATCH}/server.log; "
+                            f"grep -E ' [EW] ' {SCRATCH}/server.log | grep -v 'cancel task' | tail -n 25"], check=False)
             subprocess.run(["rm", "-rf", a.out / "venv", a.out / "image"], check=False)
 
 
