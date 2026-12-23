@@ -23,7 +23,11 @@ namespace {
 namespace mx = mlx::core;
 
 mx::Stream stream() { return mx::default_stream(mx::default_device()); }
+#if defined(RT_METAL_TEXT)
+bool on_gpu() { return true; }  // the Metal text capture (rt_mlx_device.h)
+#else
 bool on_gpu() { return mx::default_device() == mx::Device::gpu; }
+#endif
 
 mx::array bf16_of(const std::vector<uint16_t>& bits, const mx::Shape& shape) {
     return mx::view(mx::array(bits.begin(), shape, mx::uint16), mx::bfloat16);
