@@ -234,7 +234,7 @@ struct Run {
 
 // One sequence: the prompt in one plan (chunk = 0) or one token a plan (chunk = 1), then `decode` steps.
 Run run_seq(Driver& d, uint64_t id, const std::vector<uint32_t>& prompt_tokens, bool one_a_plan, uint32_t decode,
-            uint64_t& plan_id) {
+            uint64_t& plan_id, bool read_bytes = true) {
     Run r;
     Seq s;
     s.id = id;
@@ -249,8 +249,10 @@ Run run_seq(Driver& d, uint64_t id, const std::vector<uint32_t>& prompt_tokens, 
         d.advance(b, seqs);
         Seq& q = seqs[0];
         r.emitted.push_back(q.emitted.back());
-        r.state.push_back(state_bytes(d.engine(), q.snap));
-        r.kv.push_back(kv_words(d.engine(), q, q.context_len));
+        if (read_bytes) {  // the FX layout's bytes; a float engine's run reads tokens only
+            r.state.push_back(state_bytes(d.engine(), q.snap));
+            r.kv.push_back(kv_words(d.engine(), q, q.context_len));
+        }
         if (fed < prompt_tokens.size()) {
             q.next.assign(1, prompt_tokens[fed++]);  // the prompt's next token, not the one picked
             continue;
@@ -603,6 +605,23 @@ RT_TEST(a_prefill_equals_its_tokens_one_a_plan) {
     std::fprintf(stderr, "  %zu of %zu steps equal (tokens, %zu K/V words, %zu state bytes at the end)\n", same,
                  whole.emitted.size(), whole.kv.back().size(), whole.state.back().size());
     CHECK(same == whole.emitted.size());
+}
+
+// Not a bit claim: the fixed-point step computes the model the float step computes. The same prompt is fed one token
+// a plan under the library math and under RT_MATH_FIXED, so every step predicts from the same forced inputs, and the
+// picks are counted. The two differ where the float step's own rounding decides a near tie; the count is printed.
+RT_TEST(the_fixed_step_picks_the_float_steps_tokens_on_forced_inputs) {
+    const std::vector<uint32_t> pr = prompt(1717, 40, kVocab);
+    Open of(shard(), RT_MATH_FIXED), ol(shard(), RT_MATH_LIBRARY);
+    Driver f(of.model, kPageTokens, of.factory()), l(ol.model, kPageTokens, ol.factory());
+    uint64_t pf = 0, pl = 0;
+    const Run rf = run_seq(f, 1, pr, true, 0, pf, false), rl = run_seq(l, 1, pr, true, 0, pl, false);
+    CHECK(rf.emitted.size() == pr.size() && rl.emitted.size() == pr.size());
+    size_t same = 0;
+    for (size_t i = 0; i < pr.size() && i < rf.emitted.size() && i < rl.emitted.size(); ++i)
+        same += rf.emitted[i] == rl.emitted[i];
+    std::fprintf(stderr, "  %zu of %zu forced steps pick the float step's token\n", same, pr.size());
+    CHECK(same * 10 >= pr.size() * 9);
 }
 
 // The math is chosen at creation: set_math refuses FIXED on an engine created otherwise, and an engine created FIXED
