@@ -3266,6 +3266,13 @@ Status: **FROZEN 2026-12-22** on the owner's approval (decision card, 23:03Z), b
 - **Statistics.** The unit is the task, paired by task id across arms; §7.5 applies.
 <!-- PREREG:PR-COORD-1:END -->
 
+**Note of 2026-12-23 to PR-COORD-1 (written after its first valid live run; no byte of the frozen block above is changed).**
+- *What ran.* Run 5 (2026-12-23 13:37Z to 19:00Z; `evidence/harness/coord1/run-4/PREREG.txt` sections 1 to 8, `RESULTS.txt`): all five arms, 10 tasks each, every arm on NVIDIA Nemotron 3.5 SVL 120B through `om-server relay`, build main d46c4cc7 with the Landlock-jailed shell. Runs 1 to 4 are void and kept on file (escape to host checkouts; container restart; Beam's daily output cap; the container stopping between session turns).
+- *Valid.* All 50 runs replay to the same chain, both coordinator chains replay, the relay record verifies. No run read or wrote outside its own copy; the jail refused every write to /tmp. Stated deviations: the root guard script never started, and one run's shell loop outlived its run by about 20 minutes (H-04, fixed later in PR 200). Upstream 5xx (mostly NVIDIA content-safety 503s) hit 6 of 10 tasks, so the primary measure is also given over the 4 clean tasks.
+- *Measured.* Tasks passed per million tokens, all tasks / 4 clean tasks: C0-off 0.650 / 1.690, C1-off 0.656 / 1.384, C1-on 0.711 / 1.371, C2-off 0.486 / 1.026, C2-on 0.518 / 0.977. Passes 5, 5, 6, 5, 4 of 10. No difference is distinguishable from noise at n = 10 (at most 3 discordant pairs between any two arms).
+- *Predictions.* H-CO-1, H-CO-2 and H-CO-3 are not supported. Over the clean tasks C1 is below C0, which meets H-CO-1's falsifier as written. But the mechanism barely ran: C1 made 0 redesigns in 20 runs and C2 made 2 in 20, none followed by a pass, because a 600 s run wall ends runs (IdleLimit, TimeBudget) before the stall limit of 3 is reached. So this run does not test stop-and-redesign. The competing prediction holds for C2-off: 35% more tokens than C1-off for the same success.
+- *Next.* Testing the mechanism needs a run wall long enough for stalls to occur, or a lower stall limit, set in a new preregistration before any call, on a build that has PR 200's process-tree fix.
+
 <!-- PREREG:PR-SYS-1:BEGIN -->
 ### PR-SYS-1 — Is the unified system worth more than its parts?
 
