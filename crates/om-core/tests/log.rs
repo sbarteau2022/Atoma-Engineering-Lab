@@ -10,13 +10,13 @@ mod common;
 
 use common::*;
 use om_core::digest::{outputs_digest, request_open_digest};
-use om_core::replay::{compare, Difference};
-use om_core::{CoreLog, Entry, EntryKind, RequestOpen};
-use om_ir::core::{
+use om_core::ir::{
     NotReportedReason, Reported, RequestField, RequestMeasured, RowOutput, SamplingRule, StepField,
     StopReason,
 };
-use om_ir::harness::Digest32;
+use om_core::replay::{compare, Difference};
+use om_core::{CoreLog, Entry, EntryKind, RequestOpen};
+use om_ir::digest::Digest32;
 
 fn open(id: u64, budget: u32) -> RequestOpen {
     RequestOpen {
@@ -156,7 +156,7 @@ fn recording_refuses_what_breaks_a_rule_and_changes_nothing() {
         temperature_bits: 0f32.to_bits(),
         top_p_bits: 1f32.to_bits(),
         top_k: 0,
-        tie: om_ir::core::TieRule::LowestTokenId,
+        tie: om_core::ir::TieRule::LowestTokenId,
     };
     assert!(refused(l.begin(bad)).contains("core.sampling"));
 
@@ -173,7 +173,7 @@ fn recording_refuses_what_breaks_a_rule_and_changes_nothing() {
     unchanged(&l);
     // a step that produces a token though refused
     let mut d = draft(1, 4, 5);
-    d.refusal = Some(om_ir::core::StepRefusal {
+    d.refusal = Some(om_core::ir::StepRefusal {
         hole: om_ir::HoleId::Kernel01,
         operation: None,
     });
@@ -266,7 +266,7 @@ fn a_prefill_chunk_with_no_output_derives_no_token() {
     let mut l = log();
     l.begin(open(1, 5)).unwrap();
     let mut d = draft(0, 1, 0);
-    d.phase = om_ir::core::Phase::PrefillChunk;
+    d.phase = om_engine_ir::ids::Phase::PrefillChunk;
     d.input_tokens = vec![1, 2, 3];
     d.outputs = vec![RowOutput::Unused, RowOutput::Unused, RowOutput::Unused];
     d.logits = Reported::NotReported(NotReportedReason::OnlyFinalRowLogits);
@@ -308,7 +308,7 @@ fn a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_
     // output_tokens is a u32 at a place the receipt documents; find it by
     // decoding the body, editing the typed value, re-encoding.
     let m = forge_and_read(&l, |frames| {
-        let mut body = om_ir::core::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
+        let mut body = om_core::ir::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
         body.output_tokens = 2;
         frames[3] = frame(0x02, body.encode(), frames[3].measured.clone());
     })
@@ -322,7 +322,7 @@ fn a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_
     );
     // a request that claims another step count
     let m = forge_and_read(&l, |frames| {
-        let mut body = om_ir::core::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
+        let mut body = om_core::ir::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
         body.step_count = 4;
         frames[3] = frame(0x02, body.encode(), frames[3].measured.clone());
     })
@@ -330,7 +330,7 @@ fn a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_
     assert!(m.contains("field=step_count"), "{m}");
     // a request that links to the wrong previous request
     let m = forge_and_read(&l, |frames| {
-        let mut body = om_ir::core::RequestDeterministic::decode(&frames[5].body, 0).unwrap();
+        let mut body = om_core::ir::RequestDeterministic::decode(&frames[5].body, 0).unwrap();
         body.previous_request = Digest32([1; 32]);
         frames[5] = frame(0x02, body.encode(), frames[5].measured.clone());
     })
@@ -341,7 +341,7 @@ fn a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_
     );
     // a request that claims more tokens than its budget
     let m = forge_and_read(&l, |frames| {
-        let mut body = om_ir::core::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
+        let mut body = om_core::ir::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
         body.token_budget = 1;
         frames[3] = frame(0x02, body.encode(), frames[3].measured.clone());
     })
@@ -349,7 +349,7 @@ fn a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_
     assert!(m.contains("more tokens than its budget"), "{m}");
     // a request whose opening digest is not the one step 0 links to
     let m = forge_and_read(&l, |frames| {
-        let mut body = om_ir::core::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
+        let mut body = om_core::ir::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
         body.request_digest = Digest32([3; 32]);
         frames[3] = frame(0x02, body.encode(), frames[3].measured.clone());
     })
@@ -360,8 +360,8 @@ fn a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_
     for (field, edit) in [
         (
             RequestField::FirstStep,
-            (|b: &mut om_ir::core::RequestDeterministic| b.first_step = Digest32([4; 32]))
-                as fn(&mut om_ir::core::RequestDeterministic),
+            (|b: &mut om_core::ir::RequestDeterministic| b.first_step = Digest32([4; 32]))
+                as fn(&mut om_core::ir::RequestDeterministic),
         ),
         (RequestField::LastStep, |b| b.last_step = Digest32([4; 32])),
         (RequestField::OutputDigest, |b| {
@@ -380,7 +380,7 @@ fn a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_
         (RequestField::Identity, |b| b.identity = Digest32([4; 32])),
     ] {
         let m = forge_and_read(&l, |frames| {
-            let mut body = om_ir::core::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
+            let mut body = om_core::ir::RequestDeterministic::decode(&frames[3].body, 0).unwrap();
             edit(&mut body);
             frames[3] = frame(0x02, body.encode(), frames[3].measured.clone());
         })
@@ -399,7 +399,7 @@ fn a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_
 fn forged_steps_are_refused_by_the_rule_they_break() {
     let l = two_requests();
     let step_body = |frames: &Vec<Frame>, i: usize| {
-        om_ir::core::StepDeterministic::decode(&frames[i].body, 0).unwrap()
+        om_core::ir::StepDeterministic::decode(&frames[i].body, 0).unwrap()
     };
     // another identity
     let m = forge_and_read(&l, |f| {
@@ -471,7 +471,7 @@ fn forged_steps_are_refused_by_the_rule_they_break() {
     );
     // launch times that do not match the launches
     let m = forge_and_read(&l, |f| {
-        let mut t = om_ir::core::StepMeasured::decode(&f[0].measured, 0).unwrap();
+        let mut t = om_core::ir::StepMeasured::decode(&f[0].measured, 0).unwrap();
         t.launch_times = Reported::Value(vec![]);
         f[0] = frame(0x01, f[0].body.clone(), t.encode());
     })
@@ -555,7 +555,7 @@ fn forged_frame_structure_is_refused() {
         "{m}"
     );
     let mut v = bytes.clone();
-    v[11] = 2;
+    v[11] = 3;
     let m = CoreLog::decode_verified(&v, l.head())
         .unwrap_err()
         .to_string();
@@ -792,9 +792,10 @@ fn bytes_read_per_output_token_is_exact_when_reported_and_says_why_when_not() {
 
 mod kernels {
     use super::*;
+    use om_core::ir::KernelChoice;
     use om_core::KernelBinding;
-    use om_ir::core::{BandId, KernelChoice, OperationId, Phase, VariantId};
-    use om_ir::kernel::{Band, KernelVariant, Operation};
+    use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
+    use om_engine_ir::kernel::{Band, KernelVariant, Operation};
 
     fn band(rows: u32, context: u32) -> BandId {
         Band::of(Phase::Decode, rows, context).unwrap().id()
@@ -840,7 +841,7 @@ mod kernels {
                 s.body().kernels,
                 Reported::Value(binding().get(band(1, 3)).unwrap().to_vec())
             );
-            assert_eq!(s.body().version(), om_ir::core::STEP_KERNELS_VERSION);
+            assert_eq!(s.body().version(), om_core::ir::STEP_KERNELS_VERSION);
         }
         l.finish(
             1,
@@ -950,7 +951,7 @@ mod kernels {
         )
         .unwrap();
         let m = forge_and_read(&l, |f| {
-            let mut b = om_ir::core::StepDeterministic::decode(&f[0].body, 0).unwrap();
+            let mut b = om_core::ir::StepDeterministic::decode(&f[0].body, 0).unwrap();
             b.kernels = Reported::NotReported(NotReportedReason::NoKernelRegistry);
             f[0] = frame(0x01, b.encode(), f[0].measured.clone());
         })

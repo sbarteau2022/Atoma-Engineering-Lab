@@ -15,14 +15,15 @@
 mod common;
 
 use common::*;
+use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{CoreLog, Entry, KernelBinding};
 use om_drive::run::FILE_CORE;
 use om_drive::{verify_run, DraftLane, DraftLength, Driver, EngineSpec, RunRecord};
+use om_engine_ir::ids::{OperationId, Phase, VariantId};
+use om_engine_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
 use om_intel::kernels::{bands_within, bind_bands, needs, Machine, Registry};
 use om_intel::Purpose;
-use om_ir::core::{KernelChoice, NotReportedReason, OperationId, Phase, Reported, VariantId};
-use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use std::fs;
 
 /// The longest context the bands are bound for: past every prompt plus
@@ -173,11 +174,11 @@ fn a_run_that_binds_kernels_names_them_in_every_step_and_verifies() {
             "prefill and decode steps: {phases:?}"
         );
         // (b) The replay reproduces it, kernels and all.
-        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
         // A replay that binds none cannot stand for a run that named them.
         let mut unbound = f.spec.clone();
         unbound.kernels = None;
-        let e = verify_run(&rec.dir, rec.digest, &unbound)
+        let e = verify_run(&rec.dir, rec.digest, &unbound, None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -280,7 +281,7 @@ fn each_step_names_the_kernels_of_its_own_band() {
             }
         }
         assert!(steps > 0 && edge > 0, "steps={steps} edge={edge}");
-        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     }
 }
 
@@ -301,6 +302,10 @@ fn each_step_names_the_kernels_of_its_own_band() {
 /// 17a2cfdde14f92bf1f8e62db0e985551edf8f930ea6e41aa012135a706c76c12,
 /// recurrent=true
 /// 679b7398f75ebd9a1674ddf5914c64ed4c9092f9791861b02631311612b4ab72.
+/// Renewed again, recurrent=true alone, when states came to be digested by
+/// leaves (core log version 2, 2026-12-23); a dense model has no states and
+/// its fold did not move. Previous fold:
+/// 672b84a7e3fdb2f88de65dfd0791313f3b9e5ca36afd84e49a845c69d2974405.
 const UNBOUND_RECEIPTS: [(bool, usize, &str); 2] = [
     (
         false,
@@ -310,7 +315,7 @@ const UNBOUND_RECEIPTS: [(bool, usize, &str); 2] = [
     (
         true,
         195,
-        "672b84a7e3fdb2f88de65dfd0791313f3b9e5ca36afd84e49a845c69d2974405",
+        "f0f49ad5ab5e1d725582c23778cee93f1edde2f0f1b84870ea850256714932a8",
     ),
 ];
 
@@ -349,14 +354,14 @@ fn a_run_that_binds_no_kernels_writes_version_1_byte_for_byte() {
         }
         assert_eq!(log.entries().len(), entries, "recurrent={recurrent}");
         assert_eq!(receipts(&log), pinned, "recurrent={recurrent}");
-        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
         // A record of version 1 replays unbound even under a spec that
         // binds kernels (a run recorded before kernels were bound, verified
         // by today's attach): the record, not the spec, says whether its
         // steps name kernels.
         let mut bound = f.spec.clone();
         bound.kernels = Some(reference_binding(&f, Shape::small()));
-        verify_run(&rec.dir, rec.digest, &bound).unwrap();
+        verify_run(&rec.dir, rec.digest, &bound, None).unwrap();
     }
 }
 
@@ -492,7 +497,7 @@ fn a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows() {
                 accepted += kept_two;
                 rejected += passes - kept_two;
             }
-            verify_run(&rec.dir, rec.digest, &spec).unwrap();
+            verify_run(&rec.dir, rec.digest, &spec, None).unwrap();
         }
     }
     assert!(

@@ -10,7 +10,7 @@
 mod common;
 use common::*;
 use om_drive::{verify_run, Driver, StepKind};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::Request;
 
 /// Four slots: request 1 alone holds two and caches checkpoints in the other
@@ -173,7 +173,7 @@ fn under_page_pressure_a_spilled_run_and_its_checkpoint_come_back_for_a_hit() {
         assert_eq!(store.spilled_pages, on.stats.spilled_pages);
         assert_eq!(store.restored_pages, on.stats.restored_pages);
         assert_eq!(on.tokens, off.tokens, "depth {depth}");
-        let v = verify_run(&on.record.dir, on.record.digest, &f.spec).unwrap();
+        let v = verify_run(&on.record.dir, on.record.digest, &f.spec, None).unwrap();
         assert!(v.plans_rerun > 0);
     }
 }
@@ -213,7 +213,7 @@ fn a_spilled_checkpoint_is_restored_for_a_later_hit_and_the_run_replays() {
         assert_eq!(on.tokens, off.tokens, "depth {depth}");
         // The record replays: the replay spills and restores into a store
         // of its own and every step's result reproduces.
-        let v = verify_run(&on.record.dir, on.record.digest, &f.spec).unwrap();
+        let v = verify_run(&on.record.dir, on.record.digest, &f.spec, None).unwrap();
         assert!(v.plans_rerun > 0);
     }
 }
@@ -333,7 +333,7 @@ fn the_service_attaches_restore_points_and_serves_the_same_tokens() {
     assert_eq!(times.iter().filter(|t| !t.spill).count(), 1);
     assert!(times.iter().all(|t| t.nanos > 0));
     let rec = end.record.expect("a run was written");
-    verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     // The decision log, verified against the manifest, names the same work:
     // the spills, the one restore (for request 4) and request 4's prefix hit.
     let (log, digest) = om_drive::ledger::read_decision_log(&rec.dir).unwrap();

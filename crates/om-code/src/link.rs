@@ -141,17 +141,17 @@
 
 use crate::manifest::{Extern, Workspace};
 use crate::{line_of_starts, render, symbol_id};
-use om_ir::code_graph::{
+use om_harness::ir::code_graph::{
     AbiRole, CodePath, HoleKind as UnitHoleKind, IncludeForm, Language, ParseStatus, PathAttr,
     Place, Span, SymbolKind, UnitFacts, Visibility, MAX_SEGMENT_BYTES,
 };
-use om_ir::code_link::{
+use om_harness::ir::code_link::{
     claimed_bytes, crate_root, hole_bytes, proven_bytes, symbol_cmp, ClaimedLink, CodeGraph,
     FileHole, GraphCrate, GraphSymbol, GraphUnit, HoleKind, Hop, LinkKind, ProvenLink, Reason,
     Site, Standing, TargetKind, UnitStanding, C_FAMILY_PACKAGE, MAX_HOPS, MAX_NAME_BYTES,
     REEXPORT_DEPTH,
 };
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
@@ -2369,9 +2369,9 @@ pub fn link(
 /// The digest of a graph: SHA-256 of `"om-code-graph-v2" 0x00` and its
 /// encoding.
 pub fn graph_digest(g: &CodeGraph) -> Result<Digest32, om_ir::OmError> {
-    Ok(render::sha256(&om_ir::code_link::graph_digest_preimage(
-        &g.encode()?,
-    )))
+    Ok(render::sha256(
+        &om_harness::ir::code_link::graph_digest_preimage(&g.encode()?),
+    ))
 }
 
 /// A text name of a path, for messages.

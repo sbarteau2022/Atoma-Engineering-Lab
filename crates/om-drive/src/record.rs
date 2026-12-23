@@ -59,19 +59,20 @@
 use crate::config::{EngineSpec, Executor};
 use crate::policy::refuse;
 use crate::writer::{LogWriter, State};
-use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
+use om_core::ir::{
+    NotReportedReason, PageRef, Reported, RequestMeasured, RowOutput, SamplingRule, StepMeasured,
+    StopReason,
+};
+use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StateScheme, StepDraft};
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::Band;
 use om_engine_sys::engine::{
     AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm, PAGED_DECODE_BUILT,
 };
-use om_ir::core::{
-    NotReportedReason, PageRef, Phase, Reported, RequestMeasured, RowOutput, SamplingRule,
-    StepMeasured, StopReason,
-};
-use om_ir::harness::Digest32;
-use om_ir::kernel::Band;
-use om_ir::regulator::Mode;
+use om_ir::digest::Digest32;
 use om_ir::HoleId;
 use om_ir::OmError;
+use om_regulator::ir::regulator::Mode;
 use om_sched::abi::{SeqPlan, StepPlan, RT_OK};
 use om_sched::types::{FinishReason, Request, RequestSampling};
 use om_sched::Completion;
@@ -346,7 +347,7 @@ impl Recorder {
             None => (None, None),
         };
         Ok(Recorder {
-            log: LogWriter::open(identity.clone(), binding)?,
+            log: LogWriter::open(identity.clone(), binding, StateScheme::default())?,
             rule,
             identity,
             page_tokens,
@@ -360,9 +361,40 @@ impl Recorder {
         })
     }
 
+    /// Digests states by `states` from the first step on, as the log a replay
+    /// is compared with did. Refused once a request has begun.
+    pub fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
+        let log = self.log.copy()?;
+        if !log.entries().is_empty() || !self.live.is_empty() {
+            return Err(refuse(
+                "drive.record",
+                "the state digest is chosen after the log began",
+                format!("entries={}, live={}", log.entries().len(), self.live.len()),
+            ));
+        }
+        if log.states() != states {
+            self.log = LogWriter::open(self.identity.clone(), log.kernels().cloned(), states)?;
+        }
+        Ok(())
+    }
+
     /// A copy of the log so far. Waits for the writer.
     pub fn log(&self) -> Result<CoreLog, OmError> {
         self.log.copy()
+    }
+
+    /// Packet WAL-1. Queues a checkpoint behind the steps sent so far.
+    pub(crate) fn checkpoint(
+        &self,
+        parts: crate::journal::CheckpointParts,
+        journal: std::sync::Arc<std::sync::Mutex<crate::journal::Journal>>,
+    ) -> Result<(), OmError> {
+        self.log.checkpoint(parts, journal)
+    }
+
+    /// Waits for the writer to finish what was sent so far.
+    pub fn sync(&self) -> Result<(), OmError> {
+        self.log.sync()
     }
 
     pub fn into_log(self) -> Result<CoreLog, OmError> {
@@ -1400,16 +1432,34 @@ impl ForwardLog {
 
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (FIXED_BODY_LEN + 32));
+        out.extend_from_slice(&self.encode_header());
+        out.extend_from_slice(&self.encode_frames(0));
+        out
+    }
+
+    /// The file's header alone (magic, version, mode).
+    pub fn encode_header(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER_LEN);
         out.extend_from_slice(FORWARD_MAGIC);
         out.extend_from_slice(&FORWARD_VERSION.to_le_bytes());
         out.push(mode_tag(self.mode));
-        let mut prev = Digest32::ZERO;
-        for (seq, link) in self.links.iter().enumerate() {
+        out
+    }
+
+    /// The frames of records `from..`, as they stand in the file; empty when
+    /// `from` is at or past the end.
+    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (seq, link) in self.links.iter().enumerate().skip(from) {
+            let prev = if seq == 0 {
+                Digest32::ZERO
+            } else {
+                self.links[seq - 1].digest
+            };
             let body = encode_body(seq as u64, prev, &link.record);
             debug_assert_eq!(sha256(&body), link.digest);
             out.extend_from_slice(&body);
             out.extend_from_slice(&link.digest.0);
-            prev = link.digest;
         }
         out
     }
@@ -1512,8 +1562,8 @@ mod tests {
     //! B2 of `evidence/review/recorder-cache-R15.txt`). No public path makes
     //! a cached digest stale, so the cache itself is poisoned here.
     use super::*;
+    use om_engine_ir::model::Dtype;
     use om_engine_sys::engine::PoolConfig;
-    use om_ir::model::Dtype;
 
     fn engine_and_recorder() -> (Engine, Recorder) {
         let f = crate::writer::common::Fixture::new(false);
@@ -1693,17 +1743,17 @@ mod tests {
     #[test]
     fn kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused() {
         use crate::config::MlxSource;
+        use om_engine_ir::model::Supplied;
         use om_engine_sys::engine::{MlxSettings, MoePath};
         use om_engine_sys::weights::{
             Activation, NormOffsets, TensorNaming, WeightConventions, WeightsDesc,
         };
-        use om_ir::model::Supplied;
         let f = crate::writer::common::Fixture::new(false);
         let one = KernelBinding::new(vec![(
             Band::of(Phase::Decode, 1, 2).unwrap().id(),
-            vec![om_ir::core::KernelChoice {
-                operation: om_ir::kernel::Operation::Position.id(),
-                variant: om_ir::kernel::KernelVariant::MlxRope.id(),
+            vec![om_core::ir::KernelChoice {
+                operation: om_engine_ir::kernel::Operation::Position.id(),
+                variant: om_engine_ir::kernel::KernelVariant::MlxRope.id(),
                 bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
             }],
         )])

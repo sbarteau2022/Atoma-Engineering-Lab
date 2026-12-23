@@ -19,7 +19,7 @@
 //!   descriptor exists.
 
 use crate::abi;
-use om_ir::model::{
+use om_engine_ir::model::{
     Dtype, FfnKind, InjectionSite, LayerDescription, Mixer, ModelDescription, Position, RopeLayout,
     RotaryPairs, Span, Tppe, TppeArm, TppeRadialLaw,
 };
@@ -303,8 +303,8 @@ impl RawModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::core::Fact;
-    use om_ir::model::{
+    use om_engine_ir::fact::Fact;
+    use om_engine_ir::model::{
         Attention, FamilyStatus, Injection, ModelNumerics, Origin, RopeKind, RopeOrigin,
     };
     use std::path::PathBuf;

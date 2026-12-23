@@ -90,10 +90,131 @@ class Scope(unittest.TestCase):
     def test_the_parity_runner_is_native(self):
         self.assertEqual(self.scope("sandbox/mlx-executor/parity/src/main.rs")[1]["native"], "true")
 
+    def test_the_cpp_suites_run_for_what_they_read_and_for_nothing_else(self):
+        self.put("crates/om-server/src/mlx.rs", 'pub const PROVEN_MLX_VERSION: &str = "1";\n')
+        self.commit()
+        for path, want in (("native/rt/a.cpp", "true"), ("scripts/fx/gen_fx_tables.py", "true"),
+                           ("scripts/verify/mlx_cpu_root.sh", "true"), ("crates/om-ir/src/lib.rs", "false"),
+                           ("ONE_MIND.md", "false"), ("crates/om-server/src/mlx.rs", "false")):
+            self.assertEqual(self.scope(path)[1]["native_suites"], want, path)
+        self.put("crates/om-server/src/mlx.rs", 'pub const PROVEN_MLX_VERSION: &str = "2";\n')
+        self.commit()
+        self.assertEqual(self.run_script("--base", "HEAD^1")[1]["native_suites"], "true")
+        self.assertEqual(self.run_script("--full")[1]["native_suites"], "true")
+
+    def test_the_mlx_job_gets_only_the_mlx_crates_in_scope(self):
+        _, out = self.scope("crates/om-server/src/lib.rs")
+        self.assertEqual((out["mlx_packages"], out["mlx_features"]), ("-p om-server", "om-server/mlx"))
+        _, out = self.scope("crates/om-mind/src/lib.rs")
+        self.assertEqual((out["mlx_packages"], out["mlx_features"]), ("", ""))
+
+    def test_readers_are_found_through_folders_native_files_and_other_crates(self):
+        self.put("crates/om-mind/tests/dirs.rs", 'let a = root.join("../../evidence").join("m1/runs");\n'
+                 'let b = "../../native/rt";\n#[path = "../../om-bench/tests/shared/mod.rs"]\nmod shared;\n'
+                 '// "../../evidence/quiet/x"\n')
+        self.commit()
+        for path, want in (("evidence/m1/runs/7/log.bin", True), ("evidence/quiet/x/y", False),
+                           ("native/rt/a.cpp", True), ("crates/om-bench/tests/shared/mod.rs", True),
+                           ("crates/om-bench/src/lib.rs", False)):
+            self.assertEqual("om-mind" in self.scope(path)[0], want, path)
+
+    def test_a_patched_package_touches_the_crates_that_reach_it(self):
+        self.put("Cargo.lock", self.LOCK)
+        self.put("third_party/surrealdb-2.0.0/Cargo.toml", '[package]\nname = "surrealdb"\n')
+        self.commit()
+        self.assertEqual(self.scope("third_party/surrealdb-2.0.0/src/lib.rs")[0], ["om-mind"])
+
     def test_what_no_rule_names_selects_everything(self):
         for path in ("Cargo.lock", ".github/workflows/gate.yml", "scripts/ci/scope.py", "new-place/file"):
             crates, out = self.scope(path)
             self.assertEqual((crates, out["full"]), (sorted(CRATES), "true"), path)
+
+    LOCK = """version = 4
+
+[[package]]
+name = "om-ir"
+version = "0.1.0"
+
+[[package]]
+name = "om-engine-sys"
+version = "0.1.0"
+dependencies = ["om-ir", "cc"]
+
+[[package]]
+name = "om-core"
+version = "0.1.0"
+dependencies = ["om-engine-sys"]
+
+[[package]]
+name = "om-server"
+version = "0.1.0"
+dependencies = ["om-core", "serde"]
+
+[[package]]
+name = "om-mind"
+version = "0.1.0"
+dependencies = ["surrealdb 2.0.0"]
+
+[[package]]
+name = "om-bench"
+version = "0.1.0"
+dependencies = ["om-core"]
+
+[[package]]
+name = "serde"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa"
+dependencies = ["serde_derive"]
+
+[[package]]
+name = "serde_derive"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb"
+
+[[package]]
+name = "cc"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc"
+
+[[package]]
+name = "surrealdb"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd"
+"""
+
+    def lock_change(self, old, new):
+        self.put("Cargo.lock", self.LOCK)
+        self.commit()
+        self.put("Cargo.lock", self.LOCK.replace(old, new))
+        self.commit()
+        r, out = self.run_script("--base", "HEAD^1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(out["touched"]), json.loads(out["crates"]), out["full"]
+
+    def test_a_lock_change_touches_the_crates_that_reach_the_changed_package(self):
+        # serde_derive is reached only through serde, which only om-server uses.
+        touched, crates, full = self.lock_change('checksum = "bb"', 'checksum = "b2"')
+        self.assertEqual((touched, crates, full), (["om-server"], ["om-server"], "false"))
+        # cc is under om-engine-sys, so every crate above it in the lock reaches it too; om-mind and om-ir do not.
+        touched, crates, _ = self.lock_change('version = "1.0.0"\nsource', 'version = "1.0.2"\nsource')
+        self.assertEqual(touched, ["om-bench", "om-core", "om-engine-sys", "om-server"])
+        self.assertEqual(crates, touched)
+
+    def test_a_package_added_or_dropped_touches_its_users_at_either_end(self):
+        touched, _, _ = self.lock_change('dependencies = ["surrealdb 2.0.0"]', 'dependencies = []')
+        self.assertEqual(touched, ["om-mind"])
+        touched, _, _ = self.lock_change('name = "om-bench"\nversion = "0.1.0"\ndependencies = ["om-core"]',
+                                         'name = "om-bench"\nversion = "0.1.0"\ndependencies = ["om-core", "cc"]')
+        self.assertEqual(touched, ["om-bench"])
+
+    def test_a_lock_that_does_not_parse_or_changes_format_selects_everything(self):
+        for old, new in (('version = 4', 'version = 5'), ('version = 4', 'version = 4\n[[patch.unused]]\nname = "z"\n'), ('[[package]]\nname = "cc"', '[[package]\nname = "cc"')):
+            _, crates, full = self.lock_change(old, new)
+            self.assertEqual((crates, full), (sorted(CRATES), "true"), new)
 
     def test_a_deleted_crate_selects_everything(self):
         self.git("rm", "-rq", "crates/om-mind")

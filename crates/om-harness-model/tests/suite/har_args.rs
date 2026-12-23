@@ -12,8 +12,10 @@
 
 use super::common::om_loop_ceiling as om_loop;
 use super::common::*;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{ArgFault, CallRefusal, Disposition, NoticeRole, LOOP_PLAN_VERSION_LIVE};
+use om_harness::ir::harness_loop::{
+    ArgFault, CallRefusal, Disposition, NoticeRole, LOOP_PLAN_VERSION_LIVE,
+};
+use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 
 fn task(dir: &TempDir) -> PathBuf {

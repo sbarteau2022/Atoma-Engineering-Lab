@@ -1,0 +1,10 @@
+commit 2c0d688a1626f591736991a35caa1ec352afcba4872ba73a50b0b880e6677542 start 2026-12-22T20:01:39Z
+41c29e966379087775880c73dce1445728fda788ec8159852955ac4f05231418  /home/user/target-parity/release/sandbox-mlx-executor-parity
+A exit=0 2026-12-22T22:29:29Z
+runner stopped after A; ref (pid kept) and B now run side by side, B started 2026-12-22T23:02:58Z
+B exit=2 2026-12-22T23:51:08Z
+ref resumed (OM_REFERENCE_RESUME=1) 2026-12-23T02:47:15Z after a workspace restart
+ref resumed after restart 2026-12-23T04:25:54Z
+B relaunched after restart 2026-12-23T04:25:54Z
+ref resumed after restart 2026-12-23T05:28:45Z
+B relaunched after restart 2026-12-23T05:28:45Z

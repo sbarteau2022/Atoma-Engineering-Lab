@@ -9,11 +9,11 @@
 //! Provenance: written in this repository (packet HW-1, 2026-12-18).
 
 use super::common::*;
+use om_harness::ir::harness::{Digest32, Dispatch, Ended};
+use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget};
 use om_harness::{Executor, LoopLog, ModelPort, ProcessConfig, ProcessExecutor};
 use om_harness_mcp::{file_sha256, verify_manifest_json};
 use om_harness_model::{HttpConfig, HttpModelPort};
-use om_ir::harness::{Digest32, Dispatch, Ended};
-use om_ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -149,14 +149,24 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
         v
     };
     assert_eq!(names(&out), names(&before));
-    // run.txt: the same lines but the log head.
+    // run.txt: the same lines but the log head, and the `shell-confinement:`
+    // line (finding H-05, 2026-12-23), which states what the build before
+    // did not record: both layers of the shell's confinement. Since then a
+    // call also ends its process tree (finding H-04), so the line is checked
+    // here rather than compared.
     let strip = |t: String| -> Vec<String> {
         t.lines()
-            .filter(|l| !l.starts_with("log_head: "))
+            .filter(|l| !l.starts_with("log_head: ") && !l.starts_with("shell-confinement: "))
             .map(str::to_string)
             .collect()
     };
-    assert_eq!(strip(run_txt(&out)), strip(run_txt(&before)));
+    let now = run_txt(&out);
+    assert_eq!(strip(now.clone()), strip(run_txt(&before)));
+    assert!(
+        now.lines().any(|l| l
+            == "shell-confinement: plan-arguments=unconfined os=none (--unjailed-shell) process-tree=ended-with-each-call"),
+        "{now}"
+    );
 
     // The log of the build before replays to its own head with this build's
     // loop, so its chain is still what this code mints for those inputs.
@@ -178,6 +188,10 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
         env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin:/usr/local/bin".to_vec())],
         max_output_bytes: 1 << 20,
     })
+    .unwrap()
+    // Finding H-04: om-loop's shell ends each call's process tree, and the
+    // executor's identity says so (scheme `-tree-v1`).
+    .supervised()
     .unwrap()
     .identity();
     for e in log_now.entries() {
@@ -605,7 +619,7 @@ fn an_mcp_server_that_is_not_the_pinned_one_or_lacks_the_tool_is_refused_before_
 /// with the reason and path of its first fault and never reaches the server.
 #[test]
 fn a_typed_mcp_tool_is_offered_checked_and_called_through_the_command() {
-    use om_ir::harness_loop::{CallRefusal, ParamType, SchemaWhy};
+    use om_harness::ir::harness_loop::{CallRefusal, ParamType, SchemaWhy};
     use sha2::{Digest as _, Sha256};
     let server = mcp_server_path();
     let digest = file_sha256(&server).unwrap().to_string();
@@ -679,7 +693,7 @@ fn a_typed_mcp_tool_is_offered_checked_and_called_through_the_command() {
     );
     assert_eq!(
         measure.offer.params[2].default,
-        Some(om_ir::harness_loop::ArgValue::Num(b"1.5".to_vec()))
+        Some(om_harness::ir::harness_loop::ArgValue::Num(b"1.5".to_vec()))
     );
     // The model was shown the schema, the default included.
     let first = String::from_utf8(peer.request_body(1)).unwrap();

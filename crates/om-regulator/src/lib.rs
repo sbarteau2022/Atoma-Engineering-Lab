@@ -4,7 +4,7 @@
 //! verdict over enumerated plan options, and the three modes Off, Shadow and
 //! Acting.
 //!
-//! The data and its canonical encoding are in `om_ir::regulator`. This crate
+//! The data and its canonical encoding are in `crate::ir::regulator`. This crate
 //! computes and hashes:
 //!
 //! - [`law`], [`fixed`], [`observe`], [`cordic`]: the law, its Q32.31
@@ -45,9 +45,17 @@
 //!   generated streams or from Elle's synthetic fixture (audit O1). Nothing
 //!   here says how kappa behaves on a real proposer.
 //! - **The weights of F and rho are uncalibrated** and labelled so in their
-//!   type ([`om_ir::regulator::Calibration`]); the costs of an option are the
+//!   type ([`crate::ir::regulator::Calibration`]); the costs of an option are the
 //!   caller's measurements and cannot be checked here. Rho is recorded and
 //!   never read by the law; there is no rho estimator (PR-REG-1).
+//! - **A free-energy speculation decision reads this regulator's belief.**
+//!   Each draft option's `I` and posterior `E[N]` must equal what the
+//!   stream's belief (the acting candidate's, [`learning`]) gives for that
+//!   length, or `decide` refuses (audit R15, F2). So a Decide receipt shows
+//!   the decision read the belief, and replay under another learning or seed
+//!   refuses at the first such receipt. A log with no such decision still
+//!   replays under any learning: the run's manifest has to bind it.
+//!   Other costs (tokens, time, pages) remain the caller's.
 //! - **The drift estimator's θ is unmeasured** (`H-REGULATOR-01`, [`drift`]).
 //!   The formula is built (J-10c). Without θ, `estimate` refuses and decision
 //!   receipts record a widening of zero.
@@ -80,7 +88,9 @@ pub mod fixed;
 pub mod free_energy;
 pub mod hold;
 pub mod holding;
+pub mod ir;
 pub mod law;
+pub mod learning;
 pub mod observe;
 pub mod operator;
 pub mod proposal;
@@ -91,7 +101,7 @@ pub mod select;
 pub mod selection;
 
 pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, LOG_VERSION};
-pub use regulator::{replay, Decided, Proposed, Regulator};
+pub use regulator::{replay, replay_with, Decided, Proposed, Regulator};
 pub use selection::{
     require_receipt, selection_body_digest, Candidate, Controller, Decision, ExplorationShare,
     InitialRule, LosslessReceipt, Reason, SelectionHeader, SelectionLedger, SelectionReceipt,

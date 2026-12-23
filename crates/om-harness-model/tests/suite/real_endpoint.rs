@@ -18,17 +18,17 @@
 //! recorder").
 
 use super::common::*;
+use om_harness::ir::harness::CapabilitySet;
+use om_harness::ir::harness_loop::{
+    Confinement, EntryKind, LoopBudget, LoopOutcome, LoopPlan, LoopPlanParts, LoopTexts, Message,
+    ModelRequest, ParamDecl, ParamType, ProcessTool, RetryPolicy, Sampling, TokenCeiling, ToolDecl,
+    ToolOffer, ToolTarget,
+};
 use om_harness::{
     replay_loop, run_loop, DirStore, Engine, EnginePort, LoopLog, ModelPort, ProcessConfig,
     ProcessExecutor,
 };
 use om_harness_model::{HttpConfig, HttpModelPort, WallClock};
-use om_ir::harness::CapabilitySet;
-use om_ir::harness_loop::{
-    Confinement, EntryKind, LoopBudget, LoopOutcome, LoopPlan, LoopPlanParts, LoopTexts, Message,
-    ModelRequest, ParamDecl, ParamType, ProcessTool, RetryPolicy, Sampling, TokenCeiling, ToolDecl,
-    ToolOffer, ToolTarget,
-};
 
 fn endpoint() -> (String, String, Option<u32>) {
     endpoint_from(|name| std::env::var(name).ok())

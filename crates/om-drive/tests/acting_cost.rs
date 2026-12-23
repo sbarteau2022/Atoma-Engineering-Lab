@@ -4,7 +4,7 @@
 //!
 //! The same workload is driven in `Off` and in `Acting` on the CPU reference
 //! executor, the one executor on which the scheduler points may act today
-//! (`om_ir::regulator::acting_lossless`). Replies are the same tokens in both
+//! (`om_regulator::ir::regulator::acting_lossless`). Replies are the same tokens in both
 //! (G-REG-5), so the two runs differ only in work: engine steps, tokens the
 //! engine was given, pages evicted, requests preempted, and the step on
 //! which each request ended.
@@ -20,7 +20,7 @@
 mod common;
 use common::*;
 use om_drive::{verify_run, Driver, LengthHistory, Outcome};
-use om_ir::regulator::{DecisionPoint, EventBody, Mode, PlanAction};
+use om_regulator::ir::regulator::{DecisionPoint, EventBody, Mode, PlanAction};
 use om_sched::types::{FinishReason, Request};
 use std::collections::BTreeMap;
 
@@ -160,7 +160,7 @@ fn drive_with(
     if history == LengthHistory::InRun {
         // H-5: the record alone says the run read its history (the policy
         // digest), and the replay reproduces every plan and receipt.
-        let v = verify_run(&record.dir, record.digest, &f.spec).unwrap();
+        let v = verify_run(&record.dir, record.digest, &f.spec, None).unwrap();
         assert_eq!(v.plans_rerun as u64, steps, "{name}");
         assert_eq!(v.plans_failed_as_logged, 0, "{name}");
         assert_eq!(v.regulator_receipts as usize, receipts, "{name}");
@@ -449,30 +449,58 @@ fn three_arms(
 /// arrival every 1 and every 3 steps, dense and recurrent) and prints the
 /// totals and the cases that go against H-2.
 fn history_grid(label: &str, seeds: std::ops::RangeInclusive<u64>) -> (Totals, Totals, Totals) {
-    let (mut off_t, mut wh_t, mut in_t) = (Totals::default(), Totals::default(), Totals::default());
-    let (mut cases, mut more_steps, mut more_tokens, mut same) = (0, 0, 0, 0);
+    let mut grid = Vec::new();
     for recurrent in [false, true] {
-        let f = Fixture::new(recurrent);
-        let model = if recurrent { "recurrent" } else { "dense" };
         for seed in seeds.clone() {
             for pages in [28, 40] {
                 for between in [1, 3] {
-                    let (off, wh, inr) = three_arms(&f, model, seed, pages, between);
-                    off_t.add(&off);
-                    wh_t.add(&wh);
-                    in_t.add(&inr);
-                    cases += 1;
-                    if inr.steps > wh.steps {
-                        more_steps += 1;
-                    }
-                    if inr.tokens_in > wh.tokens_in {
-                        more_tokens += 1;
-                    }
-                    if inr.steps == wh.steps && inr.tokens_in == wh.tokens_in {
-                        same += 1;
-                    }
+                    grid.push((recurrent, seed, pages, between));
                 }
             }
+        }
+    }
+    // The cases share nothing, so they run on as many threads as the machine
+    // has; the totals are sums, the same in any order.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let arms: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers.min(grid.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let fixtures = [Fixture::new(false), Fixture::new(true)];
+                    let mut done = Vec::new();
+                    while let Some(&(recurrent, seed, pages, between)) =
+                        grid.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                    {
+                        let f = &fixtures[usize::from(recurrent)];
+                        let model = if recurrent { "recurrent" } else { "dense" };
+                        done.push(three_arms(f, model, seed, pages, between));
+                    }
+                    done
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a case failed"))
+            .collect()
+    });
+    let cases = arms.len();
+    assert_eq!(cases, grid.len(), "every case ran");
+    let (mut off_t, mut wh_t, mut in_t) = (Totals::default(), Totals::default(), Totals::default());
+    let (mut more_steps, mut more_tokens, mut same) = (0, 0, 0);
+    for (off, wh, inr) in &arms {
+        off_t.add(off);
+        wh_t.add(wh);
+        in_t.add(inr);
+        if inr.steps > wh.steps {
+            more_steps += 1;
+        }
+        if inr.tokens_in > wh.tokens_in {
+            more_tokens += 1;
+        }
+        if inr.steps == wh.steps && inr.tokens_in == wh.tokens_in {
+            same += 1;
         }
     }
     println!("LENGTH-HISTORY TOTALS {label}: {cases} cases");

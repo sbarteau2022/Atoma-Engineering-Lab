@@ -18,7 +18,7 @@ mod real_models;
 use real_models::half_split;
 
 use om_discover::{family_of, from_config_json};
-use om_ir::model::{
+use om_engine_ir::model::{
     Attention, Convention, Dtype, FamilyStatus, FfnKind, LayerDescription, LayerKind, Mixer,
     ModelDescription, Origin, Position, RopeKind, RopeOrigin, Span,
 };

@@ -16,9 +16,9 @@ mod common;
 use common::*;
 use http_body_util::BodyExt;
 use hyper::{StatusCode, Version};
+use om_core::ir::StopReason;
 use om_core::{CoreLog, Entry};
-use om_ir::core::StopReason;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::{InputEvent, InputLog};
 use om_server::backend::RegulatorChoice;
 use om_server::reference::ReferenceConfig;
@@ -561,7 +561,7 @@ async fn a_full_waiting_queue_is_a_typed_429_with_retry_after_and_no_request_is_
     let mut reasons: Vec<_> = closed(&core).iter().map(|c| c.1).collect();
     reasons.sort_by_key(|r| format!("{r:?}"));
     assert_eq!(reasons, [StopReason::Budget, StopReason::Cancelled]);
-    om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    verify(&dir.0, rec.digest, &spec).unwrap();
 }
 
 // ---------------------------------------------------- disconnect is cancel
@@ -626,7 +626,7 @@ async fn disconnect_cancels_running_and_waiting_requests(v: Version) {
     assert_eq!(c.len(), 1, "{v:?}");
     assert_eq!((c[0].0, c[0].1), (1, StopReason::Cancelled), "{v:?}");
     assert!(c[0].2 < 65_000, "{v:?}: stopped early, not run out");
-    om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    verify(&dir.0, rec.digest, &spec).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -708,7 +708,7 @@ async fn many_clients_each_get_exactly_one_outcome_and_the_record_holds_them_all
     assert!(c
         .iter()
         .all(|x| matches!(x.1, StopReason::Budget | StopReason::EndToken)));
-    let v = om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    let v = verify(&dir.0, rec.digest, &spec).unwrap();
     assert!(v.plans_rerun > 0);
 }
 
@@ -771,23 +771,26 @@ async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_det
         om_drive::run::FILE_REGULATOR,
         om_drive::run::FILE_FORWARD,
         om_drive::run::FILE_MANIFEST,
+        om_drive::run::FILE_ACTIVATION,
+        // Packet WAL-1: the server writes its record as it goes.
+        om_drive::journal::FILE_CHECKPOINTS,
     ] {
         assert!(rec.dir.join(f).is_file(), "{f}");
     }
-    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 6);
+    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 8);
     assert_eq!(rec.manifest.regulator_mode, Mode::Shadow);
     assert!(rec.manifest.counts.regulator_receipts > 0);
     let (_, core) = read_logs(&rec);
     let c = closed(&core);
     assert_eq!(c.len(), 1);
     assert_eq!((c[0].1, c[0].2), (StopReason::Budget, 800));
-    let v = om_drive::verify_run(&srv.run_dir.0, rec.digest, &srv.spec).unwrap();
+    let v = verify(&srv.run_dir.0, rec.digest, &srv.spec).unwrap();
     assert_eq!(v.manifest, rec.manifest);
     assert!(v.plans_rerun > 0);
 
     // The digest the caller holds is checked: the wrong one is refused.
-    let wrong = om_ir::harness::Digest32([9; 32]);
-    let e = om_drive::verify_run(&srv.run_dir.0, wrong, &srv.spec).unwrap_err();
+    let wrong = om_ir::digest::Digest32([9; 32]);
+    let e = verify(&srv.run_dir.0, wrong, &srv.spec).unwrap_err();
     assert!(
         e.to_string()
             .contains("the manifest is not the one the caller holds"),
@@ -799,7 +802,7 @@ async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_det
     let at = bytes.len() / 2;
     bytes[at] ^= 1;
     std::fs::write(&path, bytes).unwrap();
-    assert!(om_drive::verify_run(&srv.run_dir.0, rec.digest, &srv.spec).is_err());
+    assert!(verify(&srv.run_dir.0, rec.digest, &srv.spec).is_err());
     // Stop the listener (its backend is already gone).
     srv.stop_listener().await;
 }
@@ -838,12 +841,96 @@ async fn the_regulator_is_shadow_by_default_and_can_be_off() {
         assert_eq!(rec.manifest.regulator_mode, mode);
         // Off writes its (empty-handed) receipts too; what differs is the mode
         // the manifest binds, and it verifies either way.
-        om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+        verify(&dir.0, rec.digest, &spec).unwrap();
     }
     assert_eq!(
         ReferenceConfig::default().regulator,
         RegulatorChoice::Shadow
     );
+}
+
+// ------------------------------------------------------------ activation
+
+/// The digest `GET /v1/engine` shows, after one served request, and the run
+/// record the server wrote.
+async fn served_activation(cfg: ReferenceConfig) -> (String, om_drive::Activation) {
+    let srv = start(
+        "activation",
+        Options {
+            reference: cfg,
+            ..Options::default()
+        },
+    )
+    .await;
+    let a = post_json(
+        Version::HTTP_11,
+        srv.addr,
+        "/v1/generate",
+        &generate_body(&prompt(1, 10), 5, false),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::OK);
+    let info = send(Version::HTTP_11, get(srv.addr, "/v1/engine"))
+        .await
+        .json();
+    let shown = info["engine"]["activation_digest"]
+        .as_str()
+        .expect("GET /v1/engine shows the digest")
+        .to_string();
+    let (end, dir, spec) = srv.shutdown().await;
+    let rec = end.record.unwrap();
+    let bound = rec.manifest.activation.expect("a served run records one");
+    assert_eq!(shown, bound.to_string());
+    verify(&dir.0, rec.digest, &spec).unwrap();
+    let bytes = std::fs::read(dir.0.join(om_drive::run::FILE_ACTIVATION)).unwrap();
+    (shown, om_drive::Activation::decode(&bytes).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_served_run_names_its_activation_and_two_starts_name_the_same_one() {
+    // Two starts, in two run directories, at two times.
+    let (first, a) = served_activation(ReferenceConfig::default()).await;
+    let (again, _) = served_activation(ReferenceConfig::default()).await;
+    assert_eq!(first, again);
+    let value = |name: &str| a.get(name).map(|e| e.value.as_str());
+    assert_eq!(value("engine"), Some("reference-executor"));
+    assert!(value("machine").is_some_and(|m| m.contains("memory_bytes=")));
+    assert_eq!(value("engine_build").map(str::len), Some(64));
+    for (name, want) in [
+        ("page_count", "256"),
+        ("max_running", "4"),
+        ("regulator", "shadow"),
+        ("sched_policy", "fcfs-lazy-lru"),
+        ("pipeline_depth", "2"),
+    ] {
+        assert_eq!(value(name), Some(want), "{name}");
+    }
+    // What does not apply to the reference engine is not listed.
+    for name in [
+        "kernel_registry",
+        "accelerator",
+        "width_seeds",
+        "draft",
+        "max_positions",
+    ] {
+        assert_eq!(value(name), None, "{name}");
+    }
+    let (other, b) = served_activation(ReferenceConfig {
+        pages: 128,
+        prefix: om_server::backend::PrefixChoice::Dag,
+        ..ReferenceConfig::default()
+    })
+    .await;
+    assert_ne!(first, other);
+    // The typed index can never have a step planned ahead, so the depth
+    // asked (2) is served as 1.
+    for (name, want) in [
+        ("page_count", "128"),
+        ("prefix", "dag"),
+        ("pipeline_depth", "1"),
+    ] {
+        assert_eq!(b.get(name).map(|e| e.value.as_str()), Some(want), "{name}");
+    }
 }
 
 // ----------------------------------------------------------------- start
@@ -1016,7 +1103,7 @@ async fn under_the_dag_the_chat_route_submits_its_spans_and_reuse_gives_the_repl
     assert_eq!(typed[1], (prepared.request.prompt_tokens.clone(), spans));
     assert_eq!(typed[2].1.len(), 1, "a plain completion is one span");
     assert_eq!(typed[2].1[0].kind, SpanKind::Span);
-    let v_run = om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    let v_run = verify(&dir.0, rec.digest, &spec).unwrap();
     assert_eq!(v_run.served.depth, 1);
 
     let alone = start("dag-chat-alone", dag()).await;
@@ -1123,7 +1210,7 @@ fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end(
         assert_eq!(end.stats.ended, LIVE as u64);
         assert_eq!(end.stats.refused, 0);
         let rec = end.record.unwrap();
-        om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+        verify(&dir.0, rec.digest, &spec).unwrap();
     });
 }
 

@@ -13,7 +13,7 @@ use om_engine_sys::engine::{
     Engine, OverlapStats, PageId, PoolConfig, Sample, SeqPlan, SnapshotId, StateCounts, StateLease,
     StepPlan,
 };
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::path::PathBuf;
 
 const PAGE: usize = 16;
@@ -255,7 +255,7 @@ impl Drive<'_> {
 
 fn digest(real: &Real, lease: &mut StateLease) -> Digest32 {
     real.identity
-        .tag_state_parts(&lease.parts().unwrap())
+        .tag_state_parts(om_core::StateScheme::default(), &lease.parts().unwrap())
         .digest()
 }
 

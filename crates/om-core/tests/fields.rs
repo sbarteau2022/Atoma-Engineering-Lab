@@ -15,14 +15,14 @@ mod common;
 
 use common::*;
 use om_core::digest::{request_receipt_digest, step_digest};
-use om_core::{CoreLog, Entry, RequestOpen};
-use om_ir::core::{
-    BandId, KernelChoice, Launch, LaunchTime, NotReportedReason, OperationId, PageRef, Phase,
-    Reported, RequestDeterministic, RequestField, RequestMeasured, RequestMeasuredField, RowOutput,
-    SamplingRule, StepDeterministic, StepField, StepMeasured, StepMeasuredField, StepRefusal,
-    StopReason, VariantId,
+use om_core::ir::{
+    KernelChoice, Launch, LaunchTime, NotReportedReason, PageRef, Reported, RequestDeterministic,
+    RequestField, RequestMeasured, RequestMeasuredField, RowOutput, SamplingRule,
+    StepDeterministic, StepField, StepMeasured, StepMeasuredField, StepRefusal, StopReason,
 };
-use om_ir::harness::Digest32;
+use om_core::{CoreLog, Entry, RequestOpen};
+use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
+use om_ir::digest::Digest32;
 use om_ir::HoleId;
 
 fn step() -> StepDeterministic {

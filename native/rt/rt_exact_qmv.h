@@ -165,6 +165,21 @@ inline const char* rtex_metal_header() {
     return text;
 }
 
+#define RTEX_CUDA_PRELUDE                                                                                    \
+    "typedef int rtex_i32;\n"                                                                                \
+    "typedef long long rtex_i64;\n"                                                                          \
+    "typedef unsigned long long rtex_u64;\n"                                                                 \
+    "#define RTEX_W 40\n"                                                                                    \
+    "#define RTEX_DEV\n"                                                                                     \
+    "#define RTEX_THR\n"                                                                                     \
+    "#define RTEX_CLZ32(x) ((rtpm_u32)__clz((int)(x)))\n"
+
+// The same for a CUDA kernel (rt_mlx_kernel.h): rtpm_cuda_header() first, then this.
+inline const char* rtex_cuda_header() {
+    static const char* text = RTEX_CUDA_PRELUDE RTEX_SOURCE(RTPM_EMIT_TEXT);
+    return text;
+}
+
 namespace rt {
 
 // The exponent of the windowed integers of one vector of k bfloat16 values: E (the largest biased exponent of a

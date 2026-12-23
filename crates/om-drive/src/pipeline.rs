@@ -14,6 +14,7 @@
 //! implementation that could agree with the first by accident.
 
 use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource, SchedPolicy};
+use crate::journal::{CheckpointParts, Journal};
 use crate::lane::{DraftLane, DraftingPolicy, LaneState, LaneTables};
 use crate::map;
 use crate::policy::{
@@ -23,20 +24,22 @@ use crate::policy::{
 use crate::record::{
     alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
 };
-use om_core::{CoreLog, Identity};
+use om_core::ir::{LayerGeometry, PairLayout, PositionGeometry};
+use om_core::{CoreLog, Identity, StateScheme};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::Phase;
+use om_engine_ir::model::{
+    F32Bits, LayerFacts, ModelFacts, ModelNumerics, PositionFacts, RopeFacts, RopeLayout,
+    RotaryPairs,
+};
+use om_engine_ir::substrate::{Accelerator, Backend, Substrate};
 use om_engine_sys::engine::{Engine, PageId, Pending, PoolConfig, SnapshotId, StepReport};
 use om_intel::kernels::{bind, needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
-use om_ir::core::{Fact, LayerGeometry, PairLayout, Phase, PositionGeometry};
-use om_ir::model::{
-    F32Bits, LayerFacts, ModelFacts, ModelNumerics, PositionFacts, RopeFacts, RopeLayout,
-    RotaryPairs,
-};
-use om_ir::regulator::{Mode, PlanAction, ProposerKey, SeqId, SkipReason, MAX_DRAFTS};
-use om_ir::substrate::{Accelerator, Backend, Substrate};
 use om_ir::HoleId;
 use om_ir::OmError;
+use om_regulator::ir::regulator::{Mode, PlanAction, ProposerKey, SeqId, SkipReason, MAX_DRAFTS};
 use om_regulator::operator::pooled_key;
 use om_regulator::RegulatorLog;
 use om_sched::abi::{PageRef, SnapRef, StepPlan, StepResult, RT_OK, RT_UNSUPPORTED};
@@ -47,6 +50,7 @@ use om_sched::{Completion, Decision, DecisionLog, InputLog, NoAhead, Output, Sch
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// How many whole-step failures the pipeline remembers the text of. More
 /// would grow with the run; the ones that fall out are counted
@@ -111,6 +115,10 @@ pub(crate) struct Pipeline {
     pub engine: Engine,
     /// Packet SC-4. What a step's logged cost is.
     step_cost: crate::config::StepCost,
+    /// Packet INT-4. Written into the run directory with the logs.
+    width_seeds: Option<crate::width::WidthSeeds>,
+    /// Packet INT-5. Likewise.
+    activation: Option<crate::activation::Activation>,
     rec: Recorder,
     pub inputs: InputLog,
     pub decisions: DecisionLog,
@@ -147,6 +155,18 @@ pub(crate) struct Pipeline {
     /// Stage OFF. Where evicted checkpoints are spilled and restored from,
     /// once attached ([`Pipeline::attach_restore_points`]).
     restore: Option<crate::restore::RestoreStore>,
+    /// Packet WAL-1. The run's journal, once attached
+    /// ([`Pipeline::attach_journal`]).
+    journal: Option<JournalSide>,
+}
+
+/// Packet WAL-1. The driver's side of the journal: what it has handed the
+/// writer so far.
+struct JournalSide {
+    journal: Arc<Mutex<Journal>>,
+    /// Frames of the inputs, decisions, regulator and forward logs already
+    /// handed over.
+    sent: [usize; 4],
 }
 
 /// Builds the engine a configuration describes and checks it against the
@@ -372,6 +392,13 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
         ));
     }
     check_depth(cfg)?;
+    if cfg.width_seeds.is_some() && cfg.sched_policy != SchedPolicy::FcfsLaneWidth {
+        return Err(refuse(
+            "drive.open",
+            "width seeds are read by the width policy only",
+            format!("sched_policy={:?}", cfg.sched_policy),
+        ));
+    }
     if cfg.regulator.max_entries() < cfg.sched.max_running {
         return Err(refuse(
             "drive.open",
@@ -535,6 +562,7 @@ impl Pipeline {
                 &cfg.regulator,
                 cfg.sched.max_running,
                 Rc::clone(&shared),
+                cfg.width_seeds.as_ref(),
             )?);
         }
         let (core, applied) = SchedulerCore::open(cfg.sched.clone(), pages, snaps, policy)?;
@@ -554,6 +582,8 @@ impl Pipeline {
             shared,
             engine,
             step_cost: cfg.step_cost.clone(),
+            width_seeds: cfg.width_seeds.clone(),
+            activation: cfg.activation.clone(),
             rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick, kernels)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
@@ -573,6 +603,7 @@ impl Pipeline {
             failures_lost: 0,
             dead: None,
             restore: None,
+            journal: None,
         };
         p.keep(&applied)?;
         Ok(p)
@@ -717,6 +748,137 @@ impl Pipeline {
         }
         self.restore = Some(crate::restore::RestoreStore::open(dir)?);
         Ok(())
+    }
+
+    /// Packet WAL-1. Starts writing the run into `dir` as it goes (see
+    /// [`crate::journal`]): creates the files with their headers and takes
+    /// the first checkpoint, of the logs as they stand (the Open). Refused
+    /// after the first step, a second time, or on a directory that is not
+    /// empty.
+    pub fn attach_journal(
+        &mut self,
+        dir: &std::path::Path,
+        ms_per_tick: u32,
+    ) -> Result<(), OmError> {
+        if self.journal.is_some() {
+            return Err(refuse("drive.journal", "the run already has a journal", ""));
+        }
+        if self.inputs.len() != 1 {
+            return Err(refuse(
+                "drive.journal",
+                "a journal is attached before anything but the Open is applied",
+                format!("inputs={}", self.inputs.len()),
+            ));
+        }
+        let regulator = self.regulator_log().ok_or_else(|| {
+            refuse(
+                "drive.journal",
+                "a replay has no live regulator log to write",
+                "",
+            )
+        })?;
+        let core = self.rec.log()?;
+        let headers = [
+            InputLog::encode_header(),
+            DecisionLog::encode_header(),
+            core.encode_header(),
+            regulator.encode_header(),
+            self.forward.encode_header(),
+        ];
+        let mut extra = Vec::new();
+        if let Some(seeds) = &self.width_seeds {
+            extra.push((crate::run::FILE_WIDTH_SEEDS, seeds.encode()));
+        }
+        if let Some(a) = &self.activation {
+            extra.push((crate::run::FILE_ACTIVATION, a.encode()));
+        }
+        let journal = Journal::create(dir, headers, &extra)?;
+        self.journal = Some(JournalSide {
+            journal: Arc::new(Mutex::new(journal)),
+            sent: [0; 4],
+        });
+        self.checkpoint(ms_per_tick)?;
+        self.rec.sync()
+    }
+
+    /// Packet WAL-1. Hands the writer the frames gained since the last
+    /// checkpoint and queues a checkpoint behind them. Nothing without a
+    /// journal.
+    pub fn checkpoint(&mut self, ms_per_tick: u32) -> Result<(), OmError> {
+        let Some(side) = &self.journal else {
+            return Ok(());
+        };
+        let shared = self.shared.borrow();
+        let RegSide::Live { log: reg, .. } = &shared.reg else {
+            return Err(refuse(
+                "drive.journal",
+                "a replay has no live regulator log to write",
+                "",
+            ));
+        };
+        let parts = CheckpointParts {
+            tails: [
+                self.inputs.encode_frames(side.sent[0]),
+                self.decisions.encode_frames(side.sent[1]),
+                reg.encode_frames(side.sent[2]),
+                self.forward.encode_frames(side.sent[3]),
+            ],
+            counts: [
+                self.inputs.len() as u64,
+                self.decisions.len() as u64,
+                reg.receipts().len() as u64,
+                self.forward.len() as u64,
+            ],
+            heads: [
+                self.inputs.head(),
+                self.decisions.head(),
+                reg.head(),
+                self.forward.head(),
+            ],
+            sched_policy: self.core.policy_digest(),
+            regulator_policy: om_regulator::policy_digest(reg.policy()),
+            regulator_mode: reg.policy().mode(),
+            ms_per_tick,
+            activation: self
+                .activation
+                .as_ref()
+                .map(crate::activation::Activation::digest),
+        };
+        let sent = [
+            self.inputs.len(),
+            self.decisions.len(),
+            reg.receipts().len(),
+            self.forward.len(),
+        ];
+        drop(shared);
+        let journal = Arc::clone(&side.journal);
+        self.rec.checkpoint(parts, journal)?;
+        if let Some(side) = &mut self.journal {
+            side.sent = sent;
+        }
+        Ok(())
+    }
+
+    /// Refuses a pipeline stopped by a fault: its logs are not a run to close.
+    pub(crate) fn alive_for_finish(&self) -> Result<(), OmError> {
+        if let Some(why) = &self.dead {
+            return Err(refuse(
+                "drive.finish",
+                "the driver stopped after a fault",
+                format!("fault=\"{why}\""),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Packet WAL-1. The journal, when one is attached.
+    pub(crate) fn journal(&self) -> Option<Arc<Mutex<Journal>>> {
+        self.journal.as_ref().map(|s| Arc::clone(&s.journal))
+    }
+
+    /// Packet WAL-1. Waits for every checkpoint queued so far to be on disk.
+    pub fn sync_journal(&self) -> Result<(), OmError> {
+        self.rec.sync()
     }
 
     /// Stage OFF. The store, when one is attached.
@@ -935,8 +1097,8 @@ impl Pipeline {
         Ok(out)
     }
 
-    /// Asks [`speculation_options`]. Purpose is verify: this driver runs the
-    /// reference oracle, and serving has no throughput kernel.
+    /// Asks [`speculation_options`]. Purpose is verify, which binds only
+    /// oracle entries; the served kernels are bound at attach, not here.
     ///
     /// A verify step (drafts, packet B1-LANE) is not enumerated: the draft
     /// lane chose its drafts on its own regulator key before the step was
@@ -1037,6 +1199,12 @@ impl Pipeline {
 
     /// Runs `plan` on the engine and derives the scheduler's result. Nothing
     /// is recorded yet. An `Err` is a broken engine contract. Depth 1 only:
+    /// A replay digests states as the recorded core log did, whatever new
+    /// logs use. Refused once a request has begun.
+    pub(crate) fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
+        self.rec.record_states_as(states)
+    }
+
     /// [`Pipeline::submit`] then [`Pipeline::finish`]. The test seam's
     /// fault-injected runs use it.
     #[cfg(feature = "test-seam")]
@@ -1327,7 +1495,7 @@ impl Pipeline {
                     };
                     self.keep_failure(plan.plan_id(), report.status, text);
                 }
-                let receipt = om_ir::harness::Digest32(report.receipt_sha256);
+                let receipt = om_ir::digest::Digest32(report.receipt_sha256);
                 for (s, got) in plan.seqs().iter().zip(&report.seqs) {
                     let seq = SeqId(s.seq_id);
                     self.shared.borrow_mut().reg.event(|r| {
@@ -1397,7 +1565,7 @@ impl Pipeline {
             ));
         }
         let got = &report.seqs[i];
-        let receipt = om_ir::harness::Digest32(report.receipt_sha256);
+        let receipt = om_ir::digest::Digest32(report.receipt_sha256);
         let drafted = p.tokens.len() as u32;
         let seq = SeqId(p.seq);
         let mut sh = self.shared.borrow_mut();
@@ -1509,6 +1677,8 @@ impl Pipeline {
             forward,
             pending_forward,
             dead,
+            width_seeds,
+            activation,
             ..
         } = self;
         if !pending_forward.is_empty() {
@@ -1553,6 +1723,8 @@ impl Pipeline {
             regulator,
             forward,
             sched_policy,
+            width_seeds,
+            activation,
         })
     }
 }
@@ -1564,7 +1736,9 @@ pub(crate) struct Logs {
     pub core: CoreLog,
     pub regulator: RegulatorLog,
     pub forward: ForwardLog,
-    pub sched_policy: om_ir::harness::Digest32,
+    pub sched_policy: om_ir::digest::Digest32,
+    pub width_seeds: Option<crate::width::WidthSeeds>,
+    pub activation: Option<crate::activation::Activation>,
 }
 
 /// Result of deriving or supplying a model's kernel needs: either the list

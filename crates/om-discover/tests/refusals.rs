@@ -12,7 +12,7 @@
 //! IR-A-ADAPT-01, stage I7)").
 
 use om_discover::from_config_json;
-use om_ir::model::{Mixer, Position};
+use om_engine_ir::model::{Mixer, Position};
 use serde_json::{json, Value};
 
 const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");

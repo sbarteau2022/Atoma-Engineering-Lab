@@ -38,13 +38,13 @@
 //!   choice with this selector as its tie-break, for a caller that holds the
 //!   bounds of each option.
 
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
 use std::collections::BTreeSet;
 use std::fmt;
 
 /// The one resource a call is denominated in: the cost denominations of a
-/// regulator option (`om_ir::regulator::PlanCost`). Two units are never
+/// regulator option (`crate::ir::regulator::PlanCost`). Two units are never
 /// compared or added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ResourceUnit {

@@ -203,6 +203,21 @@ pub fn attached(dir: &Dir) -> (om_core::Identity, EngineSpec) {
         .unwrap_or_else(|e| panic!("attach: {e}"))
 }
 
+/// `verify_run` as `verify-run --engine reference` makes it of a run the
+/// server wrote: under the attached part of the activation computed now.
+pub fn verify(
+    dir: &Path,
+    digest: om_ir::digest::Digest32,
+    spec: &EngineSpec,
+) -> Result<om_drive::Verified, om_ir::OmError> {
+    om_drive::verify_run(
+        dir,
+        digest,
+        spec,
+        Some(&om_server::reference::attached_entries()?),
+    )
+}
+
 /// A running reference-backed server on a loopback port.
 pub struct Running {
     pub addr: SocketAddr,
@@ -437,7 +452,7 @@ pub fn oracle(
     let drive = DriveConfig {
         sched: om_server::reference::scheduler_config(spec, cfg),
         regulator: om_drive::regulator_policy(
-            om_ir::regulator::Mode::Shadow,
+            om_regulator::ir::regulator::Mode::Shadow,
             cfg.max_running,
             om_drive::unit_weights().unwrap(),
         )
@@ -447,6 +462,8 @@ pub fn oracle(
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
+        width_seeds: None,
+        activation: None,
     };
     let mut d = Driver::open(drive, spec, identity.clone()).unwrap();
     d.submit(SchedRequest {

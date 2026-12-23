@@ -1,0 +1,27 @@
+=== test_pmath
+PASS the_cpp_twin_gives_the_digests_of_the_rust_crate
+PASS special_values
+2 tests, 0 failures
+=== test_exact_qmv
+PASS int64_to_float_rounds_to_nearest_even
+PASS ldexp_is_exact_or_a_signed_zero
+PASS pack_reads_a_bf16_as_its_windowed_integer
+  bits=8 k=1024: 288 of 288 correctly rounded, worst error/bound 0.994
+  bits=8 k=3584: 288 of 288 correctly rounded, worst error/bound 0.994
+  bits=8 k=2048: 288 of 288 correctly rounded, worst error/bound 0.996
+  bits=4 k=1024: 288 of 288 correctly rounded, worst error/bound 0.995
+  bits=4 k=3584: 288 of 288 correctly rounded, worst error/bound 0.989
+  bits=4 k=2048: 288 of 288 correctly rounded, worst error/bound 0.996
+PASS error_against_long_double
+PASS group_sum_is_order_free
+PASS a_vector_alone_equals_it_among_others
+PASS a_nonfinite_input_makes_its_vector_nan
+  digest 0b0cef958b9c7fe7
+PASS the_digest_of_the_fixed_cases
+PASS refusals_name_the_hole
+9 tests, 0 failures
+
+=== summary: 2 passed, 0 failed
+  PASS test_pmath
+  PASS test_exact_qmv
+  MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows

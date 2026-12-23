@@ -4,7 +4,7 @@
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
 use crate::common::{parsed, slice};
-use om_ir::code_graph::{HoleKind, Place, UnitFacts};
+use om_harness::ir::code_graph::{HoleKind, Place, UnitFacts};
 
 fn paths(f: &UnitFacts, place: &Place) -> Vec<String> {
     f.references
@@ -144,11 +144,11 @@ fn macros_rules_definitions_are_symbols_whose_bodies_are_holes() {
     assert_eq!(f.symbols[0].name, b"m");
     assert_eq!(
         f.symbols[0].visibility,
-        om_ir::code_graph::Visibility::Public
+        om_harness::ir::code_graph::Visibility::Public
     );
     assert_eq!(
         f.symbols[1].visibility,
-        om_ir::code_graph::Visibility::Private
+        om_harness::ir::code_graph::Visibility::Private
     );
     assert!(f.references.is_empty());
 }

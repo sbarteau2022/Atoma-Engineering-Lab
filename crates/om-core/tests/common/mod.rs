@@ -10,17 +10,18 @@
 #![allow(dead_code)]
 
 use om_core::digest::tagged;
-use om_core::{Attach, GeometryExtras, Identity, ModelSource, RequestClose, StepDraft};
-use om_ir::core::{
-    AdapterDigest, BandId, ElementTypes, Fact, KernelFamily, Launch, MathClass, NotReportedReason,
-    NumericProfile, OperationId, PageRef, Phase, Reported, RowOutput, StepMeasured, VariantId,
-    WeightFormat,
+use om_core::ir::{
+    AdapterDigest, ElementTypes, KernelFamily, Launch, MathClass, NotReportedReason,
+    NumericProfile, PageRef, Reported, RowOutput, StepMeasured, WeightFormat,
 };
-use om_ir::harness::Digest32;
-use om_ir::model::{
+use om_core::{Attach, GeometryExtras, Identity, ModelSource, RequestClose, StepDraft};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
+use om_engine_ir::model::{
     Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
     ModelNumerics, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };
+use om_ir::digest::Digest32;
 use om_ir::text::{
     AddedToken, Merge, ModelKind, NormalizerStep, PreTokenizerStep, SplitPattern, Template,
     TemplateParts, Vocabulary, VocabularyParts,
@@ -324,11 +325,11 @@ pub fn measured(wall: u64) -> StepMeasured {
         encode_ns: wall / 2,
         gpu_ns: Reported::Value(wall / 3),
         launch_times: Reported::Value(vec![
-            om_ir::core::LaunchTime {
+            om_core::ir::LaunchTime {
                 gpu_ns: 1,
                 encode_ns: 2,
             },
-            om_ir::core::LaunchTime {
+            om_core::ir::LaunchTime {
                 gpu_ns: 3,
                 encode_ns: 4,
             },
@@ -336,7 +337,7 @@ pub fn measured(wall: u64) -> StepMeasured {
     }
 }
 
-pub fn close(stop: om_ir::core::StopReason) -> RequestClose {
+pub fn close(stop: om_core::ir::StopReason) -> RequestClose {
     RequestClose {
         stop,
         pages_published: vec![PageRef {
@@ -390,7 +391,7 @@ pub fn split(bytes: &[u8]) -> (Vec<u8>, Vec<Frame>) {
 /// independent statement of the documented scheme: what a forger who knows the
 /// scheme can do.
 pub fn reassemble(header: &[u8], identity: Digest32, frames: &[Frame]) -> (Vec<u8>, Digest32) {
-    let mut h = tagged("om-core-log-start-v1");
+    let mut h = tagged("om-core-log-start-v2");
     h.update(identity.0);
     let mut link: [u8; 32] = h.finalize().into();
     let mut out = header.to_vec();

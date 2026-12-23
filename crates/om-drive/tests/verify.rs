@@ -8,12 +8,14 @@
 mod common;
 use common::*;
 use om_drive::run::{
-    RunManifest, FILE_CORE, FILE_DECISIONS, FILE_FORWARD, FILE_INPUTS, FILE_MANIFEST,
-    FILE_REGULATOR,
+    verify_run_with, ForwardEnv, RunManifest, FILE_CORE, FILE_DECISIONS, FILE_FORWARD, FILE_INPUTS,
+    FILE_MANIFEST, FILE_REGULATOR,
 };
 use om_drive::verify_run;
-use om_ir::harness::Digest32;
-use om_ir::regulator::Mode;
+use om_ir::digest::Digest32;
+use om_ir::error::OmError;
+use om_ir::HoleId;
+use om_regulator::ir::regulator::Mode;
 use std::fs;
 
 const FILES: [&str; 6] = [
@@ -40,7 +42,7 @@ fn small(f: &Fixture, mode: Mode, name: &str) -> Run {
 fn a_fresh_run_verifies_and_says_what_it_checked() {
     let f = Fixture::new(false);
     let run = small(&f, Mode::Shadow, "v-fresh");
-    let v = verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    let v = verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
     assert_eq!(v.manifest, run.record.manifest);
     assert_eq!(v.plans_rerun as u64, run.steps);
     assert_eq!(v.plans_failed_as_logged, 0);
@@ -56,10 +58,77 @@ fn a_fresh_run_verifies_and_says_what_it_checked() {
         &om_drive::run::MANIFEST_VERSION.to_le_bytes()
     );
     // Wrong digest held: refused, naming the manifest.
-    let e = verify_run(&run.record.dir, Digest32([7; 32]), &f.spec)
+    let e = verify_run(&run.record.dir, Digest32([7; 32]), &f.spec, None)
         .unwrap_err()
         .to_string();
     assert!(e.contains(FILE_MANIFEST) && e.contains("offset="), "{e}");
+}
+
+/// A run made by the build at 2cf26053, before states were digested by leaves
+/// and before a run recorded its activation (manifest version 2)
+/// (`small` over `Fixture::new(true)`, copied file for file). It must verify
+/// for as long as version 1 is read: the replay digests its states as the run
+/// did. The same requests run today give the same steps but for the state
+/// digests, so the two logs are never compared as if they were one version.
+#[test]
+fn a_run_recorded_with_version_1_state_digests_still_verifies() {
+    let f = Fixture::new(true);
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/run-core-log-v1");
+    let mut held = [0u8; 32];
+    let hex = "f61d89cd76f4782e0633f2d9e6db2624ab291ac289ca635f68b4718b37ff19a2";
+    for (i, b) in held.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+    }
+    // The forward log records what the build links. That build linked no MLX,
+    // so it had no accelerator probe; a build with one replays it as that one.
+    let mut env = ForwardEnv::shipped().unwrap();
+    env.accelerator = Err(OmError::hole(HoleId::Accel01));
+    let v = verify_run_with(&dir, Digest32(held), &f.spec, &env).unwrap();
+    assert_eq!((v.manifest.version, v.manifest.activation), (2, None));
+    // A server states what it runs under; the run is too old to have said.
+    match (
+        om_engine_sys::describe_accelerator(),
+        verify_run(&dir, Digest32(held), &f.spec, Some(&[])),
+    ) {
+        (Err(OmError::Hole { .. }), got) => assert_eq!(got.unwrap().manifest, v.manifest),
+        // Past the activation, and refused at the forward log of another build.
+        (_, got) => {
+            let e = got.unwrap_err().to_string();
+            assert!(e.contains("hole does not reproduce"), "{e}");
+        }
+    }
+    let core = |dir: &std::path::Path, head| {
+        let bytes = fs::read(dir.join(FILE_CORE)).unwrap();
+        let log = om_core::CoreLog::decode_verified(&bytes, head).unwrap();
+        assert_eq!(log.encode().unwrap(), bytes);
+        (bytes[11], log)
+    };
+    let (version, old) = core(&dir, v.manifest.heads.core);
+    assert_eq!((version, old.states()), (1, om_core::StateScheme::Whole));
+
+    let run = small(&f, Mode::Shadow, "v-again");
+    let (version, new) = core(&run.record.dir, run.record.manifest.heads.core);
+    assert_eq!((version, new.states()), (2, om_core::StateScheme::Leaves));
+    let states = |log: &om_core::CoreLog| -> Vec<_> {
+        let steps = log.entries().iter().filter_map(|e| match e {
+            om_core::Entry::Step(s) => Some(s.body().state_after.clone()),
+            om_core::Entry::Request(_) => None,
+        });
+        steps.collect()
+    };
+    let (a, b) = (states(&old), states(&new));
+    assert_eq!(a.len(), b.len());
+    assert!(!a.is_empty() && a.iter().zip(&b).all(|(x, y)| x != y));
+    let e = om_core::replay::compare(&old, &new)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("digest their states differently"), "{e}");
+
+    // The version byte alone, changed to the other known version: refused.
+    let mut forged = fs::read(dir.join(FILE_CORE)).unwrap();
+    forged[11] = 2;
+    assert!(om_core::CoreLog::decode_verified(&forged, v.manifest.heads.core).is_err());
 }
 
 fn names_file_and_position(e: &str, file: &str) -> bool {
@@ -82,45 +151,67 @@ fn names_file_and_position(e: &str, file: &str) -> bool {
 /// how many flips were tried per file.
 fn sweep(f: &Fixture, run: &Run, stride: usize) -> Vec<(String, usize)> {
     let scratch = Dir::new("v-sweep");
-    let work = scratch.file("run");
-    fs::create_dir_all(&work).unwrap();
-    for name in FILES {
-        fs::copy(run.record.dir.join(name), work.join(name)).unwrap();
-    }
+    let copy = |folder: &str| {
+        let work = scratch.file(folder);
+        fs::create_dir_all(&work).unwrap();
+        for name in FILES {
+            fs::copy(run.record.dir.join(name), work.join(name)).unwrap();
+        }
+        work
+    };
+    // One copy of the run a thread, every `threads`-th flip each.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let copies: Vec<_> = (0..threads).map(|t| copy(&format!("run{t}"))).collect();
+    let (digest, spec) = (run.record.digest, &f.spec);
     let mut tried = Vec::new();
     for name in FILES {
-        let path = work.join(name);
-        let original = fs::read(&path).unwrap();
-        let mut n = 0;
-        let mut bad: Vec<String> = Vec::new();
-        let mut at = 0;
-        while at < original.len() {
-            let mut flipped = original.clone();
-            flipped[at] ^= 1 << (at % 8);
-            fs::write(&path, &flipped).unwrap();
-            match verify_run(&work, run.record.digest, &f.spec) {
-                Ok(_) => bad.push(format!("{name}@{at}: verified a flipped bit")),
-                Err(e) => {
-                    let e = e.to_string();
-                    if !names_file_and_position(&e, name) {
-                        bad.push(format!("{name}@{at}: {e}"));
-                    }
-                }
-            }
-            n += 1;
-            at += stride;
-        }
-        fs::write(&path, &original).unwrap();
+        let original = fs::read(run.record.dir.join(name)).unwrap();
+        let flips: Vec<usize> = (0..original.len()).step_by(stride).collect();
+        let bad: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = copies
+                .iter()
+                .enumerate()
+                .map(|(t, work)| {
+                    let (original, flips) = (&original, &flips);
+                    scope.spawn(move || {
+                        let path = work.join(name);
+                        let mut bad = Vec::new();
+                        for &at in flips.iter().skip(t).step_by(threads) {
+                            let mut flipped = original.clone();
+                            flipped[at] ^= 1 << (at % 8);
+                            fs::write(&path, &flipped).unwrap();
+                            match verify_run(work, digest, spec, None) {
+                                Ok(_) => bad.push(format!("{name}@{at}: verified a flipped bit")),
+                                Err(e) => {
+                                    let e = e.to_string();
+                                    if !names_file_and_position(&e, name) {
+                                        bad.push(format!("{name}@{at}: {e}"));
+                                    }
+                                }
+                            }
+                        }
+                        fs::write(&path, original).unwrap();
+                        bad
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().expect("a flip panicked"))
+                .collect()
+        });
         assert!(
             bad.is_empty(),
             "{} failures, first: {:?}",
             bad.len(),
             &bad[..bad.len().min(3)]
         );
-        tried.push((name.to_string(), n));
+        tried.push((name.to_string(), flips.len()));
     }
     // Restored, it verifies again.
-    verify_run(&work, run.record.digest, &f.spec).unwrap();
+    for work in &copies {
+        verify_run(work, digest, spec, None).unwrap();
+    }
     tried
 }
 
@@ -167,7 +258,7 @@ fn swapping_two_heads_in_the_manifest_is_refused() {
             swapped.swap(head(a) + k, head(b) + k);
         }
         fs::write(&path, &swapped).unwrap();
-        let e = verify_run(&work, run.record.digest, &f.spec)
+        let e = verify_run(&work, run.record.digest, &f.spec, None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -190,14 +281,14 @@ fn swapping_two_heads_in_the_manifest_is_refused() {
         m.heads.core = heads[2];
         m.heads.regulator = heads[3];
         fs::write(&path, m.encode()).unwrap();
-        let e = verify_run(&work, m.digest(), &f.spec)
+        let e = verify_run(&work, m.digest(), &f.spec, None)
             .unwrap_err()
             .to_string();
         let first = [FILE_INPUTS, FILE_DECISIONS, FILE_CORE, FILE_REGULATOR][a.min(b)];
         assert!(e.contains(first), "{a}<->{b}: expected {first}: {e}");
     }
     fs::write(&path, &original).unwrap();
-    verify_run(&work, run.record.digest, &f.spec).unwrap();
+    verify_run(&work, run.record.digest, &f.spec, None).unwrap();
 }
 
 #[test]
@@ -213,7 +304,7 @@ fn the_other_manifest_fields_are_checked_against_the_logs() {
     let good = run.record.manifest;
     let try_with = |m: RunManifest| {
         fs::write(work.join(FILE_MANIFEST), m.encode()).unwrap();
-        verify_run(&work, m.digest(), &f.spec)
+        verify_run(&work, m.digest(), &f.spec, None)
             .unwrap_err()
             .to_string()
     };
@@ -245,7 +336,7 @@ fn the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter() {
     run_checked(&mut d).unwrap();
     let dir = Dir::new("v-tick");
     let rec = d.finish(&dir.file("run")).unwrap();
-    verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     // The core log holds (40 - 0) * 10 ms for request 1.
     let l = read_logs(&rec);
     let budgets: Vec<u32> = l
@@ -265,7 +356,7 @@ fn the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter() {
     let mut m = rec.manifest;
     m.ms_per_tick = 11;
     fs::write(rec.dir.join(FILE_MANIFEST), m.encode()).unwrap();
-    let e = verify_run(&rec.dir, m.digest(), &f.spec)
+    let e = verify_run(&rec.dir, m.digest(), &f.spec, None)
         .unwrap_err()
         .to_string();
     assert!(
@@ -282,7 +373,7 @@ fn relog(
     prompts: &[om_sched::types::Request],
     mut edit: impl FnMut(usize, &mut om_core::StepDraft),
 ) -> om_core::CoreLog {
-    let mut out = om_core::CoreLog::new(logs.core.identity());
+    let mut out = om_core::CoreLog::with_states(logs.core.identity(), logs.core.states());
     let mut n = 0;
     for (at, e) in logs.core.entries().iter().enumerate() {
         match e {
@@ -348,7 +439,7 @@ fn relog(
 /// can tell.
 #[test]
 fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
-    use om_ir::core::Reported;
+    use om_core::ir::Reported;
     let f = Fixture::new(true);
     let reqs: Vec<_> = workload()
         .into_iter()
@@ -357,7 +448,7 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
     let mut s = Shape::small();
     s.pages = 24;
     let run = run_requests(&f, s, Mode::Shadow, "v-state", reqs.clone());
-    verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
     let logs = read_logs(&run.record);
     let core = fs::read(run.record.dir.join(FILE_CORE)).unwrap();
     assert_eq!(
@@ -394,7 +485,7 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
         let mut manifest = run.record.manifest;
         manifest.heads.core = forged.head();
         fs::write(dir.join(FILE_MANIFEST), manifest.encode()).unwrap();
-        let e = verify_run(&dir, manifest.digest(), &f.spec)
+        let e = verify_run(&dir, manifest.digest(), &f.spec, None)
             .unwrap_err()
             .to_string();
         assert!(

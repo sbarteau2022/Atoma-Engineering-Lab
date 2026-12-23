@@ -11,7 +11,7 @@
 //! `:24`, [`STRAINED_Z`] `:26`, [`CHARGED_Z`] `:28`, [`CONSTANTS_DIGEST_HEX`]
 //! `:31`, [`canonical_constants`] `:36`, [`step_asymmetric_z`] `:67`,
 //! [`kappa_f64`] `:83`, [`status_of`] `:89`. [`Dir`] and [`Status`] (`:52`,
-//! `:59`) are closed enums in `om_ir::regulator`, re-exported here.
+//! `:59`) are closed enums in `crate::ir::regulator`, re-exported here.
 //!
 //! Arithmetic order matches `elle-worker/src/recovery.ts::stepAsymmetricZ`: no
 //! `mul_add`, no reassociation, no `exp` in the update. [`kappa_f64`] is
@@ -24,9 +24,9 @@
 //! either for arithmetic: the Wilder window of the deviation scale and the
 //! level is [`crate::observe::WILDER_WINDOW`], whose value a test pins equal.
 
-pub use om_ir::regulator::{Dir, Status};
+pub use crate::ir::regulator::{Dir, Status};
 
-/// Frozen law identifier. Its closed form is `om_ir::regulator::ConvDef`.
+/// Frozen law identifier. Its closed form is `crate::ir::regulator::ConvDef`.
 pub const CONV_DEF: &str = "asym_logodds_v1";
 /// Golden ratio; bits `0x3FF9E3779B97F4A8` == `(1 + 5f64.sqrt()) / 2`.
 /// The design freezes this literal; P-C1 proves its bits equal the computed value.

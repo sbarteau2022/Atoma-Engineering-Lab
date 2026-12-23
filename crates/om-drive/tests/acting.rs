@@ -26,13 +26,15 @@ use om_drive::policy::{acting_gate, classify_forward, ForwardClass};
 use om_drive::record::{ForwardLog, ForwardRecordClass, MAX_REQUEST_ID};
 use om_drive::run::{run_with_env, verify_run_with, ForwardEnv, FILE_FORWARD};
 use om_drive::{verify_run, Driver, Outcome};
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::Operation;
+use om_engine_ir::substrate::Backend;
 use om_intel::kernels::{needs, Entry, Machine, Registry, VARIANTS};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
-use om_ir::core::Phase;
-use om_ir::kernel::Operation;
-use om_ir::regulator::{DecisionPoint, EventBody, LosslessHole, Mode, PlanAction, ScheduleField};
-use om_ir::substrate::Backend;
+use om_regulator::ir::regulator::{
+    DecisionPoint, EventBody, LosslessHole, Mode, PlanAction, ScheduleField,
+};
 use om_sched::record::Decision;
 use om_sched::types::FinishReason;
 use std::collections::BTreeMap;
@@ -148,7 +150,7 @@ fn record_replies(run: &Run) -> BTreeMap<u64, RecordReply> {
                     String::new(),
                 ));
                 for o in &b.outputs {
-                    if let om_ir::core::RowOutput::Token(t) = o {
+                    if let om_core::ir::RowOutput::Token(t) = o {
                         r.1.push(*t);
                     }
                 }
@@ -286,7 +288,7 @@ fn replies_run_records_and_verify_run_agree_in_off_shadow_and_acting_on_the_s2_s
             (&shadow, Mode::Shadow),
             (&acting, Mode::Acting),
         ] {
-            let v = verify_run(&s.run.record.dir, s.run.record.digest, &f.spec).unwrap();
+            let v = verify_run(&s.run.record.dir, s.run.record.digest, &f.spec, None).unwrap();
             assert_eq!(v.manifest.regulator_mode, mode, "{tag}");
             assert_eq!(v.plans_rerun as u64, s.run.steps, "{tag} {mode:?}");
             assert_eq!(v.plans_failed_as_logged, 0, "{tag} {mode:?}");

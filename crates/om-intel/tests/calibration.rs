@@ -4,22 +4,78 @@
 //! rewrite (`evidence/review/kernel-policy-R15.txt`) and extended the same
 //! day (`evidence/review/sv8-join-R15.txt`: model key, digest scope). The costs are planted
 //! integers that state what the store keeps and refuses; none is a
-//! measurement of a kernel.
+//! measurement of a kernel. The machines below are planted records too.
+//!
+//! Extended by packet INT-3 (2026-12-22): computed device and engine keys,
+//! width records, store version 4, and the digest test of finding N4.
 
-use om_intel::kernels::{Entry, Registry, VARIANTS};
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::{
+    AffineAccept, Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant,
+    KindSet, Operation, RowInvariance, RowSpan, WeightAccept,
+};
+use om_engine_ir::model::{Dtype, LayerKind};
+use om_engine_ir::substrate::{
+    AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
+};
+use om_intel::kernels::{digest_of, Cost, Entry, Registry, VARIANTS};
 use om_intel::{
-    CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineVersion, StoreKey, WeightsDigest,
-    ENGINE_VERSION_MISMATCH, MODEL_MISMATCH, REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
+    CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineDigest, KernelClass, StoreKey,
+    SubstrateClass, WeightsDigest, WidthRecord, ENGINE_DIGEST_MISMATCH, MODEL_MISMATCH,
+    REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
 };
-use om_ir::core::Phase;
-use om_ir::kernel::{
-    Band, Capability, DequantForm, KernelVariant, KindSet, Operation, RowInvariance, WeightAccept,
-};
-use om_ir::model::Dtype;
 use om_regulator::selection::MAX_COST;
 
-const DEVICE: DeviceFingerprint = DeviceFingerprint([7; 32]);
-const ENGINE: EngineVersion = EngineVersion(3);
+fn substrate() -> Substrate {
+    Substrate {
+        os: Os::Macos,
+        arch: Arch::Arm64,
+        logical_cores: 8,
+        perf_cores: Some(4),
+        memory_bytes: 8 << 30,
+        page_bytes: 16_384,
+        backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+        cpu_name: Some("label".into()),
+    }
+}
+
+fn metal_arch(id: &str, families: u32, features: u32, note: Option<&str>) -> AcceleratorArch {
+    AcceleratorArch::from_masks(
+        AcceleratorKind::Metal,
+        Some(ArchId::new(id).unwrap()),
+        0b11_1111,
+        families,
+        0b111,
+        features,
+        note.map(str::to_owned),
+    )
+    .unwrap()
+}
+
+fn fingerprint(s: &Substrate, a: Option<&AcceleratorArch>) -> DeviceFingerprint {
+    DeviceFingerprint::of(s, a).unwrap()
+}
+
+fn device() -> DeviceFingerprint {
+    fingerprint(&substrate(), Some(&metal_arch("applegpu_g13s", 1, 1, None)))
+}
+
+fn other_device() -> DeviceFingerprint {
+    fingerprint(&substrate(), Some(&metal_arch("applegpu_g14s", 1, 1, None)))
+}
+
+fn engine_of(parts: &[(&str, &[u8])]) -> EngineDigest {
+    EngineDigest::of(parts).unwrap()
+}
+
+fn engine() -> EngineDigest {
+    engine_of(&[("native/rt/a.cpp", b"int a;"), ("switch/opt-level", b"3")])
+}
+
+fn other_engine() -> EngineDigest {
+    engine_of(&[("native/rt/a.cpp", b"int b;"), ("switch/opt-level", b"3")])
+}
+
 /// Stands for the digest of one model's weight files.
 const MODEL: WeightsDigest = WeightsDigest([5; 32]);
 
@@ -51,14 +107,14 @@ fn head(ns_per_row: u64) -> CalibrationRecord {
 }
 
 fn two_records() -> CalibrationStore {
-    let mut store = CalibrationStore::new(DEVICE, ENGINE, MODEL, &shipped());
+    let mut store = CalibrationStore::new(device(), engine(), MODEL, &shipped());
     store.insert(&shipped(), joint(1_200)).unwrap();
     store.insert(&shipped(), head(90_000)).unwrap();
     store
 }
 
 fn refused(bytes: &[u8]) -> String {
-    CalibrationStore::decode_for(bytes, DEVICE, ENGINE, MODEL, &shipped())
+    CalibrationStore::decode_for(bytes, device(), engine(), MODEL, &shipped())
         .unwrap_err()
         .to_string()
 }
@@ -94,7 +150,7 @@ fn a_record_is_kept_under_the_registrys_own_operation_band_and_variant() {
 
 #[test]
 fn a_record_the_registry_does_not_hold_or_that_is_no_measurement_is_refused_by_name() {
-    let mut store = CalibrationStore::new(DEVICE, ENGINE, MODEL, &shipped());
+    let mut store = CalibrationStore::new(device(), engine(), MODEL, &shipped());
     // `mlx-qmv` is registered for one row, not for a pass of four.
     let e = store
         .insert(
@@ -150,40 +206,35 @@ fn the_bytes_are_canonical_and_round_trip() {
         bytes[STORE_MAGIC.len()..STORE_MAGIC.len() + 2],
         STORE_VERSION.to_le_bytes()
     );
-    let back = CalibrationStore::decode_for(&bytes, DEVICE, ENGINE, MODEL, &shipped()).unwrap();
+    let back = CalibrationStore::decode_for(&bytes, device(), engine(), MODEL, &shipped()).unwrap();
     assert_eq!(back, store);
     assert_eq!(back.encode(), bytes);
     // Insertion order does not reach the bytes.
-    let mut other = CalibrationStore::new(DEVICE, ENGINE, MODEL, &shipped());
+    let mut other = CalibrationStore::new(device(), engine(), MODEL, &shipped());
     other.insert(&shipped(), head(90_000)).unwrap();
     other.insert(&shipped(), joint(1_200)).unwrap();
     assert_eq!(other.encode(), bytes);
 }
 
 #[test]
-fn another_device_engine_version_model_or_registry_is_refused_by_name() {
+fn another_device_engine_build_model_or_registry_is_refused_by_name() {
     let bytes = two_records().encode();
     let hex = |b: [u8; 32]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    let e = CalibrationStore::decode_for(
-        &bytes,
-        DeviceFingerprint([8; 32]),
-        ENGINE,
-        MODEL,
-        &shipped(),
-    )
-    .unwrap_err()
-    .to_string();
+    let e = CalibrationStore::decode_for(&bytes, other_device(), engine(), MODEL, &shipped())
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("another device"), "{e}");
-    let e = CalibrationStore::decode_for(&bytes, DEVICE, EngineVersion(4), MODEL, &shipped())
+    let e = CalibrationStore::decode_for(&bytes, device(), other_engine(), MODEL, &shipped())
         .unwrap_err()
         .to_string();
     assert!(
-        e.contains(ENGINE_VERSION_MISMATCH) && e.contains("file=3, engine=4"),
+        e.contains(ENGINE_DIGEST_MISMATCH)
+            && e.contains(&format!("file={}, engine={}", engine(), other_engine())),
         "{e}"
     );
     // Another model: an 8-bit model's costs are not a 4-bit model's.
     let other = WeightsDigest([6; 32]);
-    let e = CalibrationStore::decode_for(&bytes, DEVICE, ENGINE, other, &shipped())
+    let e = CalibrationStore::decode_for(&bytes, device(), engine(), other, &shipped())
         .unwrap_err()
         .to_string();
     assert!(e.contains(MODEL_MISMATCH), "{e}");
@@ -196,7 +247,7 @@ fn another_device_engine_version_model_or_registry_is_refused_by_name() {
     let fewer: Vec<Entry> = VARIANTS[..VARIANTS.len() - 1].to_vec();
     let fewer = Registry::new(&fewer).unwrap();
     assert_ne!(fewer.digest(), shipped().digest());
-    let e = CalibrationStore::decode_for(&bytes, DEVICE, ENGINE, MODEL, &fewer)
+    let e = CalibrationStore::decode_for(&bytes, device(), engine(), MODEL, &fewer)
         .unwrap_err()
         .to_string();
     assert!(e.contains(REGISTRY_MISMATCH), "{e}");
@@ -222,14 +273,14 @@ fn another_device_engine_version_model_or_registry_is_refused_by_name() {
 #[test]
 fn the_store_key_digest_covers_its_four_parts() {
     let key = *two_records().key();
-    assert_eq!(key, StoreKey::of(DEVICE, ENGINE, MODEL, &shipped()));
+    assert_eq!(key, StoreKey::of(device(), engine(), MODEL, &shipped()));
     let fewer: Vec<Entry> = VARIANTS[..VARIANTS.len() - 1].to_vec();
     let fewer = Registry::new(&fewer).unwrap();
     for other in [
-        StoreKey::of(DeviceFingerprint([8; 32]), ENGINE, MODEL, &shipped()),
-        StoreKey::of(DEVICE, EngineVersion(4), MODEL, &shipped()),
-        StoreKey::of(DEVICE, ENGINE, WeightsDigest([6; 32]), &shipped()),
-        StoreKey::of(DEVICE, ENGINE, MODEL, &fewer),
+        StoreKey::of(other_device(), engine(), MODEL, &shipped()),
+        StoreKey::of(device(), other_engine(), MODEL, &shipped()),
+        StoreKey::of(device(), engine(), WeightsDigest([6; 32]), &shipped()),
+        StoreKey::of(device(), engine(), MODEL, &fewer),
     ] {
         assert_ne!(other.digest(), key.digest());
     }
@@ -237,79 +288,495 @@ fn the_store_key_digest_covers_its_four_parts() {
 
 type Change = Box<dyn Fn(&mut Entry)>;
 
-/// The shipped entries with one field of `rt-qmv-rows` changed.
-fn changed(change: impl Fn(&mut Entry)) -> [u8; 32] {
+fn change(f: impl Fn(&mut Entry) + 'static) -> Change {
+    Box::new(f)
+}
+
+/// The digest of the shipped entries with `rt-qmv-rows` changed. The digest
+/// is of the entries as they are; `Registry::new` would refuse some of these
+/// changes, which is a different check.
+fn changed(c: &Change) -> [u8; 32] {
     let mut entries: Vec<Entry> = VARIANTS.to_vec();
     let at = entries
         .iter()
         .position(|e| e.variant == KernelVariant::RtQmvRows)
         .unwrap();
-    change(&mut entries[at]);
-    // The digest is of the entries as they are; `Registry::new` would
-    // refuse some of these changes, which is a different check.
-    Registry::new(VARIANTS).unwrap();
-    om_intel::kernels::digest_of(&entries)
+    c(&mut entries[at]);
+    digest_of(&entries)
 }
 
+const AFFINE: AffineAccept = AffineAccept {
+    bits: 4,
+    group_size: 64,
+    scale: Dtype::Bf16,
+    bias: Dtype::Bf16,
+};
+
+fn weights(w: WeightAccept) -> Change {
+    change(move |e| e.weights = w)
+}
+
+fn affine(a: AffineAccept) -> Change {
+    weights(WeightAccept::Affine {
+        bits: a.bits,
+        group_size: a.group_size,
+        scale: a.scale,
+        bias: a.bias,
+    })
+}
+
+fn checked(types: &'static [Dtype], check: &'static str) -> Change {
+    weights(WeightAccept::DenseCheckedAtLoad { types, check })
+}
+
+fn certified(os: Os, arch: Arch) -> Change {
+    change(move |e| {
+        e.certified = if (os, arch) == (Os::Macos, Arch::Arm64) {
+            &[(MAC, "planted")]
+        } else if os == Os::Linux {
+            &[(
+                SubstrateClass {
+                    os: Os::Linux,
+                    arch: Arch::Arm64,
+                },
+                "planted",
+            )]
+        } else {
+            &[(
+                SubstrateClass {
+                    os: Os::Macos,
+                    arch: Arch::X86_64,
+                },
+                "planted",
+            )]
+        }
+    })
+}
+
+const MAC: SubstrateClass = SubstrateClass {
+    os: Os::Macos,
+    arch: Arch::Arm64,
+};
+
+/// Finding N4 of `evidence/review/sv8-join-R15.txt`: two entries that differ
+/// in one thing selection reads, with every list length kept, have two
+/// digests.
 #[test]
 fn the_registry_digest_covers_every_field_selection_reads() {
-    let shipped = shipped().digest();
-    assert_eq!(changed(|_| {}), shipped);
-    let joint = *VARIANTS
-        .iter()
-        .find(|e| e.variant == KernelVariant::RtQmvRows)
-        .unwrap();
-    // The entry as shipped, so that each change below is a change.
-    assert!(joint.row_invariance.is_proven());
-    assert!(!joint.certified.is_empty());
-    assert_eq!(joint.capability, Capability::None);
-    assert!(joint.form.is_some() && joint.form != Some(DequantForm::PerWeight));
-    assert!(joint.elements.len() == 1 && joint.elements[0] != Dtype::F32);
-    assert!(!joint.layer_kinds.is_empty());
-    assert!(joint.weights != WeightAccept::ReadsNone);
-    let changes: [(&str, Change); 14] = [
-        ("row span", Box::new(|e| e.rows.max -= 1)),
-        ("context span", Box::new(|e| e.context.max -= 1)),
-        ("certificate", Box::new(|e| e.certified = &[])),
+    // A new field of an entry stops this test compiling until it is placed
+    // below, or with `costs`.
+    let Entry {
+        variant: _,
+        family: _,
+        class: _,
+        backend: _,
+        device: _,
+        capability: _,
+        operations: _,
+        layer_kinds: _,
+        phases: _,
+        rows: _,
+        context: _,
+        weights: _,
+        form: _,
+        elements: _,
+        row_invariance: _,
+        certified: _,
+        costs: _,
+    } = VARIANTS[0];
+    assert_eq!(changed(&change(|_| {})), shipped().digest());
+
+    fn family(of: KernelVariant) -> Change {
+        change(move |e| {
+            e.family = Family::EqualTo {
+                variant: of,
+                evidence: "planted",
+            }
+        })
+    }
+    fn of_variant(variant: KernelVariant) -> Change {
+        change(move |e| {
+            e.variant = variant;
+            e.family = Family::EqualTo {
+                variant: KernelVariant::MlxArgmax,
+                evidence: "planted",
+            };
+        })
+    }
+    fn rows(min: u32, max: u32) -> Change {
+        change(move |e| e.rows = RowSpan { min, max })
+    }
+    fn context(min: u32, max: u32) -> Change {
+        change(move |e| e.context = ContextSpan { min, max })
+    }
+    let pairs: [(&str, Change, Change); 30] = [
+        // One family on both sides, so that only the variant differs.
         (
-            "row invariance",
-            Box::new(|e| e.row_invariance = RowInvariance::NotShown),
+            "variant",
+            of_variant(KernelVariant::MlxQmv),
+            of_variant(KernelVariant::MlxQmm),
+        ),
+        (
+            "family",
+            family(KernelVariant::MlxQmv),
+            family(KernelVariant::MlxQmm),
+        ),
+        (
+            "class",
+            change(|e| e.class = KernelClass::Throughput),
+            change(|e| e.class = KernelClass::Oracle),
+        ),
+        (
+            "backend",
+            change(|e| e.backend = Backend::Mlx),
+            change(|e| e.backend = Backend::Reference),
+        ),
+        (
+            "device",
+            change(|e| e.device = Device::Accelerator(AcceleratorKind::Metal)),
+            change(|e| e.device = Device::Accelerator(AcceleratorKind::MlxCpu)),
         ),
         (
             "capability",
-            Box::new(|e| e.capability = Capability::UnifiedMemory),
+            change(|e| e.capability = Capability::None),
+            change(|e| e.capability = Capability::UnifiedMemory),
         ),
-        ("layer kinds", Box::new(|e| e.layer_kinds = KindSet::NONE)),
-        ("weights", Box::new(|e| e.weights = WeightAccept::ReadsNone)),
         (
-            "weights list",
-            Box::new(|e| e.weights = WeightAccept::Dense(&[Dtype::F32])),
+            "operations",
+            change(|e| e.operations = &[Operation::Linear]),
+            change(|e| e.operations = &[Operation::Head]),
         ),
-        ("form", Box::new(|e| e.form = Some(DequantForm::PerWeight))),
-        ("no form", Box::new(|e| e.form = None)),
-        ("elements", Box::new(|e| e.elements = &[Dtype::F32])),
-        ("phases", Box::new(|e| e.phases = &[])),
-        ("operations", Box::new(|e| e.operations = &[])),
         (
-            "family",
-            Box::new(|e| e.family = om_ir::kernel::Family::Own),
+            "layer kinds",
+            change(|e| e.layer_kinds = KindSet::of(&[LayerKind::FullAttention])),
+            change(|e| e.layer_kinds = KindSet::of(&[LayerKind::GatedDelta])),
+        ),
+        (
+            "phases",
+            change(|e| e.phases = &[Phase::Decode]),
+            change(|e| e.phases = &[Phase::Verify]),
+        ),
+        ("rows from", rows(1, 9), rows(2, 9)),
+        ("rows to", rows(1, 9), rows(1, 8)),
+        ("context from", context(0, 9), context(1, 9)),
+        ("context to", context(0, 9), context(0, 8)),
+        (
+            "weights kind",
+            weights(WeightAccept::Dense(&[Dtype::F32])),
+            checked(&[Dtype::F32], "planted"),
+        ),
+        (
+            "no weights",
+            weights(WeightAccept::ReadsNone),
+            weights(WeightAccept::Dense(&[])),
+        ),
+        (
+            "dense type",
+            weights(WeightAccept::Dense(&[Dtype::F32])),
+            weights(WeightAccept::Dense(&[Dtype::F16])),
+        ),
+        (
+            "affine bits",
+            affine(AFFINE),
+            affine(AffineAccept { bits: 8, ..AFFINE }),
+        ),
+        (
+            "affine group",
+            affine(AFFINE),
+            affine(AffineAccept {
+                group_size: 32,
+                ..AFFINE
+            }),
+        ),
+        (
+            "affine scale",
+            affine(AFFINE),
+            affine(AffineAccept {
+                scale: Dtype::F32,
+                ..AFFINE
+            }),
+        ),
+        (
+            "affine bias",
+            affine(AFFINE),
+            affine(AffineAccept {
+                bias: Dtype::F32,
+                ..AFFINE
+            }),
+        ),
+        (
+            "affine list",
+            weights(WeightAccept::AffineOneOf(&[AFFINE])),
+            weights(WeightAccept::AffineOneOf(&[AffineAccept {
+                bits: 8,
+                ..AFFINE
+            }])),
+        ),
+        (
+            "checked type",
+            checked(&[Dtype::F32], "planted"),
+            checked(&[Dtype::F16], "planted"),
+        ),
+        (
+            "load check",
+            checked(&[Dtype::F32], "planted"),
+            checked(&[Dtype::F32], "another"),
+        ),
+        (
+            "form",
+            change(|e| e.form = Some(DequantForm::PerWeight)),
+            change(|e| e.form = Some(DequantForm::Factored)),
+        ),
+        (
+            "form stated",
+            change(|e| e.form = Some(DequantForm::PerWeight)),
+            change(|e| e.form = None),
+        ),
+        (
+            "elements",
+            change(|e| e.elements = &[Dtype::Bf16]),
+            change(|e| e.elements = &[Dtype::F32]),
+        ),
+        (
+            "row invariance",
+            change(|e| e.row_invariance = RowInvariance::Proven { evidence: "x" }),
+            change(|e| e.row_invariance = RowInvariance::NotShown),
+        ),
+        (
+            "certified os",
+            certified(Os::Macos, Arch::Arm64),
+            certified(Os::Linux, Arch::Arm64),
+        ),
+        (
+            "certified arch",
+            certified(Os::Macos, Arch::Arm64),
+            certified(Os::Macos, Arch::X86_64),
+        ),
+        (
+            "certificate count",
+            certified(Os::Macos, Arch::Arm64),
+            change(|e| e.certified = &[]),
         ),
     ];
-    let mut seen = vec![shipped];
-    for (what, change) in changes {
-        let digest = changed(change);
-        assert!(!seen.contains(&digest), "{what}");
-        seen.push(digest);
+    for (what, before, after) in &pairs {
+        assert_ne!(changed(before), changed(after), "{what}");
     }
-    // What an entry is does not depend on its measured costs.
-    assert_eq!(changed(|e| e.costs = &[]), shipped);
+    // Measured costs are left out, as `Registry::digest` states: a cost is
+    // not part of what a kernel is, and a new one keeps the measurements.
+    const COSTS: &[Cost] = &[Cost {
+        class: MAC,
+        phase: Phase::Decode,
+        rows: RowSpan::ANY,
+        context: ContextSpan::ANY,
+        ns_per_row: 1,
+        bytes_per_row: 1,
+        ledger: "planted",
+    }];
+    assert_eq!(changed(&change(|e| e.costs = COSTS)), shipped().digest());
+}
+
+fn width(width: u32, ns_per_row: u64) -> WidthRecord {
+    WidthRecord {
+        width,
+        ns_per_row,
+        samples: 8,
+    }
+}
+
+fn with_widths() -> CalibrationStore {
+    let mut store = two_records();
+    store.insert_width(width(4, 500)).unwrap();
+    store.insert_width(width(1, 900)).unwrap();
+    store
+}
+
+fn widths(store: &CalibrationStore) -> Vec<WidthRecord> {
+    store.widths().copied().collect()
+}
+
+#[test]
+fn width_records_are_kept_by_width_and_round_trip() {
+    let mut store = with_widths();
+    assert_eq!(widths(&store), vec![width(1, 900), width(4, 500)]);
+    store.insert_width(width(4, 450)).unwrap();
+    assert_eq!(widths(&store), vec![width(1, 900), width(4, 450)]);
+    let bytes = store.encode();
+    let back = CalibrationStore::decode_for(&bytes, device(), engine(), MODEL, &shipped()).unwrap();
+    assert_eq!(back, store);
+    assert_eq!(back.encode(), bytes);
+    // The documented layout, after the two kernel records.
+    let mut tail = 2u32.to_le_bytes().to_vec();
+    for (w, ns) in [(1u32, 900u64), (4, 450)] {
+        tail.extend_from_slice(&w.to_le_bytes());
+        tail.extend_from_slice(&ns.to_le_bytes());
+        tail.extend_from_slice(&8u32.to_le_bytes());
+    }
+    assert_eq!(&bytes[bytes.len() - tail.len()..], &tail[..]);
+}
+
+#[test]
+fn a_width_record_that_is_no_measurement_of_a_width_is_refused_by_name() {
+    let mut store = two_records();
+    for (bad, what) in [
+        (width(0, 5), "a width outside"),
+        (width(65_536, 5), "a width outside"),
+        (width(2, 0), "not a measurement"),
+        (
+            WidthRecord {
+                samples: 0,
+                ..width(2, 5)
+            },
+            "not a measurement",
+        ),
+        (width(2, MAX_COST + 1), "above the largest cost"),
+    ] {
+        let e = store.insert_width(bad).unwrap_err().to_string();
+        assert!(e.contains(what), "{what}: {e}");
+    }
+    assert!(widths(&store).is_empty());
+    store.insert_width(width(65_535, MAX_COST)).unwrap();
+}
+
+#[test]
+fn width_bytes_that_are_not_canonical_are_refused_by_name() {
+    let good = with_widths().encode();
+    let at = good.len() - 2 * 16;
+    let (a, b) = (&good[at..at + 16], &good[at + 16..]);
+    for bad in [[&good[..at], b, a].concat(), [&good[..at], a, a].concat()] {
+        let e = refused(&bad);
+        assert!(
+            e.contains("width records are not in ascending order"),
+            "{e}"
+        );
+    }
+    let mut bad = good.clone();
+    bad[at + 4..at + 12].fill(0);
+    assert!(refused(&bad).contains("not a measurement"));
+    // One byte more, one less, and cut inside the width count.
+    let longer = [&good[..], &[0]].concat();
+    for bad in [&longer[..], &good[..good.len() - 1], &good[..at - 1]] {
+        let e = refused(bad);
+        assert!(e.contains("the length is not"), "{e}");
+    }
+}
+
+#[test]
+fn a_version_3_store_is_refused_by_its_version() {
+    // Version 3: fingerprint, a u32 engine version, model, registry, count.
+    // With one record it is shorter than a version 4 header.
+    let mut old = STORE_MAGIC.to_vec();
+    old.extend_from_slice(&3u16.to_le_bytes());
+    old.extend_from_slice(&[0; 32]);
+    old.extend_from_slice(&1u32.to_le_bytes());
+    old.extend_from_slice(&[0; 64]);
+    old.extend_from_slice(&1u32.to_le_bytes());
+    old.extend_from_slice(&[1; 26]);
+    let e = refused(&old);
+    assert!(
+        e.contains("store version") && e.contains("file=3, build=4"),
+        "{e}"
+    );
+}
+
+#[test]
+fn the_fingerprint_is_of_the_hardware_record_and_the_arch_and_of_no_label() {
+    let arch = metal_arch("applegpu_g13s", 1, 1, None);
+    let base = fingerprint(&substrate(), Some(&arch));
+    // Display labels and the probe's free text are not the device.
+    let renamed = Substrate {
+        cpu_name: None,
+        ..substrate()
+    };
+    let noted = metal_arch("applegpu_g13s", 1, 1, Some("bf16: a compiler message"));
+    assert_eq!(fingerprint(&renamed, Some(&noted)), base);
+
+    let machines: [fn(&mut Substrate); 8] = [
+        |s| s.os = Os::Linux,
+        |s| s.arch = Arch::X86_64,
+        |s| s.logical_cores = 10,
+        |s| s.perf_cores = Some(6),
+        |s| s.perf_cores = None,
+        |s| s.memory_bytes = 16 << 30,
+        |s| s.page_bytes = 4096,
+        |s| s.backends = Backends::of(&[Backend::Reference]),
+    ];
+    let mut seen = vec![base];
+    for change in machines {
+        let mut s = substrate();
+        change(&mut s);
+        seen.push(fingerprint(&s, Some(&arch)));
+    }
+    seen.push(fingerprint(&substrate(), None));
+    for (id, families, features) in [
+        ("applegpu_g14s", 1, 1),
+        ("applegpu_g13s", 3, 1),
+        ("applegpu_g13s", 1, 3),
+    ] {
+        let a = metal_arch(id, families, features, None);
+        seen.push(fingerprint(&substrate(), Some(&a)));
+    }
+    // The kind is read beside the id.
+    for k in [AcceleratorKind::MlxCpu, AcceleratorKind::Cuda] {
+        let id = Some(ArchId::new("x").unwrap());
+        let a = AcceleratorArch::from_masks(k, id, 0, 0, 0, 0, None).unwrap();
+        seen.push(fingerprint(&substrate(), Some(&a)));
+    }
+    for (i, one) in seen.iter().enumerate() {
+        assert!(!seen[..i].contains(one), "case {i}");
+    }
+}
+
+#[test]
+fn a_device_with_no_architecture_id_has_no_fingerprint() {
+    let unnamed =
+        AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 0, 0, 0, 0, None).unwrap();
+    let e = DeviceFingerprint::of(&substrate(), Some(&unnamed))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("calibration.fingerprint"), "{e}");
+    assert!(e.contains("no architecture id"), "{e}");
+    assert!(e.contains("H-ACCEL-01"), "{e}");
+}
+
+#[test]
+fn the_engine_digest_is_of_names_and_bytes_whatever_their_order() {
+    let base = engine_of(&[("a", b"bc"), ("d", b"e")]);
+    assert_eq!(engine_of(&[("d", b"e"), ("a", b"bc")]), base);
+    let others: [&[(&str, &[u8])]; 5] = [
+        // The same bytes cut elsewhere.
+        &[("ab", b"c"), ("d", b"e")],
+        &[("a", b"b"), ("cd", b"e")],
+        &[("a", b"bc"), ("d", b"f")],
+        &[("a", b"bc"), ("f", b"e")],
+        &[("a", b"bc")],
+    ];
+    for parts in others {
+        assert_ne!(engine_of(parts), base, "{parts:?}");
+    }
+}
+
+#[test]
+fn an_engine_digest_of_nothing_or_of_one_name_twice_is_refused_by_name() {
+    let e = EngineDigest::of(&[]).unwrap_err().to_string();
+    assert!(
+        e.contains("calibration.engine_digest: nothing was compiled"),
+        "{e}"
+    );
+    let e = EngineDigest::of(&[("a", b"1"), ("b", b"2"), ("a", b"3")])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("a name is listed twice") && e.contains("name=a"),
+        "{e}"
+    );
 }
 
 #[test]
 fn bytes_that_are_not_the_canonical_store_are_refused_by_name() {
     let good = two_records().encode();
-    let header = good.len() - 2 * 26;
-    assert_eq!(header, STORE_MAGIC.len() + 2 + 32 + 4 + 32 + 32 + 4);
+    // Two kernel records, then the width count and no width record.
+    let header = good.len() - 2 * 26 - 4;
+    assert_eq!(header, STORE_MAGIC.len() + 2 + 32 + 32 + 32 + 32 + 4);
     assert!(refused(&good[..header - 1]).contains("ends inside the header"));
     let mut bad = good.clone();
     bad[0] ^= 1;
@@ -334,10 +801,11 @@ fn bytes_that_are_not_the_canonical_store_are_refused_by_name() {
     assert!(refused(&bad).contains("the length is not"));
     assert!(refused(&good[..good.len() - 26]).contains("the length is not"));
     // The two records swapped, and one record twice.
-    let (a, b) = (&good[header..header + 26], &good[header + 26..]);
-    let swapped = [&good[..header], b, a].concat();
+    let (a, b) = (&good[header..header + 26], &good[header + 26..header + 52]);
+    let none = &good[header + 52..];
+    let swapped = [&good[..header], b, a, none].concat();
     assert!(refused(&swapped).contains("not in ascending order"));
-    let twice = [&good[..header], a, a].concat();
+    let twice = [&good[..header], a, a, none].concat();
     assert!(refused(&twice).contains("not in ascending order"));
     // Unknown ids.
     for (at, what) in [

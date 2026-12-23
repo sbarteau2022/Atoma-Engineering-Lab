@@ -60,7 +60,7 @@
 //! tree digest must equal the start's before the run begins.
 
 use om_harness::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;

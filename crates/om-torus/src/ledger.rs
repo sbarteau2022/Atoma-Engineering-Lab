@@ -18,8 +18,8 @@
 //! shifts. This module trains nothing and measures no quality.
 
 use om_fixed::cordic::exp_neg;
-use om_ir::regulator::Surprise;
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
+use om_ir::surprise::Surprise;
 use om_ir::OmError;
 
 /// Why a call was refused. The name is the cause.

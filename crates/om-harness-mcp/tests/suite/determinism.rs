@@ -7,8 +7,8 @@
 //! executor").
 
 use crate::common::*;
+use om_harness::ir::harness::{Outcome, Plan, Termination};
 use om_harness::{AuditFile, Engine, PacketReport, ReceiptLog};
-use om_ir::harness::{Outcome, Plan, Termination};
 
 fn mixed_plan(f: &Fixture) -> Plan {
     plan_with(
@@ -118,11 +118,9 @@ fn a_mixed_plan_run_twice_gives_byte_identical_logs() {
         outcomes.iter().filter(|o| **o == Outcome::Escalate).count(),
         1
     );
-    assert!(report_a
-        .log()
-        .receipts()
-        .iter()
-        .any(|r| r.body().termination == Termination::Ran(om_ir::harness::Ended::TimedOut)));
+    assert!(report_a.log().receipts().iter().any(
+        |r| r.body().termination == Termination::Ran(om_harness::ir::harness::Ended::TimedOut)
+    ));
 
     // The file verifies against the head, and the two stores hold the same
     // outputs.

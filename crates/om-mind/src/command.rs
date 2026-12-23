@@ -24,7 +24,7 @@
 //! Without the `surreal` feature every subcommand fails with the error that
 //! names it, and nothing is created on disk.
 
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: om-loop mind open --dir DIR [--home URL]\n\

@@ -28,7 +28,7 @@
 //!
 //! JSON. The engine stores a point's payload as JSON. That is confined to the
 //! storage edge of this crate (`store.rs`, feature `edge`); the public API is
-//! typed structs and [`om_ir::harness::Digest32`], and no JSON type appears in
+//! typed structs and [`om_ir::digest::Digest32`], and no JSON type appears in
 //! any public signature.
 //!
 //! Determinism, stated plainly (details at [`Memory::recall`]):

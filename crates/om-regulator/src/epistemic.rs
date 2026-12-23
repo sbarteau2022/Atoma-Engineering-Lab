@@ -11,8 +11,9 @@
 //! `a ∈ {0, 1}` are refused by name and are never scored as zero.
 
 use crate::holding::{NotEstimable, RhoEstimate};
+use crate::ir::regulator::MAX_DRAFTS;
 use om_fixed::cordic::{self, LnRefusal};
-use om_ir::regulator::{MAX_DRAFTS, Q32_31};
+use om_ir::q32::Q32_31;
 
 /// Why [`information_gain`] refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 //! receipts, and replay (ONE_MIND.md §3.6; packets P5-04 and P5-05).
 //!
 //! The data (plans, packets, judges, receipt bodies) and its canonical
-//! encoding are in `om_ir::harness`. This crate hashes them, runs them and
+//! encoding are in `crate::ir::harness`. This crate hashes them, runs them and
 //! checks them:
 //!
 //! - [`Engine`] runs a plan with an [`Executor`] and mints [`Receipt`]s, or
@@ -77,7 +77,7 @@
 //!
 //! ONE_MIND.md §3.2 says persisted data is FlatBuffers. The workspace has no
 //! FlatBuffers toolchain yet, so the canonical byte encoding specified in
-//! `om_ir::harness` and in [`receipt`] is the persisted form until it does.
+//! `crate::ir::harness` and in [`receipt`] is the persisted form until it does.
 //! It is hand-written, versioned and refuses anything malformed with its
 //! offset, so a later schema can be checked against it.
 //!
@@ -103,6 +103,7 @@ pub mod digest;
 pub mod engine;
 pub mod engineering;
 pub mod executor;
+pub mod ir;
 pub mod judge;
 pub mod receipt;
 pub mod replay;
@@ -130,7 +131,7 @@ pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};
 pub use executor::{
     check_label, CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,
     MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_JAIL_SCHEME, PROCESS_EXECUTOR_LABEL_SCHEME,
-    PROCESS_EXECUTOR_SCHEME,
+    PROCESS_EXECUTOR_SCHEME, PROCESS_EXECUTOR_TREE_SCHEME,
 };
 pub use judge::{evaluate, outcome_of};
 pub use om_jail::{self as jail, Jail};

@@ -8,7 +8,7 @@
 
 mod common;
 use common::*;
-use om_ir::regulator::{DecisionPoint, EventBody, Mode, SkipReason, Subject};
+use om_regulator::ir::regulator::{DecisionPoint, EventBody, Mode, SkipReason, Subject};
 use om_sched::policy::policy_digest;
 use om_sched::record::{Decision, InputEvent};
 use om_sched::FcfsLazyLru;
@@ -197,7 +197,7 @@ fn g_reg_5_off_shadow_acting_agree_on_every_request_and_off_equals_shadow() {
 
     // Every run replays.
     for run in [&off, &shadow, &acting] {
-        let v = om_drive::verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+        let v = om_drive::verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
         assert_eq!(v.plans_rerun as u64, run.steps);
         println!(
             "verify_run mode={:?}: inputs={} plans_rerun={} decisions={} core_entries={} regulator_receipts={}",
@@ -217,7 +217,7 @@ fn recurrent_model_runs_and_verifies_in_shadow() {
     s.pages = 24;
     let run = run_workload(&f, s, Mode::Shadow, "g5-hgdn");
     assert_eq!(run.ended.len(), 14);
-    let v = om_drive::verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    let v = om_drive::verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_rerun as u64, run.steps);
     // The core log has the recurrent state of every step.
     let l = read_logs(&run.record);
@@ -225,7 +225,7 @@ fn recurrent_model_runs_and_verifies_in_shadow() {
         .core
         .entries()
         .iter()
-        .filter(|e| matches!(e, om_core::Entry::Step(s) if matches!(s.body().state_after, om_ir::core::Reported::Value(Some(_)))))
+        .filter(|e| matches!(e, om_core::Entry::Step(s) if matches!(s.body().state_after, om_core::ir::Reported::Value(Some(_)))))
         .count();
     assert!(with_state > 0);
 }

@@ -107,7 +107,7 @@ fn reference_flags_are_refused_by_name_and_acting_is_not_offered() {
         (
             &["verify-run", "--run-dir", "/r", "--model", "/m"][..],
             2,
-            "verify-run needs --manifest-digest HEX",
+            "verify-run needs --manifest-digest HEX, or --unclosed",
         ),
         (
             &["verify-run", "--run-dir", "/r", "--model", "/m", "--manifest-digest", "abc"][..],
@@ -206,6 +206,64 @@ async fn verify_run_accepts_the_record_a_server_wrote_and_refuses_a_wrong_digest
         ok.1
     );
     assert!(ok.1.contains("regulator_mode=Shadow"), "{}", ok.1);
+    let activation = rec.manifest.activation.expect("a served run records one");
+    assert!(
+        ok.1.contains(&format!("activation={activation}")),
+        "{}",
+        ok.1
+    );
+
+    // Another run's activation, as a forger would put it: the file, the
+    // manifest rebound to it, and the new manifest digest handed over. It
+    // was made on another machine, so what is computed now is not it.
+    let path = Path::new(dir).join(om_drive::run::FILE_ACTIVATION);
+    let original = std::fs::read(&path).unwrap();
+    let mut attached = om_server::reference::attached_entries().unwrap();
+    attached
+        .iter_mut()
+        .find(|e| e.name == "machine")
+        .unwrap()
+        .value = "another".into();
+    let real = om_drive::Activation::decode(&original).unwrap();
+    let planned = [
+        "page_tokens",
+        "page_count",
+        "snapshot_count",
+        "max_running",
+        "max_seqs_per_step",
+        "token_budget",
+        "prefill_chunk",
+        "max_waiting",
+        "prefix",
+        "checkpoint_stride",
+        "regulator",
+        "sched_policy",
+        "pipeline_depth",
+    ]
+    .map(|n| real.get(n).unwrap().clone())
+    .to_vec();
+    let another = om_drive::Activation::new(attached, planned).unwrap();
+    std::fs::write(&path, another.encode()).unwrap();
+    let mut manifest = rec.manifest;
+    manifest.activation = Some(another.digest());
+    let manifest_path = Path::new(dir).join(om_drive::run::FILE_MANIFEST);
+    std::fs::write(&manifest_path, manifest.encode()).unwrap();
+    let (code, _o, err) = run(&[
+        "verify-run",
+        "--run-dir",
+        dir,
+        "--manifest-digest",
+        &manifest.digest().to_string(),
+        "--model",
+        model,
+    ]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("entry=machine") && err.contains("recorded=\"another\""),
+        "{err}"
+    );
+    std::fs::write(&path, original).unwrap();
+    std::fs::write(&manifest_path, rec.manifest.encode()).unwrap();
 
     let wrong = "9".repeat(64);
     let (code, _o, err) = run(&[
@@ -279,7 +337,7 @@ fn the_binary_serves_the_reference_executor_writes_its_record_on_sigterm_and_ver
     ]);
     let line = srv.wait_for("listening on");
     assert!(
-        line.contains("engine: reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output; driven through om-drive (regulator=shadow, pages=256, max_running=4, max_waiting=64, ingress=64)"),
+        line.contains("engine: reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output; driven through om-drive (regulator=shadow, pages=256, page_tokens=16, max_running=4, token_budget=256, max_waiting=64, ingress=64, pipeline_depth=2)"),
         "{line}"
     );
     assert!(
@@ -401,4 +459,373 @@ fn the_real_qwen_files_cannot_be_served_by_the_reference_executor_and_the_refusa
             .contains("vocab_size above the CPU oracle limit (got=248320, max=4096)"),
         "{e}"
     );
+}
+
+// --------------------------------- packet INT-4: --width-costs FILE
+//
+// The reference executor's step costs are its wall clock and no model's, so
+// nothing here asserts a cost.
+
+fn arg(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+struct Served {
+    srv: Server,
+    run: Dir,
+}
+
+/// Starts the binary with the width policy and the file, and serves three
+/// requests, so there are steps to measure.
+fn served(model: &str, file: &Path, name: &str) -> Served {
+    let run = Dir::new(name);
+    std::fs::remove_dir_all(&run.0).unwrap();
+    let listen = format!("127.0.0.1:{}", free_port());
+    let mut srv = Server::start(&[
+        "--listen",
+        &listen,
+        "--engine",
+        "reference",
+        "--model",
+        model,
+        "--tokenizer-dir",
+        model,
+        "--run-dir",
+        arg(&run.0),
+        "--sched-policy",
+        "fcfs-lane+width",
+        "--width-costs",
+        arg(file),
+    ]);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+    for seed in 1..=3 {
+        let body = serde_json::json!({
+            "prompt_tokens": [10, 20, 30, 40 + seed],
+            "max_new_tokens": 8,
+        });
+        let (status, _, body) = http(addr, "POST", "/v1/generate", &body.to_string());
+        assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+    }
+    Served { srv, run }
+}
+
+fn verify(run: &Dir, model: &str, lines: &[String]) {
+    let digest = lines
+        .iter()
+        .find_map(|l| l.strip_prefix("om-server: manifest digest "))
+        .expect("a manifest digest");
+    let (code, out, err) = common::process::run(&[
+        "verify-run",
+        "--run-dir",
+        arg(&run.0),
+        "--manifest-digest",
+        digest,
+        "--model",
+        model,
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+}
+
+fn stopped(s: Served) -> (Dir, Vec<String>) {
+    let (code, lines) = s.srv.terminate();
+    assert_eq!(code, 0, "{lines:#?}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("om-server: width costs: ")),
+        "{lines:#?}"
+    );
+    (s.run, lines)
+}
+
+/// The first run leaves the file, the second starts from it and binds what
+/// it started from in its own directory: it verifies with the file gone. A
+/// killed server leaves the file as it was. A file that is not a store stops
+/// the start and is left alone.
+/// Packet WAL-1: a server's run record is written as it serves. A backend
+/// that ends without its shutdown (the record is never closed) leaves a run
+/// that `verify-run --unclosed` checks up to its last checkpoint, and that
+/// `--manifest-digest` cannot check: there is no manifest. The process-kill
+/// case is om-drive's `a_process_killed_mid_run_...` test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_that_never_closed_is_verified_with_unclosed() {
+    let mut srv = start("unclosedcli", Options::default()).await;
+    for seed in 0..3 {
+        let a = post_json(
+            hyper::Version::HTTP_11,
+            srv.addr,
+            "/v1/generate",
+            &generate_body(&prompt(seed, 30), 9, false),
+        )
+        .await;
+        assert_eq!(a.status, hyper::StatusCode::OK);
+    }
+    srv.stop_listener().await;
+    let backend = srv.backend.take().unwrap();
+    // Dropped, not shut down: the driver settles nothing into a record.
+    tokio::task::spawn_blocking(move || drop(backend))
+        .await
+        .unwrap();
+    let dir = srv.run_dir.0.to_str().unwrap().to_string();
+    let model = srv.checkpoint.0.to_str().unwrap().to_string();
+    assert!(!Path::new(&dir).join(om_drive::run::FILE_MANIFEST).exists());
+    let (code, out, err) = tokio::task::spawn_blocking({
+        let (dir, model) = (dir.clone(), model.clone());
+        move || {
+            run(&[
+                "verify-run",
+                "--run-dir",
+                &dir,
+                "--unclosed",
+                "--model",
+                &model,
+            ])
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains(&format!(
+            "unclosed run verified up to its last checkpoint (dir={dir}, checkpoint="
+        )),
+        "{out}"
+    );
+    assert!(out.contains("torn_checkpoint_bytes=0"), "{out}");
+    assert!(out.contains("fault: none recorded"), "{out}");
+    assert!(out.contains("regulator_mode=Shadow"), "{out}");
+    let (code, _o, err) = run(&[
+        "verify-run",
+        "--run-dir",
+        &dir,
+        "--manifest-digest",
+        &"9".repeat(64),
+        "--model",
+        &model,
+    ]);
+    assert_eq!(code, 1);
+    assert!(err.contains("run NOT verified"), "{err}");
+    let (code, _o, err) = run(&[
+        "verify-run",
+        "--run-dir",
+        &dir,
+        "--unclosed",
+        "--manifest-digest",
+        &"9".repeat(64),
+        "--model",
+        &model,
+    ]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("--unclosed checks a run that has no manifest"),
+        "{err}"
+    );
+}
+
+/// Packet WAL-1's acceptance on the binary: `kill -9` of a serving server,
+/// with a request mid-decode, leaves a run record on disk that
+/// `verify-run --unclosed` checks up to its last checkpoint. While it served,
+/// `/healthz` said ok and `/v1/engine` said the engine was alive.
+#[test]
+#[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
+fn a_server_killed_mid_run_leaves_a_record_that_verifies_unclosed() {
+    let (folder, _) = tiny_qwen_folder("wal-kill-model", &real_tokenizer_dir());
+    let model = arg(&folder.0).to_string();
+    let run_dir = Dir::new("wal-kill-run");
+    std::fs::remove_dir_all(&run_dir.0).unwrap();
+    let rd = arg(&run_dir.0).to_string();
+    let mut srv = Server::start(&[
+        "--engine",
+        "reference",
+        "--model",
+        &model,
+        "--tokenizer-dir",
+        &model,
+        "--run-dir",
+        &rd,
+        "--listen",
+        "127.0.0.1:0",
+    ]);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+    let (status, _h, body) = http(addr, "GET", "/healthz", "");
+    assert_eq!(
+        (status.as_str(), body.as_str()),
+        ("HTTP/1.1 200 OK", "ok\n")
+    );
+    let (_s, _h, body) = http(addr, "GET", "/v1/engine", "");
+    let j: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(j["engine"]["alive"], true, "{body}");
+    for seed in 0..3u32 {
+        let body = serde_json::json!({
+            "prompt_tokens": [10, 20, 30 + seed, 40],
+            "max_new_tokens": 6,
+        });
+        let (status, _, body) = http(addr, "POST", "/v1/generate", &body.to_string());
+        assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+    }
+    let checkpoints = run_dir.0.join(om_drive::journal::FILE_CHECKPOINTS);
+    let before = std::fs::metadata(&checkpoints).unwrap().len();
+    // A long request on its own connection; the server dies under it.
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let body = r#"{"prompt_tokens":[11,12,13,14,15],"max_new_tokens":4000}"#;
+        let Ok(mut s) = std::net::TcpStream::connect(addr) else {
+            return;
+        };
+        let _ = write!(
+            s,
+            "POST /v1/generate HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        // Read until the server dies under it.
+        let _ = s.read_to_end(&mut Vec::new());
+    });
+    let want = before + 30 * om_drive::journal::CHECKPOINT_LEN as u64;
+    let start = std::time::Instant::now();
+    while std::fs::metadata(&checkpoints).unwrap().len() < want {
+        assert!(start.elapsed() < std::time::Duration::from_secs(120));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    srv.child.kill().unwrap(); // SIGKILL
+    srv.child.wait().unwrap();
+    assert!(!run_dir.0.join(om_drive::run::FILE_MANIFEST).exists());
+    let (code, out, err) = run(&[
+        "verify-run",
+        "--run-dir",
+        &rd,
+        "--unclosed",
+        "--model",
+        &model,
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(
+        out.contains("unclosed run verified up to its last checkpoint"),
+        "{out}"
+    );
+    assert!(out.contains("fault: none recorded"), "{out}");
+    eprintln!("{out}");
+}
+
+#[test]
+#[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
+fn the_server_carries_width_costs_across_runs() {
+    let (folder, _) = tiny_qwen_folder("int4-model", &real_tokenizer_dir());
+    let model = folder.0.to_str().unwrap();
+    let store = Dir::new("int4-store");
+    let file = store.file("widths");
+
+    let (first, lines) = stopped(served(model, &file, "int4-first"));
+    let seeds = |run: &Dir| run.0.join(om_drive::run::FILE_WIDTH_SEEDS);
+    assert!(
+        !seeds(&first).exists(),
+        "the first run had nothing to start from"
+    );
+    let after_first = std::fs::read(&file).unwrap();
+    verify(&first, model, &lines);
+
+    let (second, lines) = stopped(served(model, &file, "int4-second"));
+    let given = om_drive::width::WidthSeeds::decode(&std::fs::read(seeds(&second)).unwrap());
+    assert!(!given.unwrap().costs.is_empty());
+    let after_second = std::fs::read(&file).unwrap();
+    assert_ne!(after_first, after_second, "the second run merged nothing");
+
+    let mut third = served(model, &file, "int4-third");
+    third.srv.child.kill().unwrap();
+    third.srv.child.wait().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), after_second);
+
+    std::fs::remove_file(&file).unwrap();
+    verify(&second, model, &lines);
+
+    std::fs::write(&file, b"not a store").unwrap();
+    let run = Dir::new("int4-refused");
+    std::fs::remove_dir_all(&run.0).unwrap();
+    let (code, _, err) = common::process::run(&[
+        "--listen",
+        "127.0.0.1:0",
+        "--engine",
+        "reference",
+        "--model",
+        model,
+        "--tokenizer-dir",
+        model,
+        "--run-dir",
+        arg(&run.0),
+        "--sched-policy",
+        "fcfs-lane+width",
+        "--width-costs",
+        arg(&file),
+    ]);
+    assert_ne!(code, 0, "{err}");
+    assert!(err.contains("server.width_costs"), "{err}");
+    assert_eq!(std::fs::read(&file).unwrap(), b"not a store");
+}
+
+/// Two processes of one command on one machine name one activation, on the
+/// start line, in `GET /v1/engine` and in the run record.
+#[test]
+#[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
+fn two_server_processes_name_the_same_activation() {
+    let (folder, _) = tiny_qwen_folder("int5-model", &real_tokenizer_dir());
+    let model = folder.0.to_str().unwrap();
+    let named = |name: &str| {
+        let run = Dir::new(name);
+        std::fs::remove_dir_all(&run.0).unwrap();
+        let listen = format!("127.0.0.1:{}", free_port());
+        let mut srv = Server::start(&[
+            "--listen",
+            &listen,
+            "--engine",
+            "reference",
+            "--model",
+            model,
+            "--tokenizer-dir",
+            model,
+            "--run-dir",
+            arg(&run.0),
+        ]);
+        let line = srv.wait_for("listening on");
+        let started = line
+            .rsplit_once("; activation=")
+            .expect("on the start line")
+            .1;
+        let (status, _, body) = http(listen_addr(&line), "GET", "/v1/engine", "");
+        assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
+        let j: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(j["engine"]["activation_digest"], started);
+        let (code, lines) = srv.terminate();
+        assert_eq!(code, 0, "{lines:#?}");
+        verify(&run, model, &lines);
+        let bytes = std::fs::read(run.0.join(om_drive::run::FILE_MANIFEST)).unwrap();
+        let manifest = om_drive::run::RunManifest::decode(&bytes).unwrap();
+        assert_eq!(manifest.activation.unwrap().to_string(), started);
+        started.to_string()
+    };
+    assert_eq!(named("int5-one"), named("int5-two"));
+}
+
+#[test]
+fn the_flag_without_the_width_policy_is_refused_by_name() {
+    for policy in [&[][..], &["--sched-policy", "fcfs-lane"][..]] {
+        let mut args = vec![
+            "--engine",
+            "reference",
+            "--model",
+            "/m",
+            "--run-dir",
+            "/r",
+            "--width-costs",
+            "/w",
+        ];
+        args.extend_from_slice(policy);
+        let (code, _, err) = run(&args);
+        assert_eq!(code, 2, "{err}");
+        assert!(
+            err.contains("--width-costs belongs to --sched-policy fcfs-lane+width"),
+            "{err}"
+        );
+    }
+    let (code, _, err) = common::process::run(&["--width-costs", "/w"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--width-costs belongs to --engine"), "{err}");
 }

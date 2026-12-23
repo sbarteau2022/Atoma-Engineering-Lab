@@ -18,13 +18,13 @@ use super::agent_kit::replays;
 use super::agent_kit::*;
 use super::agent_live::run_fixed;
 use om_harness::agent::sitrep::{self, facts};
-use om_harness::{LoopLog, LoopRun, ModelError};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     EntryKind, InputPoint, LivePolicy, LoopEntryBody, LoopOutcome, LoopPlan, LoopPlanParts,
     ModelFailureKind, ModelReply, SummaryLabel, ToolTarget, TurnPolicy, TurnSource,
     MIN_MODEL_CALL_MILLIS,
 };
+use om_harness::{LoopLog, LoopRun, ModelError};
+use om_ir::digest::Digest32;
 
 const GRACE: u64 = 2_000;
 

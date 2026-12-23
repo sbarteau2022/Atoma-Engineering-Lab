@@ -4,8 +4,8 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{Ended, JudgeKind, Outcome, Termination, Verdict};
 use om_harness::{evaluate, outcome_of};
-use om_ir::harness::{Ended, JudgeKind, Outcome, Termination, Verdict};
 
 const EXITED: fn(i32) -> Termination = |c| Termination::Ran(Ended::Exited(c));
 

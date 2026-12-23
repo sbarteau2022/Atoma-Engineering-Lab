@@ -58,17 +58,36 @@
 //! run's absolute path. A jailed executor's identity never equals an
 //! unjailed one's.
 //!
+//! # Identity, scheme `om-harness-process-executor-tree-v1` (a supervised tree)
+//!
+//! [`ProcessExecutor::supervised`] ends every process a command started when
+//! the command ends (audit finding H-04, `om_jail::tree`). Its identity is
+//! SHA-256 over this scheme's text, one 0x00 byte and the identity the
+//! executor had before (any scheme above, jailed or not), so a supervised
+//! executor's identity never equals an unsupervised one's.
+//!
 //! # What the wall budget does and does not bound
 //!
 //! The call returns when the process has exited and closed its stdout, or when
 //! the budget runs out, whichever is first. At the deadline the process is
-//! killed (SIGKILL) and reaped. A process the command started and left running
-//! is not killed: the harness has no process-group control, and does not claim
-//! one. Such a process can hold stdout open, so the call returns at the
+//! killed (SIGKILL) and reaped.
+//!
+//! Unsupervised, a process the command started and left running is not
+//! killed. Such a process can hold stdout open, so the call returns at the
 //! deadline without waiting for the pipe, and the output is what had arrived.
+//!
+//! Supervised, the command leads its own process group, and its tree (the
+//! group and every descendant seen, see `om_jail::tree`) is killed and checked
+//! gone whenever the call ends: at the deadline, at the output limit, on an
+//! error, and also when the command exits by itself. So a background process
+//! (`server &`) does not outlive the call that started it, cannot write into
+//! the workspace after the call's result is recorded, and cannot hold stdout
+//! open: the call returns as soon as the command's own process has exited.
+//! A process of the tree still alive after the check's bound is an error
+//! naming it, never a silent success.
 
+use crate::ir::harness::{Budget, Command, Digest32, Ended, ToolCall, ToolId, MAX_WALL_MILLIS};
 use crate::sealed::Sealed;
-use om_ir::harness::{Budget, Command, Digest32, Ended, ToolCall, ToolId, MAX_WALL_MILLIS};
 use om_ir::OmError;
 use om_jail::{Jail, Ruleset};
 use sha2::{Digest, Sha256};
@@ -92,6 +111,13 @@ pub const PROCESS_EXECUTOR_LABEL_SCHEME: &str = "om-harness-process-executor-v2"
 /// Hashed first in the identity of a process executor made with
 /// [`ProcessExecutor::jailed`].
 pub const PROCESS_EXECUTOR_JAIL_SCHEME: &str = "om-harness-process-executor-jail-v1";
+
+/// Hashed first in the identity of a process executor made with
+/// [`ProcessExecutor::supervised`].
+pub const PROCESS_EXECUTOR_TREE_SCHEME: &str = "om-harness-process-executor-tree-v1";
+
+/// How often a supervised call records the command's descendants.
+const OBSERVE_EVERY: Duration = Duration::from_millis(25);
 
 /// The most output bytes a process executor may be configured to keep.
 pub const MAX_OUTPUT_LIMIT: u64 = 1 << 30;
@@ -187,6 +213,7 @@ pub struct ProcessExecutor {
     config: ProcessConfig,
     identity: Digest32,
     jail: Option<Jail>,
+    supervised: bool,
 }
 
 impl ProcessExecutor {
@@ -239,6 +266,7 @@ impl ProcessExecutor {
             config,
             identity,
             jail: None,
+            supervised: false,
         })
     }
 
@@ -278,6 +306,68 @@ impl ProcessExecutor {
     /// The jail every command runs under, if any.
     pub fn jail(&self) -> Option<&Jail> {
         self.jail.as_ref()
+    }
+
+    /// This executor with every command's process tree ended and checked
+    /// gone when the call ends ([`PROCESS_EXECUTOR_TREE_SCHEME`], module
+    /// text). Refuses an executor that is already supervised. The command is
+    /// spawned from the calling thread and dies with it, so call
+    /// [`Executor::execute`] from a thread that outlives the call.
+    pub fn supervised(mut self) -> Result<ProcessExecutor, OmError> {
+        if self.supervised {
+            return Err(refuse(
+                "the executor is already supervised",
+                "supervised twice",
+            ));
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(PROCESS_EXECUTOR_TREE_SCHEME.as_bytes());
+        hasher.update([0u8]);
+        hasher.update(self.identity.0);
+        self.identity = Digest32(hasher.finalize().into());
+        self.supervised = true;
+        Ok(self)
+    }
+
+    /// Whether every command's process tree is ended with the call.
+    pub fn is_supervised(&self) -> bool {
+        self.supervised
+    }
+}
+
+/// The process of one call and, when supervised, its tree.
+struct Running {
+    child: Child,
+    tree: Option<om_jail::tree::Tree>,
+    observed: Instant,
+}
+
+impl Running {
+    fn observe(&mut self) {
+        if let Some(tree) = &mut self.tree {
+            if self.observed.elapsed() >= OBSERVE_EVERY {
+                tree.observe();
+                self.observed = Instant::now();
+            }
+        }
+    }
+
+    /// Ends the call's processes: the whole tree when supervised, else the
+    /// direct process only (and only if it has not exited).
+    fn end(&mut self, program: &[u8], exited: bool) -> Result<(), OmError> {
+        match &mut self.tree {
+            Some(tree) => tree
+                .end(&mut self.child, om_jail::tree::END_BOUND)
+                .map(|_| ())
+                .map_err(|why| {
+                    refuse(
+                        "the command's process tree could not be ended",
+                        format!("program={}, cause=\"{why}\"", shown(program)),
+                    )
+                }),
+            None if exited => Ok(()),
+            None => stop(&mut self.child, program),
+        }
     }
 }
 
@@ -428,7 +518,10 @@ impl Executor for ProcessExecutor {
                 Some(ruleset)
             }
         };
-        let mut child = spawn
+        if self.supervised {
+            om_jail::tree::prepare(&mut spawn);
+        }
+        let child = spawn
             .args(command.args.iter().map(|a| OsStr::from_bytes(a)))
             .current_dir(&self.config.working_dir)
             .env_clear()
@@ -456,8 +549,13 @@ impl Executor for ProcessExecutor {
                 )
             })?;
         let started = Instant::now();
-        let Some(mut stdout) = child.stdout.take() else {
-            stop(&mut child, program)?;
+        let mut running = Running {
+            tree: self.supervised.then(|| om_jail::tree::Tree::of(&child)),
+            child,
+            observed: started,
+        };
+        let Some(mut stdout) = running.child.stdout.take() else {
+            running.end(program, false)?;
             return Err(refuse(
                 "the process has no stdout pipe",
                 format!("program={}", shown(program)),
@@ -485,7 +583,7 @@ impl Executor for ProcessExecutor {
             }
         });
         if let Err(e) = reader {
-            stop(&mut child, program)?;
+            running.end(program, false)?;
             return Err(refuse(
                 "cannot start the thread that reads the output",
                 format!("program={}, error=\"{e}\"", shown(program)),
@@ -498,7 +596,9 @@ impl Executor for ProcessExecutor {
         let mut output: Vec<u8> = Vec::new();
         let mut status = None;
         let mut closed = false;
+        let mut tree_ended = false;
         let ended = loop {
+            running.observe();
             if closed {
                 thread::sleep(POLL);
             } else {
@@ -507,13 +607,13 @@ impl Executor for ProcessExecutor {
                         let room = limit - output.len();
                         if chunk.len() > room {
                             output.extend_from_slice(&chunk[..room]);
-                            stop(&mut child, program)?;
+                            running.end(program, status.is_some())?;
                             break Ended::OutputLimit;
                         }
                         output.extend_from_slice(&chunk);
                     }
                     Ok(Err(e)) => {
-                        stop(&mut child, program)?;
+                        running.end(program, status.is_some())?;
                         return Err(refuse(
                             "cannot read the process output",
                             format!("program={}, error=\"{e}\"", shown(program)),
@@ -524,10 +624,20 @@ impl Executor for ProcessExecutor {
                 }
             }
             if status.is_none() {
-                match child.try_wait() {
-                    Ok(found) => status = found,
+                match running.child.try_wait() {
+                    Ok(found) => {
+                        status = found;
+                        // Supervised: the command's own process has exited,
+                        // so what it left running ends now, and with it any
+                        // hold on stdout; the output already written is
+                        // still read to its end below.
+                        if status.is_some() && running.tree.is_some() {
+                            running.end(program, true)?;
+                            tree_ended = true;
+                        }
+                    }
                     Err(e) => {
-                        stop(&mut child, program)?;
+                        running.end(program, false)?;
                         return Err(refuse(
                             "cannot poll the process",
                             format!("program={}, error=\"{e}\"", shown(program)),
@@ -542,8 +652,8 @@ impl Executor for ProcessExecutor {
                 };
             }
             if Instant::now() >= deadline {
-                if status.is_none() {
-                    stop(&mut child, program)?;
+                if !tree_ended {
+                    running.end(program, status.is_some())?;
                 }
                 break Ended::TimedOut;
             }

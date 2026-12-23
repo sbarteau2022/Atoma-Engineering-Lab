@@ -11,21 +11,23 @@
 //! Provenance: written in this repository (2026-12-22, packet RES).
 #![cfg(feature = "mlx")]
 
+use om_core::ir::{
+    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile, Reported,
+};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
+use om_drive::width::WidthSeeds;
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MlxSource, Outcome,
 };
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{
     AttnRead, Math, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
 };
-use om_ir::core::{
-    AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
-    Reported,
-};
-use om_ir::harness::Digest32;
-use om_ir::model::Dtype;
-use om_ir::regulator::Mode;
+use om_ir::digest::Digest32;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Lane, Request, RequestSampling, SchedulerConfig};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const PAGE: u32 = 16;
@@ -34,8 +36,14 @@ const PAGE: u32 = 16;
 const REQUESTS: [(usize, u32); 3] = [(14, 9), (13, 6), (5, 9)];
 
 fn passage(at: usize, n: usize) -> Vec<u32> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/held-out/held-c.u32");
+    held("held-c.u32", at, n)
+}
+
+/// `n` ids of a committed PR-MLX-3 text.
+fn held(name: &str, at: usize, n: usize) -> Vec<u32> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../evidence/m1/mlx3/held-out")
+        .join(name);
     let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     raw.as_chunks::<4>().0[at..at + n]
         .iter()
@@ -129,8 +137,19 @@ fn open(
         unreachable!()
     };
     (source.overlap, source.state_residency) = (overlap, residency);
-    let sched = SchedulerConfig {
-        page_tokens: PAGE,
+    let sched = sched(&spec, PAGE, page_count, snapshot_count, max_running);
+    Driver::open(config(sched), &spec, identity.clone()).unwrap()
+}
+
+fn sched(
+    spec: &EngineSpec,
+    page_tokens: u32,
+    page_count: u32,
+    snapshot_count: u32,
+    max_running: u32,
+) -> SchedulerConfig {
+    SchedulerConfig {
+        page_tokens,
         page_count,
         snapshot_count,
         vocab_size: spec.model.vocab_size,
@@ -138,16 +157,19 @@ fn open(
         mode: om_sched::determinism::Mode::Deterministic,
         max_running,
         max_seqs_per_step: max_running,
-        token_budget: max_running * PAGE,
-        prefill_chunk: PAGE,
+        token_budget: max_running * page_tokens,
+        prefill_chunk: page_tokens,
         prefix_cache: false,
         spill_snapshots: false,
-        max_waiting: 4,
+        max_waiting: 8,
         persist: false,
         prefix_index: om_sched::PrefixIndex::Pages,
         checkpoint_stride: Some(3),
-    };
-    let cfg = DriveConfig {
+    }
+}
+
+fn config(sched: SchedulerConfig) -> DriveConfig {
+    DriveConfig {
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         sched,
         ms_per_tick: 1,
@@ -155,8 +177,9 @@ fn open(
         length_history: om_drive::LengthHistory::Withheld,
         sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
         step_cost: om_drive::StepCost::Reported,
-    };
-    Driver::open(cfg, &spec, identity.clone()).unwrap()
+        width_seeds: None,
+        activation: None,
+    }
 }
 
 fn request(i: usize, prompt: Vec<u32>, max_new_tokens: u32) -> Request {
@@ -268,13 +291,16 @@ fn the_4bit_record_is_the_same_from_leases_and_steps_ahead() {
 }
 
 /// The driver's step at `streams` sequences: the median and the mean time, in
-/// milliseconds, of the steps in which every one of them gives a token.
+/// milliseconds, of the steps in which every one of them gives a token, and
+/// the median of the engine's own part of it (submit to done, from the
+/// receipts). What the driver's step has beyond the engine's is the record:
+/// mostly the wait for the digests of the states.
 fn step_time(
     spec: &EngineSpec,
     identity: &Identity,
     arm: (bool, bool),
     streams: usize,
-) -> (f64, f64, Vec<Vec<u32>>) {
+) -> (f64, f64, f64, Vec<Vec<u32>>) {
     const PROMPT: usize = 112;
     const NEW: u32 = 96;
     let n = streams as u32;
@@ -299,11 +325,42 @@ fn step_time(
         }
     }
     driver.run_until_idle().unwrap();
+    let log = driver.core_log().unwrap();
+    let mut engine: Vec<f64> = log
+        .steps_of(1)
+        .skip(PROMPT.div_ceil(PAGE as usize) + 16)
+        .map(|s| s.measured().wall_ns as f64 / 1e6)
+        .collect();
+    engine.sort_by(f64::total_cmp);
     // The first steps fill the log writer's queue and warm the caches.
     let mut steady = ms.split_off(16);
     let mean = steady.iter().sum::<f64>() / steady.len() as f64;
     steady.sort_by(f64::total_cmp);
-    (steady[steady.len() / 2], mean, tokens)
+    (
+        steady[steady.len() / 2],
+        mean,
+        engine[engine.len() / 2],
+        tokens,
+    )
+}
+
+/// The least time, in milliseconds, SHA-256 takes over `n` states of `bytes`
+/// each, one thread a state, as the log writer digests them. A floor of the
+/// step with the record written, whatever the GPU does.
+fn digest_time(identity: &Identity, bytes: usize, n: usize) -> f64 {
+    let states: Vec<Vec<u8>> = (0..n)
+        .map(|i| (0..bytes).map(|b| (b * 31 + i) as u8).collect())
+        .collect();
+    let once = || {
+        let clock = std::time::Instant::now();
+        std::thread::scope(|s| {
+            for state in &states {
+                s.spawn(|| std::hint::black_box(identity.tag_state(state).digest()));
+            }
+        });
+        clock.elapsed().as_secs_f64() * 1e3
+    };
+    (0..5).map(|_| once()).fold(f64::INFINITY, f64::min)
 }
 
 /// A diagnostic, not a gate and not a result: ms a step on the machine it runs
@@ -319,18 +376,215 @@ fn step_rate() {
             continue;
         };
         let (spec, identity) = attach(&dir);
+        let bytes = open(&spec, &identity, (false, false), 9, 12, 1)
+            .engine_mut()
+            .caps()
+            .snapshot_bytes as usize;
+        for n in [1, 4] {
+            println!(
+                "{variable} sha256 of {n} states of {bytes} bytes, a thread each: {:.2} ms",
+                digest_time(&identity, bytes, n)
+            );
+        }
         for streams in [4, 1] {
             let mut first = None;
             let (off, states, both) = ((false, false), (false, true), (true, true));
             for arm in [off, states, both, both, states, off] {
-                let (median, mean, tokens) = step_time(&spec, &identity, arm, streams);
+                let (median, mean, engine, tokens) = step_time(&spec, &identity, arm, streams);
                 println!(
                     "{variable} streams={streams} overlap={} residency={} \
-                     median_ms={median:.2} mean_ms={mean:.2}",
+                     median_ms={median:.2} mean_ms={mean:.2} engine_ms={engine:.2}",
                     arm.0, arm.1
                 );
                 assert_eq!(first.get_or_insert_with(|| tokens.clone()), &tokens);
             }
+        }
+    }
+}
+
+/// One run of [`width_sway`]: eight requests at once with `max_running`
+/// sequences admitted, as the server's defaults run them (pages of 64 tokens,
+/// states kept, the pass ahead). Returns tokens a second over the run, the
+/// median wait for a first token in ms, the median rate of a stream once it
+/// has started, the tokens, and the step costs by width that the run's own
+/// record holds.
+fn sway_run(
+    spec: &EngineSpec,
+    identity: &Identity,
+    max_running: u32,
+    seeds: Option<Option<WidthSeeds>>,
+) -> (f64, f64, f64, Vec<Vec<u32>>, BTreeMap<u32, u64>) {
+    const STREAMS: usize = 8;
+    const PROMPT: usize = 112;
+    const NEW: u32 = 96;
+    const SERVED_PAGE: u32 = 64;
+    let mut spec = spec.clone();
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let pages = max_running * (PROMPT as u32 + NEW).div_ceil(SERVED_PAGE);
+    let mut cfg = config(sched(
+        &spec,
+        SERVED_PAGE,
+        pages,
+        6 * max_running,
+        max_running,
+    ));
+    if let Some(seeds) = seeds {
+        cfg.sched_policy = om_drive::SchedPolicy::FcfsLaneWidth;
+        cfg.width_seeds = seeds;
+    }
+    let mut driver = Driver::open(cfg, &spec, identity.clone()).unwrap();
+    let clock = std::time::Instant::now();
+    for i in 0..STREAMS {
+        let prompt = held("held-d.u32", i * 128, PROMPT);
+        driver.submit(request(i, prompt, NEW)).unwrap();
+    }
+    let mut tokens = vec![Vec::new(); STREAMS];
+    let mut seen = [(0.0, 0.0); STREAMS];
+    while !driver.core().is_idle() {
+        driver.step().unwrap();
+        let now = clock.elapsed().as_secs_f64();
+        for (id, token) in driver.take_produced() {
+            let i = id as usize - 1;
+            if tokens[i].is_empty() {
+                seen[i].0 = now;
+            }
+            seen[i].1 = now;
+            tokens[i].push(token);
+        }
+    }
+    let total = tokens.iter().map(Vec::len).sum::<usize>() as f64 / clock.elapsed().as_secs_f64();
+    driver.run_until_idle().unwrap();
+    let dir = std::env::temp_dir().join(format!("om-width-sway-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let record = driver.finish(&dir).unwrap();
+    let costs = om_drive::run::width_costs(&record.dir, &record.manifest)
+        .unwrap()
+        .iter()
+        .map(|c| (c.rows, c.mean_ns_per_row))
+        .collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let rate = |i: usize| (tokens[i].len() - 1) as f64 / (seen[i].1 - seen[i].0);
+    let first = median((0..STREAMS).map(|i| seen[i].0 * 1e3).collect());
+    let stream = median((0..STREAMS).map(rate).collect());
+    (total, first, stream, tokens, costs)
+}
+
+fn median(mut of: Vec<f64>) -> f64 {
+    of.sort_by(f64::total_cmp);
+    (of[(of.len() - 1) / 2] + of[of.len() / 2]) / 2.0
+}
+
+/// EXPLORATORY, no margin and no verdict (ONE_MIND.md PR-AI-1): how far
+/// throughput moves with the width the scheduler is given, each round as a
+/// percentage of width 4, which is what the server resolves for these
+/// checkpoints. `again` is width 4 a second time: what it reads is noise.
+/// `learned` is width 8 under the width policy, each round started from what
+/// the round before measured. It drives the engine and not the server, so it
+/// runs on a device whose kernels the server does not certify, and says
+/// nothing of their correctness beyond the texts being equal.
+#[test]
+#[ignore = "prints times"]
+fn width_sway() {
+    const ROUNDS: usize = 3;
+    const ARMS: [(&str, u32); 5] = [
+        ("w4", 4),
+        ("again", 4),
+        ("w2", 2),
+        ("w8", 8),
+        ("learned", 8),
+    ];
+    for variable in ["OM_MLX_MODEL_8BIT", "OM_MLX_MODEL_4BIT"] {
+        let Some(dir) = std::env::var_os(variable).map(PathBuf::from) else {
+            println!("not run ({variable} unset)");
+            continue;
+        };
+        let (spec, identity) = attach(&dir);
+        // The first run warms the device's kernels and is not read.
+        let (.., text, _) = sway_run(&spec, &identity, 4, None);
+        let mut learned: Option<WidthSeeds> = None;
+        let mut rates = vec![Vec::new(); ARMS.len()];
+        let mut other_text = Vec::new();
+        for round in 0..ROUNDS {
+            for turn in 0..ARMS.len() {
+                let arm = (turn + round) % ARMS.len();
+                let (name, width) = ARMS[arm];
+                let seeds = (name == "learned").then(|| learned.clone());
+                let (total, first, stream, tokens, costs) =
+                    sway_run(&spec, &identity, width, seeds);
+                println!(
+                    "{variable} round={round} arm={name} max_running={width} tok_s={total:.3} \
+                     ttft_ms={first:.0} stream_tok_s={stream:.3} ns_per_row={costs:?}"
+                );
+                rates[arm].push(total);
+                if tokens != text {
+                    other_text.push(format!("{name} round {round}"));
+                }
+                if name == "learned" && !costs.is_empty() {
+                    learned = Some(WidthSeeds {
+                        source: Digest32([0; 32]),
+                        costs,
+                    });
+                }
+            }
+        }
+        for (arm, (name, _)) in ARMS.iter().enumerate().skip(1) {
+            let against: Vec<String> = (0..ROUNDS)
+                .map(|r| format!("{:+.1}%", 100.0 * (rates[arm][r] / rates[0][r] - 1.0)))
+                .collect();
+            println!(
+                "{variable} SWAY {name} against w4 by round: {}",
+                against.join(" ")
+            );
+        }
+        assert!(other_text.is_empty(), "other text: {other_text:?}");
+    }
+}
+
+/// Our side of probe SHARE off Metal (ONE_MIND.md 8.4.28), where the server
+/// does not attach: the driver on the prompts of `OM_STEP_PROMPTS` (a line
+/// each, token ids), the first alone and then all at once, `OM_STEP_NEW` tokens
+/// each. One line a stream, in the form of scripts/bench/inf1_client.py, for scripts/bench/rows_share.py.
+/// The other side is scripts/bench/rows_share_inproc.py.
+#[test]
+#[ignore = "prints times"]
+fn step_stream() {
+    let new: u32 = std::env::var("OM_STEP_NEW").map_or(128, |n| n.parse().unwrap());
+    println!(); // the harness leaves its own line open
+    let path = std::env::var_os("OM_STEP_PROMPTS").expect("OM_STEP_PROMPTS names the prompts");
+    let prompts: Vec<Vec<u32>> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|l| l.split(' ').map(|t| t.parse().unwrap()).collect())
+        .collect();
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (spec, identity) = attach(&dir);
+    for streams in [1, prompts.len()] {
+        let n = streams as u32;
+        let longest = prompts.iter().map(Vec::len).max().unwrap() as u32;
+        let pages = n * (longest + new).div_ceil(PAGE);
+        let mut driver = open(&spec, &identity, (true, true), pages, 6 * n, n);
+        for (i, p) in prompts[..streams].iter().enumerate() {
+            driver.submit(request(i, p.clone(), new)).unwrap();
+        }
+        let start = std::time::Instant::now();
+        let mut out = vec![(Vec::new(), Vec::new()); streams];
+        while !driver.core().is_idle() {
+            driver.step().unwrap();
+            let at = start.elapsed().as_nanos();
+            for (id, token) in driver.take_produced() {
+                out[id as usize - 1].0.push(token);
+                out[id as usize - 1].1.push(at);
+            }
+        }
+        driver.run_until_idle().unwrap();
+        for (i, (tokens, at)) in out.iter().enumerate() {
+            println!(
+                "{{\"label\": \"{streams}\", \"stream\": {i}, \"status\": 200, \"done\": true, \
+                 \"text\": \"{tokens:?}\", \"chunk_ns\": {at:?}}}"
+            );
         }
     }
 }

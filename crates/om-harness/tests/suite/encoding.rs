@@ -5,10 +5,10 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
-use om_harness::{plan_digest, ReceiptLog};
-use om_ir::harness::{
+use om_harness::ir::harness::{
     Action, Budget, Command, Digest32, JudgeKind, Outcome, Packet, Plan, ReceiptBody,
 };
+use om_harness::{plan_digest, ReceiptLog};
 
 fn real_run() -> (Plan, ReceiptLog) {
     let dir = TempDir::new("encoding-real");
@@ -413,12 +413,18 @@ fn every_field_of_a_receipt_body_changes_the_receipt_digest() {
     vary(&|b| b.attempt += 1);
     vary(&|b| b.outcome = Outcome::Escalate);
     vary(&|b| b.executor = Digest32([0x22; 32]));
-    vary(&|b| b.termination = om_ir::harness::Termination::Ran(om_ir::harness::Ended::Exited(1)));
-    vary(&|b| b.termination = om_ir::harness::Termination::Ran(om_ir::harness::Ended::TimedOut));
+    vary(&|b| {
+        b.termination =
+            om_harness::ir::harness::Termination::Ran(om_harness::ir::harness::Ended::Exited(1))
+    });
+    vary(&|b| {
+        b.termination =
+            om_harness::ir::harness::Termination::Ran(om_harness::ir::harness::Ended::TimedOut)
+    });
     vary(&|b| b.output = Digest32([0x33; 32]));
     vary(&|b| b.output_len += 1);
     vary(&|b| b.judges[0].definition = Digest32([0x44; 32]));
-    vary(&|b| b.judges[0].verdict = om_ir::harness::Verdict::Fail);
+    vary(&|b| b.judges[0].verdict = om_harness::ir::harness::Verdict::Fail);
     vary(&|b| {
         b.judges.pop();
     });

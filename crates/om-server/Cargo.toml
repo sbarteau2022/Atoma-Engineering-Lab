@@ -21,6 +21,7 @@ upstream-tls = ["dep:tokio-rustls", "dep:rustls-native-certs"]
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-engine-ir = { path = "../om-engine-ir" }
 om-fixed = { path = "../om-fixed" }
 om-engine-sys = { path = "../om-engine-sys" }
 om-intel = { path = "../om-intel" }
@@ -30,6 +31,7 @@ om-core = { path = "../om-core" }
 om-drive = { path = "../om-drive" }
 om-sched = { path = "../om-sched" }
 om-torus = { path = "../om-torus" }
+om-regulator = { path = "../om-regulator" }
 bytes = "1"
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["http1", "http2", "server", "client"] }
@@ -42,7 +44,6 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc
 rustls-native-certs = { version = "0.8", optional = true }
 
 [dev-dependencies]
-om-regulator = { path = "../om-regulator" }
 hyper = { version = "1", default-features = false, features = ["client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client", "client-legacy"] }
 

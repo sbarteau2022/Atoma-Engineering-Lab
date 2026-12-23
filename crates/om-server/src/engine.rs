@@ -117,13 +117,9 @@ pub enum EngineKind {
 
 /// One value a backend was attached or planned with, and where it was read:
 /// a field of the checkpoint's files, of the admitting ledger row, an
-/// executor requirement, an operator flag or a rule of the memory plan.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AttachFact {
-    pub name: &'static str,
-    pub value: String,
-    pub source: String,
-}
+/// executor requirement, an operator flag or a rule of the memory plan. It is
+/// the entry of the run's activation record (packet INT-5).
+pub use om_drive::ActivationEntry as AttachFact;
 
 /// What `GET /v1/engine` reports of a backend: what was asked of it, as
 /// numbers and words the operator gave, and the faults it could not pass on.
@@ -136,6 +132,9 @@ pub struct BackendInfo {
     /// reference executor no weights are loaded; the digest is the statement
     /// of which weights.
     pub identity: String,
+    /// The digest of the activation served under, in hex: what the run
+    /// manifest binds (packet INT-5).
+    pub activation: String,
     /// Where the run record is written at shutdown.
     pub run_dir: String,
     pub pages: u32,
@@ -163,6 +162,42 @@ pub struct BackendInfo {
     pub sched_policy: &'static str,
     pub ingress: usize,
     pub faults: Arc<Faults>,
+    /// Whether the driver thread still runs, and why it ended if not
+    /// (packet WAL-1, audit B1 item 5): what `/healthz` answers from.
+    pub liveness: Liveness,
+}
+
+/// Reads whether the engine behind a backend is alive. The default never
+/// reports an end (nothing is watched): only the backend that spawned the
+/// driver thread watches it.
+#[derive(Clone, Default)]
+pub struct Liveness(Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>);
+
+impl Liveness {
+    /// Watches the driver thread behind `handle`.
+    pub fn watching(handle: om_drive::ServiceHandle) -> Self {
+        Self(Some(Arc::new(move || handle.stopped_why())))
+    }
+
+    /// Reads the engine's state from `read`: for an edge test that needs an
+    /// engine that has stopped without stopping one.
+    pub fn from_fn(read: impl Fn() -> Option<String> + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(read)))
+    }
+
+    /// `None` while the engine runs; why it ended once it has.
+    pub fn stopped_why(&self) -> Option<String> {
+        self.0.as_ref().and_then(|read| read())
+    }
+}
+
+impl std::fmt::Debug for Liveness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.stopped_why() {
+            None => f.write_str("Liveness(alive)"),
+            Some(why) => write!(f, "Liveness(stopped: {why})"),
+        }
+    }
 }
 
 /// One generation request in token space. Text is a separate, unbuilt layer.

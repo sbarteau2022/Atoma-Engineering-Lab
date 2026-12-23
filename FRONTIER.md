@@ -3972,7 +3972,7 @@ Scope (ONE_MIND.md §4.0.1): drafters, tree verification, MTP heads, acceptance 
 | Date window | 2019-11 to 2026-12 (the kNN-LM and speculative-decoding foundations are older; most entries are 2024 to 2026) |
 | Sources | Firecrawl research index over arXiv (paper search, licensed full text, citation graph) |
 | Query terms | retrieval-based speculative decoding datastore n-gram lossless; suffix tree speculative decoding agentic; multi-token prediction heads with verification in one pass; conditional memory n-gram embedding lookup host memory; nearest neighbor language model datastore hidden states; speculative decoding Apple Silicon unified memory; draft and verify fused in one forward pass |
-| Entries | 61 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-61 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9, 45 to 51 in A-SPEC.10, 52 to 61 in A-SPEC.11) |
+| Entries | 66 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-66 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9, 45 to 51 in A-SPEC.10, 52 to 61 in A-SPEC.11, 62 to 66 in A-SPEC.12) |
 | Reading depth | Full-text passages were read for 06, 12, 16, 17 and 18 (the questions are in each `read_by` line). Every other entry is abstract level: its numbers are the authors' abstract claims and are marked **§**; check the paper before any number is used in a preregistration. |
 | Not reproduced | Nothing here has been reproduced by us. Every `repro` field says so. |
 
@@ -4747,6 +4747,70 @@ value_to_us   All are load-aware; at batch 1 they reduce to the length choice. T
 disposition   reference for SPEC-S1 and SPEC-S3
 repro         not reproduced by us
 read_by       Claude cloud session, 2026-12-17; search passages via a research subagent; not opened by the certifier
+```
+
+### A-SPEC.12 Addendum (2026-12-23): learning the speculation setting online (for ONE_MIND §3.6.3, PR-REG-LEARN-1)
+
+Search record: 2026-12-23, Firecrawl research index over arXiv, licensed full text. Query terms: speculative decoding draft length online learning acceptance bandit; per-request acceptance prior across requests; speculation externality serving controller. Full-text passages were read for all five entries (12 to 16 passages each; the questions are in each `read_by` line); tables quoted are the authors'. Nothing reproduced by us. Asked for one question: does any published method carry a learned acceptance belief from one request to the next, and across runs, in a form that replays? None of the five does.
+
+```
+id            LIT-A-SPEC-62
+title         Cadence: Regulating the Speculation Externality in LLM Serving (arXiv 2612.04294)
+authors       Gandhi, Kozyrakis
+date          2026-12
+claims        A per-step controller in SGLang that sets the draft depth (0, 1, 3, 7) and how many draft tokens each request verifies, inside an allowed step latency set by the request with least slack under a delay cap. Inputs are an offline latency profile L(B, depth, K) and ONE shared acceptance (survival) curve for all requests; the depth is chosen "not from a moving average of acceptance". Under high load: 1.30x SGL-AR throughput, 1.26x SGL-SD, 1.14x the best fixed verify limit; requests that run slower than with drafting off fall from 31.4% (SGL-SD) to 0.53%. In one step of 112 requests the default (3 drafted, all verified) gains 13% throughput while 26% of requests regress. With mean acceptance length 1.50 the default is 0.59x AR and Cadence 0.98x.
+value_to_us   The nearest published controller to our regulator's decision: cost table by measurement, argmax of expected tokens per unit time, drafting-off always in the option set. It does not learn: its acceptance curve is fixed and shared, so a request or lane that differs from the curve is mis-served until the curve is re-profiled. That is arm C of PR-REG-LEARN-1. Its regression measure (a request slower than with drafts off) is the per-request form of our kill line.
+disposition   comparator (arm C) for PR-REG-LEARN-1; the load-aware part belongs to SPEC-S3
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-23; passages on the controller, the baselines, tables 17 and 19, section 4.2. How the shared curve is fitted was not in the passages read.
+```
+
+```
+id            LIT-A-SPEC-63
+title         BanditSpec: Adaptive Speculative Decoding via Bandit Algorithms (arXiv 2505.15141, ICML 2025)
+authors       Hou, Zhang, Du, Zhang, Pan et al.
+date          2025-05 (v2 2025-11)
+claims        Hyperparameter choice (which drafter, or which speculation length) as a bandit per prompt; reward = accepted length; objective = stopping-time regret against the best fixed arm for that prompt. UCBSpec: regret O(H L^2 log E[len]) under a stationary-mean assumption, shown optimal up to constants; EXP3Spec for adversarial means. History H_0 is empty at each prompt: nothing is carried between prompts. LLaMA-2-13B, Spec Bench: Eagle-2 91.94 tok/s, UCBSpec 97.16.
+value_to_us   The training-free online baseline for the length choice. Two limits our rule does not have: bandit feedback (only the pulled arm is scored), and a cold start at every prompt. Our candidates are all scored on every observation, and the belief survives the request. Arm B of PR-REG-LEARN-1.
+disposition   comparator (arm B) for PR-REG-LEARN-1
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-23; passages on algorithms 3 to 5, theorems 4.3 and 5.3, section 6, table 1
+```
+
+```
+id            LIT-A-SPEC-64
+title         Not-a-Bandit: Provably No-Regret Drafter Selection in Speculative Decoding for LLMs (HedgeSpec) (arXiv 2510.20064)
+authors       Liu, Huang, Jia, Park, Wang
+date          2025-10 (v2 2026-04)
+claims        Every drafter can be scored on every step from the verify pass, with no extra target call, so drafter selection is full-information online learning (Hedge, NormalHedge), not a bandit; a censoring issue is handled as delayed feedback. Llama-3.1-8B, seven domains, mean tok/s: Eagle 74.34, UCBSpec 68.89, EXP3Spec 65.22, HedgeSpec 90.41. Evaluating one drafter costs about 1/25 of a target pass (2.5 ms against 75.7 ms); a hedge update 0.41 ms. Bandits lose to plain Eagle on short outputs because they have too little time to converge.
+value_to_us   Independent support for U3: score every candidate on every observation instead of exploring. Our candidates are beliefs, not drafters, so scoring them costs arithmetic only. Their finding that bandits fail on short outputs is the same place our model predicts history pays most (short replies).
+disposition   supports the design of U3; its drafter pool is a later use of the same per-key belief
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-23; passages on the estimator, tables 1 to 3, section 4.4, the delayed-feedback algorithm
+```
+
+```
+id            LIT-A-SPEC-65
+title         Learning To Draft: Adaptive Speculative Decoding with Reinforcement Learning (arXiv 2603.01639)
+authors       Zhang et al.
+date          2026-03
+claims        Two PPO-trained MLP policies on top of Eagle3: when to stop drafting (binary) and how many candidates to verify (20 to 240), rewarded by the throughput of each draft-and-verify cycle, trained in turns on HumanEval. Greedy decoding, mean speedup over the target alone: Llama-3.1-8B Eagle3 3.68, grid search 3.83, LTD 3.92; Vicuna-13B 4.11, 4.22, 4.32; Qwen3-32B grid 1.81, LTD 2.47. Policy overhead about 1.2 to 1.4% of latency. Trained per target model.
+value_to_us   The trained-policy end of the range. It needs training per model and its decisions are a network's output, so they do not replay from a log of counts. Its reward (accepted tokens over cycle time) is our objective's second term. Not an arm: no weights of ours to train (owner decision 2026-12-17 on added weights).
+disposition   reference only
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-23; passages on the policies, training, tables 1, 4, 5, 9, 10
+```
+
+```
+id            LIT-A-SPEC-66
+title         Speculative Acceptance Does Not Decay with Position: A Full-Length Diagnostic on Long Chain-of-Thought with Independent Drafts (arXiv 2610.30644)
+authors       Meng
+date          2026-10
+claims        Target DeepSeek-R1-Distill-Qwen-7B, drafts of 1.5B (same and other family), 500 problems. After removing a greedy repetition artifact, acceptance does not fall with position within 0 to 8K tokens (greedy, argmax agreement 0.91 to 0.94) or 0 to 12K (sampling, 0.856 to 0.882); if anything it rises. Rejections concentrate on high-entropy "reflection" tokens. Fitting the draft to the target's trajectories (LoRA, three arms) does not raise mean accepted length (differences at most 0.02 tokens a round).
+value_to_us   Supports POSTULATE G as built: one acceptance level per stream with bursts of rejection, not a trend in position. So the leak, not a position term, is the right place for within-stream change, and the candidates of U3 vary the leak.
+disposition   supports the generative model of §3.6.2 (0)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-23; passages on sections 3, 4, 6, 7 and the temperature sweep
 ```
 
 

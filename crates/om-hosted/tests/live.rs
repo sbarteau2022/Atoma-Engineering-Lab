@@ -30,7 +30,7 @@ use om_hosted::http::Client;
 use om_hosted::library::{Library, KEY_HEADER, MAX_ANSWER};
 use om_hosted::otlp::EXPORTED;
 use om_hosted::queue::{Kind, Queue, Role};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};

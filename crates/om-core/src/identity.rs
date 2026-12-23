@@ -29,15 +29,16 @@
 
 use crate::digest::{
     geometry_digest, identity_digest, page_content_digest, page_digest, state_content_digest,
-    state_digest, state_parts_content_digest,
+    state_digest, StateScheme,
 };
-use om_ir::core::{
-    AdapterDigest, Component, ElementTypes, Fact, Geometry, IdentityParts, IdentityRecord,
-    KernelFamily, NumericProfile, RopeScaling,
+use crate::ir::{
+    AdapterDigest, Component, ElementTypes, Geometry, IdentityParts, IdentityRecord, KernelFamily,
+    NumericProfile, RopeScaling,
 };
-use om_ir::harness::Digest32;
-use om_ir::model::{F32Bits, LogitSoftcap};
-use om_ir::model::{ModelDescription, ModelFacts};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{F32Bits, LogitSoftcap};
+use om_engine_ir::model::{ModelDescription, ModelFacts};
+use om_ir::digest::Digest32;
 use om_ir::text::{Template, Vocabulary};
 use om_ir::OmError;
 
@@ -56,7 +57,7 @@ pub enum ModelSource<'a> {
 /// What the caller states about the model-level numeric facts, beside what
 /// the model's own files state.
 ///
-/// The files state the facts now ([`om_ir::model::ModelNumerics`], read by
+/// The files state the facts now ([`om_engine_ir::model::ModelNumerics`], read by
 /// `om-discover` from `config.json`, the family's named rules and the weight
 /// files' headers), so an attach with [`GeometryExtras::UNKNOWN`] takes every
 /// one of them from the model. What a caller can still do, each in the open
@@ -149,8 +150,8 @@ pub struct Attach<'a> {
 ///
 /// ```compile_fail,E0451
 /// use om_core::Identity;
-/// use om_ir::core::IdentityRecord;
-/// use om_ir::harness::Digest32;
+/// use om_core::ir::IdentityRecord;
+/// use om_ir::digest::Digest32;
 /// fn forge(record: IdentityRecord, digest: Digest32) -> Identity {
 ///     Identity { record, digest }
 /// }
@@ -158,7 +159,7 @@ pub struct Attach<'a> {
 ///
 /// ```compile_fail,E0599
 /// use om_core::Identity;
-/// use om_ir::harness::Digest32;
+/// use om_ir::digest::Digest32;
 /// fn forge(digest: Digest32) -> Identity {
 ///     Identity::from_digest(digest)
 /// }
@@ -188,6 +189,8 @@ impl PageTag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StateTag {
     pub identity: Digest32,
+    /// How `content` was computed.
+    pub scheme: StateScheme,
     pub content: Digest32,
 }
 
@@ -371,19 +374,18 @@ impl Identity {
         Ok(tag.digest())
     }
 
-    /// The tag of a recurrent-state snapshot's bytes under this identity.
+    /// The tag of a recurrent-state snapshot's bytes under this identity, by
+    /// the scheme new logs use.
     pub fn tag_state(&self, bytes: &[u8]) -> StateTag {
-        StateTag {
-            identity: self.digest,
-            content: state_content_digest(bytes),
-        }
+        self.tag_state_parts(StateScheme::default(), &[bytes])
     }
 
-    /// The same tag of a snapshot given as consecutive pieces.
-    pub fn tag_state_parts(&self, parts: &[&[u8]]) -> StateTag {
+    /// The tag of a snapshot given as consecutive pieces, by `scheme`.
+    pub fn tag_state_parts(&self, scheme: StateScheme, parts: &[&[u8]]) -> StateTag {
         StateTag {
             identity: self.digest,
-            content: state_parts_content_digest(parts),
+            scheme,
+            content: state_content_digest(scheme, parts),
         }
     }
 
@@ -398,7 +400,7 @@ impl Identity {
                 ),
             ));
         }
-        let content = state_content_digest(bytes);
+        let content = state_content_digest(tag.scheme, &[bytes]);
         if content != tag.content {
             return Err(refuse(
                 "a snapshot's bytes are not the bytes its tag names",

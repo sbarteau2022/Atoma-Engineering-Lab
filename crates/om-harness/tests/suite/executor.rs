@@ -4,11 +4,11 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
 use om_harness::{
     check_label, Executor, ProcessConfig, ProcessExecutor, MAX_OUTPUT_LIMIT,
     PROCESS_EXECUTOR_LABEL_SCHEME, PROCESS_EXECUTOR_SCHEME,
 };
-use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
@@ -590,4 +590,83 @@ fn a_jailed_executor_confines_its_commands_and_its_identity_binds_the_jail() {
         .unwrap_err()
         .to_string();
     assert!(twice.contains("already jailed"), "{twice}");
+}
+
+/// Finding H-04: a supervised call ends what the command left running.
+/// Unsupervised, a background writer that let go of stdout outlives the call
+/// and writes into the workspace after the call's result is out; supervised,
+/// the writer is gone before it can write.
+#[test]
+fn a_supervised_call_ends_the_background_processes_its_command_started() {
+    use om_harness::PROCESS_EXECUTOR_TREE_SCHEME;
+    let dir = TempDir::new("tree");
+    let budget = Budget {
+        tool_calls: 1,
+        wall_millis: 3_000,
+    };
+    // A descendant that lets go of stdout and writes a file after 1 s.
+    let script = "(sleep 1; echo late > late.txt) >/dev/null & echo started";
+
+    let plain = executor(dir.path());
+    let done = plain.execute(&sh(script), &budget).unwrap();
+    assert_eq!(done.ended, Ended::Exited(0));
+    assert!(!dir.path().join("late.txt").exists());
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(
+        dir.path().join("late.txt").exists(),
+        "the unsupervised writer wrote after its call ended"
+    );
+    std::fs::remove_file(dir.path().join("late.txt")).unwrap();
+
+    let supervised = executor(dir.path()).supervised().unwrap();
+    let t = Instant::now();
+    let done = supervised.execute(&sh(script), &budget).unwrap();
+    assert_eq!(
+        (done.ended, done.output),
+        (Ended::Exited(0), b"started\n".to_vec())
+    );
+    assert!(
+        t.elapsed() < Duration::from_millis(1_000),
+        "returned after {:?}",
+        t.elapsed()
+    );
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(
+        !dir.path().join("late.txt").exists(),
+        "a descendant of a supervised call wrote after the call ended"
+    );
+
+    // A descendant that holds stdout does not hold the call open.
+    let t = Instant::now();
+    let done = supervised
+        .execute(&sh("sleep 30 & echo held"), &budget)
+        .unwrap();
+    assert_eq!(done.ended, Ended::Exited(0));
+    assert!(
+        t.elapsed() < Duration::from_millis(1_000),
+        "{:?}",
+        t.elapsed()
+    );
+
+    // At the deadline the whole tree goes, not only the shell.
+    let short = Budget {
+        tool_calls: 1,
+        wall_millis: 200,
+    };
+    let done = supervised
+        .execute(&sh("(sleep 1; echo late > late2.txt) & sleep 10"), &short)
+        .unwrap();
+    assert_eq!(done.ended, Ended::TimedOut);
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(!dir.path().join("late2.txt").exists());
+
+    // The identity: the tree scheme over the identity before.
+    let mut h = Sha256::new();
+    h.update(PROCESS_EXECUTOR_TREE_SCHEME.as_bytes());
+    h.update([0u8]);
+    h.update(plain.identity().0);
+    assert_eq!(supervised.identity(), Digest32(h.finalize().into()));
+    assert!(supervised.is_supervised() && !plain.is_supervised());
+    let twice = supervised.supervised().unwrap_err().to_string();
+    assert!(twice.contains("already supervised"), "{twice}");
 }

@@ -13,7 +13,7 @@
 //! rows.
 
 use crate::schema::{db_err, refuse};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use rusqlite::{params, Connection, Row, Transaction};
 

@@ -14,10 +14,13 @@
 //!
 //! Provenance: written in this repository (2026-12-16, with packet S-7b).
 
+#[path = "common/device.rs"]
+mod device;
+
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Outcome};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Request, RequestSampling};
-use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
+use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
 mod common;
 use common::passage;
 use std::path::PathBuf;
@@ -47,14 +50,15 @@ fn acting_on_the_mlx_engine_refuses_a_two_option_admission_by_name() {
         max_running: Some(2),
         ..MlxConfig::default()
     };
-    let sched = plan(
+    let sched = plan_sourced(
         &attached.spec.model.facts(),
         &attached.facts,
         attached.weights_bytes,
-        Some(8 << 30),
+        Some(&device::stated(8 << 30)),
         &cfg,
     )
-    .unwrap();
+    .unwrap()
+    .sched;
     let open = |mode| {
         let cfg = DriveConfig {
             regulator: regulator_policy(mode, sched.max_running, unit_weights().unwrap()).unwrap(),
@@ -64,6 +68,8 @@ fn acting_on_the_mlx_engine_refuses_a_two_option_admission_by_name() {
             length_history: om_drive::LengthHistory::Withheld,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             step_cost: om_drive::StepCost::Reported,
+            width_seeds: None,
+            activation: None,
         };
         let mut d = Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap();
         // Alone, the first request offers no choice, and Acting serves it.
