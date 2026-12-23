@@ -1,0 +1,6 @@
+A1 rc=0 00:44:02Z
+A2 rc=0 00:44:56Z
+A3 rc=0 00:45:33Z
+A4 rc=0 00:46:53Z
+parta done total = 2048.00M  used = 1251.88M  free = 796.12M  (encrypted)
+exit=0
