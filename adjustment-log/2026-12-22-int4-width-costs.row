@@ -1,1 +1,0 @@
-| 2026-12-22 | INT-4: width costs persist across runs (`--width-costs`); seeds bind into the width policy digest; a seeded width never run is run once after step 64; the §8.7 row of `om-intel::calibration` is removed. | First learning across runs in the served system, with exact replay. Without the one-off run a wrong high seed would never be corrected. |

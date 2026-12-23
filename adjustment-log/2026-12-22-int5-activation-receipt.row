@@ -1,1 +1,0 @@
-| 2026-12-22 | INT-5: every served run records its activation (`activation.bin`), bound by run manifest version 3; `verify-run` recomputes the attached part and checks the planned entries the logs state. Versions 1 and 2 are refused by name. | G-AI-5: a served run names what it ran under. Met per run, not per step receipt. |
