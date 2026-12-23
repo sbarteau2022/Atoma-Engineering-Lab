@@ -37,9 +37,9 @@ namespace rt {
 // pointers and `threadgroup` on a shared array; `constant` is not used in
 // bodies.
 inline const char* kCudaMetalShim = R"CUDA(
-typedef unsigned int uint;
-typedef unsigned short ushort;
-typedef unsigned long ulong;
+using uint = unsigned int;
+using ushort = unsigned short;
+using ulong = unsigned long;
 #define device
 #define thread
 #define threadgroup __shared__
