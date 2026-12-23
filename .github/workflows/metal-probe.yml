@@ -49,3 +49,20 @@ jobs:
         run: |
           "$RUNNER_TEMP/mlx/bin/python" -I -c "from huggingface_hub import snapshot_download as s; s('mlx-community/Qwen3.5-0.8B-8bit', local_dir='$RUNNER_TEMP/m8')"
           OUT_DIR="$RUNNER_TEMP/rt" native/rt/tests/run_paged_sdpa_tests.sh "$OM_MLX_ROOT" "$RUNNER_TEMP/m8/model.safetensors"
+  intel:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - name: Machine
+        run: |
+          sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.memsize; clang++ --version
+          system_profiler SPDisplaysDataType || true
+          cat > "$RUNNER_TEMP/d.m" <<'X'
+          #import <Metal/Metal.h>
+          int main(void){ id<MTLDevice> d = MTLCreateSystemDefaultDevice(); if(!d){puts("no Metal device");return 1;}
+          printf("device=%s unified=%d ws=%llu\n", d.name.UTF8String, d.hasUnifiedMemory, d.recommendedMaxWorkingSetSize);
+          for (int f=1001; f<=1010; f++) printf("apple%d=%d ", f-1000, [d supportsFamily:(MTLGPUFamily)f]);
+          printf("metal3=%d\n", [d supportsFamily:(MTLGPUFamily)5001]); return 0; }
+          X
+          clang -fobjc-arc -framework Metal -framework Foundation "$RUNNER_TEMP/d.m" -o "$RUNNER_TEMP/d" && "$RUNNER_TEMP/d"
