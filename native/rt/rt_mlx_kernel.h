@@ -13,6 +13,7 @@
 //     Metal's thread indices, address spaces and threadgroup barrier in CUDA.
 //     MLX 0.32.5 builds the kernel with NVRTC; its grid is total threads and
 //     its threadgroup the block, as metal_kernel's are.
+//   - RT_METAL_TEXT (rt_mlx_device.h, no engine build): metal_kernel with the Metal header, whose text a test records.
 //   - any other build: no GPU kernel. rt_gpu_math_on() refuses a GPU stream by
 //   name; a CPU stream runs the twin.
 // The shared functions were written so that the compiler has nothing to
@@ -54,6 +55,10 @@ using ulong = unsigned long;
 // build that has them, false on a CPU stream (the caller runs the C++ twin),
 // refused by name on a GPU it has no kernel for.
 inline bool rt_gpu_math_on(const mlx::core::Stream& s) {
+#if defined(RT_METAL_TEXT)
+    (void)s;
+    return true;
+#else
     if (s.device != mlx::core::Device::gpu) return false;
 #if defined(__APPLE__) || defined(RT_MLX_DEVICE_CUDA)
     return true;
@@ -63,6 +68,7 @@ inline bool rt_gpu_math_on(const mlx::core::Stream& s) {
         "GPU backend for its kernels "
         "(Metal on macOS, CUDA with OM_MLX_DEVICE=cuda)");
 #endif
+#endif
 }
 
 // The kernel for this build's GPU. metal_header and cuda_header are the same
@@ -71,7 +77,7 @@ inline mlx::core::fast::CustomKernelFunction gpu_kernel(const std::string& name,
                                                         const std::vector<std::string>& outputs,
                                                         const std::string& body, const std::string& metal_header,
                                                         const std::string& cuda_header) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(RT_METAL_TEXT)
     (void)cuda_header;
     return mlx::core::fast::metal_kernel(name, inputs, outputs, body, metal_header);
 #else

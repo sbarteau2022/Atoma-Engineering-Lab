@@ -1,0 +1,20 @@
+# Stage 1 of PR-REG-LEARN-1 (ONE_MIND.md section 6): the regulator's update
+# rule against the same build with history withheld, on real token streams.
+# Its own workspace: the repository's workspace never builds it.
+[workspace]
+
+[package]
+name = "update-rule-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+om-discover = { path = "../../../crates/om-discover" }
+om-transduce = { path = "../../../crates/om-transduce" }
+om-torus = { path = "../../../crates/om-torus" }
+om-ir = { path = "../../../crates/om-ir" }
+om-regulator = { path = "../../../crates/om-regulator" }
+
+[profile.release]
+debug = false

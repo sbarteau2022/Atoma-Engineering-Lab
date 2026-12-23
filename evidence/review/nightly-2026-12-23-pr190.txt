@@ -1,0 +1,38 @@
+Night run 2026-12-23 (02:17 Central routine), PR 190 "CI compiles the Metal kernels with Apple's compiler, off the M1"
+Reviewer: night run, a fresh thread (wrote none of the PR; its author is the audit thread). Cloud x86-64 Linux, 4 cores.
+
+Main merged up to: a45568b2ac0b6a2bf888b377cf3d41b478c04b5853dd525d03820260497a8f25 (merge commit bfccb477, no conflict)
+
+Read: rt_mlx_device.h, rt_mlx_kernel.h (rt_gpu_math_on, gpu_kernel), rt_paged_sdpa.cpp pipeline_maximum,
+metal_text_capture.cpp, metal_text_paged.cpp, run_metal_text.sh (coverage check), scripts/ci/metal_compile.sh,
+gate.yml jobs metal-text / metal-compile, ONE_MIND §8.4.33.
+- No engine build sets RT_METAL_TEXT: grep over *.h *.cpp *.mm *.rs *.sh *.yml *.py *.toml finds it only in
+  rt_mlx_device.h, rt_mlx_kernel.h, rt_paged_sdpa.cpp and native/rt/tests (run_metal_text.sh, the capture files).
+  rt_mlx_device.h refuses RT_METAL_TEXT without RT_MLX_DEVICE_CPU (#error).
+
+Checks run:
+- OM_MLX_ROOT=<pip mlx-cpu 0.32.5> native/rt/tests/run_metal_text.sh: "529 kernel texts, 34 kernels, 0 not captured"
+  (3 min 23 s), the same count as the PR's CI job 158373299170.
+- CI job 158374754057 (macos-15-intel) log: "refused as it must be: a local named half", "refused as it must be: a
+  constant input cast to device", "529 of 529 kernel texts compile (metal3.2)". Not run here: no Apple compiler on Linux.
+- clang++ -Wall -Wextra -Werror -fsyntax-only on rt_paged_sdpa.cpp (with and without RT_METAL_TEXT) and
+  metal_text_paged.cpp: ok.
+- OM_MLX_ROOT=... native/rt/tests/run_tests.sh test_mlx_step_program: 1 passed, 0 failed.
+- metal_text_paged built as run_metal_text.sh builds it: 4 tests, 0 failures.
+- Kernel text unchanged by the fix, so om-engine-sys metal_names was not re-run.
+
+Mutants (one at a time, each restored):
+- M1 coverage: the captured directory less every rt_qmv_rows_ru text, fed to run_metal_text.sh's coverage check ->
+  "1 not captured", exit 1. CAUGHT.
+- M2 fix reverted (atoi back) against the new test pass1_threads_refused_by_name -> 5 failures. CAUGHT.
+
+Findings:
+F1 native/rt/rt_paged_sdpa.cpp (RT_METAL_TEXT pipeline_maximum): RT_METAL_TEXT_PASS1_THREADS read with atoi, so a bad
+   value silently became 0 or a prefix number. Fixed: strtol, whole number 1..1024 or std::invalid_argument naming
+   the variable; test added in native/rt/tests/metal_text_paged.cpp. Commit 667a3d4a53834c36ed3085ac5764a6321414377371bff49ea27e966e73d0860b.
+Limits restated, not findings: the jobs prove the text compiles, not values, pipeline limits or speed;
+rt_torus_kernel.mm and rt_accel_metal.mm are not covered (ONE_MIND §8.4.33 says so).
+
+Not measured on Metal: nothing in this PR runs a kernel on an Apple GPU.
+
+CERTIFIED: PR 190 at 667a3d4a53834c36ed3085ac5764a6321414377371bff49ea27e966e73d0860b MLX-unverified (not measured on Metal)
