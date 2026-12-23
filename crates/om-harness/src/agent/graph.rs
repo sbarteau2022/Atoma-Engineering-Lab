@@ -633,6 +633,7 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
                 | CallOutcome::GraphWalked { .. }
                 | CallOutcome::SymbolRead { .. }
                 | CallOutcome::SeamWalked { .. }
+                | CallOutcome::Proposed { .. }
                 | CallOutcome::Yielded { .. } => true,
             };
             if after && k < here && counted {
@@ -666,7 +667,10 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
             | EntryKind::Served { .. }
             | EntryKind::Reset(_)
             | EntryKind::UserTurn(_)
-            | EntryKind::TextYield(_) => None,
+            | EntryKind::TextYield(_)
+            | EntryKind::Redesign { .. }
+            | EntryKind::Outbox { .. }
+            | EntryKind::Inbox { .. } => None,
         })
         .collect();
     let mut files: Vec<NodeFact> = Vec::new();

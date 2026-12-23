@@ -98,6 +98,7 @@
 compile_error!("om-harness hands raw byte paths to the operating system and builds only on unix");
 
 pub mod agent;
+pub mod coord;
 pub mod digest;
 pub mod engine;
 pub mod engineering;

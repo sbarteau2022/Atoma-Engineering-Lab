@@ -285,13 +285,18 @@ pub use crate::digest::argv_digest;
 use crate::digest::sha256;
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
+use om_ir::harness_loop::bus::{
+    Ask, AskKind, BusBody, BusMessage, CallAt, Proposal, Trigger, Verdict, MAX_FAILED_CALLS,
+    MAX_PROPOSAL_LIST,
+};
 use om_ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
-    CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult, GraphFault, InputPoint,
-    LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message,
-    ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, ParamType, PathFault,
-    ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom,
-    TurnShape, TurnSource, YieldNext, MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
+    CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition, EntryKind, GateResult,
+    GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, MemoryAnswer,
+    MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, OnSilence,
+    ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling,
+    ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext, MAX_SYMBOL_READ_BYTES,
+    REPORT_BYTES_PER_TOKEN,
 };
 use om_ir::OmError;
 use std::fs;
@@ -593,6 +598,9 @@ pub enum CallOutcome {
         query: Digest32,
         fault: LibraryFault,
     },
+    /// The proposal of redesign `number` was sent (packet COORD-1);
+    /// `message` is the digest of the bus message, in the store.
+    Proposed { number: u32, message: Digest32 },
 }
 
 /// The three ways a call is reported.
@@ -632,6 +640,7 @@ impl CallOutcome {
                 CallClass::Refused
             }
             CallOutcome::Finished { .. }
+            | CallOutcome::Proposed { .. }
             | CallOutcome::Recalled { .. }
             | CallOutcome::Noted { .. }
             | CallOutcome::Memory { .. }
@@ -1370,6 +1379,10 @@ fn outcome_of(d: &Disposition, path: Vec<u8>, name: Vec<u8>) -> CallOutcome {
             query: *query,
             fault: *fault,
         },
+        Disposition::Proposed { number, message } => CallOutcome::Proposed {
+            number: *number,
+            message: *message,
+        },
     }
 }
 
@@ -1592,6 +1605,7 @@ fn code_call_names<S: DeliverableStore + ?Sized>(
         | Disposition::MemoryFailed { .. }
         | Disposition::LibraryQueried { .. }
         | Disposition::LibraryFailed { .. }
+        | Disposition::Proposed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::FileRead { .. }
@@ -1741,6 +1755,7 @@ fn file_read_path<S: DeliverableStore + ?Sized>(
         | Disposition::MemoryFailed { .. }
         | Disposition::LibraryQueried { .. }
         | Disposition::LibraryFailed { .. }
+        | Disposition::Proposed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::GraphWalked { .. }
@@ -1790,6 +1805,338 @@ fn int_value(call: &NativeCall, name: &[u8]) -> Option<i64> {
 /// string, or the empty claim when it is absent.
 fn finish_summary(call: &NativeCall) -> Vec<u8> {
     text_value(call, b"summary").map_or_else(Vec::new, <[u8]>::to_vec)
+}
+
+/// What the walk of a chain keeps of the redesigns and the bus (packet
+/// COORD-1), as the loop keeps it.
+#[derive(Default)]
+struct CoordWalk {
+    redesigns: u32,
+    due: Option<CoordDue>,
+    /// `stalled_total` when the stall allowance last began.
+    stall_base: u32,
+    /// Same-approach refusals since the last answered redesign.
+    same_refusals: u32,
+    /// Each proposal sent: the SHA-256 of its approach and its message.
+    proposals: Vec<(Digest32, Digest32)>,
+    /// Up messages sent and down messages taken in.
+    sent: u32,
+    taken: u32,
+    /// The failed calls since the last attempt that moved.
+    failed_calls: Vec<CallAt>,
+    /// The first order taken in while no redesign was in progress, whose
+    /// `Redesign` entry is due.
+    order_pending: Option<Digest32>,
+    /// An open pause, with the verdict taken in so far.
+    pause: Option<Option<Verdict>>,
+    /// The proposal whose pause ended in silence under the own rule.
+    settled_by_silence: Option<Digest32>,
+    /// The proposal a turn sent, whose `Outbox` entry is due next.
+    outbox_due: Option<(Digest32, u32)>,
+    /// The last reading: its turn and point.
+    last_point: Option<(u32, InputPoint)>,
+    /// A stop was taken; a pause ended in silence under the close rule.
+    halted: bool,
+    silence_closed: bool,
+}
+
+/// A redesign in progress, in the walk.
+struct CoordDue {
+    number: u32,
+    trigger: Trigger,
+    /// The first call (turn, index) it closes.
+    start: (u32, u32),
+    /// The research and hypothesis records held at that call.
+    marks: Option<(usize, usize)>,
+    /// Its proposal's message, once sent.
+    sent: Option<Digest32>,
+}
+
+/// One call, as `check_coord_call` reads it.
+struct CoordCall<'c> {
+    policy: Option<&'c CoordPolicy>,
+    plan: &'c LoopPlan,
+    run_id: Digest32,
+    native: &'c NativeCall,
+    record: &'c CallRecord,
+    at: &'c At,
+    turn: u32,
+    index: u32,
+    research: &'c [NoteFact],
+    hypotheses: &'c [NoteFact],
+    attempts: &'c [AttemptFact],
+    memory: &'c [MemoryFact],
+}
+
+/// Checks one call against the redesign in progress (packet COORD-1): the
+/// redesign-due refusal of what it closes, the propose tool's answers and
+/// the proposal itself, rebuilt from the chain and compared byte for byte
+/// with the message in the store.
+fn check_coord_call<S: DeliverableStore + ?Sized>(
+    co: &mut CoordWalk,
+    c: CoordCall<'_>,
+    store: &S,
+) -> Result<(), OmError> {
+    let (turn, index) = (c.turn, c.index);
+    let place = |what: &str| {
+        refuse(
+            what,
+            format!("entry={}, turn={turn}, call={index}", c.at.seq),
+        )
+    };
+    let disposition = &c.record.disposition;
+    let Some(cp) = c.policy else {
+        if matches!(
+            disposition,
+            Disposition::Proposed { .. }
+                | Disposition::Refused(
+                    CallRefusal::RedesignDue { .. }
+                        | CallRefusal::SameProposal { .. }
+                        | CallRefusal::ProposalNotDue
+                )
+        ) {
+            return Err(place(
+                "a redesign refusal or a proposal under a plan with no coordination policy",
+            ));
+        }
+        return Ok(());
+    };
+    let decl = c.plan.tool(&c.native.call.name).map(|(_, d)| d);
+    let is_propose = decl.is_some_and(|d| matches!(d.target, ToolTarget::Propose));
+    let closed = decl.is_some_and(|d| {
+        matches!(
+            d.target,
+            ToolTarget::Finish
+                | ToolTarget::Yield
+                | ToolTarget::Process(_)
+                | ToolTarget::Tool(_)
+                | ToolTarget::MemoryCommit
+        )
+    });
+    // An attempt that moved clears the failed calls, its own call with
+    // them, as the loop does when it records the attempt.
+    let moved_here = c
+        .attempts
+        .iter()
+        .any(|a| a.turn == turn && a.call == index && a.moved);
+    if moved_here {
+        co.failed_calls.clear();
+    }
+    let (research_len, hypotheses_len) = (c.research.len(), c.hypotheses.len());
+    let due = co.due.as_mut().filter(|d| (turn, index) >= d.start);
+    let due = due.map(|d| {
+        let marks = *d.marks.get_or_insert((research_len, hypotheses_len));
+        (d.number, marks, d.sent, d.trigger)
+    });
+    match disposition {
+        Disposition::Refused(CallRefusal::RedesignDue { redesign }) => {
+            if !closed || due.map(|d| d.0) != Some(*redesign) {
+                return Err(place(
+                    "a redesign-due refusal of a tool a redesign leaves open, or when that redesign was not in progress",
+                ));
+            }
+        }
+        Disposition::Refused(_) => {}
+        _ if closed && due.is_some() => {
+            return Err(place(
+                "a call the redesign in progress closes was not refused",
+            ));
+        }
+        _ => {}
+    }
+    if matches!(
+        disposition,
+        Disposition::Refused(CallRefusal::SameApproach { .. })
+    ) && due.is_none()
+    {
+        co.same_refusals += 1;
+    }
+    if !is_propose {
+        if matches!(
+            disposition,
+            Disposition::Proposed { .. }
+                | Disposition::Refused(
+                    CallRefusal::SameProposal { .. } | CallRefusal::ProposalNotDue
+                )
+        ) {
+            return Err(place(
+                "a proposal answer or refusal of a tool that is not the propose tool",
+            ));
+        }
+    } else {
+        let open = due.filter(|d| d.2.is_none());
+        let phased = c.plan.parts().policy.phases.is_some();
+        let approach = text_value(c.native, b"approach");
+        match (disposition, open) {
+            (
+                Disposition::Refused(
+                    CallRefusal::NotYetOffered { .. }
+                    | CallRefusal::ReadbackDue { .. }
+                    | CallRefusal::ArgsMalformed(_)
+                    | CallRefusal::Schema { .. },
+                ),
+                _,
+            ) => {}
+            (Disposition::Refused(CallRefusal::ProposalNotDue), None) => {}
+            (_, None) => {
+                return Err(place(
+                    "a propose call answered other than proposal-not-due while no redesign awaited its proposal",
+                ))
+            }
+            (Disposition::Refused(CallRefusal::PhaseMissing { research, hypothesis }), Some(d)) => {
+                let want = (research_len <= d.1 .0, hypotheses_len <= d.1 .1);
+                if !phased || want != (*research, *hypothesis) || !(want.0 || want.1) {
+                    return Err(place(
+                        "a phase refusal of a proposal names other missing records than the redesign held",
+                    ));
+                }
+            }
+            (Disposition::Refused(CallRefusal::SameProposal { earlier }), Some(_)) => {
+                let sha = approach.map(sha256);
+                if !co
+                    .proposals
+                    .iter()
+                    .any(|(a, m)| Some(*a) == sha && m == earlier)
+                {
+                    return Err(place(
+                        "a same-proposal refusal names no earlier proposal with this approach",
+                    ));
+                }
+            }
+            (Disposition::Proposed { number, message }, Some(d)) => {
+                let research = c.research.get(d.1 .0..).and_then(|r| r.last()).map(|n| n.record);
+                let hypothesis = c
+                    .hypotheses
+                    .get(d.1 .1..)
+                    .and_then(|h| h.last())
+                    .map(|n| n.record);
+                let (Some(why), Some(approach)) = (text_value(c.native, b"why"), approach) else {
+                    return Err(place("a proposal whose call states no why or approach"));
+                };
+                let ask = match (
+                    text_value(c.native, b"ask_kind"),
+                    text_value(c.native, b"ask_text"),
+                ) {
+                    (None, None) => None,
+                    (Some(word), Some(text)) => Some(Ask {
+                        kind: AskKind::from_word(word)
+                            .ok_or_else(|| place("a proposal whose ask kind is not a kind"))?,
+                        text: text.to_vec(),
+                    }),
+                    _ => return Err(place("a proposal whose call states half an ask")),
+                };
+                let approach_sha = sha256(approach);
+                if *number != d.0
+                    || why.is_empty()
+                    || approach.is_empty()
+                    || (phased && (research.is_none() || hypothesis.is_none()))
+                    || co.proposals.iter().any(|(a, _)| *a == approach_sha)
+                {
+                    return Err(place(
+                        "a proposal sent for another redesign, with an empty why or approach, without the redesign's phase records, or repeating an earlier approach",
+                    ));
+                }
+                let last = |list: Vec<Digest32>| {
+                    let skip = list.len().saturating_sub(MAX_PROPOSAL_LIST);
+                    list[skip..].to_vec()
+                };
+                let tried: Vec<(u32, Digest32)> =
+                    c.attempts.iter().map(|a| (a.number, a.approach)).collect();
+                let tried = tried[tried.len().saturating_sub(MAX_PROPOSAL_LIST)..].to_vec();
+                let findings = last(
+                    c.attempts
+                        .iter()
+                        .filter_map(|a| match a.result {
+                            GateResult::Failed(f) => Some(f),
+                            GateResult::Passed(_) => None,
+                        })
+                        .collect(),
+                );
+                let mut known: Vec<Digest32> = c
+                    .memory
+                    .iter()
+                    .filter(|m| m.op == MemoryOp::Commit)
+                    .filter_map(|m| match &m.answer {
+                        Some((digest, MemoryAnswer::Committed { .. })) => Some(*digest),
+                        Some((_, MemoryAnswer::Recalled { .. })) | None => None,
+                    })
+                    .collect();
+                known.extend(c.research.iter().map(|n| n.record));
+                known.extend(c.hypotheses.iter().map(|n| n.record));
+                let expected = BusMessage {
+                    agent: cp.agent.clone(),
+                    run: c.run_id,
+                    seq: co.sent + 1,
+                    body: BusBody::Proposal(Box::new(Proposal {
+                        goal: sha256(&c.plan.parts().task),
+                        number: d.0,
+                        trigger: d.3,
+                        tried,
+                        findings,
+                        failed_calls: co.failed_calls.clone(),
+                        known: last(known),
+                        why: why.to_vec(),
+                        approach: approach.to_vec(),
+                        research,
+                        hypothesis,
+                        ask,
+                    })),
+                };
+                let stored = load(store, message, "proposal", c.at)?;
+                if stored != expected.encode()? {
+                    return Err(place(
+                        "a proposal in the store is not the one the chain and its call give",
+                    ));
+                }
+                co.sent += 1;
+                co.proposals.push((approach_sha, *message));
+                co.outbox_due = Some((*message, co.sent));
+                if let Some(due) = co.due.as_mut() {
+                    due.sent = Some(*message);
+                }
+            }
+            (_, Some(_)) => {
+                return Err(place(
+                    "a propose call answered other than a proposal or one of its refusals",
+                ))
+            }
+        }
+    }
+    let failed = match disposition {
+        _ if moved_here || is_propose => false,
+        Disposition::Refused(
+            CallRefusal::RedesignDue { .. }
+            | CallRefusal::SameProposal { .. }
+            | CallRefusal::ProposalNotDue,
+        ) => false,
+        Disposition::Refused(_)
+        | Disposition::Gated { .. }
+        | Disposition::ExecutorFailed { .. }
+        | Disposition::MemoryFailed { .. }
+        | Disposition::LibraryFailed { .. }
+        | Disposition::FinishRefused { .. } => true,
+        Disposition::Ran { ended, .. } => !matches!(ended, Ended::Exited(0) | Ended::ToolReturned),
+        Disposition::Finished { .. }
+        | Disposition::Recalled { .. }
+        | Disposition::Noted { .. }
+        | Disposition::Memory { .. }
+        | Disposition::LibraryQueried { .. }
+        | Disposition::Proposed { .. }
+        | Disposition::Restated { .. }
+        | Disposition::ReportRecalled { .. }
+        | Disposition::FileRead { .. }
+        | Disposition::SymbolRead { .. }
+        | Disposition::SeamWalked { .. }
+        | Disposition::GraphWalked { .. }
+        | Disposition::Yielded { .. } => false,
+    };
+    if failed {
+        if co.failed_calls.len() == MAX_FAILED_CALLS {
+            co.failed_calls.remove(0);
+        }
+        co.failed_calls.push(CallAt { turn, call: index });
+    }
+    Ok(())
 }
 
 /// The name of the plan's tool with this target, if it declares one.
@@ -1915,7 +2262,8 @@ fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<
             | InputPoint::AfterWait(_)
             | InputPoint::BeforeCall(_)
             | InputPoint::BeforeWait(_)
-            | InputPoint::BeforeEnd(_) => continue,
+            | InputPoint::BeforeEnd(_)
+            | InputPoint::AwaitAnswer(_) => continue,
         };
         if let Some((begin, from)) = reading(readings, *turn, start) {
             if let Some(millis) = end.checked_sub(begin) {
@@ -1987,7 +2335,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         | EntryKind::Reset(_)
         | EntryKind::Handed(_)
         | EntryKind::UserTurn(_)
-        | EntryKind::TextYield(_) => {
+        | EntryKind::TextYield(_)
+        | EntryKind::Redesign { .. }
+        | EntryKind::Outbox { .. }
+        | EntryKind::Inbox { .. } => {
             return Err(refuse("the first entry is not an Open", "entry=0"));
         }
     };
@@ -2084,9 +2435,62 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     // receipt is still to come.
     let mut text_yields: Vec<TextYieldFact> = Vec::new();
     let mut text_yield_due: Option<usize> = None;
+    // Packet COORD-1: the coordination policy, the run's id on the bus (the
+    // `Open` receipt's digest) and the walk of the redesigns and messages.
+    let coord = parts.policy.coord.as_ref();
+    let run_id = first.digest();
+    let mut co = CoordWalk::default();
 
     for entry in entries {
         let at = At::of(entry);
+        // Packet COORD-1: a proposal's `Outbox` entry directly follows the
+        // receipt of the turn that sent it, and a pause ends at the first
+        // entry after it that is not an `Inbox` entry.
+        let outbox_ok = match co.outbox_due.take() {
+            None => false,
+            Some((message, seq)) => {
+                let fits = matches!(
+                    &entry.body().kind,
+                    EntryKind::Outbox { message: m, seq: q, .. } if *m == message && *q == seq
+                );
+                if !fits {
+                    return Err(refuse(
+                        "a proposal sent in a turn is not directly followed by its outbox entry",
+                        format!("entry={}, message={message}, seq={seq}", at.seq),
+                    ));
+                }
+                true
+            }
+        };
+        if !matches!(&entry.body().kind, EntryKind::Inbox { .. }) {
+            if let (Some(cp), Some(verdict)) = (coord, co.pause.take()) {
+                let proceed = match verdict {
+                    Some(Verdict::Stop(_)) => {
+                        co.halted = true;
+                        false
+                    }
+                    Some(Verdict::Approve | Verdict::Amend(_)) => true,
+                    None => match cp.on_silence {
+                        OnSilence::Own => {
+                            co.settled_by_silence = co.due.as_ref().and_then(|d| d.sent);
+                            true
+                        }
+                        OnSilence::Close => {
+                            co.silence_closed = true;
+                            false
+                        }
+                    },
+                };
+                if proceed {
+                    co.due = None;
+                    co.stall_base = attempts.last().map_or(0, |a| a.stalled_total);
+                    co.same_refusals = 0;
+                    if policy.phases.is_some() {
+                        phase_mark = (research.len(), hypotheses.len());
+                    }
+                }
+            }
+        }
         if let Some((number, _, _)) = &handing_due {
             let handed = match &entry.body().kind {
                 EntryKind::Handed(_) => true,
@@ -2100,7 +2504,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 | EntryKind::Served { .. }
                 | EntryKind::Reset(_)
                 | EntryKind::UserTurn(_)
-                | EntryKind::TextYield(_) => false,
+                | EntryKind::TextYield(_)
+                | EntryKind::Redesign { .. }
+                | EntryKind::Outbox { .. }
+                | EntryKind::Inbox { .. } => false,
             };
             if !handed {
                 return Err(refuse(
@@ -2111,6 +2518,117 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         }
         match &entry.body().kind {
             EntryKind::Open { .. } => {}
+            EntryKind::Redesign { number, trigger } => {
+                let place =
+                    |what: &str| refuse(what, format!("entry={}, redesign={number}", at.seq));
+                let Some(cp) = coord else {
+                    return Err(place(
+                        "a redesign entry under a plan with no coordination policy",
+                    ));
+                };
+                if *number != co.redesigns + 1 || *number > cp.max_redesigns || co.due.is_some() {
+                    return Err(place(
+                        "a redesign entry is not the next redesign within the plan's limit, or one is already in progress",
+                    ));
+                }
+                let fired = match trigger {
+                    Trigger::StallLimit { stalled } => policy.stall_limit.is_some_and(|limit| {
+                        let total = attempts.last().map_or(0, |a| a.stalled_total);
+                        total.checked_sub(co.stall_base) == Some(*stalled) && *stalled >= limit
+                    }),
+                    Trigger::SameApproach { refusals } => {
+                        *refusals == co.same_refusals && *refusals >= cp.same_approach_limit
+                    }
+                    Trigger::Ordered { order } => co.order_pending.take() == Some(*order),
+                };
+                if !fired {
+                    return Err(place(
+                        "a redesign's trigger is not what the chain before it gives (the stalled attempts since the last answered redesign, the same-approach refusals, or the order taken in)",
+                    ));
+                }
+                // It takes effect from the next call: the first of the turn
+                // being made, or the one after the tool whose reading took
+                // the order in.
+                let next_turn = last_turn.map_or(0, |(t, _)| t.turn) + 1;
+                let start = match co.last_point {
+                    Some((turn, InputPoint::AfterTool(call))) if turn == next_turn => {
+                        (next_turn, call + 1)
+                    }
+                    _ => (next_turn, 0),
+                };
+                co.redesigns = *number;
+                co.due = Some(CoordDue {
+                    number: *number,
+                    trigger: *trigger,
+                    start,
+                    marks: None,
+                    sent: None,
+                });
+            }
+            EntryKind::Outbox { message, .. } => {
+                if !outbox_ok {
+                    return Err(refuse(
+                        "an outbox entry that does not follow the turn receipt of the proposal it names",
+                        format!("entry={}, message={message}", at.seq),
+                    ));
+                }
+            }
+            EntryKind::Inbox { message, body, seq } => {
+                let place = |what: &str| refuse(what, format!("entry={}, seq={seq}", at.seq));
+                let Some(cp) = coord else {
+                    return Err(place(
+                        "an inbox entry under a plan with no coordination policy",
+                    ));
+                };
+                if co.pause.is_none() && !cp.nudges {
+                    return Err(place(
+                        "an inbox entry outside a pause under a coordination policy that takes no nudges",
+                    ));
+                }
+                let bytes = load(store, message, "bus message", &at)?;
+                let m = BusMessage::decode(&bytes)?;
+                if m.agent != cp.agent
+                    || m.run != run_id
+                    || m.seq != co.taken + 1
+                    || *seq != m.seq
+                    || m.body.is_up()
+                    || m.body.tag() != *body
+                {
+                    return Err(place(
+                        "a message taken in is not the next down message of this run, or not the body its entry names",
+                    ));
+                }
+                co.taken = m.seq;
+                match m.body {
+                    BusBody::Answer { proposal, verdict } => match &mut co.pause {
+                        Some(held) => {
+                            let awaited = co.due.as_ref().and_then(|d| d.sent);
+                            if awaited != Some(proposal) || held.is_some() {
+                                return Err(place(
+                                    "an answer in a pause names another proposal than the one awaiting, or is a second answer",
+                                ));
+                            }
+                            *held = Some(verdict);
+                        }
+                        None => {
+                            if co.settled_by_silence != Some(proposal) {
+                                return Err(place(
+                                    "an answer outside a pause that is not a late answer to the proposal whose pause ended in silence",
+                                ));
+                            }
+                        }
+                    },
+                    BusBody::Order { .. } => {
+                        if co.due.is_none() && co.order_pending.is_none() {
+                            co.order_pending = Some(*message);
+                        }
+                    }
+                    BusBody::Nudge { .. } | BusBody::Cancel => {}
+                    BusBody::Proposal(_) | BusBody::Done { .. } => {
+                        return Err(place("an up message was taken in"));
+                    }
+                }
+            }
             EntryKind::TextYield(y) => {
                 let place = |what: &str| refuse(what, format!("entry={}, turn={}", at.seq, y.turn));
                 if !policy.turns.as_ref().is_some_and(|t| t.text_yields) {
@@ -2269,6 +2787,21 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             format!("entry={}, turn={turn}", at.seq),
                         ));
                     }
+                    InputPoint::AwaitAnswer(number) => {
+                        let awaiting = coord.is_some()
+                            && co.pause.is_none()
+                            && co
+                                .due
+                                .as_ref()
+                                .is_some_and(|d| d.number == *number && d.sent.is_some());
+                        if !awaiting {
+                            return Err(refuse(
+                                "a reading at a pause with no proposal of that redesign awaiting its answer",
+                                format!("entry={}, turn={turn}, redesign={number}", at.seq),
+                            ));
+                        }
+                        co.pause = Some(None);
+                    }
                     InputPoint::AfterModel(_)
                     | InputPoint::AfterTool(_)
                     | InputPoint::TurnStart
@@ -2277,6 +2810,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                     | InputPoint::BeforeWait(_)
                     | InputPoint::BeforeEnd(_) => {}
                 }
+                co.last_point = Some((*turn, *point));
                 last_reading = Some((*elapsed_millis, at));
                 readings.push((*turn, *point, *elapsed_millis, at));
             }
@@ -2363,7 +2897,9 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         ),
                     ));
                 }
-                if stalled && total >= limit {
+                // Packet COORD-1: under a coordination policy the limit is
+                // a redesign's trigger, not the end of the turns.
+                if stalled && total >= limit && coord.is_none() {
                     limit_turn = Some(a.turn);
                 }
                 attempts.push(AttemptFact {
@@ -2703,6 +3239,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::MemoryFailed { .. }
                         | Disposition::LibraryQueried { .. }
                         | Disposition::LibraryFailed { .. }
+                        | Disposition::Proposed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2738,6 +3275,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             | Disposition::MemoryFailed { .. }
                             | Disposition::LibraryQueried { .. }
                             | Disposition::LibraryFailed { .. }
+                            | Disposition::Proposed { .. }
                             | Disposition::Restated { .. }
                             | Disposition::ReportRecalled { .. }
                             | Disposition::FileRead { .. }
@@ -2771,6 +3309,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::MemoryFailed { .. }
                         | Disposition::LibraryQueried { .. }
                         | Disposition::LibraryFailed { .. }
+                        | Disposition::Proposed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -2807,6 +3346,26 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                     )?;
                     // Packet CTX-2: a graph walk.
                     check_graph_call(plan, deep, log, native, record, store, &at)?;
+                    // Packet COORD-1: the redesign's refusals and the
+                    // proposal, rebuilt from the chain.
+                    check_coord_call(
+                        &mut co,
+                        CoordCall {
+                            policy: coord,
+                            plan,
+                            run_id,
+                            native,
+                            record,
+                            at: &at,
+                            turn: t.turn,
+                            index,
+                            research: &research,
+                            hypotheses: &hypotheses,
+                            attempts: &attempts,
+                            memory: &memory,
+                        },
+                        store,
+                    )?;
                     // Phases: a refusal must name what was missing; a build
                     // tool or a hypothesis the loop did not refuse must have
                     // had its records.
@@ -2820,6 +3379,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                                 return Err(place("a phase refusal under a plan without phases"));
                             }
                         }
+                        // Packet COORD-1: the propose tool's phase rule is
+                        // the redesign's, checked with the proposal.
+                        Some(_)
+                            if plan
+                                .tool(&native.call.name)
+                                .is_some_and(|(_, d)| matches!(d.target, ToolTarget::Propose)) => {}
                         Some(ph) => {
                             let build = ph.build_tools.contains(&native.call.name);
                             let is_hypothesis = native.call.name == ph.hypothesis_tool;
@@ -2957,6 +3522,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::MemoryFailed { .. }
                         | Disposition::LibraryQueried { .. }
                         | Disposition::LibraryFailed { .. }
+                        | Disposition::Proposed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -3035,6 +3601,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::GraphWalked { .. }
                         | Disposition::LibraryQueried { .. }
                         | Disposition::LibraryFailed { .. }
+                        | Disposition::Proposed { .. }
                         | Disposition::Yielded { .. } => None,
                     };
                     if let Some((op, m, answer)) = memory_call {
@@ -3133,6 +3700,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::SymbolRead { .. }
                         | Disposition::SeamWalked { .. }
                         | Disposition::GraphWalked { .. }
+                        | Disposition::Proposed { .. }
                         | Disposition::Yielded { .. } => None,
                     };
                     if let Some((library, query, answer)) = library_call {
@@ -3198,6 +3766,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::MemoryFailed { .. }
                         | Disposition::LibraryQueried { .. }
                         | Disposition::LibraryFailed { .. }
+                        | Disposition::Proposed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -3282,6 +3851,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         | Disposition::MemoryFailed { .. }
                         | Disposition::LibraryQueried { .. }
                         | Disposition::LibraryFailed { .. }
+                        | Disposition::Proposed { .. }
                         | Disposition::Restated { .. }
                         | Disposition::ReportRecalled { .. }
                         | Disposition::FileRead { .. }
@@ -3387,7 +3957,32 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         bytes: load(store, &s.digest, "close summary", &at)?,
                     }),
                 };
-                if (*outcome == LoopOutcome::Stalled) != limit_turn.is_some() {
+                if let Some(cp) = coord {
+                    // Packet COORD-1: under a coordination policy the stall
+                    // limit is a redesign, not a close. The run closes
+                    // stalled when its redesigns are spent or a pause ended
+                    // in silence under the close rule, and halted when the
+                    // coordinator said stop; a cancel taken in the same
+                    // pause wins.
+                    let stalled_ok = co.silence_closed || co.redesigns == cp.max_redesigns;
+                    let ok = match outcome {
+                        LoopOutcome::Stalled => stalled_ok && !co.halted,
+                        LoopOutcome::Halted => co.halted,
+                        LoopOutcome::Cancelled => true,
+                        _ => !co.halted && !co.silence_closed,
+                    };
+                    if !ok {
+                        return Err(refuse(
+                            "the run closed stalled or halted without the redesign or answer that closes it so, or closed otherwise after a stop or a silence that closes",
+                            format!("entry={}, outcome={}", at.seq, outcome_name(outcome)),
+                        ));
+                    }
+                } else if *outcome == LoopOutcome::Halted {
+                    return Err(refuse(
+                        "the run closed halted under a plan with no coordination policy",
+                        format!("entry={}", at.seq),
+                    ));
+                } else if (*outcome == LoopOutcome::Stalled) != limit_turn.is_some() {
                     return Err(refuse(
                         "the run closed stalled without an attempt reaching the stall limit, or reached it and closed otherwise",
                         format!(
@@ -3478,6 +4073,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 stall_limit,
                 at: c.at,
             }),
+            (LoopOutcome::Stalled, None) if coord.is_some() => {
+                open.push(OpenItem::ClosedWithoutFinish {
+                    outcome: c.outcome,
+                    at: c.at,
+                })
+            }
             (LoopOutcome::Stalled, None) => {
                 return Err(refuse(
                     "the run closed stalled under a plan with no attempt policy",
@@ -3496,7 +4097,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 | LoopOutcome::ReportUnrenderable
                 | LoopOutcome::ReadbackFailed
                 | LoopOutcome::TurnsDone
-                | LoopOutcome::TurnSourceFailed,
+                | LoopOutcome::TurnSourceFailed
+                | LoopOutcome::Halted,
                 _,
             ) => open.push(OpenItem::ClosedWithoutFinish {
                 outcome: c.outcome,
@@ -3737,6 +4339,7 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
         | Disposition::MemoryFailed { .. }
         | Disposition::LibraryQueried { .. }
         | Disposition::LibraryFailed { .. }
+        | Disposition::Proposed { .. }
         | Disposition::FileRead { .. }
         | Disposition::SymbolRead { .. }
         | Disposition::SeamWalked { .. }
@@ -3786,6 +4389,7 @@ fn check_graph_call<S: DeliverableStore + ?Sized>(
         | Disposition::MemoryFailed { .. }
         | Disposition::LibraryQueried { .. }
         | Disposition::LibraryFailed { .. }
+        | Disposition::Proposed { .. }
         | Disposition::Restated { .. }
         | Disposition::ReportRecalled { .. }
         | Disposition::FileRead { .. }
@@ -3853,6 +4457,7 @@ fn check_graph_call<S: DeliverableStore + ?Sized>(
             | Disposition::MemoryFailed { .. }
             | Disposition::LibraryQueried { .. }
             | Disposition::LibraryFailed { .. }
+            | Disposition::Proposed { .. }
             | Disposition::Restated { .. }
             | Disposition::ReportRecalled { .. }
             | Disposition::FileRead { .. }
@@ -3952,6 +4557,7 @@ fn put_outcome(e: &mut Enc, o: &LoopOutcome) {
         LoopOutcome::ReadbackFailed => e.u8(0x0c),
         LoopOutcome::TurnsDone => e.u8(0x0d),
         LoopOutcome::TurnSourceFailed => e.u8(0x0e),
+        LoopOutcome::Halted => e.u8(0x0f),
     }
 }
 
@@ -4100,6 +4706,15 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
             e.u8(0x16);
             e.u32(*from_turn);
         }
+        CallRefusal::RedesignDue { redesign } => {
+            e.u8(0x17);
+            e.u32(*redesign);
+        }
+        CallRefusal::SameProposal { earlier } => {
+            e.u8(0x18);
+            e.digest(earlier);
+        }
+        CallRefusal::ProposalNotDue => e.u8(0x19),
         CallRefusal::CodeRefused { fault, graph } => {
             e.u8(0x15);
             match fault {
@@ -4368,6 +4983,11 @@ fn put_call_outcome(e: &mut Enc, o: &CallOutcome) {
                 LibraryFault::BadReply => 0x04,
                 LibraryFault::NotAsked => 0x05,
             });
+        }
+        CallOutcome::Proposed { number, message } => {
+            e.u8(0x14);
+            e.u32(*number);
+            e.digest(message);
         }
     }
 }
@@ -5291,6 +5911,7 @@ fn outcome_name(o: &LoopOutcome) -> String {
         LoopOutcome::ReadbackFailed => "readback_failed".to_string(),
         LoopOutcome::TurnsDone => "turns_done".to_string(),
         LoopOutcome::TurnSourceFailed => "turn_source_failed".to_string(),
+        LoopOutcome::Halted => "halted".to_string(),
     }
 }
 
@@ -5369,6 +5990,11 @@ fn refusal_name(r: &CallRefusal) -> String {
         CallRefusal::NotYetOffered { from_turn } => {
             format!("not_yet_offered from_user_turn={from_turn}")
         }
+        CallRefusal::RedesignDue { redesign } => format!("redesign_due redesign={redesign}"),
+        CallRefusal::SameProposal { earlier } => {
+            format!("same_proposal (earlier proposal sha256={earlier})")
+        }
+        CallRefusal::ProposalNotDue => "proposal_not_due".to_string(),
         CallRefusal::CodeRefused { fault, graph } => format!(
             "code_refused {} (code graph sha256={graph})",
             match fault {
@@ -5570,6 +6196,9 @@ fn call_line(c: &CallFact) -> String {
         } => format!(
             "the library gave no answer ({}); library sha256={library}; query sha256={query}",
             fault.word()
+        ),
+        CallOutcome::Proposed { number, message } => format!(
+            "the proposal of redesign {number} was sent; message sha256={message}"
         ),
     };
     format!(

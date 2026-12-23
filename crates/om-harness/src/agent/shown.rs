@@ -14,6 +14,7 @@
 use super::code::{CodeSeam, SeamClass, SymbolFact};
 use om_ir::harness::Digest32;
 use om_ir::harness::{Ended, RefusalKind};
+use om_ir::harness_loop::bus::{Signal, Trigger};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, AttemptFault, GraphFault, LibraryAnswer, LibraryFault, MemoryAnswer,
     MemoryOp, Message, NoteKind, NoticeRole, PathFault, SchemaWhy, ToolOffer,
@@ -180,6 +181,9 @@ fn notice_word(role: NoticeRole) -> String {
         NoticeRole::Archived(i) => format!("archived {i}"),
         NoticeRole::Reset(i) => format!("reset {i}"),
         NoticeRole::Pinned(i) => format!("pinned {i}"),
+        NoticeRole::Nudge(i) => format!("nudge {i}"),
+        NoticeRole::Redesign(i) => format!("redesign {i}"),
+        NoticeRole::Answer(i) => format!("answer {i}"),
     }
 }
 
@@ -848,6 +852,80 @@ pub(crate) fn clip(text: &str, limit: usize, digest_hex: &str) -> String {
         &text[..head],
         tail - head,
         &text[tail..]
+    )
+}
+
+// ------------------------------------------------- packet COORD-1
+
+/// Why redesign `number` began, built from its trigger only (the chain's
+/// `Redesign` entry): the one notice the model is shown for it.
+pub(crate) fn redesign_text(number: u32, trigger: &Trigger, propose_tool: &[u8]) -> String {
+    let why = match trigger {
+        Trigger::StallLimit { stalled } => format!(
+            "{stalled} attempts at the gate stalled (no movement and nothing new learned), which is the plan's stall limit"
+        ),
+        Trigger::SameApproach { refusals } => format!(
+            "{refusals} attempts were refused as the same approach as an earlier one since the last redesign"
+        ),
+        Trigger::Ordered { order } => format!(
+            "the coordinator ordered it after a nudge (order message sha256={order})"
+        ),
+    };
+    format!(
+        "Redesign {number}: {why}. Build, process and tool calls, memory commits, finish and yield are refused until the coordinator answers; reading and thinking tools stay open. Propose a new approach with {} (why, approach, and optionally ask_kind and ask_text).",
+        String::from_utf8_lossy(propose_tool)
+    )
+}
+
+/// A nudge taken in from the bus: the signal's word and the
+/// coordinator's text, quoted. It is information, not an order.
+pub(crate) fn nudge_text(signal: Signal, text: &[u8]) -> String {
+    format!(
+        "Nudge from the coordinator (signal {}): {}",
+        signal.word(),
+        quoted(text)
+    )
+}
+
+/// The amend text of the answer to the proposal of redesign `number`.
+pub(crate) fn answer_text(number: u32, text: &[u8]) -> String {
+    format!(
+        "The coordinator approved the proposal of redesign {number} with an amendment: {}",
+        quoted(text)
+    )
+}
+
+/// A call refused while a redesign is due or its proposal awaits its
+/// answer.
+pub(crate) fn redesign_due_text(number: u32, sent: bool, propose_tool: &[u8]) -> String {
+    if sent {
+        format!(
+            "refused: redesign {number} is in progress and its proposal awaits the coordinator's answer; nothing ran"
+        )
+    } else {
+        format!(
+            "refused: redesign {number} is due; nothing ran. Read and think, then propose a new approach with {}",
+            String::from_utf8_lossy(propose_tool)
+        )
+    }
+}
+
+/// A proposal whose approach is an earlier proposal's.
+pub(crate) fn same_proposal_text(earlier: &Digest32) -> String {
+    format!(
+        "refused: this approach is the approach of an earlier proposal (message sha256={earlier}); nothing was sent. Propose a different approach."
+    )
+}
+
+/// A propose call with no redesign due, or after the proposal was sent.
+pub(crate) fn proposal_not_due_text() -> &'static str {
+    "refused: no redesign is due, or its proposal was already sent; nothing was sent"
+}
+
+/// A proposal built, stored and sent.
+pub(crate) fn proposed_text(number: u32, message: &Digest32, seq: u32) -> String {
+    format!(
+        "ok: the proposal of redesign {number} was sent to the coordinator (message sha256={message}, seq={seq}); the run waits for its answer before the next turn"
     )
 }
 

@@ -156,6 +156,7 @@ fn try_run(
         memory: None,
         workspace: None,
         turns: turns.map(|t| t as &mut dyn TurnPort),
+        bus: None,
     };
     run_loop_ports(
         plan,
@@ -1267,6 +1268,7 @@ fn run_turns_ws(
         memory: None,
         workspace: Some(files as &mut dyn WorkspacePort),
         turns: None,
+        bus: None,
     };
     run_loop_ports(
         plan,
