@@ -309,12 +309,16 @@ def fixed_parity(lab, env):
         return finish(lab)
     binary = f"{WORK}/target/release/sandbox-mlx-executor-parity"
     commit = subprocess.run(["git", "-C", lab, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    for label, (_, digest) in CHECKPOINTS.items():
-        for run in ("A", "B"):
+    # Both checkpoints' run A first, so the cross-device comparison exists even if the run is stopped before B.
+    # Each case line gets a UTC time stamp: the T4's fixed-point step time is not measured yet.
+    for run in ("A", "B"):
+        for label, (_, digest) in CHECKPOINTS.items():
             out = f"{OUT}/{label}-fixed-{run}.txt"
             step(f"3-fixed-{label}-{run}",
                  f"cd {lab} && {binary} fixed {WORK}/models/{label} {digest} evidence/m1/mlx3/cases-mlx3.txt "
-                 f"{out} {commit} vision_tower.", env)
+                 f"{out} {commit} vision_tower. 2>&1 | while IFS= read -r l; do echo \"$(date -u +%H:%M:%S) $l\"; done; "
+                 f"exit ${{PIPESTATUS[0]}}", env)
+    for label in CHECKPOINTS:
         step(f"3-fixed-replay-{label}",
              f"cmp {OUT}/{label}-fixed-A.txt {OUT}/{label}-fixed-B.txt && echo identical", env)
     for label in CHECKPOINTS:
