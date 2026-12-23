@@ -11,9 +11,9 @@
 //! reason, never zero. The ratio is kept exact (bytes over tokens); turning it
 //! into a float is the caller's act.
 
+use crate::ir::Reported;
 use crate::log::CoreLog;
 use crate::receipt::RequestReceipt;
-use om_ir::core::Reported;
 use om_ir::OmError;
 
 /// An exact ratio of bytes read to output tokens.

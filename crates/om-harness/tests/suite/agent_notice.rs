@@ -15,11 +15,11 @@ use super::agent_held::{
 use super::agent_kit::*;
 use super::agent_turns::{with_listed, yielding};
 use super::common::sha;
-use om_harness::{LoopRun, ModelError};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArgFault, LoopOutcome, LoopPlanParts, Message, ModelFailureKind, ModelReply, ModelRequest,
     NoticeRole, NoticeRule, NoticeWhen, StopReason,
 };
+use om_harness::{LoopRun, ModelError};
 
 /// What breaks the prefix-stable property in a run's requests, in words;
 /// empty when every request's messages are the previous request's,

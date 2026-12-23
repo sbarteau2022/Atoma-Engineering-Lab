@@ -31,8 +31,8 @@
 
 use super::ports::{LibraryError, LibraryPort};
 use crate::digest::sha256;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{LibraryAnswer, LibraryFault, LibraryItem, MAX_LIBRARY_HITS};
+use crate::ir::harness_loop::{LibraryAnswer, LibraryFault, LibraryItem, MAX_LIBRARY_HITS};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeSet;
 

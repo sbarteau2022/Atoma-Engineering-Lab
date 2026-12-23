@@ -38,7 +38,7 @@
 use crate::belief::{AcceptanceBelief, BeliefRefusal, KEEP, PRIOR};
 use crate::holding::{RHO_FAST, RHO_SLOW};
 use crate::regulator::Accumulated;
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 
 /// One model of how a stream starts and how fast it forgets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,15 +193,28 @@ impl KeyLearning {
     }
 
     /// U3. The index of the candidate with the least accumulated surprise
-    /// among the first `candidates.len()`; ties to the lower index.
-    pub fn acting(&self, candidates: &[Candidate]) -> usize {
+    /// among those `learning` puts in force; ties to the lower index.
+    pub fn acting(&self, learning: Learning) -> usize {
         let mut best = 0;
-        for i in 1..candidates.len() {
+        for i in 1..learning.candidates().len() {
             if self.sums[i].key() < self.sums[best].key() {
                 best = i;
             }
         }
         best
+    }
+
+    /// Audit R15, finding F1. Every candidate `learning` puts in force has
+    /// scored the same steps, so their sums can be compared. A key learned
+    /// with history withheld has scored only [`TODAY`]; carried into a run
+    /// that selects, the unscored candidates would hold a sum of zero and
+    /// the first of them would act on no evidence. Returns the first
+    /// candidate that differs, its count and [`TODAY`]'s.
+    pub fn uneven(&self, learning: Learning) -> Option<(usize, u64, u64)> {
+        let first = self.sums[0].scored;
+        (1..learning.candidates().len())
+            .find(|&i| self.sums[i].scored != first)
+            .map(|i| (i, self.sums[i].scored, first))
     }
 }
 
@@ -209,31 +222,31 @@ impl KeyLearning {
 /// each started, and its raw counts for the population.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamLearning {
+    /// The candidates in force when the stream was opened (audit R15, F3:
+    /// a stream is stepped with the set it was opened with, and no caller
+    /// can hand it a slice longer than [`SET`]).
+    learning: Learning,
     anchors: [(Q32_31, Q32_31); CANDIDATES],
     beliefs: [AcceptanceBelief; CANDIDATES],
     successes: u64,
     failures: u64,
-    drafted_steps: u64,
 }
 
 impl StreamLearning {
     /// U2. A stream admitted now, under what its key has learned.
-    pub fn open(
-        key: &KeyLearning,
-        candidates: &[Candidate],
-    ) -> Result<StreamLearning, BeliefRefusal> {
+    pub fn open(key: &KeyLearning, learning: Learning) -> Result<StreamLearning, BeliefRefusal> {
         let mut anchors = [(PRIOR, PRIOR); CANDIDATES];
         let mut beliefs = [AcceptanceBelief::prior(); CANDIDATES];
-        for (i, c) in candidates.iter().enumerate() {
+        for (i, c) in learning.candidates().iter().enumerate() {
             anchors[i] = key.population.tempered(c.carry);
             beliefs[i] = AcceptanceBelief::starting_at(anchors[i].0, anchors[i].1)?;
         }
         Ok(StreamLearning {
+            learning,
             anchors,
             beliefs,
             successes: 0,
             failures: 0,
-            drafted_steps: 0,
         })
     }
 
@@ -250,7 +263,6 @@ impl StreamLearning {
     pub fn observe(
         &mut self,
         key: &mut KeyLearning,
-        candidates: &[Candidate],
         drafted: u8,
         accepted: u8,
     ) -> Result<(), BeliefRefusal> {
@@ -259,7 +271,7 @@ impl StreamLearning {
         }
         let mut next = *self;
         let mut sums = key.sums;
-        for (i, c) in candidates.iter().enumerate() {
+        for (i, c) in self.learning.candidates().iter().enumerate() {
             let sum = &mut sums[i];
             sum.scored += 1;
             match next.beliefs[i].surprise(drafted, accepted) {
@@ -272,7 +284,6 @@ impl StreamLearning {
         }
         next.successes += u64::from(accepted);
         next.failures += u64::from(accepted < drafted);
-        next.drafted_steps += 1;
         *self = next;
         key.sums = sums;
         Ok(())
@@ -340,6 +351,65 @@ mod tests {
         assert!((p.beta().to_f64() - 101.0).abs() < 1e-3);
     }
 
+    /// Audit R15 (mutants of leak_once and tempered survived): both round
+    /// half up, raw value for raw value. Truncating either is off by one.
+    #[test]
+    fn the_leak_and_the_tempering_round_half_up_exactly() {
+        let mut p = Population::default();
+        for s in [1, 2, 0, 1] {
+            p.absorb(s, 0).unwrap();
+        }
+        // x <- 1 + round((x - 1)·keep) + s, worked in integers (Python):
+        // the fourth leak is 8_293_564_667.5..., rounded up.
+        assert_eq!(p.alpha(), Q32_31(8_293_564_668 + Q32_31::ONE.0));
+        let mut p = Population::default();
+        p.absorb(7, 3).unwrap();
+        // 10 counts tempered to 4: 1 + 7·4/10 and 1 + 3·4/10, the second
+        // 2_576_980_377.6 raw, rounded up.
+        assert_eq!(
+            p.tempered(4),
+            (
+                Q32_31(Q32_31::ONE.0 + 6_012_954_214),
+                Q32_31(Q32_31::ONE.0 + 2_576_980_378)
+            )
+        );
+    }
+
+    /// Audit R15 (mutants of observe survived): a step that is not fully
+    /// accepted is one failure for the population, a fully accepted one is
+    /// none; and a predictive that rounds to zero is counted as an infinite
+    /// surprise, not summed.
+    #[test]
+    fn only_a_rejection_is_a_failure_and_a_zero_predictive_is_counted() {
+        let l = Learning::Select;
+        let mut key = KeyLearning::default();
+        let mut s = StreamLearning::open(&key, l).unwrap();
+        for _ in 0..5 {
+            s.observe(&mut key, 4, 4).unwrap();
+        }
+        s.observe(&mut key, 4, 2).unwrap();
+        s.close(&mut key).unwrap();
+        // Six steps, one rejection: Beta(1, 1) takes 22 and 1.
+        assert_eq!(
+            (key.population.alpha(), key.population.beta()),
+            (q(23.0), q(2.0))
+        );
+        // Index 1 counts without a leak: after 1000 rejections at the first
+        // token, a full accept of 16 has P = B(17, 1001)/B(1, 1001), far
+        // below 2^-31.
+        let mut key = KeyLearning::default();
+        let mut s = StreamLearning::open(&key, l).unwrap();
+        for _ in 0..1000 {
+            s.observe(&mut key, 1, 0).unwrap();
+        }
+        assert_eq!(key.accumulated(1).out_of_range, 0);
+        let finite = key.accumulated(1).nats_raw;
+        s.observe(&mut key, 16, 16).unwrap();
+        let after = key.accumulated(1);
+        assert_eq!((after.scored, after.out_of_range), (1001, 1));
+        assert_eq!(after.nats_raw, finite, "an infinite surprise is not summed");
+    }
+
     #[test]
     fn a_count_that_does_not_fit_is_refused_and_changes_nothing() {
         let mut p = Population::default();
@@ -357,33 +427,33 @@ mod tests {
     fn withheld_is_the_single_belief_step_for_step() {
         let mut key = KeyLearning::default();
         key.population.absorb(500, 20).unwrap();
-        let set = Learning::Withheld.candidates();
-        let mut s = StreamLearning::open(&key, set).unwrap();
+        let l = Learning::Withheld;
+        let mut s = StreamLearning::open(&key, l).unwrap();
         let mut plain = AcceptanceBelief::prior();
         for i in 0..200u32 {
             let (d, a) = (1 + (i % 7) as u8, (i % 3).min(1 + i % 7) as u8);
-            s.observe(&mut key, set, d, a).unwrap();
+            s.observe(&mut key, d, a).unwrap();
             plain.observe(d, a).unwrap();
-            assert_eq!(s.belief(key.acting(set)), &plain);
+            assert_eq!(s.belief(key.acting(l)), &plain);
         }
         assert_eq!(key.accumulated(1), Accumulated::default());
     }
 
     #[test]
     fn a_lane_that_repeats_selects_a_carried_prior() {
-        let set = Learning::Select.candidates();
+        let l = Learning::Select;
         let mut key = KeyLearning::default();
         for _ in 0..40 {
-            let mut s = StreamLearning::open(&key, set).unwrap();
+            let mut s = StreamLearning::open(&key, l).unwrap();
             // A poor lane: two steps in three reject the first token.
             for i in 0..9u8 {
-                s.observe(&mut key, set, 3, u8::from(i % 3 == 2)).unwrap();
+                s.observe(&mut key, 3, u8::from(i % 3 == 2)).unwrap();
             }
             s.close(&mut key).unwrap();
         }
-        let acting = key.acting(set);
+        let acting = key.acting(l);
         assert!(SET[acting].carry > 0, "acting={:?}", SET[acting]);
-        let fresh = StreamLearning::open(&key, set).unwrap();
+        let fresh = StreamLearning::open(&key, l).unwrap();
         // The carried prior starts near the lane's level, not at one half.
         let mean = fresh.belief(acting).mean().to_f64();
         assert!((mean - 0.5).abs() > 0.05, "mean={mean}");
@@ -391,24 +461,24 @@ mod tests {
 
     #[test]
     fn before_anything_is_scored_and_on_every_tie_today_acts() {
-        let set = Learning::Select.candidates();
+        let l = Learning::Select;
         let key = KeyLearning::default();
-        assert_eq!(set[key.acting(set)], TODAY);
+        assert_eq!(l.candidates()[key.acting(l)], TODAY);
         // A full accept under Beta(1, 1) surprises the three carry-0
         // candidates equally: the tie keeps index 0.
         let mut key = KeyLearning::default();
-        let mut s = StreamLearning::open(&key, set).unwrap();
-        s.observe(&mut key, set, 2, 2).unwrap();
+        let mut s = StreamLearning::open(&key, l).unwrap();
+        s.observe(&mut key, 2, 2).unwrap();
         assert_eq!(key.accumulated(0), key.accumulated(1));
-        assert_eq!(key.acting(set), 0);
+        assert_eq!(key.acting(l), 0);
     }
 
     #[test]
     fn each_candidate_is_scored_before_its_step_and_leaks_toward_its_own_start() {
-        let set = Learning::Select.candidates();
+        let l = Learning::Select;
         let mut key = KeyLearning::default();
         key.population.absorb(30, 10).unwrap();
-        let mut s = StreamLearning::open(&key, set).unwrap();
+        let mut s = StreamLearning::open(&key, l).unwrap();
         // Index 5 is (carry 4, leak 0.10): it starts at Beta(4, 2).
         assert_eq!(
             SET[5],
@@ -418,14 +488,14 @@ mod tests {
             }
         );
         assert_eq!((s.belief(5).alpha(), s.belief(5).beta()), (q(4.0), q(2.0)));
-        s.observe(&mut key, set, 3, 1).unwrap();
+        s.observe(&mut key, 3, 1).unwrap();
         // TODAY scored the step under Beta(1, 1): P(N = 1) = B(2, 2) = 1/6.
         let nats = key.accumulated(0).nats_raw as f64 / 2f64.powi(31);
         assert!((nats - 6f64.ln()).abs() < 1e-6, "nats={nats}");
         assert_eq!(key.accumulated(0).scored, 1);
         // No gap to the start yet, so the leak moves nothing: Beta(5, 3).
         assert_eq!((s.belief(5).alpha(), s.belief(5).beta()), (q(5.0), q(3.0)));
-        s.observe(&mut key, set, 3, 3).unwrap();
+        s.observe(&mut key, 3, 3).unwrap();
         // 4 + 0.9·(5 − 4) + 3 and 2 + 0.9·(3 − 2) + 0.
         let (a, b) = (s.belief(5).alpha().to_f64(), s.belief(5).beta().to_f64());
         assert!(
@@ -438,21 +508,21 @@ mod tests {
 
     #[test]
     fn a_step_that_drafts_nothing_changes_nothing() {
-        let set = Learning::Select.candidates();
+        let l = Learning::Select;
         let mut key = KeyLearning::default();
-        let mut s = StreamLearning::open(&key, set).unwrap();
+        let mut s = StreamLearning::open(&key, l).unwrap();
         let (k0, s0) = (key, s);
-        s.observe(&mut key, set, 0, 0).unwrap();
+        s.observe(&mut key, 0, 0).unwrap();
         assert_eq!((key, s), (k0, s0));
     }
 
     #[test]
     fn a_stream_that_never_drafted_adds_no_count_and_moves_the_clock() {
-        let set = Learning::Select.candidates();
+        let l = Learning::Select;
         let mut key = KeyLearning::default();
         key.population.absorb(10, 40).unwrap();
         let before = key.population;
-        let s = StreamLearning::open(&key, set).unwrap();
+        let s = StreamLearning::open(&key, l).unwrap();
         s.close(&mut key).unwrap();
         assert_eq!(key.population.streams(), 2);
         // 1 + 0.98·(11 − 1) and 1 + 0.98·(41 − 1): toward Beta(1, 1), nothing
@@ -461,7 +531,7 @@ mod tests {
         assert!((a.0 - q(10.8).0).abs() <= 2 && (b.0 - q(40.2).0).abs() <= 2);
         // Left alone, the lane is forgotten and the carried prior with it.
         for _ in 0..400 {
-            StreamLearning::open(&key, set)
+            StreamLearning::open(&key, l)
                 .unwrap()
                 .close(&mut key)
                 .unwrap();
@@ -478,12 +548,12 @@ mod tests {
 
     #[test]
     fn a_refused_step_leaves_both_sides_as_they_were() {
-        let set = Learning::Select.candidates();
+        let l = Learning::Select;
         let mut key = KeyLearning::default();
-        let mut s = StreamLearning::open(&key, set).unwrap();
-        s.observe(&mut key, set, 4, 2).unwrap();
+        let mut s = StreamLearning::open(&key, l).unwrap();
+        s.observe(&mut key, 4, 2).unwrap();
         let (k0, s0) = (key, s);
-        assert!(s.observe(&mut key, set, 3, 4).is_err());
+        assert!(s.observe(&mut key, 3, 4).is_err());
         assert_eq!((key, s), (k0, s0));
     }
 }

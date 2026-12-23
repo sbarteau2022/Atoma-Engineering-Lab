@@ -53,14 +53,15 @@ use crate::digest::{
     step_digest, RequestOpen,
 };
 use crate::identity::Identity;
-use crate::receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};
-use om_ir::core::{
-    BandId, KernelChoice, Launch, NotReportedReason, PageRef, Phase, Reported,
-    RequestDeterministic, RequestField, RequestMeasured, RowOutput, SamplingRule,
-    StepDeterministic, StepMeasured, StepRefusal, StopReason,
+use crate::ir::{
+    KernelChoice, Launch, NotReportedReason, PageRef, Reported, RequestDeterministic, RequestField,
+    RequestMeasured, RowOutput, SamplingRule, StepDeterministic, StepMeasured, StepRefusal,
+    StopReason,
 };
-use om_ir::harness::Digest32;
-use om_ir::kernel::{Band, KernelVariant, Operation};
+use crate::receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};
+use om_engine_ir::ids::{BandId, Phase};
+use om_engine_ir::kernel::{Band, KernelVariant, Operation};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -549,7 +550,7 @@ impl CoreLog {
             ("pages_restored", open.pages_restored.len()),
             ("snapshots_restored", open.snapshots_restored.len()),
         ] {
-            if len > om_ir::core::MAX_LIST {
+            if len > crate::ir::MAX_LIST {
                 return Err(refuse(
                     "a list is longer than the limit",
                     format!("request_id={}, field={field}, len={len}", open.request_id),
@@ -701,7 +702,7 @@ impl CoreLog {
             ("pages_published", close.pages_published.len()),
             ("snapshots_published", close.snapshots_published.len()),
         ] {
-            if len > om_ir::core::MAX_LIST {
+            if len > crate::ir::MAX_LIST {
                 return Err(refuse(
                     "a list is longer than the limit",
                     format!("request_id={request_id}, field={field}, len={len}"),

@@ -4,8 +4,8 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{Digest32, Outcome};
 use om_harness::{ReceiptLog, LOG_MAGIC, LOG_VERSION, MAX_BODY_BYTES};
-use om_ir::harness::{Digest32, Outcome};
 use std::fs;
 
 fn real_log(dir: &TempDir) -> ReceiptLog {

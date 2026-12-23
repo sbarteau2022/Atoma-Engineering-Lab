@@ -41,10 +41,10 @@
 //! whole range ([`RowSpan::holds`], [`ContextSpan::holds`]); so two requests
 //! in one band can never be given two variants.
 
-use crate::core::{BandId, OperationId, Phase, VariantId};
+use crate::ids::{BandId, OperationId, Phase, VariantId};
 use crate::model::{Dtype, LayerKind, WeightFormat};
 use crate::substrate::AcceleratorKind;
-use crate::OmError;
+use om_ir::OmError;
 use std::fmt;
 use std::num::NonZeroU32;
 

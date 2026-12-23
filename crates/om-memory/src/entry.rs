@@ -10,7 +10,7 @@
 // exist; the unit tests below still call it, so it is checked in both builds.
 #![cfg_attr(not(feature = "edge"), allow(dead_code))]
 
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::fmt;

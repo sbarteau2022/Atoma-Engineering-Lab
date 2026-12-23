@@ -15,11 +15,11 @@
 //! IR-A-ADAPT-01, stage I7)").
 
 use om_discover::{from_config_json, weights_from_config, TensorShape};
+use om_engine_ir::model::{Mixer, Supplied};
 use om_engine_sys::weights::{
     Activation, ConvLayout, GatedDeltaConventions, GatedDeltaGeometry, MoeGeometry, NormOffsets,
     QuantRule, TensorNaming, WeightConventions, WeightsDesc,
 };
-use om_ir::model::{Mixer, Supplied};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 

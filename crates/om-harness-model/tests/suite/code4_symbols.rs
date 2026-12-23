@@ -11,8 +11,8 @@
 
 use super::common::om_loop_args as om_loop;
 use super::common::*;
+use om_harness::ir::harness_loop::{CallRefusal, CodeFault, Disposition, EntryKind, LoopPlan};
 use om_harness::{replay_loop, DirStore, LoopLog};
-use om_ir::harness_loop::{CallRefusal, CodeFault, Disposition, EntryKind, LoopPlan};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

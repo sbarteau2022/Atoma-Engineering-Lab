@@ -10,6 +10,17 @@
 //! Provenance: written in this repository (first added in commit 3fda9ff,
 //! 2026-12-14, "P7-02: chained trace of each agent-loop step.").
 
+use om_harness::ir::harness::{Digest32, Ended};
+use om_harness::ir::harness_loop::{
+    ArgValue, CallArgs, CallRef, Confinement, Disposition, EntryKind, LoopBudget, LoopOutcome,
+    LoopPlan, LoopPlanParts, LoopTexts, ModelReply, ModelRequest, NativeCall, ParamDecl, ParamType,
+    ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    Usage, YieldNext,
+};
+use om_harness::ir::trace::{
+    GapReason, GapRecord, OutcomeClass, RecallKind, TokenEntry, TokenSource, TraceStep, Vocab,
+    STEP_MAGIC,
+};
 use om_harness::trace::{
     attached, attached_with_tokens, decode_verified, equal_consecutive_outcomes, note_tokens,
     outcome_digest, read_verified, repeated_tool_call, stopped_falling, GapAt, Trace, TRACE_MAGIC,
@@ -18,17 +29,6 @@ use om_harness::trace::{
 use om_harness::{
     run_loop, DeliverableStore, DirStore, Engine, EnginePort, LoopRun, ModelError, ModelPort,
     ProcessConfig, ProcessExecutor, Reading, RunControl,
-};
-use om_ir::harness::{Digest32, Ended};
-use om_ir::harness_loop::{
-    ArgValue, CallArgs, CallRef, Confinement, Disposition, EntryKind, LoopBudget, LoopOutcome,
-    LoopPlan, LoopPlanParts, LoopTexts, ModelReply, ModelRequest, NativeCall, ParamDecl, ParamType,
-    ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
-    Usage, YieldNext,
-};
-use om_ir::trace::{
-    GapReason, GapRecord, OutcomeClass, RecallKind, TokenEntry, TokenSource, TraceStep, Vocab,
-    STEP_MAGIC,
 };
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
@@ -252,7 +252,7 @@ fn plan(turns: u32, process_calls: u32) -> LoopPlan {
         },
         notices: Vec::new(),
         result_clip_bytes: 256,
-        capabilities: om_ir::harness::CapabilitySet::empty(),
+        capabilities: om_harness::ir::harness::CapabilitySet::empty(),
         archive: None,
         verifier: None,
         policy: Default::default(),

@@ -557,3 +557,52 @@ fn a_drafting_policy_has_its_own_digest_and_the_default_keeps_its_own() {
         policy_digest(&crate::policy::FcfsLazyLru)
     );
 }
+
+/// Packet INT-7. A plan's drafts are in the decision log before its
+/// `Planned` (tag 26), and a measured verify pass is filed under kind Verify
+/// at its rows, the query token and the drafts, apart from decode steps.
+#[test]
+fn a_verify_pass_is_logged_with_its_drafts_and_its_cost_filed_under_its_rows() {
+    use crate::policy::{RowCost, RowKind};
+    let (mut s, _) = counted(one_seq(false, false), Drafter::Oracle);
+    s.submit(req(1, vec![1, 2, 3], 5)).unwrap();
+    // The prompt, then a verify pass of the query token and 3 drafts.
+    let mut drafts = Vec::new();
+    for encode_ns in [3_000, 4_004] {
+        let p = s.next_step().unwrap().unwrap();
+        drafts.push(p.draft_tokens().len() as u32);
+        let mut r = result_of(&p, &verify_answers(&p));
+        r.encode_ns = encode_ns;
+        s.complete_step(r).unwrap();
+    }
+    assert_eq!(drafts, [0, 3]);
+    let logged = decisions(&s);
+    let at = logged
+        .iter()
+        .position(|d| matches!(d, Decision::Drafted { .. }))
+        .unwrap();
+    assert_eq!(logged[at], Decision::Drafted { seq: 1, drafts: 3 });
+    let planned = |d: &&Decision| matches!(d, Decision::Planned { .. });
+    assert_eq!(logged[..at].iter().filter(planned).count(), 1);
+    assert!(logged[at..].iter().any(|d| planned(&d)));
+    assert_eq!(
+        logged
+            .iter()
+            .filter(|d| matches!(d, Decision::Drafted { .. }))
+            .count(),
+        1
+    );
+    let cost = |kind, rows, mean_ns_per_row| RowCost {
+        kind,
+        rows,
+        count: 1,
+        mean_ns_per_row,
+    };
+    assert_eq!(
+        s.core().row_costs(),
+        vec![
+            cost(RowKind::Prompt, 1, 3_000),
+            cost(RowKind::Verify, 4, 1_001),
+        ]
+    );
+}

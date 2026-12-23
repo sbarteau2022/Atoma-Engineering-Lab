@@ -7,10 +7,10 @@
 //!
 //! Provenance: written in this repository, packet CODE-2, 2026-12-19.
 
-use crate::common::{link_files, link_repo, listed_files, root, sym, unit_path};
+use crate::common::{link_files, link_repo, listed_files, repo_graph, root, sym, unit_path};
 use om_code::link::graph_digest;
-use om_ir::code_graph::SymbolKind;
-use om_ir::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, REEXPORT_DEPTH};
+use om_harness::ir::code_graph::SymbolKind;
+use om_harness::ir::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, REEXPORT_DEPTH};
 
 const WS: &str = "[workspace]\nmembers = [\"a\", \"b\"]\n";
 const A: &str = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
@@ -90,18 +90,22 @@ pub fn f(k: &EntryKind, c: &CoreKind) -> u8 {\n\
 }
 
 /// The repository's own two `EntryKind` enums (om-core's receipt kinds and
-/// om-ir's loop kinds): no proven link crosses from one to the other's
-/// users. om-core depends on neither om-ir nor om-harness, so no proven link
-/// from om-core reaches om-ir's enum, and every proven `matches_on` link to
+/// om-harness's loop kinds (its `ir` module)): no proven link crosses from one to the other's
+/// users. om-core does not depend on om-harness, so no proven link
+/// from om-core reaches that enum, and every proven `matches_on` link to
 /// om-core's enum is in a crate of the om-core package.
 #[test]
 fn the_repositorys_two_entry_kinds_are_told_apart() {
     let Some(listed) = listed_files("the_repositorys_two_entry_kinds_are_told_apart") else {
         return;
     };
-    let g = link_repo(&root(), &listed).graph;
-    let core = sym(&g, "om-core::receipt::EntryKind", SymbolKind::Enum);
-    let ir = sym(&g, "om-ir::harness_loop::EntryKind", SymbolKind::Enum);
+    let g = repo_graph(&listed);
+    let core = sym(g, "om-core::receipt::EntryKind", SymbolKind::Enum);
+    let ir = sym(
+        g,
+        "om-harness::ir::harness_loop::EntryKind",
+        SymbolKind::Enum,
+    );
     assert_ne!(g.symbols[core as usize].id, g.symbols[ir as usize].id);
     let package_of = |s: u32| {
         let c = &g.crates[g.symbols[s as usize].krate as usize];
@@ -124,25 +128,25 @@ fn the_repositorys_two_entry_kinds_are_told_apart() {
         let from_pkg = package_of(l.from);
         if l.to == ir || ir_variants.contains(&l.to) {
             to_ir += 1;
-            assert_ne!(from_pkg, "om-core", "om-core cannot name om-ir's enum");
+            assert_ne!(from_pkg, "om-core", "om-core cannot name om-harness's enum");
         }
         if l.to == core || core_variants.contains(&l.to) {
             assert_eq!(from_pkg, "om-core", "only om-core names its own enum");
         }
     }
-    assert!(to_ir > 0, "om-ir's EntryKind has proven users");
+    assert!(to_ir > 0, "om-harness's EntryKind has proven users");
     // The seam that broke the second wave: sitrep's matches over the loop's
-    // kinds go to om-ir's enum.
+    // kinds go to om-harness's enum.
     let sitrep = g
         .proven
         .iter()
         .filter(|l| {
             l.kind == LinkKind::MatchesOn
                 && l.to == ir
-                && unit_path(&g, l.site.unit) == "crates/om-harness/src/agent/sitrep.rs"
+                && unit_path(g, l.site.unit) == "crates/om-harness/src/agent/sitrep.rs"
         })
         .count();
-    assert!(sitrep > 0, "sitrep.rs matches on om-ir's EntryKind");
+    assert!(sitrep > 0, "sitrep.rs matches on om-harness's EntryKind");
 }
 
 #[test]
@@ -575,7 +579,7 @@ fn the_repositorys_digest_is_independent_of_manifest_order() {
         return;
     };
     let root = root();
-    let a = graph_digest(&link_repo(&root, &listed).graph).expect("digest");
+    let a = graph_digest(repo_graph(&listed)).expect("digest");
     // A fixed shuffle: reverse, then rotate by a third.
     listed.reverse();
     let k = listed.len() / 3;
@@ -590,10 +594,10 @@ fn the_encoded_graph_reads_back_through_the_strict_decoder() {
     else {
         return;
     };
-    let g = link_repo(&root(), &listed).graph;
+    let g = repo_graph(&listed);
     let bytes = g.encode().expect("encodes");
     let back = CodeGraph::decode(&bytes).expect("decodes");
-    assert!(back == g, "the graph round-trips");
+    assert!(back == *g, "the graph round-trips");
     assert_eq!(back.encode().expect("encodes"), bytes);
 }
 

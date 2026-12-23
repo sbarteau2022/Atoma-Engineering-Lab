@@ -11,9 +11,9 @@
 //! test.
 
 use super::common::*;
+use om_harness::ir::harness_loop::{EntryKind, LoopPlan};
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_model::dispatch::{digest_from_hex, parse_record, record_text, run_content, verify};
-use om_ir::harness_loop::{EntryKind, LoopPlan};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -365,7 +365,7 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
             let mut x = x.body().clone();
             let mut y = y.body().clone();
             for b in [&mut x, &mut y] {
-                b.prev = om_ir::harness::Digest32([0; 32]);
+                b.prev = om_ir::digest::Digest32([0; 32]);
                 if let EntryKind::Input { elapsed_millis, .. } = &mut b.kind {
                     *elapsed_millis = 0;
                 }

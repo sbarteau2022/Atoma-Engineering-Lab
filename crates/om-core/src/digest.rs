@@ -29,9 +29,9 @@
 //! page (audit finding H2: the source's cache digest proved the numbers were
 //! the same, not that they belonged to the model about to read them).
 
-use om_ir::core::Geometry;
-use om_ir::core::{IdentityRecord, PageRef, RequestDeterministic, SamplingRule, StepDeterministic};
-use om_ir::harness::Digest32;
+use crate::ir::Geometry;
+use crate::ir::{IdentityRecord, PageRef, RequestDeterministic, SamplingRule, StepDeterministic};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 

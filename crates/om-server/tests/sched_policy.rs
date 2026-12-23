@@ -28,7 +28,7 @@ fn body(prompt: &[u32], max_new: u32, class: u8) -> String {
 
 /// The policy's digest as the record names it under the server's regulator
 /// (shadow: the plain policy's digest).
-fn digest_of(p: SchedPolicy) -> om_ir::harness::Digest32 {
+fn digest_of(p: SchedPolicy) -> om_ir::digest::Digest32 {
     match p {
         SchedPolicy::FcfsLazyLru => om_sched::policy::policy_digest(&om_sched::FcfsLazyLru),
         SchedPolicy::FcfsReuse => om_sched::policy::policy_digest(&om_sched::policy::FcfsReuse),

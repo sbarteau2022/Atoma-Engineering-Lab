@@ -45,10 +45,11 @@
 //!   sublinear in its rows.** `E[N] <= L`, so an option whose F is
 //!   `(1 + L)` times the default's never wins (PROVED in §3.6).
 
-use om_fixed::cordic::mul;
-use om_ir::regulator::{
-    FreeEnergyTerms, PlanAction, PlanCost, Weights, MAX_DRAFTS, MAX_OPTIONS, Q32_31,
+use crate::ir::regulator::{
+    FreeEnergyTerms, PlanAction, PlanCost, Weights, MAX_DRAFTS, MAX_OPTIONS,
 };
+use om_fixed::cordic::mul;
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
 use std::fmt;
 

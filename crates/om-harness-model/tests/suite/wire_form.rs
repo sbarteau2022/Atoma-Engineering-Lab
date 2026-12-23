@@ -6,12 +6,12 @@
 //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
 //! recorder").
 
-use om_harness_model::wire::{
-    parse_arguments, parse_reply, parse_reply_reasoned, render_request, status_failure,
-};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelRequest, NoticeRole,
     OtherKind, ParamDecl, ParamType, Sampling, StopReason, ToolOffer, MAX_REASONING_BYTES,
+};
+use om_harness_model::wire::{
+    parse_arguments, parse_reply, parse_reply_reasoned, render_request, status_failure,
 };
 use serde_json::{json, Value};
 

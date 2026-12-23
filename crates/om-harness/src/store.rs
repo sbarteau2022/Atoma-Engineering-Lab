@@ -13,7 +13,7 @@
 
 use crate::digest::sha256;
 use crate::sealed::Sealed;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};

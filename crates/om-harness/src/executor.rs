@@ -67,8 +67,8 @@
 //! one. Such a process can hold stdout open, so the call returns at the
 //! deadline without waiting for the pipe, and the output is what had arrived.
 
+use crate::ir::harness::{Budget, Command, Digest32, Ended, ToolCall, ToolId, MAX_WALL_MILLIS};
 use crate::sealed::Sealed;
-use om_ir::harness::{Budget, Command, Digest32, Ended, ToolCall, ToolId, MAX_WALL_MILLIS};
 use om_ir::OmError;
 use om_jail::{Jail, Ruleset};
 use sha2::{Digest, Sha256};

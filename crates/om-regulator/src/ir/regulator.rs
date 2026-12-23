@@ -3,7 +3,7 @@
 //!
 //! Plain data and its canonical byte encoding. Nothing here hashes: `om-ir`
 //! has no SHA-256, so it only defines the bytes that `om-regulator` hashes.
-//! The digest type is [`crate::harness::Digest32`], shared with the harness
+//! The digest type is [`om_ir::digest::Digest32`], shared with the harness
 //! (it stays in `harness.rs`; moving it to a shared module would be cleaner
 //! and is a one-line change for a later batch).
 //!
@@ -129,12 +129,14 @@
 //! the offset of the field. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`.
 
-use crate::harness::Digest32;
-use crate::proposal::{
+use crate::ir::proposal::{
     ProposalBinding, ProposalFields, ProposalHeader, ProposalKind, ProposalVerdict,
 };
-use crate::substrate::Backend;
-use crate::OmError;
+use om_engine_ir::substrate::Backend;
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
+use om_ir::surprise::{NoSurprise, Surprise};
+use om_ir::OmError;
 use std::fmt;
 
 /// First bytes of a receipt body encoding.
@@ -418,23 +420,6 @@ impl fmt::Debug for ProposerKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PolicyVersion(pub u32);
 
-/// Raw Q32.31 fixed point: the value is `raw / 2^31`. Arithmetic is in
-/// `om-regulator`; this is the data.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[repr(transparent)]
-pub struct Q32_31(pub i64);
-
-impl Q32_31 {
-    pub const ZERO: Self = Self(0);
-    pub const ONE: Self = Self(1i64 << 31);
-    pub const HALF: Self = Self(1i64 << 30);
-
-    /// Report only. A control decision never reads this.
-    pub fn to_f64(self) -> f64 {
-        (self.0 as f64) / 2_147_483_648.0
-    }
-}
-
 /// A parameter and what is known about it. There is no `Measured` variant
 /// yet: nothing measures these, so nothing can read one as measured
 /// (Amendment A1.4, PR-REG-1).
@@ -461,7 +446,7 @@ impl<T: Copy> Calibration<T> {
 /// open interval is a property of the type (audit L1, gate G-REG-1).
 ///
 /// ```compile_fail,E0451
-/// use om_ir::regulator::ConvState;
+/// use om_regulator::ir::regulator::ConvState;
 /// fn planted() -> ConvState {
 ///     ConvState { z: 50.0, step: 0, dev_scale: 0.0 }
 /// }
@@ -531,7 +516,7 @@ impl Eq for ConvState {}
 /// the acceptance rate (`None` before the first observation).
 ///
 /// ```compile_fail,E0451
-/// use om_ir::regulator::{ConvState, SpecState};
+/// use om_regulator::ir::regulator::{ConvState, SpecState};
 /// fn planted() -> SpecState {
 ///     SpecState { conv: ConvState::FRESH, mu: Some(7.0) }
 /// }
@@ -635,14 +620,14 @@ impl SourceError {
 /// checked) makes one (gate G-REG-4).
 ///
 /// ```compile_fail,E0451
-/// use om_ir::harness::Digest32;
-/// use om_ir::regulator::EngineTelemetry;
+/// use om_ir::digest::Digest32;
+/// use om_regulator::ir::regulator::EngineTelemetry;
 /// let _ = EngineTelemetry { drafted: 4, accepted: 2, engine_receipt: Digest32([1; 32]) };
 /// ```
 ///
 /// ```compile_fail,E0308
-/// use om_ir::harness::Digest32;
-/// use om_ir::regulator::EngineTelemetry;
+/// use om_ir::digest::Digest32;
+/// use om_regulator::ir::regulator::EngineTelemetry;
 /// // A self-reported acceptance rate is not a count.
 /// let _ = EngineTelemetry::new(4, 0.5, Digest32([1; 32]));
 /// ```
@@ -688,8 +673,8 @@ impl EngineTelemetry {
 /// An external verifier's receipt: its digest and a typed verdict.
 ///
 /// ```compile_fail,E0451
-/// use om_ir::harness::Digest32;
-/// use om_ir::regulator::{VerifierReceipt, VerifierVerdict};
+/// use om_ir::digest::Digest32;
+/// use om_regulator::ir::regulator::{VerifierReceipt, VerifierVerdict};
 /// let _ = VerifierReceipt { receipt: Digest32([1; 32]), verdict: VerifierVerdict::Pass };
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1539,29 +1524,6 @@ pub struct ObserveBody {
     /// Surprise retired by this observation. [`Surprise::Absent`] is what a
     /// version-1 body decodes to. It is not a retired value of zero.
     pub surprise: Surprise,
-}
-
-/// Why an observation carries no probability. Not a retired value of zero.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoSurprise {
-    /// The first observation of a key sets the level and predicts nothing.
-    First,
-    /// The scale before the observation is zero, so there is no spread.
-    ScaleZero,
-    /// A probability under the level and scale before or after is below what
-    /// Q32.31 holds. Not zero and not clamped: no ratio is written.
-    OutOfRange,
-}
-
-/// `p` and `p'` of postulate P-S, or the reason there is no probability.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Surprise {
-    /// A version-1 observe body. The field was not written.
-    Absent,
-    /// The receipt says which no-value case this step is.
-    None(NoSurprise),
-    /// The outcome's probability before the update and after it.
-    Ratio { before: Q32_31, after: Q32_31 },
 }
 
 /// Packet SC-1b. The surprise an eviction outcome retired, `-ln p` of what
@@ -2504,8 +2466,8 @@ pub const FORWARD_POLICY_MAGIC: &[u8] = b"om-forward-policy";
 /// The forward-policy encoding version this build writes and reads.
 pub const FORWARD_POLICY_VERSION: u16 = 1;
 /// The most sequences one plan may step together: the row-invariant decode
-/// limit of K-R2 ([`crate::kernel::ROW_INVARIANT_MAX_ROWS`]).
-pub const MAX_BATCH: u16 = crate::kernel::ROW_INVARIANT_MAX_ROWS as u16;
+/// limit of K-R2 ([`om_engine_ir::kernel::ROW_INVARIANT_MAX_ROWS`]).
+pub const MAX_BATCH: u16 = om_engine_ir::kernel::ROW_INVARIANT_MAX_ROWS as u16;
 /// The widest verify pass of one sequence: one row and [`MAX_DRAFTS`] drafts.
 pub const MAX_VERIFY_ROWS: u8 = 1 + MAX_DRAFTS;
 

@@ -36,7 +36,7 @@
 //! `[i]` for a list item (`points[2].x`); a fault inside an unchecked
 //! object is named at the unchecked object.
 
-use crate::harness_loop::{ArgValue, ParamDecl, ParamType, SchemaWhy};
+use crate::ir::harness_loop::{ArgValue, ParamDecl, ParamType, SchemaWhy};
 use std::cmp::Ordering;
 
 /// Longest number text a value or a bound may be, in bytes.

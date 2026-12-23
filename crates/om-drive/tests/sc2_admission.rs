@@ -24,7 +24,7 @@
 mod common;
 use common::*;
 use om_drive::{DriveConfig, Driver, SchedPolicy};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::record::Decision;
 use om_sched::types::{Request, SchedStats};
 use std::collections::BTreeMap;

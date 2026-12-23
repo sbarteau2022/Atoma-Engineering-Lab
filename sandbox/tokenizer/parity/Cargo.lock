@@ -452,6 +452,7 @@ dependencies = [
 name = "om-discover"
 version = "0.1.0"
 dependencies = [
+ "om-engine-ir",
  "om-engine-sys",
  "om-ir",
  "serde",
@@ -460,11 +461,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-engine-ir"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+]
+
+[[package]]
 name = "om-engine-sys"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "om-engine-ir",
  "om-ir",
+ "sha2",
 ]
 
 [[package]]

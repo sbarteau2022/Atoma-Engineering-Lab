@@ -9,12 +9,26 @@ Prints the scope and, when GITHUB_OUTPUT is set, writes it there:
   touched   JSON list of the crates whose own files changed
   packages  the crates as `-p` arguments
   native    true when the C++ runtime (native/) or the parity runner changed
+  native_suites  true when something the C++ engine's own suites read changed (NATIVE_INPUTS below)
+  mlx_packages, mlx_features  the scoped crates that have an `mlx` feature, as `-p` arguments and a feature list
   full      true when nothing was left out
 
 Owner's rules: tests are scoped to the implementation (2026-12-19), and the suite runs end to end over night, or
 by hand when implementations do not integrate (2026-12-22). A crate further away than a direct dependent is
 linted here (clippy covers the workspace) and tested by the nightly run. A path no rule below names selects
 everything.
+
+Cargo.lock (owner, 2026-12-23, "om-ir ... is the multi hour ci issue"): a lock change used to select everything, and
+3 of 10 pull request runs on 2026-12-23 were full for that alone. Now the lock is read at both ends: a package whose
+entry changed (added, removed, new version, source, checksum or dependency list) touches every workspace crate that
+reaches it through the lock's dependency lists, at either end. Names are matched without versions, which can only
+select more. A lock that does not parse, or a change outside its package list, still selects everything. A patched
+package under third_party/ counts as a changed package of that name.
+
+Files crates read (audit, 2026-12-23): a changed file selects every crate that names it, or that joins paths onto a
+directory holding it, whatever part of the tree it is in. Two readers are left to the nightly run by choice:
+om-code's parse of every tracked .rs file, and the feature builds of om-harness-model when only a crate under it
+changed.
 
 Provenance: written in this repository (2026-12-22).
 """
@@ -26,6 +40,11 @@ DOCS = re.compile(r"^(evidence|adjustment-log|scripts|sandbox|third_party)/|^[^/
 # The living documents: om-freeze and check_readme.py read them in every run, so naming one selects no crate.
 LIVING = re.compile(r"^(adjustment-log/|[^/]+\.md$)")
 PARITY = "sandbox/mlx-executor/parity/"
+MLX = ("om-engine-sys", "om-core", "om-drive", "om-server")  # the crates with an `mlx` feature
+# What native/rt/tests/run_tests.sh and the steps around it read outside native/: a test opens cordic.rs, and
+# mlx_cpu_root.sh takes the MLX version from the one line of mlx.rs named here.
+NATIVE_INPUTS = ("scripts/fx/gen_fx_tables.py", "scripts/verify/mlx_cpu_root.sh", "crates/om-fixed/src/cordic.rs")
+MLX_PIN = ("crates/om-server/src/mlx.rs", "pub const PROVEN_MLX_VERSION")
 
 
 def git(root, *args):
@@ -53,47 +72,133 @@ def workspace(root):
 
 
 def readers(root, crates, path):
-    """Crates whose files name this path outside a line comment (a test that reads it)."""
-    hits = subprocess.run(["git", "-C", str(root), "grep", "-nF", "-e", path, "--", "crates"],
+    """Crates whose files name this path outside a line comment (a test that reads it): the path itself, or a
+    directory above it where the string ends or goes on with a placeholder, with or without its first component."""
+    parts = path.split("/")
+    names = [path]
+    if parts[0] in ("crates", "evidence") and len(parts) > 2:
+        names.append("/".join(parts[1:]))  # "../../<crate>/…", or a join onto the evidence folder
+    for n in range(2, len(parts)):
+        folder = "/".join(parts[:n])
+        names += [f'{folder}"', f"{folder}/{{", f'{folder}/"']
+        if parts[0] == "evidence" and n > 2:
+            folder = "/".join(parts[1:n])
+            names += [f'"{folder}"', f'"{folder}/{{', f'"{folder}/"']
+    hits = subprocess.run(["git", "-C", str(root), "grep", "-nF", *(a for n in names for a in ("-e", n)), "--", "crates"],
                           capture_output=True, text=True)
     if hits.returncode not in (0, 1):
         sys.exit(f"scope.py: git grep failed: {hits.stderr}")
-    names = set()
+    found = set()
     for line in hits.stdout.splitlines():
         file, _, text = line.split(":", 2)
-        if not text.lstrip().startswith(("//", "#")):
-            names |= {c for c, (where, _) in crates.items() if file.startswith(where)}
-    return names
+        text = text.lstrip()
+        if not text.startswith("//") and (not text.startswith("#") or text.startswith("#[")):
+            found |= {c for c, (where, _) in crates.items() if file.startswith(where)}
+    return found
 
 
-def scope(root, changed):
+def lock_packages(text):
+    """{name: [entries]} of a Cargo.lock; None when it does not parse or names no package."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None
+    entries = data.get("package")
+    if not isinstance(entries, list) or not entries:
+        return None
+    out = {}
+    for e in entries:
+        out.setdefault(e["name"], []).append(e)
+    return {"rest": {k: v for k, v in data.items() if k != "package"}, "packages": out}
+
+
+def lock_touched(root, base, members, patched=frozenset()):
+    """Workspace crates whose locked dependency closure changed between `base` and the working tree's HEAD, the
+    packages in `patched` counted as changed.
+
+    None means "cannot tell": the caller then selects everything."""
+    def read(rev):
+        r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:Cargo.lock"], capture_output=True, text=True)
+        return lock_packages(r.stdout) if r.returncode == 0 else None
+    old, new = read(base), read("HEAD")
+    if old is None or new is None or old["rest"] != new["rest"]:
+        return None
+    key = lambda es: sorted(json.dumps(e, sort_keys=True) for e in es)
+    names = old["packages"].keys() | new["packages"].keys()
+    changed = {n for n in names if key(old["packages"].get(n, [])) != key(new["packages"].get(n, []))} | patched
+    touched = set()
+    for lock in (old, new):
+        deps = {n: {d.split(" ")[0] for e in es for d in e.get("dependencies", [])} for n, es in lock["packages"].items()}
+        for member in members & lock["packages"].keys():
+            seen, todo = set(), [member]
+            while todo:
+                n = todo.pop()
+                if n not in seen:
+                    seen.add(n)
+                    todo.extend(deps.get(n, ()))
+            if seen & changed:
+                touched.add(member)
+    return touched
+
+
+def pinned(root, rev):
+    """The line of MLX_PIN at a commit."""
+    r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{MLX_PIN[0]}"], capture_output=True, text=True)
+    return [line for line in r.stdout.splitlines() if line.startswith(MLX_PIN[1])]
+
+
+def package_of(root, path):
+    """The package a third_party/ file belongs to; None when its manifest is gone."""
+    try:
+        return tomllib.loads((root / "/".join(path.split("/")[:2]) / "Cargo.toml").read_text())["package"]["name"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return None
+
+
+def scope(root, changed, base=None):
     crates = workspace(root)
-    touched, read, native, why = set(), set(), False, None
+    touched, read, patched, native, suites, lock, why = set(), set(), set(), False, False, False, None
     for path in changed:
         owner = next((c for c, (where, _) in crates.items() if path.startswith(where)), None)
+        suites |= path.startswith("native/") or path in NATIVE_INPUTS
+        suites |= path == MLX_PIN[0] and (base is None or pinned(root, base) != pinned(root, "HEAD"))
         if owner:
             touched.add(owner)
+            read |= readers(root, crates, path)
         elif path.startswith("native/"):
             touched.add(ENGINE)
+            read |= readers(root, crates, path)
             native = True
+        elif path == "Cargo.lock":
+            lock = True
         elif path.startswith("scripts/ci/"):
             why = why or path
+        elif path.startswith("third_party/") and path.count("/") > 1:
+            package = package_of(root, path)
+            patched |= {package}
+            why = why or (path if package is None else None)
         elif DOCS.match(path):
             native |= path.startswith(PARITY)
             if not LIVING.match(path):
                 read |= readers(root, crates, path)
-        else:  # the lock, the workspace manifest, the workflows, a deleted crate, anything new
+        else:  # the workspace manifest, the workflows, a deleted crate, anything new
             why = why or path
+    if (lock or patched) and not why:
+        locked = lock_touched(root, base, crates.keys(), frozenset(patched)) if base is not None else None
+        if locked is None:
+            why = "Cargo.lock"
+        else:
+            touched |= locked
     if why:
         return everything(root) | {"why": why}
     dependents = {c for c, (_, deps) in crates.items() if deps & touched}
-    return {"crates": sorted(touched | read | dependents), "touched": sorted(touched), "native": native, "full": False,
-            "why": f"{len(changed)} files"}
+    return {"crates": sorted(touched | read | dependents), "touched": sorted(touched), "native": native,
+            "native_suites": suites, "full": False, "why": f"{len(changed)} files"}
 
 
 def everything(root):
     names = sorted(workspace(root))
-    return {"crates": names, "touched": names, "native": True, "full": True, "why": "asked"}
+    return {"crates": names, "touched": names, "native": True, "native_suites": True, "full": True, "why": "asked"}
 
 
 def main():
@@ -107,12 +212,16 @@ def main():
         s = everything(args.root)
     else:
         diff = git(args.root, "diff", "--name-only", "--no-renames", "-z", args.base, "HEAD")
-        s = scope(args.root, [p for p in diff.split("\0") if p])
+        s = scope(args.root, [p for p in diff.split("\0") if p], args.base)
+    mlx = [c for c in MLX if c in s["crates"]]
     out = {
         "crates": json.dumps(s["crates"]),
         "touched": json.dumps(s["touched"]),
         "packages": " ".join(f"-p {c}" for c in s["crates"]),
         "native": str(s["native"]).lower(),
+        "native_suites": str(s["native_suites"]).lower(),
+        "mlx_packages": " ".join(f"-p {c}" for c in mlx),
+        "mlx_features": ",".join(f"{c}/mlx" for c in mlx),
         "full": str(s["full"]).lower(),
     }
     print(f"scope: {'everything' if s['full'] else 'scoped'} ({s['why']})")

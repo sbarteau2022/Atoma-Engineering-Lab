@@ -9,8 +9,8 @@
 //! something that cannot be linked would be a guess.
 
 use crate::kernels::BoundBands;
-use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
-use om_ir::substrate::{AcceleratorArch, Arch, ArchId, Backend, CertKey, Os, Substrate};
+use om_engine_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
+use om_engine_ir::substrate::{AcceleratorArch, Arch, ArchId, Backend, CertKey, Os, Substrate};
 use om_ir::HoleId;
 use om_ir::OmError;
 use std::collections::BTreeSet;
@@ -404,9 +404,9 @@ pub fn certify_bound(
 mod arch_key_tests {
     use super::*;
     use crate::kernels::{Entry, VARIANTS};
-    use om_ir::core::Phase;
-    use om_ir::kernel::{Band, Operation};
-    use om_ir::substrate::{AcceleratorKind, Backends};
+    use om_engine_ir::ids::Phase;
+    use om_engine_ir::kernel::{Band, Operation};
+    use om_engine_ir::substrate::{AcceleratorKind, Backends};
     use om_ir::HoleId;
 
     fn machine(os: Os, arch: Arch) -> Substrate {

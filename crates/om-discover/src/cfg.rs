@@ -56,11 +56,11 @@ pub(crate) fn as_f64(field: &str, v: &Value) -> Result<f64, OmError> {
 }
 
 /// A positive single-precision number made by rule F32-1
-/// (`om_ir::model::F32Bits`): the `f64` nearest the file's decimal, then the
+/// (`om_engine_ir::model::F32Bits`): the `f64` nearest the file's decimal, then the
 /// nearest `f32`. A value the rule refuses is refused here with the field
 /// and the number found.
-pub(crate) fn f32_bits(field: &str, x: f64) -> Result<om_ir::model::F32Bits, OmError> {
-    om_ir::model::F32Bits::positive(x)
+pub(crate) fn f32_bits(field: &str, x: f64) -> Result<om_engine_ir::model::F32Bits, OmError> {
+    om_engine_ir::model::F32Bits::positive(x)
         .map_err(|why| refuse(field, why.reason(), format!("{field}={x}")))
 }
 

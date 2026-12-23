@@ -6,11 +6,12 @@
 mod common;
 
 use common::{key, policy_with};
-use om_ir::regulator::{
-    Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Subject,
-    ThrottleRule, Weights, Q32_31, RECEIPT_VERSION, RECEIPT_VERSION_V3, RECEIPT_VERSION_V4,
-};
+use om_ir::q32::Q32_31;
 use om_regulator::holding::Governor;
+use om_regulator::ir::regulator::{
+    Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Subject,
+    ThrottleRule, Weights, RECEIPT_VERSION, RECEIPT_VERSION_V3, RECEIPT_VERSION_V4,
+};
 use om_regulator::{replay, Regulator, RegulatorLog};
 
 fn weights() -> Weights {
@@ -107,18 +108,23 @@ fn emitted_tokens_are_not_a_cost_and_acceptance_is_the_governors() {
         .acceptance()
         .expect("the first drafted step sets a level");
     let mut reg = shadow();
-    reg.admit(om_ir::regulator::SeqId(1), &[key(1)]).unwrap();
+    reg.admit(om_regulator::ir::regulator::SeqId(1), &[key(1)])
+        .unwrap();
     let subject = Subject::Stream {
-        seq: om_ir::regulator::SeqId(1),
+        seq: om_regulator::ir::regulator::SeqId(1),
         key: key(1),
     };
+    // Audit R15, F2: a draft option's I is the stream's belief's.
+    let belief = *reg
+        .belief(om_regulator::ir::regulator::SeqId(1), key(1))
+        .unwrap();
     let short = rows(
         PlanAction::Speculate {
             draft_len: 1,
             lanes: 0,
         },
         3,
-        Some(Q32_31::ZERO),
+        Some(belief.information_gain(1).unwrap()),
     );
     let long = rows(
         PlanAction::Speculate {
@@ -126,7 +132,7 @@ fn emitted_tokens_are_not_a_cost_and_acceptance_is_the_governors() {
             lanes: 0,
         },
         3,
-        Some(Q32_31::ZERO),
+        Some(belief.information_gain(8).unwrap()),
     );
     let d = Decision::objective(
         DecisionPoint::Speculation,
@@ -215,7 +221,7 @@ fn a_version_one_decision_with_an_information_gain_is_refused() {
 /// mixes kinds is refused where it is built.
 #[test]
 fn a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused() {
-    use om_ir::regulator::{FreeEnergyTerms, OptionTerms, Verdict};
+    use om_regulator::ir::regulator::{FreeEnergyTerms, OptionTerms, Verdict};
     let v1_term = FreeEnergyTerms {
         surprise: 0,
         tokens: 4,
@@ -267,7 +273,7 @@ fn a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused() {
 /// refused by name.
 #[test]
 fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
-    use om_ir::regulator::SeqId;
+    use om_regulator::ir::regulator::SeqId;
     let policy = policy_with(
         Mode::Shadow,
         ThrottleRule::StrainedBand,
@@ -282,6 +288,9 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
         seq: SeqId(1),
         key: key(1),
     };
+    // Audit R15, F2: a draft option's I and E[N] are the stream's belief's,
+    // here Beta(1, 1), whose posterior E[N] at L = 4 is 1/2 + 1/3 + 1/4 + 1/5.
+    let belief = *reg.belief(SeqId(1), key(1)).unwrap();
     let spec = |draft_len: u8, expected: Option<Q32_31>| {
         PlanOption::new(
             PlanAction::Speculate {
@@ -293,18 +302,19 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
                 expected_micros: 0,
                 pages: 0,
                 predicted_error: Q32_31::ZERO,
-                info_gain: Some(Q32_31::ZERO),
+                info_gain: Some(belief.information_gain(draft_len).unwrap()),
                 expected_accepted: expected,
             },
         )
     };
-    let five_halves = Q32_31(5 * (Q32_31::ONE.0 / 2));
+    let five_halves = belief.expected_accepted(4).unwrap();
+    assert!((five_halves.to_f64() - (0.5 + 1.0 / 3.0 + 0.25 + 0.2)).abs() < 1e-8);
     let level = Q32_31::HALF;
     let d = Decision::objective(
         DecisionPoint::Speculation,
         &[
             spec(4, Some(five_halves)).unwrap(),
-            spec(0, Some(Q32_31::ZERO)).unwrap(),
+            spec(0, Some(belief.expected_accepted(0).unwrap())).unwrap(),
         ],
         0,
         beta(),
@@ -386,7 +396,7 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
     // "absent" is not canonical (those bytes are version 3) and is refused by
     // name. One option carries a distinctive count; its tag and value are
     // replaced by the absent tag and the result is decoded.
-    let marked = Q32_31(2 * Q32_31::ONE.0 + 12_345);
+    let marked = five_halves;
     let d4 = Decision::objective(
         DecisionPoint::Speculation,
         &[spec(4, Some(marked)).unwrap(), spec(0, None).unwrap()],
@@ -398,7 +408,7 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
     let got4 = reg.decide(subject, &d4).unwrap();
     let body = got4.receipt.as_ref().unwrap().body().encode();
     assert_eq!(u16::from_le_bytes([body[20], body[21]]), RECEIPT_VERSION_V4);
-    om_ir::regulator::ReceiptBody::decode(&body, 0).unwrap();
+    om_regulator::ir::regulator::ReceiptBody::decode(&body, 0).unwrap();
     let mut tagged = vec![0x02u8];
     tagged.extend_from_slice(&marked.0.to_le_bytes());
     let at: Vec<usize> = (0..=body.len() - tagged.len())
@@ -408,7 +418,7 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
     let mut none = body[..at[0]].to_vec();
     none.push(0x01);
     none.extend_from_slice(&body[at[0] + tagged.len()..]);
-    let err = om_ir::regulator::ReceiptBody::decode(&none, 0)
+    let err = om_regulator::ir::regulator::ReceiptBody::decode(&none, 0)
         .unwrap_err()
         .to_string();
     assert!(

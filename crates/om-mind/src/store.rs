@@ -26,7 +26,7 @@
 
 use crate::bucket::{bucket_of, Summary, BUCKETS};
 use crate::record::{Record, Table};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,7 +53,9 @@ fn hex(d: &Digest32) -> String {
 }
 
 fn unhex(s: &str) -> Result<Digest32, OmError> {
-    if s.len() != 64 {
+    // ASCII first: the pairs below are byte ranges, and a range that ends
+    // inside a character panics.
+    if s.len() != 64 || !s.is_ascii() {
         return Err(OmError::Refused(format!(
             "om-mind store: a stored key is not 64 hex characters (key={s})"
         )));
@@ -571,5 +573,16 @@ impl Store {
         let q = format!("DELETE type::record('{}', $k);", table.name());
         self.query(&q, vec![("k", sv(hex(id)))], "drop for test")
             .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unhex;
+
+    #[test]
+    fn a_key_of_64_bytes_that_is_not_ascii_is_refused_and_does_not_panic() {
+        assert!(unhex(&format!("a\u{e9}{}", "0".repeat(61))).is_err());
+        assert_eq!(unhex(&"0".repeat(64)).unwrap().0, [0; 32]);
     }
 }

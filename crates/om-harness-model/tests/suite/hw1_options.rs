@@ -9,11 +9,11 @@
 //! Provenance: written in this repository (packet HW-1, 2026-12-18).
 
 use super::common::*;
+use om_harness::ir::harness::{Digest32, Dispatch, Ended};
+use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget};
 use om_harness::{Executor, LoopLog, ModelPort, ProcessConfig, ProcessExecutor};
 use om_harness_mcp::{file_sha256, verify_manifest_json};
 use om_harness_model::{HttpConfig, HttpModelPort};
-use om_ir::harness::{Digest32, Dispatch, Ended};
-use om_ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -605,7 +605,7 @@ fn an_mcp_server_that_is_not_the_pinned_one_or_lacks_the_tool_is_refused_before_
 /// with the reason and path of its first fault and never reaches the server.
 #[test]
 fn a_typed_mcp_tool_is_offered_checked_and_called_through_the_command() {
-    use om_ir::harness_loop::{CallRefusal, ParamType, SchemaWhy};
+    use om_harness::ir::harness_loop::{CallRefusal, ParamType, SchemaWhy};
     use sha2::{Digest as _, Sha256};
     let server = mcp_server_path();
     let digest = file_sha256(&server).unwrap().to_string();
@@ -679,7 +679,7 @@ fn a_typed_mcp_tool_is_offered_checked_and_called_through_the_command() {
     );
     assert_eq!(
         measure.offer.params[2].default,
-        Some(om_ir::harness_loop::ArgValue::Num(b"1.5".to_vec()))
+        Some(om_harness::ir::harness_loop::ArgValue::Num(b"1.5".to_vec()))
     );
     // The model was shown the schema, the default included.
     let first = String::from_utf8(peer.request_body(1)).unwrap();

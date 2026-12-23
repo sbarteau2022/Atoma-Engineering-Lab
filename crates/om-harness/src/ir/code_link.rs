@@ -3,15 +3,15 @@
 //! modules, with every path they write resolved by rule, and one canonical
 //! binary encoding of the result.
 //!
-//! Plain data and its encoding, as [`crate::code_graph`] is for one file.
+//! Plain data and its encoding, as [`crate::ir::code_graph`] is for one file.
 //! Nothing here parses, resolves or hashes: the link step is in the crate
 //! `om-code`, which also computes the graph digest
-//! (SHA-256 of [`graph_digest_preimage`]; `om-ir` has no SHA-256). No JSON
+//! (SHA-256 of [`graph_digest_preimage`]; this module hashes nothing). No JSON
 //! and no serde.
 //!
 //! Provenance: written in this repository, packet CODE-2, 2026-12-19; no
 //! source carried. The encoding follows the house pattern of
-//! [`crate::code_graph`]: magic and version first, fixed-width
+//! [`crate::ir::code_graph`]: magic and version first, fixed-width
 //! little-endian integers, `u32` length prefixes, no tag 0, and a strict
 //! decoder that refuses truncation, trailing bytes, unknown tags and
 //! unsorted lists, naming the offset.
@@ -47,7 +47,7 @@
 //! - A Rust `extern "C"` item and the C-family declarations of the same
 //!   name meet in a [`LinkKind::Abi`] link. It is proven when every parsed
 //!   C-family function of that name is one declaration (the same signature
-//!   digest, see `AbiItem::signature` of [`crate::code_graph`]), at most
+//!   digest, see `AbiItem::signature` of [`crate::ir::code_graph`]), at most
 //!   one of them is a definition, no floored or refused C-family file may
 //!   declare it too, and no listed C-family path was left unread. The link
 //!   goes to the definition when there is one, else to the first
@@ -142,12 +142,12 @@
 //! - Version 1 (packet CODE-2) is refused by its number: its unit record
 //!   has no language.
 
-use crate::code_graph::{
+use crate::ir::code_graph::{
     broken, check_path, put_path, put_span, read_bool, read_opt, read_path, read_span, utf8_within,
     Broken, CodePath, Language, Span, SymbolKind,
 };
-use crate::harness::{put_bytes, put_u32, refuse, Digest32, Reader};
-use crate::OmError;
+use crate::ir::harness::{put_bytes, put_u32, refuse, Digest32, Reader};
+use om_ir::OmError;
 use std::cmp::Ordering;
 
 /// First bytes of a graph encoding.
@@ -281,7 +281,7 @@ impl TargetKind {
     }
 }
 
-/// The `root` of a crate's symbol identities ([`crate::code_graph`]'s
+/// The `root` of a crate's symbol identities ([`crate::ir::code_graph`]'s
 /// module documentation): the package name for a library, and
 /// `<package>#<kind>=<target>` for any other target.
 pub fn crate_root(package: &[u8], kind: TargetKind, target: &[u8]) -> Vec<u8> {
@@ -1119,7 +1119,7 @@ fn count(r: &mut Reader<'_>, field: &str) -> Result<usize, OmError> {
 }
 
 fn text(r: &mut Reader<'_>, field: &str, min: usize, max: usize) -> Result<Vec<u8>, OmError> {
-    crate::code_graph::text(r, field, min, max)
+    crate::ir::code_graph::text(r, field, min, max)
 }
 
 fn read_kind(r: &mut Reader<'_>) -> Result<(LinkKind, bool), OmError> {

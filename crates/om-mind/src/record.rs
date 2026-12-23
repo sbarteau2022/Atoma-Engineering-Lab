@@ -14,8 +14,8 @@
 //! a new address version, without changing the id.
 
 use crate::canon::{sha256, Reader, Writer};
-use om_ir::harness::Digest32;
-use om_ir::regulator::Q32_31;
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
 
 /// The four tables of the mind.

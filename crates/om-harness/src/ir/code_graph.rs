@@ -5,12 +5,12 @@
 //!
 //! Plain data and its encoding. Nothing here parses source, resolves a name
 //! or hashes: the Rust parser is the crate `om-code`, which also computes
-//! the digests this module only carries (`om-ir` has no SHA-256, as
-//! [`crate::harness_loop`] states). No JSON and no serde.
+//! the digests this module only carries (this module hashes nothing, as
+//! [`crate::ir::harness_loop`] states). No JSON and no serde.
 //!
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19; no
 //! source carried. The encoding follows the house pattern of
-//! [`crate::harness_loop`]: magic and version first, fixed-width
+//! [`crate::ir::harness_loop`]: magic and version first, fixed-width
 //! little-endian integers, `u32` length prefixes, no tag 0, and a strict
 //! decoder that refuses truncation, trailing bytes, unknown tags and
 //! unsorted lists, naming the offset.
@@ -227,8 +227,8 @@
 //! `b`. Equal facts are equal bytes, so the digest of the encoding
 //! ([`FACTS_DIGEST_DOMAIN`]) names the facts.
 
-use crate::harness::{put_bytes, put_u32, refuse, Digest32, Reader};
-use crate::OmError;
+use crate::ir::harness::{put_bytes, put_u32, refuse, Digest32, Reader};
+use om_ir::OmError;
 use std::cmp::Ordering;
 
 /// First bytes of a unit facts encoding.

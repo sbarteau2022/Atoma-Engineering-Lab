@@ -17,7 +17,7 @@
 //!
 //! The descriptors a model is attached with: [`abi`] mirrors the header's
 //! model and weights structs, [`raw`] builds the C model descriptor from a
-//! typed [`om_ir::model::ModelDescription`], and [`weights`] holds the
+//! typed [`om_engine_ir::model::ModelDescription`], and [`weights`] holds the
 //! weights descriptor and its C form.
 //!
 //! The engine shell: [`engine`] binds `rt_engine_create` with the CPU
@@ -42,7 +42,7 @@ pub mod sha256;
 pub mod torus_kernel;
 pub mod weights;
 
-use om_ir::substrate::{
+use om_engine_ir::substrate::{
     Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backends, Os, Substrate,
 };
 use om_ir::{HoleId, OmError};
@@ -433,7 +433,7 @@ pub fn describe() -> Result<Substrate, OmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::substrate::Backend;
+    use om_engine_ir::substrate::Backend;
 
     /// The record the owner's M1 printed on 2026-12-12 (ONE_MIND.md §9 R-003):
     /// `os=2 arch=2 logical_cores=8 perf_cores=4 memory_bytes=8589934592
@@ -566,8 +566,8 @@ mod tests {
             {
                 let a = found.expect("every Apple Silicon Mac has a Metal device");
                 assert_eq!(
-                    a.family(om_ir::substrate::GpuFamily::Apple7),
-                    om_ir::substrate::Probed::Yes,
+                    a.family(om_engine_ir::substrate::GpuFamily::Apple7),
+                    om_engine_ir::substrate::Probed::Yes,
                     "every Apple Silicon GPU is Apple7 or later"
                 );
             }

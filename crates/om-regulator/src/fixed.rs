@@ -9,7 +9,7 @@
 
 use crate::cordic::{div, exp_neg, from_f64, saturating_add};
 use crate::law::Status;
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 
 /// `round(-1.5 * 2^31)` with the repo's `Q32_31::from_f64`.
 pub const STRAINED_Z_Q: Q32_31 = Q32_31(-3_221_225_472);

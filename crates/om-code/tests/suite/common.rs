@@ -4,8 +4,9 @@
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
 use om_harness::agent::workspace::file_key;
-use om_ir::code_graph::{ParseStatus, UnitFacts};
+use om_harness::ir::code_graph::{ParseStatus, UnitFacts};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -52,6 +53,31 @@ pub fn facts_of(path: &str, bytes: &[u8]) -> UnitFacts {
     om_code::unit(path, key, bytes).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The facts of a file of this repository, parsed once per test process:
+/// several tests read the whole repository, and each parse of it costs
+/// seconds. H-PARSE-2 parses every file a second time and compares.
+pub fn repo_facts(path: &str, bytes: &[u8]) -> Arc<UnitFacts> {
+    type Slot = Arc<OnceLock<(Vec<u8>, Arc<UnitFacts>)>>;
+    static FACTS: Mutex<std::collections::BTreeMap<String, Slot>> =
+        Mutex::new(std::collections::BTreeMap::new());
+    let slot = FACTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(path.to_string())
+        .or_default()
+        .clone();
+    let (read, facts) = slot.get_or_init(|| (bytes.to_vec(), Arc::new(facts_of(path, bytes))));
+    assert!(read == bytes, "{path} changed while the tests ran");
+    facts.clone()
+}
+
+/// The linked graph of this repository, its files in `git ls-files` order,
+/// linked once per test process.
+pub fn repo_graph(listed: &[String]) -> &'static om_harness::ir::code_link::CodeGraph {
+    static GRAPH: OnceLock<om_harness::ir::code_link::CodeGraph> = OnceLock::new();
+    GRAPH.get_or_init(|| link_repo(&root(), listed).graph)
+}
+
 /// Whether this run reads `path`: a Rust file always, a C-family file when
 /// the feature is on.
 pub fn is_read(path: &str) -> bool {
@@ -81,7 +107,7 @@ pub fn refused(src: &[u8]) -> (u32, String) {
 }
 
 /// The text of a span of `src`.
-pub fn slice(src: &str, s: om_ir::code_graph::Span) -> &str {
+pub fn slice(src: &str, s: om_harness::ir::code_graph::Span) -> &str {
     &src[s.start as usize..s.end as usize]
 }
 
@@ -121,9 +147,9 @@ pub fn link_files(files: &[(&str, &str)]) -> Result<om_code::link::Linked, Strin
 
 /// The symbol named `<root>::<qpath>` of kind `kind`: exactly one.
 pub fn sym(
-    g: &om_ir::code_link::CodeGraph,
+    g: &om_harness::ir::code_link::CodeGraph,
     name: &str,
-    kind: om_ir::code_graph::SymbolKind,
+    kind: om_harness::ir::code_graph::SymbolKind,
 ) -> u32 {
     let found = om_code::seams::find_symbols(g, name, Some(kind));
     assert_eq!(found.len(), 1, "one {kind:?} named {name}, found {found:?}");
@@ -131,7 +157,7 @@ pub fn sym(
 }
 
 /// The path of a graph unit.
-pub fn unit_path(g: &om_ir::code_link::CodeGraph, unit: u32) -> String {
+pub fn unit_path(g: &om_harness::ir::code_link::CodeGraph, unit: u32) -> String {
     String::from_utf8_lossy(&g.units[unit as usize].path).into_owned()
 }
 
@@ -168,6 +194,7 @@ pub fn listed_files(test: &str) -> Option<Vec<String>> {
 pub fn link_repo(root: &std::path::Path, listed: &[String]) -> om_code::link::Linked {
     use om_code::link::{line_starts, link, LinkUnit};
     use std::collections::{BTreeMap, BTreeSet};
+    let ours = root == self::root();
     let paths: BTreeSet<String> = listed.iter().cloned().collect();
     let mut manifests = BTreeMap::new();
     for p in listed
@@ -185,7 +212,11 @@ pub fn link_repo(root: &std::path::Path, listed: &[String]) -> om_code::link::Li
         .filter(|p| is_read(p))
         .map(|p| {
             let bytes = std::fs::read(root.join(p)).unwrap_or_else(|e| panic!("read {p}: {e}"));
-            let facts = facts_of(p, &bytes);
+            let facts = if ours {
+                (*repo_facts(p, &bytes)).clone()
+            } else {
+                facts_of(p, &bytes)
+            };
             let digest = om_code::facts_digest(&facts).expect("facts encode");
             LinkUnit {
                 path: p.clone(),

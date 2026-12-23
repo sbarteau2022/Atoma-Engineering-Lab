@@ -33,13 +33,13 @@
 
 use crate::digest::{empty_output_digest, judge_digest, plan_digest, sha256};
 use crate::executor::{CallLimits, Executor};
-use crate::judge::{evaluate, outcome_of};
-use crate::receipt::{Entry, ReceiptLog};
-use crate::store::DeliverableStore;
-use om_ir::harness::{
+use crate::ir::harness::{
     Action, Digest32, Dispatch, Ended, Outcome, Packet, Plan, ReceiptBody, RefusalKind,
     Termination, Verdict,
 };
+use crate::judge::{evaluate, outcome_of};
+use crate::receipt::{Entry, ReceiptLog};
+use crate::store::DeliverableStore;
 use om_ir::OmError;
 
 /// One way a receipt differs from what the plan, the store and the judges

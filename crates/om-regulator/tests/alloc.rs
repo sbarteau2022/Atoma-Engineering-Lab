@@ -16,9 +16,10 @@
 mod common;
 
 use common::*;
-use om_ir::regulator::{
+use om_ir::q32::Q32_31;
+use om_regulator::ir::regulator::{
     Decision, DecisionPoint, Mode, ObservationSource, PlanAction, PlanCost, PlanOption, SeqId,
-    SkipReason, Subject, ThrottleRule, VerifierReceipt, VerifierVerdict, Q32_31,
+    SkipReason, Subject, ThrottleRule, VerifierReceipt, VerifierVerdict,
 };
 use om_regulator::learning::Learning;
 use om_regulator::Regulator;
@@ -159,7 +160,8 @@ fn observe_skip_and_decide_allocate_nothing_after_admit_in_every_mode() {
                 policy(mode, rule),
                 learning,
                 &std::collections::BTreeMap::new(),
-            );
+            )
+            .unwrap();
             let keys = [key(1), key(2), key(3)];
             // Admit is where entries are allocated, and it does allocate.
             let before_admit = allocations();

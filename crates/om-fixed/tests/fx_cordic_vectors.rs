@@ -14,7 +14,7 @@
 //! `OM_FIXED_WRITE_CORDIC_VECTORS=1 cargo test -p om-fixed --test fx_cordic_vectors`.
 
 use om_fixed::cordic::sin_cos_pi;
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 use std::path::PathBuf;
 
 fn vectors_path() -> PathBuf {

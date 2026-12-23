@@ -20,11 +20,11 @@ use crate::family::{
     CONVENTIONS_READ_FROM, CONVENTION_FAMILIES, WEIGHTS_FAMILY_TYPES,
 };
 use crate::safetensors::read_header;
+use om_engine_ir::model::Supplied;
 use om_engine_sys::weights::{
     Activation, ConvLayout, GatedDeltaConventions, GatedDeltaGeometry, MoeGeometry, NormOffsets,
     QuantRule, TensorNaming, WeightConventions, WeightsDesc,
 };
-use om_ir::model::Supplied;
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
 

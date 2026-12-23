@@ -15,8 +15,8 @@ use super::text_yield::{
     indexed, ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
     turns_script, SECOND,
 };
+use om_harness::ir::harness_loop::{CallRefusal, Disposition, EntryKind, LoopOutcome, ToolTarget};
 use om_harness_model::turns_file::write_turns;
-use om_ir::harness_loop::{CallRefusal, Disposition, EntryKind, LoopOutcome, ToolTarget};
 
 /// The names of the tools a recorded request offers.
 fn offered(peer: &Peer, n: usize) -> Vec<String> {

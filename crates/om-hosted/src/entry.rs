@@ -37,7 +37,7 @@
 //! text no longer hash to its `entry` and its id (a changed summary).
 
 use om_harness::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 
 /// The payload schema this build writes and reads.

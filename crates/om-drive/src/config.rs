@@ -5,14 +5,15 @@
 //! rebuilt, not carried; it answers the audit findings of
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 
+use om_engine_ir::model::{Dtype, ModelDescription};
+use om_engine_ir::substrate::Backend;
 use om_engine_sys::engine::{Math, MlxSettings, StepProgram};
 use om_engine_sys::weights::{WeightConventions, WeightsDesc};
-use om_ir::model::{Dtype, ModelDescription};
-use om_ir::regulator::{
-    Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights, Q32_31,
-};
-use om_ir::substrate::Backend;
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
+use om_regulator::ir::regulator::{
+    Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
+};
 use om_sched::types::SchedulerConfig;
 use std::path::PathBuf;
 
@@ -50,7 +51,7 @@ pub enum Executor {
 
 impl Executor {
     /// The backend that runs the steps: the one whose lossless sets an
-    /// acting regulator is held to (`om_ir::regulator::acting_lossless`).
+    /// acting regulator is held to (`om_regulator::ir::regulator::acting_lossless`).
     pub fn backend(&self) -> Backend {
         match self {
             Executor::Reference => Backend::Reference,
@@ -247,7 +248,7 @@ pub fn lane_regulator_policy(
 ) -> Result<Policy, OmError> {
     Policy::new(
         PolicyVersion(1),
-        Bases::new(om_ir::regulator::MAX_DRAFTS, 1)?,
+        Bases::new(om_regulator::ir::regulator::MAX_DRAFTS, 1)?,
         mode,
         // Proportional, not the Strained band: on lane-shaped traces the
         // conviction z stays above the Strained line (-1.5) through 400

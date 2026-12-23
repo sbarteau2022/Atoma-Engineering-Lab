@@ -4,9 +4,9 @@
 //!
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
-use crate::common::{facts_of, read, tracked_rs};
+use crate::common::{facts_of, read, repo_facts, tracked_rs};
 use om_code::bounds::{self, MAX_CHAIN, MAX_DELIMITER_DEPTH};
-use om_ir::code_graph::{ParseStatus, UnitFacts};
+use om_harness::ir::code_graph::{ParseStatus, UnitFacts};
 use proc_macro2::TokenStream;
 use std::str::FromStr;
 
@@ -23,7 +23,7 @@ fn h_parse_1_every_tracked_rs_file_parses() {
     let mut refusals = Vec::new();
     let mut symbols = 0usize;
     for path in &files {
-        let f = facts_of(path, &read(path));
+        let f = repo_facts(path, &read(path));
         match &f.status {
             ParseStatus::Parsed => symbols += f.symbols.len(),
             ParseStatus::Refused { line, reason } => refusals.push(format!(
@@ -48,7 +48,7 @@ fn h_parse_2_two_runs_give_byte_equal_facts_and_exact_round_trips() {
     };
     for path in &files {
         let bytes = read(path);
-        let a = facts_of(path, &bytes).encode().expect("encodes");
+        let a = repo_facts(path, &bytes).encode().expect("encodes");
         let b = facts_of(path, &bytes).encode().expect("encodes");
         assert_eq!(a, b, "{path}: two runs differ");
         let back = UnitFacts::decode(&a).unwrap_or_else(|e| panic!("{path}: {e}"));

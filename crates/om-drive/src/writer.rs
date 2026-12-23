@@ -35,10 +35,10 @@
 //!   one more is freed, so a driver that takes none back holds no more.
 
 use crate::policy::refuse;
+use om_core::ir::{Reported, RequestMeasured, StepMeasured};
 use om_core::{CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StepDraft};
 use om_engine_sys::engine::StateLease;
-use om_ir::core::{Reported, RequestMeasured, StepMeasured};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -320,7 +320,8 @@ pub(crate) mod common;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::core::{NotReportedReason as Why, Phase, RowOutput, SamplingRule, StopReason};
+    use om_core::ir::{NotReportedReason as Why, RowOutput, SamplingRule, StopReason};
+    use om_engine_ir::ids::Phase;
 
     fn identity() -> Identity {
         common::Fixture::new(true).identity

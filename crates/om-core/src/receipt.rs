@@ -17,8 +17,8 @@
 //!
 //! ```compile_fail,E0451
 //! use om_core::StepReceipt;
-//! use om_ir::core::{StepDeterministic, StepMeasured};
-//! use om_ir::harness::Digest32;
+//! use om_core::ir::{StepDeterministic, StepMeasured};
+//! use om_ir::digest::Digest32;
 //! fn forge(det: StepDeterministic, measured: StepMeasured, d: Digest32) -> StepReceipt {
 //!     StepReceipt { det, measured, digest: d, link: d }
 //! }
@@ -28,7 +28,7 @@
 //!
 //! ```compile_fail,E0599
 //! use om_core::StepReceipt;
-//! use om_ir::core::{StepDeterministic, StepMeasured};
+//! use om_core::ir::{StepDeterministic, StepMeasured};
 //! fn forge(det: StepDeterministic, measured: StepMeasured) -> StepReceipt {
 //!     StepReceipt::new(det, measured)
 //! }
@@ -53,8 +53,8 @@
 //! }
 //! ```
 
-use om_ir::core::{RequestDeterministic, RequestMeasured, StepDeterministic, StepMeasured};
-use om_ir::harness::Digest32;
+use crate::ir::{RequestDeterministic, RequestMeasured, StepDeterministic, StepMeasured};
+use om_ir::digest::Digest32;
 
 /// One step: the deterministic body that is hashed and chained, the measured
 /// part that is not, and the two digests.
