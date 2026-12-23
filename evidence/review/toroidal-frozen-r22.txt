@@ -5,8 +5,8 @@ to tune that up.. if we don't step out tppe will work in place for rope"; 01:21Z
 could use the torodial attention without retraining the model". The coordinator asked for an assessment and a
 recommended first test BEFORE the served path changes. Nothing in this packet changes the served path.
 Parts 1 to 6 were written and committed (7a97a1c1) BEFORE any number was read from the real weights. Part 7 is
-the first sitting's results. Part 8 was written after it and before the second sitting; part 9 is empty until
-that sitting returns.
+the first sitting's results. Part 8 was written after it and before the second sitting; part 9 is the second
+sitting's results, judged against part 8 as written.
 
 1. CONTEXT (the code and the model this lands in)
   1.1 The served checkpoint, Qwen3.5-0.8B: 24 layers, 18 gated-delta (recurrent) and 6 softmax attention (every
@@ -405,5 +405,135 @@ that sitting returns.
       at the served shapes on the cloud CPU one pick arm of the new attention peaks at 0.5 GB at 4096 tokens
       and 0.92 GB at 16384. Both command lines and the no-reference probe ran end to end on the small model.
 
-9. RESULTS OF THE SECOND SITTING
-  None at this commit.
+9. RESULTS OF THE SECOND SITTING (S2)
+  Kaggle T4, MLX 0.32.5 on CUDA, mlx-lm 0.32.2, pushed 2026-12-23 04:47Z, this branch at 3fc2b1ec (the 64-hex id
+  is in evidence/kaggle/torus-run2/summary.txt; the three scripts are byte for byte those of ea4e9f18, where
+  part 8 was committed). Every file the run wrote is in evidence/kaggle/torus-run2/. Same three texts, same
+  order of the three numbers: prose, code, records. 8-bit checkpoint unless said. One sitting, one greedy
+  read: no interval is claimed. Rows judged per text: 255 at 1024 tokens (one row is 0.0039 of agreement),
+  1023 at 4096 tokens (one row is 0.001).
+
+  9.1 What ran. TPPE, five arms at 1024 tokens (52 to 130 s each) and five at a 4096-token window with a
+      1536-token passage given twice (187 to 194 s each): ran. 1024 tokens, pages of 16, preset small, 33 arms
+      a text: ran (784 s). The 4-bit probe: ran (106 s). 4096 tokens, pages of 64, preset small, 33 arms a
+      text at about 31 s an arm: RAN (3265 s); this is the step that ran out of memory in S1.
+      Two steps FAILED.
+      - The self-test on the GPU: `cudaMemcpy ... invalid argument` at the first array this file makes in the
+        small model's first pass (pair_index), 61 s in, before any check ran. S1's self-test passed on the
+        same card with the same pair_index. The cause is not found and the step was not run again. The same
+        self-test passes on the cloud CPU (8.6). So on this card the file's own check did not run in S2; what
+        stands in its place is 9.2.
+      - The masses at 16384 tokens: `cudaMallocAsync ... out of memory` 19 s in, at the first evaluation in
+        the first attention layer. That evaluation is mlx-lm's own first three layers over 16384 tokens and
+        one block of 256 rows of this file's attention; which of the two ran the card out is not measured.
+        Peak memory this file recorded: 2.0 GB for the dense pass and 2.3 GB for an arm at 1024 tokens,
+        5.8 GB and 6.8 GB at 4096. 8.6's 0.92 GB at 16384 was this file's attention alone on random
+        tensors and did not include the model's own layers or the log-probabilities. L5 is NOT MEASURED.
+
+  9.2 S1 repeats. Every number S1 and S2 share at 1024 tokens was compared: 1776 numbers of the 8-bit file
+      (105 records) and 1371 of the 4-bit probe (24 records) agree to the last digit printed (largest
+      difference 0.00001, in a mass printed to five places); the fifteen TPPE lines agree exactly. S1 computed
+      attention whole and S2 in blocks of rows, so on the real weights the block rewrite changed nothing at
+      1024 tokens. At 4096 tokens there is no S1 arm to compare with.
+
+  9.3 L1, the rounding floor: HOLDS. The dense arm against mlx-lm at 1024 tokens: KL 0.0008 / 0.0009 / 0.0006
+      nats (line: under 0.005) and 0.973 / 0.988 / 0.973 of the top tokens equal (line: 0.97 or more). So the
+      agreements of 7.5 are read as written. The margin is one row: half-precision rounding alone changes 1 to
+      3 top tokens in 100 at 1024 tokens. At 4096 tokens (not part of L1) the same comparison gives KL 0.0006
+      / 0.0008 / 0.0006 and 0.986 / 0.991 / 0.937: on the records text rounding alone changes 6 top tokens
+      in 100, so that text is full of near-ties and its agreements are read with that in mind.
+
+  9.4 TPPE at a 4096-token window (loss over 4095 tokens; RoPE's loss is 2.217 / 2.138 / 0.915).
+        added loss, nats      TPPE      TPPE, gains to 1    no rotation    RoPE in float32
+        prose               +0.0157        +0.0161            +0.0952         +0.0012
+        code                +0.0340        +0.0327            +0.1465         -0.0006
+        records             +0.2444        +0.2437            +0.2624         +0.0003
+        added loss by quarter of the window, TPPE:        +0.011 +0.018 +0.004 +0.031 (prose),
+          +0.014 +0.037 +0.038 +0.047 (code), +0.078 +0.324 +0.320 +0.257 (records)
+        the same, no rotation:                            +0.078 +0.080 +0.125 +0.098 (prose),
+          +0.079 +0.136 +0.197 +0.174 (code), +0.046 +0.310 +0.379 +0.316 (records)
+        share of top tokens equal to RoPE's (from the per-position files):
+          TPPE 0.936 / 0.920 / 0.689, no rotation 0.876 / 0.862 / 0.677, RoPE in float32 0.990 / 0.987 / 0.951
+          at 1024 tokens: TPPE 0.941 / 0.906 / 0.912, no rotation 0.913 / 0.863 / 0.911, floor 0.991 / 0.982 /
+          0.988
+        second copy of the 1536-token passage, loss: RoPE 0.0235 / 0.0071 / 0.0078, TPPE 0.0228 / 0.0061 /
+          0.0134, no rotation 0.0254 / 0.0082 / 0.0156
+      L2 (TPPE under 0.1 nats on every text, and under no rotation on at least two of three): FAILS. Prose and
+         code are under 0.1; records is +0.244. TPPE is under no rotation on all three. KILL (0.3 nats or more
+         on any text): NOT fired; the nearest is 0.244.
+      L3 (no rotation under 0.15 nats on every text, last quarter under twice the first quarter): FAILS on
+         both halves. Records is +0.262. Last quarter against first: 1.25 times on prose, 2.2 times on code,
+         6.9 times on records.
+      L4 (second copy under TPPE and under no rotation within 0.05 nats of RoPE's): HOLDS; the largest move is
+         0.008 nats. Copying a long passage does not need the rotation.
+      The script's own P1 to P4 at 1024 tokens are S1's numbers again and are judged as in 7.3. Read at the
+      4096-token window: P1 (float32 RoPE equals RoPE to 0.001) fails on prose by 0.0002; P2 (TPPE costs 0.05
+      or more on every text) holds on records only; P3 (the second copy loses 0.5 or more) fails on all; P4
+      (the gain does not matter) holds, the two TPPE arms are within 0.0013 nats.
+      What the numbers say beyond the lines: 7.3 read TPPE at 1024 tokens as a small cost in loss. In tokens
+      it was not small even there: 6 to 9 top tokens in 100 differ from RoPE's against a floor of 1 to 2. At
+      4096 tokens the cost depends on the text. On prose and code TPPE keeps most of what the rotation gives
+      (it loses 0.016 and 0.034 nats where no rotation loses 0.095 and 0.147). On the records text, whose
+      lines repeat one structure, TPPE loses 0.244 nats and 31 top tokens in 100, which is what removing the
+      rotation loses (0.262 and 32). And the cost of having no rotation grows along the window on code and
+      records. So the 1024-token reading was in part a short-context effect, as L2's kill line described,
+      without reaching that line.
+
+  9.5 4096 tokens, pages of 64, arms on all three texts. Part 5's predictions again, as written.
+      H1 (oracle at 1/4 holds 0.85 in 5 of 6 layers on every text): FAILS, in 3 / 0 / 1 layers. Mean over
+         texts by layer: 0.70 to 0.88 at a quarter, 0.85 to 0.96 at a half. KILL (oracle at 1/2 below 0.85 in
+         3 or more layers): NOT fired, 0 / 0 / 1 layers are below.
+      H2 (quest below centroid at every share): HOLDS, by 0.004 to 0.078 of mass.
+      H3 (|torus2 - meanvar| under 0.005, meanvar not below centroid by 0.005): HOLDS. Largest difference in
+         any layer, text and share 0.00103; meanvar is at most 0.0003 below centroid and up to 0.009 above.
+         KILL OF THE NULL (torus2 above meanvar by 0.02 at 1/8): NOT fired.
+      H4. No pick arm below a full read keeps every top token: holds. oracle at 1/4 keeps 0.955 / 0.936 /
+         0.905 (line 0.97: fails); at 1/8, 0.925 / 0.897 / 0.853 (line 0.93: fails). centroid at 1/4 keeps
+         0.941 / 0.911 / 0.878 at +0.010 / +0.040 / +0.026 nats (line 0.93: holds on prose only). recency at
+         1/4 is below centroid by 0.072 / 0.074 / 0.016 (line 0.02: fails on records by 0.004).
+      H5 (the far field lowers KL at 1/8 on every text): FAILS at this length. centroid with the far field
+         0.0962 / 0.1766 / 0.0395 against 0.0922 / 0.1615 / 0.0463 without: worse on prose and code, better
+         on records. It held at 1024 tokens with pages of 16 (9.2). One mean value for a page of 64 keys is
+         not a gain here.
+      H6. angle form on all six layers: +0.059 / +0.109 / +0.009 nats (line 0.5: holds). Pair form on all six:
+         degree 4 +2.563 / +2.504 / +1.040 with 0.337 / 0.394 / 0.383 of top tokens kept, degree 32 +2.545 /
+         +2.455 / +1.032 with 0.338 / 0.394 / 0.373 (lines 1.0 nat and under half: hold on every text, where
+         at 1024 tokens records was under 1.0). On layer 0 alone: +0.083 / +0.170 / +0.034 at degree 4 (line
+         0.1: fails on prose and records). KILL (pairs32 within 0.2 nats of dense): NOT fired.
+      H7 (report): matched degree 49 to 79 by head, layer and text.
+      L6 (mean-and-variance with the far field and torus2 with it differ in KL by under a tenth of the
+         smaller, at 1/8): HOLDS at both lengths. 1024 tokens: 0.0552 / 0.0768 / 0.0039 against 0.0564 /
+         0.0750 / 0.0039. 4096 tokens: 0.0927 / 0.1735 / 0.0451 against 0.0906 / 0.1728 / 0.0459. The largest
+         gap is 2.4% of the smaller. What made torus2's far field beat the centroid's in S1 was the variance
+         that published work already uses, not the toroidal cross moment.
+      L7 (random pages at 1/4 keep fewer top tokens than centroid pages at 1/4 by 0.03 or more, at 4096
+         tokens): HOLDS. random 0.856 / 0.754 / 0.826 against centroid 0.941 / 0.911 / 0.878: below by 0.085 /
+         0.157 / 0.052. Selection is what keeps the tokens.
+
+  9.6 L5 (length does not make picking easier): NOT MEASURED, the 16384-token step failed (9.1). Not a pass and
+      not a fail.
+
+  9.7 What S2 decides, by 8.5 as written.
+      - L1 holds: 7.5 stands as read.
+      - L2 and L3 fail, L4 holds, L2's kill does not fire. 8.5 has a line for "they hold" and a line for the
+        kill, and neither applies; none is invented here. So by the card's own rule T is neither opened nor
+        closed. What is measured: the step 8.5 named for the case where they hold, a served rotation table
+        behind a flag, is NOT supported by these numbers. With the weights as they are, TPPE in RoPE's place
+        changes 6 to 9 top tokens in 100 on prose and code and 31 in 100 on records at 4096 tokens, and on
+        the records text it is no better than no rotation. My reading, beyond the lines: TPPE in RoPE's place
+        on this checkpoint needs training, as LIT-A-ATTN-42 needed distillation to remove RoPE. Where it
+        belongs is the new transformer, trained with it.
+      - L5 is not measured: whether a long context is kinder to a page picker stays open. H1 fails again at
+        4096 tokens without its kill, so B is still neither opened nor closed.
+      - L7 holds: at 4096 tokens a picker's choice of pages matters. With the best possible pages at a
+        quarter, 4.5 to 9.5 top tokens in 100 change.
+      - L6 holds and H3 holds again: the toroidal page state adds nothing on the frozen checkpoint, to the
+        page score or to the far field. The far field as built does not help at pages of 64 (H5).
+      - H6 again: replacing softmax by the fixed-size form stays closed, by more at 4096 tokens than at 1024.
+      - Option A (the drafter) and the served path are unchanged.
+
+  9.8 Limits. One sitting, three texts, one checkpoint, no interval. The file's self-test did not run on the
+      GPU in this sitting (9.1); 9.2 covers the 1024-token numbers and nothing independent covers the
+      4096-token arms beyond the cloud CPU check that block size changes no number. 16384 tokens is not
+      measured. Every arm is compared with this file's float32 dense arm, whose distance from mlx-lm is 9.3.
+      No speed is measured or claimed.
