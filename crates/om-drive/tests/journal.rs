@@ -367,19 +367,26 @@ fn a_service_that_faults_says_why_and_leaves_a_record_that_verifies() {
     // later submissions find it gone, by name.
     let mut streams = Vec::new();
     for i in 1..=6 {
-        match h.submit(submit_spec(i, 5 + i, 6)) {
+        match h.submit(submit_spec(i, 5 + i, 40)) {
             Ok(s) => streams.push(s),
             Err(e) => assert_eq!(e, om_drive::SubmitError::Closed),
         }
     }
-    assert!(!streams.is_empty());
+    // A request that ran alone before the next arrived may finish: the
+    // fault needs two requests to choose between. Every other one ends with
+    // the fault's text.
+    let mut stopped = 0;
     for s in streams {
-        let (_tokens, outcome) = s.collect();
-        let om_drive::Outcome::DriverStopped { why } = outcome else {
-            panic!("a request outlived the fault: {outcome:?}")
-        };
-        assert!(why.contains("overflows"), "{why}");
+        match s.collect().1 {
+            om_drive::Outcome::DriverStopped { why } => {
+                assert!(why.contains("overflows"), "{why}");
+                stopped += 1;
+            }
+            om_drive::Outcome::Completed(_) => {}
+            other => panic!("neither finished nor stopped by the fault: {other:?}"),
+        }
     }
+    assert!(stopped > 0, "no request met the fault");
     // The thread has ended, or is ending: the cause is set before it returns.
     let why = (0..2000)
         .find_map(|_| {
@@ -432,15 +439,16 @@ fn a_process_killed_mid_run_leaves_a_record_that_verifies_up_to_its_last_checkpo
         )
         .unwrap();
         let h = svc.handle();
-        for seed in 1u32.. {
+        let mut seed = 0u32;
+        loop {
+            seed = seed.wrapping_add(1);
             let s = h.submit(submit_spec(seed % 200, 4 + seed % 13, 3 + seed % 9));
             if let Ok(s) = s {
-                if seed % 4 == 0 {
+                if seed.is_multiple_of(4) {
                     s.collect();
                 }
             }
         }
-        unreachable!();
     }
     let f = Fixture::new(false);
     let dir = Dir::new("wal-sigkill");
