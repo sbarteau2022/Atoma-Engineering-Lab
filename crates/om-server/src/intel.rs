@@ -1826,19 +1826,13 @@ mod tests {
             &not_oracle("mlx-qmm"),
             &not_oracle("rt-qmv-rows"),
             &not_oracle("mlx-qmatmul-dispatch"),
-            &not_oracle("mlx-qmm-cpu"),
         ]
         .map(|s| s.as_str())
         .join("; ");
-        // The head runs on one row of a pass: never Metal's matrix kernels.
-        // On the MLX CPU device one kernel serves every linear and the head.
-        let head = [
-            &not_oracle("mlx-qmv"),
-            &not_oracle("rt-qmv-rows"),
-            &not_oracle("mlx-qmm-cpu"),
-        ]
-        .map(|s| s.as_str())
-        .join("; ");
+        // The head runs on one row of a pass: never the matrix kernels.
+        let head = [&not_oracle("mlx-qmv"), &not_oracle("rt-qmv-rows")]
+            .map(|s| s.as_str())
+            .join("; ");
         let decode = format!(
             "  band [decode rows=1 context=4097..=8192 id=0x604d]
     embed (model) -> none (H-KERNEL-01; {})
@@ -1905,20 +1899,16 @@ mod tests {
         // names the backend) holds it and lacks the device, since this
         // report was given no accelerator record. The M1 found the second
         // arm untested (2026-12-18, Q0 at 79d9128).
-        // With the backend held, each device's entry is set aside for its
-        // own device (Metal's, and the MLX CPU device's from PORT-1).
-        let mlx_sdpa = if machine.backends.has(Backend::Mlx) {
-            "mlx-sdpa: it runs on device metal and the hardware record holds none; mlx-sdpa: it \
-             runs on device mlx-cpu and the hardware record holds none; rt-paged-sdpa: it runs \
-             on device metal and the hardware record holds none"
+        let why = if machine.backends.has(Backend::Mlx) {
+            "it runs on device metal and the hardware record holds none"
         } else {
-            "mlx-sdpa: backend mlx is not compiled into this build; rt-paged-sdpa: backend mlx \
-             is not compiled into this build"
+            "backend mlx is not compiled into this build"
         };
         assert!(
             text.contains(&format!(
                 "    attention_paged (10 layers) -> none (H-KERNEL-01; reference-attention: it \
-                 is of class oracle, and the purpose needs class throughput; {mlx_sdpa})\n"
+                 is of class oracle, and the purpose needs class throughput; mlx-sdpa: {why}; \
+                 rt-paged-sdpa: {why})\n"
             )),
             "{text}"
         );
