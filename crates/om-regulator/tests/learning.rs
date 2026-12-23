@@ -8,7 +8,10 @@
 mod common;
 
 use common::{dig, key, policy, Rng};
-use om_ir::regulator::{Mode, ProposerKey, SeqId, ThrottleRule};
+use om_ir::regulator::{
+    Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, ProposerKey,
+    SeqId, Subject, ThrottleRule, Q32_31,
+};
 use om_regulator::belief::AcceptanceBelief;
 use om_regulator::learning::{KeyLearning, Learning, TODAY};
 use om_regulator::{replay, replay_with, Regulator, RegulatorLog};
@@ -46,7 +49,7 @@ fn run(
     streams: u64,
 ) -> (Regulator, RegulatorLog) {
     let p = policy(Mode::Shadow, ThrottleRule::Proportional);
-    let mut reg = Regulator::with_learning(p, learning, seed);
+    let mut reg = Regulator::with_learning(p, learning, seed).unwrap();
     let mut log = RegulatorLog::new(p);
     let mut rng = Rng(0x5EED_0B01);
     for s in 0..streams {
@@ -121,10 +124,10 @@ fn a_seed_carries_one_run_into_the_next_and_equals_one_long_run() {
     let p = policy(Mode::Shadow, ThrottleRule::Proportional);
     let mut rng = Rng(0x5EED_0B03);
     // One run of 20 streams.
-    let mut whole = Regulator::with_learning(p, Learning::Select, &BTreeMap::new());
+    let mut whole = Regulator::with_learning(p, Learning::Select, &BTreeMap::new()).unwrap();
     let mut log = RegulatorLog::new(p);
     // Two runs of 10, the second seeded by the first.
-    let mut first = Regulator::with_learning(p, Learning::Select, &BTreeMap::new());
+    let mut first = Regulator::with_learning(p, Learning::Select, &BTreeMap::new()).unwrap();
     let mut first_log = RegulatorLog::new(p);
     let mut rng2 = Rng(0x5EED_0B03);
     for s in 0..10u64 {
@@ -134,7 +137,7 @@ fn a_seed_carries_one_run_into_the_next_and_equals_one_long_run() {
         first_log.append(first.release(SeqId(s)).unwrap()).unwrap();
     }
     let seed = first.learned().clone();
-    let mut second = Regulator::with_learning(p, Learning::Select, &seed);
+    let mut second = Regulator::with_learning(p, Learning::Select, &seed).unwrap();
     let mut second_log = RegulatorLog::new(p);
     for s in 10..20u64 {
         stream(&mut whole, &mut log, s, 6, 3, &mut rng);
@@ -161,7 +164,7 @@ fn a_seed_carries_one_run_into_the_next_and_equals_one_long_run() {
 #[test]
 fn keys_learn_apart_and_a_stream_that_never_drafted_adds_no_count() {
     let p = policy(Mode::Shadow, ThrottleRule::Proportional);
-    let mut reg = Regulator::with_learning(p, Learning::Select, &BTreeMap::new());
+    let mut reg = Regulator::with_learning(p, Learning::Select, &BTreeMap::new()).unwrap();
     let (a, b) = (key(1), key(2));
     reg.admit(SeqId(0), &[a, b]).unwrap();
     for i in 0..10u64 {
@@ -187,7 +190,7 @@ fn keys_learn_apart_and_a_stream_that_never_drafted_adds_no_count() {
         "the live stream is untouched"
     );
     // What the release wrote is the first sequence's stream and no other's.
-    let mut alone = Regulator::with_learning(p, Learning::Select, &BTreeMap::new());
+    let mut alone = Regulator::with_learning(p, Learning::Select, &BTreeMap::new()).unwrap();
     alone.admit(SeqId(0), &[a, b]).unwrap();
     for i in 0..10u64 {
         alone.observe_engine(SeqId(0), a, 4, 4, dig(i)).unwrap();
@@ -199,4 +202,126 @@ fn keys_learn_apart_and_a_stream_that_never_drafted_adds_no_count() {
     );
     reg.release(SeqId(1)).unwrap();
     assert_eq!(reg.learned()[&a].population().streams(), 2);
+}
+
+// Audit R15 (evidence/review/om-regulator-audit-R15.txt). Each test failed on
+// main 7e4c1b2 before its fix.
+
+/// F1. A seed learned with history withheld has scored TODAY alone. Carried
+/// into a run that selects, the other candidates' sums are zero and the
+/// first of them acted on no evidence (main: SET[1], carry 0 and no leak).
+#[test]
+fn a_seed_whose_candidates_did_not_score_the_same_steps_is_refused() {
+    let (held, _) = run(Learning::Withheld, &BTreeMap::new(), 12);
+    let seed = held.learned().clone();
+    assert!(seed[&k()].accumulated(0).scored > 0);
+    let err = Regulator::with_learning(*held.policy(), Learning::Select, &seed)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("regulator.seed"), "{err}");
+    assert!(err.contains("candidate=1, scored=0"), "{err}");
+    // The same seed is fine where only TODAY is in force, and a seed from a
+    // run that selected is fine for one that selects.
+    Regulator::with_learning(*held.policy(), Learning::Withheld, &seed).unwrap();
+    let (sel, log) = run(Learning::Select, &BTreeMap::new(), 12);
+    Regulator::with_learning(*sel.policy(), Learning::Select, sel.learned()).unwrap();
+    // Replay is told the same: a mismatched seed is refused before any event.
+    let err = replay_with(&log, Learning::Select, &seed)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("regulator.seed"), "{err}");
+}
+
+fn spec(belief: &AcceptanceBelief, len: u8, info: Option<Q32_31>, e: Option<Q32_31>) -> PlanOption {
+    PlanOption::new(
+        PlanAction::Speculate {
+            draft_len: len,
+            lanes: 0,
+        },
+        PlanCost {
+            expected_tokens: 1 + u64::from(len),
+            expected_micros: 0,
+            pages: 0,
+            predicted_error: Q32_31::ZERO,
+            info_gain: info.or(Some(belief.information_gain(len).unwrap())),
+            expected_accepted: e.or(Some(belief.expected_accepted(len).unwrap())),
+        },
+    )
+    .unwrap()
+}
+
+fn efe(options: &[PlanOption], belief: &AcceptanceBelief) -> Decision {
+    Decision::objective(
+        DecisionPoint::Speculation,
+        options,
+        0,
+        Calibration::Uncalibrated { value: Q32_31::ONE },
+        Some(belief.mean()),
+    )
+    .unwrap()
+}
+
+/// F2. A free-energy speculation decision about a stream must read the
+/// regulator's own belief of it. On main a made-up I or E[N] was receipted.
+#[test]
+fn a_decision_whose_terms_are_not_the_streams_belief_is_refused() {
+    let (mut reg, _) = run(Learning::Select, &BTreeMap::new(), 12);
+    reg.admit(SeqId(99), &[k()]).unwrap();
+    let b = *reg.belief(SeqId(99), k()).unwrap();
+    let subject = Subject::Stream {
+        seq: SeqId(99),
+        key: k(),
+    };
+    let head = reg.head();
+    let made_up = Q32_31(b.information_gain(4).unwrap().0 + 1);
+    let d = efe(
+        &[spec(&b, 4, Some(made_up), None), spec(&b, 0, None, None)],
+        &b,
+    );
+    let err = reg.decide(subject, &d).unwrap_err().to_string();
+    assert!(
+        err.contains("information gain is not the stream's belief's"),
+        "{err}"
+    );
+    assert!(err.contains("option=0, draft_len=4"), "{err}");
+    let made_up = Q32_31(b.expected_accepted(4).unwrap().0 - 1);
+    let d = efe(
+        &[spec(&b, 0, None, None), spec(&b, 4, None, Some(made_up))],
+        &b,
+    );
+    let err = reg.decide(subject, &d).unwrap_err().to_string();
+    assert!(err.contains("expected accepted count is not"), "{err}");
+    assert!(err.contains("option=1, draft_len=4"), "{err}");
+    assert_eq!(reg.head(), head, "a refused decision mints nothing");
+    // The belief's own terms are receipted.
+    let d = efe(&[spec(&b, 4, None, None), spec(&b, 0, None, None)], &b);
+    assert!(reg.decide(subject, &d).unwrap().receipt.is_some());
+}
+
+/// F2, the consequence. A log whose decision read a learned belief no
+/// longer replays under another learning: on main it replayed under history
+/// withheld, receipt for receipt, to other beliefs.
+#[test]
+fn a_log_with_a_decision_replays_only_under_the_learning_that_wrote_it() {
+    let (mut reg, mut log) = run(Learning::Select, &BTreeMap::new(), 12);
+    log.append(reg.admit(SeqId(99), &[k()]).unwrap()).unwrap();
+    let b = *reg.belief(SeqId(99), k()).unwrap();
+    assert_ne!(b, AcceptanceBelief::prior(), "the acting candidate carries");
+    let d = efe(&[spec(&b, 4, None, None), spec(&b, 0, None, None)], &b);
+    let r = reg
+        .decide(
+            Subject::Stream {
+                seq: SeqId(99),
+                key: k(),
+            },
+            &d,
+        )
+        .unwrap();
+    log.append(r.receipt.unwrap()).unwrap();
+    assert_eq!(
+        replay_with(&log, Learning::Select, &BTreeMap::new()).unwrap(),
+        reg
+    );
+    let err = replay(&log).unwrap_err().to_string();
+    assert!(err.contains("not the stream's belief's"), "{err}");
 }
