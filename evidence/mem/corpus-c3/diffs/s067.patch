@@ -1,0 +1,96 @@
+diff --git a/crates/om-freeze/src/freeze.rs b/crates/om-freeze/src/freeze.rs
+index 00befc5..657497e 100644
+--- a/crates/om-freeze/src/freeze.rs
++++ b/crates/om-freeze/src/freeze.rs
+@@ -75,6 +75,18 @@ fn hex(bytes: &[u8]) -> String {
+     bytes.iter().map(|b| format!("{b:02x}")).collect()
+ }
+ 
++/// Hex-lower of arbitrary bytes (lowercase). Shared helper used by intake
++/// and its tests; distinct body from [`hex`] above.
++pub fn hex_lower(bytes: &[u8]) -> String {
++    const HEX: &[u8; 16] = b"0123456789abcdef";
++    let mut s = String::with_capacity(bytes.len() * 2);
++    for &b in bytes {
++        s.push(HEX[(b >> 4) as usize] as char);
++        s.push(HEX[(b & 0x0f) as usize] as char);
++    }
++    s
++}
++
+ /// Walk up from `start` to the workspace that holds `ONE_MIND.md`.
+ pub fn find_root(start: &Path) -> Result<PathBuf, String> {
+     let mut dir = start.to_path_buf();
+diff --git a/crates/om-freeze/src/intake.rs b/crates/om-freeze/src/intake.rs
+index 5a06aa6..41efde7 100644
+--- a/crates/om-freeze/src/intake.rs
++++ b/crates/om-freeze/src/intake.rs
+@@ -26,6 +26,7 @@
+ //! with the existing `sha2` crate (already used by the freezer) and does
+ //! not restat a file whose read fails for a reason other than "not found".
+ 
++use crate::hex_lower;
+ use sha2::{Digest, Sha256};
+ use std::fs;
+ use std::path::{Path, PathBuf};
+@@ -560,16 +561,6 @@ fn split_hash_and_path(line: &str) -> Option<(&str, &str)> {
+     Some((hash, path))
+ }
+ 
+-fn hex_lower(bytes: &[u8]) -> String {
+-    const HEX: &[u8; 16] = b"0123456789abcdef";
+-    let mut s = String::with_capacity(bytes.len() * 2);
+-    for &b in bytes {
+-        s.push(HEX[(b >> 4) as usize] as char);
+-        s.push(HEX[(b & 0x0f) as usize] as char);
+-    }
+-    s
+-}
+-
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/om-freeze/src/lib.rs b/crates/om-freeze/src/lib.rs
+index 6360fe2..bd8bab2 100644
+--- a/crates/om-freeze/src/lib.rs
++++ b/crates/om-freeze/src/lib.rs
+@@ -36,8 +36,8 @@ pub use doc::{
+     ALLOWED_ROOT_FILES,
+ };
+ pub use freeze::{
+-    block, document_at, enter, find_root, freeze_commit, introducing_commit, parse_freeze,
+-    sha256_hex, utc_date, verify_root, verify_text, Entry, DOCUMENT, FREEZE_FILE,
++    block, document_at, enter, find_root, freeze_commit, hex_lower, introducing_commit,
++    parse_freeze, sha256_hex, utc_date, verify_root, verify_text, Entry, DOCUMENT, FREEZE_FILE,
+ };
+ pub use holes::{check_holes, hole_codes};
+ pub use intake::{
+diff --git a/crates/om-freeze/tests/intake.rs b/crates/om-freeze/tests/intake.rs
+index e055754..04a34ef 100644
+--- a/crates/om-freeze/tests/intake.rs
++++ b/crates/om-freeze/tests/intake.rs
+@@ -2,6 +2,7 @@
+ //!
+ //! Provenance: written in this repository (packets H-4 and K-4, ONE_MIND.md §8.4.5, §8.4.6).
+ 
++use om_freeze::hex_lower;
+ use om_freeze::intake::{
+     check_intake_parity, check_intake_parity_with_doc, Finding as IntakeFinding,
+ };
+@@ -41,16 +42,6 @@ impl Drop for Scratch {
+     }
+ }
+ 
+-fn hex_lower(bytes: &[u8]) -> String {
+-    const HEX: &[u8; 16] = b"0123456789abcdef";
+-    let mut s = String::with_capacity(bytes.len() * 2);
+-    for &b in bytes {
+-        s.push(HEX[(b >> 4) as usize] as char);
+-        s.push(HEX[(b & 0x0f) as usize] as char);
+-    }
+-    s
+-}
+-
+ /// Write a file with `bytes` and return `(relative path, sha256-hex)`.
+ fn write_blob(root: &Path, rel: &str, bytes: &[u8]) -> String {
+     let path = root.join(rel);

@@ -279,6 +279,7 @@ use super::ports::{
 use super::shown;
 use super::sitrep::{self, SitrepFacts};
 use super::workspace::{self, WorkspaceFault, WorkspacePort};
+pub use crate::digest::argv_digest;
 use crate::digest::sha256;
 use crate::executor::CallLimits;
 use crate::store::DeliverableStore;
@@ -4603,18 +4604,6 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             text,
         ))
     }
-}
-
-/// The digest of an argument vector: each argument as `u32` length and bytes,
-/// the count first.
-fn argv_digest(argv: &[Vec<u8>]) -> Digest32 {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&(argv.len() as u32).to_le_bytes());
-    for a in argv {
-        bytes.extend_from_slice(&(a.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(a);
-    }
-    sha256(&bytes)
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {

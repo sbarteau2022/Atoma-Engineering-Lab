@@ -11,53 +11,30 @@
 //! 2026-12-12, "Add om-server: HTTP/1.1 and HTTP/2 edge with streamed
 //! tokens").
 
+mod common;
+
+use common::get;
+
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use hyper::{Method, Request, StatusCode, Version};
+use hyper::{StatusCode, Version};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
 use om_ir::OmError;
-use om_server::{serve, EngineHandle, Event, FinishReason, ServerConfig, Submission};
-use std::net::SocketAddr;
+use om_server::{EngineHandle, Event, FinishReason, ServerConfig, Submission};
 use std::time::Duration;
-use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
+use tokio::sync::mpsc;
 
 type HttpClient = Client<HttpConnector, Full<Bytes>>;
 
+use common::parse_sse;
+use common::post;
+
 const WAIT: Duration = Duration::from_secs(10);
 
-struct Running {
-    addr: SocketAddr,
-    stop: Option<oneshot::Sender<()>>,
-    task: JoinHandle<std::io::Result<()>>,
-}
-
-impl Running {
-    async fn shutdown(mut self) -> std::io::Result<()> {
-        let _ = self.stop.take().expect("shutdown once").send(());
-        tokio::time::timeout(WAIT, self.task)
-            .await
-            .expect("serve returns after shutdown")
-            .expect("serve task")
-    }
-}
-
-async fn start(engine: EngineHandle, cfg: ServerConfig) -> Running {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let (stop, stopped) = oneshot::channel::<()>();
-    let task = tokio::spawn(serve(listener, engine, cfg, async move {
-        let _ = stopped.await;
-    }));
-    Running {
-        addr,
-        stop: Some(stop),
-        task,
-    }
-}
+// `Running` and `start` are shared with `text_routes.rs` via `tests/common`.
+use common::serve::start;
 
 fn client(version: Version) -> HttpClient {
     let mut b = Client::builder(TokioExecutor::new());
@@ -65,23 +42,6 @@ fn client(version: Version) -> HttpClient {
         b.http2_only(true);
     }
     b.build_http()
-}
-
-fn get(addr: SocketAddr, path: &str) -> Request<Full<Bytes>> {
-    Request::builder()
-        .method(Method::GET)
-        .uri(format!("http://{addr}{path}"))
-        .body(Full::default())
-        .unwrap()
-}
-
-fn post(addr: SocketAddr, path: &str, body: &str) -> Request<Full<Bytes>> {
-    Request::builder()
-        .method(Method::POST)
-        .uri(format!("http://{addr}{path}"))
-        .header("content-type", "application/json")
-        .body(Full::new(Bytes::from(body.to_owned())))
-        .unwrap()
 }
 
 async fn body_json(resp: hyper::Response<hyper::body::Incoming>) -> serde_json::Value {
@@ -94,26 +54,6 @@ async fn next_submission(rx: &mut mpsc::Receiver<Submission>) -> Submission {
         .await
         .expect("a submission arrives")
         .expect("handle alive")
-}
-
-/// Parse a complete SSE body into (event name, data JSON) pairs.
-fn parse_sse(body: &[u8]) -> Vec<(String, serde_json::Value)> {
-    let text = std::str::from_utf8(body).unwrap();
-    text.split("\n\n")
-        .filter(|chunk| !chunk.is_empty())
-        .map(|chunk| {
-            let mut name = None;
-            let mut data = None;
-            for line in chunk.lines() {
-                if let Some(v) = line.strip_prefix("event: ") {
-                    name = Some(v.to_owned());
-                } else if let Some(v) = line.strip_prefix("data: ") {
-                    data = Some(serde_json::from_str(v).unwrap());
-                }
-            }
-            (name.expect("event line"), data.expect("data line"))
-        })
-        .collect()
 }
 
 fn streamed_tokens(events: &[(String, serde_json::Value)]) -> Vec<u64> {

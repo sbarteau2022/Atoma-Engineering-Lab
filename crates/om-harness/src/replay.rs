@@ -224,37 +224,16 @@ pub(crate) fn audit_body<S: DeliverableStore + ?Sized>(
         return found;
     };
 
-    let nothing_ran = matches!(body.termination, Termination::NotRun | Termination::Refused);
-    let called = reached(body);
-    if (body.executor == Digest32::ZERO) == called {
-        found.push(Difference::ExecutorIdentityInconsistent {
-            executor: body.executor,
-            termination: body.termination,
-        });
-    }
-    if body.refusal.is_some() != (body.termination == Termination::Refused) {
-        found.push(Difference::RefusalInconsistent {
-            termination: body.termination,
-            refusal: body.refusal,
-        });
-    }
+    found.extend(audit_executor_identity(body));
+    found.extend(audit_refusal_consistency(body));
     if let Termination::Ran(ended) = body.termination {
-        let fits = match &packet.action {
-            Action::Process(_) => matches!(
-                ended,
-                Ended::Exited(_) | Ended::Signaled | Ended::TimedOut | Ended::OutputLimit
-            ),
-            Action::Tool(_) => matches!(
-                ended,
-                Ended::ToolReturned | Ended::ToolFailed | Ended::TimedOut | Ended::OutputLimit
-            ),
-        };
-        if !fits {
+        if !termination_fits_action(&packet.action, &ended) {
             found.push(Difference::TerminationDoesNotFitAction {
                 termination: body.termination,
             });
         }
     }
+    let called = reached(body);
     found.extend(dispatch_differences(
         plan,
         packet,
@@ -264,35 +243,119 @@ pub(crate) fn audit_body<S: DeliverableStore + ?Sized>(
         body.refusal,
         body.output_len,
     ));
+    found.extend(audit_tool_calls(body, called));
+    let nothing_ran = matches!(body.termination, Termination::NotRun | Termination::Refused);
+    found.extend(audit_output_not_empty(body, nothing_ran));
+
+    let (aligned, judge_diffs) = audit_judge_definitions(packet, body);
+    found.extend(judge_diffs);
+    found.extend(audit_outcome(body));
+    found.extend(audit_stored_output(store, body, aligned, packet));
+    found
+}
+
+/// Whether the executor identity is consistent with whether a call reached an
+/// executor.
+fn audit_executor_identity(body: &ReceiptBody) -> Vec<Difference> {
+    let called = reached(body);
+    if (body.executor == Digest32::ZERO) == called {
+        vec![Difference::ExecutorIdentityInconsistent {
+            executor: body.executor,
+            termination: body.termination,
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether a refusal kind is recorded exactly when the termination is
+/// `Refused`.
+fn audit_refusal_consistency(body: &ReceiptBody) -> Vec<Difference> {
+    if body.refusal.is_some() != (body.termination == Termination::Refused) {
+        vec![Difference::RefusalInconsistent {
+            termination: body.termination,
+            refusal: body.refusal,
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether `ended` can come from `action`.
+fn termination_fits_action(action: &Action, ended: &Ended) -> bool {
+    match action {
+        Action::Process(_) => matches!(
+            ended,
+            Ended::Exited(_) | Ended::Signaled | Ended::TimedOut | Ended::OutputLimit
+        ),
+        Action::Tool(_) => matches!(
+            ended,
+            Ended::ToolReturned | Ended::ToolFailed | Ended::TimedOut | Ended::OutputLimit
+        ),
+    }
+}
+
+/// Whether the recorded tool-call count matches whether a call reached an
+/// executor.
+fn audit_tool_calls(body: &ReceiptBody, called: bool) -> Vec<Difference> {
     let expected_calls = u32::from(called);
     if body.tool_calls_used != expected_calls {
-        found.push(Difference::ToolCallsDiffer {
+        vec![Difference::ToolCallsDiffer {
             recorded: body.tool_calls_used,
             expected: expected_calls,
-        });
+        }]
+    } else {
+        Vec::new()
     }
-    if nothing_ran && (body.output != empty_output_digest() || body.output_len != 0) {
-        found.push(Difference::OutputNotEmpty {
-            digest: body.output,
-        });
-    }
+}
 
+/// Whether a packet that was not run, or was refused, has no output.
+fn audit_output_not_empty(body: &ReceiptBody, nothing_ran: bool) -> Vec<Difference> {
+    if nothing_ran && (body.output != empty_output_digest() || body.output_len != 0) {
+        vec![Difference::OutputNotEmpty {
+            digest: body.output,
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether the receipt's judge definitions match the plan's, returning whether
+/// they are aligned alongside any difference.
+fn audit_judge_definitions(packet: &Packet, body: &ReceiptBody) -> (bool, Vec<Difference>) {
     let definitions: Vec<Digest32> = packet.judges.iter().map(judge_digest).collect();
     let recorded: Vec<Digest32> = body.judges.iter().map(|j| j.definition).collect();
     let aligned = definitions == recorded;
-    if !aligned {
-        found.push(Difference::JudgeDefinitionsDiffer);
+    if aligned {
+        (true, Vec::new())
+    } else {
+        (false, vec![Difference::JudgeDefinitionsDiffer])
     }
+}
 
+/// Whether the recorded outcome is what the recorded termination and verdicts
+/// amount to.
+fn audit_outcome(body: &ReceiptBody) -> Vec<Difference> {
     let verdicts: Vec<Verdict> = body.judges.iter().map(|j| j.verdict).collect();
     let derived = outcome_of(body.termination, &verdicts);
     if derived != body.outcome {
-        found.push(Difference::OutcomeDiffers {
+        vec![Difference::OutcomeDiffers {
             recorded: body.outcome,
             derived,
-        });
+        }]
+    } else {
+        Vec::new()
     }
+}
 
+/// Store and judge checks against the stored output.
+fn audit_stored_output<S: DeliverableStore + ?Sized>(
+    store: &S,
+    body: &ReceiptBody,
+    aligned: bool,
+    packet: &Packet,
+) -> Vec<Difference> {
+    let mut found = Vec::new();
     match store.get(&body.output) {
         Ok(None) => found.push(Difference::OutputMissing {
             digest: body.output,

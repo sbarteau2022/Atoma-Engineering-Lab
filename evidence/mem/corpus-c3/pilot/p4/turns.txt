@@ -1,0 +1,10 @@
+om-loop turns v1
+turn 2 353
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/code_graph.rs. Keep the signature of `decode` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+
+turn 3 292
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+
+turn 4 237
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+

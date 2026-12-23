@@ -9,7 +9,7 @@
 //! store's calls across view reads to show it. Atoms are sorted by id (a read
 //! is a binary search); links are adjacency arrays (CSR) indexed by an atom's
 //! position; trajectories are sorted by id. Ranking over addresses (rule 5)
-//! is not here: it is the DAG-4 address lookup (R-047), which reads this view.
+//! is not here: it is the DAG-4 address lookup (R-050), which reads this view.
 
 use crate::canon::sha256;
 use crate::record::{Atom, Link, Record, Trajectory, Withdrawal};

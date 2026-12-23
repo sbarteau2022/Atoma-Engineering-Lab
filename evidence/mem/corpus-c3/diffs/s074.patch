@@ -1,0 +1,365 @@
+diff --git a/crates/om-harness-model/tests/suite/common/mod.rs b/crates/om-harness-model/tests/suite/common/mod.rs
+index 6ce31e1..b9e9043 100644
+--- a/crates/om-harness-model/tests/suite/common/mod.rs
++++ b/crates/om-harness-model/tests/suite/common/mod.rs
+@@ -4,8 +4,10 @@
+ //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+ //! recorder").
+ 
++use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_harness_model::{HttpConfig, HttpModelPort};
+ use om_ir::harness::Digest32;
++use om_ir::harness_loop::LoopPlan;
+ use sha2::{Digest, Sha256};
+ use std::io::{BufRead, BufReader};
+ use std::path::{Path, PathBuf};
+@@ -212,3 +214,23 @@ pub fn dead_base() -> String {
+     drop(listener);
+     format!("http://{addr}")
+ }
++
++fn hex(text: &str) -> Digest32 {
++    let text = text.trim();
++    assert_eq!(text.len(), 64, "{text}");
++    let mut out = [0u8; 32];
++    for (i, b) in out.iter_mut().enumerate() {
++        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
++    }
++    Digest32(out)
++}
++
++/// The plan and the verified log of a run folder, replayed from its store.
++pub fn read_run(out: &std::path::Path) -> (LoopPlan, LoopLog) {
++    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
++    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
++    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
++    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
++    assert_eq!(again.log.head(), head, "replay gave another chain");
++    (plan, log)
++}
+diff --git a/crates/om-harness-model/tests/suite/ctx1b_options.rs b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+index 152316e..973b5b2 100644
+--- a/crates/om-harness-model/tests/suite/ctx1b_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx1b_options.rs
+@@ -13,10 +13,9 @@
+ //! Provenance: written in this repository (packet CTX-1b, 2026-12-19).
+ 
+ use super::common::*;
+-use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
+-use om_ir::harness::Digest32;
++use om_harness::{DeliverableStore, DirStore, LoopLog};
+ use om_ir::harness_loop::{
+-    CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan, ResetBody, ResetPolicy, TurnBody,
++    CallRefusal, Disposition, EntryKind, LoopOutcome, ResetBody, ResetPolicy, TurnBody,
+ };
+ use om_telemetry::DecisionKind;
+ use std::path::{Path, PathBuf};
+@@ -51,27 +50,6 @@ fn task_file(dir: &TempDir) -> PathBuf {
+     path
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+-/// The plan and the verified log; replay from the store alone reaches the
+-/// same head.
+-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+-    assert_eq!(again.log.head(), head, "replay gave another chain");
+-    (plan, log)
+-}
+-
+ fn resets(log: &LoopLog) -> Vec<ResetBody> {
+     log.entries()
+         .iter()
+diff --git a/crates/om-harness-model/tests/suite/ctx2_options.rs b/crates/om-harness-model/tests/suite/ctx2_options.rs
+index 27172c3..b566aae 100644
+--- a/crates/om-harness-model/tests/suite/ctx2_options.rs
++++ b/crates/om-harness-model/tests/suite/ctx2_options.rs
+@@ -15,9 +15,8 @@
+ use super::common::*;
+ use om_harness::agent::graph;
+ use om_harness::agent::sitrep::{facts_from_folder, graph_from_folder};
+-use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
++use om_harness::{DirStore, LoopLog, WorkspaceFault, WorkspacePort};
+ use om_harness_model::DirWorkspace;
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+     Disposition, EntryKind, Exclusion, GraphPolicy, HandedBody, LoopPlan, TurnBody, WorkspaceRef,
+ };
+@@ -56,25 +55,6 @@ fn task_file(dir: &TempDir) -> PathBuf {
+     path
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+-    assert_eq!(again.log.head(), head, "replay gave another chain");
+-    (plan, log)
+-}
+-
+ fn turns(log: &LoopLog) -> Vec<TurnBody> {
+     log.entries()
+         .iter()
+diff --git a/crates/om-harness-model/tests/suite/har_args.rs b/crates/om-harness-model/tests/suite/har_args.rs
+index e678743..a8f1a89 100644
+--- a/crates/om-harness-model/tests/suite/har_args.rs
++++ b/crates/om-harness-model/tests/suite/har_args.rs
+@@ -11,11 +11,10 @@
+ //! RELAY-1 result 3).
+ 
+ use super::common::*;
+-use om_harness::{replay_loop, DirStore, LoopLog};
++use om_harness::LoopLog;
+ use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+-    ArgFault, CallRefusal, Disposition, EntryKind, LoopPlan, NoticeRole, TurnBody,
+-    LOOP_PLAN_VERSION_LIVE,
++    ArgFault, CallRefusal, Disposition, EntryKind, NoticeRole, TurnBody, LOOP_PLAN_VERSION_LIVE,
+ };
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+@@ -41,16 +40,6 @@ fn ok(result: &Output) {
+     );
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ fn task(dir: &TempDir) -> PathBuf {
+     let path = dir.path().join("task.txt");
+     std::fs::write(
+@@ -61,16 +50,6 @@ fn task(dir: &TempDir) -> PathBuf {
+     path
+ }
+ 
+-/// The plan and the verified log of a run folder, replayed from its store.
+-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+-    assert_eq!(again.log.head(), head, "replay gave another chain");
+-    (plan, log)
+-}
+-
+ fn turns(log: &LoopLog) -> Vec<TurnBody> {
+     log.entries()
+         .iter()
+diff --git a/crates/om-harness-model/tests/suite/har_live.rs b/crates/om-harness-model/tests/suite/har_live.rs
+index b5f6369..d640d0a 100644
+--- a/crates/om-harness-model/tests/suite/har_live.rs
++++ b/crates/om-harness-model/tests/suite/har_live.rs
+@@ -9,8 +9,7 @@
+ //! found by eight live runs through the relay).
+ 
+ use super::common::*;
+-use om_harness::{replay_loop, DirStore, LoopLog};
+-use om_ir::harness::Digest32;
++use om_harness::LoopLog;
+ use om_ir::harness_loop::{
+     CallRefusal, Disposition, EntryKind, LoopPlan, NoticeRole, SkipCause, TurnBody, TurnShape,
+ };
+@@ -39,32 +38,12 @@ fn ok(result: &Output) {
+     );
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ fn task(dir: &TempDir) -> PathBuf {
+     let path = dir.path().join("task.txt");
+     std::fs::write(&path, "Say what the two commands print.").unwrap();
+     path
+ }
+ 
+-/// The plan and the verified log of a run folder, replayed from its store.
+-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+-    assert_eq!(again.log.head(), head, "replay gave another chain");
+-    (plan, log)
+-}
+-
+ fn turns(log: &LoopLog) -> Vec<TurnBody> {
+     log.entries()
+         .iter()
+diff --git a/crates/om-harness-model/tests/suite/hw1_options.rs b/crates/om-harness-model/tests/suite/hw1_options.rs
+index 06343fb..20d272f 100644
+--- a/crates/om-harness-model/tests/suite/hw1_options.rs
++++ b/crates/om-harness-model/tests/suite/hw1_options.rs
+@@ -9,9 +9,7 @@
+ //! Provenance: written in this repository (packet HW-1, 2026-12-18).
+ 
+ use super::common::*;
+-use om_harness::{
+-    replay_loop, DirStore, Executor, LoopLog, ModelPort, ProcessConfig, ProcessExecutor,
+-};
++use om_harness::{Executor, LoopLog, ModelPort, ProcessConfig, ProcessExecutor};
+ use om_harness_mcp::{file_sha256, verify_manifest_json};
+ use om_harness_model::{HttpConfig, HttpModelPort};
+ use om_ir::harness::{Digest32, Dispatch, Ended};
+@@ -45,27 +43,6 @@ fn task_file(dir: &TempDir, text: &str) -> PathBuf {
+     path
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+-/// The plan and the verified log of a run directory, and the replay of the
+-/// one from the other with the store the run left.
+-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+-    assert_eq!(again.log.head(), head, "replay gave another chain");
+-    (plan, log)
+-}
+-
+ fn turns(log: &LoopLog) -> Vec<TurnBody> {
+     log.entries()
+         .iter()
+diff --git a/crates/om-harness-model/tests/suite/loop2_options.rs b/crates/om-harness-model/tests/suite/loop2_options.rs
+index f8c8029..5b190ea 100644
+--- a/crates/om-harness-model/tests/suite/loop2_options.rs
++++ b/crates/om-harness-model/tests/suite/loop2_options.rs
+@@ -8,11 +8,11 @@
+ //! Provenance: written in this repository (packet LOOP-2, 2026-12-18).
+ 
+ use super::common::*;
+-use om_harness::{replay_loop, DirStore, LoopLog};
+-use om_ir::harness::Digest32;
++#[cfg(feature = "edge")]
++use om_harness::DirStore;
++use om_harness::LoopLog;
+ use om_ir::harness_loop::{
+-    CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan, NoteKind,
+-    TurnBody,
++    CallRefusal, Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, NoteKind, TurnBody,
+ };
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+@@ -44,27 +44,6 @@ fn task_file(dir: &TempDir) -> PathBuf {
+     path
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+-/// The plan, the verified log, and the head replay reaches from the store
+-/// the run left (nothing else: no endpoint, no executor, no memory).
+-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+-    assert_eq!(again.log.head(), head, "replay gave another chain");
+-    (plan, log)
+-}
+-
+ fn turns(log: &LoopLog) -> Vec<TurnBody> {
+     log.entries()
+         .iter()
+diff --git a/crates/om-harness-model/tests/suite/turn_options.rs b/crates/om-harness-model/tests/suite/turn_options.rs
+index d4b1c5b..9f6920a 100644
+--- a/crates/om-harness-model/tests/suite/turn_options.rs
++++ b/crates/om-harness-model/tests/suite/turn_options.rs
+@@ -12,11 +12,9 @@
+ //! code from other repositories.
+ 
+ use super::common::*;
+-use om_harness::{replay_loop, DirStore, LoopLog};
+ use om_harness_model::turns_file::write_turns;
+-use om_ir::harness::Digest32;
+ use om_ir::harness_loop::{
+-    Disposition, EntryKind, LoopOutcome, LoopPlan, ToolTarget, TurnFrom, TurnSource, YieldNext,
++    Disposition, EntryKind, LoopOutcome, ToolTarget, TurnFrom, TurnSource, YieldNext,
+ };
+ use std::path::{Path, PathBuf};
+ use std::process::{Command, Output};
+@@ -61,16 +59,6 @@ fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
+     format!("call\t{id}\t{tool}\t{args}")
+ }
+ 
+-fn hex(text: &str) -> Digest32 {
+-    let text = text.trim();
+-    assert_eq!(text.len(), 64, "{text}");
+-    let mut out = [0u8; 32];
+-    for (i, b) in out.iter_mut().enumerate() {
+-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+-    }
+-    Digest32(out)
+-}
+-
+ fn files(dir: &TempDir) -> (PathBuf, PathBuf) {
+     let task = dir.path().join("task.txt");
+     std::fs::write(&task, TASK).unwrap();
+@@ -83,15 +71,6 @@ fn files(dir: &TempDir) -> (PathBuf, PathBuf) {
+     (task, turns)
+ }
+ 
+-fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+-    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+-    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+-    assert_eq!(again.log.head(), head, "replay gave another chain");
+-    (plan, log)
+-}
+-
+ fn indexed(dir: &TempDir, out: &Path) {
+     let db = dir.path().join("telemetry.db");
+     for flags in [&[][..], &["--verify"][..]] {

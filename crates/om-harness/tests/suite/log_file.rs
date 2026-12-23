@@ -6,15 +6,7 @@
 use crate::common::*;
 use om_harness::{ReceiptLog, LOG_MAGIC, LOG_VERSION, MAX_BODY_BYTES};
 use om_ir::harness::{Digest32, Outcome};
-use om_ir::OmError;
 use std::fs;
-
-fn refusal(e: OmError) -> String {
-    match e {
-        OmError::Refused(text) => text,
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-}
 
 fn real_log(dir: &TempDir) -> ReceiptLog {
     let mut s = store(dir.path(), "a");

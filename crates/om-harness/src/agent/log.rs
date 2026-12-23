@@ -36,7 +36,7 @@
 //! plan chain: an edit, a truncation or a reordering relative to a head the
 //! caller holds, and nothing more.
 
-use crate::digest::sha256;
+use crate::digest::{frame_bytes, sha256};
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
     Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome, ENTRY_MAGIC,
@@ -122,14 +122,6 @@ impl LoopReceipt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoopLog {
     entries: Vec<LoopReceipt>,
-}
-
-fn frame_bytes(body: &[u8], digest: &Digest32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(body.len() + 36);
-    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-    out.extend_from_slice(body);
-    out.extend_from_slice(&digest.0);
-    out
 }
 
 fn header_bytes() -> Vec<u8> {

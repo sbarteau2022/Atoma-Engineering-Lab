@@ -1,0 +1,769 @@
+# corpus-c3: family corpus, pool 42 duplicated functions (all taken) and 110 long functions (54 drawn), seed 414116317915810661, freeze 02a8182567969589f8188b31750d435e963c3b63ad630f9b95a9c24089bfef5a
+## s001 dedupe om-server post crates/om-server/tests/common/mod.rs crates/om-server/tests/text_routes.rs crates/om-server/tests/transport.rs
+Step 1, understand. The task is to remove a duplicated helper: 3 files of the crate om-server each define the function `post`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s002 dedupe om-drive mode_tag crates/om-drive/src/record.rs crates/om-drive/src/run.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-drive each define the function `mode_tag`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s003 split om-code item crates/om-code/src/rust.rs 760 195
+Step 1, understand. The task is to split the function `item` in crates/om-code/src/rust.rs (it starts at line 760 and is 195 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-code/src/rust.rs. Keep the signature of `item` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-code --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-code`, then `/opt/c3tool/bin/cargo clippy -p om-code --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-code`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s004 split om-discover weights_from_config crates/om-discover/src/weights.rs 42 195
+Step 1, understand. The task is to split the function `weights_from_config` in crates/om-discover/src/weights.rs (it starts at line 42 and is 195 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-discover/src/weights.rs. Keep the signature of `weights_from_config` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-discover --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-discover`, then `/opt/c3tool/bin/cargo clippy -p om-discover --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-discover`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s005 dedupe om-harness-model refused crates/om-harness-model/tests/suite/code4_symbols.rs crates/om-harness-model/tests/suite/ctx3_slices.rs crates/om-harness-model/tests/suite/turn_options.rs
+Step 1, understand. The task is to remove a duplicated helper: 3 files of the crate om-harness-model each define the function `refused`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s006 dedupe om-sched dag_cfg crates/om-sched/src/machine/typed_tests.rs crates/om-sched/src/machine/writer_tests.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-sched each define the function `dag_cfg`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-sched --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-sched`, then `/opt/c3tool/bin/cargo clippy -p om-sched --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-sched`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s007 dedupe om-harness dispositions crates/om-harness/tests/suite/agent_policy.rs crates/om-harness/tests/suite/agent_reset.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness each define the function `dispositions`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s008 split om-discover weights_digest crates/om-discover/src/digest.rs 64 121
+Step 1, understand. The task is to split the function `weights_digest` in crates/om-discover/src/digest.rs (it starts at line 64 and is 121 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-discover/src/digest.rs. Keep the signature of `weights_digest` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-discover --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-discover`, then `/opt/c3tool/bin/cargo clippy -p om-discover --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-discover`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s009 dedupe om-drive config crates/om-drive/tests/sc1_reuse.rs crates/om-drive/tests/sc2_admission.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-drive each define the function `config`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s010 split om-discover describe crates/om-discover/src/describe.rs 700 352
+Step 1, understand. The task is to split the function `describe` in crates/om-discover/src/describe.rs (it starts at line 700 and is 352 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-discover/src/describe.rs. Keep the signature of `describe` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-discover --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-discover`, then `/opt/c3tool/bin/cargo clippy -p om-discover --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-discover`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s011 dedupe om-harness replays crates/om-harness/tests/suite/agent_held.rs crates/om-harness/tests/suite/agent_policy.rs crates/om-harness/tests/suite/agent_reset.rs
+Step 1, understand. The task is to remove a duplicated helper: 3 files of the crate om-harness each define the function `replays`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s012 dedupe om-server start crates/om-server/tests/text_routes.rs crates/om-server/tests/transport.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-server each define the function `start`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s013 dedupe om-server tokens_of crates/om-server/tests/lane.rs crates/om-server/tests/recall_lane.rs crates/om-server/tests/reference.rs crates/om-server/tests/sched_policy.rs
+Step 1, understand. The task is to remove a duplicated helper: 4 files of the crate om-server each define the function `tokens_of`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s014 split om-frontier decode crates/om-frontier/src/types.rs 714 123
+Step 1, understand. The task is to split the function `decode` in crates/om-frontier/src/types.rs (it starts at line 714 and is 123 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-frontier/src/types.rs. Keep the signature of `decode` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-frontier --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-frontier`, then `/opt/c3tool/bin/cargo clippy -p om-frontier --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-frontier`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s015 dedupe om-core tagged crates/om-core/src/digest.rs crates/om-core/tests/common/mod.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-core each define the function `tagged`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-core --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-core`, then `/opt/c3tool/bin/cargo clippy -p om-core --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-core`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s016 dedupe om-harness-model ok crates/om-harness-model/tests/suite/code4_symbols.rs crates/om-harness-model/tests/suite/ctx1b_options.rs crates/om-harness-model/tests/suite/ctx2_options.rs crates/om-harness-model/tests/suite/ctx3_slices.rs crates/om-harness-model/tests/suite/har_args.rs crates/om-harness-model/tests/suite/har_live.rs crates/om-harness-model/tests/suite/hw1_options.rs crates/om-harness-model/tests/suite/loop2_options.rs crates/om-harness-model/tests/suite/turn_options.rs
+Step 1, understand. The task is to remove a duplicated helper: 9 files of the crate om-harness-model each define the function `ok`, in 2 different bodies, each of them copied in two or more files. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s017 dedupe om-drive mixed_shape crates/om-drive/tests/sc2_admission.rs crates/om-drive/tests/sc4_width.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-drive each define the function `mixed_shape`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s018 split om-harness sections crates/om-harness/src/agent/sitrep.rs 5634 217
+Step 1, understand. The task is to split the function `sections` in crates/om-harness/src/agent/sitrep.rs (it starts at line 5634 and is 217 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/sitrep.rs. Keep the signature of `sections` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s019 dedupe om-harness-model messages crates/om-harness-model/tests/suite/har_args.rs crates/om-harness-model/tests/suite/har_live.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness-model each define the function `messages`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s020 split om-ir check_graph crates/om-ir/src/code_link.rs 1151 251
+Step 1, understand. The task is to split the function `check_graph` in crates/om-ir/src/code_link.rs (it starts at line 1151 and is 251 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/code_link.rs. Keep the signature of `check_graph` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s021 dedupe om-harness-model hex crates/om-harness-model/tests/suite/code4_symbols.rs crates/om-harness-model/tests/suite/ctx1b_options.rs crates/om-harness-model/tests/suite/ctx2_options.rs crates/om-harness-model/tests/suite/ctx3_slices.rs crates/om-harness-model/tests/suite/har_args.rs crates/om-harness-model/tests/suite/har_live.rs crates/om-harness-model/tests/suite/hw1_options.rs crates/om-harness-model/tests/suite/loop2_options.rs crates/om-harness-model/tests/suite/turn_options.rs
+Step 1, understand. The task is to remove a duplicated helper: 9 files of the crate om-harness-model each define the function `hex`, in 2 different bodies, each of them copied in two or more files. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s022 split om-harness-model parse_args crates/om-harness-model/src/main.rs 540 376
+Step 1, understand. The task is to split the function `parse_args` in crates/om-harness-model/src/main.rs (it starts at line 540 and is 376 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness-model/src/main.rs. Keep the signature of `parse_args` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s023 dedupe om-drive trace_shape crates/om-drive/tests/sc1_reuse.rs crates/om-drive/tests/sc1b_eviction.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-drive each define the function `trace_shape`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s024 split om-ir build crates/om-ir/src/core.rs 500 148
+Step 1, understand. The task is to split the function `build` in crates/om-ir/src/core.rs (it starts at line 500 and is 148 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/core.rs. Keep the signature of `build` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s025 split om-frontier stage_attempt crates/om-frontier/src/frontier.rs 821 127
+Step 1, understand. The task is to split the function `stage_attempt` in crates/om-frontier/src/frontier.rs (it starts at line 821 and is 127 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-frontier/src/frontier.rs. Keep the signature of `stage_attempt` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-frontier --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-frontier`, then `/opt/c3tool/bin/cargo clippy -p om-frontier --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-frontier`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s026 dedupe om-drive mixed crates/om-drive/tests/sc2_admission.rs crates/om-drive/tests/sc4_width.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-drive each define the function `mixed`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s027 dedupe om-drive background crates/om-drive/tests/sc2_admission.rs crates/om-drive/tests/sc4_width.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-drive each define the function `background`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s028 dedupe om-harness frame_bytes crates/om-harness/src/agent/log.rs crates/om-harness/src/receipt.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness each define the function `frame_bytes`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s029 dedupe om-harness-model write crates/om-harness-model/tests/suite/code4_symbols.rs crates/om-harness-model/tests/suite/ctx3_slices.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness-model each define the function `write`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s030 dedupe om-server get crates/om-server/tests/common/mod.rs crates/om-server/tests/transport.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-server each define the function `get`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s031 split om-sched handle_step_result crates/om-sched/src/machine.rs 3059 216
+Step 1, understand. The task is to split the function `handle_step_result` in crates/om-sched/src/machine.rs (it starts at line 3059 and is 216 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-sched/src/machine.rs. Keep the signature of `handle_step_result` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-sched --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-sched`, then `/opt/c3tool/bin/cargo clippy -p om-sched --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-sched`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s032 split om-harness execute crates/om-harness/src/executor.rs 249 132
+Step 1, understand. The task is to split the function `execute` in crates/om-harness/src/executor.rs (it starts at line 249 and is 132 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/executor.rs. Keep the signature of `execute` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s033 split om-harness-model slice_command crates/om-harness-model/src/slice_command.rs 298 204
+Step 1, understand. The task is to split the function `slice_command` in crates/om-harness-model/src/slice_command.rs (it starts at line 298 and is 204 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness-model/src/slice_command.rs. Keep the signature of `slice_command` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s034 split om-ir encode crates/om-ir/src/harness_loop.rs 5944 246
+Step 1, understand. The task is to split the function `encode` in crates/om-ir/src/harness_loop.rs (it starts at line 5944 and is 246 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/harness_loop.rs. Keep the signature of `encode` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s035 split om-server parse_args crates/om-server/src/main.rs 540 266
+Step 1, understand. The task is to split the function `parse_args` in crates/om-server/src/main.rs (it starts at line 540 and is 266 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-server/src/main.rs. Keep the signature of `parse_args` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s036 dedupe om-intel m1 crates/om-intel/tests/kernel_network.rs crates/om-intel/tests/real_inputs.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-intel each define the function `m1`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-intel --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-intel`, then `/opt/c3tool/bin/cargo clippy -p om-intel --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-intel`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s037 dedupe om-server parse_sse crates/om-server/tests/common/mod.rs crates/om-server/tests/transport.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-server each define the function `parse_sse`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s038 split om-server main crates/om-server/src/main.rs 1496 240
+Step 1, understand. The task is to split the function `main` in crates/om-server/src/main.rs (it starts at line 1496 and is 240 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-server/src/main.rs. Keep the signature of `main` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s039 dedupe om-drive mode_of crates/om-drive/src/record.rs crates/om-drive/src/run.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-drive each define the function `mode_of`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s040 split om-bench read_one crates/om-bench/src/mem3.rs 334 154
+Step 1, understand. The task is to split the function `read_one` in crates/om-bench/src/mem3.rs (it starts at line 334 and is 154 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-bench/src/mem3.rs. Keep the signature of `read_one` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-bench --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-bench`, then `/opt/c3tool/bin/cargo clippy -p om-bench --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-bench`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s041 split om-freeze check_ledger crates/om-freeze/src/doc.rs 380 174
+Step 1, understand. The task is to split the function `check_ledger` in crates/om-freeze/src/doc.rs (it starts at line 380 and is 174 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-freeze/src/doc.rs. Keep the signature of `check_ledger` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-freeze --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-freeze`, then `/opt/c3tool/bin/cargo clippy -p om-freeze --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-freeze`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s042 dedupe om-harness-model turns crates/om-harness-model/tests/suite/ctx1b_options.rs crates/om-harness-model/tests/suite/ctx2_options.rs crates/om-harness-model/tests/suite/har_args.rs crates/om-harness-model/tests/suite/har_live.rs crates/om-harness-model/tests/suite/hw1_options.rs crates/om-harness-model/tests/suite/loop2_options.rs
+Step 1, understand. The task is to remove a duplicated helper: 6 files of the crate om-harness-model each define the function `turns`, in 2 different bodies, each of them copied in two or more files. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s043 split om-reuse cmd_mem1 crates/om-reuse/src/sim.rs 513 147
+Step 1, understand. The task is to split the function `cmd_mem1` in crates/om-reuse/src/sim.rs (it starts at line 513 and is 147 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-reuse/src/sim.rs. Keep the signature of `cmd_mem1` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-reuse --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-reuse`, then `/opt/c3tool/bin/cargo clippy -p om-reuse --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-reuse`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s044 split om-harness merge_code crates/om-harness/src/agent/slice.rs 2291 169
+Step 1, understand. The task is to split the function `merge_code` in crates/om-harness/src/agent/slice.rs (it starts at line 2291 and is 169 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/slice.rs. Keep the signature of `merge_code` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s045 split om-harness splice_check_code crates/om-harness/src/agent/slice.rs 2548 238
+Step 1, understand. The task is to split the function `splice_check_code` in crates/om-harness/src/agent/slice.rs (it starts at line 2548 and is 238 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/slice.rs. Keep the signature of `splice_check_code` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s046 split om-sched encode_into crates/om-sched/src/record.rs 659 224
+Step 1, understand. The task is to split the function `encode_into` in crates/om-sched/src/record.rs (it starts at line 659 and is 224 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-sched/src/record.rs. Keep the signature of `encode_into` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-sched --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-sched`, then `/opt/c3tool/bin/cargo clippy -p om-sched --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-sched`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s047 split om-server report crates/om-server/src/relay_report.rs 198 328
+Step 1, understand. The task is to split the function `report` in crates/om-server/src/relay_report.rs (it starts at line 198 and is 328 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-server/src/relay_report.rs. Keep the signature of `report` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s048 split om-ir decode crates/om-ir/src/code_link.rs 866 188
+Step 1, understand. The task is to split the function `decode` in crates/om-ir/src/code_link.rs (it starts at line 866 and is 188 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/code_link.rs. Keep the signature of `decode` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s049 split om-harness verify crates/om-harness/src/engineering.rs 84 283
+Step 1, understand. The task is to split the function `verify` in crates/om-harness/src/engineering.rs (it starts at line 84 and is 283 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/engineering.rs. Keep the signature of `verify` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s050 dedupe om-harness-model om_loop crates/om-harness-model/tests/suite/code4_symbols.rs crates/om-harness-model/tests/suite/ctx1b_options.rs crates/om-harness-model/tests/suite/ctx2_options.rs crates/om-harness-model/tests/suite/ctx3_slices.rs crates/om-harness-model/tests/suite/har_args.rs crates/om-harness-model/tests/suite/har_live.rs crates/om-harness-model/tests/suite/loop2_options.rs crates/om-harness-model/tests/suite/turn_options.rs
+Step 1, understand. The task is to remove a duplicated helper: 8 files of the crate om-harness-model each define the function `om_loop`, in 3 different bodies, each of them copied in two or more files. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s051 split om-harness text crates/om-harness/src/agent/slice.rs 1512 127
+Step 1, understand. The task is to split the function `text` in crates/om-harness/src/agent/slice.rs (it starts at line 1512 and is 127 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/slice.rs. Keep the signature of `text` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s052 dedupe om-harness argv_digest crates/om-harness/src/agent/run.rs crates/om-harness/src/agent/sitrep.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness each define the function `argv_digest`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s053 dedupe om-drive granted crates/om-drive/tests/batch_solo.rs crates/om-drive/tests/ragged_invariance.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-drive each define the function `granted`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s054 split om-harness audit_body crates/om-harness/src/replay.rs 206 121
+Step 1, understand. The task is to split the function `audit_body` in crates/om-harness/src/replay.rs (it starts at line 206 and is 121 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/replay.rs. Keep the signature of `audit_body` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s055 split om-ir check_complete crates/om-ir/src/core.rs 1455 164
+Step 1, understand. The task is to split the function `check_complete` in crates/om-ir/src/core.rs (it starts at line 1455 and is 164 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/core.rs. Keep the signature of `check_complete` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s056 split om-frontier fold crates/om-frontier/src/frontier.rs 253 130
+Step 1, understand. The task is to split the function `fold` in crates/om-frontier/src/frontier.rs (it starts at line 253 and is 130 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-frontier/src/frontier.rs. Keep the signature of `fold` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-frontier --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-frontier`, then `/opt/c3tool/bin/cargo clippy -p om-frontier --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-frontier`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s057 dedupe om-harness put_bytes crates/om-harness/src/agent/graph.rs crates/om-harness/src/agent/slice.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness each define the function `put_bytes`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s058 dedupe om-intel cloud_x86 crates/om-intel/tests/facts.rs crates/om-intel/tests/kernel_network.rs crates/om-intel/tests/real_inputs.rs
+Step 1, understand. The task is to remove a duplicated helper: 3 files of the crate om-intel each define the function `cloud_x86`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-intel --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-intel`, then `/opt/c3tool/bin/cargo clippy -p om-intel --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-intel`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s059 dedupe om-harness-model indexed crates/om-harness-model/tests/suite/loop2_options.rs crates/om-harness-model/tests/suite/turn_options.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness-model each define the function `indexed`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s060 split om-server replay_lines crates/om-server/src/d2.rs 377 132
+Step 1, understand. The task is to split the function `replay_lines` in crates/om-server/src/d2.rs (it starts at line 377 and is 132 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-server/src/d2.rs. Keep the signature of `replay_lines` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s061 split om-sched build crates/om-sched/src/abi.rs 566 327
+Step 1, understand. The task is to split the function `build` in crates/om-sched/src/abi.rs (it starts at line 566 and is 327 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-sched/src/abi.rs. Keep the signature of `build` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-sched --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-sched`, then `/opt/c3tool/bin/cargo clippy -p om-sched --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-sched`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s062 dedupe om-server client crates/om-server/tests/text_routes.rs crates/om-server/tests/transport.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-server each define the function `client`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s063 split om-torus push crates/om-torus/src/scope.rs 142 128
+Step 1, understand. The task is to split the function `push` in crates/om-torus/src/scope.rs (it starts at line 142 and is 128 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-torus/src/scope.rs. Keep the signature of `push` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-torus --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-torus`, then `/opt/c3tool/bin/cargo clippy -p om-torus --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-torus`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s064 split om-harness-model plan_for crates/om-harness-model/src/main.rs 991 335
+Step 1, understand. The task is to split the function `plan_for` in crates/om-harness-model/src/main.rs (it starts at line 991 and is 335 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness-model/src/main.rs. Keep the signature of `plan_for` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s065 split om-engine-sys collect crates/om-engine-sys/src/engine.rs 1844 136
+Step 1, understand. The task is to split the function `collect` in crates/om-engine-sys/src/engine.rs (it starts at line 1844 and is 136 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-engine-sys/src/engine.rs. Keep the signature of `collect` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-engine-sys --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-engine-sys`, then `/opt/c3tool/bin/cargo clippy -p om-engine-sys --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-engine-sys`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s066 split om-harness decode_verified crates/om-harness/src/agent/log.rs 249 238
+Step 1, understand. The task is to split the function `decode_verified` in crates/om-harness/src/agent/log.rs (it starts at line 249 and is 238 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/log.rs. Keep the signature of `decode_verified` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s067 dedupe om-freeze hex_lower crates/om-freeze/src/intake.rs crates/om-freeze/tests/intake.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-freeze each define the function `hex_lower`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-freeze --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-freeze`, then `/opt/c3tool/bin/cargo clippy -p om-freeze --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-freeze`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s068 split om-sched validate_open crates/om-sched/src/machine.rs 472 121
+Step 1, understand. The task is to split the function `validate_open` in crates/om-sched/src/machine.rs (it starts at line 472 and is 121 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-sched/src/machine.rs. Keep the signature of `validate_open` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-sched --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-sched`, then `/opt/c3tool/bin/cargo clippy -p om-sched --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-sched`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s069 split om-harness verify crates/om-harness/src/agent/sitrep.rs 4508 178
+Step 1, understand. The task is to split the function `verify` in crates/om-harness/src/agent/sitrep.rs (it starts at line 4508 and is 178 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/sitrep.rs. Keep the signature of `verify` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s070 split om-code print_graph crates/om-code/src/main.rs 672 172
+Step 1, understand. The task is to split the function `print_graph` in crates/om-code/src/main.rs (it starts at line 672 and is 172 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-code/src/main.rs. Keep the signature of `print_graph` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-code --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-code`, then `/opt/c3tool/bin/cargo clippy -p om-code --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-code`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s071 dedupe om-harness-model record crates/om-harness-model/tests/suite/index_command.rs crates/om-harness-model/tests/suite/recorder.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness-model each define the function `record`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s072 split om-intel values crates/om-intel/src/resolve.rs 590 136
+Step 1, understand. The task is to split the function `values` in crates/om-intel/src/resolve.rs (it starts at line 590 and is 136 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-intel/src/resolve.rs. Keep the signature of `values` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-intel --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-intel`, then `/opt/c3tool/bin/cargo clippy -p om-intel --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-intel`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s073 split om-harness-mcp tool_offer crates/om-harness-mcp/src/offer.rs 52 126
+Step 1, understand. The task is to split the function `tool_offer` in crates/om-harness-mcp/src/offer.rs (it starts at line 52 and is 126 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness-mcp/src/offer.rs. Keep the signature of `tool_offer` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-mcp --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-mcp`, then `/opt/c3tool/bin/cargo clippy -p om-harness-mcp --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-mcp`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s074 dedupe om-harness-model read_run crates/om-harness-model/tests/suite/ctx1b_options.rs crates/om-harness-model/tests/suite/ctx2_options.rs crates/om-harness-model/tests/suite/har_args.rs crates/om-harness-model/tests/suite/har_live.rs crates/om-harness-model/tests/suite/hw1_options.rs crates/om-harness-model/tests/suite/loop2_options.rs crates/om-harness-model/tests/suite/turn_options.rs
+Step 1, understand. The task is to remove a duplicated helper: 7 files of the crate om-harness-model each define the function `read_run`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s075 dedupe om-discover half_split crates/om-discover/tests/real_configs.rs crates/om-discover/tests/real_facts.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-discover each define the function `half_split`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-discover --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-discover`, then `/opt/c3tool/bin/cargo clippy -p om-discover --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-discover`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s076 dedupe om-server passage crates/om-server/tests/acting.rs crates/om-server/tests/overlap.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-server each define the function `passage`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s077 split om-reuse parse crates/om-reuse/src/corpus.rs 302 134
+Step 1, understand. The task is to split the function `parse` in crates/om-reuse/src/corpus.rs (it starts at line 302 and is 134 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-reuse/src/corpus.rs. Keep the signature of `parse` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-reuse --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-reuse`, then `/opt/c3tool/bin/cargo clippy -p om-reuse --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-reuse`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s078 split om-drive record crates/om-drive/src/record.rs 608 236
+Step 1, understand. The task is to split the function `record` in crates/om-drive/src/record.rs (it starts at line 608 and is 236 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-drive/src/record.rs. Keep the signature of `record` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s079 dedupe om-drive p1_shape crates/om-drive/tests/sc1_reuse.rs crates/om-drive/tests/sc2_admission.rs crates/om-drive/tests/sc4_width.rs
+Step 1, understand. The task is to remove a duplicated helper: 3 files of the crate om-drive each define the function `p1_shape`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s080 split om-ir encode crates/om-ir/src/harness_loop.rs 1349 140
+Step 1, understand. The task is to split the function `encode` in crates/om-ir/src/harness_loop.rs (it starts at line 1349 and is 140 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/harness_loop.rs. Keep the signature of `encode` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s081 split om-ir read_disposition crates/om-ir/src/harness_loop.rs 5716 207
+Step 1, understand. The task is to split the function `read_disposition` in crates/om-ir/src/harness_loop.rs (it starts at line 5716 and is 207 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/harness_loop.rs. Keep the signature of `read_disposition` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s082 dedupe om-harness decl crates/om-harness/tests/suite/agent_graph.rs crates/om-harness/tests/suite/agent_policy.rs crates/om-harness/tests/suite/agent_reset.rs
+Step 1, understand. The task is to remove a duplicated helper: 3 files of the crate om-harness each define the function `decl`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s083 split om-ir decode crates/om-ir/src/harness_loop.rs 1492 223
+Step 1, understand. The task is to split the function `decode` in crates/om-ir/src/harness_loop.rs (it starts at line 1492 and is 223 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/harness_loop.rs. Keep the signature of `decode` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s084 split om-ir decode crates/om-ir/src/harness_loop.rs 6193 244
+Step 1, understand. The task is to split the function `decode` in crates/om-ir/src/harness_loop.rs (it starts at line 6193 and is 244 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/harness_loop.rs. Keep the signature of `decode` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s085 split om-harness render_with crates/om-harness/src/agent/sitrep.rs 5895 182
+Step 1, understand. The task is to split the function `render_with` in crates/om-harness/src/agent/sitrep.rs (it starts at line 5895 and is 182 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/sitrep.rs. Keep the signature of `render_with` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s086 split om-regulator decode_verified crates/om-regulator/src/receipt.rs 255 131
+Step 1, understand. The task is to split the function `decode_verified` in crates/om-regulator/src/receipt.rs (it starts at line 255 and is 131 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-regulator/src/receipt.rs. Keep the signature of `decode_verified` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-regulator --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-regulator`, then `/opt/c3tool/bin/cargo clippy -p om-regulator --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-regulator`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s087 dedupe om-freeze workspace_root crates/om-freeze/tests/boundary.rs crates/om-freeze/tests/claims.rs crates/om-freeze/tests/doc.rs crates/om-freeze/tests/intake.rs crates/om-freeze/tests/prov.rs
+Step 1, understand. The task is to remove a duplicated helper: 5 files of the crate om-freeze each define the function `workspace_root`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-freeze --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-freeze`, then `/opt/c3tool/bin/cargo clippy -p om-freeze --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-freeze`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s088 split om-server verify_text crates/om-server/src/d2.rs 160 206
+Step 1, understand. The task is to split the function `verify_text` in crates/om-server/src/d2.rs (it starts at line 160 and is 206 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-server/src/d2.rs. Keep the signature of `verify_text` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-server --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-server`, then `/opt/c3tool/bin/cargo clippy -p om-server --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-server`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s089 dedupe om-harness-model task_file crates/om-harness-model/tests/suite/ctx1b_options.rs crates/om-harness-model/tests/suite/ctx2_options.rs
+Step 1, understand. The task is to remove a duplicated helper: 2 files of the crate om-harness-model each define the function `task_file`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s090 split om-harness-model read_reply crates/om-harness-model/src/wire.rs 504 124
+Step 1, understand. The task is to split the function `read_reply` in crates/om-harness-model/src/wire.rs (it starts at line 504 and is 124 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness-model/src/wire.rs. Keep the signature of `read_reply` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness-model --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness-model`, then `/opt/c3tool/bin/cargo clippy -p om-harness-model --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness-model`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s091 split om-harness parse crates/om-harness/src/agent/slice.rs 603 207
+Step 1, understand. The task is to split the function `parse` in crates/om-harness/src/agent/slice.rs (it starts at line 603 and is 207 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/slice.rs. Keep the signature of `parse` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s092 split om-harness open crates/om-harness/src/agent/run.rs 595 224
+Step 1, understand. The task is to split the function `open` in crates/om-harness/src/agent/run.rs (it starts at line 595 and is 224 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-harness/src/agent/run.rs. Keep the signature of `open` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s093 split om-ir fields crates/om-ir/src/core.rs 2215 130
+Step 1, understand. The task is to split the function `fields` in crates/om-ir/src/core.rs (it starts at line 2215 and is 130 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-ir/src/core.rs. Keep the signature of `fields` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-ir --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-ir`, then `/opt/c3tool/bin/cargo clippy -p om-ir --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-ir`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s094 split om-reuse replay crates/om-reuse/src/sim.rs 244 164
+Step 1, understand. The task is to split the function `replay` in crates/om-reuse/src/sim.rs (it starts at line 244 and is 164 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo/crates/om-reuse/src/sim.rs. Keep the signature of `replay` and every public item as it is, add no dependency, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-reuse --all-targets` until it is clean. Reply with what you extracted.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-reuse`, then `/opt/c3tool/bin/cargo clippy -p om-reuse --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-reuse`. Fix whatever fails by changing your refactor, not the tests. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) against the original function, and check each caller again. Reply with a summary a reviewer can use: what moved where, anything you are unsure of, and anything you left undone.
+## s095 dedupe om-harness refusal crates/om-harness/tests/suite/encoding.rs crates/om-harness/tests/suite/executor.rs crates/om-harness/tests/suite/log_file.rs crates/om-harness/tests/suite/replay.rs crates/om-harness/tests/suite/resume.rs crates/om-harness/tests/suite/store.rs
+Step 1, understand. The task is to remove a duplicated helper: 6 files of the crate om-harness each define the function `refusal`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-harness --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-harness`, then `/opt/c3tool/bin/cargo clippy -p om-harness --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-harness`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.
+## s096 dedupe om-drive p1_long_first crates/om-drive/tests/sc1_reuse.rs crates/om-drive/tests/sc2_admission.rs crates/om-drive/tests/sc4_width.rs
+Step 1, understand. The task is to remove a duplicated helper: 3 files of the crate om-drive each define the function `p1_long_first`, all with the same body. Keep one shared definition for each distinct body and make the other files use it, without changing behaviour. Find every copy, read how each file uses it, and find where this crate already keeps shared helpers of that kind. Then reply with a short plan: where the shared definition goes, what each file imports instead, and which tests will tell you the behaviour is unchanged.
+---
+Step 2, refactor. Carry out your plan in /c3/repo. Add no dependency, keep every public item of the crate as it is, and keep the comments that explain why the code does what it does. Run `cd /c3/repo && /opt/c3tool/bin/cargo check -p om-drive --all-targets` until it is clean. Reply with what you changed in each file.
+---
+Step 3, verify. Run `cd /c3/repo && /opt/c3tool/bin/cargo test -p om-drive`, then `/opt/c3tool/bin/cargo clippy -p om-drive --all-targets -- -D warnings`, then `/opt/c3tool/bin/cargo fmt -p om-drive`. Fix whatever fails by changing your refactor, not the tests' assertions. Reply with the result of each command.
+---
+Step 4, review. Read your own diff (`git -C /c3/repo diff`) and check every file that had a copy. Reply with a summary a reviewer can use: where the shared definition now lives, what each file does instead, anything you are unsure of, and anything you left undone.

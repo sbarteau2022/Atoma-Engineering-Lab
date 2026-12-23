@@ -1,0 +1,418 @@
+diff --git a/crates/om-server/src/main.rs b/crates/om-server/src/main.rs
+index 0ef0ea7..39ad587 100644
+--- a/crates/om-server/src/main.rs
++++ b/crates/om-server/src/main.rs
+@@ -1493,55 +1493,47 @@ fn d2_verify(
+     }
+ }
+ 
+-fn main() -> ExitCode {
+-    let command = match parse_args(std::env::args().skip(1)) {
+-        Ok(c) => c,
+-        Err(e) => {
+-            eprintln!("om-server: {e}\n{USAGE}");
+-            return ExitCode::from(2);
++fn handle_simple_command(command: &Command) -> Option<ExitCode> {
++    match command {
++        Command::Help => {
++            println!("{USAGE}");
++            Some(ExitCode::SUCCESS)
+         }
+-    };
+-    if command == Command::Help {
+-        println!("{USAGE}");
+-        return ExitCode::SUCCESS;
+-    }
+-    if let Command::VerifyRun {
+-        engine,
+-        run_dir,
+-        manifest_digest,
+-        model,
+-        draft,
+-    } = &command
+-    {
+-        return verify(*engine, run_dir, *manifest_digest, model, draft.clone());
+-    }
+-    if let Command::D2Verify {
+-        vectors,
+-        receipt,
+-        replay,
+-    } = &command
+-    {
+-        return d2_verify(vectors, receipt.as_deref(), replay.as_deref());
+-    }
+-    if let Command::RecallStore {
+-        out,
+-        inputs,
+-        tokenizer_dir,
+-    } = &command
+-    {
+-        return match recall_store_build(out, inputs, tokenizer_dir.as_deref()) {
+-            Ok(text) => {
+-                print!("{text}");
+-                ExitCode::SUCCESS
+-            }
+-            Err(e) => {
+-                eprintln!("om-server: recall-store: {e}");
+-                ExitCode::FAILURE
+-            }
+-        };
+-    }
+-    if let Command::Readout { run_dir, ledger } = &command {
+-        return match readout(run_dir, *ledger) {
++        Command::VerifyRun {
++            engine,
++            run_dir,
++            manifest_digest,
++            model,
++            draft,
++        } => Some(verify(
++            *engine,
++            run_dir,
++            *manifest_digest,
++            model,
++            draft.clone(),
++        )),
++        Command::D2Verify {
++            vectors,
++            receipt,
++            replay,
++        } => Some(d2_verify(vectors, receipt.as_deref(), replay.as_deref())),
++        Command::RecallStore {
++            out,
++            inputs,
++            tokenizer_dir,
++        } => Some(
++            match recall_store_build(out, inputs, tokenizer_dir.as_deref()) {
++                Ok(text) => {
++                    print!("{text}");
++                    ExitCode::SUCCESS
++                }
++                Err(e) => {
++                    eprintln!("om-server: recall-store: {e}");
++                    ExitCode::FAILURE
++                }
++            },
++        ),
++        Command::Readout { run_dir, ledger } => Some(match readout(run_dir, *ledger) {
+             Ok(text) => {
+                 print!("{text}");
+                 ExitCode::SUCCESS
+@@ -1550,10 +1542,8 @@ fn main() -> ExitCode {
+                 eprintln!("om-server: readout {}: {e}", run_dir.display());
+                 ExitCode::FAILURE
+             }
+-        };
+-    }
+-    if let Command::RelayVerify { run_dir } = &command {
+-        return match relay_verify(run_dir) {
++        }),
++        Command::RelayVerify { run_dir } => Some(match relay_verify(run_dir) {
+             Ok(text) => {
+                 print!("{text}");
+                 ExitCode::SUCCESS
+@@ -1562,63 +1552,73 @@ fn main() -> ExitCode {
+                 eprintln!("om-server: relay-verify {}: {e}\nFAIL", run_dir.display());
+                 ExitCode::FAILURE
+             }
+-        };
+-    }
+-    if let Command::RelayReport {
+-        run_dir,
+-        tokenizer_dir,
+-        recall,
+-        harness_run,
+-    } = &command
+-    {
+-        return match relay_report(
++        }),
++        Command::RelayReport {
+             run_dir,
+-            tokenizer_dir.as_deref(),
+-            recall.as_ref(),
+-            harness_run.as_deref(),
+-        ) {
+-            Ok(text) => {
+-                print!("{text}");
+-                ExitCode::SUCCESS
+-            }
+-            Err(e) => {
+-                eprintln!("om-server: relay-report: {e}");
+-                ExitCode::FAILURE
+-            }
+-        };
+-    }
+-    if let Command::Ids {
+-        tokenizer_dir,
+-        text,
+-        max_bytes,
+-        count,
+-        out,
+-    } = &command
+-    {
+-        return match om_server::ids::write(tokenizer_dir, text, *max_bytes, *count, out) {
+-            Ok(written) => {
+-                print!("{written}");
+-                ExitCode::SUCCESS
+-            }
+-            Err(e) => {
+-                eprintln!("om-server: {e}");
+-                ExitCode::FAILURE
+-            }
+-        };
++            tokenizer_dir,
++            recall,
++            harness_run,
++        } => Some(
++            match relay_report(
++                run_dir,
++                tokenizer_dir.as_deref(),
++                recall.as_ref(),
++                harness_run.as_deref(),
++            ) {
++                Ok(text) => {
++                    print!("{text}");
++                    ExitCode::SUCCESS
++                }
++                Err(e) => {
++                    eprintln!("om-server: relay-report: {e}");
++                    ExitCode::FAILURE
++                }
++            },
++        ),
++        Command::Ids {
++            tokenizer_dir,
++            text,
++            max_bytes,
++            count,
++            out,
++        } => Some(
++            match om_server::ids::write(tokenizer_dir, text, *max_bytes, *count, out) {
++                Ok(written) => {
++                    print!("{written}");
++                    ExitCode::SUCCESS
++                }
++                Err(e) => {
++                    eprintln!("om-server: {e}");
++                    ExitCode::FAILURE
++                }
++            },
++        ),
++        _ => None,
+     }
+-    // Everything past this point runs on an identified machine or not at all.
++}
++
++fn identify_machine_and_accelerator(
++) -> Result<(om_ir::substrate::Substrate, intel::AcceleratorAnswer), ExitCode> {
+     let machine = match om_engine_sys::describe() {
+         Ok(m) => m,
+         Err(e) => {
+             eprintln!("om-server: cannot identify this machine: {e}");
+-            return ExitCode::FAILURE;
++            return Err(ExitCode::FAILURE);
+         }
+     };
+     // The accelerator is the other half of the record. A platform with no
+     // probe answers with a hole, which is reported and does not stop the
+     // edge: nothing here runs on the device yet.
+     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
+-    let mut relay = None;
++    Ok((machine, accelerator))
++}
++
++fn prepare_runtime(
++    command: Command,
++    machine: &om_ir::substrate::Substrate,
++    accelerator: &intel::AcceleratorAnswer,
++    relay: &mut Option<Arc<Relay>>,
++) -> Result<(SocketAddr, EdgeThreads, Option<PathBuf>, Option<EngineArgs>), ExitCode> {
+     let (listen, edge_threads, tokenizer_dir, engine) = match command {
+         Command::Help
+         | Command::VerifyRun { .. }
+@@ -1635,31 +1635,31 @@ fn main() -> ExitCode {
+         Command::Relay(args) => {
+             let (listen, edge_threads) = (args.listen, args.edge_threads);
+             match open_relay(args) {
+-                Ok(r) => relay = Some(Arc::new(r)),
++                Ok(r) => *relay = Some(Arc::new(r)),
+                 Err(e) => {
+                     eprintln!("om-server: cannot start the relay: {e}");
+-                    return ExitCode::FAILURE;
++                    return Err(ExitCode::FAILURE);
+                 }
+             }
+             (listen, edge_threads, None, None)
+         }
+         Command::Intel(None) => {
+-            print!("{}", intel::report(&machine, &accelerator));
++            print!("{}", intel::report(machine, accelerator));
+             let arch = om_engine_sys::describe_accelerator_arch();
+-            print!("\n{}", intel::arch_report(&machine, &arch));
+-            return ExitCode::SUCCESS;
++            print!("\n{}", intel::arch_report(machine, &arch));
++            return Err(ExitCode::SUCCESS);
+         }
+         Command::Intel(Some(request)) => {
+-            return match intel::model_report(&machine, &accelerator, &request) {
++            return match intel::model_report(machine, accelerator, &request) {
+                 Ok(text) => {
+                     println!("machine {machine}");
+                     println!("accelerator {accelerator}\n");
+                     print!("{text}");
+-                    ExitCode::SUCCESS
++                    Err(ExitCode::SUCCESS)
+                 }
+                 Err(e) => {
+                     eprintln!("om-server: {e}");
+-                    ExitCode::FAILURE
++                    Err(ExitCode::FAILURE)
+                 }
+             };
+         }
+@@ -1670,33 +1670,39 @@ fn main() -> ExitCode {
+             engine,
+         } => (listen, edge_threads, tokenizer_dir, engine),
+     };
+-    // The tokenizer and the chat template are read before anything listens: a
+-    // checkpoint this build cannot tokenize stops the start, naming why.
+-    let text = match &tokenizer_dir {
+-        None => None,
++    Ok((listen, edge_threads, tokenizer_dir, engine))
++}
++
++fn load_text_edge(tokenizer_dir: Option<&PathBuf>) -> Result<Option<Arc<TextEdge>>, ExitCode> {
++    match tokenizer_dir {
++        None => Ok(None),
+         Some(dir) => match TextEdge::load(dir) {
+             Ok(edge) => {
+                 eprintln!(
+                     "om-server: tokenizer and chat template loaded from {}",
+                     dir.display()
+                 );
+-                Some(Arc::new(edge))
++                Ok(Some(Arc::new(edge)))
+             }
+             Err(e) => {
+                 eprintln!(
+                     "om-server: cannot load the tokenizer from {}: {e}",
+                     dir.display()
+                 );
+-                return ExitCode::FAILURE;
++                Err(ExitCode::FAILURE)
+             }
+         },
+-    };
+-    // The engine's identity is attached before anything listens: a checkpoint
+-    // it cannot stand for, or may not serve, stops the start, naming why.
+-    let engine = match engine {
+-        None => None,
+-        Some(args) => match attach(&args, tokenizer_dir.as_deref()) {
+-            Ok(attached) => Some((args.run_dir, attached)),
++    }
++}
++
++fn attach_engine(
++    engine: Option<EngineArgs>,
++    tokenizer_dir: Option<&std::path::Path>,
++) -> Result<Option<(PathBuf, AttachedEngine)>, ExitCode> {
++    match engine {
++        None => Ok(None),
++        Some(args) => match attach(&args, tokenizer_dir) {
++            Ok(attached) => Ok(Some((args.run_dir, attached))),
+             Err(e) => {
+                 eprintln!(
+                     "om-server: cannot start the {} from {}: {e}",
+@@ -1706,31 +1712,81 @@ fn main() -> ExitCode {
+                     },
+                     args.model.display()
+                 );
+-                return ExitCode::FAILURE;
++                Err(ExitCode::FAILURE)
+             }
+         },
+-    };
+-    let (threads, source) = match edge_threads {
++    }
++}
++
++fn resolve_edge_threads(
++    edge_threads: EdgeThreads,
++    machine: &om_ir::substrate::Substrate,
++) -> (u32, String) {
++    match edge_threads {
+         EdgeThreads::Auto => (
+-            thread_plan(&machine, ENGINE_COMPLETION).edge_threads,
++            thread_plan(machine, ENGINE_COMPLETION).edge_threads,
+             format!("{} {}", RuleId::T1, Evidence::Designed.name()),
+         ),
+         EdgeThreads::Fixed(n) => (n, "--edge-threads".to_string()),
+-    };
+-    eprintln!("om-server: machine {machine}");
+-    eprintln!("om-server: accelerator {accelerator}");
+-    eprintln!("om-server: edge_threads={threads} [{source}]");
+-    let runtime = match tokio::runtime::Builder::new_multi_thread()
++    }
++}
++
++fn build_edge_runtime(threads: u32) -> Result<tokio::runtime::Runtime, ExitCode> {
++    match tokio::runtime::Builder::new_multi_thread()
+         .worker_threads(threads as usize)
+         .enable_all()
+         .build()
+     {
+-        Ok(rt) => rt,
++        Ok(rt) => Ok(rt),
+         Err(e) => {
+             eprintln!("om-server: cannot start the edge runtime (edge_threads={threads}): {e}");
+-            return ExitCode::FAILURE;
++            Err(ExitCode::FAILURE)
++        }
++    }
++}
++
++fn main() -> ExitCode {
++    let command = match parse_args(std::env::args().skip(1)) {
++        Ok(c) => c,
++        Err(e) => {
++            eprintln!("om-server: {e}\n{USAGE}");
++            return ExitCode::from(2);
+         }
+     };
++    if let Some(code) = handle_simple_command(&command) {
++        return code;
++    }
++    // Everything past this point runs on an identified machine or not at all.
++    let (machine, accelerator) = match identify_machine_and_accelerator() {
++        Ok(x) => x,
++        Err(code) => return code,
++    };
++    let mut relay = None;
++    let (listen, edge_threads, tokenizer_dir, engine) =
++        match prepare_runtime(command, &machine, &accelerator, &mut relay) {
++            Ok(x) => x,
++            Err(code) => return code,
++        };
++    // The tokenizer and the chat template are read before anything listens: a
++    // checkpoint this build cannot tokenize stops the start, naming why.
++    let text = match load_text_edge(tokenizer_dir.as_ref()) {
++        Ok(t) => t,
++        Err(code) => return code,
++    };
++    // The engine's identity is attached before anything listens: a checkpoint
++    // it cannot stand for, or may not serve, stops the start, naming why.
++    let engine = match attach_engine(engine, tokenizer_dir.as_deref()) {
++        Ok(e) => e,
++        Err(code) => return code,
++    };
++    let (threads, source) = resolve_edge_threads(edge_threads, &machine);
++    eprintln!("om-server: machine {machine}");
++    eprintln!("om-server: accelerator {accelerator}");
++    eprintln!("om-server: edge_threads={threads} [{source}]");
++    let runtime = match build_edge_runtime(threads) {
++        Ok(rt) => rt,
++        Err(code) => return code,
++    };
+     runtime.block_on(run(listen, machine, accelerator, text, engine, relay))
+ }
+ 

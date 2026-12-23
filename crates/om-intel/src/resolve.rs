@@ -595,15 +595,26 @@ pub struct Activation {
 impl Activation {
     /// Every resolved value, in a fixed order, each with its rule.
     pub fn values(&self) -> Vec<Value> {
-        let m = &self.memory;
+        let mut out = Vec::new();
+        out.extend(self.substrate_values());
+        out.extend(self.kernel_values());
+        out.extend(self.thread_values());
+        out.extend(self.memory_core_values());
+        out.extend(self.memory_pool_values());
+        out.extend(self.memory_step_values());
+        out.extend(self.memory_checkpoint_values());
+        out
+    }
+
+    pub fn substrate_values(&self) -> Vec<Value> {
         let v = |name, value, rule, evidence| Value {
             name,
             value,
             rule,
             evidence,
         };
-        use Evidence::{Derived, Designed, Inherited, Probed};
-        use ValueKind::{Bytes, Count, Name, Switch, Text};
+        use Evidence::{Derived, Probed};
+        use ValueKind::Text;
         vec![
             v(
                 "substrate_class",
@@ -617,6 +628,19 @@ impl Activation {
                 RuleId::A1,
                 Derived,
             ),
+        ]
+    }
+
+    pub fn kernel_values(&self) -> Vec<Value> {
+        let v = |name, value, rule, evidence| Value {
+            name,
+            value,
+            rule,
+            evidence,
+        };
+        use Evidence::Derived;
+        use ValueKind::Name;
+        vec![
             v(
                 "kernel_set",
                 Name(self.kernels.set.name()),
@@ -635,12 +659,37 @@ impl Activation {
                 RuleId::K3,
                 Derived,
             ),
-            v(
-                "edge_threads",
-                Count(self.threads.edge_threads as u64),
-                RuleId::T1,
-                Designed,
-            ),
+        ]
+    }
+
+    pub fn thread_values(&self) -> Vec<Value> {
+        let v = |name, value, rule, evidence| Value {
+            name,
+            value,
+            rule,
+            evidence,
+        };
+        use Evidence::Designed;
+        use ValueKind::Count;
+        vec![v(
+            "edge_threads",
+            Count(self.threads.edge_threads as u64),
+            RuleId::T1,
+            Designed,
+        )]
+    }
+
+    pub fn memory_core_values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        let v = |name, value, rule, evidence| Value {
+            name,
+            value,
+            rule,
+            evidence,
+        };
+        use Evidence::{Derived, Inherited};
+        use ValueKind::{Bytes, Count};
+        vec![
             v(
                 "page_tokens",
                 Count(m.page_tokens as u64),
@@ -673,6 +722,20 @@ impl Activation {
                 RuleId::Q1,
                 Derived,
             ),
+        ]
+    }
+
+    pub fn memory_pool_values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        let v = |name, value, rule, evidence| Value {
+            name,
+            value,
+            rule,
+            evidence,
+        };
+        use Evidence::{Derived, Designed};
+        use ValueKind::Count;
+        vec![
             v(
                 "page_count",
                 Count(m.page_count as u64),
@@ -697,6 +760,20 @@ impl Activation {
                 RuleId::P4,
                 Designed,
             ),
+        ]
+    }
+
+    pub fn memory_step_values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        let v = |name, value, rule, evidence| Value {
+            name,
+            value,
+            rule,
+            evidence,
+        };
+        use Evidence::{Derived, Inherited};
+        use ValueKind::{Bytes, Count, Switch};
+        vec![
             v(
                 "token_budget",
                 Count(m.token_budget as u64),
@@ -716,6 +793,20 @@ impl Activation {
                 Inherited,
             ),
             v("logits_bytes", Bytes(m.logits_bytes), RuleId::V1, Derived),
+        ]
+    }
+
+    pub fn memory_checkpoint_values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        let v = |name, value, rule, evidence| Value {
+            name,
+            value,
+            rule,
+            evidence,
+        };
+        use Evidence::Derived;
+        use ValueKind::{Bytes, Count};
+        vec![
             v(
                 "checkpoint_stride",
                 Count(m.checkpoint_stride as u64),

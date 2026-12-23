@@ -1,0 +1,329 @@
+diff --git a/crates/om-server/tests/common/mod.rs b/crates/om-server/tests/common/mod.rs
+index 4188257..be1030a 100644
+--- a/crates/om-server/tests/common/mod.rs
++++ b/crates/om-server/tests/common/mod.rs
+@@ -16,6 +16,7 @@
+ #![allow(dead_code)]
+ 
+ pub mod process;
++pub mod serve;
+ 
+ use bytes::Bytes;
+ use http_body_util::{BodyExt, Full};
+diff --git a/crates/om-server/tests/common/serve.rs b/crates/om-server/tests/common/serve.rs
+new file mode 100644
+index 0000000..1aa60e5
+--- /dev/null
++++ b/crates/om-server/tests/common/serve.rs
+@@ -0,0 +1,48 @@
++//! A tiny listener-only test server: bind a loopback port, spawn `om_server::serve`
++//! on it, and hand back the address plus a shutdown handle. Shared by the
++//! text-route and transport tests, which both need an engine handle they
++//! already have and a `ServerConfig` they already built.
++
++use om_server::{serve, EngineHandle, ServerConfig};
++use std::net::SocketAddr;
++use std::time::Duration;
++use tokio::net::TcpListener;
++use tokio::sync::oneshot;
++use tokio::task::JoinHandle;
++
++pub const WAIT: Duration = Duration::from_secs(10);
++
++pub struct Running {
++    pub addr: SocketAddr,
++    pub stop: Option<oneshot::Sender<()>>,
++    pub task: JoinHandle<std::io::Result<()>>,
++}
++
++impl Running {
++    /// Stops the listener (open responses finish) and waits for `serve` to
++    /// return, propagating its result (an error when a stream outlives the
++    /// drain timeout).
++    pub async fn shutdown(mut self) -> std::io::Result<()> {
++        let _ = self.stop.take().expect("shutdown once").send(());
++        tokio::time::timeout(WAIT, self.task)
++            .await
++            .expect("serve returns after shutdown")
++            .expect("serve task")
++    }
++}
++
++/// Binds a loopback listener and spawns `serve` on it with the given engine
++/// handle and server config.
++pub async fn start(engine: EngineHandle, cfg: ServerConfig) -> Running {
++    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let addr = listener.local_addr().unwrap();
++    let (stop, stopped) = oneshot::channel::<()>();
++    let task = tokio::spawn(serve(listener, engine, cfg, async move {
++        let _ = stopped.await;
++    }));
++    Running {
++        addr,
++        stop: Some(stop),
++        task,
++    }
++}
+diff --git a/crates/om-server/tests/text_routes.rs b/crates/om-server/tests/text_routes.rs
+index f93e287..d8254d2 100644
+--- a/crates/om-server/tests/text_routes.rs
++++ b/crates/om-server/tests/text_routes.rs
+@@ -16,6 +16,7 @@
+ //! 2026-12-13, "P2-31: typed spans, typed chat template, chat rendering, and
+ //! the text routes up to the engine hole").
+ 
++mod common;
+ use bytes::Bytes;
+ use http_body_util::{BodyExt, Full};
+ use hyper::{Method, Request, StatusCode, Version};
+@@ -29,50 +30,20 @@ use om_ir::text::{
+ use om_ir::OmError;
+ use om_server::engine::{AttachFact, BackendInfo, EngineKind};
+ use om_server::{
+-    serve, EngineHandle, Event, FinishReason, GenerateRequest, ServerConfig, Submission, TextEdge,
++    EngineHandle, Event, FinishReason, GenerateRequest, ServerConfig, Submission, TextEdge,
+     TextRoute,
+ };
+ use std::net::SocketAddr;
+ use std::sync::Arc;
+ use std::time::Duration;
+-use tokio::net::TcpListener;
+-use tokio::sync::oneshot;
+-use tokio::task::JoinHandle;
+ 
+ type HttpClient = Client<HttpConnector, Full<Bytes>>;
+ 
+ const WAIT: Duration = Duration::from_secs(10);
+ 
+-struct Running {
+-    addr: SocketAddr,
+-    stop: Option<oneshot::Sender<()>>,
+-    task: JoinHandle<std::io::Result<()>>,
+-}
+-
+-impl Running {
+-    async fn shutdown(mut self) {
+-        let _ = self.stop.take().expect("shutdown once").send(());
+-        tokio::time::timeout(WAIT, self.task)
+-            .await
+-            .expect("serve returns after shutdown")
+-            .expect("serve task")
+-            .expect("serve result");
+-    }
+-}
+-
+-async fn start(engine: EngineHandle, cfg: ServerConfig) -> Running {
+-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+-    let addr = listener.local_addr().unwrap();
+-    let (stop, stopped) = oneshot::channel::<()>();
+-    let task = tokio::spawn(serve(listener, engine, cfg, async move {
+-        let _ = stopped.await;
+-    }));
+-    Running {
+-        addr,
+-        stop: Some(stop),
+-        task,
+-    }
+-}
++// `Running` and `start` are shared with `transport.rs` via `tests/common`.
++type Running = common::serve::Running;
++use common::serve::start;
+ 
+ fn client(version: Version) -> HttpClient {
+     let mut b = Client::builder(TokioExecutor::new());
+@@ -551,7 +522,7 @@ async fn both_text_routes_answer_the_engine_hole_with_no_engine_linked_over_both
+             );
+         }
+     }
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ #[tokio::test]
+@@ -583,7 +554,7 @@ async fn a_request_refused_by_the_renderer_gets_422_with_the_feature_and_never_r
+             "message": "invalid request: message role is not one the chat template knows (role=developer, known=system|user|assistant|tool)"
+         }})
+     );
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ // ---- the reply half: the test sits in the engine's place ------------------------------------------
+@@ -706,7 +677,7 @@ async fn a_completion_reply_is_the_text_of_the_ids_without_the_stop_id_and_count
+             "{v:?}"
+         );
+     }
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ #[tokio::test]
+@@ -761,7 +732,7 @@ async fn a_chat_reply_is_an_assistant_message_and_a_length_end_inside_a_characte
+             },
+         })
+     );
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ #[tokio::test]
+@@ -875,7 +846,7 @@ async fn ids_that_cannot_be_written_or_an_end_that_contradicts_them_fail_with_a_
+         parse(&bytes)["error"]["message"],
+         "sched.submit: the waiting queue is full (waiting=1)"
+     );
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ #[tokio::test]
+@@ -940,7 +911,7 @@ async fn a_streamed_chat_reply_is_role_then_text_then_the_end_with_usage_then_do
+         }
+         assert_eq!(text, "aéabc", "{v:?}");
+     }
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ /// As [`play`], with every event sent only after the edge has taken the one
+@@ -999,7 +970,7 @@ async fn a_character_sent_one_byte_at_a_time_is_one_chunk_and_an_id_with_no_text
+         })
+         .collect();
+     assert_eq!(pieces, [("a", None), ("é", None), ("", Some("stop"))]);
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ #[tokio::test]
+@@ -1134,7 +1105,7 @@ async fn a_streamed_completion_has_no_role_chunk_and_a_failure_ends_it_without_d
+     let events = data_events(&bytes);
+     let last: serde_json::Value = serde_json::from_str(events.last().unwrap()).unwrap();
+     assert_eq!(last["error"]["code"], "engine_gone");
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ #[tokio::test]
+@@ -1162,7 +1133,7 @@ async fn a_client_that_leaves_a_text_stream_closes_the_engines_event_channel() {
+     tokio::time::timeout(WAIT, sub.events.closed())
+         .await
+         .expect("the edge dropped the receiver when the client left");
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ #[tokio::test]
+@@ -1199,7 +1170,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
+         .unwrap();
+     assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+     assert_eq!(resp.headers()["allow"], "GET");
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+     // An engine that states the most positions a request may take: the entry
+     // carries it, under the name the harness reads. One that states none
+     // adds nothing.
+@@ -1254,7 +1225,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
+             parse(&bytes)["engine"]["facts"],
+             serde_json::json!([{"name": "page_tokens", "value": "64", "source": "a source"}])
+         );
+-        srv.shutdown().await;
++        srv.shutdown().await.expect("serve result");
+     }
+     for cfg in [cfg_with(small_edge()), ServerConfig::default()] {
+         let srv = start(EngineHandle::unlinked(), cfg).await;
+@@ -1265,7 +1236,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
+                 serde_json::json!({"object": "list", "data": []})
+             )
+         );
+-        srv.shutdown().await;
++        srv.shutdown().await.expect("serve result");
+     }
+ }
+ 
+@@ -1339,7 +1310,7 @@ async fn the_real_files_served_answer_the_engine_hole_on_both_text_routes() {
+         assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{path}");
+         assert_eq!(json["error"]["hole"], "H-ENGINE-01", "{path}");
+     }
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ /// mlx-lm's own greedy continuation of conversation b02 (user "Hello") on
+@@ -1397,7 +1368,7 @@ async fn the_real_files_write_mlx_lms_recorded_ids_as_the_reply_a_person_would_r
+         j["om"]["egress"],
+         serde_json::json!({"ids": 9, "bytes": 32, "special_ids": 0, "bytes_held": 0})
+     );
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+ 
+ // ---- packet SC-3: the request's lane --------------------------------------------------------------
+@@ -1500,5 +1471,5 @@ async fn the_generate_route_submits_the_lane_defaults_to_interactive_and_refuses
+         }
+         assert!(rx.try_recv().is_err(), "a refused lane is never submitted");
+     }
+-    srv.shutdown().await;
++    srv.shutdown().await.expect("serve result");
+ }
+diff --git a/crates/om-server/tests/transport.rs b/crates/om-server/tests/transport.rs
+index 0c518e3..17709ad 100644
+--- a/crates/om-server/tests/transport.rs
++++ b/crates/om-server/tests/transport.rs
+@@ -11,6 +11,7 @@
+ //! 2026-12-12, "Add om-server: HTTP/1.1 and HTTP/2 edge with streamed
+ //! tokens").
+ 
++mod common;
+ use bytes::Bytes;
+ use http_body_util::{BodyExt, Full};
+ use hyper::{Method, Request, StatusCode, Version};
+@@ -18,46 +19,17 @@ use hyper_util::client::legacy::connect::HttpConnector;
+ use hyper_util::client::legacy::Client;
+ use hyper_util::rt::TokioExecutor;
+ use om_ir::OmError;
+-use om_server::{serve, EngineHandle, Event, FinishReason, ServerConfig, Submission};
++use om_server::{EngineHandle, Event, FinishReason, ServerConfig, Submission};
+ use std::net::SocketAddr;
+ use std::time::Duration;
+-use tokio::net::TcpListener;
+-use tokio::sync::{mpsc, oneshot};
+-use tokio::task::JoinHandle;
++use tokio::sync::mpsc;
+ 
+ type HttpClient = Client<HttpConnector, Full<Bytes>>;
+ 
+ const WAIT: Duration = Duration::from_secs(10);
+ 
+-struct Running {
+-    addr: SocketAddr,
+-    stop: Option<oneshot::Sender<()>>,
+-    task: JoinHandle<std::io::Result<()>>,
+-}
+-
+-impl Running {
+-    async fn shutdown(mut self) -> std::io::Result<()> {
+-        let _ = self.stop.take().expect("shutdown once").send(());
+-        tokio::time::timeout(WAIT, self.task)
+-            .await
+-            .expect("serve returns after shutdown")
+-            .expect("serve task")
+-    }
+-}
+-
+-async fn start(engine: EngineHandle, cfg: ServerConfig) -> Running {
+-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+-    let addr = listener.local_addr().unwrap();
+-    let (stop, stopped) = oneshot::channel::<()>();
+-    let task = tokio::spawn(serve(listener, engine, cfg, async move {
+-        let _ = stopped.await;
+-    }));
+-    Running {
+-        addr,
+-        stop: Some(stop),
+-        task,
+-    }
+-}
++// `Running` and `start` are shared with `text_routes.rs` via `tests/common`.
++use common::serve::start;
+ 
+ fn client(version: Version) -> HttpClient {
+     let mut b = Client::builder(TokioExecutor::new());

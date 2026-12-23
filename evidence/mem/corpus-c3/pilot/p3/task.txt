@@ -1,0 +1,9 @@
+This is a work session on the lab repository at commit 9d1768938deefbb88d00df0332076492084451d4e6ba9162348d4275c0f85cb0. Your output is kept: the diff of your working tree is collected at the end and reviewed for merging.
+
+Reading: read the repository's code with file_read, symbol_read and seam_walk, with paths relative to the repository root (for example crates/om-dag/src/lib.rs). They read the repository as it is at that commit, before your edits, and seam_walk finds a symbol's callers and users. Do your reading of existing code with these tools, not with the shell: the function, its callers, the types it uses and the tests that cover it.
+
+Writing, building and testing: a writable clone of the same commit is at /c3/repo. The shell is for editing, building, testing and looking at your own changes. It runs /bin/sh in a scratch directory, so use absolute paths; one call may run for up to 600 seconds. Edit files in place (for example with a python3 script). cargo is /opt/c3tool/bin/cargo (offline; run it from /c3/repo). Do not commit and do not change tests to make them pass.
+
+The session has four steps. After each step call yield_turn alone with your reply; the next step follows. Call finish only after the last step.
+
+Step 1, understand. The task is to split the function `decode_verified` in crates/om-core/src/log.rs (it starts at line 807 and is 156 lines long) into smaller named functions without changing behaviour. Read the function, the code that calls it and the tests that cover it. Then reply with a short plan: the pieces you will extract, their names and signatures, and which tests will tell you the behaviour is unchanged.

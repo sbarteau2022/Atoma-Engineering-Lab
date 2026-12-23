@@ -1,0 +1,129 @@
+diff --git a/crates/om-intel/tests/common/mod.rs b/crates/om-intel/tests/common/mod.rs
+new file mode 100644
+index 0000000..0e2d74e
+--- /dev/null
++++ b/crates/om-intel/tests/common/mod.rs
+@@ -0,0 +1,4 @@
++#[path = "../real_models/mod.rs"]
++mod real_models;
++
++pub use real_models::m1;
+diff --git a/crates/om-intel/tests/kernel_network.rs b/crates/om-intel/tests/kernel_network.rs
+index 7a0d2a2..256eae6 100644
+--- a/crates/om-intel/tests/kernel_network.rs
++++ b/crates/om-intel/tests/kernel_network.rs
+@@ -23,7 +23,9 @@ use om_ir::kernel::{
+ use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts, WeightFormat};
+ use om_ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption, Q32_31};
+ use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Backends, Os, Substrate};
++mod real_models;
+ use om_ir::HoleId;
++use real_models::m1;
+ 
+ const EXTRACTS: [(&str, &str); 5] = [
+     (
+@@ -62,20 +64,6 @@ fn cloud_x86() -> Substrate {
+     }
+ }
+ 
+-/// The owner's M1 of §9 R-003.
+-fn m1() -> Substrate {
+-    Substrate {
+-        os: Os::Macos,
+-        arch: Arch::Arm64,
+-        logical_cores: 8,
+-        perf_cores: Some(4),
+-        memory_bytes: 8_589_934_592,
+-        page_bytes: 16_384,
+-        backends: Backends::of(&[Backend::Reference]),
+-        cpu_name: Some("Apple M1".into()),
+-    }
+-}
+-
+ fn on(substrate: &Substrate) -> Machine<'_> {
+     Machine {
+         substrate,
+diff --git a/crates/om-intel/tests/machines/mod.rs b/crates/om-intel/tests/machines/mod.rs
+new file mode 100644
+index 0000000..0e2d74e
+--- /dev/null
++++ b/crates/om-intel/tests/machines/mod.rs
+@@ -0,0 +1,4 @@
++#[path = "../real_models/mod.rs"]
++mod real_models;
++
++pub use real_models::m1;
+diff --git a/crates/om-intel/tests/real_inputs.rs b/crates/om-intel/tests/real_inputs.rs
+index ffee567..c2e6b62 100644
+--- a/crates/om-intel/tests/real_inputs.rs
++++ b/crates/om-intel/tests/real_inputs.rs
+@@ -27,20 +27,6 @@ const GIB: u64 = 1 << 30;
+ 
+ // ---------------------------------------------------------------- machines
+ 
+-/// The owner's M1, as the probe printed it on 2026-12-12 (§9 R-003).
+-fn m1() -> Substrate {
+-    Substrate {
+-        os: Os::Macos,
+-        arch: Arch::Arm64,
+-        logical_cores: 8,
+-        perf_cores: Some(4),
+-        memory_bytes: 8_589_934_592,
+-        page_bytes: 16_384,
+-        backends: Backends::of(&[Backend::Reference]),
+-        cpu_name: Some("Apple M1".into()),
+-    }
+-}
+-
+ /// The cloud sandbox of §9 R-001, as the probe printed it on 2026-12-12.
+ fn cloud_x86() -> Substrate {
+     Substrate {
+@@ -58,7 +44,7 @@ fn cloud_x86() -> Substrate {
+ // ------------------------------------------------------------------ models
+ 
+ mod real_models;
+-use real_models::{gemma4_e4b, muse_glimmer, nemotron_h, qwen36, qwq_32b};
++use real_models::{gemma4_e4b, m1, muse_glimmer, nemotron_h, qwen36, qwq_32b};
+ 
+ /// Resident weights of the 4-bit Qwen3.6-35B-A3B checkpoint as the source
+ /// states them: 18.63 GiB (`docs/RT_COMPLETION_PLAN.md`).
+diff --git a/crates/om-intel/tests/real_machines/mod.rs b/crates/om-intel/tests/real_machines/mod.rs
+new file mode 100644
+index 0000000..0e2d74e
+--- /dev/null
++++ b/crates/om-intel/tests/real_machines/mod.rs
+@@ -0,0 +1,4 @@
++#[path = "../real_models/mod.rs"]
++mod real_models;
++
++pub use real_models::m1;
+diff --git a/crates/om-intel/tests/real_models/mod.rs b/crates/om-intel/tests/real_models/mod.rs
+index 2f5592c..fce31e9 100644
+--- a/crates/om-intel/tests/real_models/mod.rs
++++ b/crates/om-intel/tests/real_models/mod.rs
+@@ -28,6 +28,7 @@ use om_ir::model::{
+     Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LogitSoftcap, ModelFacts, ModelNumerics,
+     PositionFacts, RopeFacts, RopeKind, RopeLayout, RopeScaling, RotaryPairs,
+ };
++use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
+ 
+ /// An `f32` by its bit pattern.
+ pub const fn f(bits: u32) -> F32Bits {
+@@ -284,3 +285,17 @@ pub fn qwq_32b() -> ModelFacts {
+         numerics: numerics(EPS_1E6, LogitSoftcap::Absent, false),
+     }
+ }
++
++/// The owner's M1 of §9 R-003, as the probe printed it on 2026-12-12.
++pub fn m1() -> Substrate {
++    Substrate {
++        os: Os::Macos,
++        arch: Arch::Arm64,
++        logical_cores: 8,
++        perf_cores: Some(4),
++        memory_bytes: 8_589_934_592,
++        page_bytes: 16_384,
++        backends: Backends::of(&[Backend::Reference]),
++        cpu_name: Some("Apple M1".into()),
++    }
++}

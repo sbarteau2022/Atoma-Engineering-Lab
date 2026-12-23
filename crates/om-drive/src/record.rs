@@ -1027,7 +1027,7 @@ fn sha256(bytes: &[u8]) -> Digest32 {
     Digest32(h.finalize().into())
 }
 
-fn mode_tag(m: Mode) -> u8 {
+pub(crate) fn mode_tag(m: Mode) -> u8 {
     match m {
         Mode::Off => 1,
         Mode::Shadow => 2,
@@ -1035,7 +1035,7 @@ fn mode_tag(m: Mode) -> u8 {
     }
 }
 
-fn mode_of(tag: u8) -> Option<Mode> {
+pub(crate) fn mode_of(tag: u8) -> Option<Mode> {
     match tag {
         1 => Some(Mode::Off),
         2 => Some(Mode::Shadow),

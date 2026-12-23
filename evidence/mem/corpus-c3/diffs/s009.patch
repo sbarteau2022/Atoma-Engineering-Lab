@@ -1,0 +1,65 @@
+diff --git a/crates/om-drive/tests/common/mod.rs b/crates/om-drive/tests/common/mod.rs
+index 107ab20..b77373f 100644
+--- a/crates/om-drive/tests/common/mod.rs
++++ b/crates/om-drive/tests/common/mod.rs
+@@ -295,6 +295,7 @@ pub fn dense_model() -> ModelDescription {
+ 
+ use om_drive::{
+     regulator_policy, unit_weights, DriveConfig, DriveError, Driver, Ended, EngineSpec, Outcome,
++    SchedPolicy,
+ };
+ use om_ir::regulator::Mode;
+ use om_sched::determinism::Mode as DetMode;
+@@ -397,6 +398,14 @@ pub fn open(f: &Fixture, s: Shape, mode: Mode) -> Driver {
+     Driver::open(drive_config(f, s, mode), &f.spec, f.identity.clone()).unwrap()
+ }
+ 
++pub fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) -> DriveConfig {
++    DriveConfig {
++        sched_policy: policy,
++        pipeline_depth: depth,
++        ..drive_config(f, s, mode)
++    }
++}
++
+ /// As [`drive_config`] at pipeline depth 1 (packet ASYNC-1): for a test that
+ /// reads or writes engine pages between steps, which a step in flight holds
+ /// pinned at depth 2, or that tests the depth-1 live page reads.
+diff --git a/crates/om-drive/tests/sc1_reuse.rs b/crates/om-drive/tests/sc1_reuse.rs
+index 804ca4f..0421c8c 100644
+--- a/crates/om-drive/tests/sc1_reuse.rs
++++ b/crates/om-drive/tests/sc1_reuse.rs
+@@ -22,14 +22,6 @@ use om_sched::record::Decision;
+ use om_sched::types::{Request, SchedStats};
+ use std::collections::BTreeMap;
+ 
+-fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) -> DriveConfig {
+-    DriveConfig {
+-        sched_policy: policy,
+-        pipeline_depth: depth,
+-        ..drive_config(f, s, mode)
+-    }
+-}
+-
+ /// What one run measured.
+ struct Measured {
+     steps: u64,
+diff --git a/crates/om-drive/tests/sc2_admission.rs b/crates/om-drive/tests/sc2_admission.rs
+index ae319b8..1d4d8ab 100644
+--- a/crates/om-drive/tests/sc2_admission.rs
++++ b/crates/om-drive/tests/sc2_admission.rs
+@@ -29,14 +29,6 @@ use om_sched::record::Decision;
+ use om_sched::types::{LaneClass, Request, SchedStats};
+ use std::collections::BTreeMap;
+ 
+-fn config(f: &Fixture, s: Shape, mode: Mode, policy: SchedPolicy, depth: u32) -> DriveConfig {
+-    DriveConfig {
+-        sched_policy: policy,
+-        pipeline_depth: depth,
+-        ..drive_config(f, s, mode)
+-    }
+-}
+-
+ fn background(mut r: Request) -> Request {
+     r.lane.class = LaneClass::BACKGROUND;
+     r

@@ -57,6 +57,24 @@ pub fn boot_median(v: &[f64], resamples: usize, seed: u64) -> (f64, f64, f64) {
     (median(v), lo, hi)
 }
 
+/// Mean and bootstrap 95% interval of the mean (PR-MEM-2C: a median of
+/// mostly tied sessions is 0 whatever the untied ones say).
+pub fn boot_mean(v: &[f64], resamples: usize, seed: u64) -> (f64, f64, f64) {
+    let mut g = Mix(seed);
+    let n = v.len();
+    let mean = |s: &[f64]| s.iter().sum::<f64>() / s.len() as f64;
+    let mut means: Vec<f64> = (0..resamples)
+        .map(|_| {
+            let s: Vec<f64> = (0..n).map(|_| v[g.below(n as u64) as usize]).collect();
+            mean(&s)
+        })
+        .collect();
+    means.sort_by(f64::total_cmp);
+    let lo = means[resamples * 25 / 1000];
+    let hi = means[(resamples * 975 / 1000).min(resamples - 1)];
+    (mean(v), lo, hi)
+}
+
 /// G-STAT's reading of a bootstrap interval (PR-MEM-2 stage A and PR-MEM-2B,
 /// frozen text): the claim needs the interval to lie *above* 0 (`lo > 0`);
 /// the falsifier is an interval at or below 0 (`hi <= 0`); anything else
@@ -95,5 +113,17 @@ mod tests {
         assert_eq!(gap_verdict(0.0, 0.0), "AT_OR_BELOW_0");
         assert_eq!(gap_verdict(-5.0, 0.0), "AT_OR_BELOW_0");
         assert_eq!(gap_verdict(-5.0, 0.1), "CONTAINS_0");
+    }
+
+    #[test]
+    fn the_mean_interval_brackets_the_mean_and_replays() {
+        let v = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 400.0, 800.0];
+        let (m, lo, hi) = boot_mean(&v, 2_000, 7);
+        assert_eq!(m, 150.0);
+        assert!(lo <= m && m <= hi && lo >= 0.0 && hi <= 800.0);
+        assert_eq!((m, lo, hi), boot_mean(&v, 2_000, 7));
+        // A median of mostly tied gaps is 0; the mean is not.
+        assert_eq!(boot_median(&v, 2_000, 7).0, 0.0);
+        assert_eq!(boot_mean(&[5.0; 4], 100, 1), (5.0, 5.0, 5.0));
     }
 }

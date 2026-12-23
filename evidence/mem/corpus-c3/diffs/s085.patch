@@ -1,0 +1,179 @@
+diff --git a/crates/om-harness/src/agent/sitrep.rs b/crates/om-harness/src/agent/sitrep.rs
+index 8d25475..092cca3 100644
+--- a/crates/om-harness/src/agent/sitrep.rs
++++ b/crates/om-harness/src/agent/sitrep.rs
+@@ -5898,6 +5898,36 @@ pub fn render_with(
+     budget_bytes: usize,
+ ) -> Result<Rendered, OmError> {
+     let digest = facts.digest();
++    let fixed = build_fixed(facts, &digest)?;
++    let sections = sections_with(facts, graph);
++    let reserve = section_reserves(&sections, &digest);
++    let needed = fixed.len() + reserve.iter().sum::<usize>();
++    if budget_bytes < needed {
++        return Err(refuse(
++            "the budget cannot hold the goal, the gate table and the notice of every cut",
++            format!(
++                "budget_bytes={budget_bytes}, needed={needed}, goal_and_gates={}",
++                fixed.len()
++            ),
++        ));
++    }
++    let (text, cuts) = render_sections(&sections, &reserve, fixed, budget_bytes, &digest)?;
++    if text.len() > budget_bytes {
++        return Err(refuse(
++            "the rendering passed its budget",
++            format!("budget_bytes={budget_bytes}, len={}", text.len()),
++        ));
++    }
++    Ok(Rendered {
++        text,
++        cuts,
++        facts: digest,
++    })
++}
++
++/// The fixed part of a report: the goal, the gate table and every other
++/// section that is never cut, validated and assembled into one string.
++fn build_fixed(facts: &SitrepFacts, digest: &Digest32) -> Result<String, OmError> {
+     let goal_text = std::str::from_utf8(&facts.goal.text).map_err(|_| {
+         refuse(
+             "the goal is not UTF-8 and cannot be injected as text",
+@@ -5988,38 +6018,64 @@ pub fn render_with(
+             fixed.push_str(&reset_line(reset));
+         }
+     }
++    Ok(fixed)
++}
+ 
+-    let sections = sections_with(facts, graph);
+-
+-    // What each section costs at the least: the whole section, or its title
+-    // and the line announcing all its items cut, whichever is shorter.
+-    let reserve: Vec<usize> = sections
++/// The least bytes each section needs: the whole section, or its title plus
++/// the line announcing all of its items cut, whichever is shorter.
++fn section_reserves(sections: &[Section], digest: &Digest32) -> Vec<usize> {
++    sections
+         .iter()
+-        .map(|s| {
+-            let head = header_line(s).len();
+-            let whole = head + s.items.iter().map(|i| i.1.len()).sum::<usize>();
+-            if s.items.is_empty() {
+-                return whole;
+-            }
+-            let all: Vec<&(usize, String, At)> = s.items.iter().collect();
+-            whole.min(head + cut_line(s.name, &digest, &all, s.items.len()).0.len())
+-        })
+-        .collect();
+-    let needed = fixed.len() + reserve.iter().sum::<usize>();
+-    if budget_bytes < needed {
+-        return Err(refuse(
+-            "the budget cannot hold the goal, the gate table and the notice of every cut",
+-            format!(
+-                "budget_bytes={budget_bytes}, needed={needed}, goal_and_gates={}",
+-                fixed.len()
+-            ),
+-        ));
++        .map(|s| reserve_for_section(s, digest))
++        .collect()
++}
++
++fn reserve_for_section(s: &Section, digest: &Digest32) -> usize {
++    let head = header_line(s).len();
++    let whole = head + s.items.iter().map(|i| i.1.len()).sum::<usize>();
++    if s.items.is_empty() {
++        return whole;
+     }
++    let all: Vec<&(usize, String, At)> = s.items.iter().collect();
++    whole.min(head + cut_line(s.name, digest, &all, s.items.len()).0.len())
++}
+ 
++/// The longest prefix of a section that fits beside its cut notice, if any.
++fn prefix_fit(
++    s: &Section,
++    room: usize,
++    digest: &Digest32,
++) -> Option<(usize, String, Cut)> {
++    let head = header_line(s);
++    let mut best: Option<(usize, String, Cut)> = None;
++    let mut used = head.len();
++    for k in 0..s.items.len() {
++        if k > 0 {
++            used += s.items[k - 1].1.len();
++        }
++        let cut: Vec<&(usize, String, At)> = s.items[k..].iter().collect();
++        let (line, c) = cut_line(s.name, digest, &cut, s.items.len());
++        if used + line.len() <= room {
++            best = Some((k, line, c));
++        } else {
++            break;
++        }
++    }
++    best
++}
++
++/// Render every section into `fixed`, cutting where the budget requires.
++fn render_sections(
++    sections: &[Section],
++    reserve: &[usize],
++    fixed: String,
++    budget_bytes: usize,
++    digest: &Digest32,
++) -> Result<(String, Vec<Cut>), OmError> {
+     let mut text = fixed;
+     let mut cuts = Vec::new();
+-    let mut spare = budget_bytes - needed;
+-    for (s, own) in sections.iter().zip(&reserve) {
++    let mut spare = budget_bytes - (text.len() + reserve.iter().sum::<usize>());
++    for (s, own) in sections.iter().zip(reserve) {
+         let room = spare + own;
+         let head = header_line(s);
+         let whole: usize = head.len() + s.items.iter().map(|i| i.1.len()).sum::<usize>();
+@@ -6031,23 +6087,7 @@ pub fn render_with(
+             spare = room - whole;
+             continue;
+         }
+-        // Keep the longest prefix (in keeping order) that fits beside its
+-        // cut notice; the notice for k kept is computed exactly.
+-        let mut best: Option<(usize, String, Cut)> = None;
+-        let mut used = head.len();
+-        for k in 0..s.items.len() {
+-            if k > 0 {
+-                used += s.items[k - 1].1.len();
+-            }
+-            let cut: Vec<&(usize, String, At)> = s.items[k..].iter().collect();
+-            let (line, c) = cut_line(s.name, &digest, &cut, s.items.len());
+-            if used + line.len() <= room {
+-                best = Some((k, line, c));
+-            } else {
+-                break;
+-            }
+-        }
+-        let Some((k, line, c)) = best else {
++        let Some((k, line, c)) = prefix_fit(s, room, digest) else {
+             return Err(refuse(
+                 "a section's cut notice does not fit its reserved bytes",
+                 format!("section={}", s.name),
+@@ -6062,19 +6102,10 @@ pub fn render_with(
+         spare = room - spent;
+         cuts.push(c);
+     }
+-    if text.len() > budget_bytes {
+-        return Err(refuse(
+-            "the rendering passed its budget",
+-            format!("budget_bytes={budget_bytes}, len={}", text.len()),
+-        ));
+-    }
+-    Ok(Rendered {
+-        text,
+-        cuts,
+-        facts: digest,
+-    })
++    Ok((text, cuts))
+ }
+ 
++
+ // ----------------------------------------------------------------- recall
+ 
+ /// A cut reference as the report prints it:

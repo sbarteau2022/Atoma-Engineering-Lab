@@ -1,0 +1,80 @@
+diff --git a/crates/om-server/tests/common/mod.rs b/crates/om-server/tests/common/mod.rs
+index 4188257..511965e 100644
+--- a/crates/om-server/tests/common/mod.rs
++++ b/crates/om-server/tests/common/mod.rs
+@@ -307,6 +307,17 @@ pub fn client(version: Version) -> HttpClient {
+     b.pool_max_idle_per_host(0).build_http()
+ }
+ 
++/// Client without the idle-pool override (the body shared by `text_routes`
++/// and `transport`).
++pub fn client_default(version: Version) -> HttpClient {
++    let mut b = Client::builder(TokioExecutor::new());
++    if version == Version::HTTP_2 {
++        b.http2_only(true);
++    }
++    b.build_http()
++}
++
++
+ pub fn get(addr: SocketAddr, path: &str) -> Request<Full<Bytes>> {
+     Request::builder()
+         .method(Method::GET)
+diff --git a/crates/om-server/tests/text_routes.rs b/crates/om-server/tests/text_routes.rs
+index f93e287..e005f66 100644
+--- a/crates/om-server/tests/text_routes.rs
++++ b/crates/om-server/tests/text_routes.rs
+@@ -39,6 +39,9 @@ use tokio::net::TcpListener;
+ use tokio::sync::oneshot;
+ use tokio::task::JoinHandle;
+ 
++mod common;
++use common::client_default as client;
++
+ type HttpClient = Client<HttpConnector, Full<Bytes>>;
+ 
+ const WAIT: Duration = Duration::from_secs(10);
+@@ -74,14 +77,6 @@ async fn start(engine: EngineHandle, cfg: ServerConfig) -> Running {
+     }
+ }
+ 
+-fn client(version: Version) -> HttpClient {
+-    let mut b = Client::builder(TokioExecutor::new());
+-    if version == Version::HTTP_2 {
+-        b.http2_only(true);
+-    }
+-    b.build_http()
+-}
+-
+ fn post(addr: SocketAddr, path: &str, body: &str) -> Request<Full<Bytes>> {
+     Request::builder()
+         .method(Method::POST)
+diff --git a/crates/om-server/tests/transport.rs b/crates/om-server/tests/transport.rs
+index 0c518e3..a09c761 100644
+--- a/crates/om-server/tests/transport.rs
++++ b/crates/om-server/tests/transport.rs
+@@ -25,6 +25,9 @@ use tokio::net::TcpListener;
+ use tokio::sync::{mpsc, oneshot};
+ use tokio::task::JoinHandle;
+ 
++mod common;
++use common::client_default as client;
++
+ type HttpClient = Client<HttpConnector, Full<Bytes>>;
+ 
+ const WAIT: Duration = Duration::from_secs(10);
+@@ -59,14 +62,6 @@ async fn start(engine: EngineHandle, cfg: ServerConfig) -> Running {
+     }
+ }
+ 
+-fn client(version: Version) -> HttpClient {
+-    let mut b = Client::builder(TokioExecutor::new());
+-    if version == Version::HTTP_2 {
+-        b.http2_only(true);
+-    }
+-    b.build_http()
+-}
+-
+ fn get(addr: SocketAddr, path: &str) -> Request<Full<Bytes>> {
+     Request::builder()
+         .method(Method::GET)

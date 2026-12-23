@@ -1,0 +1,30 @@
+diff --git a/crates/om-server/tests/transport.rs b/crates/om-server/tests/transport.rs
+index 0c518e3..35718c2 100644
+--- a/crates/om-server/tests/transport.rs
++++ b/crates/om-server/tests/transport.rs
+@@ -11,6 +11,10 @@
+ //! 2026-12-12, "Add om-server: HTTP/1.1 and HTTP/2 edge with streamed
+ //! tokens").
+ 
++mod common;
++
++use common::get;
++
+ use bytes::Bytes;
+ use http_body_util::{BodyExt, Full};
+ use hyper::{Method, Request, StatusCode, Version};
+@@ -67,14 +71,6 @@ fn client(version: Version) -> HttpClient {
+     b.build_http()
+ }
+ 
+-fn get(addr: SocketAddr, path: &str) -> Request<Full<Bytes>> {
+-    Request::builder()
+-        .method(Method::GET)
+-        .uri(format!("http://{addr}{path}"))
+-        .body(Full::default())
+-        .unwrap()
+-}
+-
+ fn post(addr: SocketAddr, path: &str, body: &str) -> Request<Full<Bytes>> {
+     Request::builder()
+         .method(Method::POST)

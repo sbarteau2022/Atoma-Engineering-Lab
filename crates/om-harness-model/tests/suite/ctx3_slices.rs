@@ -11,57 +11,22 @@
 //! Provenance: written in this repository (packet CTX-3, 2026-12-19). No
 //! code from other repositories; every file below is written by the test.
 
+use super::common::om_loop_args as om_loop;
 use super::common::*;
 use om_harness::agent::slice::Manifest;
 use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
 use om_harness_model::DirWorkspace;
-use om_ir::harness::Digest32;
 use om_ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, Exclusion, LoopPlan, PathFault, SliceRef,
 };
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 const TASK: &str = "Add the packet to the ledger.";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
-fn om_loop(args: &[&str]) -> Output {
-    Command::new(recorder_path())
-        .args(args)
-        .output()
-        .expect("om-loop did not start")
-}
-
-fn ok(result: &Output) -> String {
-    assert!(
-        result.status.success(),
-        "status={} stdout={} stderr={}",
-        result.status,
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stdout.clone()).unwrap()
-}
-
-fn refused(result: &Output, code: i32) -> String {
-    assert_eq!(
-        result.status.code(),
-        Some(code),
-        "stdout={} stderr={}",
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stderr.clone()).unwrap()
-}
-
 fn s(p: &Path) -> &str {
     p.to_str().unwrap()
-}
-
-fn write(root: &Path, path: &str, text: &str) {
-    let full = root.join(path);
-    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-    std::fs::write(full, text).unwrap();
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -106,7 +71,7 @@ fn manifest(root: &Path, out: &Path, extra: &[&str]) -> (String, String) {
     ];
     args.extend_from_slice(extra);
     args.push(s(out));
-    let printed = ok(&om_loop(&args));
+    let printed = ok_stdout(&om_loop(&args));
     (std::fs::read_to_string(out).unwrap(), printed)
 }
 
@@ -174,7 +139,7 @@ fn the_shared_ledger_and_test_list_are_refused_then_seams() {
     );
 
     let owns = decomposition(&dir, "owns.decomp", &base, A_OWNS);
-    let check = ok(&om_loop(&["slice", "check", s(&owns), s(&base_path)]));
+    let check = ok_stdout(&om_loop(&["slice", "check", s(&owns), s(&base_path)]));
     let m = Manifest::parse(base.as_bytes()).unwrap();
     let key = |p: &str| m.get(p.as_bytes()).unwrap().key;
     assert!(
@@ -214,7 +179,7 @@ fn the_shared_ledger_and_test_list_are_refused_then_seams() {
     write(&sub_a, "ledger.md", "# ledger\n- packet zero\n- packet a\n");
     let (a_text, _) = manifest(&sub_a, &dir.path().join("a.manifest"), &[]);
     let a = Manifest::parse(a_text.as_bytes()).unwrap();
-    let merged = ok(&om_loop(&[
+    let merged = ok_stdout(&om_loop(&[
         "slice",
         "merge",
         s(&owns),
@@ -268,7 +233,7 @@ fn h_sl_4_the_merge_equals_the_submissions_applied_on_disk() {
         apply(&sub, edits);
         let out = dir.path().join(format!("{name}.manifest"));
         manifest(&sub, &out, &[]);
-        let submit = ok(&om_loop(&[
+        let submit = ok_stdout(&om_loop(&[
             "slice",
             "submit",
             s(&owns),
@@ -284,7 +249,7 @@ fn h_sl_4_the_merge_equals_the_submissions_applied_on_disk() {
     }
     let mut args = vec!["slice", "merge", s(&owns), s(&base_path)];
     args.extend(subs.iter().map(String::as_str));
-    let merged = ok(&om_loop(&args));
+    let merged = ok_stdout(&om_loop(&args));
     let (summary, merged_text) = merged.split_once("== merged manifest\n").unwrap();
 
     let applied = dir.path().join("applied");
@@ -311,13 +276,13 @@ fn h_sl_4_the_merge_equals_the_submissions_applied_on_disk() {
     let (again, _) = manifest(&elsewhere, &dir.path().join("again.manifest"), &[]);
     assert_eq!(again, base);
     assert_eq!(
-        ok(&om_loop(&[
+        ok_stdout(&om_loop(&[
             "slice",
             "check",
             s(&owns),
             s(&dir.path().join("again.manifest"))
         ])),
-        ok(&om_loop(&["slice", "check", s(&owns), s(&base_path)]))
+        ok_stdout(&om_loop(&["slice", "check", s(&owns), s(&base_path)]))
     );
 }
 
@@ -325,15 +290,6 @@ fn h_sl_4_the_merge_equals_the_submissions_applied_on_disk() {
 
 fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
-}
-
-fn hex(text: &str) -> Digest32 {
-    let text = text.trim();
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
-    }
-    Digest32(out)
 }
 
 /// H-SL-5 through the command: a run under `--slice` carries the slice the
@@ -348,11 +304,11 @@ fn h_sl_5_a_run_under_slice_reads_only_its_slice() {
     let base_path = dir.path().join("base.manifest");
     let (base, _) = manifest(&root, &base_path, &[]);
     let owns = decomposition(&dir, "owns.decomp", &base, A_OWNS);
-    let check = ok(&om_loop(&["slice", "check", s(&owns), s(&base_path)]));
+    let check = ok_stdout(&om_loop(&["slice", "check", s(&owns), s(&base_path)]));
     let b_digest = check
         .lines()
         .find_map(|l| l.strip_prefix("slice packet-b sha256="))
-        .map(|rest| hex(&rest[..64]))
+        .map(|rest| hex_unchecked(&rest[..64]))
         .unwrap();
     let peer = Peer::start(&[
         &json_call("c1", "file_read", serde_json::json!({"path": "ledger.md"})),
@@ -388,7 +344,7 @@ fn h_sl_5_a_run_under_slice_reads_only_its_slice() {
         "--slice-name",
         "packet-b",
     ];
-    ok(&run(&slice_flags, &out));
+    ok_stdout(&run(&slice_flags, &out));
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
     assert!(text.contains("outcome: Finished"), "{text}");
     assert!(text.contains("replay: the same chain"), "{text}");
@@ -405,7 +361,7 @@ fn h_sl_5_a_run_under_slice_reads_only_its_slice() {
         slice.boundary,
         [b"ledger.md".to_vec(), b"tests/suite/main.rs".to_vec()]
     );
-    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+    let head = hex_unchecked(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
     let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head);

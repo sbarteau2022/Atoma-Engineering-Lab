@@ -6,15 +6,7 @@
 use crate::common::*;
 use om_harness::{DeliverableStore, DirStore};
 use om_ir::harness::Digest32;
-use om_ir::OmError;
 use std::fs;
-
-fn refusal(e: OmError) -> String {
-    match e {
-        OmError::Refused(text) => text,
-        other => panic!("expected a refusal, got {other:?}"),
-    }
-}
 
 #[test]
 fn bytes_come_back_under_the_sha256_they_were_stored_by() {

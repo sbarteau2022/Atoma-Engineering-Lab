@@ -1,0 +1,72 @@
+diff --git a/crates/om-regulator/src/receipt.rs b/crates/om-regulator/src/receipt.rs
+index 41bd2bd..93ce109 100644
+--- a/crates/om-regulator/src/receipt.rs
++++ b/crates/om-regulator/src/receipt.rs
+@@ -238,21 +238,7 @@ impl RegulatorLog {
+         out
+     }
+ 
+-    /// Reads a log back and accepts it only if all of these hold. Every
+-    /// refusal names the receipt index (counted from 0) or the byte offset.
+-    ///
+-    /// - the bytes are a well-formed log (kind, version, policy, frames, no
+-    ///   trailing byte);
+-    /// - every stored digest is the SHA-256 of its body;
+-    /// - every body decodes, its `seq` is its index, its `prev` is the digest
+-    ///   of the receipt before it (zero for the first), and its policy digest
+-    ///   is the digest of the policy in the header;
+-    /// - the last digest equals `expected_head`.
+-    ///
+-    /// The last check is what makes the others mean something: a log rebuilt
+-    /// to be self-consistent still has a head, and the caller holds the real
+-    /// one.
+-    pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<RegulatorLog, OmError> {
++    fn decode_header(bytes: &[u8]) -> Result<(Policy, Digest32, usize), OmError> {
+         let magic = LOG_MAGIC.len();
+         let fixed = magic + 2 + 2;
+         if bytes.len() < fixed {
+@@ -287,8 +273,16 @@ impl RegulatorLog {
+         let policy = Policy::decode(policy_bytes, policy_at)?;
+         let want_policy = sha256(policy_bytes);
+ 
++        Ok((policy, want_policy, policy_at + policy_len))
++    }
++
++    fn decode_frames(
++        bytes: &[u8],
++        start: usize,
++        want_policy: Digest32,
++    ) -> Result<Vec<Receipt>, OmError> {
+         let mut receipts: Vec<Receipt> = Vec::new();
+-        let mut pos = policy_at + policy_len;
++        let mut pos = start;
+         while pos < bytes.len() {
+             let index = receipts.len();
+             let frame_at = pos;
+@@ -366,6 +360,26 @@ impl RegulatorLog {
+             pos = digest_at + 32;
+         }
+ 
++        Ok(receipts)
++    }
++
++    /// Reads a log back and accepts it only if all of these hold. Every
++    /// refusal names the receipt index (counted from 0) or the byte offset.
++    ///
++    /// - the bytes are a well-formed log (kind, version, policy, frames, no
++    ///   trailing byte);
++    /// - every stored digest is the SHA-256 of its body;
++    /// - every body decodes, its `seq` is its index, its `prev` is the digest
++    ///   of the receipt before it (zero for the first), and its policy digest
++    ///   is the digest of the policy in the header;
++    /// - the last digest equals `expected_head`.
++    ///
++    /// The last check is what makes the others mean something: a log rebuilt
++    /// to be self-consistent still has a head, and the caller holds the real
++    /// one.
++    pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<RegulatorLog, OmError> {
++        let (policy, want_policy, pos) = Self::decode_header(bytes)?;
++        let receipts = Self::decode_frames(bytes, pos, want_policy)?;
+         let log = RegulatorLog {
+             policy,
+             policy_digest: want_policy,

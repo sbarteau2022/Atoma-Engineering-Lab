@@ -1,0 +1,6 @@
+diff_files 3 insertions_deletions  3 files changed, 17 insertions(+), 16 deletions(-)
+PASS cargo check -p om-server --all-targets
+PASS cargo test -p om-server
+FAIL cargo clippy -p om-server --all-targets -- -D warnings
+FAIL cargo fmt -p om-server -- --check
+definitions_after 0 of 2 files

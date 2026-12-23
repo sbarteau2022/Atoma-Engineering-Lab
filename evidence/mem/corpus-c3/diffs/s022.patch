@@ -1,0 +1,736 @@
+diff --git a/crates/om-harness-model/src/main.rs b/crates/om-harness-model/src/main.rs
+index 9bb164e..e8e6dca 100644
+--- a/crates/om-harness-model/src/main.rs
++++ b/crates/om-harness-model/src/main.rs
+@@ -537,54 +537,106 @@ fn usage(why: &str) -> ExitCode {
+     ExitCode::from(2)
+ }
+ 
+-fn parse_args() -> Result<Args, String> {
+-    let mut endpoint = None;
+-    let mut model = None;
+-    let mut out = None;
+-    let mut task = None;
+-    let mut context_window = None;
+-    let mut api_key_env = None;
+-    let mut tokens = None;
+-    let mut max_turns = 30u32;
+-    let mut max_tool_calls = 200u32;
+-    let mut wall_seconds = 600u64;
+-    let mut model_call_seconds = 300u64;
+-    let mut max_output_tokens = None;
+-    let mut temperature_milli = 0u16;
+-    let mut seed = None;
+-    let mut cancel_file = None;
+-    let mut no_executor = false;
+-    let mut no_lane = false;
+-    let mut archive_trigger: Option<u16> = None;
+-    let mut archive_keep: Option<u32> = None;
+-    let mut verifier = None;
+-    let mut mcp_server: Option<PathBuf> = None;
+-    let mut mcp_sha256 = None;
+-    let mut mcp_tools: Vec<String> = Vec::new();
+-    let mut judges: Vec<Judge> = Vec::new();
+-    let mut campaign = None;
+-    let mut hooks = false;
+-    let mut legacy_history = false;
+-    let mut pre_live_plan = false;
+-    let mut summary_grace_seconds: Option<u64> = None;
+-    let mut build_tools: Vec<String> = Vec::new();
+-    let mut stall_limit = None;
+-    let mut memory_dir: Option<PathBuf> = None;
+-    let mut recall_k: Option<u32> = None;
+-    let mut reset_trigger: Option<u16> = None;
+-    let mut reset_budget: Option<u16> = None;
+-    let mut readback_limit: Option<u32> = None;
+-    let mut workspace_dir: Option<PathBuf> = None;
+-    let mut workspace_commit: Option<Vec<u8>> = None;
+-    let mut excludes: Vec<Exclusion> = Vec::new();
+-    let mut no_default_excludes = false;
+-    let mut slice_file: Option<PathBuf> = None;
+-    let mut slice_name: Option<Vec<u8>> = None;
+-    let mut graph_depth: Option<u32> = None;
+-    let mut graph_file_budget: Option<u16> = None;
+-    let mut turns: Option<PathBuf> = None;
+-    let mut code = false;
+-    let mut code_max_seams: Option<u32> = None;
++struct RawArgs {
++    endpoint: Option<String>,
++    model: Option<String>,
++    out: Option<PathBuf>,
++    task: Option<PathBuf>,
++    context_window: Option<u32>,
++    api_key_env: Option<String>,
++    tokens: Option<TokenCeiling>,
++    max_turns: u32,
++    max_tool_calls: u32,
++    wall_seconds: u64,
++    model_call_seconds: u64,
++    max_output_tokens: Option<u32>,
++    temperature_milli: u16,
++    seed: Option<u64>,
++    cancel_file: Option<PathBuf>,
++    no_executor: bool,
++    no_lane: bool,
++    archive_trigger: Option<u16>,
++    archive_keep: Option<u32>,
++    verifier: Option<Vec<u8>>,
++    mcp_server: Option<PathBuf>,
++    mcp_sha256: Option<Digest32>,
++    mcp_tools: Vec<String>,
++    judges: Vec<Judge>,
++    campaign: Option<String>,
++    hooks: bool,
++    legacy_history: bool,
++    pre_live_plan: bool,
++    summary_grace_seconds: Option<u64>,
++    build_tools: Vec<String>,
++    stall_limit: Option<u32>,
++    memory_dir: Option<PathBuf>,
++    recall_k: Option<u32>,
++    reset_trigger: Option<u16>,
++    reset_budget: Option<u16>,
++    readback_limit: Option<u32>,
++    workspace_dir: Option<PathBuf>,
++    workspace_commit: Option<Vec<u8>>,
++    excludes: Vec<Exclusion>,
++    no_default_excludes: bool,
++    slice_file: Option<PathBuf>,
++    slice_name: Option<Vec<u8>>,
++    graph_depth: Option<u32>,
++    graph_file_budget: Option<u16>,
++    turns: Option<PathBuf>,
++    code: bool,
++    code_max_seams: Option<u32>,
++}
++
++fn parse_cli_args() -> Result<RawArgs, String> {
++    let mut raw = RawArgs {
++        endpoint: None,
++        model: None,
++        out: None,
++        task: None,
++        context_window: None,
++        api_key_env: None,
++        tokens: None,
++        max_turns: 30u32,
++        max_tool_calls: 200u32,
++        wall_seconds: 600u64,
++        model_call_seconds: 300u64,
++        max_output_tokens: None,
++        temperature_milli: 0u16,
++        seed: None,
++        cancel_file: None,
++        no_executor: false,
++        no_lane: false,
++        archive_trigger: None,
++        archive_keep: None,
++        verifier: None,
++        mcp_server: None,
++        mcp_sha256: None,
++        mcp_tools: Vec::new(),
++        judges: Vec::new(),
++        campaign: None,
++        hooks: false,
++        legacy_history: false,
++        pre_live_plan: false,
++        summary_grace_seconds: None,
++        build_tools: Vec::new(),
++        stall_limit: None,
++        memory_dir: None,
++        recall_k: None,
++        reset_trigger: None,
++        reset_budget: None,
++        readback_limit: None,
++        workspace_dir: None,
++        workspace_commit: None,
++        excludes: Vec::new(),
++        no_default_excludes: false,
++        slice_file: None,
++        slice_name: None,
++        graph_depth: None,
++        graph_file_budget: None,
++        turns: None,
++        code: false,
++        code_max_seams: None,
++    };
+     let mut it = std::env::args().skip(1);
+     while let Some(a) = it.next() {
+         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
+@@ -593,44 +645,47 @@ fn parse_args() -> Result<Args, String> {
+                 .map_err(|_| format!("{name} needs a number, got {v:?}"))
+         }
+         match a.as_str() {
+-            "--endpoint" => endpoint = Some(value("--endpoint")?),
+-            "--model" => model = Some(value("--model")?),
+-            "--out" => out = Some(PathBuf::from(value("--out")?)),
++            "--endpoint" => raw.endpoint = Some(value("--endpoint")?),
++            "--model" => raw.model = Some(value("--model")?),
++            "--out" => raw.out = Some(PathBuf::from(value("--out")?)),
+             "--context-window" => {
+-                context_window = Some(num("--context-window", value("--context-window")?)?)
++                raw.context_window = Some(num("--context-window", value("--context-window")?)?)
+             }
+-            "--api-key-env" => api_key_env = Some(value("--api-key-env")?),
++            "--api-key-env" => raw.api_key_env = Some(value("--api-key-env")?),
+             "--token-ceiling" => {
+                 let n: u64 = num("--token-ceiling", value("--token-ceiling")?)?;
+-                tokens = Some(TokenCeiling::Limit(n));
++                raw.tokens = Some(TokenCeiling::Limit(n));
+             }
+-            "--tokens-unlimited" => tokens = Some(TokenCeiling::Unlimited),
+-            "--max-turns" => max_turns = num("--max-turns", value("--max-turns")?)?,
++            "--tokens-unlimited" => raw.tokens = Some(TokenCeiling::Unlimited),
++            "--max-turns" => raw.max_turns = num("--max-turns", value("--max-turns")?)?,
+             "--max-tool-calls" => {
+-                max_tool_calls = num("--max-tool-calls", value("--max-tool-calls")?)?
++                raw.max_tool_calls = num("--max-tool-calls", value("--max-tool-calls")?)?
+             }
+-            "--wall-seconds" => wall_seconds = num("--wall-seconds", value("--wall-seconds")?)?,
++            "--wall-seconds" => raw.wall_seconds = num("--wall-seconds", value("--wall-seconds")?)?,
+             "--model-call-seconds" => {
+-                model_call_seconds = num("--model-call-seconds", value("--model-call-seconds")?)?
++                raw.model_call_seconds =
++                    num("--model-call-seconds", value("--model-call-seconds")?)?
+             }
+             "--max-output-tokens" => {
+-                max_output_tokens = Some(num("--max-output-tokens", value("--max-output-tokens")?)?)
++                raw.max_output_tokens =
++                    Some(num("--max-output-tokens", value("--max-output-tokens")?)?)
+             }
+             "--temperature-milli" => {
+-                temperature_milli = num("--temperature-milli", value("--temperature-milli")?)?
++                raw.temperature_milli = num("--temperature-milli", value("--temperature-milli")?)?
+             }
+-            "--seed" => seed = Some(num("--seed", value("--seed")?)?),
+-            "--no-executor" => no_executor = true,
+-            "--no-lane" => no_lane = true,
+-            "--cancel-file" => cancel_file = Some(PathBuf::from(value("--cancel-file")?)),
++            "--seed" => raw.seed = Some(num("--seed", value("--seed")?)?),
++            "--no-executor" => raw.no_executor = true,
++            "--no-lane" => raw.no_lane = true,
++            "--cancel-file" => raw.cancel_file = Some(PathBuf::from(value("--cancel-file")?)),
+             "--archive-trigger-permille" => {
+-                archive_trigger = Some(num(
++                raw.archive_trigger = Some(num(
+                     "--archive-trigger-permille",
+                     value("--archive-trigger-permille")?,
+                 )?)
+             }
+             "--archive-keep-turns" => {
+-                archive_keep = Some(num("--archive-keep-turns", value("--archive-keep-turns")?)?)
++                raw.archive_keep =
++                    Some(num("--archive-keep-turns", value("--archive-keep-turns")?)?)
+             }
+             "--verifier" => {
+                 let name = value("--verifier")?;
+@@ -639,159 +694,183 @@ fn parse_args() -> Result<Args, String> {
+                         "no finish checker is called {name:?}; the one built is engineering_verify"
+                     ));
+                 }
+-                verifier = Some(name.into_bytes());
++                raw.verifier = Some(name.into_bytes());
+             }
+-            "--mcp-server" => mcp_server = Some(PathBuf::from(value("--mcp-server")?)),
++            "--mcp-server" => raw.mcp_server = Some(PathBuf::from(value("--mcp-server")?)),
+             "--mcp-server-sha256" => {
+-                mcp_sha256 = Some(digest_hex(
++                raw.mcp_sha256 = Some(digest_hex(
+                     "--mcp-server-sha256",
+                     &value("--mcp-server-sha256")?,
+                 )?)
+             }
+             "--mcp-tool" => {
+                 let name = value("--mcp-tool")?;
+-                if mcp_tools.contains(&name) {
++                if raw.mcp_tools.contains(&name) {
+                     return Err(format!("--mcp-tool {name} is named twice"));
+                 }
+-                mcp_tools.push(name);
++                raw.mcp_tools.push(name);
+             }
+             "--judge" => {
+                 let judge = Judge::parse(&value("--judge")?)?;
+-                if judges.contains(&judge) {
++                if raw.judges.contains(&judge) {
+                     return Err(format!("--judge {} is named twice", judge.name()));
+                 }
+-                judges.push(judge);
++                raw.judges.push(judge);
+             }
+-            "--campaign" => campaign = Some(value("--campaign")?),
+-            "--hooks" => hooks = true,
+-            "--legacy-history" => legacy_history = true,
+-            "--pre-live-plan" => pre_live_plan = true,
++            "--campaign" => raw.campaign = Some(value("--campaign")?),
++            "--hooks" => raw.hooks = true,
++            "--legacy-history" => raw.legacy_history = true,
++            "--pre-live-plan" => raw.pre_live_plan = true,
+             "--summary-grace-seconds" => {
+-                summary_grace_seconds = Some(num(
++                raw.summary_grace_seconds = Some(num(
+                     "--summary-grace-seconds",
+                     value("--summary-grace-seconds")?,
+                 )?)
+             }
+             "--build-tool" => {
+                 let name = value("--build-tool")?;
+-                if build_tools.contains(&name) {
++                if raw.build_tools.contains(&name) {
+                     return Err(format!("--build-tool {name} is named twice"));
+                 }
+-                build_tools.push(name);
++                raw.build_tools.push(name);
++            }
++            "--stall-limit" => {
++                raw.stall_limit = Some(num("--stall-limit", value("--stall-limit")?)?)
+             }
+-            "--stall-limit" => stall_limit = Some(num("--stall-limit", value("--stall-limit")?)?),
+-            "--memory" => memory_dir = Some(PathBuf::from(value("--memory")?)),
++            "--memory" => raw.memory_dir = Some(PathBuf::from(value("--memory")?)),
+             "--memory-recall-k" => {
+-                recall_k = Some(num("--memory-recall-k", value("--memory-recall-k")?)?)
++                raw.recall_k = Some(num("--memory-recall-k", value("--memory-recall-k")?)?)
+             }
+             "--reset-trigger-permille" => {
+-                reset_trigger = Some(num(
++                raw.reset_trigger = Some(num(
+                     "--reset-trigger-permille",
+                     value("--reset-trigger-permille")?,
+                 )?)
+             }
+             "--reset-budget-permille" => {
+-                reset_budget = Some(num(
++                raw.reset_budget = Some(num(
+                     "--reset-budget-permille",
+                     value("--reset-budget-permille")?,
+                 )?)
+             }
+             "--readback-limit" => {
+-                readback_limit = Some(num("--readback-limit", value("--readback-limit")?)?)
++                raw.readback_limit = Some(num("--readback-limit", value("--readback-limit")?)?)
+             }
+-            "--workspace" => workspace_dir = Some(PathBuf::from(value("--workspace")?)),
++            "--workspace" => raw.workspace_dir = Some(PathBuf::from(value("--workspace")?)),
+             "--workspace-commit" => {
+-                workspace_commit = Some(commit_hex(&value("--workspace-commit")?)?)
++                raw.workspace_commit = Some(commit_hex(&value("--workspace-commit")?)?)
+             }
+             "--workspace-exclude" | "--workspace-exclude-name" => {
+                 let flag = a.clone();
+-                excludes.push(exclusion_flag(&flag, value(&flag)?)?)
++                raw.excludes.push(exclusion_flag(&flag, value(&flag)?)?)
++            }
++            "--workspace-no-default-excludes" => raw.no_default_excludes = true,
++            "--slice" => raw.slice_file = Some(PathBuf::from(value("--slice")?)),
++            "--slice-name" => raw.slice_name = Some(value("--slice-name")?.into_bytes()),
++            "--graph-depth" => {
++                raw.graph_depth = Some(num("--graph-depth", value("--graph-depth")?)?)
+             }
+-            "--workspace-no-default-excludes" => no_default_excludes = true,
+-            "--slice" => slice_file = Some(PathBuf::from(value("--slice")?)),
+-            "--slice-name" => slice_name = Some(value("--slice-name")?.into_bytes()),
+-            "--graph-depth" => graph_depth = Some(num("--graph-depth", value("--graph-depth")?)?),
+             "--graph-file-budget-permille" => {
+-                graph_file_budget = Some(num(
++                raw.graph_file_budget = Some(num(
+                     "--graph-file-budget-permille",
+                     value("--graph-file-budget-permille")?,
+                 )?)
+             }
+-            "--code" => code = true,
++            "--code" => raw.code = true,
+             "--code-max-seams" => {
+-                code_max_seams = Some(num("--code-max-seams", value("--code-max-seams")?)?)
++                raw.code_max_seams = Some(num("--code-max-seams", value("--code-max-seams")?)?)
+             }
+             "--turns" => {
+-                if turns.replace(PathBuf::from(value("--turns")?)).is_some() {
++                if raw
++                    .turns
++                    .replace(PathBuf::from(value("--turns")?))
++                    .is_some()
++                {
+                     return Err("--turns is given twice".to_string());
+                 }
+             }
+             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
+             other => {
+-                if task.replace(PathBuf::from(other)).is_some() {
++                if raw.task.replace(PathBuf::from(other)).is_some() {
+                     return Err("more than one task file".to_string());
+                 }
+             }
+         }
+     }
+-    let archive = match (archive_trigger, archive_keep) {
+-        (None, None) => None,
+-        (Some(trigger), Some(keep)) => Some((trigger, keep)),
+-        (Some(_), None) => {
+-            return Err("--archive-trigger-permille needs --archive-keep-turns".to_string())
+-        }
+-        (None, Some(_)) => {
+-            return Err("--archive-keep-turns needs --archive-trigger-permille".to_string())
+-        }
+-    };
+-    let mcp = match (mcp_server, mcp_sha256) {
+-        (None, None) if mcp_tools.is_empty() => None,
+-        (Some(program), Some(sha256)) if !mcp_tools.is_empty() => Some(McpArgs {
++    Ok(raw)
++}
++
++fn combine_archive(trigger: Option<u16>, keep: Option<u32>) -> Result<Option<(u16, u32)>, String> {
++    match (trigger, keep) {
++        (None, None) => Ok(None),
++        (Some(trigger), Some(keep)) => Ok(Some((trigger, keep))),
++        (Some(_), None) => Err("--archive-trigger-permille needs --archive-keep-turns".to_string()),
++        (None, Some(_)) => Err("--archive-keep-turns needs --archive-trigger-permille".to_string()),
++    }
++}
++
++fn combine_mcp(
++    server: Option<PathBuf>,
++    sha: Option<Digest32>,
++    tools: Vec<String>,
++) -> Result<Option<McpArgs>, String> {
++    match (server, sha) {
++        (None, None) if tools.is_empty() => Ok(None),
++        (Some(program), Some(sha256)) if !tools.is_empty() => Ok(Some(McpArgs {
+             program,
+             sha256,
+-            tools: mcp_tools,
+-        }),
+-        (Some(_), Some(_)) => return Err("--mcp-server needs at least one --mcp-tool".to_string()),
+-        (Some(_), None) => {
+-            return Err(
+-                "--mcp-server needs --mcp-server-sha256, the digest of the program file"
+-                    .to_string(),
+-            )
+-        }
+-        (None, _) => return Err("--mcp-server-sha256 and --mcp-tool need --mcp-server".to_string()),
+-    };
+-    if stall_limit.is_some() && verifier.is_none() {
+-        return Err(
+-            "--stall-limit needs --verifier: the verifier is the gate an attempt is measured at"
+-                .to_string(),
+-        );
++            tools,
++        })),
++        (Some(_), Some(_)) => Err("--mcp-server needs at least one --mcp-tool".to_string()),
++        (Some(_), None) => Err(
++            "--mcp-server needs --mcp-server-sha256, the digest of the program file".to_string(),
++        ),
++        (None, _) => Err("--mcp-server-sha256 and --mcp-tool need --mcp-server".to_string()),
+     }
+-    let memory = match (memory_dir, recall_k) {
+-        (None, None) => None,
+-        (None, Some(_)) => return Err("--memory-recall-k needs --memory".to_string()),
+-        (Some(dir), k) => Some((dir, k.unwrap_or(DEFAULT_RECALL_K))),
+-    };
+-    let reset = match reset_trigger {
+-        None if reset_budget.is_some() => {
+-            return Err("--reset-budget-permille needs --reset-trigger-permille".to_string())
+-        }
+-        None if readback_limit.is_some() => {
+-            return Err("--readback-limit needs --reset-trigger-permille".to_string())
++}
++
++fn combine_memory(dir: Option<PathBuf>, k: Option<u32>) -> Result<Option<(PathBuf, u32)>, String> {
++    match (dir, k) {
++        (None, None) => Ok(None),
++        (None, Some(_)) => Err("--memory-recall-k needs --memory".to_string()),
++        (Some(dir), k) => Ok(Some((dir, k.unwrap_or(DEFAULT_RECALL_K)))),
++    }
++}
++
++fn combine_reset(
++    trigger: Option<u16>,
++    budget: Option<u16>,
++    readback: Option<u32>,
++    archive: &Option<(u16, u32)>,
++) -> Result<Option<ResetPolicy>, String> {
++    match trigger {
++        None if budget.is_some() => {
++            Err("--reset-budget-permille needs --reset-trigger-permille".to_string())
+         }
+-        None => None,
+-        Some(_) if archive.is_some() => {
+-            return Err(
+-                "--reset-trigger-permille and --archive-trigger-permille each replace the history their own way; give one"
+-                    .to_string(),
+-            )
++        None if readback.is_some() => {
++            Err("--readback-limit needs --reset-trigger-permille".to_string())
+         }
+-        Some(trigger_permille) => Some(ResetPolicy {
++        None => Ok(None),
++        Some(_) if archive.is_some() => Err(
++            "--reset-trigger-permille and --archive-trigger-permille each replace the history their own way; give one"
++                .to_string(),
++        ),
++        Some(trigger_permille) => Ok(Some(ResetPolicy {
+             trigger_permille,
+-            budget_permille: reset_budget.unwrap_or(DEFAULT_RESET_BUDGET_PERMILLE),
+-            readback_limit: readback_limit.unwrap_or(DEFAULT_READBACK_LIMIT),
+-        }),
+-    };
+-    if workspace_dir.is_none() && (!excludes.is_empty() || no_default_excludes) {
++            budget_permille: budget.unwrap_or(DEFAULT_RESET_BUDGET_PERMILLE),
++            readback_limit: readback.unwrap_or(DEFAULT_READBACK_LIMIT),
++        })),
++    }
++}
++
++#[allow(clippy::type_complexity)]
++fn combine_workspace(
++    dir: Option<PathBuf>,
++    commit: Option<Vec<u8>>,
++    excludes: Vec<Exclusion>,
++    no_default_excludes: bool,
++) -> Result<Option<(PathBuf, Vec<u8>, Vec<Exclusion>)>, String> {
++    if dir.is_none() && (!excludes.is_empty() || no_default_excludes) {
+         return Err(
+             "--workspace-exclude, --workspace-exclude-name and --workspace-no-default-excludes need --workspace"
+                 .to_string(),
+@@ -799,116 +878,158 @@ fn parse_args() -> Result<Args, String> {
+     }
+     // Canonical: the default set unless dropped, sorted, each once.
+     let excludes = canonical_exclusions(excludes, no_default_excludes)?;
+-    let slice = match (slice_file, slice_name) {
+-        (None, None) => None,
+-        (Some(_), None) | (None, Some(_)) => {
+-            return Err("--slice and --slice-name each need the other".to_string())
++    match (dir, commit) {
++        (None, None) => Ok(None),
++        (Some(dir), Some(commit)) => Ok(Some((dir, commit, excludes))),
++        (Some(_), None) => {
++            Err("--workspace needs --workspace-commit, the commit every file key names".to_string())
+         }
+-        (Some(_), Some(_)) if workspace_dir.is_none() => {
+-            return Err(
+-                "--slice needs --workspace: a slice names the workspace's paths".to_string(),
+-            )
++        (None, Some(_)) => Err("--workspace-commit needs --workspace".to_string()),
++    }
++}
++
++fn combine_graph(
++    depth: Option<u32>,
++    budget: Option<u16>,
++    workspace: &Option<(PathBuf, Vec<u8>, Vec<Exclusion>)>,
++    reset: &Option<ResetPolicy>,
++) -> Result<Option<GraphPolicy>, String> {
++    match (depth, budget) {
++        (None, None) => Ok(None),
++        (None, Some(_)) => Err("--graph-file-budget-permille needs --graph-depth".to_string()),
++        (Some(_), _) if workspace.is_none() => Err(
++            "--graph-depth needs --workspace: the files it pins are the workspace's".to_string(),
++        ),
++        (Some(_), _) if reset.is_none() => Err(
++            "--graph-depth needs --reset-trigger-permille: the graph is handed in at a reset"
++                .to_string(),
++        ),
++        (Some(depth), budget) => Ok(Some(GraphPolicy {
++            depth,
++            file_budget_permille: budget.unwrap_or(DEFAULT_GRAPH_FILE_BUDGET_PERMILLE),
++        })),
++    }
++}
++
++fn combine_slice(
++    file: Option<PathBuf>,
++    name: Option<Vec<u8>>,
++    workspace: &Option<(PathBuf, Vec<u8>, Vec<Exclusion>)>,
++) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
++    match (file, name) {
++        (None, None) => Ok(None),
++        (Some(_), None) | (None, Some(_)) => {
++            Err("--slice and --slice-name each need the other".to_string())
+         }
+-        (Some(file), Some(name)) => Some((file, name)),
+-    };
+-    let workspace = match (workspace_dir, workspace_commit) {
+-        (None, None) => None,
+-        (Some(dir), Some(commit)) => Some((dir, commit, excludes)),
+-        (Some(_), None) => {
+-            return Err(
+-                "--workspace needs --workspace-commit, the commit every file key names".to_string(),
+-            )
++        (Some(_), Some(_)) if workspace.is_none() => {
++            Err("--slice needs --workspace: a slice names the workspace's paths".to_string())
+         }
+-        (None, Some(_)) => return Err("--workspace-commit needs --workspace".to_string()),
+-    };
+-    let graph =
+-        match (graph_depth, graph_file_budget) {
+-            (None, None) => None,
+-            (None, Some(_)) => {
+-                return Err("--graph-file-budget-permille needs --graph-depth".to_string())
+-            }
+-            (Some(_), _) if workspace.is_none() => {
+-                return Err(
+-                    "--graph-depth needs --workspace: the files it pins are the workspace's"
+-                        .to_string(),
+-                )
+-            }
+-            (Some(_), _) if reset.is_none() => return Err(
+-                "--graph-depth needs --reset-trigger-permille: the graph is handed in at a reset"
+-                    .to_string(),
+-            ),
+-            (Some(depth), budget) => Some(GraphPolicy {
+-                depth,
+-                file_budget_permille: budget.unwrap_or(DEFAULT_GRAPH_FILE_BUDGET_PERMILLE),
+-            }),
+-        };
++        (Some(file), Some(name)) => Ok(Some((file, name))),
++    }
++}
++
++fn combine_code(
++    code: bool,
++    max: Option<u32>,
++    workspace: &Option<(PathBuf, Vec<u8>, Vec<Exclusion>)>,
++    legacy: bool,
++) -> Result<Option<u32>, String> {
+     // Packet CODE-4: a symbol flag with no workspace, or under the history
+     // of plans 1 to 8, is refused here, before anything is opened.
+-    let code = match (code, code_max_seams) {
+-        (false, None) => None,
+-        (false, Some(_)) => return Err("--code-max-seams needs --code".to_string()),
+-        (true, _) if workspace.is_none() => {
+-            return Err(
+-                "--code needs --workspace: the code graph is of the workspace's files".to_string(),
+-            )
+-        }
+-        (true, _) if legacy_history => {
+-            return Err(
+-                "--code and --legacy-history: the symbol tools are of plan version 10, which keeps the prefix-stable history"
+-                    .to_string(),
+-            )
+-        }
+-        (true, max) => Some(max.unwrap_or(DEFAULT_CODE_MAX_SEAMS)),
+-    };
+-    let live_grace_millis = live_grace(legacy_history, pre_live_plan, summary_grace_seconds)?;
++    match (code, max) {
++        (false, None) => Ok(None),
++        (false, Some(_)) => Err("--code-max-seams needs --code".to_string()),
++        (true, _) if workspace.is_none() => Err(
++            "--code needs --workspace: the code graph is of the workspace's files".to_string(),
++        ),
++        (true, _) if legacy => Err(
++            "--code and --legacy-history: the symbol tools are of plan version 10, which keeps the prefix-stable history"
++                .to_string(),
++        ),
++        (true, max) => Ok(Some(max.unwrap_or(DEFAULT_CODE_MAX_SEAMS))),
++    }
++}
++
++fn parse_args() -> Result<Args, String> {
++    let raw = parse_cli_args()?;
++    if raw.stall_limit.is_some() && raw.verifier.is_none() {
++        return Err(
++            "--stall-limit needs --verifier: the verifier is the gate an attempt is measured at"
++                .to_string(),
++        );
++    }
++    let archive = combine_archive(raw.archive_trigger, raw.archive_keep)?;
++    let mcp = combine_mcp(raw.mcp_server, raw.mcp_sha256, raw.mcp_tools)?;
++    let memory = combine_memory(raw.memory_dir, raw.recall_k)?;
++    let reset = combine_reset(
++        raw.reset_trigger,
++        raw.reset_budget,
++        raw.readback_limit,
++        &archive,
++    )?;
++    let workspace = combine_workspace(
++        raw.workspace_dir,
++        raw.workspace_commit,
++        raw.excludes,
++        raw.no_default_excludes,
++    )?;
++    let graph = combine_graph(raw.graph_depth, raw.graph_file_budget, &workspace, &reset)?;
++    let slice = combine_slice(raw.slice_file, raw.slice_name, &workspace)?;
++    let code = combine_code(raw.code, raw.code_max_seams, &workspace, raw.legacy_history)?;
++    let live_grace_millis = live_grace(
++        raw.legacy_history,
++        raw.pre_live_plan,
++        raw.summary_grace_seconds,
++    )?;
+     // Sorted: the plan names its build tools in ascending order.
++    let mut build_tools = raw.build_tools;
+     build_tools.sort();
+-    if turns.is_some() && archive.is_some() {
++    if raw.turns.is_some() && archive.is_some() {
+         return Err(
+             "--turns and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
+                 .to_string(),
+         );
+     }
+-    if campaign.is_some() && judges.is_empty() {
++    if raw.campaign.is_some() && raw.judges.is_empty() {
+         return Err(
+             "--campaign names the campaign of the judged receipt; give a --judge".to_string(),
+         );
+     }
+     Ok(Args {
+-        endpoint: endpoint.ok_or("--endpoint is required")?,
+-        model: model.ok_or("--model is required")?,
+-        out: out.ok_or("--out is required")?,
+-        task: task.ok_or("a task file is required")?,
+-        context_window,
+-        api_key_env,
+-        tokens: tokens.ok_or(
++        endpoint: raw.endpoint.ok_or("--endpoint is required")?,
++        model: raw.model.ok_or("--model is required")?,
++        out: raw.out.ok_or("--out is required")?,
++        task: raw.task.ok_or("a task file is required")?,
++        context_window: raw.context_window,
++        api_key_env: raw.api_key_env,
++        tokens: raw.tokens.ok_or(
+             "state the token ceiling: --token-ceiling N, or --tokens-unlimited to say there is none",
+         )?,
+-        max_turns,
+-        max_tool_calls,
+-        wall_seconds,
+-        model_call_seconds,
+-        max_output_tokens,
+-        temperature_milli,
+-        seed,
+-        cancel_file,
+-        no_executor,
+-        no_lane,
++        max_turns: raw.max_turns,
++        max_tool_calls: raw.max_tool_calls,
++        wall_seconds: raw.wall_seconds,
++        model_call_seconds: raw.model_call_seconds,
++        max_output_tokens: raw.max_output_tokens,
++        temperature_milli: raw.temperature_milli,
++        seed: raw.seed,
++        cancel_file: raw.cancel_file,
++        no_executor: raw.no_executor,
++        no_lane: raw.no_lane,
+         archive,
+-        verifier,
++        verifier: raw.verifier,
+         mcp,
+-        judges,
+-        campaign,
+-        hooks,
++        judges: raw.judges,
++        campaign: raw.campaign,
++        hooks: raw.hooks,
+         build_tools,
+-        stall_limit,
++        stall_limit: raw.stall_limit,
+         memory,
+         reset,
+         workspace,
+         graph,
+         slice,
+-        turns,
+-        legacy_history,
++        turns: raw.turns,
++        legacy_history: raw.legacy_history,
+         code,
+         live_grace_millis,
+     })

@@ -9,6 +9,7 @@
 //! chained log, replay, engine binding").
 #![allow(dead_code)]
 
+use om_core::digest::tagged;
 use om_core::{Attach, GeometryExtras, Identity, ModelSource, RequestClose, StepDraft};
 use om_ir::core::{
     AdapterDigest, BandId, ElementTypes, Fact, KernelFamily, Launch, MathClass, NotReportedReason,
@@ -383,13 +384,6 @@ pub fn split(bytes: &[u8]) -> (Vec<u8>, Vec<Frame>) {
         at = p;
     }
     (bytes[..header_end].to_vec(), frames)
-}
-
-pub fn tagged(scheme: &str) -> Sha256 {
-    let mut h = Sha256::new();
-    h.update(scheme.as_bytes());
-    h.update([0u8]);
-    h
 }
 
 /// The file bytes and head of `frames` under `header`, links recomputed by an

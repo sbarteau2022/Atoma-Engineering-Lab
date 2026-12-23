@@ -281,6 +281,7 @@ use super::log::{LoopLog, LoopReceipt};
 use super::run::approach_digest;
 use super::shown;
 use super::workspace;
+pub use crate::digest::argv_digest;
 use crate::digest::sha256;
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
@@ -1167,18 +1168,6 @@ fn load<S: DeliverableStore + ?Sized>(
             format!("what={what}, digest={digest}, entry={}", at.seq),
         )
     })
-}
-
-/// The digest of an argument vector as the loop computes it: the count,
-/// then each argument as `u32` length and bytes.
-fn argv_digest(argv: &[Vec<u8>]) -> Digest32 {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&(argv.len() as u32).to_le_bytes());
-    for a in argv {
-        bytes.extend_from_slice(&(a.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(a);
-    }
-    sha256(&bytes)
 }
 
 /// The bytes of a call an executor was asked to make, rebuilt from the

@@ -1,0 +1,351 @@
+diff --git a/crates/om-harness/src/agent/run.rs b/crates/om-harness/src/agent/run.rs
+index 99f736e..b5ec1eb 100644
+--- a/crates/om-harness/src/agent/run.rs
++++ b/crates/om-harness/src/agent/run.rs
+@@ -608,35 +608,108 @@ fn open<'a, S: DeliverableStore + ?Sized>(
+         code,
+     } = ports;
+     let parts = plan.parts();
+-    let turn_port = match parts.policy.turns.as_ref().map(|t| &t.source) {
+-        // A port beside a plan that takes no turns from one is ambiguous
+-        // (which source answers?), so the run does not open.
+-        None | Some(TurnSource::Listed(_)) if turns.is_some() => {
+-            return Err(LoopAbort::unopened(refuse(
+-                "a turn port was given and the plan takes no user turns from a port (it lists them, or has no turn policy)",
+-                format!("turns={}", parts.policy.turns.is_some()),
+-            )))
+-        }
+-        None | Some(TurnSource::Listed(_)) => None,
++    let turn_port = open_turn_port(plan, turns)?;
++    let (identity, window) = open_model(model)?;
++    require_verifier(plan, verifier.as_deref())?;
++    let memory = open_memory(plan, memory)?;
++    let workspace = open_workspace(plan, workspace)?;
++    let code = open_code(plan, code)?;
++    let head = vec![
++        Message::System(parts.system.clone()),
++        Message::User(parts.task.clone()),
++    ];
++    let pinned = span_digest(&head).map_err(LoopAbort::unopened)?;
++    let (log, user_turn) = mint_open_and_user_turn(plan, identity, window, store)?;
++    Ok(Machine {
++        plan,
++        model,
++        tools,
++        control,
++        store,
++        log,
++        pinned_len: head.len(),
++        messages: head,
++        window,
++        completed: 0,
++        tokens: 0,
++        tool_calls: 0,
++        idle: 0,
++        last_context: None,
++        elapsed: 0,
++        cancelled: false,
++        out_of_time: false,
++        warned: false,
++        fired: vec![false; parts.notices.len()],
++        process_calls: vec![0; parts.tools.len()],
++        grant_calls: vec![0; parts.capabilities.grants().len()],
++        last_fingerprint: None,
++        same_fingerprints: 0,
++        call_counts: Vec::new(),
++        repeat_noticed: Vec::new(),
++        last_text: Vec::new(),
++        summary: None,
++        faults: Vec::new(),
++        pinned,
++        archives: Vec::new(),
++        verifier,
++        memory,
++        research: Vec::new(),
++        hypotheses: Vec::new(),
++        new_entries: 0,
++        attempts: Vec::new(),
++        stalled_total: 0,
++        stall_reached: false,
++        since_attempt: Vec::new(),
++        resets: Vec::new(),
++        readback: None,
++        readback_failed: false,
++        restated_turn: None,
++        workspace,
++        code,
++        reset_graphs: Vec::new(),
++        turn_port,
++        user_turn,
++        phase_mark: (0, 0),
++        pending_user: None,
++        rider_open: false,
++        turns_over: None,
++    })
++}
++
++fn open_turn_port<'a>(
++    plan: &LoopPlan,
++    turns: Option<&'a mut dyn TurnPort>,
++) -> Result<Option<(&'a mut dyn TurnPort, Digest32)>, Box<LoopAbort>> {
++    let parts = plan.parts();
++    // A port beside a plan that takes no turns from one is ambiguous
++    // (which source answers?), so the run does not open.
++    match parts.policy.turns.as_ref().map(|t| &t.source) {
++        None | Some(TurnSource::Listed(_)) if turns.is_some() => Err(LoopAbort::unopened(refuse(
++            "a turn port was given and the plan takes no user turns from a port (it lists them, or has no turn policy)",
++            format!("turns={}", parts.policy.turns.is_some()),
++        ))),
++        None | Some(TurnSource::Listed(_)) => Ok(None),
+         Some(TurnSource::Port { name }) => match turns {
+-            None => {
+-                return Err(LoopAbort::unopened(refuse(
+-                    "the plan takes its user turns from a turn port and no turn port was given",
+-                    format!("turns={}", String::from_utf8_lossy(name)),
+-                )))
+-            }
++            None => Err(LoopAbort::unopened(refuse(
++                "the plan takes its user turns from a turn port and no turn port was given",
++                format!("turns={}", String::from_utf8_lossy(name)),
++            ))),
+             Some(port) => {
+                 let id = port.identity();
+                 if id == Digest32::ZERO {
+-                    return Err(LoopAbort::unopened(refuse(
++                    Err(LoopAbort::unopened(refuse(
+                         "the turn port names an all-zero identity",
+                         format!("turns={}", String::from_utf8_lossy(name)),
+-                    )));
++                    )))
++                } else {
++                    Ok(Some((port, id)))
+                 }
+-                Some((port, id))
+             }
+         },
+-    };
++    }
++}
++
++fn open_model(model: &mut dyn ModelPort) -> Result<(Digest32, u32), Box<LoopAbort>> {
+     let identity = model.identity();
+     if identity == Digest32::ZERO {
+         return Err(LoopAbort::unopened(refuse(
+@@ -653,7 +726,14 @@ fn open<'a, S: DeliverableStore + ?Sized>(
+             )))
+         }
+     };
+-    if let Some(named) = &parts.verifier {
++    Ok((identity, window))
++}
++
++fn require_verifier(
++    plan: &LoopPlan,
++    verifier: Option<&dyn VerifierPort>,
++) -> Result<(), Box<LoopAbort>> {
++    if let Some(named) = &plan.parts().verifier {
+         if verifier.is_none() {
+             return Err(LoopAbort::unopened(refuse(
+                 "the plan names a finish verifier and no verifier port was given",
+@@ -661,57 +741,72 @@ fn open<'a, S: DeliverableStore + ?Sized>(
+             )));
+         }
+     }
+-    let memory = match (&parts.policy.memory, memory) {
+-        (None, _) => None,
+-        (Some(named), None) => {
+-            return Err(LoopAbort::unopened(refuse(
+-                "the plan names a memory and no memory port was given",
+-                format!("memory={}", String::from_utf8_lossy(&named.name)),
+-            )))
+-        }
++    Ok(())
++}
++
++fn open_memory<'a>(
++    plan: &LoopPlan,
++    memory: Option<&'a mut dyn MemoryPort>,
++) -> Result<Option<(&'a mut dyn MemoryPort, Digest32)>, Box<LoopAbort>> {
++    let parts = plan.parts();
++    match (&parts.policy.memory, memory) {
++        (None, _) => Ok(None),
++        (Some(named), None) => Err(LoopAbort::unopened(refuse(
++            "the plan names a memory and no memory port was given",
++            format!("memory={}", String::from_utf8_lossy(&named.name)),
++        ))),
+         (Some(named), Some(port)) => {
+             let id = port.identity();
+             if id == Digest32::ZERO {
+-                return Err(LoopAbort::unopened(refuse(
++                Err(LoopAbort::unopened(refuse(
+                     "the memory port names an all-zero identity",
+                     format!("memory={}", String::from_utf8_lossy(&named.name)),
+-                )));
++                )))
++            } else {
++                Ok(Some((port, id)))
+             }
+-            Some((port, id))
+-        }
+-    };
+-    let workspace = match (&parts.policy.workspace, workspace) {
+-        (None, _) => None,
+-        (Some(named), None) => {
+-            return Err(LoopAbort::unopened(refuse(
+-                "the plan names a workspace and no workspace port was given",
+-                format!("workspace={}", String::from_utf8_lossy(&named.name)),
+-            )))
+         }
+-        (Some(_), Some(port)) => Some(port),
+-    };
++    }
++}
++
++fn open_workspace<'a>(
++    plan: &LoopPlan,
++    workspace: Option<&'a mut dyn WorkspacePort>,
++) -> Result<Option<&'a mut dyn WorkspacePort>, Box<LoopAbort>> {
++    let parts = plan.parts();
++    match (&parts.policy.workspace, workspace) {
++        (None, _) => Ok(None),
++        (Some(named), None) => Err(LoopAbort::unopened(refuse(
++            "the plan names a workspace and no workspace port was given",
++            format!("workspace={}", String::from_utf8_lossy(&named.name)),
++        ))),
++        (Some(_), Some(port)) => Ok(Some(port)),
++    }
++}
++
++fn open_code<'a>(
++    plan: &LoopPlan,
++    code: Option<&'a dyn CodePort>,
++) -> Result<Option<&'a dyn CodePort>, Box<LoopAbort>> {
++    let parts = plan.parts();
+     // Packet CODE-4: the plan names the graph by digest, so a port over
+     // another graph (other bytes, another file list, another C-family
+     // setting) does not open the run; a port beside a plan that names no
+     // graph is refused too, since nothing would ask it.
+-    let code = match (&parts.policy.code, code) {
+-        (None, None) => None,
+-        (None, Some(_)) => {
+-            return Err(LoopAbort::unopened(refuse(
+-                "a code graph port was given and the plan names no code graph",
+-                "code=none",
+-            )))
+-        }
+-        (Some(named), None) => {
+-            return Err(LoopAbort::unopened(refuse(
+-                "the plan names a code graph and no code graph port was given",
+-                format!("graph={}", named.graph),
+-            )))
+-        }
++    match (&parts.policy.code, code) {
++        (None, None) => Ok(None),
++        (None, Some(_)) => Err(LoopAbort::unopened(refuse(
++            "a code graph port was given and the plan names no code graph",
++            "code=none",
++        ))),
++        (Some(named), None) => Err(LoopAbort::unopened(refuse(
++            "the plan names a code graph and no code graph port was given",
++            format!("graph={}", named.graph),
++        ))),
+         (Some(named), Some(port)) => {
+             let found = port.graph_digest();
+             if found != named.graph || port.c_family() != named.c_family {
+-                return Err(LoopAbort::unopened(refuse(
++                Err(LoopAbort::unopened(refuse(
+                     "the code graph port is not the graph the plan names",
+                     format!(
+                         "plan graph={}, port graph={found}, plan c_family={}, port c_family={}",
+@@ -719,16 +814,21 @@ fn open<'a, S: DeliverableStore + ?Sized>(
+                         named.c_family,
+                         port.c_family()
+                     ),
+-                )));
++                )))
++            } else {
++                Ok(Some(port))
+             }
+-            Some(port)
+         }
+-    };
+-    let head = vec![
+-        Message::System(parts.system.clone()),
+-        Message::User(parts.task.clone()),
+-    ];
+-    let pinned = span_digest(&head).map_err(LoopAbort::unopened)?;
++    }
++}
++
++fn mint_open_and_user_turn<S: DeliverableStore + ?Sized>(
++    plan: &LoopPlan,
++    identity: Digest32,
++    window: u32,
++    store: &mut S,
++) -> Result<(LoopLog, u32), Box<LoopAbort>> {
++    let parts = plan.parts();
+     let mut log = LoopLog::empty();
+     log.mint(EntryKind::Open {
+         plan: sha256(&plan.encode()),
+@@ -761,60 +861,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
+             1
+         }
+     };
+-    Ok(Machine {
+-        plan,
+-        model,
+-        tools,
+-        control,
+-        store,
+-        log,
+-        pinned_len: head.len(),
+-        messages: head,
+-        window,
+-        completed: 0,
+-        tokens: 0,
+-        tool_calls: 0,
+-        idle: 0,
+-        last_context: None,
+-        elapsed: 0,
+-        cancelled: false,
+-        out_of_time: false,
+-        warned: false,
+-        fired: vec![false; parts.notices.len()],
+-        process_calls: vec![0; parts.tools.len()],
+-        grant_calls: vec![0; parts.capabilities.grants().len()],
+-        last_fingerprint: None,
+-        same_fingerprints: 0,
+-        call_counts: Vec::new(),
+-        repeat_noticed: Vec::new(),
+-        last_text: Vec::new(),
+-        summary: None,
+-        faults: Vec::new(),
+-        pinned,
+-        archives: Vec::new(),
+-        verifier,
+-        memory,
+-        research: Vec::new(),
+-        hypotheses: Vec::new(),
+-        new_entries: 0,
+-        attempts: Vec::new(),
+-        stalled_total: 0,
+-        stall_reached: false,
+-        since_attempt: Vec::new(),
+-        resets: Vec::new(),
+-        readback: None,
+-        readback_failed: false,
+-        restated_turn: None,
+-        workspace,
+-        code,
+-        reset_graphs: Vec::new(),
+-        turn_port,
+-        user_turn,
+-        phase_mark: (0, 0),
+-        pending_user: None,
+-        rider_open: false,
+-        turns_over: None,
+-    })
++    Ok((log, user_turn))
+ }
+ 
+ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
