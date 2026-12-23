@@ -24,11 +24,15 @@
 //! stays what it was. Everything it reads is in the input log, so a replay
 //! makes the same answers.
 //!
+//! Seed costs (packet INT-4). [`WidthSeeds`] are widths an earlier run
+//! measured ([`crate::run::width_costs`]). They are part of the rules text,
+//! so part of the policy's digest, and the run directory holds them
+//! ([`crate::run::FILE_WIDTH_SEEDS`]) for the replay.
+//!
 //! The rules text. [`om_sched::Policy::rules`] answers a `&'static str`,
 //! so the width policy's text (its own rules, then the wrapped policy's) is
-//! built once per distinct wrapped text and leaked: bounded by the distinct
-//! texts a process wraps (today two, `fcfs-lane`'s and
-//! `fcfs-lane+regulated`'s), never once per run.
+//! built once per distinct text and leaked: bounded by the distinct wrapped
+//! texts and seed sets a process runs, never once per run.
 //!
 //! Off and Shadow. With the executor's own costs two live runs of one
 //! trace are fed different inputs (wall time), so their width answers can
@@ -38,6 +42,7 @@
 //! Provenance: written in this repository (2026-12-19, packet SC-4).
 
 use crate::policy::Shared;
+use om_ir::harness::Digest32;
 use om_ir::regulator::Policy as RegPolicy;
 use om_ir::OmError;
 use om_regulator::selection::{Controller, ExplorationShare, Tuning};
@@ -47,6 +52,7 @@ use om_sched::policy::{
 };
 use om_sched::Policy;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 /// The name of the width policy over `fcfs-lane` (plain or regulated).
@@ -76,9 +82,101 @@ a candidate's cost is a measured step's logged encode_ns over its rows, in nanos
 until a step is measured the answer stays; \
 every other point is the wrapped policy's, whose rules are: ";
 
+/// The words of [`WIDTH_OWN_RULES`] a seeded run replaces.
+const UNSEEDED: &str = "no seed costs";
+
+/// First bytes of a run's recorded width seeds.
+const SEEDS_MAGIC: &[u8] = b"om-drive-width-seeds";
+const SEEDS_VERSION: u16 = 1;
+/// Magic, version, source, count.
+const SEEDS_HEADER: usize = SEEDS_MAGIC.len() + 2 + 32 + 4;
+const SEED: usize = 4 + 8;
+
+/// Packet INT-4. The seed costs of a run's widths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WidthSeeds {
+    /// The digest of the store key the costs were read under.
+    pub source: Digest32,
+    /// Nanoseconds per row, by candidate width. Not empty.
+    pub costs: BTreeMap<u32, u64>,
+}
+
+impl WidthSeeds {
+    /// `"om-drive-width-seeds"  version:u16 (=1)  source:32  count:u32
+    /// (width:u32  ns_per_row:u64)*`, little-endian, by ascending width.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = SEEDS_MAGIC.to_vec();
+        out.extend_from_slice(&SEEDS_VERSION.to_le_bytes());
+        out.extend_from_slice(&self.source.0);
+        out.extend_from_slice(&(self.costs.len() as u32).to_le_bytes());
+        for (width, cost) in &self.costs {
+            out.extend_from_slice(&width.to_le_bytes());
+            out.extend_from_slice(&cost.to_le_bytes());
+        }
+        out
+    }
+
+    /// Reads [`WidthSeeds::encode`]'s bytes and no others.
+    pub fn decode(bytes: &[u8]) -> Result<WidthSeeds, OmError> {
+        let refuse = |what: &str| {
+            OmError::Refused(format!(
+                "drive.width_seeds: {what} (length={})",
+                bytes.len()
+            ))
+        };
+        let (head, body) = bytes
+            .split_at_checked(SEEDS_HEADER)
+            .ok_or_else(|| refuse("the bytes end inside the header"))?;
+        let (magic, head) = head.split_at(SEEDS_MAGIC.len());
+        if magic != SEEDS_MAGIC {
+            return Err(refuse("not a record of width seeds"));
+        }
+        if head[..2] != SEEDS_VERSION.to_le_bytes() {
+            return Err(refuse("the record is another version"));
+        }
+        let mut source = [0u8; 32];
+        source.copy_from_slice(&head[2..34]);
+        let count = u32::from_le_bytes([head[34], head[35], head[36], head[37]]) as usize;
+        let (seeds, rest) = body.as_chunks::<SEED>();
+        if !rest.is_empty() || seeds.len() != count || count == 0 {
+            return Err(refuse("the length is not the stated seeds, at least one"));
+        }
+        let mut costs = BTreeMap::new();
+        for s in seeds {
+            let width = u32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+            let mut cost = [0u8; 8];
+            cost.copy_from_slice(&s[4..]);
+            if costs.last_key_value().is_some_and(|(&l, _)| l >= width) {
+                return Err(refuse("the widths are not in ascending order"));
+            }
+            costs.insert(width, u64::from_le_bytes(cost));
+        }
+        Ok(WidthSeeds {
+            source: Digest32(source),
+            costs,
+        })
+    }
+
+    /// What the rules say in place of [`UNSEEDED`].
+    fn words(&self) -> String {
+        let costs: Vec<String> = self.costs.iter().map(|(w, c)| format!("{w}={c}")).collect();
+        format!(
+            "seed costs in ns per row by width {} read under store key {}, a seeded width not yet run is run once after step {WIDTH_STALE_AFTER}",
+            costs.join(" "),
+            self.source
+        )
+    }
+}
+
 /// The rules of the width policy over a wrapped policy with `inner` rules.
-pub fn width_rules(inner: &str) -> String {
-    format!("{WIDTH_OWN_RULES}{inner}")
+pub fn width_rules(inner: &str, seeds: Option<&WidthSeeds>) -> String {
+    match seeds {
+        None => format!("{WIDTH_OWN_RULES}{inner}"),
+        Some(s) => format!(
+            "{}{inner}",
+            WIDTH_OWN_RULES.replacen(UNSEEDED, &s.words(), 1)
+        ),
+    }
 }
 
 /// The candidate widths for `max_running`: the powers of two below it, then
@@ -91,17 +189,20 @@ pub fn width_candidates(max_running: u32) -> Vec<u32> {
     out
 }
 
-fn interned_rules(inner: &'static str) -> &'static str {
-    use std::collections::BTreeMap;
+fn interned(text: String) -> &'static str {
+    use std::collections::BTreeSet;
     use std::sync::{Mutex, OnceLock};
-    static TEXTS: OnceLock<Mutex<BTreeMap<&'static str, &'static str>>> = OnceLock::new();
+    static TEXTS: OnceLock<Mutex<BTreeSet<&'static str>>> = OnceLock::new();
     let mut texts = TEXTS
-        .get_or_init(|| Mutex::new(BTreeMap::new()))
+        .get_or_init(|| Mutex::new(BTreeSet::new()))
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    texts
-        .entry(inner)
-        .or_insert_with(|| Box::leak(width_rules(inner).into_boxed_str()))
+    if let Some(&kept) = texts.get(text.as_str()) {
+        return kept;
+    }
+    let kept: &'static str = Box::leak(text.into_boxed_str());
+    texts.insert(kept);
+    kept
 }
 
 struct State {
@@ -129,6 +230,7 @@ impl WidthPolicy {
         reg: &RegPolicy,
         max_running: u32,
         shared: Rc<RefCell<Shared>>,
+        seeds: Option<&WidthSeeds>,
     ) -> Result<WidthPolicy, OmError> {
         let tuning = Tuning::new(
             ExplorationShare::NONE,
@@ -137,11 +239,16 @@ impl WidthPolicy {
             WIDTH_STALE_AFTER,
             WIDTH_WINDOW,
         )?;
-        let controller =
-            Controller::new_widths(reg, &width_candidates(max_running), tuning, WIDTH_RNG_SEED)?;
+        let controller = Controller::new_widths(
+            reg,
+            &width_candidates(max_running),
+            seeds.map(|s| (s.source, &s.costs)),
+            tuning,
+            WIDTH_RNG_SEED,
+        )?;
         // `Policy::rules` answers a `&'static str`: the text is built once
-        // per distinct wrapped text and kept for the process.
-        let rules = interned_rules(inner.rules());
+        // per distinct text and kept for the process.
+        let rules = interned(width_rules(inner.rules(), seeds));
         Ok(WidthPolicy {
             inner,
             rules,
@@ -287,6 +394,7 @@ mod tests {
             controller: Controller::new_widths(
                 &reg,
                 &width_candidates(max_running),
+                None,
                 tuning,
                 WIDTH_RNG_SEED,
             )
@@ -349,6 +457,7 @@ mod tests {
             &reg,
             4,
             Rc::clone(&shared),
+            None,
         )
         .unwrap();
         fn view(observed: &[WidthObservation]) -> WidthView<'_> {

@@ -291,7 +291,7 @@ fn a_run_under_fcfs_reuse_replays_byte_for_byte_in_every_mode() {
         )
         .unwrap();
         assert!(m.stats.evicted_pages > 0, "{mode:?}");
-        let v = om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec)
+        let v = om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None)
             .unwrap_or_else(|e| panic!("{mode:?}: {e}"));
         let _ = v;
         let reuse_digest = if mode == Mode::Acting {

@@ -1,0 +1,11 @@
+PR-AI-1 sway, EXPLORATORY, no verdict: commit 2ec4a930b55b6f94d04b837880ca5c9bbe31d1159fbcd8dfc94ac80bc797d4d9
+machine: Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39, 4 cores
+3 rounds, 12 new tokens a request
+cell 60 prompt bytes, 8 at once
+  default  aggregate 0.364 tok/s, decode 0.117 tok/s a stream, TTFT 104614 ms
+  w2       aggregate 0.341 tok/s, decode 0.230 tok/s a stream, TTFT 131445 ms; against default by round: -16.1% -4.3% -11.6%
+  w4       aggregate 0.334 tok/s, decode 0.105 tok/s a stream, TTFT 107006 ms; against default by round: -19.3% -6.2% -0.1%
+  w8       aggregate 0.295 tok/s, decode 0.054 tok/s a stream, TTFT 84184 ms; against default by round: -19.0% -24.5% -20.2%
+  learned  aggregate 0.319 tok/s, decode 0.514 tok/s a stream, TTFT 134908 ms; against default by round: -12.4% -11.7% +4.9%
+  sway: default is 23.5% over w8
+  default's own rounds differ by 18.6%; a smaller sway than that shows nothing

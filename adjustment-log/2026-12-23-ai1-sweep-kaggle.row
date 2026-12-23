@@ -1,0 +1,1 @@
+| 2026-12-23 | The exploratory PR-AI-1 sweep moves from the M1 to the Kaggle T4, as a driver-level run (`width_sway`, `KAGGLE0_MODE=sway`) because `om-server` refuses CUDA. Nothing of PR 181 is measured on Metal, and it is not waited for. | Owner, 2026-12-23: "We are using the cloud or kaggle not the Mac it takes forever". |
