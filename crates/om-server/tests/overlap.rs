@@ -26,7 +26,7 @@ use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, Outcome,
 };
 use om_engine_sys::engine::{OverlapStats, PageId, SnapshotId};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{FinishReason, Request, RequestSampling, SchedulerConfig};
 use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
 mod common;

@@ -6,7 +6,7 @@
 //! cited as SP), as §3.7.8 takes it. No code was ported: the runtime's
 //! `superposition.rs` is not in this repository. The governor it consumes is
 //! [`crate::holding`] (packet J-8); the forward plan it must fit is
-//! [`om_ir::regulator::ForwardPolicy`] (packet S-7).
+//! [`crate::ir::regulator::ForwardPolicy`] (packet S-7).
 //!
 //! # States
 //!
@@ -61,7 +61,8 @@
 //!   not here (§3.7.8, "Not carried").
 
 use crate::holding::{Governor, HoldingRefusal};
-use om_ir::regulator::{ForwardField, ForwardPolicy, ForwardRefusal, MAX_DRAFTS, Q32_31};
+use crate::ir::regulator::{ForwardField, ForwardPolicy, ForwardRefusal, MAX_DRAFTS};
+use om_ir::q32::Q32_31;
 use sha2::{Digest, Sha256};
 
 /// First bytes of a hold receipt.

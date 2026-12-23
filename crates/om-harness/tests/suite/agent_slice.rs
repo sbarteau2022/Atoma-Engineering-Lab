@@ -20,12 +20,12 @@ use om_harness::agent::sitrep::{facts, render, SliceFact};
 use om_harness::agent::slice::{
     dispatch_check, merge, submission_check, ChangeKind, Decomposition, Manifest, Seam,
 };
-use om_harness::{replay_loop, sha256, Listing, LoopLog, LoopRun, WorkspaceFault, WorkspacePort};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, Exclusion, LoopOutcome, LoopPlan, Message, PathFault,
     SliceRef, SliceRole,
 };
+use om_harness::{replay_loop, sha256, Listing, LoopLog, LoopRun, WorkspaceFault, WorkspacePort};
+use om_ir::digest::Digest32;
 
 // ------------------------------------------------------------------ helpers
 
@@ -925,7 +925,7 @@ fn a_malformed_exclusion_or_slice_is_refused_naming_it() {
         p
     };
     assert!(LoopPlan::new(good()).is_ok());
-    type Break = Box<dyn Fn(&mut om_ir::harness_loop::LoopPlanParts)>;
+    type Break = Box<dyn Fn(&mut om_harness::ir::harness_loop::LoopPlanParts)>;
     let cases: Vec<(&str, Break)> = vec![
         (
             "an excluded path is not a canonical workspace path",

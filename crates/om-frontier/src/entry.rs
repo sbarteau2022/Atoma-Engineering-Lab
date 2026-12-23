@@ -14,8 +14,8 @@
 //!   frontier step itself or from the owner.
 
 use crate::types::EntryReason;
+use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopOutcome, NoticeRole};
 use om_harness::LoopLog;
-use om_ir::harness_loop::{Disposition, EntryKind, LoopOutcome, NoticeRole};
 
 pub fn entry_reason(log: &LoopLog) -> Option<EntryReason> {
     let outcome = log.closed()?;

@@ -13,7 +13,7 @@
 
 use crate::canon::sha256;
 use crate::record::{Atom, Link, Record, Trajectory, Withdrawal};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::collections::BTreeSet;
 
 /// What a load found that it did not serve, by name (never silent).

@@ -4,9 +4,9 @@
 //! Provenance: written in this repository (packet OBS-1, 2026-12-18).
 
 use super::kit::*;
+use om_harness::ir::harness_loop::EntryKind;
 use om_harness::LoopLog;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::EntryKind;
+use om_ir::digest::Digest32;
 use om_telemetry::{
     index, index_all, project_folder, verify, Database, DecisionKind, Projection, SCHEMA_VERSION,
 };

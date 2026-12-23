@@ -15,8 +15,8 @@ mod common;
 
 use common::*;
 use om_drive::map::{engine_plan, engine_plan_with_drafts, AdmittedDrafts};
+use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{Engine, PageId, PoolConfig};
-use om_ir::model::Dtype;
 use om_sched::abi::{PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
 use om_sched::determinism::Mode as DetMode;
 

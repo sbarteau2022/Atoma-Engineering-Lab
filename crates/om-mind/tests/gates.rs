@@ -10,7 +10,7 @@
 
 #![cfg(feature = "surreal")]
 
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_mind::bucket::bucket_of;
 use om_mind::store::Store;
 use om_mind::sync::sync;

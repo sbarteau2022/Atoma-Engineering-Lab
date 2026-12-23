@@ -319,7 +319,7 @@ pub(crate) enum SoftcapDefault {
 /// checkpoint was written under, which is
 /// why each use is recorded as a [`Convention`] in the description.
 ///
-/// [`Convention`]: om_ir::model::Convention
+/// [`Convention`]: om_engine_ir::model::Convention
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NumericFamily {
     pub model_types: &'static [&'static str],

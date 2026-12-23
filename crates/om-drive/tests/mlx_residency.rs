@@ -11,21 +11,21 @@
 //! Provenance: written in this repository (2026-12-22, packet RES).
 #![cfg(feature = "mlx")]
 
+use om_core::ir::{
+    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile, Reported,
+};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_drive::width::WidthSeeds;
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MlxSource, Outcome,
 };
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{
     AttnRead, Math, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
 };
-use om_ir::core::{
-    AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
-    Reported,
-};
-use om_ir::harness::Digest32;
-use om_ir::model::Dtype;
-use om_ir::regulator::Mode;
+use om_ir::digest::Digest32;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Lane, Request, RequestSampling, SchedulerConfig};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

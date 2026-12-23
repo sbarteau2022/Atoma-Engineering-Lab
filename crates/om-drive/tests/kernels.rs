@@ -15,14 +15,15 @@
 mod common;
 
 use common::*;
+use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{CoreLog, Entry, KernelBinding};
 use om_drive::run::FILE_CORE;
 use om_drive::{verify_run, DraftLane, DraftLength, Driver, EngineSpec, RunRecord};
+use om_engine_ir::ids::{OperationId, Phase, VariantId};
+use om_engine_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
 use om_intel::kernels::{bands_within, bind_bands, needs, Machine, Registry};
 use om_intel::Purpose;
-use om_ir::core::{KernelChoice, NotReportedReason, OperationId, Phase, Reported, VariantId};
-use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use std::fs;
 
 /// The longest context the bands are bound for: past every prompt plus

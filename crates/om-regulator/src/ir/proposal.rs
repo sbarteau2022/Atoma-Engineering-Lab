@@ -37,9 +37,9 @@
 //! field, each with the offset of the field. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`.
 
-use crate::harness::Digest32;
-use crate::regulator::MAX_DRAFTS;
-use crate::OmError;
+use crate::ir::regulator::MAX_DRAFTS;
+use om_ir::digest::Digest32;
+use om_ir::OmError;
 use std::fmt;
 
 /// First bytes of a proposal encoding.

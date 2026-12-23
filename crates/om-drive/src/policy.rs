@@ -19,9 +19,9 @@
 //!
 //! In `Acting`, before the regulator is asked at any point, every option of
 //! the decision, the default included, must be in its point's lossless set
-//! on the executor the run uses ([`om_ir::regulator::acting_lossless`]):
-//! the [`om_ir::regulator::ForwardPolicy`] sets for a speculation option,
-//! [`om_ir::regulator::ScheduleField::lossless`] for the three scheduler
+//! on the executor the run uses ([`om_regulator::ir::regulator::acting_lossless`]):
+//! the [`om_regulator::ir::regulator::ForwardPolicy`] sets for a speculation option,
+//! [`om_regulator::ir::regulator::ScheduleField::lossless`] for the three scheduler
 //! points. Then the regulator's choice is taken, and whichever it is, the
 //! bytes of every reply are the default's. When an option is outside, the
 //! decision is refused by name (the point, the option, the field and the
@@ -161,13 +161,14 @@
 //! verify kernels.
 
 use crate::record::ForwardRecordClass;
-use om_ir::harness::Digest32;
-use om_ir::regulator::{
-    acting_lossless, Decision, DecisionPoint, Happened, Mode, PlanAction, PlanCost, PlanOption,
-    Predictor, SeqId, Subject, Verdict, VictimRule, MAX_OPTIONS, Q32_31,
-};
-use om_ir::substrate::Backend;
+use om_engine_ir::substrate::Backend;
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
+use om_regulator::ir::regulator::{
+    acting_lossless, Decision, DecisionPoint, Happened, Mode, PlanAction, PlanCost, PlanOption,
+    Predictor, SeqId, Subject, Verdict, VictimRule, MAX_OPTIONS,
+};
 use om_regulator::operator::pooled_key;
 use om_regulator::regulator::expected_outcome_surprise;
 use om_regulator::{Receipt, Regulator, RegulatorLog};
@@ -193,6 +194,8 @@ pub const ACTING_POLICY_NAME: &str = "fcfs-lazy-lru+regulated";
 /// The version an acting regulated policy reports.
 pub const ACTING_POLICY_VERSION: u32 = 4;
 
+// Recorded text, digested with the policy: `om_ir::regulator` in it is where
+// `acting_lossless` lived when version 4 was named (now `om_regulator::ir`).
 macro_rules! acting_rules {
     () => {
         "\
@@ -500,7 +503,7 @@ fn mismatch(at: usize, what: &str, detail: impl std::fmt::Display) -> OmError {
 }
 
 impl RegSide {
-    pub fn live(policy: om_ir::regulator::Policy) -> RegSide {
+    pub fn live(policy: om_regulator::ir::regulator::Policy) -> RegSide {
         RegSide::Live {
             reg: Regulator::new(policy),
             log: RegulatorLog::new(policy),
@@ -582,7 +585,7 @@ impl RegSide {
         subject: Subject,
         point: DecisionPoint,
         options: &[(PlanAction, PlanCost)],
-        beta: om_ir::regulator::Calibration<Q32_31>,
+        beta: om_regulator::ir::regulator::Calibration<Q32_31>,
         acceptance: Option<Q32_31>,
     ) -> Result<Verdict, OmError> {
         self.decide_with(subject, point, options, Some((beta, acceptance)))
@@ -593,7 +596,10 @@ impl RegSide {
         subject: Subject,
         point: DecisionPoint,
         options: &[(PlanAction, PlanCost)],
-        objective: Option<(om_ir::regulator::Calibration<Q32_31>, Option<Q32_31>)>,
+        objective: Option<(
+            om_regulator::ir::regulator::Calibration<Q32_31>,
+            Option<Q32_31>,
+        )>,
     ) -> Result<Verdict, OmError> {
         let build = |costs: &[(PlanAction, PlanCost)]| -> Result<Decision, OmError> {
             let opts = costs
@@ -626,7 +632,8 @@ impl RegSide {
                         format!("logged={}", tape.len()),
                     ));
                 };
-                let om_ir::regulator::EventBody::Decide(body) = &logged.body().event else {
+                let om_regulator::ir::regulator::EventBody::Decide(body) = &logged.body().event
+                else {
                     return Err(mismatch(
                         *at,
                         "the replay asks a decision where the log has another event",
@@ -684,7 +691,7 @@ impl RegSide {
     pub fn belief(
         &self,
         seq: SeqId,
-        key: om_ir::regulator::ProposerKey,
+        key: om_regulator::ir::regulator::ProposerKey,
     ) -> Option<om_regulator::belief::AcceptanceBelief> {
         match self {
             RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => {
@@ -698,15 +705,15 @@ impl RegSide {
     pub fn throttle(
         &self,
         seq: SeqId,
-        key: om_ir::regulator::ProposerKey,
-    ) -> Result<om_ir::regulator::ThrottleRecord, OmError> {
+        key: om_regulator::ir::regulator::ProposerKey,
+    ) -> Result<om_regulator::ir::regulator::ThrottleRecord, OmError> {
         match self {
             RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => reg.throttle(seq, key),
         }
     }
 
     /// Whether `(seq, key)` is admitted in the regulator.
-    pub fn is_live(&self, seq: SeqId, key: om_ir::regulator::ProposerKey) -> bool {
+    pub fn is_live(&self, seq: SeqId, key: om_regulator::ir::regulator::ProposerKey) -> bool {
         match self {
             RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => {
                 reg.state_of(seq, key).is_some()
@@ -904,7 +911,7 @@ pub(crate) fn cost(tokens: u64, micros: u64, pages: u32) -> PlanCost {
 /// sorted, so the digest is the set's and not the list's.
 const OPTION_SET_DOMAIN: &[u8] = b"om-drive-forward-option-set-v1";
 
-/// Canonical bytes of one action, the tags of `om_ir::regulator`'s encoding.
+/// Canonical bytes of one action, the tags of `om_regulator::ir::regulator`'s encoding.
 fn action_bytes(action: PlanAction) -> Vec<u8> {
     match action {
         PlanAction::Admit { requests } => {
@@ -966,7 +973,7 @@ pub enum ForwardClass {
 }
 
 /// Classifies an option set. In `Acting`, a set of two or more options is
-/// first gated: an option outside the [`om_ir::regulator::ForwardPolicy`]
+/// first gated: an option outside the [`om_regulator::ir::regulator::ForwardPolicy`]
 /// lossless sets is refused, naming the option, its field and the open fact
 /// (today every draft is, at field `draft`). A count below two is
 /// [`ForwardClass::NoChoice`]; a count above `MAX_OPTIONS` is

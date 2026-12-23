@@ -18,15 +18,16 @@ use om_drive::run::{
     FILE_INPUTS, FILE_MANIFEST, FILE_REGULATOR,
 };
 use om_drive::{verify_run, DriveConfig};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::Phase;
+use om_engine_ir::model::Dtype;
+use om_engine_ir::substrate::Backend;
 use om_intel::kernels::{needs, Machine, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal};
-use om_ir::core::{Fact, Phase};
-use om_ir::harness::Digest32;
-use om_ir::model::Dtype;
-use om_ir::regulator::{Mode, PlanAction};
-use om_ir::substrate::Backend;
+use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
+use om_regulator::ir::regulator::{Mode, PlanAction};
 use om_sched::record::InputEvent;
 use std::fs;
 

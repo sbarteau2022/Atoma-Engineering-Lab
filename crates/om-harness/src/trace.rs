@@ -19,7 +19,7 @@
 //! frame  = body_len:u32  body  digest:32
 //! ```
 //!
-//! `body` is [`om_ir::trace::TraceStep::encode`] and `digest` is SHA-256 of
+//! `body` is [`crate::ir::trace::TraceStep::encode`] and `digest` is SHA-256 of
 //! `body`. The head is the last frame's digest, or 32 zero bytes when the
 //! file has no frame. A body carries the plan digest (run identity), the
 //! tool-call digest, the arguments digest, the outcome class, the output
@@ -34,9 +34,9 @@
 //!
 //! **Version 2** (packet A-0) is the file that records tokens, written by
 //! [`attached_with_tokens`]. It binds, once, the vocabulary the token ids
-//! belong to ([`om_ir::trace::Vocab`]: digest and size). Every body is a step
+//! belong to ([`crate::ir::trace::Vocab`]: digest and size). Every body is a step
 //! of encoding version 3 (a token record, possibly empty), `body_len` is at
-//! most [`om_ir::trace::MAX_TOKEN_STEP_BODY_BYTES`], and the first step's
+//! most [`crate::ir::trace::MAX_TOKEN_STEP_BODY_BYTES`], and the first step's
 //! `prev` is the SHA-256 of the 54 header bytes, so the head commits to the
 //! vocabulary and a header edited afterwards fails the chain. A token id not
 //! below the bound size is refused on writing and on reading. A version 1
@@ -89,13 +89,13 @@
 
 use crate::agent::log::LoopLog;
 use crate::digest::sha256;
-use crate::receipt::MAX_BODY_BYTES;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{Disposition, EntryKind, YieldNext};
-use om_ir::trace::{
+use crate::ir::harness_loop::{Disposition, EntryKind, YieldNext};
+use crate::ir::trace::{
     check_entries, GapRecord, OutcomeClass, TokenEntry, TokenSource, TraceStep, Vocab,
     MAX_STEP_TOKENS, MAX_TOKEN_STEP_BODY_BYTES,
 };
+use crate::receipt::MAX_BODY_BYTES;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions, TryLockError};

@@ -6,11 +6,12 @@
 mod common;
 
 use common::{key, policy_with};
-use om_ir::regulator::{
-    Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Subject,
-    ThrottleRule, Weights, Q32_31, RECEIPT_VERSION, RECEIPT_VERSION_V3, RECEIPT_VERSION_V4,
-};
+use om_ir::q32::Q32_31;
 use om_regulator::holding::Governor;
+use om_regulator::ir::regulator::{
+    Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Subject,
+    ThrottleRule, Weights, RECEIPT_VERSION, RECEIPT_VERSION_V3, RECEIPT_VERSION_V4,
+};
 use om_regulator::{replay, Regulator, RegulatorLog};
 
 fn weights() -> Weights {
@@ -107,9 +108,10 @@ fn emitted_tokens_are_not_a_cost_and_acceptance_is_the_governors() {
         .acceptance()
         .expect("the first drafted step sets a level");
     let mut reg = shadow();
-    reg.admit(om_ir::regulator::SeqId(1), &[key(1)]).unwrap();
+    reg.admit(om_regulator::ir::regulator::SeqId(1), &[key(1)])
+        .unwrap();
     let subject = Subject::Stream {
-        seq: om_ir::regulator::SeqId(1),
+        seq: om_regulator::ir::regulator::SeqId(1),
         key: key(1),
     };
     let short = rows(
@@ -215,7 +217,7 @@ fn a_version_one_decision_with_an_information_gain_is_refused() {
 /// mixes kinds is refused where it is built.
 #[test]
 fn a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused() {
-    use om_ir::regulator::{FreeEnergyTerms, OptionTerms, Verdict};
+    use om_regulator::ir::regulator::{FreeEnergyTerms, OptionTerms, Verdict};
     let v1_term = FreeEnergyTerms {
         surprise: 0,
         tokens: 4,
@@ -267,7 +269,7 @@ fn a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused() {
 /// refused by name.
 #[test]
 fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
-    use om_ir::regulator::SeqId;
+    use om_regulator::ir::regulator::SeqId;
     let policy = policy_with(
         Mode::Shadow,
         ThrottleRule::StrainedBand,
@@ -398,7 +400,7 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
     let got4 = reg.decide(subject, &d4).unwrap();
     let body = got4.receipt.as_ref().unwrap().body().encode();
     assert_eq!(u16::from_le_bytes([body[20], body[21]]), RECEIPT_VERSION_V4);
-    om_ir::regulator::ReceiptBody::decode(&body, 0).unwrap();
+    om_regulator::ir::regulator::ReceiptBody::decode(&body, 0).unwrap();
     let mut tagged = vec![0x02u8];
     tagged.extend_from_slice(&marked.0.to_le_bytes());
     let at: Vec<usize> = (0..=body.len() - tagged.len())
@@ -408,7 +410,7 @@ fn the_posterior_expected_count_is_scored_recorded_and_replayed() {
     let mut none = body[..at[0]].to_vec();
     none.push(0x01);
     none.extend_from_slice(&body[at[0] + tagged.len()..]);
-    let err = om_ir::regulator::ReceiptBody::decode(&none, 0)
+    let err = om_regulator::ir::regulator::ReceiptBody::decode(&none, 0)
         .unwrap_err()
         .to_string();
     assert!(

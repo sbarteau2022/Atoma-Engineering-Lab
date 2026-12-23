@@ -102,7 +102,7 @@
 
 use crate::abi::PageRef;
 use crate::pages::BlockHash;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use sha2::{Digest, Sha256};
 
 /// A policy's name and version.

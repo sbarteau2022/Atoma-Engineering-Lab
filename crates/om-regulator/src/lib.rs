@@ -4,7 +4,7 @@
 //! verdict over enumerated plan options, and the three modes Off, Shadow and
 //! Acting.
 //!
-//! The data and its canonical encoding are in `om_ir::regulator`. This crate
+//! The data and its canonical encoding are in `crate::ir::regulator`. This crate
 //! computes and hashes:
 //!
 //! - [`law`], [`fixed`], [`observe`], [`cordic`]: the law, its Q32.31
@@ -45,7 +45,7 @@
 //!   generated streams or from Elle's synthetic fixture (audit O1). Nothing
 //!   here says how kappa behaves on a real proposer.
 //! - **The weights of F and rho are uncalibrated** and labelled so in their
-//!   type ([`om_ir::regulator::Calibration`]); the costs of an option are the
+//!   type ([`crate::ir::regulator::Calibration`]); the costs of an option are the
 //!   caller's measurements and cannot be checked here. Rho is recorded and
 //!   never read by the law; there is no rho estimator (PR-REG-1).
 //! - **The drift estimator's θ is unmeasured** (`H-REGULATOR-01`, [`drift`]).
@@ -80,6 +80,7 @@ pub mod fixed;
 pub mod free_energy;
 pub mod hold;
 pub mod holding;
+pub mod ir;
 pub mod law;
 pub mod learning;
 pub mod observe;

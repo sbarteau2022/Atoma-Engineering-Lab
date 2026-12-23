@@ -143,20 +143,22 @@
 //! ```
 //!
 //! Every float of a record is the bit pattern of an `f32` made by rule F32-1
-//! (`om_ir::model::F32Bits`): the nearest `f64` to the text, then the nearest
+//! (`om_engine_ir::model::F32Bits`): the nearest `f64` to the text, then the nearest
 //! `f32`, positive and finite, so two spellings of one number are one record.
 //!
 //! `decode(encode(x)) == x` and `encode(decode(b)) == b` for every accepted
 //! `b`. The first bytes carry the kind and version, so a step and a request
 //! can never share a digest.
 
-use crate::harness::Digest32;
-use crate::model::{
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
+use om_engine_ir::model::{
     Dtype, F32Bits, FfnKind, LayerKind, LogitSoftcap, ModelDescription, ModelFacts, PositionFacts,
     RopeKind, RopeLayout,
 };
-pub use crate::model::{ExpertGeometry, RopeScaling, WeightFormat};
-use crate::{HoleId, OmError};
+pub use om_engine_ir::model::{ExpertGeometry, RopeScaling, WeightFormat};
+use om_ir::digest::Digest32;
+use om_ir::{HoleId, OmError};
 use std::fmt;
 
 /// First bytes of a geometry encoding.
@@ -187,30 +189,6 @@ pub const MAX_LIST: usize = 1 << 16;
 
 // ------------------------------------------------------------------- facts
 
-/// A value of the record, or the statement that there is none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fact<T> {
-    Known(T),
-    /// The part this field describes does not exist for this model or this
-    /// kernel family.
-    NotApplicable,
-    /// Not stated by what the record was built from. A record with an unknown
-    /// field cannot be built for an attach ([`IdentityRecord::new`]).
-    Unknown,
-}
-
-impl<T> Fact<T> {
-    pub const fn is_unknown(&self) -> bool {
-        matches!(self, Fact::Unknown)
-    }
-    pub const fn is_known(&self) -> bool {
-        matches!(self, Fact::Known(_))
-    }
-    pub const fn is_not_applicable(&self) -> bool {
-        matches!(self, Fact::NotApplicable)
-    }
-}
-
 /// How the two halves of a rotated pair are laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairLayout {
@@ -233,7 +211,7 @@ pub struct PairsGeometry {
 pub enum PositionGeometry {
     None,
     /// `theta_bits` are the bits of the `f32` base, `fraction_bits` those of
-    /// the rotated share of a head (rule F32-1 of `om_ir::model`).
+    /// the rotated share of a head (rule F32-1 of `om_engine_ir::model`).
     Rope {
         kind: RopeKind,
         pairs: PairsGeometry,
@@ -414,7 +392,7 @@ impl GeometryField {
     }
 }
 
-fn pairs_geometry(pairs: &crate::model::RotaryPairs) -> PairsGeometry {
+fn pairs_geometry(pairs: &om_engine_ir::model::RotaryPairs) -> PairsGeometry {
     PairsGeometry {
         dims: pairs.dims,
         freq_dims: pairs.freq_dims,
@@ -425,7 +403,7 @@ fn pairs_geometry(pairs: &crate::model::RotaryPairs) -> PairsGeometry {
     }
 }
 
-fn layer_geometry(facts: &crate::model::LayerFacts) -> LayerGeometry {
+fn layer_geometry(facts: &om_engine_ir::model::LayerFacts) -> LayerGeometry {
     LayerGeometry {
         kind: facts.kind,
         ffn: facts.ffn,
@@ -1318,7 +1296,7 @@ pub struct IdentityParts {
 /// A struct literal is refused by the compiler:
 ///
 /// ```compile_fail,E0451
-/// use om_ir::core::{IdentityParts, IdentityRecord};
+/// use om_core::ir::{IdentityParts, IdentityRecord};
 /// fn unchecked(parts: IdentityParts) -> IdentityRecord {
 ///     IdentityRecord { parts }
 /// }
@@ -1798,18 +1776,6 @@ fn read_reported<'a, T>(
 
 // ------------------------------------------------------------------- receipts
 
-/// What kind of pass a step is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Phase {
-    PrefillChunk,
-    Decode,
-    Verify,
-}
-
-impl Phase {
-    pub const ALL: &'static [Phase] = &[Phase::PrefillChunk, Phase::Decode, Phase::Verify];
-}
-
 /// Which token wins when two logits are equal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TieRule {
@@ -1946,16 +1912,6 @@ pub enum RowOutput {
     Unused,
     Token(u32),
 }
-
-/// A kernel operation of the registry (`om_ir::kernel`, packet P2-34).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OperationId(pub u16);
-/// A kernel variant of the registry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct VariantId(pub u16);
-/// The row band and context band chosen for a step (K-R3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BandId(pub u16);
 
 /// One kernel launch of a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3436,7 +3392,7 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{
+    use om_engine_ir::model::{
         Attention, FamilyStatus, LayerDescription, Mixer, ModelNumerics, Origin, Position,
         RopeOrigin, RotaryPairs, Span,
     };

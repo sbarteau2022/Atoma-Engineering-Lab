@@ -8,8 +8,8 @@
 mod common;
 
 use common::{dig, key, policy, Rng};
-use om_ir::regulator::{Mode, ProposerKey, SeqId, ThrottleRule};
 use om_regulator::belief::AcceptanceBelief;
+use om_regulator::ir::regulator::{Mode, ProposerKey, SeqId, ThrottleRule};
 use om_regulator::learning::{KeyLearning, Learning, TODAY};
 use om_regulator::{replay, replay_with, Regulator, RegulatorLog};
 use std::collections::BTreeMap;

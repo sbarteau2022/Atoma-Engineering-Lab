@@ -19,12 +19,12 @@
 //! admitted, so its observe and decide calls allocate nothing (G-REG-3).
 
 use crate::fixed::{kappa_q, status_q, z_q};
+use crate::ir::regulator::{
+    Bases, PolicyVersion, ProposerKey, Reading, SeqId, SkipReason, SpecState, MAX_KEYS_PER_SEQ,
+};
 use crate::law::{kappa_f64, Status};
 use crate::observe::{observe_spec, AdapterSkip, SpecObservation};
-use om_ir::regulator::{
-    Bases, PolicyVersion, ProposerKey, Reading, SeqId, SkipReason, SpecState, MAX_KEYS_PER_SEQ,
-    Q32_31,
-};
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -324,6 +324,6 @@ pub(crate) fn not_admitted(site: &str, seq: SeqId, key: ProposerKey) -> OmError 
     OmError::Refused(format!(
         "{site}: the key was not admitted for this sequence (seq={}, key={})",
         seq.0,
-        om_ir::harness::Digest32(key.0)
+        om_ir::digest::Digest32(key.0)
     ))
 }

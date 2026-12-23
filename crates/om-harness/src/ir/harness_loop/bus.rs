@@ -76,8 +76,8 @@
 //! nudge from an answer without the store.
 
 use super::{is_utf8, need_utf8, put_digest, put_u8, shown, site_refuse, valid_name, ReaderExt};
-use crate::harness::{put_bytes, Digest32, Reader};
-use crate::OmError;
+use crate::ir::harness::{put_bytes, Digest32, Reader};
+use om_ir::OmError;
 
 /// First bytes of a bus message.
 pub const BUS_MAGIC: &[u8; 12] = b"om-coord-msg";

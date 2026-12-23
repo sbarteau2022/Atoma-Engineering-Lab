@@ -12,9 +12,9 @@
 
 use om_drive::width::{width_candidates, WidthSeeds};
 use om_drive::{RunRecord, SchedPolicy};
+use om_engine_ir::substrate::{AcceleratorArch, Substrate};
 use om_intel::kernels::Registry;
 use om_intel::{CalibrationStore, DeviceFingerprint, EngineDigest, WeightsDigest, WidthRecord};
-use om_ir::substrate::{AcceleratorArch, Substrate};
 use om_ir::OmError;
 use om_sched::policy::WidthCost;
 use std::fs::{self, File};

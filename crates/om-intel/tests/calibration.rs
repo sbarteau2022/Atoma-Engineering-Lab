@@ -9,20 +9,20 @@
 //! Extended by packet INT-3 (2026-12-22): computed device and engine keys,
 //! width records, store version 4, and the digest test of finding N4.
 
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::{
+    AffineAccept, Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant,
+    KindSet, Operation, RowInvariance, RowSpan, WeightAccept,
+};
+use om_engine_ir::model::{Dtype, LayerKind};
+use om_engine_ir::substrate::{
+    AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
+};
 use om_intel::kernels::{digest_of, Cost, Entry, Registry, VARIANTS};
 use om_intel::{
     CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineDigest, KernelClass, StoreKey,
     SubstrateClass, WeightsDigest, WidthRecord, ENGINE_DIGEST_MISMATCH, MODEL_MISMATCH,
     REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
-};
-use om_ir::core::Phase;
-use om_ir::kernel::{
-    AffineAccept, Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant,
-    KindSet, Operation, RowInvariance, RowSpan, WeightAccept,
-};
-use om_ir::model::{Dtype, LayerKind};
-use om_ir::substrate::{
-    AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
 };
 use om_regulator::selection::MAX_COST;
 

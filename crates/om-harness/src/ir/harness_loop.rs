@@ -2,8 +2,8 @@
 //! rulings on the open choices of the loop contract"; contract
 //! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`).
 //!
-//! Plain data and its canonical byte encodings. Nothing here hashes (`om-ir`
-//! has no SHA-256), runs a model or touches a clock, and nothing here is
+//! Plain data and its canonical byte encodings. Nothing in this module hashes
+//! (the rest of `om-harness` does), runs a model or touches a clock, and nothing here is
 //! JSON: a tool call arrives already decoded by an edge crate into the typed
 //! form below, and the argument bytes a tool server is sent travel as opaque
 //! bytes the edge produced. A message is a typed span (the closed set of
@@ -11,7 +11,7 @@
 //! kind `span` and its role is its salt (ruling of section 3.6).
 //!
 //! Provenance: ours, written against the 110 rules of the loop contract and
-//! the house pattern of [`crate::harness`] (hand-written canonical encoding,
+//! the house pattern of [`crate::ir::harness`] (hand-written canonical encoding,
 //! magic and version first, no tag 0, refusals of the shape
 //! `site: what (key=value, ...)` that name an offset). No code was carried
 //! over from the Python loop.
@@ -51,7 +51,7 @@
 //! Integers are fixed width little-endian. `bytes` is a `u32` length and the
 //! bytes. A list is a `u32` count and its elements. A `digest` is 32 raw bytes.
 //! A `bool` is one byte, 0x00 or 0x01. Every enum is one tag byte and tag 0 is
-//! never used. All of this is the encoding of [`crate::harness`]; the kinds
+//! never used. All of this is the encoding of [`crate::ir::harness`]; the kinds
 //! below add their own magic.
 //!
 //! ```text
@@ -134,7 +134,7 @@
 //! whose arguments hold a value 0x06 to 0x08 is version 3, its reasoning an
 //! option at its end. Each is refused without a typed thing in it, and a
 //! type or value tag of these productions under an older version is
-//! refused at its tag. The checks of [`crate::tool_args`] apply to defaults
+//! refused at its tag. The checks of [`crate::ir::tool_args`] apply to defaults
 //! and arguments.
 //!
 //! ```text
@@ -241,13 +241,13 @@
 //! the loop reads no clock, it is handed readings and each one is recorded
 //! (ONE_MIND.md section 3.6, ruling on clocks; contract C36).
 
-use crate::harness::{
+use crate::ir::harness::{
     put_bytes, put_dispatch, put_tool, put_u32, read_dispatch, read_tool, refuse, Capability,
     CapabilitySet, Digest32, Dispatch, Ended, GrantUse, Reader, RefusalKind, ToolId,
     MAX_CAPABILITIES, MAX_WALL_MILLIS,
 };
-use crate::text::SpanKind;
-use crate::OmError;
+use om_ir::text::SpanKind;
+use om_ir::OmError;
 use std::fmt;
 
 pub mod bus;
@@ -689,7 +689,7 @@ fn need_utf8(r: &Reader<'_>, at: usize, field: &str, bytes: &[u8]) -> Result<(),
 ///
 /// `Str`, `Int` and `Bool` are the types of every plan of version 1 to 12.
 /// The rest (packet HAR-OFFER) make a plan version 13
-/// ([`LOOP_PLAN_VERSION_TYPED`]); [`crate::tool_args::check_value`] is the
+/// ([`LOOP_PLAN_VERSION_TYPED`]); [`crate::ir::tool_args::check_value`] is the
 /// one check of a value against any of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParamType {
@@ -704,9 +704,9 @@ pub enum ParamType {
     },
     Bool,
     /// A JSON number, integer or not, held as the decimal text the model
-    /// wrote (never a float: see [`crate::tool_args`]), with optional
+    /// wrote (never a float: see [`crate::ir::tool_args`]), with optional
     /// inclusive bounds compared exactly as decimals. Each bound is a JSON
-    /// number text of at most [`crate::tool_args::MAX_NUMBER_BYTES`] bytes.
+    /// number text of at most [`crate::ir::tool_args::MAX_NUMBER_BYTES`] bytes.
     Number {
         min: Option<Vec<u8>>,
         max: Option<Vec<u8>>,
@@ -739,8 +739,8 @@ pub enum ParamType {
     },
     /// An object whose members are NOT checked: any strict JSON object (the
     /// edge's reader refuses repeated names and malformed text) nested at
-    /// most [`crate::tool_args::MAX_UNCHECKED_DEPTH`] deep and holding at
-    /// most [`crate::tool_args::MAX_UNCHECKED_VALUES`] values, its strings
+    /// most [`crate::ir::tool_args::MAX_UNCHECKED_DEPTH`] deep and holding at
+    /// most [`crate::ir::tool_args::MAX_UNCHECKED_VALUES`] values, its strings
     /// UTF-8 and its numbers within the number bound. That is all the loop
     /// checks of it; the tool server is the one that reads its members.
     UncheckedObject,
@@ -1294,7 +1294,7 @@ pub const MAX_SLICE_SYMBOLS: usize = 4096;
 /// A symbol a slice names (packet CODE-4, R22 card section 22 D8): a
 /// workspace file and the in-file qualified path of one of its symbols
 /// (the names from the outermost container down, joined by `::`, as
-/// `om_ir::code_graph::UnitFacts::in_file_path` gives it: `EntryKind`,
+/// `om_harness::ir::code_graph::UnitFacts::in_file_path` gives it: `EntryKind`,
 /// `EntryKind::Open`, `<impl LoopPlan>::encode`). Written `<path>::<name>`
 /// and split at the first `::`, so a file whose path holds `::` cannot be
 /// named by a symbol rule (it stays nameable by a file rule). A rule names
@@ -1800,7 +1800,7 @@ pub struct LoopPlanParts {
 /// fields: an unchecked plan cannot exist.
 ///
 /// ```compile_fail,E0451
-/// use om_ir::harness_loop::{LoopPlan, LoopPlanParts};
+/// use om_harness::ir::harness_loop::{LoopPlan, LoopPlanParts};
 /// fn unchecked(parts: LoopPlanParts) -> LoopPlan {
 ///     LoopPlan { parts }
 /// }
@@ -2206,7 +2206,7 @@ impl LoopPlan {
         let mut grants: Vec<Capability> = Vec::with_capacity(grant_count);
         for _ in 0..grant_count {
             let at = r.at();
-            let grant = crate::harness::read_capability(&mut r)?;
+            let grant = crate::ir::harness::read_capability(&mut r)?;
             if let Some(previous) = grants.last() {
                 if grant.tool <= previous.tool {
                     return Err(r.refuse_at(
@@ -3342,7 +3342,7 @@ fn check_decls(
                     format!("tool={tool}, path={}, why={why}", shown(&path)),
                 )
             })?;
-            if let Err((at_path, why)) = crate::tool_args::check_value(&p.ty, default, &path) {
+            if let Err((at_path, why)) = crate::ir::tool_args::check_value(&p.ty, default, &path) {
                 return Err(broken(
                     "a parameter's default is not a value of its type",
                     format!("tool={tool}, path={}, why={why:?}", shown(&at_path)),
@@ -3374,7 +3374,7 @@ fn check_type(tool: usize, ty: &ParamType, path: &[u8], nesting: usize) -> Resul
             let read = |bound: &Option<Vec<u8>>| {
                 match bound {
                 None => Ok(None),
-                Some(text) => crate::tool_args::read_number(text).map(Some).ok_or_else(|| {
+                Some(text) => crate::ir::tool_args::read_number(text).map(Some).ok_or_else(|| {
                     broken(
                         "a number bound is not a JSON number of at most 64 bytes with an exponent of at most six digits",
                         format!("tool={tool}, path={}, bound={}", shown(path), shown(text)),
@@ -3383,7 +3383,7 @@ fn check_type(tool: usize, ty: &ParamType, path: &[u8], nesting: usize) -> Resul
             }
             };
             if let (Some(lo), Some(hi)) = (read(min)?, read(max)?) {
-                if crate::tool_args::compare(&lo, &hi) == std::cmp::Ordering::Greater {
+                if crate::ir::tool_args::compare(&lo, &hi) == std::cmp::Ordering::Greater {
                     return Err(broken(
                         "a number parameter's minimum is above its maximum",
                         format!("tool={tool}, path={}", shown(path)),
@@ -3488,7 +3488,7 @@ fn check_value_shape(value: &ArgValue, depth: usize) -> Result<(), &'static str>
         ArgValue::Str(s) | ArgValue::Num(s) if s.len() > MAX_CALL_ARGUMENT_BYTES => {
             Err("a string or number text longer than 1 MiB")
         }
-        ArgValue::Num(text) if !crate::tool_args::is_number_grammar(text) => {
+        ArgValue::Num(text) if !crate::ir::tool_args::is_number_grammar(text) => {
             Err("a number text that is not JSON number grammar")
         }
         ArgValue::Other(_) if depth > 0 => Err("a kind-only value inside a list or a map"),
@@ -4863,7 +4863,7 @@ fn read_value(r: &mut Reader<'_>, structured: bool, depth: usize) -> Result<ArgV
         0x06 => {
             let nat = r.at();
             let text = r.text("argument number", 1, MAX_CALL_ARGUMENT_BYTES)?;
-            if !crate::tool_args::is_number_grammar(&text) {
+            if !crate::ir::tool_args::is_number_grammar(&text) {
                 return Err(r.refuse_at(
                     nat,
                     "an argument number is not JSON number grammar",
@@ -5112,7 +5112,9 @@ fn read_type(r: &mut Reader<'_>, typed: bool, nesting: usize) -> Result<ParamTyp
                 let (bat, btag) = r.tag(field)?;
                 *bound = match btag {
                     0x01 => None,
-                    0x02 => Some(r.text("number bound", 1, crate::tool_args::MAX_NUMBER_BYTES)?),
+                    0x02 => {
+                        Some(r.text("number bound", 1, crate::ir::tool_args::MAX_NUMBER_BYTES)?)
+                    }
                     other => return Err(r.unknown_tag(field, bat, other)),
                 };
             }

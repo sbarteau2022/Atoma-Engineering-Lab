@@ -39,6 +39,15 @@ use crate::benefit::{self, score, BenefitRefusal, DraftScores, Scored};
 use crate::drift::{compose, DriftEstimator, Throttle, Widening};
 use crate::free_energy::{argmin, argmin_g, terms_of};
 use crate::holding::{Governor, HoldingRefusal, SERVED_THRESHOLD};
+use crate::ir::proposal::{ProposalBinding, ProposalHeader, ProposalVerdict};
+use crate::ir::regulator::{
+    AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
+    FreeEnergyTerms, Happened, KappaDef, KeyList, Mode, ObsDef, ObservationSource, ObserveBody,
+    OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, Predictor,
+    PredictorScore, ProposeBody, ProposerKey, Reading, ReceiptBody, ReleaseBody, ScoredBody, SeqId,
+    SkipBody, SkipReason, SpecState, Subject, ThrottleRecord, ThrottleRule, Verdict, MAX_DRAFTS,
+    MAX_KEYS_PER_SEQ, MAX_OPTIONS, MAX_PREDICTORS,
+};
 use crate::law::Status;
 use crate::learning::{Candidate, KeyLearning, Learning, StreamLearning};
 use crate::observe::{observe_spec, SpecObservation};
@@ -46,16 +55,9 @@ use crate::operator::{caps_for, not_admitted, reading_of, PredictionOperator};
 use crate::proposal::admission;
 use crate::receipt::{policy_digest, seal, Receipt, RegulatorLog};
 use crate::retired::{self, Level};
-use om_ir::harness::Digest32;
-use om_ir::proposal::{ProposalBinding, ProposalHeader, ProposalVerdict};
-use om_ir::regulator::{
-    AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
-    FreeEnergyTerms, Happened, KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource,
-    ObserveBody, OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, Predictor,
-    PredictorScore, ProposeBody, ProposerKey, Reading, ReceiptBody, ReleaseBody, ScoredBody, SeqId,
-    SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
-    MAX_DRAFTS, MAX_KEYS_PER_SEQ, MAX_OPTIONS, MAX_PREDICTORS, Q32_31,
-};
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
+use om_ir::surprise::{NoSurprise, Surprise};
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
 
@@ -70,10 +72,10 @@ fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
 /// is recorded as [`OutcomeSurprise::OutOfRange`]; `predicted` outside
 /// `0..=1` is refused.
 pub fn outcome_surprise(
-    predicted: om_ir::regulator::Q32_31,
+    predicted: om_ir::q32::Q32_31,
     happened: Happened,
 ) -> Result<OutcomeSurprise, OmError> {
-    use om_ir::regulator::Q32_31;
+    use om_ir::q32::Q32_31;
     if predicted.0 < 0 || predicted.0 > Q32_31::ONE.0 {
         return Err(refuse(
             "regulator.outcome",
@@ -107,9 +109,9 @@ pub fn outcome_surprise(
 /// regulator's `predicted_error` term means, "expected surprise", for an
 /// eviction option: the sum over its victims.
 pub fn expected_outcome_surprise(
-    predicted: om_ir::regulator::Q32_31,
-) -> Result<om_ir::regulator::Q32_31, OmError> {
-    use om_ir::regulator::Q32_31;
+    predicted: om_ir::q32::Q32_31,
+) -> Result<om_ir::q32::Q32_31, OmError> {
+    use om_ir::q32::Q32_31;
     let mut total: i64 = 0;
     for (weight, h) in [
         (predicted, Happened::AskedAgain),
@@ -352,12 +354,12 @@ impl Regulator {
         block: Digest32,
         buckets: (u8, u8),
         happened: Happened,
-        predictions: &[(Predictor, om_ir::regulator::Q32_31)],
+        predictions: &[(Predictor, om_ir::q32::Q32_31)],
     ) -> Result<Receipt, OmError> {
         self.ensure_seq()?;
         let mut lines = [PredictorScore {
             predictor: Predictor::Laplace,
-            predicted: om_ir::regulator::Q32_31::ZERO,
+            predicted: om_ir::q32::Q32_31::ZERO,
             surprise: OutcomeSurprise::OutOfRange,
         }; MAX_PREDICTORS];
         if predictions.len() > MAX_PREDICTORS {
@@ -375,7 +377,7 @@ impl Regulator {
             };
         }
         let body = ScoredBody::new(
-            om_ir::regulator::DecisionPoint::PageResidency,
+            crate::ir::regulator::DecisionPoint::PageResidency,
             block,
             buckets,
             happened,
@@ -655,12 +657,12 @@ impl Regulator {
         &mut self,
         block: Digest32,
         buckets: (u8, u8),
-        predicted: om_ir::regulator::Q32_31,
+        predicted: om_ir::q32::Q32_31,
         happened: Happened,
     ) -> Result<Receipt, OmError> {
         self.ensure_seq()?;
         let body = OutcomeBody::new(
-            om_ir::regulator::DecisionPoint::PageResidency,
+            crate::ir::regulator::DecisionPoint::PageResidency,
             block,
             buckets.0,
             buckets.1,
@@ -753,7 +755,7 @@ impl Regulator {
         let weights = self.policy.weights().value_uncalibrated();
 
         let mut throttle: Option<ThrottleRecord> = None;
-        if decision.point() == om_ir::regulator::DecisionPoint::Speculation {
+        if decision.point() == crate::ir::regulator::DecisionPoint::Speculation {
             let Subject::Stream { seq, key } = subject else {
                 return Err(refuse(
                     "regulator.decide",
@@ -879,7 +881,7 @@ impl Regulator {
         if self.policy.mode() == Mode::Off {
             return Err(BenefitRefusal::ModeOff);
         }
-        if decision.point() != om_ir::regulator::DecisionPoint::Speculation {
+        if decision.point() != crate::ir::regulator::DecisionPoint::Speculation {
             return Err(BenefitRefusal::NotSpeculation { option: 0 });
         }
         let Subject::Stream { seq, key } = subject else {
@@ -1036,8 +1038,7 @@ impl Regulator {
                 self.outcome(b.block(), b.buckets(), b.predicted(), b.happened())
             }
             EventBody::Scored(b) => {
-                let mut preds =
-                    [(Predictor::Laplace, om_ir::regulator::Q32_31::ZERO); MAX_PREDICTORS];
+                let mut preds = [(Predictor::Laplace, om_ir::q32::Q32_31::ZERO); MAX_PREDICTORS];
                 for (i, l) in b.scores().iter().enumerate() {
                     preds[i] = (l.predictor, l.predicted);
                 }
@@ -1067,8 +1068,8 @@ impl Regulator {
 /// uncalibrated. `Calibration` has no measured variant, so this is closed
 /// today; a measured variant has to be named in this match.
 fn uncalibrated(
-    weights: Calibration<om_ir::regulator::Weights>,
-    beta: Option<Calibration<om_ir::regulator::Q32_31>>,
+    weights: Calibration<crate::ir::regulator::Weights>,
+    beta: Option<Calibration<om_ir::q32::Q32_31>>,
 ) -> bool {
     let weights_closed = matches!(weights, Calibration::Uncalibrated { .. });
     let beta_closed = matches!(beta, Some(Calibration::Uncalibrated { .. }));
@@ -1093,8 +1094,8 @@ pub fn replay_with(
 ) -> Result<Regulator, OmError> {
     let mut regulator = Regulator::with_learning(*log.policy(), learning, seed);
     for (index, logged) in log.receipts().iter().enumerate() {
-        if let om_ir::regulator::EventBody::Observe(b) = &logged.body().event {
-            if b.surprise == om_ir::regulator::Surprise::Absent {
+        if let crate::ir::regulator::EventBody::Observe(b) = &logged.body().event {
+            if b.surprise == om_ir::surprise::Surprise::Absent {
                 return Err(refuse(
                     "regulator.replay",
                     "the receipt has no surprise field",
@@ -1132,7 +1133,7 @@ mod holding_wiring {
     //! private field to show what the throttle does once PR-HOLD-θ measures
     //! it.
     use super::*;
-    use om_ir::regulator::{Bases, PolicyVersion, Weights};
+    use crate::ir::regulator::{Bases, PolicyVersion, Weights};
 
     fn policy(mode: Mode) -> Policy {
         Policy::new(
@@ -1203,7 +1204,7 @@ mod holding_wiring {
 
     #[test]
     fn a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers() {
-        use om_ir::regulator::{DecisionPoint, PlanCost, PlanOption};
+        use crate::ir::regulator::{DecisionPoint, PlanCost, PlanOption};
         let mut reg = Regulator::new(policy(Mode::Acting));
         reg.holding_threshold = Some(Q32_31(Q32_31::ONE.0 / 64));
         reg.admit(SeqId(1), &[K]).unwrap();

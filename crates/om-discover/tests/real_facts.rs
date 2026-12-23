@@ -24,8 +24,8 @@ use om_discover::from_config_json;
 #[path = "../../om-intel/tests/real_models/mod.rs"]
 mod real_models;
 
-use om_ir::core::Fact::{self, Known, NotApplicable, Unknown};
-use om_ir::model::{
+use om_engine_ir::fact::Fact::{self, Known, NotApplicable, Unknown};
+use om_engine_ir::model::{
     Convention, Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LayerKind, LogitSoftcap,
     ModelDescription, ModelFacts, PositionFacts, RopeFacts, RopeKind, RopeScaling, RotaryPairs,
 };
@@ -457,7 +457,7 @@ fn muse_glimmer_facts_are_the_ones_its_configuration_states() {
         d.conventions,
         [
             Convention::QueryScale {
-                factor: om_ir::model::Origin::Stated
+                factor: om_engine_ir::model::Origin::Stated
             },
             Convention::NormEpsFamilyDefault,
             Convention::LogitSoftcapFamilyDefault,

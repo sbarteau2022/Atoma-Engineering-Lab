@@ -17,10 +17,10 @@
 //! code from other repositories.
 
 use crate::digest::sha256;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use crate::ir::harness_loop::{
     check_workspace_path, Exclusion, PathFault, RunPolicy, MAX_WORKSPACE_FILE_BYTES,
 };
+use om_ir::digest::Digest32;
 
 /// What the workspace answered instead of a file's bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +107,7 @@ pub fn file_key(path: &[u8], commit: &[u8], bytes: &[u8]) -> Digest32 {
 /// The loop's own path rule, applied before the workspace is asked: a
 /// relative path of UTF-8 components separated by single `/`, none empty,
 /// `.` or `..`, with no backslash or NUL, at most
-/// [`om_ir::harness_loop::MAX_WORKSPACE_PATH_BYTES`] bytes
+/// [`crate::ir::harness_loop::MAX_WORKSPACE_PATH_BYTES`] bytes
 /// ([`check_workspace_path`]).
 pub fn check_path(path: &[u8]) -> Result<(), PathFault> {
     check_workspace_path(path)
@@ -135,7 +135,7 @@ pub fn scope_check(path: &[u8], policy: &RunPolicy) -> Result<(), PathFault> {
 
 /// [`scope_check`] for a symbol call (packet CODE-4): the path rule and
 /// the exclusions, and not the slice's file rules, which the caller asks
-/// at symbol level ([`om_ir::harness_loop::SliceRef::symbol_role`]).
+/// at symbol level ([`crate::ir::harness_loop::SliceRef::symbol_role`]).
 pub fn scope_check_symbol(path: &[u8], policy: &RunPolicy) -> Result<(), PathFault> {
     check_path(path)?;
     if let Some(w) = &policy.workspace {
@@ -269,7 +269,7 @@ pub fn symbol_pinned_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::harness_loop::MAX_WORKSPACE_PATH_BYTES;
+    use crate::ir::harness_loop::MAX_WORKSPACE_PATH_BYTES;
 
     fn d(n: u8) -> Digest32 {
         Digest32([n; 32])

@@ -35,8 +35,9 @@
 //! asymptotic series to `x⁻⁶` there, with `ln` from [`om_fixed::cordic::ln`].
 
 use crate::holding::RHO_SLOW;
+use crate::ir::regulator::MAX_DRAFTS;
 use om_fixed::cordic::{self, LnRefusal};
-use om_ir::regulator::{MAX_DRAFTS, Q32_31};
+use om_ir::q32::Q32_31;
 
 /// Scale of the internal products, `2^62`.
 const WIDE_SHIFT: u32 = 62;

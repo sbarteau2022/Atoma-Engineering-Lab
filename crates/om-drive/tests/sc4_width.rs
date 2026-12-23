@@ -20,7 +20,7 @@
 mod common;
 use common::*;
 use om_drive::{DriveConfig, Driver, SchedPolicy, StepCost};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::record::Decision;
 use om_sched::types::{Request, SchedStats};
 use std::collections::BTreeMap;
@@ -455,7 +455,7 @@ const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (91, 2, 1, 28, 32, 1, 2);
 /// is the best by far.
 const BEST2: [u64; 4] = [1_000, 800, 1_800, 2_800];
 const BEST: u32 = 2;
-const SOURCE: om_ir::harness::Digest32 = om_ir::harness::Digest32([9; 32]);
+const SOURCE: om_ir::digest::Digest32 = om_ir::digest::Digest32([9; 32]);
 
 fn long_load() -> Vec<(u64, Request)> {
     at0((1..=40u64)

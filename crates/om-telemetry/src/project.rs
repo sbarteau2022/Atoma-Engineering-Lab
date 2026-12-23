@@ -80,15 +80,15 @@ use crate::rows::{
     RunRow, ToolCallRow, TurnRow,
 };
 use crate::schema::refuse;
-use om_harness::{sha256, LoopLog, LoopReceipt};
-use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
-use om_ir::harness_loop::bus::Trigger;
-use om_ir::harness_loop::{
+use om_harness::ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
+use om_harness::ir::harness_loop::bus::Trigger;
+use om_harness::ir::harness_loop::{
     ArgFault, AttemptFault, CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult,
     GraphFault, InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind,
     NoticeRole, PathFault, ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
     TurnFrom, TurnShape, YieldNext,
 };
+use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

@@ -12,15 +12,15 @@
 //! adds on a schedule is plan data instead (C12 b).
 
 use super::code::{CodeSeam, SeamClass, SymbolFact};
-use om_ir::harness::Digest32;
-use om_ir::harness::{Ended, RefusalKind};
-use om_ir::harness_loop::bus::{Signal, Trigger};
-use om_ir::harness_loop::{
+use crate::ir::harness::{Ended, RefusalKind};
+use crate::ir::harness_loop::bus::{Signal, Trigger};
+use crate::ir::harness_loop::{
     ArgFault, ArgValue, AttemptFault, GraphFault, LibraryAnswer, LibraryFault, MemoryAnswer,
     MemoryOp, Message, NoteKind, NoticeRole, PathFault, SchemaWhy, ToolOffer,
     MAX_WORKSPACE_FILE_BYTES,
 };
-use om_ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
+use crate::ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
+use om_ir::digest::Digest32;
 
 fn lossy(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
@@ -30,13 +30,13 @@ fn lossy(bytes: &[u8]) -> String {
 /// arguments are checked first, in name order, then required parameters in
 /// declaration order. The refusal names the field, or for a value inside a
 /// list or an object its path (`points[2].x`, packet HAR-OFFER) (C24 b). The
-/// check is [`om_ir::tool_args::check_arguments`], the one a plan's defaults
+/// check is [`crate::ir::tool_args::check_arguments`], the one a plan's defaults
 /// pass too.
 pub(crate) fn check_schema(
     offer: &ToolOffer,
     values: &[(Vec<u8>, ArgValue)],
 ) -> Result<(), (Vec<u8>, SchemaWhy)> {
-    om_ir::tool_args::check_arguments(&offer.params, values)
+    crate::ir::tool_args::check_arguments(&offer.params, values)
 }
 
 fn why_text(why: SchemaWhy) -> &'static str {
@@ -88,7 +88,7 @@ pub(crate) const HELD_ARGUMENT_BYTES: usize = 512;
 /// boundary and its length stated. The edge's own bound on a name or call
 /// id is `MAX_CALL_ID_BYTES` (256): a reply with a longer one has no
 /// encoding and is refused at intake.
-pub(crate) const SHOWN_NAME_BYTES: usize = om_ir::harness_loop::MAX_NAME_BYTES;
+pub(crate) const SHOWN_NAME_BYTES: usize = crate::ir::harness_loop::MAX_NAME_BYTES;
 
 /// `bytes` as one quoted string the model cannot read as framing: invalid
 /// UTF-8 becomes U+FFFD, and `\`, `"`, every control character (C0, DEL,
@@ -940,7 +940,7 @@ mod tests {
     fn a_recalled_assistant_message_shows_its_reasoning_first() {
         let message = |reasoning: Option<&[u8]>| Message::Assistant {
             text: b"said".to_vec(),
-            calls: vec![om_ir::harness_loop::CallRef {
+            calls: vec![crate::ir::harness_loop::CallRef {
                 id: b"c1".to_vec(),
                 name: b"echo".to_vec(),
                 raw_arguments: b"{}".to_vec(),
@@ -988,7 +988,7 @@ mod tests {
         let long = "t".repeat(200);
         let span = vec![Message::Assistant {
             text: Vec::new(),
-            calls: vec![om_ir::harness_loop::CallRef {
+            calls: vec![crate::ir::harness_loop::CallRef {
                 id: b"c".to_vec(),
                 name: long.clone().into_bytes(),
                 raw_arguments: b"{}".to_vec(),
@@ -1067,7 +1067,7 @@ mod tests {
     /// longer than the bound, the line of what was left out included.
     #[test]
     fn the_library_text_fits_every_bound_and_is_whole_at_its_own_length() {
-        use om_ir::harness_loop::{LibraryAnswer, LibraryItem};
+        use crate::ir::harness_loop::{LibraryAnswer, LibraryItem};
         let hit = |n: u8, text: &str| LibraryItem {
             source: format!("https://example.org/{n}").into_bytes(),
             date_read: b"2026-11-02".to_vec(),

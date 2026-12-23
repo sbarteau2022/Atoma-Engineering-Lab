@@ -38,7 +38,7 @@
 use crate::belief::{AcceptanceBelief, BeliefRefusal, KEEP, PRIOR};
 use crate::holding::{RHO_FAST, RHO_SLOW};
 use crate::regulator::Accumulated;
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 
 /// One model of how a stream starts and how fast it forgets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

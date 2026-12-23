@@ -16,9 +16,10 @@
 mod common;
 
 use common::*;
-use om_ir::regulator::{
+use om_ir::q32::Q32_31;
+use om_regulator::ir::regulator::{
     Decision, DecisionPoint, Mode, ObservationSource, PlanAction, PlanCost, PlanOption, SeqId,
-    SkipReason, Subject, ThrottleRule, VerifierReceipt, VerifierVerdict, Q32_31,
+    SkipReason, Subject, ThrottleRule, VerifierReceipt, VerifierVerdict,
 };
 use om_regulator::learning::Learning;
 use om_regulator::Regulator;

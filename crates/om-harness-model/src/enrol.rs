@@ -37,12 +37,12 @@
 //! acceptance record alone: a second enrolment writes the same bytes.
 
 use crate::shell;
-use om_harness::{replay_loop, sha256, DeliverableStore, DirStore, LoopLog};
-use om_ir::harness::{Digest32, Ended};
-use om_ir::harness_loop::{
+use om_harness::ir::harness::{Digest32, Ended};
+use om_harness::ir::harness_loop::{
     ArgValue, AttemptBody, CallArgs, Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan,
     ModelReply, ToolTarget,
 };
+use om_harness::{replay_loop, sha256, DeliverableStore, DirStore, LoopLog};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

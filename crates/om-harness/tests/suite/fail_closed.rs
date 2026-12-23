@@ -4,8 +4,8 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{Digest32, JudgeKind, Outcome, Plan, Termination, Verdict};
 use om_harness::{DeliverableStore, Engine, Escalation, PacketReport, ReceiptLog};
-use om_ir::harness::{Digest32, JudgeKind, Outcome, Plan, Termination, Verdict};
 use om_ir::{HoleId, OmError};
 
 /// Judges that a real `echo hi` satisfies, and that the empty output

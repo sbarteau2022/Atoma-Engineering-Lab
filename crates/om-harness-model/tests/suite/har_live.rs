@@ -10,7 +10,9 @@
 
 use super::common::om_loop_ceiling as om_loop;
 use super::common::*;
-use om_ir::harness_loop::{CallRefusal, Disposition, LoopPlan, NoticeRole, SkipCause, TurnShape};
+use om_harness::ir::harness_loop::{
+    CallRefusal, Disposition, LoopPlan, NoticeRole, SkipCause, TurnShape,
+};
 use std::path::PathBuf;
 use std::time::Instant;
 

@@ -14,12 +14,12 @@
 
 mod common;
 use common::*;
+use om_core::ir::StepField;
 use om_core::replay::{compare, Difference};
 use om_core::{CoreLog, Entry};
 use om_drive::{Driver, StepKind};
 use om_engine_sys::engine::PageId;
-use om_ir::core::StepField;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::Request;
 
 /// Three requests with prompts that share no page, so the flipped page is

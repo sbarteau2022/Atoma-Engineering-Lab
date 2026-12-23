@@ -34,7 +34,7 @@ use crate::workspace::DirWorkspace;
 use om_code::port::LinkedCode;
 use om_harness::agent::code::{CodePort, CodeSeam, FileLevel, SeamClass, SymbolFact};
 use om_harness::agent::workspace::{self, WorkspacePort, READ_LIMIT};
-use om_ir::harness_loop::{Exclusion, SymbolRule};
+use om_harness::ir::harness_loop::{Exclusion, SymbolRule};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::ExitCode;

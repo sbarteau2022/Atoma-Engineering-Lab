@@ -10,9 +10,10 @@
 mod common;
 
 use common::*;
-use om_ir::regulator::{
+use om_ir::q32::Q32_31;
+use om_regulator::ir::regulator::{
     Decision, DecisionPoint, EventBody, Happened, Mode, OutcomeSurprise, PlanAction, PlanCost,
-    PlanOption, Predictor, ReceiptBody, Subject, ThrottleRule, VictimRule, Q32_31,
+    PlanOption, Predictor, ReceiptBody, Subject, ThrottleRule, VictimRule,
 };
 use om_regulator::regulator::outcome_surprise;
 use om_regulator::{replay, Regulator, RegulatorLog};

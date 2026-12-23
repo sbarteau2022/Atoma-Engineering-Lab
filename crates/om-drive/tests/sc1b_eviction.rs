@@ -14,7 +14,7 @@
 mod common;
 use common::*;
 use om_drive::{DriveConfig, Driver, SchedPolicy};
-use om_ir::regulator::{
+use om_regulator::ir::regulator::{
     DecisionPoint, EventBody, Happened, Mode, OutcomeSurprise, PlanAction, Predictor, VictimRule,
 };
 use om_sched::types::{Request, SchedStats};

@@ -207,7 +207,7 @@ pub fn attached(dir: &Dir) -> (om_core::Identity, EngineSpec) {
 /// server wrote: under the attached part of the activation computed now.
 pub fn verify(
     dir: &Path,
-    digest: om_ir::harness::Digest32,
+    digest: om_ir::digest::Digest32,
     spec: &EngineSpec,
 ) -> Result<om_drive::Verified, om_ir::OmError> {
     om_drive::verify_run(
@@ -452,7 +452,7 @@ pub fn oracle(
     let drive = DriveConfig {
         sched: om_server::reference::scheduler_config(spec, cfg),
         regulator: om_drive::regulator_policy(
-            om_ir::regulator::Mode::Shadow,
+            om_regulator::ir::regulator::Mode::Shadow,
             cfg.max_running,
             om_drive::unit_weights().unwrap(),
         )

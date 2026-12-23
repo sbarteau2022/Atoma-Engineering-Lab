@@ -23,11 +23,9 @@
 //!
 //! Provenance: written in this repository for packet J-11, 2026-12-23.
 
-use om_ir::harness::Digest32;
-use om_ir::regulator::{
-    Bases, Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Policy,
-    PolicyVersion, ProposerKey, SeqId, Subject, ThrottleRule, Weights, MAX_DRAFTS, Q32_31,
-};
+use om_ir::digest::Digest32;
+use om_regulator::ir::regulator::{Bases, Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Policy, PolicyVersion, ProposerKey, SeqId, Subject, ThrottleRule, Weights, MAX_DRAFTS};
+use om_ir::q32::Q32_31;
 use om_regulator::learning::{Candidate, KeyLearning, Learning};
 use om_regulator::{replay_with, Regulator, RegulatorLog};
 use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};

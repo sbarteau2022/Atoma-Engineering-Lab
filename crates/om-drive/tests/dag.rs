@@ -11,8 +11,8 @@ mod common;
 use common::*;
 use om_drive::{DriveError, Driver, Outcome};
 use om_engine_sys::engine::PageId;
-use om_ir::regulator::Mode;
 use om_ir::text::{Span, SpanKind};
+use om_regulator::ir::regulator::Mode;
 use om_sched::{PrefixIndex, RefusalKind};
 use std::collections::BTreeMap;
 

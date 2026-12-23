@@ -24,7 +24,7 @@ use crate::cfg::{
     Cfg, Obj,
 };
 use crate::family::{description_family, DescriptionFamily};
-use om_ir::model::{
+use om_engine_ir::model::{
     Attention, Convention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
     Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };

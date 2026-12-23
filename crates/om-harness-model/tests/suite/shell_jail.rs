@@ -7,7 +7,7 @@
 //! carried.
 
 use super::common::*;
-use om_ir::harness_loop::LoopPlan;
+use om_harness::ir::harness_loop::LoopPlan;
 
 /// The run writes inside `work` and then tries to write beside it, as the
 /// run that wrote into a shared start state did.

@@ -14,9 +14,9 @@
 
 use super::common::*;
 use om_harness::agent::sitrep::facts_from_folder;
+use om_harness::ir::harness_loop::{EntryKind, HandedBody, LoopPlan, PinRule};
 use om_harness::{replay_loop, sha256, DirStore, LoopLog};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{EntryKind, HandedBody, LoopPlan, PinRule};
+use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

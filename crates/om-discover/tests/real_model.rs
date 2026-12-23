@@ -32,12 +32,13 @@
 mod common;
 
 use common::Dir;
+use om_core::ir::{
+    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
+};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, Checkpoint};
-use om_ir::core::{
-    AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
-};
-use om_ir::model::{Dtype, F32Bits, LogitSoftcap, WeightFormat};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{Dtype, F32Bits, LogitSoftcap, WeightFormat};
 use om_ir::text::{Template, Vocabulary};
 use om_ir::OmError;
 use serde_json::{json, Map, Value};

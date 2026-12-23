@@ -25,7 +25,7 @@ use crate::store::Store;
 use crate::sync::{read_checked, sync, Refused, SyncReport};
 use crate::view::MindView;
 use crate::withdraw;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
 

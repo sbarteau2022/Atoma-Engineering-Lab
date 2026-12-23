@@ -21,8 +21,8 @@ use super::log::LoopReceipt;
 use super::workspace::WorkspacePort;
 use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
-use om_ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
-use om_ir::harness_loop::{
+use crate::ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
+use crate::ir::harness_loop::{
     LibraryAnswer, LibraryFault, MemoryAnswer, ModelFailureKind, ModelReply, ModelRequest,
 };
 use om_ir::OmError;
@@ -76,7 +76,7 @@ pub trait ModelPort {
     /// The request id the server gave for the last [`complete`] call, when
     /// it gave one (packet LOOP-2: om-server's `x-om-request-id` header).
     /// The loop reads it only under a plan whose policy asks for hooks, and
-    /// records it as an [`om_ir::harness_loop::EntryKind::Served`] entry.
+    /// records it as an [`crate::ir::harness_loop::EntryKind::Served`] entry.
     /// A port that has none keeps this default.
     ///
     /// [`complete`]: ModelPort::complete
@@ -232,7 +232,7 @@ impl std::error::Error for LibraryError {}
 pub trait LibraryPort {
     /// A digest of what this library is (where it is reached and what it
     /// holds entries as; never a key). Not zero. It must be the plan's
-    /// [`om_ir::harness_loop::LibraryPolicy::library`].
+    /// [`crate::ir::harness_loop::LibraryPolicy::library`].
     fn identity(&self) -> Digest32;
 
     /// At most `k` hits for `query`, best first. The answer names this
@@ -269,7 +269,7 @@ pub trait TurnPort {
 
 /// The subagent's end of the two-way bus between a brigade's coordinator
 /// and its subagents (packet COORD-1, `evidence/review/coord-r22.txt` §3.4).
-/// Messages are the canonical bytes of `om_ir::harness_loop::bus::BusMessage`;
+/// Messages are the canonical bytes of `crate::ir::harness_loop::bus::BusMessage`;
 /// the port moves bytes and judges nothing. The loop reads it only at its
 /// recorded read points, stores every message it takes in by digest and names
 /// it in an `Inbox` entry, so replay feeds the same bytes from the store and

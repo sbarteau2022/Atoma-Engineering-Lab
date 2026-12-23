@@ -86,10 +86,10 @@ use om_drive::{
     DriveError, EngineSpec, Outcome, Service, ServiceHandle, ShutdownEnd, ShutdownMode,
     SubmitError, SubmitSpec, TokenStream,
 };
+use om_engine_ir::substrate::Substrate;
 use om_intel::EngineDigest;
-use om_ir::regulator::Mode;
-use om_ir::substrate::Substrate;
 use om_ir::OmError;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{FinishReason as SchedFinish, PrefixIndex, RequestSampling, SchedulerConfig};
 use om_sched::RefusalKind;
 use std::path::{Path, PathBuf};

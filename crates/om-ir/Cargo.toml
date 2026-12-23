@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Typed IR shared by every One Mind crate. This slice: errors and the hole registry."
+description = "Typed IR shared by the engine crates: errors and holes, the 32-byte digest, lanes, text, model, kernel, core and regulator records. The harness's records are in om-harness::ir."
 
 [lints]
 workspace = true

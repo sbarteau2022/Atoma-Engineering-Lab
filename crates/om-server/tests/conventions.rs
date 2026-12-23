@@ -11,7 +11,7 @@
 //! Provenance: written in this repository (2026-12-19, packet MC-1).
 
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Executor};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
 use std::path::PathBuf;
 

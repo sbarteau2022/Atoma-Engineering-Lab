@@ -57,8 +57,8 @@
 //! hole is file level already only when it writes one of the names (a
 //! limit, stated).
 
-use om_ir::code_graph::{Language, SymbolKind};
-use om_ir::code_link::{CodeGraph, HoleKind, LinkKind, Standing};
+use om_harness::ir::code_graph::{Language, SymbolKind};
+use om_harness::ir::code_link::{CodeGraph, HoleKind, LinkKind, Standing};
 use std::collections::BTreeSet;
 use std::fmt;
 

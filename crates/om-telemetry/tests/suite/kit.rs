@@ -4,16 +4,16 @@
 //! Provenance: written in this repository (packet OBS-1, 2026-12-18); the
 //! hand-built model and clock follow `crates/om-harness/tests/suite/agent_kit.rs`.
 
-use om_harness::{
-    run_loop, run_loop_verified, sha256, DirStore, Engine, EnginePort, LoopRun, ModelError,
-    ModelPort, ProcessConfig, ProcessExecutor, Reading, RunControl, VerifierPort, VerifyAnswer,
-};
-use om_ir::harness::{CapabilitySet, Digest32};
-use om_ir::harness_loop::{
+use om_harness::ir::harness::{CapabilitySet, Digest32};
+use om_harness::ir::harness_loop::{
     ArchivePolicy, ArgValue, CallArgs, CallRef, Confinement, FinishVerifier, LoopBudget, LoopPlan,
     LoopPlanParts, LoopTexts, ModelFailureKind, ModelReply, ModelRequest, NativeCall, ParamDecl,
     ParamType, ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer,
     ToolTarget, Usage,
+};
+use om_harness::{
+    run_loop, run_loop_verified, sha256, DirStore, Engine, EnginePort, LoopRun, ModelError,
+    ModelPort, ProcessConfig, ProcessExecutor, Reading, RunControl, VerifierPort, VerifyAnswer,
 };
 use om_ir::OmError;
 use std::collections::VecDeque;
