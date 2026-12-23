@@ -43,8 +43,13 @@ Labels as ONE_MIND 0.2. Nothing here is MEASURED on a model.
       block; B6 the state count.
   3.2 The bound that can kill the idea (B7). On the diagonal, b pairs at degree n equal
       one pair at degree nb. Degree nb costs 2nb+1 numbers, the block (2n+1)^b. So order
-      can never win on sharpness. It can win only where pairs interact.
-  3.3 The ceiling (B5). Every (n, b) is bracketed by softmax over unit phases. A real
+      cannot win on diagonal half-width. (Corrected after the R15 review, F6: this is
+      proved on the diagonal only; off it the sum and the product differ in shape.) What
+      order adds as a matter of proof is interaction between pairs.
+  3.3 The reference (B5). One block's unnormalised score is bracketed by softmax over
+      its unit phases. (Corrected after the R15 review, F5 d: for b < P and for
+      normalised weights the bound does not transfer, so it is a reference arm and not a
+      ceiling.) A real
       head also weighs pairs by magnitude, which this score drops. So the headroom is
       (phase-only softmax) minus (b = 1), measured first; if it is small the cycle stops.
   3.4 H-BLOCK-1. At equal state words, b = 3, n = 1 puts more weight on a real head's
