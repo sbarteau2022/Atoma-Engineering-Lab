@@ -75,3 +75,25 @@ evidence/review/flux-clk-1-R15.txt). 2026-12-23, cloud CPU, Linux x86-64.
   that a served or driven run wrote. Whether real surprise series are long enough for a
   window (card 4.5, 2.5). Whether the offset's readings lose to a level detector on real
   logs, as the bound predicts: that is PR-FLUX-1, which is a draft file and not a block.
+
+AFTER THE INDEPENDENT REVIEW (evidence/review/flux-clk-1-R15.txt, 2026-12-23)
+
+  Verdict: ACCEPT WITH FINDINGS, 13 findings, none blocking. The answer to each is in
+  evidence/review/flux-clk-1-R15-response.txt. Two differences recorded above were
+  wrong and are corrected here, not rewritten above:
+  D-2 was wrong. The reviewer ran the exponential on 4,200,671 arguments and it never
+      left [0, 1]; with the clamp removed every test still passed. So the clamp acted
+      only if the exponential were broken, and then it turned the fault into a legal
+      push: what the packet's rule exists to stop. The clamp is gone. A push outside
+      [0, beta K] is refused by name (Refuse::Push).
+  D-3 widened FX-1 without proof. FX-1 is about the lock. The sampling gate tripped on
+      accepted arguments (step 2.99: every stalled step refused; step -3.0: every busy
+      one). Flux::new now refuses a step with |step| + K >= pi (Refuse::Step).
+  Also since the review: a state is stepped only by the arguments that started it
+  (Refuse::Flux); a K that is 1 in Q32.31 and a scale that saturates Q32.31 are refused;
+  the first-order test's bound is 5e-6 (was 2e-4, which a wrong formula passed); the
+  no-slip test runs a second K and its bounds are 16 units of 2^-31 (were 2,048 units
+  and 1e-3 rad); the block of the function test that compared two steps is replaced by
+  a replay of both runs; three behaviours that had no test have one each (a mean below
+  zero, a refusal on a full window, the step count at its end).
+  flux.rs is 460 lines; the tests file 415; om-torus has 10 flux tests (was 8), 186 in all.
