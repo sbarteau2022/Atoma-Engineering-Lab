@@ -333,3 +333,49 @@ fn step_rate() {
         }
     }
 }
+
+/// Our side of probe SHARE off Metal (ONE_MIND.md 8.4.28), where the server
+/// does not attach: the driver on the prompts of `OM_STEP_PROMPTS` (a line
+/// each, token ids), the first alone and then all at once, `OM_STEP_NEW` tokens
+/// each. One line a stream, in the form of scripts/bench/inf1_client.py, for scripts/bench/rows_share.py.
+/// The other side is scripts/bench/rows_share_inproc.py.
+#[test]
+#[ignore = "prints times"]
+fn step_stream() {
+    let new: u32 = std::env::var("OM_STEP_NEW").map_or(128, |n| n.parse().unwrap());
+    println!(); // the harness leaves its own line open
+    let path = std::env::var_os("OM_STEP_PROMPTS").expect("OM_STEP_PROMPTS names the prompts");
+    let prompts: Vec<Vec<u32>> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|l| l.split(' ').map(|t| t.parse().unwrap()).collect())
+        .collect();
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (spec, identity) = attach(&dir);
+    for streams in [1, prompts.len()] {
+        let n = streams as u32;
+        let longest = prompts.iter().map(Vec::len).max().unwrap() as u32;
+        let pages = n * (longest + new).div_ceil(PAGE);
+        let mut driver = open(&spec, &identity, (true, true), pages, 6 * n, n);
+        for (i, p) in prompts[..streams].iter().enumerate() {
+            driver.submit(request(i, p.clone(), new)).unwrap();
+        }
+        let start = std::time::Instant::now();
+        let mut out = vec![(Vec::new(), Vec::new()); streams];
+        while !driver.core().is_idle() {
+            driver.step().unwrap();
+            let at = start.elapsed().as_nanos();
+            for (id, token) in driver.take_produced() {
+                out[id as usize - 1].0.push(token);
+                out[id as usize - 1].1.push(at);
+            }
+        }
+        driver.run_until_idle().unwrap();
+        for (i, (tokens, at)) in out.iter().enumerate() {
+            println!(
+                "{{\"label\": \"{streams}\", \"stream\": {i}, \"status\": 200, \"done\": true, \
+                 \"text\": \"{tokens:?}\", \"chunk_ns\": {at:?}}}"
+            );
+        }
+    }
+}

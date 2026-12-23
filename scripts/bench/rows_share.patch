@@ -1,21 +1,21 @@
 diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_executor.cpp
-index e16a2352..dde27394 100644
 --- a/native/rt/rt_mlx_model_executor.cpp
 +++ b/native/rt/rt_mlx_model_executor.cpp
-@@ -62,6 +62,7 @@
- #include <mutex>
+@@ -65,6 +65,7 @@
  #include <optional>
+ #include <set>
  #include <string>
 +#include <type_traits>
  #include <unordered_map>
  #include <utility>
  #include <variant>
-@@ -834,9 +835,39 @@ private:
-         });
+@@ -997,13 +998,42 @@
+         }
      }
  
 +    // PROBE rows_share (scripts/bench/rows_share.patch), never on main. The part RT_SHARE names is computed twice in
 +    // a decode step, and the step waits for the second result too. Nothing reads it, so every output keeps its bits.
++    // "attention" holds the read of the context's K/V: in the kernel on Metal, a gather and a join off it.
 +    const std::string share_ = std::getenv("RT_SHARE") ? std::getenv("RT_SHARE") : "none";
 +    mutable std::vector<mx::array> again_;
 +    mutable bool said_ = false;
@@ -44,27 +44,25 @@ index e16a2352..dde27394 100644
 +
      // ---- forward building blocks (stream s_, native bfloat16) -------------
      mx::array linear(const mx::array& x, const QLinear& q) const {
--        return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
-+        return twice(matrix_part(q), [&] {
-+            return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
-+        });
-     }
- 
-     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
-@@ -852,8 +883,10 @@ private:
-         // kQmvRowsPerCall rows a launch (rt_qmv_rows.h, H-ROWS-SPILL); each row keeps the bits it has alone.
-         for (int at = 0; at < N; at += kQmvRowsPerCall) {
-             const int to = std::min(N, at + kQmvRowsPerCall);
--            y.push_back(rt_qmv_rows(N <= kQmvRowsPerCall ? flat : mx::slice(flat, {at, 0}, {to, H}, *s_), q.weight,
--                                    q.scales, q.biases, q.bits, *s_));
-+            y.push_back(twice(matrix_part(q), [&] {
-+                return rt_qmv_rows(N <= kQmvRowsPerCall ? flat : mx::slice(flat, {at, 0}, {to, H}, *s_), q.weight,
-+                                   q.scales, q.biases, q.bits, *s_);
-+            }));
+         if (exact_) {
+             ++pinned_nodes_;
+             return rt::exact_qmv(x, q.weight, q.scales, q.biases, q.group, q.bits, *s_);
          }
-         return mx::reshape(y.size() == 1 ? y[0] : mx::concatenate(y, 0, *s_), {N, 1, q.weight.shape(0)}, *s_);
+-        return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
++        return twice(matrix_part(q), [&] { return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_); });
      }
-@@ -1000,9 +1033,9 @@ private:
+     // The first matrix of the checkpoint the exact kernel cannot take, named, or empty. A stacked group's weights are
+     // row views of its members, so the members' check covers it.
+@@ -1052,7 +1082,7 @@
+         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
+         // (om_intel::verify_cost holds whole passes of the kernel at 659464b, which this one replaced), so the
+         // default is one launch.
+-        return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),
++        return mx::reshape(twice(matrix_part(q), [&] { return rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_); }),
+                            {N, 1, q.weight.shape(0)}, *s_);
+     }
+     // Whether linear_rows can run every matrix of the model's decode step: on Metal the row kernel must take it, off
+@@ -1223,9 +1253,9 @@
  
      mx::array sdpa(const mx::array& q, const mx::array& k, const mx::array& v, float scale, const char* mask) const {
  #if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
@@ -76,28 +74,34 @@ index e16a2352..dde27394 100644
  #endif
      }
  
-@@ -1042,8 +1075,8 @@ private:
-         q = paged_dec ? mx::reshape(q, {Hq, 1, D}, *s_) : mx::transpose(q, {0, 2, 1, 3}, *s_);
-         k = mx::transpose(k, {0, 2, 1, 3}, *s_);
-         v = mx::transpose(v, {0, 2, 1, 3}, *s_);
--        q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
--        k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
-+        q = twice("rotation", [&] { return mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_); });
-+        k = twice("rotation", [&] { return mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_); });
+@@ -1274,8 +1304,8 @@
+             q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, *pos_in, std::nullopt, *s_);
+             k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, *pos_in, std::nullopt, *s_);
+         } else {
+-            q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
+-            k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
++            q = twice("rotation", [&] { return mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_); });
++            k = twice("rotation", [&] { return mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_); });
+         }
          new_k = k;
          new_v = v;
-         if (pend_k) {
-@@ -1068,7 +1101,7 @@ private:
+@@ -1301,11 +1331,11 @@
                                         uint32_t(layout_.page_floats()), uint32_t(kv_base)};
              auto kr = mx::reshape(k, {Hkv, n_new, D}, *s_);
              auto vr = mx::reshape(v, {Hkv, n_new, D}, *s_);
--            auto o = rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_);
-+            auto o = twice("attention", [&] { return rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_); });
+-            auto o = rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_, n_ctx_in);
++            auto o = twice("attention", [&] { return rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_, n_ctx_in); });
              y = mx::reshape(o, {1, 1, Hq * D}, *s_);
          } else {
-             auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
-@@ -1092,7 +1125,7 @@ private:
-         auto a = linear(x, *lw.in_proj_a);
+-            auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
+-            auto vals = past_v ? mx::concatenate({*past_v, v}, 2, *s_) : v;
++            auto keys = past_k ? twice("attention", [&] { return mx::concatenate({*past_k, k}, 2, *s_); }) : k;
++            auto vals = past_v ? twice("attention", [&] { return mx::concatenate({*past_v, v}, 2, *s_); }) : v;
+             y = sdpa(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "");
+             y = mx::reshape(mx::transpose(y, {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
+         }
+@@ -1328,7 +1358,7 @@
+         auto a = st ? (*st)[3] : linear(x, *lw.in_proj_a);
          auto conv_in = mx::concatenate({conv, qkv}, 1, *s_);
          conv = mx::slice(conv_in, {0, L, 0}, {1, L + K - 1, cd}, *s_);
 -        auto conv_out = silu(mx::conv1d(conv_in, *lw.conv1d_w, 1, 0, 1, cd, *s_));
@@ -105,16 +109,16 @@ index e16a2352..dde27394 100644
          auto parts = mx::split(conv_out, mx::Shape{kd, 2 * kd}, -1, *s_);
          auto q = mx::reshape(parts[0], {1, L, Hk, Dk}, *s_);
          auto k = mx::reshape(parts[1], {1, L, Hk, Dk}, *s_);
-@@ -1100,7 +1133,7 @@ private:
+@@ -1336,7 +1366,7 @@
          q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
          k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
-         auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
+         auto gb = gd_gates(a, b, lw);
 -        auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
 +        auto res = twice("recurrence", [&] { return mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_); });
          state = res[1];
          auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
          return linear(o, *lw.out_proj);
-@@ -1114,7 +1147,7 @@ private:
+@@ -1360,7 +1390,7 @@
          auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
          conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
          return gated_delta_windows(x, li, conv_in, [&](const GdInputs& in) {
@@ -123,16 +127,50 @@ index e16a2352..dde27394 100644
              state = res[1];
              return res[0];
          });
-@@ -1158,7 +1191,7 @@ private:
-         auto z = linear_rows(x, *lw.in_proj_z);
-         auto b = linear_rows(x, *lw.in_proj_b);
-         auto a = linear_rows(x, *lw.in_proj_a);
--        auto conv_out = silu(mx::conv1d(conv_in, *lw.conv1d_w, 1, 0, 1, cd, *s_));
-+        auto conv_out = silu(twice("convolution", [&] { return mx::conv1d(conv_in, *lw.conv1d_w, 1, 0, 1, cd, *s_); }));
-         auto parts = mx::split(conv_out, mx::Shape{kd, 2 * kd}, -1, *s_);
-         auto q = mx::reshape(parts[0], {N, 1, Hk, Dk}, *s_);
-         auto k = mx::reshape(parts[1], {N, 1, Hk, Dk}, *s_);
-@@ -1337,6 +1370,7 @@ private:
+@@ -1427,7 +1457,7 @@
+     // a row when rows share the call (scripts/kaggle/row_ops.py on a T4: 1 to 4 values a run, every other operation of
+     // the pass equal), so off Metal each row is the call its own step makes.
+     mx::array conv_rows(const mx::array& conv_in, const mx::array& weight, int groups) const {
+-        auto one = [&](const mx::array& w) { return mx::conv1d(w, weight, 1, 0, 1, groups, *s_); };
++        auto one = [&](const mx::array& w) { return twice("convolution", [&] { return mx::conv1d(w, weight, 1, 0, 1, groups, *s_); }); };
+         if (rt::kMlxMetal || conv_in.shape(0) == 1) return one(conv_in);
+         std::vector<mx::array> y;
+         for (int r = 0; r < conv_in.shape(0); ++r) y.push_back(one(row_of(conv_in, r)));
+@@ -1563,8 +1593,8 @@
+         streams.page_tokens = layout_.page_tokens;
+         streams.page_floats = uint32_t(layout_.page_floats());
+         streams.slot_base = uint32_t(slot.base);
+-        const auto o = rt::paged_sdpa_streams(turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos), kr, vr, streams,
+-                                              Ld.attn_scale, arch_, *s_);
++        const auto qr = turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos);
++        const auto o = twice("attention", [&] { return rt::paged_sdpa_streams(qr, kr, vr, streams, Ld.attn_scale, arch_, *s_); });
+         for (int i = 0; i < N; ++i) {
+             so[size_t(i)].kv_out.push_back({li, row_of(kn, i), row_of(vn, i), StateRow{kn, i}, StateRow{vn, i}});
+             ++so[size_t(i)].attn_paged;
+@@ -1573,8 +1603,8 @@
+     }
+     // a [N, H, 1, D], row i turned by position pos[i].
+     mx::array turn_rows(const mx::array& a, const rt_layer_desc& Ld, const std::vector<int32_t>& pos) const {
+-        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f,
+-                              mx::array(pos.data(), mx::Shape{int(pos.size())}, mx::int32), std::nullopt, *s_);
++        return twice("rotation", [&] { return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f,
++                              mx::array(pos.data(), mx::Shape{int(pos.size())}, mx::int32), std::nullopt, *s_); });
+     }
+ 
+     // What one sequence's step needs of the plan, checked.
+@@ -1702,8 +1732,9 @@
+         mx::array slot = mx::slice(pages.device_array(), {0, int(base)},
+                                    {count, int(base + 2ull * uint64_t(P) * uint64_t(Hkv) * uint64_t(D))}, *s_);
+         slot = mx::reshape(slot, {count, 2, P, Hkv, D}, *s_);
+-        mx::array got = mx::transpose(mx::take(slot, table, 0, *s_), {1, 3, 0, 2, 4}, *s_);
+-        got = mx::reshape(got, {2, Hkv, blocks * P, D}, *s_);
++        const mx::array got = twice("attention", [&] {
++            return mx::reshape(mx::transpose(mx::take(slot, table, 0, *s_), {1, 3, 0, 2, 4}, *s_), {2, Hkv, blocks * P, D}, *s_);
++        });
+         return {mx::slice(got, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_),
+                 mx::slice(got, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_)};
+     }
+@@ -1718,6 +1749,7 @@
          auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
          const uint32_t P = layout_.page_tokens;
          StepGraph so;
@@ -140,7 +178,21 @@ index e16a2352..dde27394 100644
          // S2: the read of past K/V is the setting's rule and nothing else decides it.
          const bool paged_step = attn_read_ == RT_MLX_ATTN_PAGED_DECODE && ctx > 0 && L == 1;
          std::optional<mx::array> idx_arr;
-@@ -1394,7 +1428,7 @@ private:
+@@ -1762,9 +1794,10 @@
+                     mx::array slot_slice = mx::slice(pool, {0, int(kv_s.base)},
+                                                      {pool.shape(0), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
+                     slot_slice = mx::reshape(slot_slice, {pool.shape(0), 2, int(P), Hkv, D}, *s_);
+-                    mx::array gathered = mx::take(slot_slice, *idx_arr, 0, *s_);
+-                    gathered = mx::transpose(gathered, {1, 3, 0, 2, 4}, *s_);
+-                    gathered = mx::reshape(gathered, {2, Hkv, int(num_blocks * P), D}, *s_);
++                    const mx::array gathered = twice("attention", [&] {
++                        return mx::reshape(mx::transpose(mx::take(slot_slice, *idx_arr, 0, *s_), {1, 3, 0, 2, 4}, *s_),
++                                           {2, Hkv, int(num_blocks * P), D}, *s_);
++                    });
+                     pk.emplace(mx::slice(gathered, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_));
+                     pv.emplace(mx::slice(gathered, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_));
+                     so.gather_ms += ms(tg, clk::now());
+@@ -1794,7 +1827,7 @@
              else x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
          }
          auto last = mx::slice(rms(x, w_->final_norm), {0, int(L) - 1, 0}, {1, int(L), hidden_}, *s_);
@@ -149,7 +201,7 @@ index e16a2352..dde27394 100644
          mx::array flat_logits = mx::reshape(logits, {1, int(vocab_)}, *s_);
          if (gpu_greedy) so.finite = rows_finite(flat_logits);
          so.outs.push_back(gpu_greedy
-@@ -1412,6 +1446,7 @@ private:
+@@ -1816,6 +1849,7 @@
      std::vector<StepGraph> build_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots,
                                        const std::vector<StepGraph>* prev) const {
          const int N = int(in.size());
@@ -157,28 +209,29 @@ index e16a2352..dde27394 100644
          const uint32_t P = layout_.page_tokens;
          std::vector<StepGraph> so(in.size());
          std::vector<uint32_t> tokens;
-@@ -1458,7 +1493,7 @@ private:
-                     // Rows not in the pool: this step's own, after prev's when there is one.
-                     const int fresh = prev ? 2 : 1, pos = ctx + fresh - 1;
-                     auto turn = [&](const mx::array& a) {
--                        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
-+                        return twice("rotation", [&] { return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_); });
-                     };
-                     auto ki = turn(mx::transpose(row_of(k, i), {0, 2, 1, 3}, *s_));
-                     auto vi = mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_);
-@@ -1488,9 +1523,9 @@ private:
-                     auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
-                     const rt::PagedKvView view{&pages.device_array(), &tables[size_t(i)], uint32_t(ctx), P,
-                                                uint32_t(layout_.page_floats()), uint32_t(kv_s.base)};
--                    auto o = rt::paged_sdpa(qi, mx::reshape(kr, {Hkv, fresh, D}, *s_),
-+                    auto o = twice("attention", [&] { return rt::paged_sdpa(qi, mx::reshape(kr, {Hkv, fresh, D}, *s_),
-                                             mx::reshape(vr, {Hkv, fresh, D}, *s_), view, Ld.attn_scale, sel,
--                                            *s_);
-+                                            *s_); });
-                     y.push_back(mx::reshape(o, {1, 1, Hq * D}, *s_));
-                     so[size_t(i)].kv_out.push_back({li, ki, vi});
-                     ++so[size_t(i)].attn_paged;
-@@ -1530,6 +1565,7 @@ private:
+@@ -1869,8 +1903,8 @@
+                     for (int i = 0; i < N; ++i) {
+                         const int ctx = int(in[size_t(i)].ctx);
+                         auto turn = [&](const mx::array& a) {
+-                            return mx::fast::rope(mx::transpose(row_of(a, i), {0, 2, 1, 3}, *s_), int(Ld.rope_dims), false,
+-                                                  Ld.rope_theta, 1.0f, ctx + fresh - 1, std::nullopt, *s_);
++                            return twice("rotation", [&] { return mx::fast::rope(mx::transpose(row_of(a, i), {0, 2, 1, 3}, *s_), int(Ld.rope_dims), false,
++                                                  Ld.rope_theta, 1.0f, ctx + fresh - 1, std::nullopt, *s_); });
+                         };
+                         auto ki = turn(k), vi = mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_);
+                         auto past = gather_kv(pages, kv_s.base, tables[size_t(i)], uint32_t(ctx), Hkv, D);
+@@ -1882,7 +1916,9 @@
+                         }
+                         ks.push_back(ki);
+                         vs.push_back(vi);
+-                        auto o = sdpa(turn(q), mx::concatenate(ks, 2, *s_), mx::concatenate(vs, 2, *s_), Ld.attn_scale, "");
++                        auto kr = twice("attention", [&] { return mx::concatenate(ks, 2, *s_); });
++                        auto vr = twice("attention", [&] { return mx::concatenate(vs, 2, *s_); });
++                        auto o = sdpa(turn(q), kr, vr, Ld.attn_scale, "");
+                         y.push_back(mx::reshape(mx::transpose(o, {0, 2, 1, 3}, *s_), {1, 1, Hq * D}, *s_));
+                         so[size_t(i)].kv_out.push_back({li, ki, vi});
+                         ++so[size_t(i)].attn_gather;
+@@ -1923,6 +1959,7 @@
          }
          auto logits = mx::reshape(linear_rows(rms(x, w_->final_norm), w_->lm_head ? *w_->lm_head : w_->embed_tokens),
                                    {N, int(vocab_)}, *s_);
@@ -186,7 +239,7 @@ index e16a2352..dde27394 100644
          auto top = mx::argmax(logits, -1, false, *s_);
          const mx::array fin = rows_finite(logits);
          for (int i = 0; i < N; ++i) {
-@@ -1551,6 +1587,7 @@ private:
+@@ -1944,6 +1981,7 @@
      // state row i - 1 left. The state after every row is kept, so a rejection picks one and computes nothing.
      StepGraph build_verify(const StepIn& in, PagePool& pages, SnapshotStore& snapshots) const {
          const int M = int(in.tokens.size());
@@ -194,21 +247,3 @@ index e16a2352..dde27394 100644
          const uint32_t P = layout_.page_tokens;
          std::vector<uint32_t> idx((in.ctx + P - 1) / P);
          for (size_t b = 0; b < idx.size(); ++b) idx[b] = in.blocks[b].index;
-@@ -1593,7 +1630,7 @@ private:
-                                                  .kv("kv_heads", Hkv).kv("head_dim", D)
-                                                  .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
-                     auto turn = [&](const mx::array& a) {
--                        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
-+                        return twice("rotation", [&] { return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_); });
-                     };
-                     auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
-                     ks.push_back(turn(mx::transpose(row_of(k, i), {0, 2, 1, 3}, *s_)));
-@@ -1601,7 +1638,7 @@ private:
-                     auto upto = [&](const std::vector<mx::array>& a) {
-                         return mx::reshape(i == 0 ? a[0] : mx::concatenate(a, 2, *s_), {Hkv, i + 1, D}, *s_);
-                     };
--                    auto o = rt::paged_sdpa(qi, upto(ks), upto(vs), view, Ld.attn_scale, sel, *s_);
-+                    auto o = twice("attention", [&] { return rt::paged_sdpa(qi, upto(ks), upto(vs), view, Ld.attn_scale, sel, *s_); });
-                     y.push_back(mx::reshape(o, {1, 1, Hq * D}, *s_));
-                 }
-                 so.kv_out.push_back({li, mx::concatenate(ks, 2, *s_), mx::concatenate(vs, 2, *s_)});
