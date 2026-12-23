@@ -40,7 +40,7 @@ fn small(f: &Fixture, mode: Mode, name: &str) -> Run {
 fn a_fresh_run_verifies_and_says_what_it_checked() {
     let f = Fixture::new(false);
     let run = small(&f, Mode::Shadow, "v-fresh");
-    let v = verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    let v = verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
     assert_eq!(v.manifest, run.record.manifest);
     assert_eq!(v.plans_rerun as u64, run.steps);
     assert_eq!(v.plans_failed_as_logged, 0);
@@ -56,7 +56,7 @@ fn a_fresh_run_verifies_and_says_what_it_checked() {
         &om_drive::run::MANIFEST_VERSION.to_le_bytes()
     );
     // Wrong digest held: refused, naming the manifest.
-    let e = verify_run(&run.record.dir, Digest32([7; 32]), &f.spec)
+    let e = verify_run(&run.record.dir, Digest32([7; 32]), &f.spec, None)
         .unwrap_err()
         .to_string();
     assert!(e.contains(FILE_MANIFEST) && e.contains("offset="), "{e}");
@@ -147,7 +147,7 @@ fn sweep(f: &Fixture, run: &Run, stride: usize) -> Vec<(String, usize)> {
             let mut flipped = original.clone();
             flipped[at] ^= 1 << (at % 8);
             fs::write(&path, &flipped).unwrap();
-            match verify_run(&work, run.record.digest, &f.spec) {
+            match verify_run(&work, run.record.digest, &f.spec, None) {
                 Ok(_) => bad.push(format!("{name}@{at}: verified a flipped bit")),
                 Err(e) => {
                     let e = e.to_string();
@@ -169,7 +169,7 @@ fn sweep(f: &Fixture, run: &Run, stride: usize) -> Vec<(String, usize)> {
         tried.push((name.to_string(), n));
     }
     // Restored, it verifies again.
-    verify_run(&work, run.record.digest, &f.spec).unwrap();
+    verify_run(&work, run.record.digest, &f.spec, None).unwrap();
     tried
 }
 
@@ -216,7 +216,7 @@ fn swapping_two_heads_in_the_manifest_is_refused() {
             swapped.swap(head(a) + k, head(b) + k);
         }
         fs::write(&path, &swapped).unwrap();
-        let e = verify_run(&work, run.record.digest, &f.spec)
+        let e = verify_run(&work, run.record.digest, &f.spec, None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -239,14 +239,14 @@ fn swapping_two_heads_in_the_manifest_is_refused() {
         m.heads.core = heads[2];
         m.heads.regulator = heads[3];
         fs::write(&path, m.encode()).unwrap();
-        let e = verify_run(&work, m.digest(), &f.spec)
+        let e = verify_run(&work, m.digest(), &f.spec, None)
             .unwrap_err()
             .to_string();
         let first = [FILE_INPUTS, FILE_DECISIONS, FILE_CORE, FILE_REGULATOR][a.min(b)];
         assert!(e.contains(first), "{a}<->{b}: expected {first}: {e}");
     }
     fs::write(&path, &original).unwrap();
-    verify_run(&work, run.record.digest, &f.spec).unwrap();
+    verify_run(&work, run.record.digest, &f.spec, None).unwrap();
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn the_other_manifest_fields_are_checked_against_the_logs() {
     let good = run.record.manifest;
     let try_with = |m: RunManifest| {
         fs::write(work.join(FILE_MANIFEST), m.encode()).unwrap();
-        verify_run(&work, m.digest(), &f.spec)
+        verify_run(&work, m.digest(), &f.spec, None)
             .unwrap_err()
             .to_string()
     };
@@ -294,7 +294,7 @@ fn the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter() {
     run_checked(&mut d).unwrap();
     let dir = Dir::new("v-tick");
     let rec = d.finish(&dir.file("run")).unwrap();
-    verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     // The core log holds (40 - 0) * 10 ms for request 1.
     let l = read_logs(&rec);
     let budgets: Vec<u32> = l
@@ -314,7 +314,7 @@ fn the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter() {
     let mut m = rec.manifest;
     m.ms_per_tick = 11;
     fs::write(rec.dir.join(FILE_MANIFEST), m.encode()).unwrap();
-    let e = verify_run(&rec.dir, m.digest(), &f.spec)
+    let e = verify_run(&rec.dir, m.digest(), &f.spec, None)
         .unwrap_err()
         .to_string();
     assert!(
@@ -406,7 +406,7 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
     let mut s = Shape::small();
     s.pages = 24;
     let run = run_requests(&f, s, Mode::Shadow, "v-state", reqs.clone());
-    verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
     let logs = read_logs(&run.record);
     let core = fs::read(run.record.dir.join(FILE_CORE)).unwrap();
     assert_eq!(
@@ -443,7 +443,7 @@ fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
         let mut manifest = run.record.manifest;
         manifest.heads.core = forged.head();
         fs::write(dir.join(FILE_MANIFEST), manifest.encode()).unwrap();
-        let e = verify_run(&dir, manifest.digest(), &f.spec)
+        let e = verify_run(&dir, manifest.digest(), &f.spec, None)
             .unwrap_err()
             .to_string();
         assert!(

@@ -32,3 +32,9 @@ om-ir = { path = "../om-ir" }
 
 [build-dependencies]
 cc = "1"
+# The digest of each compiled file (`ENGINE_BUILD`).
+sha2 = "0.10.9"
+
+[dev-dependencies]
+# The test compares those digests with the files on disk.
+sha2 = "0.10.9"

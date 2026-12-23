@@ -1,0 +1,116 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded block-buffer v0.10.4
+  Downloaded pkg-config v0.3.34
+  Downloaded crypto-common v0.1.7
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded memchr v2.8.4
+  Downloaded generic-array v0.14.7
+  Downloaded serde_json v1.0.157
+  Downloaded cpufeatures v0.2.17
+  Downloaded cfg-if v1.0.5
+  Downloaded sha2 v0.10.9
+  Downloaded serde v1.0.230
+  Downloaded smallvec v1.16.6
+  Downloaded fallible-iterator v0.3.0
+  Downloaded itoa v1.0.19
+  Downloaded shlex v2.0.1
+  Downloaded zmij v1.0.23
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded unicode-general-category v1.1.0
+  Downloaded digest v0.10.7
+  Downloaded unicode-normalization-alignments v0.1.12
+  Downloaded cc v1.14.0
+  Downloaded serde_core v1.0.230
+  Downloaded typenum v1.20.1
+  Downloaded vcpkg v0.2.15
+  Downloaded rusqlite v0.44.0
+  Downloaded version_check v0.9.5
+  Downloaded libsqlite3-sys v0.41.0
+  Downloaded bitflags v2.13.2
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling generic-array v0.14.7
+   Compiling cc v1.14.0
+   Compiling om-ir v0.1.0 (/tmp/k0/lab/crates/om-ir)
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling cfg-if v1.0.5
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling unicode-general-category v1.1.0
+   Compiling om-engine-sys v0.1.0 (/tmp/k0/lab/crates/om-engine-sys)
+   Compiling smallvec v1.16.6
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling serde_core v1.0.230
+   Compiling zmij v1.0.23
+   Compiling libsqlite3-sys v0.41.0
+   Compiling om-fixed v0.1.0 (/tmp/k0/lab/crates/om-fixed)
+   Compiling om-transduce v0.1.0 (/tmp/k0/lab/crates/om-transduce)
+   Compiling serde_json v1.0.157
+   Compiling om-core v0.1.0 (/tmp/k0/lab/crates/om-core)
+   Compiling serde v1.0.230
+   Compiling om-dag v0.1.0 (/tmp/k0/lab/crates/om-dag)
+   Compiling om-regulator v0.1.0 (/tmp/k0/lab/crates/om-regulator)
+   Compiling bitflags v2.13.2
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.4
+   Compiling fallible-iterator v0.3.0
+   Compiling om-drive v0.1.0 (/tmp/k0/lab/crates/om-drive)
+   Compiling om-intel v0.1.0 (/tmp/k0/lab/crates/om-intel)
+   Compiling om-sched v0.1.0 (/tmp/k0/lab/crates/om-sched)
+   Compiling om-torus v0.1.0 (/tmp/k0/lab/crates/om-torus)
+   Compiling om-discover v0.1.0 (/tmp/k0/lab/crates/om-discover)
+   Compiling rusqlite v0.44.0
+    Finished `release` profile [optimized] target(s) in 1m 41s
+     Running tests/mlx_residency.rs (/tmp/k0/target/release/build/om-drive/3b253c7e287d1323/out/mlx_residency-3b253c7e287d1323)
+
+running 1 test
+test width_sway ... OM_MLX_MODEL_8BIT round=0 arm=w4 max_running=4 tok_s=13.726 ttft_ms=18049 stream_tok_s=3.962 ns_per_row={4: 39214474}
+OM_MLX_MODEL_8BIT round=0 arm=again max_running=4 tok_s=13.744 ttft_ms=18036 stream_tok_s=3.970 ns_per_row={4: 39394585}
+OM_MLX_MODEL_8BIT round=0 arm=w2 max_running=2 tok_s=13.552 ttft_ms=23412 stream_tok_s=7.855 ns_per_row={2: 43638971}
+OM_MLX_MODEL_8BIT round=0 arm=w8 max_running=8 tok_s=13.793 ttft_ms=8358 stream_tok_s=2.008 ns_per_row={8: 35286476}
+OM_MLX_MODEL_8BIT round=0 arm=learned max_running=8 tok_s=13.414 ttft_ms=7802 stream_tok_s=3.225 ns_per_row={1: 33188266, 2: 488457040, 4: 377345373, 8: 103492046}
+OM_MLX_MODEL_8BIT round=1 arm=again max_running=4 tok_s=13.661 ttft_ms=18146 stream_tok_s=3.945 ns_per_row={4: 39819084}
+OM_MLX_MODEL_8BIT round=1 arm=w2 max_running=2 tok_s=13.489 ttft_ms=23510 stream_tok_s=7.836 ns_per_row={2: 43578316}
+OM_MLX_MODEL_8BIT round=1 arm=w8 max_running=8 tok_s=13.783 ttft_ms=8497 stream_tok_s=2.012 ns_per_row={8: 35529714}
+OM_MLX_MODEL_8BIT round=1 arm=learned max_running=8 tok_s=13.356 ttft_ms=18883 stream_tok_s=12.789 ns_per_row={1: 36328509, 2: 54625930, 4: 78561241, 8: 486994809}
+OM_MLX_MODEL_8BIT round=1 arm=w4 max_running=4 tok_s=13.284 ttft_ms=18456 stream_tok_s=3.825 ns_per_row={4: 40240503}
+OM_MLX_MODEL_8BIT round=2 arm=w2 max_running=2 tok_s=13.240 ttft_ms=24033 stream_tok_s=7.655 ns_per_row={2: 45403007}
+OM_MLX_MODEL_8BIT round=2 arm=w8 max_running=8 tok_s=13.699 ttft_ms=8500 stream_tok_s=1.997 ns_per_row={8: 35286439}
+OM_MLX_MODEL_8BIT round=2 arm=learned max_running=8 tok_s=13.489 ttft_ms=17802 stream_tok_s=11.716 ns_per_row={1: 36203926, 2: 483355229, 4: 108217384, 8: 260411346}
+OM_MLX_MODEL_8BIT round=2 arm=w4 max_running=4 tok_s=13.704 ttft_ms=18103 stream_tok_s=3.966 ns_per_row={4: 39610556}
+OM_MLX_MODEL_8BIT round=2 arm=again max_running=4 tok_s=13.689 ttft_ms=18115 stream_tok_s=3.964 ns_per_row={4: 39742614}
+OM_MLX_MODEL_8BIT SWAY again against w4 by round: +0.1% +2.8% -0.1%
+OM_MLX_MODEL_8BIT SWAY w2 against w4 by round: -1.3% +1.5% -3.4%
+OM_MLX_MODEL_8BIT SWAY w8 against w4 by round: +0.5% +3.8% -0.0%
+OM_MLX_MODEL_8BIT SWAY learned against w4 by round: -2.3% +0.5% -1.6%
+OM_MLX_MODEL_4BIT round=0 arm=w4 max_running=4 tok_s=13.417 ttft_ms=18698 stream_tok_s=3.917 ns_per_row={4: 41716879}
+OM_MLX_MODEL_4BIT round=0 arm=again max_running=4 tok_s=13.452 ttft_ms=18668 stream_tok_s=3.931 ns_per_row={4: 41182581}
+OM_MLX_MODEL_4BIT round=0 arm=w2 max_running=2 tok_s=13.244 ttft_ms=23913 stream_tok_s=7.753 ns_per_row={2: 46097945}
+OM_MLX_MODEL_4BIT round=0 arm=w8 max_running=8 tok_s=13.413 ttft_ms=9129 stream_tok_s=1.974 ns_per_row={8: 38695567}
+OM_MLX_MODEL_4BIT round=0 arm=learned max_running=8 tok_s=13.122 ttft_ms=8374 stream_tok_s=3.182 ns_per_row={1: 35460228, 2: 534814225, 4: 410019248, 8: 112658084}
+OM_MLX_MODEL_4BIT round=1 arm=again max_running=4 tok_s=13.477 ttft_ms=18638 stream_tok_s=3.942 ns_per_row={4: 41101303}
+OM_MLX_MODEL_4BIT round=1 arm=w2 max_running=2 tok_s=13.313 ttft_ms=23827 stream_tok_s=7.800 ns_per_row={2: 45623299}
+OM_MLX_MODEL_4BIT round=1 arm=w8 max_running=8 tok_s=13.475 ttft_ms=9131 stream_tok_s=1.985 ns_per_row={8: 38373582}
+OM_MLX_MODEL_4BIT round=1 arm=learned max_running=8 tok_s=13.252 ttft_ms=19458 stream_tok_s=12.887 ns_per_row={1: 37807197, 2: 73460526, 4: 86173966, 8: 534842389}
+OM_MLX_MODEL_4BIT round=1 arm=w4 max_running=4 tok_s=13.492 ttft_ms=18613 stream_tok_s=3.944 ns_per_row={4: 41525440}
+OM_MLX_MODEL_4BIT round=2 arm=w2 max_running=2 tok_s=13.285 ttft_ms=23953 stream_tok_s=7.768 ns_per_row={2: 45557332}
+OM_MLX_MODEL_4BIT round=2 arm=w8 max_running=8 tok_s=13.502 ttft_ms=9128 stream_tok_s=1.989 ns_per_row={8: 38301320}
+OM_MLX_MODEL_4BIT round=2 arm=learned max_running=8 tok_s=13.255 ttft_ms=18281 stream_tok_s=11.513 ns_per_row={1: 38292479, 2: 533365338, 4: 119120516, 8: 282798234}
+OM_MLX_MODEL_4BIT round=2 arm=w4 max_running=4 tok_s=13.515 ttft_ms=18596 stream_tok_s=3.951 ns_per_row={4: 41008918}
+OM_MLX_MODEL_4BIT round=2 arm=again max_running=4 tok_s=13.526 ttft_ms=18579 stream_tok_s=3.954 ns_per_row={4: 41338918}
+OM_MLX_MODEL_4BIT SWAY again against w4 by round: +0.3% -0.1% +0.1%
+OM_MLX_MODEL_4BIT SWAY w2 against w4 by round: -1.3% -1.3% -1.7%
+OM_MLX_MODEL_4BIT SWAY w8 against w4 by round: -0.0% -0.1% -0.1%
+OM_MLX_MODEL_4BIT SWAY learned against w4 by round: -2.2% -1.8% -1.9%
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2023.09s
+

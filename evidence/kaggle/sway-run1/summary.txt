@@ -1,0 +1,8 @@
+KAGGLE-0 step 1, ref claude/project-thread-vsifyu, commit 7a9fb9ff0ddb5e880c30d2ff7593357279757144116865cc172d032f396cc075
+0-machine	exit 0	1 s
+1-rust	exit 0	12 s
+1-mlx	exit 0	112 s
+2-clone	exit 0	9 s
+2-weights-8bit	exit 0	5 s
+2-weights-4bit	exit 0	8 s
+4-sway	exit 0	2126 s

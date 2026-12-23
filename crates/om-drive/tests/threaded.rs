@@ -239,7 +239,7 @@ fn one_round(f: &Fixture, round: usize, with_verify_run: bool) -> Round {
     // The input log replays to the same decision log.
     om_sched::replay::verify(&l.inputs, &l.decisions, Box::new(FcfsLazyLru)).unwrap();
     if with_verify_run {
-        om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     }
     Round {
         accepted: 200,
@@ -325,7 +325,7 @@ fn drop_once(f: &Fixture, attempt: usize) -> bool {
             _ => None,
         });
     // The input log replays and the pages went back, in both cases.
-    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     match cancels.first() {
         Some(&cancel) => {
             assert!(submit < cancel, "the cancel follows the submit it answers");
@@ -396,6 +396,7 @@ fn cancel_shutdown_settles_every_live_stream_and_closes_the_door() {
             &end.record.as_ref().unwrap().dir,
             end.record.as_ref().unwrap().digest,
             &f.spec,
+            None,
         )
         .unwrap();
     });

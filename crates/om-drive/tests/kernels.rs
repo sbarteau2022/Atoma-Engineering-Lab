@@ -173,11 +173,11 @@ fn a_run_that_binds_kernels_names_them_in_every_step_and_verifies() {
             "prefill and decode steps: {phases:?}"
         );
         // (b) The replay reproduces it, kernels and all.
-        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
         // A replay that binds none cannot stand for a run that named them.
         let mut unbound = f.spec.clone();
         unbound.kernels = None;
-        let e = verify_run(&rec.dir, rec.digest, &unbound)
+        let e = verify_run(&rec.dir, rec.digest, &unbound, None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -280,7 +280,7 @@ fn each_step_names_the_kernels_of_its_own_band() {
             }
         }
         assert!(steps > 0 && edge > 0, "steps={steps} edge={edge}");
-        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     }
 }
 
@@ -353,14 +353,14 @@ fn a_run_that_binds_no_kernels_writes_version_1_byte_for_byte() {
         }
         assert_eq!(log.entries().len(), entries, "recurrent={recurrent}");
         assert_eq!(receipts(&log), pinned, "recurrent={recurrent}");
-        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
         // A record of version 1 replays unbound even under a spec that
         // binds kernels (a run recorded before kernels were bound, verified
         // by today's attach): the record, not the spec, says whether its
         // steps name kernels.
         let mut bound = f.spec.clone();
         bound.kernels = Some(reference_binding(&f, Shape::small()));
-        verify_run(&rec.dir, rec.digest, &bound).unwrap();
+        verify_run(&rec.dir, rec.digest, &bound, None).unwrap();
     }
 }
 
@@ -496,7 +496,7 @@ fn a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows() {
                 accepted += kept_two;
                 rejected += passes - kept_two;
             }
-            verify_run(&rec.dir, rec.digest, &spec).unwrap();
+            verify_run(&rec.dir, rec.digest, &spec, None).unwrap();
         }
     }
     assert!(
