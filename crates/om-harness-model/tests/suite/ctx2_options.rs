@@ -350,6 +350,7 @@ fn without_exclusions_or_a_slice_the_plan_keeps_its_ctx2_bytes() {
     let root = workspace(&dir);
     let flags = [
         "--pre-pipefail-shell",
+        "--unjailed-shell",
         "--reset-trigger-permille",
         "200",
         "--workspace",

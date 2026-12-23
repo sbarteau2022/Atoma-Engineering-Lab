@@ -23,6 +23,17 @@ pub const PROGRAM: &str = "/bin/bash";
 pub const FIXED_ARGS: [&str; 3] = ["-o", "pipefail", "-c"];
 pub const DESCRIPTION: &str = "Run a shell script with /bin/bash -o pipefail -c in a scratch directory. The result starts with exit_code=N, then the script's standard output. A pipeline fails when any command in it fails, so a check piped through tail still reports its own failure; exit_code=141 means the reader of a pipe, such as head, stopped early. Join commands with && when the later ones need the earlier ones to pass.";
 
+/// Appended to the tool's description when the shell is jailed (finding
+/// F-C1, 2026-12-23): the model is told where it is and what it cannot reach,
+/// so a wall it meets is not a surprise. The path is not named: the plan
+/// binds no run's absolute path.
+pub const JAIL_NOTE: &str = " The script starts in the scratch directory and can change files only there and under $TMPDIR; it can read the system's programs and libraries, and nothing else on the machine.";
+
+/// The system message's first sentence when the shell is jailed. Without the
+/// jail it stays "You are a careful assistant working in a scratch
+/// directory.", byte for byte.
+pub const JAILED_SYSTEM_OPENING: &str = "You are a careful assistant working in a scratch directory, the shell's current directory; use paths relative to it.";
+
 /// The tool of before 2026-12-22, for `--pre-pipefail-shell`.
 pub const OLD_PROGRAM: &str = "/bin/sh";
 pub const OLD_FIXED_ARGS: [&str; 1] = ["-c"];
