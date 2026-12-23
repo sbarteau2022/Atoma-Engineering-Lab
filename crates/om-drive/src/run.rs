@@ -108,7 +108,7 @@ use om_ir::regulator::Mode;
 use om_ir::OmError;
 use om_regulator::RegulatorLog;
 use om_sched::abi::StepResult;
-use om_sched::policy::WidthCost;
+use om_sched::policy::{RowCost, RowKind, WidthCost};
 use om_sched::record::Decision;
 use om_sched::record::InputEvent;
 #[cfg(feature = "test-seam")]
@@ -526,35 +526,102 @@ fn check_activation(
     }
 }
 
-/// Packet INT-4. What the steps of a written run cost, by the rows they
-/// held: for each row count, the steps with a measurement and the mean of
-/// `encode_ns` over rows, from the logged step results (the core's own width
-/// observation rule). A step of `n` rows is what a step at width `n` costs
-/// when the load fills it; the width in force is not read, because a wider
-/// cap changes nothing about a step the load did not fill.
-pub fn width_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<WidthCost>, OmError> {
+/// Packet INT-7. What the steps of a written run cost, by kind and rows:
+/// the steps with a measurement and the mean of `encode_ns` over rows, from
+/// the logged step results and the logged plans, which is what the core
+/// itself holds ([`om_sched::SchedulerCore::row_costs`]). A step's kind is
+/// read from its plan: the query tokens of its `Planned` decision and the
+/// drafts of the `Drafted` decision before it.
+pub fn row_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<RowCost>, OmError> {
+    let decisions =
+        DecisionLog::decode_verified(&read(dir, FILE_DECISIONS)?, manifest.heads.decision)
+            .map_err(|e| named(FILE_DECISIONS, e))?;
+    // By plan id: the kind and the rows the plan is filed under.
+    let mut plans: BTreeMap<u64, (RowKind, u32)> = BTreeMap::new();
+    let mut drafts = 0;
+    for r in decisions.receipts() {
+        match &r.body().decision {
+            Decision::Drafted { drafts: n, .. } => drafts += n,
+            Decision::Planned {
+                plan_id, entries, ..
+            } => {
+                let kind = RowKind::of(entries.iter().map(|e| e.query_len), drafts);
+                plans.insert(*plan_id, (kind, kind.rows(entries.len() as u32, drafts)));
+                drafts = 0;
+            }
+            Decision::NoPlan { .. } => drafts = 0,
+            _ => {}
+        }
+    }
     let inputs = InputLog::decode_verified(&read(dir, FILE_INPUTS)?, manifest.heads.input)
         .map_err(|e| named(FILE_INPUTS, e))?;
-    let mut by_rows: BTreeMap<u32, (u64, u128)> = BTreeMap::new();
+    let mut by_key: BTreeMap<(RowKind, u32), (u64, u128)> = BTreeMap::new();
     for r in inputs.receipts() {
         let InputEvent::StepResult(res) = &r.body().event else {
             continue;
         };
-        let rows = res.seqs.len();
-        if rows == 0 || res.encode_ns == 0 {
+        if res.seqs.is_empty() || res.encode_ns == 0 {
             continue;
         }
-        let e = by_rows.entry(rows as u32).or_default();
+        let Some(&(kind, rows)) = plans.get(&res.plan_id) else {
+            return Err(named(
+                FILE_INPUTS,
+                OmError::Refused(format!(
+                    "drive.row_costs: a step result names a plan the decisions do not hold (plan_id={})",
+                    res.plan_id
+                )),
+            ));
+        };
+        let e = by_key.entry((kind, rows)).or_default();
         e.0 += 1;
-        e.1 += u128::from((res.encode_ns / rows as u64).max(1));
+        e.1 += u128::from((res.encode_ns / u64::from(rows)).max(1));
     }
-    Ok(by_rows
+    Ok(by_key
         .into_iter()
-        .map(|(rows, (count, sum))| WidthCost {
+        .map(|((kind, rows), (count, sum))| RowCost {
+            kind,
             rows,
             count,
             // A mean of u64 values is one.
             mean_ns_per_row: (sum / u128::from(count)) as u64,
+        })
+        .collect())
+}
+
+/// Packet INT-7. The one read of a measured step cost: nanoseconds per row
+/// and the steps behind it, for `kind` at exactly `rows`. Nothing is
+/// interpolated: a kind and row count no step was measured at is refused by
+/// name with what was measured.
+pub fn row_cost(costs: &[RowCost], kind: RowKind, rows: u32) -> Result<(u64, u64), OmError> {
+    costs
+        .iter()
+        .find(|c| c.kind == kind && c.rows == rows)
+        .map(|c| (c.mean_ns_per_row, c.count))
+        .ok_or_else(|| {
+            let held: Vec<String> = costs
+                .iter()
+                .map(|c| format!("{:?}:{}", c.kind, c.rows))
+                .collect();
+            OmError::Refused(format!(
+                "drive.row_cost: no step of this kind and row count was measured (kind={kind:?}, rows={rows}, measured=[{}])",
+                held.join(" ")
+            ))
+        })
+}
+
+/// Packet INT-4. What the decode steps of a written run cost, by the rows
+/// they held ([`row_costs`], kind [`RowKind::Decode`]): the core's own
+/// width observation rule. A step of `n` rows is what a step at width `n`
+/// costs when the load fills it; the width in force is not read, because a
+/// wider cap changes nothing about a step the load did not fill.
+pub fn width_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<WidthCost>, OmError> {
+    Ok(row_costs(dir, manifest)?
+        .into_iter()
+        .filter(|c| c.kind == RowKind::Decode)
+        .map(|c| WidthCost {
+            rows: c.rows,
+            count: c.count,
+            mean_ns_per_row: c.mean_ns_per_row,
         })
         .collect())
 }

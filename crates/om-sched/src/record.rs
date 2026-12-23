@@ -431,6 +431,12 @@ pub enum Decision {
     /// from 1 to `max_running`. Written only when a policy answers one: a
     /// log made under a policy that does not holds no tag 21.
     Width { width: u32 },
+    /// Packet INT-7. The plan being built holds `drafts` drafts after the
+    /// query token of `seq` (tag 26). Written before that plan's `Planned`,
+    /// after any page the drafts were granted, and only when the policy
+    /// drafted: a log made under a
+    /// policy that does not draft holds no tag 26.
+    Drafted { seq: u64, drafts: u32 },
     /// Stage OFF. The checkpoint of block `hash` is on disk (tag 22). Only a
     /// run with `spill_snapshots` writes tags 22 and 23.
     SnapshotSpilled { hash: [u8; 32] },
@@ -878,6 +884,11 @@ impl Decision {
             }
             Decision::Width { width } => {
                 put_width(w, *width);
+            }
+            Decision::Drafted { seq, drafts } => {
+                w.u8(26);
+                w.u64(*seq);
+                w.u32(*drafts);
             }
             Decision::SnapshotSpilled { hash } => {
                 w.u8(22);
@@ -1628,6 +1639,15 @@ impl Decision {
                 hash: get_hash(r, "block hash")?,
                 page: get_page(r)?,
             },
+            26 => {
+                let seq = r.u64("sequence")?;
+                let cat = r.at();
+                let drafts = r.u32("drafts")?;
+                if drafts == 0 {
+                    return Err(r.refuse_at(cat, "no drafts is not written", "drafts=0"));
+                }
+                Decision::Drafted { seq, drafts }
+            }
             tag => return Err(r.unknown_tag("decision", at, tag)),
         })
     }
