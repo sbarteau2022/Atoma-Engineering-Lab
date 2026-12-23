@@ -700,7 +700,7 @@ fn tasks_cover(d: &Decomposition, t: &Template) -> Result<(), String> {
 
 // -------------------------------------------------------------------- record
 
-fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
+pub(crate) fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
     let mut b = Vec::with_capacity(body.len() + 96);
     put_bytes(&mut b, domain);
     b.extend_from_slice(&n.to_le_bytes());
@@ -1575,6 +1575,9 @@ struct Request {
     repeat: bool,
     /// `--coord FILE` (packet COORD-3): the file's bytes and what they say.
     coord: Option<(Vec<u8>, DispatchCoord)>,
+    /// `--prereg ID` (packet GOVERN-1): the governed claim, opened in OUT
+    /// before any copy or child.
+    govern: Option<crate::govern::Claim>,
 }
 
 /// What a dispatch starts from: a first attempt's inputs, or a verified
@@ -1628,6 +1631,11 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     }
     tasks_cover(&d, &template)?;
     empty_out(&req.out)?;
+    // Packet GOVERN-1: a governed dispatch records its frozen predictions
+    // and its authors before anything else is written or started.
+    if let Some(claim) = &req.govern {
+        crate::govern::open_record(&req.out, claim)?;
+    }
     // Packet COORD-3: the children's coordination is held to the rules a
     // run holds it to, against the template's arguments, before any copy.
     if let Some((_, dc)) = &req.coord {
@@ -2690,6 +2698,9 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     let mut retry: Option<PathBuf> = None;
     let mut repeat = false;
     let mut coord: Option<PathBuf> = None;
+    let mut prereg: Option<String> = None;
+    let mut prereg_root: Option<PathBuf> = None;
+    let mut author: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
@@ -2727,6 +2738,9 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
                 Ok(())
             }
             "--coord" => value(a).map(|v| coord = Some(v.into())),
+            "--prereg" => value(a).map(|v| prereg = Some(v)),
+            "--prereg-root" => value(a).map(|v| prereg_root = Some(v.into())),
+            "--author" => value(a).map(|v| author = Some(v)),
             other => Err(format!("unknown argument {other:?}")),
         };
         if let Err(why) = step {
@@ -2794,6 +2808,30 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             }
         },
     };
+    // Packet GOVERN-1: the governed claim, checked before anything is
+    // written. All three flags or none.
+    let govern = match (prereg, prereg_root, author) {
+        (None, None, None) => None,
+        (Some(id), Some(root), Some(author)) => {
+            match crate::govern::claim_for(
+                &id,
+                &root,
+                &author,
+                &start.template_bytes,
+                &start.decomposition_bytes,
+            ) {
+                Ok(c) => Some(c),
+                Err(why) => {
+                    eprintln!("om-loop dispatch: {why}");
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        _ => {
+            return usage("a governed dispatch needs --prereg, --prereg-root and --author together")
+        }
+    };
+    let governed = govern.is_some();
     let req = Request {
         out,
         workspace,
@@ -2801,8 +2839,19 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
         stop_on_failure,
         repeat,
         coord,
+        govern,
     };
-    match dispatch(&req, start) {
+    let result = dispatch(&req, start);
+    // Packet GOVERN-1: the dispatch's head and outcome close the claim. A
+    // dispatch refused before its record leaves the claim open, and
+    // `govern verify` says so.
+    if governed && result.is_ok() {
+        if let Err(why) = crate::govern::record_dispatched(&req.out) {
+            eprintln!("om-loop dispatch: the governed record: {why}");
+            return ExitCode::from(1);
+        }
+    }
+    match result {
         Ok((true, summary)) => {
             print!("{summary}");
             ExitCode::SUCCESS
@@ -2818,6 +2867,46 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             eprintln!("om-loop dispatch: {why}");
             ExitCode::from(1)
         }
+    }
+}
+
+/// What packet GOVERN-1 needs of a verified dispatch to integrate it: its
+/// head, its base and merged manifests, and the scope that builds the
+/// manifest of a live directory the same way.
+pub(crate) struct Landing {
+    pub head: Digest32,
+    pub merge: String,
+    pub base: Manifest,
+    pub merged: Option<Manifest>,
+    scope: Scope,
+}
+
+/// Verifies OUT (the whole of [`verify`]) and reads what integration needs.
+pub(crate) fn landing(out: &Path) -> Result<Landing, String> {
+    let v = verify(out)?;
+    let (bodies, _) = parse_record(&read(&out.join("dispatch.record"), "record")?)?;
+    let scope = Scope::from_body(&Body::parse(&bodies[0]))?;
+    let base = Manifest::parse(&read(&out.join("plan/base.manifest"), "base manifest")?)
+        .map_err(|e| e.to_string())?;
+    let merged = if v.merge == "merged" {
+        Some(scope.manifest(&out.join("merged"))?)
+    } else {
+        None
+    };
+    Ok(Landing {
+        head: v.head,
+        merge: v.merge,
+        base,
+        merged,
+        scope,
+    })
+}
+
+impl Landing {
+    /// The manifest of a live directory under the dispatch's commit and
+    /// exclusions.
+    pub(crate) fn live(&self, dir: &Path) -> Result<Manifest, String> {
+        self.scope.manifest(dir)
     }
 }
 
