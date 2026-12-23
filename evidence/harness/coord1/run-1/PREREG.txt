@@ -54,3 +54,33 @@ result is seen.
    Provider faults (429, timeouts) are reported per run and not re-run.
 
 7. Results: evidence/harness/coord1/run-1/RESULTS.txt.
+
+8. ADDENDUM (2026-12-23 ~01:45Z): run 1 is VOID; run 2 before any of its calls
+   Run 1 started 00:26Z (the file above was pushed at 00:25Z, not ~00:45Z as its
+   first line says). The arms runner stopped itself at 01:20Z: C1-on's copy of
+   freeze-wiring-fixed-point did not match its start state's tree digest, because
+   C1-off's run of that task had written its edit into the shared start state
+   (OUT/start/freeze-wiring-fixed-point/crates/om-freeze/src/wiring.rs, 00:57Z).
+   Cause, on my side (setup fault, section 6): om-loop's shell is not confined to its
+   workspace, the prompt does not name the workspace, and the models searched the
+   whole filesystem (`find / ...`, `cd /home/user/atoma-engineering-lab`). The run
+   user could read three checkouts of this repository on the host that hold every
+   fix, and could write the shared start states. 12 of the 20 closed runs named
+   host or start paths in their tool calls. C0-off (10) and C1-off (10) closed; none
+   of it is pooled or scored. Kept in the archive of run 1 for the record.
+   Run 2 = run 1 repeated once from the start under a new folder, same build, same
+   template.txt, coord.txt, model, budgets and order. Host changes only:
+   a. The repository checkouts on the host are unreadable by the run user; the
+      runner reads a staged copy of the set (same sha256) and a bare clone.
+   b. After the start states are made, they, the bare clone and the patches
+      (which hold the fixes in reverse) become root-owned and read-only or
+      unreadable for the run user.
+   c. When a run has closed and its process has exited, its work/ and transcript/
+      become root-only, so a later run's shell cannot read another run's edits.
+      Its loop.log, plan.bin and store stay readable: the runner replays them.
+   Residual exposure, stated: the store of a closed run is readable (content-
+   addressed blobs); the C2 spool is shared by design. Audit after the run: every
+   tool call of every run is scanned for paths outside its own work directory; a
+   run that reached another run's files or a host copy is reported as exposed, and
+   the primary measure is stated twice: all runs, and with exposed runs' tasks
+   dropped from every arm (pairing kept).
