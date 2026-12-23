@@ -18,6 +18,8 @@ With KAGGLE0_MODE=res steps 3 and 4 are replaced by packet RES (§8.4.25): its b
 times with it off and on. Those times compare our own arms on one T4; they are not a result against another server.
 With KAGGLE0_MODE=rowops they are replaced by row_ops.py: which MLX operation gives a row other bits in a batch than
 alone (run 2 of packet RES found that a pass of several sequences does on this GPU). It also installs mlx-lm.
+With KAGGLE0_MODE=torus they are replaced by packet TORUS-FROZEN (§8.4.32): toroidal attention and TPPE on the
+frozen 8-bit checkpoint, in mlx-lm. Its numbers are token agreement and loss, never a speed.
 A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
 `KAGGLE0_REF` line is read the same way).
 
@@ -116,6 +118,8 @@ def main():
         return packet_res(lab, env)
     if MODE == "rowops":
         return row_ops(lab, env)
+    if MODE == "torus":
+        return torus_frozen(lab, env)
     parity = f"{lab}/sandbox/mlx-executor/parity"
     if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
         print("[kaggle0] stopping: the parity runner did not build", flush=True)
@@ -176,6 +180,34 @@ def row_ops(lab, env):
         step(f"4-rowops-{label}", f"python3 {lab}/scripts/kaggle/row_ops.py {WORK}/models/{label} {text}", env)
         with open(os.path.join(OUT, f"4-rowops-{label}.log")) as f:
             print(f"[kaggle0] ==== {label}\n" + f.read()[-6000:], flush=True)
+    return finish(lab)
+
+
+def torus_frozen(lab, env):
+    """Packet TORUS-FROZEN: scripts/verify/frozen_attn.py and tppe_swap.py with the real weights on this GPU."""
+    more = f"{WORK}/pylib-lm"
+    env["PYTHONPATH"] = f"{env['PYTHONPATH']}:{more}"
+    step("1-mlx-lm", f"python3 -m pip install --quiet --target {more} mlx-lm==0.32.2", env)
+    # The texts are read at one commit, so a later edit of a file cannot change what was measured.
+    pin = "eddd0bc5ae0d883c40f6cdbbd6047321ad0c4928a72ab270ea5758f143c94da7"
+    files = ("ONE_MIND.md", "crates/om-ir/src/harness_loop.rs", "evidence/m1/inf1/sitting/raw.jsonl")
+    texts = [f"{WORK}/texts/{f.split('/')[-1]}" for f in files]
+    step("3-texts", f"mkdir -p {WORK}/texts && " + " && ".join(
+        f"git -C {lab} show {pin}:{f} > {t}" for f, t in zip(files, texts)) + f" && sha256sum {' '.join(texts)}", env)
+    fa, all_texts = f"python3 {lab}/scripts/verify/frozen_attn.py", " ".join(texts)
+    eight, four = f"{WORK}/models/8bit", f"{WORK}/models/4bit"
+    # The file's own checks on this GPU first: an operation MLX's CUDA backend lacks or computes otherwise shows here.
+    step("3-self-test", f"{fa} --self-test --device gpu", env, timeout=900)
+    for arm in ("rope", "rope_f", "tppe", "tppe_a", "none"):
+        step(f"4-tppe-{arm}", f"python3 {lab}/scripts/verify/tppe_swap.py {eight} {arm} {all_texts}", env, timeout=600)
+    runs = (("5-frozen-1024", eight, 1024, 16, "small", 2400), ("5-probe-1024-4bit", four, 1024, 16, "probe", 600),
+            ("6-frozen-4096", eight, 4096, 64, "small", 3600))
+    for name, model, tokens, page, preset, limit in runs:
+        step(name, f"{fa} --model {model} --device gpu --tokens {tokens} --page {page} --preset {preset} "
+             f"--out {OUT}/{name}.jsonl {all_texts}", env, timeout=limit)
+    for name in ["3-self-test"] + [s[0] for s in status if s[0].startswith(("4-tppe", "5-", "6-"))]:
+        with open(os.path.join(OUT, name + ".log")) as f:
+            print(f"[kaggle0] ==== {name}\n" + f.read()[-12000:], flush=True)
     return finish(lab)
 
 
