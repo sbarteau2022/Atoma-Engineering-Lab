@@ -7,6 +7,8 @@
 // signature from the inputs' dtypes, the template arguments as constexpr, the body) to
 // $RT_CUDA_DUMP/<kernel>.<n>.cu and returns zeros, so the suites' comparisons fail by design: only the texts are
 // the result. The script then compiles them with NVRTC, which needs no GPU.
+// Without MLX's headers (RT_HAVE_MLX_EXECUTOR unset, the gate's syntax pass) the file is empty.
+#if defined(RT_HAVE_MLX_EXECUTOR)
 #include <mlx/fast.h>
 #include <mlx/mlx.h>
 #include <cstdlib>
@@ -60,3 +62,4 @@ CustomKernelFunction cuda_kernel(const std::string& name, const std::vector<std:
     };
 }
 }  // namespace mlx::core::fast
+#endif  // RT_HAVE_MLX_EXECUTOR
