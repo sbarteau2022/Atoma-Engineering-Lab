@@ -9,11 +9,11 @@
 //! target, through `om-harness`'s process executor.
 
 use om_frontier::*;
-use om_harness::sha256;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     CallRecord, Disposition, EntryKind, LoopEntryBody, LoopOutcome, NoticeRole, TurnBody, TurnShape,
 };
+use om_harness::sha256;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::fs;
 use std::path::{Path, PathBuf};

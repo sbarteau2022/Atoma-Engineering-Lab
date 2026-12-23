@@ -11,7 +11,7 @@ use crate::codec::hex;
 use crate::frontier::Progress;
 use crate::log::{write_replace, Blobs, FrontierLog};
 use crate::types::*;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::path::Path;
 

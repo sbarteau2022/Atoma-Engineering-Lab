@@ -12,12 +12,12 @@
 
 use super::agent_kit::*;
 use super::common::sha;
-use om_harness::{replay_loop, LoopRun};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArgFault, CallArgs, CallRef, CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlanParts,
     Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoticeRole, StopReason,
     TurnBody, MAX_CALL_ID_BYTES,
 };
+use om_harness::{replay_loop, LoopRun};
 
 pub fn stable_parts() -> LoopPlanParts {
     let mut p = parts();
@@ -369,12 +369,12 @@ pub fn same_decisions(a: &LoopRun, b: &LoopRun) {
     for (x, y) in ta.iter().zip(&tb) {
         let strip = |t: &TurnBody| {
             let mut t = t.clone();
-            t.request = om_ir::harness::Digest32::ZERO;
+            t.request = om_ir::digest::Digest32::ZERO;
             t.request_len = 0;
             for c in &mut t.calls {
-                c.shown = om_ir::harness::Digest32::ZERO;
+                c.shown = om_ir::digest::Digest32::ZERO;
                 if let Disposition::Ran { executor, .. } = &mut c.disposition {
-                    *executor = om_ir::harness::Digest32::ZERO;
+                    *executor = om_ir::digest::Digest32::ZERO;
                 }
             }
             t

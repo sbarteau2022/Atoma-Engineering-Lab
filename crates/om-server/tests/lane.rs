@@ -14,8 +14,8 @@ mod common;
 use common::*;
 use hyper::{StatusCode, Version};
 use om_drive::{DraftLane, DraftLength, EngineSpec, LaneTables};
-use om_ir::proposal::ProposalVerdict;
-use om_ir::regulator::EventBody;
+use om_regulator::ir::proposal::ProposalVerdict;
+use om_regulator::ir::regulator::EventBody;
 use om_regulator::RegulatorLog;
 use om_sched::InputLog;
 use om_server::reference::ReferenceConfig;
@@ -30,7 +30,7 @@ fn looping(seed: u32, block: u32, times: u32) -> Vec<u32> {
 async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record_verifies() {
     // Packet J-10e: the third run states β, so every admitted proposal is a
     // version-2 speculation decision, recorded in Shadow and replayed.
-    let one = om_ir::regulator::Q32_31::ONE;
+    let one = om_ir::q32::Q32_31::ONE;
     for (length, efe_beta) in [
         (DraftLength::MatchLength, None),
         (DraftLength::Fixed(3), None),

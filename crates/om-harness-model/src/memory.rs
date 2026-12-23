@@ -33,9 +33,9 @@
 //! then the bytes). The directory's path is not in it: the same shard moved
 //! is the same memory.
 
+use om_harness::ir::harness_loop::{MemoryAnswer, MemoryHit};
 use om_harness::{sha256, MemoryPort};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{MemoryAnswer, MemoryHit};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::path::Path;
 

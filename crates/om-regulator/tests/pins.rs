@@ -5,8 +5,10 @@
 //! 2026-12-13, "Regulator: typed events, sealed chained receipts, replay,
 //! free-energy verdict").
 
-use om_ir::regulator::{ConvDef, ConvState, Mode, SpecState, ThrottleRule, Z_LOWER, Z_UPPER};
 use om_regulator::fixed::{status_q, z_q, CHARGED_Z_Q, STRAINED_Z_Q};
+use om_regulator::ir::regulator::{
+    ConvDef, ConvState, Mode, SpecState, ThrottleRule, Z_LOWER, Z_UPPER,
+};
 use om_regulator::law::{
     status_of, Status, ASYM_Z_MAX, CHARGED_Z, CONSTANTS_DIGEST_HEX, CONVICTION_ATR_N, CONV_DEF,
     PHI, STRAINED_Z,
@@ -66,7 +68,7 @@ fn the_status_the_regulator_reads_is_the_integer_one() {
     assert_eq!(z_q(z), STRAINED_Z_Q);
     assert_eq!(status_q(z_q(z)), Status::Holding);
     let st = SpecState::new(ConvState::new(z, 3, 0.1).unwrap(), Some(0.5)).unwrap();
-    let bases = om_ir::regulator::Bases::new(16, 4).unwrap();
+    let bases = om_regulator::ir::regulator::Bases::new(16, 4).unwrap();
     assert_eq!(reading_of(bases, &st).status, Status::Holding);
     // The same at the charged threshold.
     let zc = CHARGED_Z + 1.0e-11;

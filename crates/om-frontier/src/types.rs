@@ -10,7 +10,7 @@
 //! carried: every outcome there that was a text prefix is a variant here.
 
 use crate::codec::{refuse, Dec, Enc};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 
 /// The four stages, in their fixed order (C85).

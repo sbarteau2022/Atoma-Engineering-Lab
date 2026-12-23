@@ -29,7 +29,8 @@
 //! widening is never larger than the throttle it gives back.
 
 use crate::holding::RhoEstimate;
-use om_ir::regulator::{Caps, Q32_31};
+use crate::ir::regulator::Caps;
+use om_ir::q32::Q32_31;
 use om_ir::{HoleId, OmError};
 
 /// An amount removed from the caps: what kappa may do, and all it may do.

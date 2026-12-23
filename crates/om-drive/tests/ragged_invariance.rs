@@ -47,7 +47,7 @@ mod common;
 use common::*;
 use om_drive::{Driver, Outcome};
 use om_engine_sys::engine::{PageId, SnapshotId};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::abi::SnapRef;
 use om_sched::record::{Decision, InputEvent};
 use om_sched::types::{FinishReason, Request};

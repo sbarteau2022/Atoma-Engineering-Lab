@@ -8,7 +8,7 @@
 use crate::common::*;
 use om_harness::{ToolTransport, TransportReply};
 use om_harness_mcp::{file_sha256, McpConfig, McpStdio};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::os::unix::fs::PermissionsExt;
 
 fn text_of(reply: TransportReply) -> String {

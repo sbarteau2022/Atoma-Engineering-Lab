@@ -56,7 +56,7 @@
 #![forbid(unsafe_code)]
 
 use om_fixed::cordic::{mul, sin_cos_pi};
-use om_ir::regulator::Q32_31;
+use om_ir::q32::Q32_31;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 

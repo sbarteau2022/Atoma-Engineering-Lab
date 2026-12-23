@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-engine-ir = { path = "../om-engine-ir" }
 # The in-motion controller's types: `calibration::in_motion` builds a
 # controller's candidates from the registry's alternatives and the store.
 om-regulator = { path = "../om-regulator" }

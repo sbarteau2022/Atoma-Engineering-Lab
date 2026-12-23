@@ -24,7 +24,9 @@
 //! # The manifest's encoding
 //!
 //! Integers are little endian. Version 2 added the forward log and
-//! version 3 the activation. A manifest of another version is refused by name.
+//! version 3 the activation. A manifest of version 2, from a run made before
+//! activations were recorded, is still read: it states none, so nothing is
+//! compared with the one the caller states. Version 1 is refused by name.
 //!
 //! ```text
 //! manifest = "om-drive-run-manifest" (21 bytes)  version:u16 (=3)
@@ -103,12 +105,12 @@ use om_core::replay::compare;
 #[cfg(feature = "test-seam")]
 use om_core::Identity;
 use om_core::{CoreLog, Entry};
-use om_ir::harness::Digest32;
-use om_ir::regulator::Mode;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
+use om_regulator::ir::regulator::Mode;
 use om_regulator::RegulatorLog;
 use om_sched::abi::StepResult;
-use om_sched::policy::WidthCost;
+use om_sched::policy::{RowCost, RowKind, WidthCost};
 use om_sched::record::Decision;
 use om_sched::record::InputEvent;
 #[cfg(feature = "test-seam")]
@@ -126,6 +128,8 @@ use std::path::{Path, PathBuf};
 
 pub const MANIFEST_MAGIC: &[u8; 21] = b"om-drive-run-manifest";
 pub const MANIFEST_VERSION: u16 = 3;
+/// The version before the activation; still read.
+pub const MANIFEST_VERSION_2: u16 = 2;
 const MANIFEST_DIGEST_DOMAIN: &[u8] = b"om-drive-run-manifest-digest-v1";
 
 pub const FILE_INPUTS: &str = "inputs.log";
@@ -162,6 +166,9 @@ pub struct RunCounts {
 /// What binds the four logs of a run together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunManifest {
+    /// [`MANIFEST_VERSION`] in a run this build writes; [`MANIFEST_VERSION_2`]
+    /// in an older one, which has no `activation` field.
+    pub version: u16,
     pub heads: RunHeads,
     /// The digest of the identity the core log was written under.
     pub identity: Digest32,
@@ -192,12 +199,21 @@ const BODY_LEN: usize = 21 + 2 + 8 * 32 + 1 + 4 + 5 * 8 + 1 + 32;
 /// The whole encoding.
 pub const MANIFEST_LEN: usize = BODY_LEN + 32;
 
+/// Bytes before the digest in a manifest of `version`.
+const fn body_len(version: u16) -> usize {
+    if version == MANIFEST_VERSION_2 {
+        BODY_LEN - 33
+    } else {
+        BODY_LEN
+    }
+}
+
 impl RunManifest {
     /// The canonical encoding, the digest last.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(MANIFEST_LEN);
         out.extend_from_slice(MANIFEST_MAGIC);
-        out.extend_from_slice(&MANIFEST_VERSION.to_le_bytes());
+        out.extend_from_slice(&self.version.to_le_bytes());
         for d in [
             self.heads.input,
             self.heads.decision,
@@ -221,8 +237,10 @@ impl RunManifest {
         ] {
             out.extend_from_slice(&n.to_le_bytes());
         }
-        out.push(u8::from(self.activation.is_some()));
-        out.extend_from_slice(&self.activation.map_or([0u8; 32], |d| d.0));
+        if self.version != MANIFEST_VERSION_2 {
+            out.push(u8::from(self.activation.is_some()));
+            out.extend_from_slice(&self.activation.map_or([0u8; 32], |d| d.0));
+        }
         let digest = manifest_digest(&out);
         out.extend_from_slice(&digest.0);
         out
@@ -232,19 +250,19 @@ impl RunManifest {
     pub fn digest(&self) -> Digest32 {
         let bytes = self.encode();
         let mut d = [0u8; 32];
-        d.copy_from_slice(&bytes[BODY_LEN..]);
+        d.copy_from_slice(&bytes[body_len(self.version)..]);
         Digest32(d)
     }
 
     /// Reads a manifest and checks its own digest. Returns the manifest.
     pub fn decode(bytes: &[u8]) -> Result<RunManifest, OmError> {
         let site = "drive.manifest";
-        let not_the_length = || {
+        let not_the_length = |expected: usize| {
             refuse(
                 site,
                 "the manifest is not the length of the encoding",
                 format!(
-                    "file={FILE_MANIFEST}, offset=0, length={}, expected={MANIFEST_LEN}",
+                    "file={FILE_MANIFEST}, offset=0, length={}, expected={expected}",
                     bytes.len()
                 ),
             )
@@ -252,7 +270,7 @@ impl RunManifest {
         // The magic and the version come first: an older manifest is shorter,
         // and is refused as what it is.
         if bytes.len() < 23 {
-            return Err(not_the_length());
+            return Err(not_the_length(MANIFEST_LEN));
         }
         if &bytes[..21] != MANIFEST_MAGIC {
             return Err(refuse(
@@ -262,24 +280,25 @@ impl RunManifest {
             ));
         }
         let version = u16::from_le_bytes([bytes[21], bytes[22]]);
-        if version != MANIFEST_VERSION {
+        if version != MANIFEST_VERSION && version != MANIFEST_VERSION_2 {
             return Err(refuse(
                 site,
                 "the manifest is another version",
                 format!("file={FILE_MANIFEST}, offset=21, version={version}, expected={MANIFEST_VERSION}"),
             ));
         }
-        if bytes.len() != MANIFEST_LEN {
-            return Err(not_the_length());
+        let body = body_len(version);
+        if bytes.len() != body + 32 {
+            return Err(not_the_length(body + 32));
         }
-        let stored = &bytes[BODY_LEN..];
-        let computed = manifest_digest(&bytes[..BODY_LEN]);
+        let stored = &bytes[body..];
+        let computed = manifest_digest(&bytes[..body]);
         if stored != computed.0 {
             return Err(refuse(
                 site,
                 "the manifest's own digest does not match its bytes",
                 format!(
-                    "file={FILE_MANIFEST}, offset={BODY_LEN}, stored={}, computed={computed}",
+                    "file={FILE_MANIFEST}, offset={body}, stored={}, computed={computed}",
                     Digest32(
                         stored
                             .try_into()
@@ -319,8 +338,13 @@ impl RunManifest {
             at += 8;
         }
         let mut activation = [0u8; 32];
-        activation.copy_from_slice(&bytes[at + 1..at + 33]);
-        let activation = match bytes[at] {
+        let tag = if version == MANIFEST_VERSION_2 {
+            0
+        } else {
+            activation.copy_from_slice(&bytes[at + 1..at + 33]);
+            bytes[at]
+        };
+        let activation = match tag {
             0 if activation == [0; 32] => None,
             1 => Some(Digest32(activation)),
             tag => {
@@ -332,6 +356,7 @@ impl RunManifest {
             }
         };
         Ok(RunManifest {
+            version,
             heads: RunHeads {
                 input: digest_at(0),
                 decision: digest_at(1),
@@ -398,6 +423,7 @@ pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunR
     let regulator = logs.regulator.encode();
     let forward = logs.forward.encode();
     let manifest = RunManifest {
+        version: MANIFEST_VERSION,
         heads: RunHeads {
             input: logs.inputs.head(),
             decision: logs.decisions.head(),
@@ -508,6 +534,8 @@ fn check_activation(
     }
     match (&recorded, now) {
         (None, None) => Ok(None),
+        // The run was made before activations were recorded.
+        (None, Some(_)) if manifest.version == MANIFEST_VERSION_2 => Ok(None),
         (Some(a), None) => at(
             "the run records an activation and the caller states none",
             format!("offset=0, recorded={}", a.digest()),
@@ -526,35 +554,107 @@ fn check_activation(
     }
 }
 
-/// Packet INT-4. What the steps of a written run cost, by the rows they
-/// held: for each row count, the steps with a measurement and the mean of
-/// `encode_ns` over rows, from the logged step results (the core's own width
-/// observation rule). A step of `n` rows is what a step at width `n` costs
-/// when the load fills it; the width in force is not read, because a wider
-/// cap changes nothing about a step the load did not fill.
-pub fn width_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<WidthCost>, OmError> {
+/// Packet INT-7. What the steps of a written run cost, by kind and rows:
+/// the steps with a measurement and the mean of `encode_ns` over rows, from
+/// the logged step results and the logged plans, which is what the core
+/// itself holds ([`om_sched::SchedulerCore::row_costs`]). A step's kind is
+/// read from its plan: the query tokens of its `Planned` decision and the
+/// drafts of the `Drafted` decision before it.
+///
+/// A log written before INT-7 holds no `Drafted` decision (tag 26), so a
+/// verify pass of a draft-lane run recorded then reads as a decode step of
+/// one row here. Such a run is not read by the width store (its policy is
+/// version 2, refused by digest); any other caller re-makes the run first.
+pub fn row_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<RowCost>, OmError> {
+    let decisions =
+        DecisionLog::decode_verified(&read(dir, FILE_DECISIONS)?, manifest.heads.decision)
+            .map_err(|e| named(FILE_DECISIONS, e))?;
+    // By plan id: the kind and the rows the plan is filed under.
+    let mut plans: BTreeMap<u64, (RowKind, u32)> = BTreeMap::new();
+    let mut drafts = 0;
+    for r in decisions.receipts() {
+        match &r.body().decision {
+            Decision::Drafted { drafts: n, .. } => drafts += n,
+            Decision::Planned {
+                plan_id, entries, ..
+            } => {
+                let kind = RowKind::of(entries.iter().map(|e| e.query_len), drafts);
+                plans.insert(*plan_id, (kind, kind.rows(entries.len() as u32, drafts)));
+                drafts = 0;
+            }
+            Decision::NoPlan { .. } => drafts = 0,
+            _ => {}
+        }
+    }
     let inputs = InputLog::decode_verified(&read(dir, FILE_INPUTS)?, manifest.heads.input)
         .map_err(|e| named(FILE_INPUTS, e))?;
-    let mut by_rows: BTreeMap<u32, (u64, u128)> = BTreeMap::new();
+    let mut by_key: BTreeMap<(RowKind, u32), (u64, u128)> = BTreeMap::new();
     for r in inputs.receipts() {
         let InputEvent::StepResult(res) = &r.body().event else {
             continue;
         };
-        let rows = res.seqs.len();
-        if rows == 0 || res.encode_ns == 0 {
+        if res.seqs.is_empty() || res.encode_ns == 0 {
             continue;
         }
-        let e = by_rows.entry(rows as u32).or_default();
+        let Some(&(kind, rows)) = plans.get(&res.plan_id) else {
+            return Err(named(
+                FILE_INPUTS,
+                OmError::Refused(format!(
+                    "drive.row_costs: a step result names a plan the decisions do not hold (plan_id={})",
+                    res.plan_id
+                )),
+            ));
+        };
+        let e = by_key.entry((kind, rows)).or_default();
         e.0 += 1;
-        e.1 += u128::from((res.encode_ns / rows as u64).max(1));
+        e.1 += u128::from((res.encode_ns / u64::from(rows)).max(1));
     }
-    Ok(by_rows
+    Ok(by_key
         .into_iter()
-        .map(|(rows, (count, sum))| WidthCost {
+        .map(|((kind, rows), (count, sum))| RowCost {
+            kind,
             rows,
             count,
             // A mean of u64 values is one.
             mean_ns_per_row: (sum / u128::from(count)) as u64,
+        })
+        .collect())
+}
+
+/// Packet INT-7. The one read of a measured step cost: nanoseconds per row
+/// and the steps behind it, for `kind` at exactly `rows`. Nothing is
+/// interpolated: a kind and row count no step was measured at is refused by
+/// name with what was measured.
+pub fn row_cost(costs: &[RowCost], kind: RowKind, rows: u32) -> Result<(u64, u64), OmError> {
+    costs
+        .iter()
+        .find(|c| c.kind == kind && c.rows == rows)
+        .map(|c| (c.mean_ns_per_row, c.count))
+        .ok_or_else(|| {
+            let held: Vec<String> = costs
+                .iter()
+                .map(|c| format!("{:?}:{}", c.kind, c.rows))
+                .collect();
+            OmError::Refused(format!(
+                "drive.row_cost: no step of this kind and row count was measured (kind={kind:?}, rows={rows}, measured=[{}])",
+                held.join(" ")
+            ))
+        })
+}
+
+/// Packet INT-4. What the decode steps of a written run cost, by the rows
+/// they held ([`row_costs`], kind [`RowKind::Decode`]): the core's own
+/// width observation rule. A step of `n` rows is what a step at width `n`
+/// costs when the load fills it; the width in force is not read, because a
+/// wider cap changes nothing about a step the load did not fill.
+pub fn width_costs(dir: &Path, manifest: &RunManifest) -> Result<Vec<WidthCost>, OmError> {
+    Ok(row_costs(dir, manifest)?
+        .into_iter()
+        .filter(|c| c.kind == RowKind::Decode)
+        .map(|c| WidthCost {
+            rows: c.rows,
+            count: c.count,
+            mean_ns_per_row: c.mean_ns_per_row,
         })
         .collect())
 }
@@ -762,7 +862,8 @@ pub fn run_with_env(
 /// when it was not the one. `attached` is the attached part of the run's
 /// activation as the caller computes it now, from the engine it attached:
 /// any entry that differs is refused, and so is `None` for a run that
-/// records an activation.
+/// records an activation. A run of manifest version 2 predates activations:
+/// it verifies whatever the caller states, and records none.
 pub fn verify_run(
     dir: &Path,
     expected_manifest_digest: Digest32,
@@ -799,7 +900,8 @@ fn verify_run_inner(
             "drive.verify",
             "the manifest is not the one the caller holds",
             format!(
-                "file={FILE_MANIFEST}, offset={BODY_LEN}, held={expected_manifest_digest}, found={}",
+                "file={FILE_MANIFEST}, offset={}, held={expected_manifest_digest}, found={}",
+                body_len(manifest.version),
                 manifest.digest()
             ),
         ));
@@ -1070,6 +1172,8 @@ fn verify_run_inner(
         spec.draft.clone(),
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
+    pipe.record_states_as(recorded.states())
+        .map_err(|e| named(FILE_CORE, e))?;
     // The scheduler policy's digest hashes the draft rule (packet B1-LANE):
     // a replay without the run's draft lane, or with another length, is
     // another policy, and is named as that before the Open is compared.

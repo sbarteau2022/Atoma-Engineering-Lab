@@ -2,7 +2,7 @@
 //! out (ONE_MIND.md §3.2, §3.4.4).
 //!
 //! This is the one crate where a model's JSON enters the system. Nothing
-//! past it sees JSON: the description is `om_ir::model::ModelDescription`,
+//! past it sees JSON: the description is `om_engine_ir::model::ModelDescription`,
 //! the weights descriptor is `om_engine_sys::weights::WeightsDesc`.
 //!
 //! Provenance: rebuilt from `src/rt/discover.rs` in

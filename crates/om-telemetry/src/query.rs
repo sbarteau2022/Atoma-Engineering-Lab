@@ -10,7 +10,7 @@
 
 use crate::rows::{DecisionKind, Projection, RunRow};
 use crate::schema::{db_err, open_read_only, refuse};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use rusqlite::{params, Connection, Row};
 use std::path::Path;

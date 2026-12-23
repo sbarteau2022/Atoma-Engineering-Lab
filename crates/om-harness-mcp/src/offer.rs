@@ -6,8 +6,8 @@
 //! HAR-OFFER, 2026-12-20). No source is carried.
 //!
 //! The loop validates every call against typed parameters
-//! ([`om_ir::harness_loop::ParamDecl`], checked by
-//! [`om_ir::tool_args::check_arguments`]) before any executor is asked. A
+//! ([`om_harness::ir::harness_loop::ParamDecl`], checked by
+//! [`om_harness::ir::tool_args::check_arguments`]) before any executor is asked. A
 //! tool server describes its parameters with a JSON Schema. [`tool_offer`]
 //! reads the one subset of JSON Schema those types state, and refuses
 //! everything else by name, so that the loop never offers a tool whose
@@ -58,7 +58,7 @@
 //!   not carried.
 //!
 //! Arrays and objects nest at most 4 deep below a parameter
-//! ([`om_ir::harness_loop::MAX_PARAM_NESTING`]).
+//! ([`om_harness::ir::harness_loop::MAX_PARAM_NESTING`]).
 //!
 //! # Refused, each naming the tool, the property path and the keyword
 //!
@@ -88,7 +88,7 @@
 
 use crate::json::{self, Node, Value};
 use crate::stdio::ListedTool;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArgValue, ParamDecl, ParamType, ToolOffer, MAX_ARRAY_ITEMS, MAX_ENUM_VALUES,
     MAX_ENUM_VALUE_BYTES, MAX_PARAM_NESTING,
 };
@@ -324,7 +324,7 @@ impl Read<'_> {
                 "default" => {
                     let value = arg_value(&member.value, self.input);
                     if let Err((_, why)) =
-                        om_ir::tool_args::check_value(&ty, &value, path.as_bytes())
+                        om_harness::ir::tool_args::check_value(&ty, &value, path.as_bytes())
                     {
                         return Err(self.refuse(
                             "a default is not a value of its property's type",
@@ -470,7 +470,7 @@ impl Read<'_> {
                 ("minimum" | "maximum", "number") => {
                     let text = m.value.bytes(self.input);
                     let ok = matches!(m.value.value, Value::Number { .. })
-                        && om_ir::tool_args::read_number(text).is_some();
+                        && om_harness::ir::tool_args::read_number(text).is_some();
                     if !ok {
                         return Err(self.refuse(
                             "a number bound is not a JSON number of at most 64 bytes with an exponent of at most six digits",
@@ -574,9 +574,9 @@ impl Read<'_> {
             },
             "number" => {
                 if let (Some(lo), Some(hi)) = (&num_min, &num_max) {
-                    let read = |t: &[u8]| om_ir::tool_args::read_number(t);
+                    let read = |t: &[u8]| om_harness::ir::tool_args::read_number(t);
                     if let (Some(lo), Some(hi)) = (read(lo), read(hi)) {
-                        if om_ir::tool_args::compare(&lo, &hi) == std::cmp::Ordering::Greater {
+                        if om_harness::ir::tool_args::compare(&lo, &hi) == std::cmp::Ordering::Greater {
                             return Err(self.refuse(
                                 "a property's minimum is above its maximum",
                                 format!("property={path:?}"),

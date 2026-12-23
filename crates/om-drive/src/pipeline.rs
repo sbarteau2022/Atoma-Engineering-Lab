@@ -23,20 +23,22 @@ use crate::policy::{
 use crate::record::{
     alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
 };
-use om_core::{CoreLog, Identity};
+use om_core::ir::{LayerGeometry, PairLayout, PositionGeometry};
+use om_core::{CoreLog, Identity, StateScheme};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::Phase;
+use om_engine_ir::model::{
+    F32Bits, LayerFacts, ModelFacts, ModelNumerics, PositionFacts, RopeFacts, RopeLayout,
+    RotaryPairs,
+};
+use om_engine_ir::substrate::{Accelerator, Backend, Substrate};
 use om_engine_sys::engine::{Engine, PageId, Pending, PoolConfig, SnapshotId, StepReport};
 use om_intel::kernels::{bind, needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
-use om_ir::core::{Fact, LayerGeometry, PairLayout, Phase, PositionGeometry};
-use om_ir::model::{
-    F32Bits, LayerFacts, ModelFacts, ModelNumerics, PositionFacts, RopeFacts, RopeLayout,
-    RotaryPairs,
-};
-use om_ir::regulator::{Mode, PlanAction, ProposerKey, SeqId, SkipReason, MAX_DRAFTS};
-use om_ir::substrate::{Accelerator, Backend, Substrate};
 use om_ir::HoleId;
 use om_ir::OmError;
+use om_regulator::ir::regulator::{Mode, PlanAction, ProposerKey, SeqId, SkipReason, MAX_DRAFTS};
 use om_regulator::operator::pooled_key;
 use om_regulator::RegulatorLog;
 use om_sched::abi::{PageRef, SnapRef, StepPlan, StepResult, RT_OK, RT_UNSUPPORTED};
@@ -1051,6 +1053,12 @@ impl Pipeline {
 
     /// Runs `plan` on the engine and derives the scheduler's result. Nothing
     /// is recorded yet. An `Err` is a broken engine contract. Depth 1 only:
+    /// A replay digests states as the recorded core log did, whatever new
+    /// logs use. Refused once a request has begun.
+    pub(crate) fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
+        self.rec.record_states_as(states)
+    }
+
     /// [`Pipeline::submit`] then [`Pipeline::finish`]. The test seam's
     /// fault-injected runs use it.
     #[cfg(feature = "test-seam")]
@@ -1341,7 +1349,7 @@ impl Pipeline {
                     };
                     self.keep_failure(plan.plan_id(), report.status, text);
                 }
-                let receipt = om_ir::harness::Digest32(report.receipt_sha256);
+                let receipt = om_ir::digest::Digest32(report.receipt_sha256);
                 for (s, got) in plan.seqs().iter().zip(&report.seqs) {
                     let seq = SeqId(s.seq_id);
                     self.shared.borrow_mut().reg.event(|r| {
@@ -1411,7 +1419,7 @@ impl Pipeline {
             ));
         }
         let got = &report.seqs[i];
-        let receipt = om_ir::harness::Digest32(report.receipt_sha256);
+        let receipt = om_ir::digest::Digest32(report.receipt_sha256);
         let drafted = p.tokens.len() as u32;
         let seq = SeqId(p.seq);
         let mut sh = self.shared.borrow_mut();
@@ -1582,7 +1590,7 @@ pub(crate) struct Logs {
     pub core: CoreLog,
     pub regulator: RegulatorLog,
     pub forward: ForwardLog,
-    pub sched_policy: om_ir::harness::Digest32,
+    pub sched_policy: om_ir::digest::Digest32,
     pub width_seeds: Option<crate::width::WidthSeeds>,
     pub activation: Option<crate::activation::Activation>,
 }

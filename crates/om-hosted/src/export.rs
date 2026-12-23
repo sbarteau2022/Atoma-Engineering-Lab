@@ -26,7 +26,7 @@
 use crate::endpoint::scrub;
 use crate::entry::{hex, parse_hex};
 use crate::http::Client;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeSet;
 use std::io::Write;

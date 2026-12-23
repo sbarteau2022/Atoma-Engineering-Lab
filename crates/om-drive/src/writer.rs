@@ -35,10 +35,12 @@
 //!   one more is freed, so a driver that takes none back holds no more.
 
 use crate::policy::refuse;
-use om_core::{CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StepDraft};
+use om_core::ir::{Reported, RequestMeasured, StepMeasured};
+use om_core::{
+    CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StateScheme, StepDraft,
+};
 use om_engine_sys::engine::StateLease;
-use om_ir::core::{Reported, RequestMeasured, StepMeasured};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -59,6 +61,7 @@ pub(crate) enum State {
 /// A state to digest, and where its digest goes.
 struct Job {
     state: State,
+    scheme: StateScheme,
     to: SyncSender<Result<Digest32, OmError>>,
 }
 
@@ -88,6 +91,7 @@ pub(crate) struct LogWriter {
     jobs: Option<Sender<Job>>,
     thread: Option<JoinHandle<CoreLog>>,
     digesters: Vec<JoinHandle<()>>,
+    states: StateScheme,
     /// The first refusal of the log.
     refused: Arc<OnceLock<OmError>>,
     /// State buffers that have been digested and handed back.
@@ -99,21 +103,21 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
     loop {
         // The lock is held while waiting for a job and not while digesting.
         // It cannot be poisoned by a digest, only by a panic in `recv`.
-        let Ok(Ok(Job { state, to })) = jobs.lock().map(|j| j.recv()) else {
+        let Ok(Ok(Job { state, scheme, to })) = jobs.lock().map(|j| j.recv()) else {
             return;
         };
         // The state goes back before its digest is out, so a driver that has
         // seen the step in the log finds the buffer.
         let digest = match state {
             State::Copied(bytes) => {
-                let digest = identity.tag_state(&bytes).digest();
+                let digest = identity.tag_state_parts(scheme, &[&bytes]).digest();
                 // Freed when the spares are full or the driver has gone.
                 let _ = spare.try_send(bytes);
                 Ok(digest)
             }
             State::Leased(mut lease) => lease
                 .parts()
-                .map(|parts| identity.tag_state_parts(&parts).digest()),
+                .map(|parts| identity.tag_state_parts(scheme, &parts).digest()),
         };
         // The writer has gone, or dropped the step after a refusal.
         let _ = to.send(digest);
@@ -151,10 +155,11 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
 fn write(
     identity: Identity,
     kernels: Option<KernelBinding>,
+    states: StateScheme,
     ops: Receiver<Op>,
     refused: Arc<OnceLock<OmError>>,
 ) -> CoreLog {
-    let mut log = CoreLog::new(&identity);
+    let mut log = CoreLog::with_states(&identity, states);
     // Bound before anything is recorded (the log refuses it after), so every
     // step names the kernels of its band (K-R3).
     if let Some(binding) = kernels {
@@ -179,8 +184,13 @@ fn gone() -> OmError {
 }
 
 impl LogWriter {
-    /// Opens the writer of a log that binds `kernels`, if any.
-    pub fn open(identity: Identity, kernels: Option<KernelBinding>) -> Result<LogWriter, OmError> {
+    /// Opens the writer of a log that binds `kernels`, if any, and digests its
+    /// states by `states`.
+    pub fn open(
+        identity: Identity,
+        kernels: Option<KernelBinding>,
+        states: StateScheme,
+    ) -> Result<LogWriter, OmError> {
         let (ops, rx) = sync_channel(QUEUE);
         let (give_back, spare) = sync_channel(QUEUE + 2);
         let (jobs, taken) = channel();
@@ -208,13 +218,14 @@ impl LogWriter {
             .map_err(failed)?;
         let thread = std::thread::Builder::new()
             .name("om-drive-log".to_string())
-            .spawn(move || write(identity, kernels, rx, theirs))
+            .spawn(move || write(identity, kernels, states, rx, theirs))
             .map_err(failed)?;
         Ok(LogWriter {
             ops: Some(ops),
             jobs: Some(jobs),
             thread: Some(thread),
             digesters,
+            states,
             refused,
             spare,
         })
@@ -252,7 +263,12 @@ impl LogWriter {
             Some(state) => {
                 let (to, digest) = sync_channel(1);
                 let jobs = self.jobs.as_ref().ok_or_else(gone)?;
-                jobs.send(Job { state, to }).map_err(|_| gone())?;
+                jobs.send(Job {
+                    state,
+                    scheme: self.states,
+                    to,
+                })
+                .map_err(|_| gone())?;
                 Some(digest)
             }
             None => None,
@@ -320,7 +336,8 @@ pub(crate) mod common;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::core::{NotReportedReason as Why, Phase, RowOutput, SamplingRule, StopReason};
+    use om_core::ir::{NotReportedReason as Why, RowOutput, SamplingRule, StopReason};
+    use om_engine_ir::ids::Phase;
 
     fn identity() -> Identity {
         common::Fixture::new(true).identity
@@ -387,7 +404,7 @@ mod tests {
     fn the_writers_log_is_the_one_written_in_line() {
         let id = identity();
         let state = |k: u32| vec![k as u8; if k.is_multiple_of(2) { 3 << 20 } else { 5 }];
-        let w = LogWriter::open(id.clone(), None).unwrap();
+        let w = LogWriter::open(id.clone(), None, StateScheme::default()).unwrap();
         let mut plain = CoreLog::new(&id);
         for r in [1, 2] {
             w.begin(open(r)).unwrap();
@@ -424,7 +441,7 @@ mod tests {
     #[test]
     fn a_digested_states_buffer_comes_back_and_the_spares_are_bounded() {
         let id = identity();
-        let w = LogWriter::open(id.clone(), None).unwrap();
+        let w = LogWriter::open(id.clone(), None, StateScheme::default()).unwrap();
         let mut plain = CoreLog::new(&id);
         w.begin(open(1)).unwrap();
         plain.begin(open(1)).unwrap();
@@ -463,7 +480,7 @@ mod tests {
     /// are made than the queue holds, and there is no log to be had.
     #[test]
     fn a_refusal_on_the_writers_thread_reaches_the_next_call_and_ends_the_log() {
-        let w = LogWriter::open(identity(), None).unwrap();
+        let w = LogWriter::open(identity(), None, StateScheme::default()).unwrap();
         w.begin(open(1)).unwrap();
         w.step(9, draft(0, Reported::Value(None)), None, measured())
             .unwrap();
@@ -485,7 +502,7 @@ mod tests {
     /// the log returns it.
     #[test]
     fn a_refusal_of_the_last_operation_is_returned_at_the_end() {
-        let w = LogWriter::open(identity(), None).unwrap();
+        let w = LogWriter::open(identity(), None, StateScheme::default()).unwrap();
         w.finish(5, close(), END).unwrap();
         let e = w.into_log().unwrap_err().to_string();
         assert!(e.contains("cannot be finished"), "{e}");

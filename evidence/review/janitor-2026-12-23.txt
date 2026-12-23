@@ -1,0 +1,42 @@
+Janitor run 2026-12-23 (routine "Daily janitor v7", Central time)
+Base: origin/main 5c0c238 (merge of PR 197). Window swept: f7e3a14 (last janitor merge, PR 169)..5c0c238,
+24 first-parent merges, 141 Rust files added or changed, 49,251 added non-test code lines.
+
+STEP 0: BRANCHES. Every commit of these 11 remote branches is in origin/main and none is an open PR head:
+  claude/project-thread-j39gwa, claude/project-thread-mc96ms, claude/project-thread-mq3p1u,
+  claude/project-thread-psstyb, claude/project-thread-sea30y, claude/project-thread-vsifyu,
+  submit/docs-upkeep, submit/m1-unp-2026-12-22, submit/metal-compile-ci,
+  submit/night-fixes-2026-12-23, submit/om-loop-workspace-jail
+  REFUSED: `git push origin --delete <branch>` ends "the remote end hung up unexpectedly" for each
+  (the session proxy does not allow ref deletion). Not worked around; the owner deletes them from the Mac.
+
+STEP 1: DELETIONS. The only open row in ONE_MIND §8.9 is DEL-5, marked M1 (mlx-feature code).
+  Not deleted here; it waits for a run that can build and test it on the M1. No §8.7 row changed.
+
+STEP 2: GATES (on submit/docs-upkeep-2026-12-23, no code changed, so no cargo test is owed):
+  GitHub CI on main 5c0c238: success (fmt / clippy / test / freeze; native engine suites; MLX executor
+    on the CPU backend; scope); the five feature jobs skipped by path filter.
+  om-freeze verify (25 entries ok), check holes, boundary, doc, prov syn, claims, wiring,
+    intake parity: all exit 0.
+  fold_log.py --check-pr origin/main, gen_index.py --check: exit 0. check_readme.py: README OK.
+
+STEP 3: NO SYNTHETIC CODE. Searched the added non-test lines for todo!/unimplemented!/TODO/FIXME/
+  placeholder/stub/mock/fake/dummy/hard-coded, for non-test Rust functions whose whole body is a
+  literal, and for model-family names outside comments.
+  - No stubs, mocks or TODO-returns found. The one "placeholder" hit (native/rt/rt_fx_ops_mlx.h:201)
+    is a comment on an unread one-element buffer when the kernel has no weight; not synthetic.
+  - The one literal-bodied function, om-harness executor.rs:154 `offers() -> false`, is the trait
+    default for process executors, as its doc says; not synthetic.
+  - The Qwen family names in crates/om-discover/src/family.rs:207-246 are discovery's family table,
+    where MC-1 put model-family facts (read at attach time, with their mlx-lm sources); correct home.
+  FINDING (left for the owner, not mechanical):
+  F-1 scripts/bench/gdn_replay_read.py:19 `STATE_BYTES = 18 * 1048576` is a Qwen3.5-0.8B fact
+      (18 gated-delta layers x 1 MiB) written in the reader, and line 154 uses it in the pass
+      threshold `need = 0.5 * (m - 1) * STATE_BYTES`. A run on any other model would be judged
+      against this model's state size. Fix: have the GDN-REPLAY run record the state size it
+      measured (from the attached model's discovered shape) and read it from the record; the
+      reader should refuse a record without it. Needs a change to the run's record format, so
+      it is not a janitor edit.
+
+STEP 4: README AND INDEX. check_readme.py reports no STALE finding; gen_index.py made no change.
+  ONE_MIND.md not edited.

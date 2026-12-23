@@ -29,7 +29,7 @@
 //! Provenance: written in this repository (2026-12-22, packet DIST). No source
 //! file is carried.
 
-use om_ir::harness_loop::ProcessTool;
+use om_harness::ir::harness_loop::ProcessTool;
 use std::process::{Command, Stdio};
 
 pub const PROGRAM: &str = "/bin/bash";

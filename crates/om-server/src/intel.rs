@@ -10,6 +10,14 @@
 
 use crate::backend::PrefixChoice;
 use crate::mlx::{self, MlxConfig, MlxFacts, Proven};
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::{Band, ContextSpan, Device, KernelVariant, Operation, RowSpan};
+use om_engine_ir::model::ModelFacts;
+use om_engine_ir::model::{
+    FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position,
+};
+use om_engine_ir::substrate::{Accelerator, AcceleratorArch, Backend, Substrate};
 use om_intel::kernels::{
     bands_within, coverage, needs, Covered, Machine, Need, Registry, VARIANTS,
 };
@@ -21,14 +29,8 @@ use om_intel::{
     KernelClass, KernelSetId, Operator, Purpose, RuleId, Style, SubstrateClass, Value,
     ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
 };
-use om_ir::core::Fact;
-use om_ir::core::Phase;
-use om_ir::kernel::{Band, ContextSpan, Device, KernelVariant, Operation, RowSpan};
-use om_ir::model::ModelFacts;
-use om_ir::model::{FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position};
-use om_ir::regulator::MAX_DRAFTS;
-use om_ir::substrate::{Accelerator, AcceleratorArch, Backend, Substrate};
 use om_ir::{HoleId, OmError};
+use om_regulator::ir::regulator::MAX_DRAFTS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -282,7 +284,7 @@ fn fact_line<T>(
 /// tying, the rotary scaling, the experts and the weight format, each stated
 /// or named as missing. Where a number came from a family rule, the
 /// "taken from the reference" list below names the rule's effect.
-fn write_numerics(out: &mut String, d: &om_ir::model::ModelDescription) {
+fn write_numerics(out: &mut String, d: &om_engine_ir::model::ModelDescription) {
     let n = &d.numerics;
     let _ = writeln!(out, "  model-level numbers");
     fact_line(
@@ -420,7 +422,7 @@ fn model_report_on(
         .iter()
         .map(|c| c.name().to_string())
         .collect();
-    let rope: Vec<(f32, om_ir::model::RopeOrigin)> = description
+    let rope: Vec<(f32, om_engine_ir::model::RopeOrigin)> = description
         .layers
         .iter()
         .filter_map(|l| match l.mixer {
@@ -431,7 +433,7 @@ fn model_report_on(
             _ => None,
         })
         .collect();
-    let count = |pick: fn(&om_ir::model::RopeOrigin) -> Origin| {
+    let count = |pick: fn(&om_engine_ir::model::RopeOrigin) -> Origin| {
         rope.iter()
             .filter(|(_, o)| pick(o) == Origin::ReferenceDefault)
             .count()
@@ -1376,7 +1378,7 @@ mod tests {
         // The device record is the one the owner's M1 measured (ONE_MIND.md
         // ledger row R-006).
         let m1 = AcceleratorAnswer::from(Ok(Some(Accelerator {
-            kind: om_ir::substrate::AcceleratorKind::Metal,
+            kind: om_engine_ir::substrate::AcceleratorKind::Metal,
             unified_memory: true,
             working_set_bytes: Some(5_726_633_984),
             max_buffer_bytes: Some(4_294_967_296),
@@ -1458,17 +1460,17 @@ mod tests {
     #[test]
     fn the_report_names_the_network_set_and_its_receipts_under_the_arch_key() {
         let machine = Substrate {
-            os: om_ir::substrate::Os::Macos,
-            arch: om_ir::substrate::Arch::Arm64,
+            os: om_engine_ir::substrate::Os::Macos,
+            arch: om_engine_ir::substrate::Arch::Arm64,
             logical_cores: 8,
             perf_cores: Some(4),
             memory_bytes: 8_589_934_592,
             page_bytes: 16_384,
-            backends: om_ir::substrate::Backends::of(&[Backend::Reference, Backend::Mlx]),
+            backends: om_engine_ir::substrate::Backends::of(&[Backend::Reference, Backend::Mlx]),
             cpu_name: Some("Apple M1".into()),
         };
         let metal = AcceleratorAnswer::Device(Accelerator {
-            kind: om_ir::substrate::AcceleratorKind::Metal,
+            kind: om_engine_ir::substrate::AcceleratorKind::Metal,
             unified_memory: true,
             working_set_bytes: Some(5_726_633_984),
             max_buffer_bytes: Some(4_294_967_296),
@@ -1498,7 +1500,7 @@ mod tests {
     fn the_kernel_sets_list_states_the_served_set() {
         let (machine, metal) = m1_mlx();
         let list = |machine: &Substrate, id: &str| {
-            let id = om_ir::substrate::ArchId::new(id).unwrap();
+            let id = om_engine_ir::substrate::ArchId::new(id).unwrap();
             let arch = AcceleratorArch::from_masks(metal.kind, Some(id), 0, 0, 0, 0, None);
             kernel_sets_json(machine, &arch.map(Some))
         };
@@ -1523,7 +1525,7 @@ mod tests {
             "{why}"
         );
         let without = Substrate {
-            backends: om_ir::substrate::Backends::of(&[Backend::Reference]),
+            backends: om_engine_ir::substrate::Backends::of(&[Backend::Reference]),
             ..machine
         };
         let none = list(&without, "applegpu_g13g");
@@ -1590,8 +1592,8 @@ mod tests {
     fn metal_arch(id: &str) -> Result<Option<AcceleratorArch>, OmError> {
         Ok(Some(
             AcceleratorArch::from_masks(
-                om_ir::substrate::AcceleratorKind::Metal,
-                Some(om_ir::substrate::ArchId::new(id).unwrap()),
+                om_engine_ir::substrate::AcceleratorKind::Metal,
+                Some(om_engine_ir::substrate::ArchId::new(id).unwrap()),
                 0,
                 0,
                 0,
@@ -1921,7 +1923,7 @@ mod tests {
     /// The M1 of ledger row R-006 with the MLX backend compiled in, and its
     /// accelerator record.
     fn m1_mlx() -> (Substrate, Accelerator) {
-        use om_ir::substrate::{AcceleratorKind, Arch, Backends, Os};
+        use om_engine_ir::substrate::{AcceleratorKind, Arch, Backends, Os};
         (
             Substrate {
                 os: Os::Macos,
@@ -1996,8 +1998,8 @@ mod tests {
 
     #[test]
     fn a_row_refused_for_calibration_names_the_variants_that_could_not_be_ranked() {
+        use om_engine_ir::kernel::{KernelVariant, Operation};
         use om_intel::kernels::{Need, NoVariant};
-        use om_ir::kernel::{KernelVariant, Operation};
         let band = Band::of(Phase::Decode, 8, 100).unwrap();
         let none = NoVariant {
             operation: Operation::AttentionPaged,
@@ -2010,8 +2012,8 @@ mod tests {
             ],
             tied: Vec::new(),
             class: SubstrateClass {
-                os: om_ir::substrate::Os::Linux,
-                arch: om_ir::substrate::Arch::X86_64,
+                os: om_engine_ir::substrate::Os::Linux,
+                arch: om_engine_ir::substrate::Arch::X86_64,
             },
         };
         assert_eq!(none.hole(), HoleId::Calib01);
@@ -2019,7 +2021,7 @@ mod tests {
             need: Need {
                 operation: Operation::AttentionPaged,
                 layers: vec![3, 7],
-                kinds: om_ir::kernel::KindSet::of(&[LayerKind::FullAttention]),
+                kinds: om_engine_ir::kernel::KindSet::of(&[LayerKind::FullAttention]),
                 model_level: false,
                 weights: Fact::NotApplicable,
             },
@@ -2043,8 +2045,8 @@ mod tests {
                     KernelVariant::ReferencePosition,
                 ],
                 class: SubstrateClass {
-                    os: om_ir::substrate::Os::Linux,
-                    arch: om_ir::substrate::Arch::X86_64,
+                    os: om_engine_ir::substrate::Os::Linux,
+                    arch: om_engine_ir::substrate::Arch::X86_64,
                 },
             }),
         };

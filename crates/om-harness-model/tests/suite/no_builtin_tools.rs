@@ -22,12 +22,12 @@ use super::text_yield::{
     indexed, ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
     turns_script, SECOND, TASK,
 };
-use om_harness_model::turns_file::write_turns;
-use om_ir::harness::RefusalKind;
-use om_ir::harness_loop::{
+use om_harness::ir::harness::RefusalKind;
+use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan, ModelFailureKind,
     ToolTarget, TurnSource,
 };
+use om_harness_model::turns_file::write_turns;
 use std::path::{Path, PathBuf};
 
 /// The names of the tools a recorded request offers, in order.

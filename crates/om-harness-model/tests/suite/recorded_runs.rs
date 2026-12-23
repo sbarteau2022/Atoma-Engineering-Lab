@@ -5,11 +5,11 @@
 //! Provenance: written in this repository (packet A-1, 2026-12-17).
 
 use super::common::*;
-use om_harness::{replay_loop, DirStore, LoopLog};
-use om_ir::harness::{Digest32, Ended, RefusalKind};
-use om_ir::harness_loop::{
+use om_harness::ir::harness::{Digest32, Ended, RefusalKind};
+use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, LoopOutcome, LoopPlan, SummaryLabel, TurnBody,
 };
+use om_harness::{replay_loop, DirStore, LoopLog};
 use om_ir::OmError;
 use std::fs;
 use std::path::{Path, PathBuf};

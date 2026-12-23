@@ -4,7 +4,7 @@
 
 mod common;
 use common::*;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 
 #[test]
 fn smoke_dense() {

@@ -6,10 +6,10 @@
 use crate::kernels::{bands_within, bind_bands, needs, Machine, Registry};
 use crate::registry::{certify_bound, KernelClass, KernelSetId, SubstrateClass, REGISTRY};
 use crate::rule::{Evidence, RuleId};
-use om_ir::core::Phase;
-use om_ir::kernel::{Band, ContextSpan, RowSpan};
-use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
-use om_ir::substrate::{AcceleratorArch, Substrate};
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::{Band, ContextSpan, RowSpan};
+use om_engine_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
+use om_engine_ir::substrate::{AcceleratorArch, Substrate};
 use om_ir::{HoleId, OmError};
 use std::fmt;
 

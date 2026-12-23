@@ -2,7 +2,7 @@
 //! that picks one per operation per band (ONE_MIND.md §3.4.5, K-R1 to K-R3,
 //! K-R6, K-R7; packet P2-34).
 //!
-//! Provenance: ours. The vocabulary is `om_ir::kernel`.
+//! Provenance: ours. The vocabulary is `om_engine_ir::kernel`.
 //!
 //! # What is registered
 //!
@@ -77,15 +77,16 @@
 
 use crate::registry::{KernelClass, SubstrateClass};
 use crate::resolve::Purpose;
-use om_ir::core::{Fact, Phase};
-use om_ir::kernel::{
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::{
     AffineAccept, Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant,
     KindSet, Operation, RowInvariance, RowSpan, WeightAccept,
 };
-use om_ir::model::{
+use om_engine_ir::model::{
     Dtype, FfnKind, LayerKind, ModelFacts, ModelNumerics, PositionFacts, WeightFormat,
 };
-use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Os, Substrate};
+use om_engine_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Os, Substrate};
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -1645,7 +1646,7 @@ pub fn bind_bands<'r>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::substrate::Backends;
+    use om_engine_ir::substrate::Backends;
 
     /// The cloud host of ledger row R-001.
     fn linux() -> Substrate {
@@ -2035,7 +2036,7 @@ mod tests {
 
     #[test]
     fn an_accelerator_entry_needs_the_device_in_the_hardware_record() {
-        use om_ir::substrate::AcceleratorKind;
+        use om_engine_ir::substrate::AcceleratorKind;
         let s = linux();
         let reg = [Entry {
             device: Device::Accelerator(AcceleratorKind::Metal),

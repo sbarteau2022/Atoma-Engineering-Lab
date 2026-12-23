@@ -4,7 +4,7 @@
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
 use crate::common::{parsed, slice};
-use om_ir::code_graph::{Place, SymbolKind, Visibility};
+use om_harness::ir::code_graph::{Place, SymbolKind, Visibility};
 
 fn catch_all(arms: &str) -> bool {
     let f = parsed(&format!("fn f(e: E) -> u8 {{ match e {{ {arms} }} }}"));

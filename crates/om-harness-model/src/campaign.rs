@@ -43,9 +43,9 @@ use om_harness::agent::judges::{
     AdmissionError, Calls, CampaignReceipt, ConfigValue, Exit, HarnessId, Latency, Memory, ModelId,
     NullOr, Process, Timing, Tokens, Tools,
 };
+use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopOutcome, LoopPlan};
 use om_harness::LoopLog;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{Disposition, EntryKind, LoopOutcome, LoopPlan};
+use om_ir::digest::Digest32;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A judge `om-loop` can ask of its run.

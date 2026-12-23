@@ -6,9 +6,9 @@
 //! The selection layer between "what machine is this" and "how the engine is
 //! started on it". Three typed inputs go in:
 //!
-//! - the hardware record ([`om_ir::substrate::Substrate`], read by the native
+//! - the hardware record ([`om_engine_ir::substrate::Substrate`], read by the native
 //!   probe),
-//! - the model facts ([`om_ir::model::ModelFacts`]: layer kinds, K/V geometry,
+//! - the model facts ([`om_engine_ir::model::ModelFacts`]: layer kinds, K/V geometry,
 //!   recurrent state, vocabulary),
 //! - what the operator states ([`Operator`]: purpose, context length, memory
 //!   budget).

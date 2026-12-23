@@ -41,13 +41,13 @@
 
 use crate::backend::{engine_entries, Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{EngineHandle, EngineKind};
+use om_core::ir::{
+    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
+};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, template, vocabulary, Checkpoint};
 use om_drive::{ActivationEntry, DraftLane, EngineSpec, Executor};
-use om_ir::core::{
-    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
-};
-use om_ir::model::Dtype;
+use om_engine_ir::model::Dtype;
 use om_ir::text::{Template, Vocabulary};
 use om_ir::OmError;
 use om_sched::determinism::Mode as DetMode;

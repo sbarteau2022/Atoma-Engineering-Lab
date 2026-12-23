@@ -16,6 +16,7 @@ mlx = ["om-engine-sys/mlx"]
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-engine-ir = { path = "../om-engine-ir" }
 om-engine-sys = { path = "../om-engine-sys" }
 sha2 = "0.10.9"
 

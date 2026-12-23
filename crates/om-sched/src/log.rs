@@ -41,7 +41,7 @@
 //!
 //! ```compile_fail,E0451
 //! use om_sched::log::InputReceipt;
-//! use om_ir::harness::Digest32;
+//! use om_ir::digest::Digest32;
 //! use om_sched::record::InputEvent;
 //! fn forge(body: om_sched::log::InputBody, digest: Digest32) -> InputReceipt {
 //!     InputReceipt { body, digest }
@@ -59,7 +59,7 @@ use crate::codec::{Reader, Writer};
 use crate::record::{
     Decision, InputEvent, DECISION_MAGIC, INPUT_MAGIC, INPUT_VERSION, RECORD_VERSION,
 };
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 

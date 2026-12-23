@@ -12,6 +12,7 @@ build = "build.rs"
 
 [dependencies]
 om-ir = { path = "../../../crates/om-ir" }
+om-engine-ir = { path = "../../../crates/om-engine-ir" }
 om-discover = { path = "../../../crates/om-discover" }
 om-engine-sys = { path = "../../../crates/om-engine-sys", features = ["mlx"] }
 sha2 = "0.10.9"

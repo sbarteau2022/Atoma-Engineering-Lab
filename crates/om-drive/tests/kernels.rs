@@ -15,14 +15,15 @@
 mod common;
 
 use common::*;
+use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{CoreLog, Entry, KernelBinding};
 use om_drive::run::FILE_CORE;
 use om_drive::{verify_run, DraftLane, DraftLength, Driver, EngineSpec, RunRecord};
+use om_engine_ir::ids::{OperationId, Phase, VariantId};
+use om_engine_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
 use om_intel::kernels::{bands_within, bind_bands, needs, Machine, Registry};
 use om_intel::Purpose;
-use om_ir::core::{KernelChoice, NotReportedReason, OperationId, Phase, Reported, VariantId};
-use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use std::fs;
 
 /// The longest context the bands are bound for: past every prompt plus
@@ -301,6 +302,10 @@ fn each_step_names_the_kernels_of_its_own_band() {
 /// 17a2cfdde14f92bf1f8e62db0e985551edf8f930ea6e41aa012135a706c76c12,
 /// recurrent=true
 /// 679b7398f75ebd9a1674ddf5914c64ed4c9092f9791861b02631311612b4ab72.
+/// Renewed again, recurrent=true alone, when states came to be digested by
+/// leaves (core log version 2, 2026-12-23); a dense model has no states and
+/// its fold did not move. Previous fold:
+/// 672b84a7e3fdb2f88de65dfd0791313f3b9e5ca36afd84e49a845c69d2974405.
 const UNBOUND_RECEIPTS: [(bool, usize, &str); 2] = [
     (
         false,
@@ -310,7 +315,7 @@ const UNBOUND_RECEIPTS: [(bool, usize, &str); 2] = [
     (
         true,
         195,
-        "672b84a7e3fdb2f88de65dfd0791313f3b9e5ca36afd84e49a845c69d2974405",
+        "f0f49ad5ab5e1d725582c23778cee93f1edde2f0f1b84870ea850256714932a8",
     ),
 ];
 

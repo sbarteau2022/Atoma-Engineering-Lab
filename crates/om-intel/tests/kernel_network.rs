@@ -9,22 +9,24 @@
 //! selection rule, and the speculation enumerator").
 
 use om_discover::from_config_json;
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::{
+    Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant, KindSet, Operation,
+    RowInvariance, RowSpan, WeightAccept,
+};
+use om_engine_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts, WeightFormat};
+use om_engine_ir::substrate::{
+    Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
+};
 use om_intel::kernels::{
     bind, bind_bands, choices, coverage, needs, select, Ask, Cost, Entry, Machine, Need,
     NeedsRefusal, Registry, Unfit, VARIANTS,
 };
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, Why};
 use om_intel::{select_kernels, KernelClass, KernelPlan, KernelSetId, Purpose, SubstrateClass};
-use om_ir::core::{Fact, Phase};
-use om_ir::kernel::{
-    Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant, KindSet, Operation,
-    RowInvariance, RowSpan, WeightAccept,
-};
-use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts, WeightFormat};
-use om_ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption, Q32_31};
-use om_ir::substrate::{
-    Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
-};
+use om_ir::q32::Q32_31;
+use om_regulator::ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption};
 mod real_models;
 use om_ir::{HoleId, OmError};
 use real_models::{cloud_x86, m1};
@@ -1635,7 +1637,7 @@ mod in_motion {
         in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,
         EngineDigest, WeightsDigest, REGISTRY_MISMATCH,
     };
-    use om_ir::regulator::{
+    use om_regulator::ir::regulator::{
         Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
     };
     use om_regulator::selection::{ExplorationShare, InitialRule, LosslessReceipt, Reason, Tuning};

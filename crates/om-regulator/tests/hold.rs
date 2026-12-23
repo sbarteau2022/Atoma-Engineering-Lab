@@ -6,12 +6,13 @@
 //! widening and exists only under the off-by-default `test-seam` feature. The strain
 //! threshold 0.25 is HA line 28 (as in tests/holding.rs), a test input only.
 
-use om_ir::regulator::{ForwardField, ForwardRefusal, LosslessHole, Q32_31};
+use om_ir::q32::Q32_31;
 use om_regulator::hold::{
     trigger, AssumedWidening, DecodedEnding, Emitting, Ending, Held, HoldParams, HoldReceipt,
     Refusal, RoundOutcome, ServedGate, State, StepInput, StepOutcome, Trigger,
 };
 use om_regulator::holding::{Governor, HoldingRefusal};
+use om_regulator::ir::regulator::{ForwardField, ForwardRefusal, LosslessHole};
 
 const ONE: i64 = Q32_31::ONE.0;
 const THRESHOLD: Q32_31 = Q32_31(ONE / 4);

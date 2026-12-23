@@ -12,7 +12,7 @@
 //! that changed. Names are 1 to 64 bytes of `[A-Za-z0-9._-]`.
 
 use crate::codec::{refuse, sha};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
 

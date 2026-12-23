@@ -34,9 +34,9 @@
 use crate::config::SchedPolicy;
 use crate::policy::refuse;
 use crate::width::WidthSeeds;
-use om_ir::harness::Digest32;
-use om_ir::regulator::Mode;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{PrefixIndex, SchedulerConfig};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;

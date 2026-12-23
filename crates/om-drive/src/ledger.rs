@@ -29,10 +29,11 @@
 
 use crate::policy::refuse;
 use crate::run::{RunManifest, FILE_MANIFEST, FILE_REGULATOR};
-use om_ir::harness::Digest32;
-use om_ir::regulator::Q32_31;
-use om_ir::regulator::{EventBody, NoSurprise, ProposerKey, SeqId, Surprise};
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
+use om_ir::surprise::{NoSurprise, Surprise};
 use om_ir::OmError;
+use om_regulator::ir::regulator::{EventBody, ProposerKey, SeqId};
 use om_regulator::{Regulator, RegulatorLog};
 use om_torus::feed::{step, Feed, FeedReceipt, Taken};
 use om_torus::ledger::LedgerQ;

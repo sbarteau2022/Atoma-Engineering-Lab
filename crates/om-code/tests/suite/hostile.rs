@@ -8,7 +8,7 @@
 
 use crate::common::{facts_of, parsed, refused};
 use om_code::bounds::{MAX_CHAIN, MAX_DELIMITER_DEPTH};
-use om_ir::code_graph::{ParseStatus, MAX_UNIT_BYTES};
+use om_harness::ir::code_graph::{ParseStatus, MAX_UNIT_BYTES};
 
 #[test]
 fn hostile_empty_file_parses_to_nothing() {
@@ -178,7 +178,7 @@ fn hostile_a_file_longer_than_a_unit_is_refused_not_cut() {
     // The refused facts still encode and decode.
     let enc = f.encode().expect("encodes");
     assert_eq!(
-        om_ir::code_graph::UnitFacts::decode(&enc).expect("decodes"),
+        om_harness::ir::code_graph::UnitFacts::decode(&enc).expect("decodes"),
         f
     );
 }

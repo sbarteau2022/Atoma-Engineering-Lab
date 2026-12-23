@@ -19,7 +19,6 @@ om-frontier = { path = "../om-frontier" }
 om-harness-mcp = { path = "../om-harness-mcp" }
 # `om-loop index`: the projection of run folders into a SQLite file (OBS-1).
 om-telemetry = { path = "../om-telemetry" }
-sha2 = "0.10.9"
 # The memory port (packet LOOP-2): the embedded short-term memory. Its store is
 # behind its feature `edge`, forwarded below; without it a plan that names a
 # memory is refused at start.
@@ -51,6 +50,7 @@ mind = ["om-mind/surreal"]
 mind-ws = ["om-mind/surreal-ws"]
 
 [dev-dependencies]
+sha2 = "0.10.9"
 # Only to check the hand-written request writer and reply reader against an
 # independent implementation in tests.
 serde_json = "1"
