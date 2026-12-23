@@ -38,6 +38,7 @@ pub mod engine;
 pub mod file_cache;
 pub mod raw;
 pub mod sha256;
+pub mod sha256_lanes;
 #[cfg(feature = "torus-kernel")]
 pub mod torus_kernel;
 pub mod weights;
