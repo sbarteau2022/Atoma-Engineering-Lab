@@ -30,6 +30,12 @@
 #include <string>
 #include <vector>
 
+// RT_KERNEL_TEXT_CHECK belongs to the offline compile check alone (scripts/fx/cuda_text_check.py): it sends every op
+// down its kernel path on any stream. A build that is not a test build must not carry it.
+#if defined(RT_KERNEL_TEXT_CHECK) && !defined(RT_TESTING)
+#error "rt_mlx_kernel.h: RT_KERNEL_TEXT_CHECK is for scripts/fx/cuda_text_check.py only (it needs RT_TESTING)"
+#endif
+
 namespace rt {
 
 // Metal's kernel-body spellings, in CUDA. Function-like threadgroup_barrier
