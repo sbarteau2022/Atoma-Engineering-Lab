@@ -1,0 +1,42 @@
+Night run 2026-12-23 (02:17 Central routine), PR 185 "Regulator update rule (J-11): built off by default, with
+PR-REG-LEARN-1 for a non-author freeze"
+Reviewer: night run (wrote none of the PR). Cloud x86-64 Linux, 4 cores, cargo +1.100.1.
+
+Main merged up to: a45568b2ac0b6a2bf888b377cf3d41b478c04b5853dd525d03820260497a8f25 (merge commit, no conflict),
+then 8bcca64b (after PR 196) in merge e76c93ce: README facts conflict resolved to ledger=52 prereg=25; gen_index
+re-run; check_readme OK, fold_log --check-pr rc 0, om-freeze verify 25 entries ok, all 7 checks ok, reader tests OK.
+
+Read: ONE_MIND §3.6.3 (U1 to U5, "As built", the Calibration finding), §6 PR-REG-LEARN-1 and PR-REG-BETA-1;
+om-regulator learning.rs, belief.rs (starting_at, observe_toward), regulator.rs (admit, observe, release, belief,
+acting, replay_with), tests/learning.rs, tests/alloc.rs; scripts/bench/update_rule{.sh,/src/main.rs};
+scripts/verify/update_rule_voi.py; FRONTIER LIT-A-SPEC-62..66.
+- Off by default: Regulator::new and replay use Learning::Withheld; history_withheld_is_the_regulator_before_the_packet
+  compares 30 streams step by step with the old single belief and replays. Nothing on the served path calls
+  with_learning (grep: only tests and scripts/bench/update_rule).
+
+Checks run:
+- cargo fmt --all --check ok; clippy -D warnings -p om-regulator --all-targets ok; cargo test -p om-regulator: every
+  result line ok (20 binaries/doctests); cargo check -p om-drive -p om-server -p om-intel --all-targets ok (direct users
+  of the changed crate; its public API only grew).
+- python3 -I -B scripts/verify/test_update_rule_read.py: 10 tests OK.
+- fold_log.py --check-pr origin/main rc 0; check_readme.py README OK (after the facts line); om-freeze verify
+  (25 entries ok), check holes|boundary|doc|prov syn|claims|wiring|intake parity ok.
+- Nothing of PR-REG-LEARN-1's workload was run (the block says not before the freeze; it is now frozen, and its run
+  is the author's).
+
+Mutants (one at a time, restored by copy):
+- learning.rs: close() swaps successes and failures -> a_lane_that_repeats_selects_a_carried_prior fails. CAUGHT.
+- learning.rs: population alpha not leaked at absorb -> two tests fail. CAUGHT.
+- learning.rs: acting() ties to the higher index (< -> <=) -> before_anything_is_scored_and_on_every_tie_today_acts. CAUGHT.
+- learning.rs: successes counted as drafted -> a_lane_that_repeats_selects_a_carried_prior. CAUGHT.
+- update_rule_read.py: 8 planted faults (listed in evidence/review/pr-reg-learn-1-freeze.txt), each CAUGHT.
+
+Findings and fixes:
+F1 ONE_MIND §6 PR-REG-LEARN-1: no reader decided the kill lines, and K1 could be read on the point or the interval.
+   Added scripts/verify/update_rule_read.py and its tests (CI step in gate.yml), and one bullet "Reading, fixed at the
+   freeze" in the block. Then FROZEN as non-author (preregistrations.freeze, evidence/review/pr-reg-learn-1-freeze.txt,
+   adjustment-log/2026-12-23-reg-learn-1-freeze.row, §3.6.3 status line, index, README facts prereg=25).
+F2 PR-REG-BETA-1 not frozen: its runner arms, reply writer and the verify-cost key are owed, so its reader cannot be
+   tested at its thresholds. Left a DRAFT on purpose; recorded in the log row.
+
+CERTIFIED: PR 185 at 0b4b0c6b9b6e16e584b8c182071f2c5a6fc64fa2c21d0636993c7ce27ca5d050

@@ -1,0 +1,34 @@
+Freeze record: PR-REG-LEARN-1 (ONE_MIND §6; packet J-11, §3.6.3; G-SHIP part 2, stage 1)
+Frozen 2026-12-23 by the night review (02:17 Central routine), which wrote none of the block above its last bullet.
+PR 185. Entry in preregistrations.freeze:
+  PR-REG-LEARN-1 6c44653e...  9412579f... 2026-12-23 (written by `om-freeze freeze PR-REG-LEARN-1`)
+
+Read against:
+- The runner (scripts/bench/update_rule.sh, scripts/bench/update_rule/src/main.rs): corpora, split, reply cuts (32 and
+  128 from the second token, tail dropped), FIT = first third in order, arms W, H0, H (seeded by a Select run over
+  FIT), C (curve fitted on FIT at full length, never updated), B (UCB1, counts emptied per reply), fixed lengths
+  printed beside; paired percentile bootstrap, 10,000 draws, seed 0x5EED0C01; cost table read from
+  evidence/m1/spec-s1/summary.txt (R-042, 8bit, P=512); beta 0.148. They match the block.
+- FRONTIER.md LIT-A-SPEC-62 (Cadence, arm C), 63 (BanditSpec, arm B), 64 (HedgeSpec), 65 (Learning to Draft),
+  66 (Meng 2026): present, each with its read_by passages named. 62 says how Cadence fits its shared curve was not in
+  the passages read; arm C is defined in the block itself, so nothing depends on it.
+- Pins: commit 846f244 exists; branch fixtures/qwen35-tokenizer exists on origin.
+- The disclosure of the harness check outside the workload (FRONTIER.md) and the leak fix it led to: weighed and
+  accepted as disclosed; no constant changed after it, per the block.
+- om-regulator code under the block: cargo test -p om-regulator all ok; 4 one-at-a-time mutants of learning.rs
+  (population counts swapped at close, population alpha not leaked, acting ties to the higher index, successes counted
+  as drafted) each caught.
+
+Fixed before the freeze (one bullet added to the block, "Reading, fixed at the freeze"):
+- No reader decided the lines, and K1 ("a loss against W by more than 1 %") could be read on the point or on the
+  interval. The reader scripts/verify/update_rule_read.py now decides every line from the printed output; K1 is a loss
+  whose point change is above +1.00 %. Its tests, scripts/verify/test_update_rule_read.py (10 tests), sit at 0.00 and
+  +1.00 % and on either side; a CI step runs them. Planted faults, one at a time, all caught: hi < 0 -> <=, lo > 0 ->
+  >=, K1 > 1.0 -> >=, K4 without K2, K2 any -> all, K5 not voiding, a missing replay line read, a point outside its
+  interval read.
+
+Not frozen tonight: PR-REG-BETA-1. Its runner arms (a list of beta and a cost-only arm), the writer of a driver run's
+reply ids and AtomaIntelligence's verify-cost key are owed, so no reader exists to test at its thresholds. It stays a
+DRAFT; the refusal of Acting with an uncalibrated beta stays in the code.
+
+Verdict: sound with the reading fixed; FROZEN. Nothing of the workload was run.
