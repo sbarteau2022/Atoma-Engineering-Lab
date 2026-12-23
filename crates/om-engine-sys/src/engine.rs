@@ -43,7 +43,7 @@
 use crate::abi;
 use crate::raw::RawModel;
 use crate::weights::WeightsDesc;
-use om_ir::model::{Dtype, ModelDescription};
+use om_engine_ir::model::{Dtype, ModelDescription};
 use om_ir::OmError;
 use std::ffi::{c_char, CString};
 use std::path::Path;

@@ -8,11 +8,12 @@
 mod common;
 
 use common::{dig, key, policy, Rng};
-use om_ir::regulator::{
-    Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, ProposerKey,
-    SeqId, Subject, ThrottleRule, Q32_31,
-};
+use om_ir::q32::Q32_31;
 use om_regulator::belief::AcceptanceBelief;
+use om_regulator::ir::regulator::{
+    Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, ProposerKey,
+    SeqId, Subject, ThrottleRule,
+};
 use om_regulator::learning::{KeyLearning, Learning, TODAY};
 use om_regulator::{replay, replay_with, Regulator, RegulatorLog};
 use std::collections::BTreeMap;

@@ -15,8 +15,8 @@
 //! a fact the view lacks is `Unknown` and not defaulted (hole
 //! `H-DISCOVER-01`).
 
-use crate::core::Fact;
-use crate::OmError;
+use crate::fact::Fact;
+use om_ir::OmError;
 
 mod description;
 mod numerics;

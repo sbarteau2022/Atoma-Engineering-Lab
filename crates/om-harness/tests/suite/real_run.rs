@@ -4,11 +4,11 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{
+    Budget, Digest32, Dispatch, Ended, JudgeKind, Outcome, Packet, Plan, Termination, Verdict,
+};
 use om_harness::{
     plan_digest, DeliverableStore, Escalation, Executor, PacketReport, ProcessExecutor,
-};
-use om_ir::harness::{
-    Budget, Digest32, Dispatch, Ended, JudgeKind, Outcome, Packet, Plan, Termination, Verdict,
 };
 use om_ir::OmError;
 use std::time::{Duration, Instant};

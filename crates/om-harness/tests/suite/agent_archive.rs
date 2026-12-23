@@ -9,13 +9,13 @@
 
 use super::agent_kit::*;
 use super::agent_reset::dispositions;
-use om_harness::{replay_loop, sha256, DeliverableStore, LoopLog, LoopRun};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     decode_span, encode_span, ArchivePolicy, CallRefusal, Disposition, EntryKind, LoopEntryBody,
     LoopOutcome, LoopPlan, LoopPlanParts, Message, NoticeRole, ParamDecl, ParamType, ToolDecl,
     ToolOffer, ToolTarget,
 };
+use om_harness::{replay_loop, sha256, DeliverableStore, LoopLog, LoopRun};
+use om_ir::digest::Digest32;
 
 /// The window the hand-built model reports in these cases.
 const WINDOW: u32 = 1000;
@@ -55,18 +55,24 @@ fn archive_parts(trigger: u16, keep: u32) -> LoopPlanParts {
     p
 }
 
-fn recall(id: &str, archive: i64, message: i64) -> om_ir::harness_loop::NativeCall {
+fn recall(id: &str, archive: i64, message: i64) -> om_harness::ir::harness_loop::NativeCall {
     native(
         id,
         "recall",
         &[
-            ("archive", om_ir::harness_loop::ArgValue::Int(archive)),
-            ("message", om_ir::harness_loop::ArgValue::Int(message)),
+            (
+                "archive",
+                om_harness::ir::harness_loop::ArgValue::Int(archive),
+            ),
+            (
+                "message",
+                om_harness::ir::harness_loop::ArgValue::Int(message),
+            ),
         ],
     )
 }
 
-fn model(replies: Vec<om_ir::harness_loop::ModelReply>) -> HandBuilt {
+fn model(replies: Vec<om_harness::ir::harness_loop::ModelReply>) -> HandBuilt {
     let mut m = HandBuilt::replies(replies);
     m.window = Some(WINDOW);
     m

@@ -64,8 +64,8 @@ mod device;
 
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Outcome};
 use om_engine_sys::engine::PageId;
-use om_ir::regulator::Mode;
 use om_ir::text::{Span, SpanKind};
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Request, RequestSampling, SchedulerConfig};
 use om_server::backend::PrefixChoice;
 use om_server::mlx::{attach_checkpoint, plan_sourced, Attached, MlxConfig};

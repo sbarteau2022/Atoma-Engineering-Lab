@@ -83,8 +83,9 @@
 //!    recorded traces (SH limit 4); PR-HOLD-1 is a kill unless holding beats
 //!    fixed-width drafting on accepted tokens per target call.
 
+use crate::ir::regulator::MAX_DRAFTS;
 use om_fixed::cordic::{cosh_sinh, mul};
-use om_ir::regulator::{MAX_DRAFTS, Q32_31};
+use om_ir::q32::Q32_31;
 use om_ir::{HoleId, OmError};
 use std::fmt;
 

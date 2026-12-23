@@ -4,10 +4,10 @@
 //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
 //! recorder").
 
+use om_harness::ir::harness_loop::{EntryKind, LoopPlan, TurnBody};
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_model::{HttpConfig, HttpModelPort};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{EntryKind, LoopPlan, TurnBody};
+use om_ir::digest::Digest32;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};

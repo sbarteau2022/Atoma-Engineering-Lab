@@ -16,9 +16,9 @@ mod common;
 use common::*;
 use http_body_util::BodyExt;
 use hyper::{StatusCode, Version};
+use om_core::ir::StopReason;
 use om_core::{CoreLog, Entry};
-use om_ir::core::StopReason;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::{InputEvent, InputLog};
 use om_server::backend::RegulatorChoice;
 use om_server::reference::ReferenceConfig;
@@ -787,7 +787,7 @@ async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_det
     assert!(v.plans_rerun > 0);
 
     // The digest the caller holds is checked: the wrong one is refused.
-    let wrong = om_ir::harness::Digest32([9; 32]);
+    let wrong = om_ir::digest::Digest32([9; 32]);
     let e = verify(&srv.run_dir.0, wrong, &srv.spec).unwrap_err();
     assert!(
         e.to_string()

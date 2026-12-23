@@ -47,7 +47,7 @@
 //! `seams` reads a graph and prints, one line per site, the seams of an
 //! enum that gained a variant (`--enum`) or of a changed symbol
 //! (`--symbol`), named `<crate root>::<qualified path>` (for example
-//! `om-ir::harness_loop::EntryKind`): `hard`, `soft`, `use` and `file`
+//! `om-harness::ir::harness_loop::EntryKind`): `hard`, `soft`, `use` and `file`
 //! lines as [`om_code::seams`] defines them, then the counts.
 //!
 //! The commit goes into each file key as declared (empty when not given);
@@ -66,11 +66,11 @@ use om_code::{
     c_family_enabled, classify, facts_digest, render::sha256, FileClass, C_FAMILY_FEATURE,
 };
 use om_harness::agent::workspace::{check_path, file_key};
-use om_ir::code_graph::{
+use om_harness::ir::code_graph::{
     AbiRole, FloorReason, HoleKind as UnitHoleKind, IncludeForm, Language, ParseStatus, Place,
     SymbolKind, UnitFacts,
 };
-use om_ir::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, UnitStanding};
+use om_harness::ir::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, UnitStanding};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
@@ -215,7 +215,7 @@ fn run(args: &[String]) -> Result<(), Fail> {
     }
 }
 
-fn hex(d: &om_ir::harness::Digest32) -> String {
+fn hex(d: &om_ir::digest::Digest32) -> String {
     d.to_string()
 }
 
@@ -223,7 +223,7 @@ fn facts_of(
     path: &str,
     commit: &str,
     bytes: &[u8],
-) -> Result<(UnitFacts, om_ir::harness::Digest32), Fail> {
+) -> Result<(UnitFacts, om_ir::digest::Digest32), Fail> {
     let key = file_key(path.as_bytes(), commit.as_bytes(), bytes);
     let facts = om_code::unit(path, key, bytes).map_err(|e| Fail::Error(e.to_string()))?;
     let digest = facts_digest(&facts).map_err(|e| Fail::Error(format!("{path}: {e}")))?;
@@ -754,7 +754,7 @@ fn print_path_references(g: &CodeGraph) {
     // Counted by site (a reference, by its file and span), once: a file in
     // two crates links its references twice, and a `use` naming a type and
     // a function is two proven links. A site proven anywhere counts proven.
-    let key = |s: &om_ir::code_link::Site| (s.unit, s.span.start, s.span.end);
+    let key = |s: &om_harness::ir::code_link::Site| (s.unit, s.span.start, s.span.end);
     let proven_sites: BTreeSet<_> = g
         .proven
         .iter()
@@ -873,8 +873,11 @@ fn seams_cmd(graph: &str, enums: &[String], symbols: &[String]) -> Result<(), Fa
     let g = CodeGraph::decode(&bytes).map_err(|e| Fail::Error(format!("{graph}: {e}")))?;
     let mut all: Vec<(String, Vec<Seam>)> = Vec::new();
     for name in enums {
-        let found =
-            om_code::seams::find_symbols(&g, name, Some(om_ir::code_graph::SymbolKind::Enum));
+        let found = om_code::seams::find_symbols(
+            &g,
+            name,
+            Some(om_harness::ir::code_graph::SymbolKind::Enum),
+        );
         if found.is_empty() {
             return Err(Fail::Error(format!("no enum named {name} in the graph")));
         }

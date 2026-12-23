@@ -13,7 +13,7 @@
 mod common;
 
 use common::*;
-use om_ir::regulator::{Mode, SeqId, ThrottleRule};
+use om_regulator::ir::regulator::{Mode, SeqId, ThrottleRule};
 use om_regulator::Regulator;
 use std::time::Instant;
 
@@ -107,7 +107,7 @@ fn observe_does_not_scan_the_live_entries() {
 /// is a fixed cost that would hide a scan at small sizes).
 #[test]
 fn the_operators_release_is_a_range_removal_not_a_scan() {
-    use om_ir::regulator::{Bases, PolicyVersion, SpecState};
+    use om_regulator::ir::regulator::{Bases, PolicyVersion, SpecState};
     use om_regulator::operator::PredictionOperator;
 
     let make = |n: u64| {

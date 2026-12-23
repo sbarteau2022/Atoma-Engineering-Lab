@@ -10,7 +10,7 @@
 //! B1 and B2). No source file is carried.
 //!
 //! Vocabulary: a site is `(OperationId, BandId)` and a candidate is a
-//! `VariantId`, the same ids the kernel registry (`om_ir::kernel`,
+//! `VariantId`, the same ids the kernel registry (`om_engine_ir::kernel`,
 //! `om_intel::kernels`) and the v2 run receipts use. An id the vocabulary
 //! does not hold is refused by name. Costs are nanoseconds per row of the
 //! pass, the registry's unit.
@@ -114,11 +114,11 @@
 //! rng seed), and [`SelectionLedger::replay`] rebuilds the run from the
 //! header and the measured costs and refuses any receipt that differs.
 
+use crate::ir::regulator::{ByteSink, Policy};
 use crate::receipt::policy_digest;
-use om_ir::core::{BandId, OperationId, VariantId};
-use om_ir::harness::Digest32;
-use om_ir::kernel::{Band, KernelVariant, Operation};
-use om_ir::regulator::{ByteSink, Policy};
+use om_engine_ir::ids::{BandId, OperationId, VariantId};
+use om_engine_ir::kernel::{Band, KernelVariant, Operation};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
@@ -144,11 +144,11 @@ pub const MAX_COST: u64 = i64::MAX as u64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LosslessReceipt {
     /// The variant names its family: its rows are the family's rows by
-    /// definition (`om_ir::kernel::Family::Own`).
+    /// definition (`om_engine_ir::kernel::Family::Own`).
     FamilyDefinition,
     /// Each row is bit-equal to the row the family's variant computes, shown
     /// by the test the registry entry names
-    /// (`om_ir::kernel::Family::EqualTo`).
+    /// (`om_engine_ir::kernel::Family::EqualTo`).
     FamilyEqualRows,
     /// Packet SC-4. A scheduler width: it decides when a row runs, never its
     /// bits, because rows are row-invariant (S-7c). Only a width candidate
@@ -183,7 +183,7 @@ impl fmt::Display for LosslessReceipt {
 /// Packet SC-4. What a controller's candidate ids name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Vocabulary {
-    /// Kernel variants at a kernel site (`om_ir::kernel`).
+    /// Kernel variants at a kernel site (`om_engine_ir::kernel`).
     Kernel,
     /// Scheduler widths at [`WIDTH_SITE`]: the id is the width, at least 1.
     Width,
@@ -872,7 +872,7 @@ impl Controller {
     /// Build a controller.
     ///
     /// Refused by name: a site or a variant whose id the kernel vocabulary
-    /// (`om_ir::kernel`) does not hold; an empty candidate list; a variant
+    /// (`om_engine_ir::kernel`) does not hold; an empty candidate list; a variant
     /// listed twice; a seed cost of zero or above [`MAX_COST`]; a seed cost
     /// with no `seeds_from`, or a `seeds_from` with no seed cost.
     ///
@@ -1380,9 +1380,8 @@ pub fn require_receipt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::regulator::{
-        Bases, Calibration, Mode, PolicyVersion, ThrottleRule, Weights, Q32_31,
-    };
+    use crate::ir::regulator::{Bases, Calibration, Mode, PolicyVersion, ThrottleRule, Weights};
+    use om_ir::q32::Q32_31;
 
     fn policy(version: u32) -> Policy {
         let weights = Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
@@ -1403,7 +1402,9 @@ mod tests {
     fn ran(steps: u64) -> Controller {
         let site = Site {
             operation: Operation::ALL[0].id(),
-            band: Band::of(om_ir::core::Phase::Decode, 4, 1024).unwrap().id(),
+            band: Band::of(om_engine_ir::ids::Phase::Decode, 4, 1024)
+                .unwrap()
+                .id(),
         };
         let candidates = KernelVariant::ALL[..2]
             .iter()

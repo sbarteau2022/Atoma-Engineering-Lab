@@ -18,18 +18,18 @@
 //! recorder").
 
 use super::common::*;
+use om_harness::ir::harness::{Capability, CapabilitySet, Digest32, Ended, RefusalKind, ToolId};
+use om_harness::ir::harness_loop::{
+    CallRefusal, Confinement, Disposition, EntryKind, LoopBudget, LoopOutcome, LoopPlan,
+    LoopPlanParts, LoopTexts, ModelFailureKind, ParamDecl, ParamType, ProcessTool, RetryPolicy,
+    Sampling, SchemaWhy, SummaryLabel, TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnBody,
+};
 use om_harness::{
     replay_loop, run_loop, DirStore, Engine, EnginePort, Executor, FaultSite, LoopLog, LoopRun,
     ProcessConfig, ProcessExecutor, ToolExecutor,
 };
 use om_harness_mcp::{file_sha256, mcp_tool_id, McpConfig, McpStdio};
 use om_harness_model::{HttpConfig, HttpModelPort, WallClock};
-use om_ir::harness::{Capability, CapabilitySet, Digest32, Ended, RefusalKind, ToolId};
-use om_ir::harness_loop::{
-    CallRefusal, Confinement, Disposition, EntryKind, LoopBudget, LoopOutcome, LoopPlan,
-    LoopPlanParts, LoopTexts, ModelFailureKind, ParamDecl, ParamType, ProcessTool, RetryPolicy,
-    Sampling, SchemaWhy, SummaryLabel, TokenCeiling, ToolDecl, ToolOffer, ToolTarget, TurnBody,
-};
 
 const ECHO_SCHEMA: &[u8] =
     br#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#;

@@ -10,7 +10,7 @@
 
 use crate::discover;
 use om_engine_sys::raw::{dtype_code, RawModel};
-use om_ir::model::Dtype;
+use om_engine_ir::model::Dtype;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 

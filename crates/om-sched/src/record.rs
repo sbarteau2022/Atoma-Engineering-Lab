@@ -80,7 +80,7 @@ use crate::types::{
     FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig, MAX_POOL_ENTRIES,
     MAX_PROMPT_TOKENS, MAX_SALT_BYTES, MAX_STOP_TOKENS,
 };
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::text::{Span, SpanKind};
 use om_ir::OmError;
 

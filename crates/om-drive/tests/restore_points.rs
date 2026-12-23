@@ -10,7 +10,7 @@
 mod common;
 use common::*;
 use om_drive::{verify_run, Driver, StepKind};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::Request;
 
 /// Four slots: request 1 alone holds two and caches checkpoints in the other

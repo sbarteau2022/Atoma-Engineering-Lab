@@ -3540,6 +3540,7 @@ name = "om-core"
 version = "0.1.0"
 dependencies = [
  "om-discover",
+ "om-engine-ir",
  "om-engine-sys",
  "om-ir",
  "sha2 0.10.9",
@@ -3559,6 +3560,7 @@ name = "om-discover"
 version = "0.1.0"
 dependencies = [
  "om-core",
+ "om-engine-ir",
  "om-engine-sys",
  "om-ir",
  "serde",
@@ -3573,6 +3575,7 @@ dependencies = [
  "om-core",
  "om-discover",
  "om-drive",
+ "om-engine-ir",
  "om-engine-sys",
  "om-intel",
  "om-ir",
@@ -3584,10 +3587,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-engine-ir"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+]
+
+[[package]]
 name = "om-engine-sys"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "om-engine-ir",
  "om-ir",
  "sha2 0.10.9",
 ]
@@ -3613,7 +3624,6 @@ version = "0.1.0"
 dependencies = [
  "om-harness",
  "om-ir",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3673,6 +3683,7 @@ name = "om-intel"
 version = "0.1.0"
 dependencies = [
  "om-discover",
+ "om-engine-ir",
  "om-ir",
  "om-regulator",
  "om-transduce",
@@ -3717,6 +3728,7 @@ version = "0.1.0"
 name = "om-regulator"
 version = "0.1.0"
 dependencies = [
+ "om-engine-ir",
  "om-fixed",
  "om-ir",
  "om-regulator",
@@ -3759,6 +3771,7 @@ dependencies = [
  "om-core",
  "om-discover",
  "om-drive",
+ "om-engine-ir",
  "om-engine-sys",
  "om-fixed",
  "om-intel",

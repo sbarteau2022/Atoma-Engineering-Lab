@@ -47,8 +47,8 @@
 //! different log that verifies. The head must be kept where the log's writer
 //! cannot reach.
 
-use om_ir::harness::Digest32;
-use om_ir::regulator::{ByteSink, Policy, ReceiptBody, MAX_BODY_BYTES};
+use crate::ir::regulator::{ByteSink, Policy, ReceiptBody, MAX_BODY_BYTES};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 
@@ -90,8 +90,8 @@ fn sha256(bytes: &[u8]) -> Digest32 {
 ///
 /// ```compile_fail,E0451
 /// use om_regulator::Receipt;
-/// use om_ir::harness::Digest32;
-/// use om_ir::regulator::ReceiptBody;
+/// use om_ir::digest::Digest32;
+/// use om_regulator::ir::regulator::ReceiptBody;
 /// fn forge(body: ReceiptBody, digest: Digest32) -> Receipt {
 ///     Receipt { body, digest }
 /// }
@@ -101,8 +101,8 @@ fn sha256(bytes: &[u8]) -> Digest32 {
 ///
 /// ```compile_fail,E0599
 /// use om_regulator::Receipt;
-/// use om_ir::harness::Digest32;
-/// use om_ir::regulator::ReceiptBody;
+/// use om_ir::digest::Digest32;
+/// use om_regulator::ir::regulator::ReceiptBody;
 /// fn forge(body: ReceiptBody, digest: Digest32) -> Receipt {
 ///     Receipt::new(body, digest)
 /// }

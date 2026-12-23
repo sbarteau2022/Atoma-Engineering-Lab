@@ -12,17 +12,17 @@
 
 use super::agent_kit::*;
 use super::agent_reset::dispositions;
-use om_harness::{
-    run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, MemoryPort,
-    ModelError, ModelPort, VerifierPort, VerifyAnswer,
-};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     decode_note, ArgValue, AttemptBody, AttemptFault, AttemptPolicy, CallRefusal, Disposition,
     EntryKind, FinishVerifier, GateResult, InputPoint, LoopOutcome, LoopPlan, LoopPlanParts,
     MemoryAnswer, MemoryHit, MemoryOp, MemoryRef, ModelFailureKind, ModelReply, ModelRequest,
     NativeCall, NoteKind, ParamDecl, ParamType, PhasePolicy, SchemaWhy, ToolTarget,
 };
+use om_harness::{
+    run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, MemoryPort,
+    ModelError, ModelPort, VerifierPort, VerifyAnswer,
+};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::VecDeque;
 
@@ -537,7 +537,7 @@ fn a_build_tool_is_refused_until_research_and_hypothesis_are_held_and_then_runs(
     let shown = |turn: usize| {
         let request = &model.requests[turn];
         match request.messages.last().unwrap() {
-            om_ir::harness_loop::Message::ToolResult { text, .. } => {
+            om_harness::ir::harness_loop::Message::ToolResult { text, .. } => {
                 String::from_utf8(text.clone()).unwrap()
             }
             other => panic!("not a tool result: {other:?}"),
@@ -599,7 +599,7 @@ fn the_same_approach_at_the_same_gate_is_refused_naming_the_earlier_receipt() {
 fn the_same_approach_is_still_refused_under_a_live_policy() {
     let mut p = with_attempts(parts(), 8);
     p.policy.prefix_stable = true;
-    p.policy.live = Some(om_ir::harness_loop::LivePolicy {
+    p.policy.live = Some(om_harness::ir::harness_loop::LivePolicy {
         summary_grace_millis: 2_000,
         read_before_end: false,
     });
@@ -982,7 +982,7 @@ fn an_attempt_or_served_entry_moved_past_its_turn_is_refused_by_verification() {
         let mut out = header.clone();
         let mut prev = Digest32::ZERO;
         for (seq, kind) in kinds.iter().enumerate() {
-            let encoded = om_ir::harness_loop::LoopEntryBody {
+            let encoded = om_harness::ir::harness_loop::LoopEntryBody {
                 prev,
                 seq: seq as u64,
                 kind: kind.clone(),
@@ -1034,7 +1034,7 @@ fn an_attempt_or_served_entry_moved_past_its_turn_is_refused_by_verification() {
 
 fn model_shown(model: &HandBuilt, request: usize) -> String {
     match model.requests[request].messages.last().unwrap() {
-        om_ir::harness_loop::Message::ToolResult { text, .. } => {
+        om_harness::ir::harness_loop::Message::ToolResult { text, .. } => {
             String::from_utf8(text.clone()).unwrap()
         }
         other => panic!("not a tool result: {other:?}"),

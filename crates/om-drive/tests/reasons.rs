@@ -10,7 +10,7 @@ mod common;
 use common::*;
 use om_drive::{Driver, StepKind, MAX_FAILURES_KEPT};
 use om_engine_sys::engine::PageId;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::abi::RT_STALE_REF;
 use om_sched::record::Decision;
 

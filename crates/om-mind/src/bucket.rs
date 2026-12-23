@@ -18,7 +18,7 @@
 
 use crate::canon::{sha256, Reader, Writer};
 use crate::record::Table;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 
 /// Buckets per table.

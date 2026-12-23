@@ -14,11 +14,11 @@
 use super::common::om_loop_args as om_loop;
 use super::common::*;
 use om_harness::agent::slice::Manifest;
-use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
-use om_harness_model::DirWorkspace;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, Exclusion, LoopPlan, PathFault, SliceRef,
 };
+use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
+use om_harness_model::DirWorkspace;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

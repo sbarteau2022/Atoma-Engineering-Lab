@@ -283,13 +283,12 @@ use super::shown;
 use super::workspace;
 pub use crate::digest::argv_digest;
 use crate::digest::sha256;
-use crate::store::{DeliverableStore, DirStore};
-use om_ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
-use om_ir::harness_loop::bus::{
+use crate::ir::harness::{Digest32, Dispatch, Ended, RefusalKind, ToolId};
+use crate::ir::harness_loop::bus::{
     Ask, AskKind, BusBody, BusMessage, CallAt, Proposal, Trigger, Verdict, MAX_FAILED_CALLS,
     MAX_PROPOSAL_LIST,
 };
-use om_ir::harness_loop::{
+use crate::ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
     CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition, EntryKind, GateResult,
     GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, MemoryAnswer,
@@ -298,6 +297,7 @@ use om_ir::harness_loop::{
     ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext, MAX_SYMBOL_READ_BYTES,
     REPORT_BYTES_PER_TOKEN,
 };
+use crate::store::{DeliverableStore, DirStore};
 use om_ir::OmError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1174,7 +1174,7 @@ fn load<S: DeliverableStore + ?Sized>(
 /// reply and checked against the receipt's argument digest.
 fn command_bytes(
     plan: &LoopPlan,
-    call: &om_ir::harness_loop::NativeCall,
+    call: &crate::ir::harness_loop::NativeCall,
     record: &CallRecord,
     dispatch: &Dispatch,
     at: &At,

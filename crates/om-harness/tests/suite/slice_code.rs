@@ -16,8 +16,8 @@ use om_harness::agent::slice::{
     submission_check_code, CodeMoved, CodeSubmission, Decomposition, Dispatch, Manifest, Merged,
     SpliceProof, MERGE_SEAM_SITES_SHOWN,
 };
+use om_harness::ir::harness_loop::{SliceRole, SymbolRule};
 use om_harness::sha256;
-use om_ir::harness_loop::{SliceRole, SymbolRule};
 
 pub(super) const KIND_RS: &str = "pub enum Kind {\n    A,\n    B,\n}\n\nimpl Kind {\n    pub fn tag(&self) -> u8 {\n        match self {\n            Kind::A => 1,\n            Kind::B => 2,\n        }\n    }\n}\n\npub fn count() -> u32 {\n    2\n}\n";
 pub(super) const USE_RS: &str = "use crate::kind::Kind;\n\npub fn hard(k: Kind) -> u8 {\n    match k {\n        Kind::A => 1,\n        Kind::B => 2,\n    }\n}\n\npub fn soft(k: Kind) -> u8 {\n    match k {\n        Kind::A => 1,\n        _ => 0,\n    }\n}\n";

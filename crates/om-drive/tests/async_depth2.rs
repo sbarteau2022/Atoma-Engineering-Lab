@@ -21,7 +21,7 @@ use om_core::replay::compare;
 use om_drive::{
     verify_run, DraftLane, DraftLength, Driver, EngineSpec, Outcome, ServedDepth, ShutdownMode,
 };
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{FinishReason, Request};
 use om_sched::{InputEvent, NoAhead, PrefixIndex};
 use std::collections::BTreeMap;

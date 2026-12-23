@@ -13,7 +13,7 @@ use om_hosted::entry::ResearchEntry;
 use om_hosted::http::Client;
 use om_hosted::library::{Library, KEY_HEADER};
 use om_hosted::queue::{Kind, Queue, Role};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::time::Duration;
 
 const KEY: &str = "qdr-key-7c1e2b9d4f";

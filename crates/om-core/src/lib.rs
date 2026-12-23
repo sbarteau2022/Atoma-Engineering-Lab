@@ -4,7 +4,7 @@
 //! comparator, proven on real steps of the CPU reference engine of
 //! `native/rt`.
 //!
-//! The data and its canonical encoding are in [`om_ir::core`]. This crate
+//! The data and its canonical encoding are in [`crate::ir`]. This crate
 //! hashes them, mints receipts, chains them, reads them back and compares:
 //!
 //! - [`Identity`] is attached from typed inputs (the weights digest bytes of
@@ -131,6 +131,7 @@
 
 pub mod digest;
 pub mod identity;
+pub mod ir;
 pub mod log;
 pub mod metric;
 #[cfg(feature = "mlx")]

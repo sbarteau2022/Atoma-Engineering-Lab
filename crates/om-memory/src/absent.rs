@@ -9,7 +9,7 @@
 
 use crate::entry::{Answer, Committed, Entry};
 use crate::identity::Identity;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::convert::Infallible;
 use std::path::Path;

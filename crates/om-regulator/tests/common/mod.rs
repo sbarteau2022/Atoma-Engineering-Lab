@@ -11,10 +11,11 @@
 //! free-energy verdict").
 #![allow(dead_code)]
 
-use om_ir::harness::Digest32;
-use om_ir::regulator::{
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
+use om_regulator::ir::regulator::{
     Bases, Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Policy,
-    PolicyVersion, ProposerKey, SeqId, Subject, ThrottleRule, Weights, Q32_31,
+    PolicyVersion, ProposerKey, SeqId, Subject, ThrottleRule, Weights,
 };
 use om_regulator::{Regulator, RegulatorLog};
 use std::collections::BTreeMap;
@@ -144,7 +145,7 @@ pub struct Run {
 /// counts including zero and invalid ones, which are skips), observe
 /// (verifier), skip, release and decide. Every receipt is appended to the
 /// log. Releases are common, and sequence ids are reused after release.
-pub fn random_run(policy: om_ir::regulator::Policy, seed: u64, events: usize) -> Run {
+pub fn random_run(policy: om_regulator::ir::regulator::Policy, seed: u64, events: usize) -> Run {
     let mut rng = Rng(seed);
     let mut reg = Regulator::new(policy);
     let mut log = RegulatorLog::new(policy);
@@ -190,12 +191,12 @@ pub fn random_run(policy: om_ir::regulator::Policy, seed: u64, events: usize) ->
         } else if op < 66 {
             let (seq, k) = pick(&mut rng, &live).unwrap();
             let verdict = if rng.below(2) == 0 {
-                om_ir::regulator::VerifierVerdict::Pass
+                om_regulator::ir::regulator::VerifierVerdict::Pass
             } else {
-                om_ir::regulator::VerifierVerdict::Fail
+                om_regulator::ir::regulator::VerifierVerdict::Fail
             };
-            let src = om_ir::regulator::ObservationSource::VerifierReceipt(
-                om_ir::regulator::VerifierReceipt::new(dig(counter), verdict).unwrap(),
+            let src = om_regulator::ir::regulator::ObservationSource::VerifierReceipt(
+                om_regulator::ir::regulator::VerifierReceipt::new(dig(counter), verdict).unwrap(),
             );
             match reg.observe(SeqId(seq), k, src) {
                 Ok(r) => {
@@ -208,8 +209,12 @@ pub fn random_run(policy: om_ir::regulator::Policy, seed: u64, events: usize) ->
         } else if op < 70 {
             let (seq, k) = pick(&mut rng, &live).unwrap();
             kinds[2] += 1;
-            reg.skip(SeqId(seq), k, om_ir::regulator::SkipReason::Cancelled)
-                .unwrap()
+            reg.skip(
+                SeqId(seq),
+                k,
+                om_regulator::ir::regulator::SkipReason::Cancelled,
+            )
+            .unwrap()
         } else if op < 84 {
             let seqs: Vec<u64> = live.keys().copied().collect();
             let seq = seqs[rng.below(seqs.len() as u64) as usize];

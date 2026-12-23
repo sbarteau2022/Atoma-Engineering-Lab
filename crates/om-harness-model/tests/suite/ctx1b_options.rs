@@ -14,10 +14,10 @@
 
 use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
-use om_harness::{DeliverableStore, DirStore, LoopLog};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, LoopOutcome, ResetBody, ResetPolicy,
 };
+use om_harness::{DeliverableStore, DirStore, LoopLog};
 use om_telemetry::DecisionKind;
 use std::process::Command;
 
@@ -287,7 +287,7 @@ fn the_reset_options_refuse_what_they_cannot_mean() {
 #[cfg(feature = "edge")]
 #[test]
 fn with_the_edge_feature_each_report_is_committed_to_the_shard() {
-    use om_ir::harness_loop::{MemoryAnswer, ResetMemory};
+    use om_harness::ir::harness_loop::{MemoryAnswer, ResetMemory};
     let peer = Peer::start(&[
         &json_call("c1", "shell", serde_json::json!({"script": "echo one"})),
         &restate("r1", TASK),

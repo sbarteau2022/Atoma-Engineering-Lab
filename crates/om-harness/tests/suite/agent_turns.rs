@@ -23,17 +23,17 @@ use super::agent_slice::{sliced_plan, sliced_workspace};
 use om_harness::agent::graph::{self, LinkKind, Node};
 use om_harness::agent::sitrep::{self, facts, recall_section, render};
 use om_harness::agent::{TurnAnswer, TurnPort};
-use om_harness::{
-    replay_loop, run_loop_ports, sha256, EnginePort, FaultSite, LoopAbort, LoopLog, LoopPorts,
-    LoopRun, ModelPort, VerifierPort, WorkspacePort,
-};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     AttemptPolicy, CallRefusal, Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan,
     LoopPlanParts, Message, NativeCall, NoticeRole, ParamDecl, ParamType, PathFault, ToolDecl,
     ToolOffer, ToolTarget, TurnFrom, TurnPolicy, TurnSource, UserTurnBody, YieldNext,
     MAX_USER_TURNS, MAX_USER_TURN_BYTES,
 };
+use om_harness::{
+    replay_loop, run_loop_ports, sha256, EnginePort, FaultSite, LoopAbort, LoopLog, LoopPorts,
+    LoopRun, ModelPort, VerifierPort, WorkspacePort,
+};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::VecDeque;
 
@@ -282,7 +282,7 @@ fn h_turn_1_the_turn_policy_is_version_8_and_its_rules_fail_loud() {
     empty_task.task.clear();
     refused(empty_task, "empty task");
     let mut archived = with_listed(parts(), &["x"]);
-    archived.archive = Some(om_ir::harness_loop::ArchivePolicy {
+    archived.archive = Some(om_harness::ir::harness_loop::ArchivePolicy {
         trigger_permille: 500,
         keep_recent_turns: 1,
         pointer_text: b"archived".to_vec(),
@@ -648,7 +648,7 @@ fn h_turn_3_n_turns_from_a_port_replay_bit_for_bit_with_no_port() {
 #[test]
 fn h_turn_3_a_yield_answered_by_a_port_is_followed_by_a_reading() {
     use super::agent_policy::inputs_of;
-    use om_ir::harness_loop::InputPoint;
+    use om_harness::ir::harness_loop::InputPoint;
     let after_tool = |run: &LoopRun| {
         inputs_of(run)
             .iter()

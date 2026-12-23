@@ -18,7 +18,7 @@
 mod device;
 
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver, Outcome};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Request, RequestSampling};
 use om_server::mlx::{attach_checkpoint, plan_sourced, MlxConfig};
 mod common;

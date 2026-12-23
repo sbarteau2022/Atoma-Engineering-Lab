@@ -19,13 +19,13 @@ use super::agent_reset::{
 use super::agent_turns::{with_listed, yielding};
 use om_harness::agent::sitrep::{self, facts, render};
 use om_harness::agent::{TurnAnswer, TurnPort};
-use om_harness::{
-    replay_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, ModelPort,
-};
-use om_ir::harness::{Digest32, Dispatch, RefusalKind};
-use om_ir::harness_loop::{
+use om_harness::ir::harness::{Digest32, Dispatch, RefusalKind};
+use om_harness::ir::harness_loop::{
     ArgValue, CallRefusal, Disposition, EntryKind, LaterTool, LoopOutcome, LoopPlan, LoopPlanParts,
     TurnPolicy, TurnSource,
+};
+use om_harness::{
+    replay_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, ModelPort,
 };
 use om_ir::OmError;
 use std::collections::VecDeque;
@@ -64,7 +64,7 @@ fn text_yields_from_port(mut p: LoopPlanParts) -> LoopPlanParts {
     p
 }
 
-fn counter(id: &str) -> om_ir::harness_loop::NativeCall {
+fn counter(id: &str) -> om_harness::ir::harness_loop::NativeCall {
     native(
         id,
         "counter",

@@ -9,10 +9,10 @@
 mod common;
 
 use common::*;
-use om_ir::proposal::{
+use om_regulator::ir::proposal::{
     Proposal, ProposalBinding, ProposalFields, ProposalKind, ProposalRefusal, ProposalVerdict,
 };
-use om_ir::regulator::{EventBody, Mode, ReceiptBody, SeqId, ThrottleRule};
+use om_regulator::ir::regulator::{EventBody, Mode, ReceiptBody, SeqId, ThrottleRule};
 use om_regulator::proposal::{lane_key, proposal_digest};
 use om_regulator::{policy_digest, replay, Regulator, RegulatorLog};
 
@@ -41,7 +41,7 @@ fn at() -> ProposalBinding {
     }
 }
 
-fn header(f: ProposalFields) -> om_ir::proposal::ProposalHeader {
+fn header(f: ProposalFields) -> om_regulator::ir::proposal::ProposalHeader {
     let p = Proposal::new(f, vec![3, 1, 4]).unwrap();
     p.header(proposal_digest(&p))
 }

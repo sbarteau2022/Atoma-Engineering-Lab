@@ -281,7 +281,7 @@ received.
   line for the category).
 - **The offer subset.** `offer_table.py` restates the typed offer of
   `om-harness-mcp` (`offer.rs` module doc) and must change with it. Its
-  `default` check reproduces `om_ir::tool_args::check_value` against the
+  `default` check reproduces `om_harness::ir::tool_args::check_value` against the
   bounds `om-loop` passes for unstated ones (strings 16,384 bytes, arrays
   1,024 items). What it refuses on the pinned suite is in the table above
   (set S only); `run` refuses those entries by the manifest's `conversion`

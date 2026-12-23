@@ -8,10 +8,10 @@
 //! `agent_kit`). The verifier answers are typed values written in the test.
 
 use super::agent_kit::*;
+use om_harness::ir::harness_loop::{Disposition, FinishVerifier, LoopOutcome};
 use om_harness::{
     replay_loop, run_loop, run_loop_verified, sha256, EnginePort, VerifierPort, VerifyAnswer,
 };
-use om_ir::harness_loop::{Disposition, FinishVerifier, LoopOutcome};
 use om_ir::OmError;
 use std::collections::VecDeque;
 
@@ -28,7 +28,7 @@ impl VerifierPort for Scripted {
     }
 }
 
-fn verified_plan() -> om_ir::harness_loop::LoopPlan {
+fn verified_plan() -> om_harness::ir::harness_loop::LoopPlan {
     let mut p = parts();
     p.verifier = Some(FinishVerifier {
         name: b"engineering_verify".to_vec(),
@@ -106,12 +106,12 @@ fn a_verified_plan_does_not_open_without_the_port() {
     assert!(err.to_string().contains("no verifier port"), "{err}");
 }
 
-fn turns_of(run: &om_harness::LoopRun) -> Vec<&om_ir::harness_loop::TurnBody> {
+fn turns_of(run: &om_harness::LoopRun) -> Vec<&om_harness::ir::harness_loop::TurnBody> {
     run.log
         .entries()
         .iter()
         .filter_map(|e| match &e.body().kind {
-            om_ir::harness_loop::EntryKind::Turn(t) => Some(t),
+            om_harness::ir::harness_loop::EntryKind::Turn(t) => Some(t),
             _ => None,
         })
         .collect()

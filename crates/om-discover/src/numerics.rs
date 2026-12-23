@@ -23,7 +23,7 @@
 //!    Without a weight file these are `Unknown`.
 //! 4. **The format itself**: an absent quantization `mode` is `affine`.
 //!
-//! Rule F32-1 (`om_ir::model::F32Bits`) turns every float into its record
+//! Rule F32-1 (`om_engine_ir::model::F32Bits`) turns every float into its record
 //! value.
 
 use crate::cfg::{as_object, as_u32, f32_bits, present, refuse, show, Cfg, Obj};
@@ -31,8 +31,8 @@ use crate::family::{
     numeric_family, NumericFamily, SoftcapDefault, SoftcapRule, QUANTIZATION_DEFAULT_MODE,
 };
 use crate::safetensors::Tensor;
-use om_ir::core::Fact;
-use om_ir::model::{
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{
     Convention, Dtype, ExpertGeometry, LogitSoftcap, ModelDescription, ModelNumerics, RopeScaling,
     WeightFormat,
 };

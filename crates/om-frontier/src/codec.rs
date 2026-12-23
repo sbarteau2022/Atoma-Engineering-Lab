@@ -6,7 +6,7 @@
 //! byte strings carry a `u32` length, an `f64` is its IEEE-754 bits. A decoder
 //! refuses a short read, a trailing byte and an unknown tag by name.
 
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 
 pub(crate) fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {

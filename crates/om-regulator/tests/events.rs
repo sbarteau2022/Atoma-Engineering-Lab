@@ -12,11 +12,12 @@
 mod common;
 
 use common::*;
-use om_ir::harness::Digest32;
-use om_ir::regulator::{
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
+use om_regulator::ir::regulator::{
     Bases, Calibration, Decision, DecisionPoint, EventBody, FreeEnergyTerms, Mode,
     ObservationSource, PlanAction, PlanCost, PlanOption, SeqId, SkipReason, Subject, ThrottleRule,
-    VerifierReceipt, VerifierVerdict, Weights, Q32_31,
+    VerifierReceipt, VerifierVerdict, Weights,
 };
 use om_regulator::law::Status;
 use om_regulator::{body_digest, replay, Regulator, RegulatorLog};
@@ -130,7 +131,7 @@ fn a_digest_does_not_depend_on_time() {
 fn a_digest_changes_with_every_bound_field() {
     // The head after the same events differs when the policy, the mode, the
     // rule, an engine receipt or a count differs.
-    let head = |p: om_ir::regulator::Policy, drafted: u32, accepted: u32, rcpt: u64| {
+    let head = |p: om_regulator::ir::regulator::Policy, drafted: u32, accepted: u32, rcpt: u64| {
         let mut reg = Regulator::new(p);
         reg.admit(SeqId(1), &[key(1)]).unwrap();
         reg.observe_engine(SeqId(1), key(1), drafted, accepted, dig(rcpt))
@@ -549,9 +550,9 @@ fn counts_outside_the_contract_and_a_missing_receipt_are_skips() {
 fn no_constructor_takes_a_bare_float_or_a_self_report() {
     // The only ways to a source are these two typed constructors; both need
     // the digest of a receipt and refuse the zero digest.
-    assert!(om_ir::regulator::EngineTelemetry::new(4, 2, Digest32::ZERO).is_err());
+    assert!(om_regulator::ir::regulator::EngineTelemetry::new(4, 2, Digest32::ZERO).is_err());
     assert!(VerifierReceipt::new(Digest32::ZERO, VerifierVerdict::Pass).is_err());
-    assert!(om_ir::regulator::EngineTelemetry::new(4, 2, dig(1)).is_ok());
+    assert!(om_regulator::ir::regulator::EngineTelemetry::new(4, 2, dig(1)).is_ok());
     assert!(VerifierReceipt::new(dig(1), VerifierVerdict::Fail).is_ok());
 }
 
@@ -1145,7 +1146,7 @@ fn a_decision_only_names_an_option_it_was_given() {
     assert!(Decision::new(DecisionPoint::Speculation, &many, 0).is_err());
     // Verdict::new refuses an index outside the decision.
     let d = Decision::new(DecisionPoint::Speculation, &[a], 0).unwrap();
-    assert!(om_ir::regulator::Verdict::new(&d, Mode::Off, 1, None, &[]).is_err());
+    assert!(om_regulator::ir::regulator::Verdict::new(&d, Mode::Off, 1, None, &[]).is_err());
     // A policy has no default: the constructor needs every field.
     let _ = Calibration::Uncalibrated { value: Q32_31(1) };
     let _ = Bases::new(16, 4).unwrap();

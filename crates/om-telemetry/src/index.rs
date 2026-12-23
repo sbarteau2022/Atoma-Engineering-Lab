@@ -13,7 +13,7 @@
 use crate::project::project_folder;
 use crate::rows::Projection;
 use crate::schema::{db_err, open_for_write, open_read_only, refuse};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use rusqlite::{Connection, TransactionBehavior};
 use std::fmt::Debug;
