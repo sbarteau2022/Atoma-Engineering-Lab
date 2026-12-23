@@ -1,0 +1,71 @@
+TC-0: the building thread's own audit (not the independent review; that is
+evidence/review/tc-0-R15.txt, owed). 2026-12-23, cloud CPU, Linux x86-64.
+
+1. WHAT WAS BUILT AGAINST THE PACKET AS ISSUED (evidence/review/tc-0-packet.txt)
+
+  Built as written: Refuse, Gated, Keyed, Select, Touched, RowCost, read_gated, read_keyed,
+  RowCost::row_bytes, Touched::bytes, block_bytes, break_even_width; semantics 1 to 7; the
+  tests T1 to T8; the 8.7 row.
+
+  Differences, each with its reason:
+  D-1 scripts/checks/crate_limits.toml: om-torus 8,700 to 9,100. The packet forbids raising
+      the limit ("split in place of it") and was written when the crate had 401 lines to
+      spare. BLOCK-1 and FLUX-CLK-1 landed first in the same stack and used them; no split
+      of this packet fits in the 49 lines left. Said in the file and put to the owner in
+      ONE_MIND 8.4.40: the three additions of this stack are candidates to leave the base
+      crate together.
+  D-2 ff_read.rs is 365 lines (the packet allowed 330); tests/ff_read.rs is 500 (190). The
+      tests grew because each written case is spelled out and the pins are all asserted.
+  D-3 `Refuse::Input` also covers an output element that is not finite (a sum that leaves
+      f64), which the packet's list did not name.
+  D-4 `break_even_width` refuses k = 0 as TopK and d = 0 as Empty; the packet named neither.
+  D-5 No `#![forbid(unsafe_code)]` line in the module: the workspace forbids it already
+      (Cargo.toml, [workspace.lints.rust]).
+  D-6 One boundary case beyond the packet's pins, added after a planted fault survived the
+      first test list: a table that costs exactly the block is not under it.
+
+2. TESTS
+
+  cargo test -p om-torus: every binary passes; 8 new tests in tests/ff_read.rs.
+  cargo fmt --all -- --check and cargo clippy -p om-torus --all-targets -- -D warnings:
+  clean. No dependent of om-torus was rebuilt or tested here: the change they can see is
+  one added module.
+
+3. PLANTED FAULTS (each a one-place change, run alone with --no-fail-fast, then restored;
+   ff_read.rs compared byte for byte afterwards)
+
+  F1 the scan is free: the gate selection counts only the kept gate rows
+      CAUGHT by the_meter_counts_the_rows_each_read_touched
+  F2 signed selection: top-k on the signed score, not its magnitude
+      CAUGHT by selection_is_by_magnitude_and_the_two_scores_differ
+  F2b signed selection at the gate
+      CAUGHT by selection_is_by_magnitude_and_the_two_scores_differ
+  F3 two matrices: a gated block costed as one inward matrix and the output
+      CAUGHT by the_cost_pins_are_the_checkpoints
+  M-4 ties to the higher index
+      CAUGHT by equal_scores_keep_the_lower_index
+  M-5 a kept feature at a score of 0 reads its value row
+      CAUGHT by the_meter_counts_the_rows_each_read_touched
+  M-6 break-even reads the line as at most, not under
+      SURVIVED the first test list; a boundary case was added (a table that costs exactly the
+      block is not under it) and it is now CAUGHT by the_cost_pins_are_the_checkpoints
+  M-7 side bytes dropped from a row
+      CAUGHT by the_cost_pins_are_the_checkpoints
+  M-8 silu replaced by the identity
+      CAUGHT by equal_scores_keep_the_lower_index,
+      selection_is_by_magnitude_and_the_two_scores_differ, the_block_equals_its_slow_definition,
+      the_block_leaves_the_hull_a_softmax_read_stays_in
+  M-9 kept units summed in score order, not index order
+      CAUGHT by keeping_every_unit_is_the_block_bit_for_bit
+  M-10 a width below the kept count is returned
+      CAUGHT by the_cost_pins_are_the_checkpoints
+
+  Eleven planted, ten caught by the first test list, one caught after a test was added.
+  F1, F2 and F3 are the packet's three.
+
+4. WHAT THIS AUDIT DOES NOT SHOW
+
+  Whether any read is close to the block on a real hidden state: no block was tapped and no
+  checkpoint was opened. The pins are arithmetic on shapes ONE_MIND states, not a
+  measurement of bytes a served step read. Bit equality across machines: no 60-digit
+  vectors are pinned for this module (owed before any sitting compares machines).

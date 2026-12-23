@@ -1,0 +1,175 @@
+DRAFT PREREGISTRATION PR-FFREAD-1  (R22 cycle "tc", packet line TC)
+===================================================================
+
+Status       DRAFT. Not frozen. Not in ONE_MIND.md. Written 2026-12-23 at main c826747 by the
+             research subagent "tc". Its author does not freeze it (R15). Nothing here was
+             run; no number below is MEASURED.
+Which        The R14 bound of the card (card.txt part 4) KILLS the question as first asked:
+question     "does a transcoder of published width, read by a dense soft top-k, read fewer
+             bytes than the block at equal fidelity?" It does not, by arithmetic, for every
+             m + k >= 10,752 x (c / c_a). That is recorded as H-TC-0, falsified without a
+             run. THIS draft preregisters the SURVIVING question, H-TC-1.
+Placement    A new block in ONE_MIND.md section 6 between
+             `<!-- PREREG:PR-FFREAD-1:BEGIN -->` and `<!-- PREREG:PR-FFREAD-1:END -->`, or,
+             if the owner prefers, folded into PR-DECOUPLE-1 stage (a) before that block is
+             frozen (it is a draft too; its bytes may still change). It restates stage (a)
+             for a GATED block; it does not touch stages (b) to (d).
+Basis        card.txt parts 3 and 4. Sources are EXTERNAL and were read through a fetch tool
+             that returns a model's summary of each page; a figure is to be checked against
+             the paper's own PDF before it enters FRONTIER.md.
+Marks        <owner> = left for the owner, as elsewhere in section 6. CHOSEN = a design
+             choice with no source; the owner may change it before freeze. DERIVED = closed
+             form on shapes the checkpoint states.
+
+-----------------------------------------------------------------------------------------
+PR-FFREAD-1 -- Which read of one feed-forward block reaches a stated error at the fewest
+bytes, and is it fewer than the block's own weights and than the same block at fewer bits?
+-----------------------------------------------------------------------------------------
+
+1. Question
+   For each feed-forward block of the served teacher: among reads that score at most n key
+   rows (n = the block's unit count), is there one whose output is within eps of the
+   block's output on held-out hidden states, at fewer bytes read per token than the block,
+   and not matched by a cheaper trivial alternative (the same units for every token, or the
+   same block at the lower bit width)? If yes for a block, that block has a "gain" read and
+   stage (b) of PR-DECOUPLE-1 may use it. If no, the knowledge swap is recorded as no gain
+   for that block and the end state of 3.7.10 is part 1 with a standard generator there.
+
+2. Hypothesis and bound (written before any run)
+   H-TC-1. On Qwen3.5-0.8B, a read that scans the gate rows of the block's own units and
+   keeps k of them reaches eps at the 95th percentile with k <= n/2 in at least <owner> of
+   the 24 blocks.
+   Bound (DERIVED; d = 1,024, n = 3,584, c = bytes a weight, 0.5625 at 4-bit, 1.0625 at
+   8-bit). The block reads B_ff = 3 n d c: 6,193,152 B at 4-bit, 11,698,176 B at 8-bit.
+     gate-selected read       B = (n + 2k) d c    saving (2/3)(1 - k/n) of the block
+     coefficient-selected     B = (2n + k) d c    saving (1/3)(1 - k/n)
+     fitted single-key table  B = (m + k) d c_a   passes only if m + k < 3 n (c / c_a)
+   So the most this block of text can ever report is 2/3 of a block (23.4% of the step,
+   99,090,432 B at 4-bit), at k -> 0 where no fidelity is expected; at k = n/2 it is 1/3
+   of a block (11.7% of the step, 49,545,216 B). Feed-forward blocks are 35.14% of the
+   bytes of a step, so no outcome here can change bytes per token by more than 1.54 times.
+   Prior (EXTERNAL): gate-threshold selection at half the units costs 1.5% to 2.4% of a
+   zero-shot score on 7B models and collapses by 90% sparsity (CATS, arXiv 2404.08763); at
+   k near 64 the unfitted units of a gated block leave more error than signal, and a
+   trained linear map on the output repairs much of it (arXiv 2610.24521). No source
+   covers a 0.8B model.
+   Competing prediction, stated so the result can come out either way: a 0.8B model has
+   little idle width, so k = n/2 misses eps in most blocks and the only arm that passes is
+   the precision control.
+
+3. Operators under test
+   For a hidden state h entering block L (after its norm), with gate rows g_j, up rows u_j
+   and value rows v_j (v_j = column j of down_proj), j = 1..n:
+     FULL        y = sum_j silu(g_j.h) (u_j.h) v_j                      (the block itself)
+     LINEAR(S)   y = sum_{j in S} silu(g_j.h) (u_j.h) v_j               (S = kept units)
+     KEYED(m,k)  y = b_out + sum_{i in TopK_k} relu(key_i.h + b_i) val_i   (a fitted table)
+   The read is linear in the kept coefficients: signed, unnormalised. The softmax read of
+   PR-DECOUPLE-1 is a control (C5), not an arm: its output is a convex combination of
+   value rows and cannot follow the scale of h (card 4.9).
+   The reference path is CPU, f64, with pinned vectors under the parity rule of 8.4.2, as
+   PR-DECOUPLE-1 says of its own reference.
+
+4. Teacher, and the two checkpoints
+   Qwen3.5-0.8B-8bit (weights digest 7c337305..., R-012) and -4bit (b4e3f20b...). The
+   reference output y of a block is the 8-bit block's FULL output unless the owner rules
+   otherwise (<owner>: which precision is the reference; card Q9). An arm may read either
+   checkpoint's rows; e is always taken against y_ref, so an arm on 4-bit rows carries the
+   error C4 measures. A second teacher is not part of this block; T6's two-family condition
+   stays with PR-DECOUPLE-1.
+
+5. Hidden-state set
+   As PR-DECOUPLE-1: a committed prompt set, positions drawn by a seeded uniform sample,
+   the input of every block's feed-forward captured as bf16 bytes with the SHA-256 of the
+   file committed and any other count refused. Two splits BY DOCUMENT, digests committed
+   before the sitting: FIT (used only by arms that fit or calibrate) and HELD-OUT (every
+   reported number). Sizes: <owner> (PR-DECOUPLE-1 says 10,000 positions; CHOSEN here:
+   10,000 held out and 10,000 fit). Needs the tap of block inputs, which is not built.
+
+6. Arms (each at k in {n/2, n/4, n/8, 64} = {1792, 896, 448, 64}; CHOSEN)
+   A1 GATE-k       S = the k units with the largest |silu(g_j.h)| for this token; ties to
+                   the lower index. No fit. Atoms are rows of the frozen checkpoint (class W).
+   A2 COEF-k       S = the k units with the largest |silu(g_j.h) (u_j.h)|. No fit.
+   A3 GATE-k+LIN   A1 followed by a d x d output map fitted on FIT by closed-form least
+                   squares (ridge lambda <owner>). No gradient step. Adds d rows to the read.
+                   Runs only if the owner admits a closed-form fit (card Q1).
+   A4 KEYED(m,k)   m in {n, 2n} = {3584, 7168}, k in {32, 64, 128}; a table fitted to the
+                   block by gradient descent off the M1, mint commit and data digest in the
+                   receipt. Runs ONLY if the owner admits a fitted mint (card Q1) and names
+                   where it trains. m = 8,192 is added only if atoms are stored at no more
+                   bytes an element than the block. No arm with m + k at or over the byte
+                   line of section 2 is run: arithmetic has answered it.
+   Atoms are stored at the block's own precision and group size unless an arm says
+   otherwise; an arm at another precision states its row cost before the sitting.
+
+7. Controls (same sitting, same hidden states)
+   C1 FULL         every unit kept, through the same code path: error exactly 0 against the
+                   same-precision block and counted bytes equal to B_ff, or the sitting is
+                   void.
+   C2 RANDOM-k     S drawn by a seeded permutation per token. A1 and A2 must beat it.
+   C3 STATIC-k     one S for every token: the k units with the largest mean
+                   |silu(g.h)(u.h)| |v| on FIT. It reads 3k rows and scans nothing.
+   C4 PRECISION    the 4-bit block's FULL output against the 8-bit block's, at 0.529 of the
+                   bytes (0.5625 / 1.0625).
+   C5 SOFTMAX      PR-DECOUPLE-1's operator with keys = gate rows, values = value rows,
+                   K = k: the prior-null family (0.684 for the map-value adapter).
+   C6 METER        for every arm and control, bytes counted by the read path equal the
+                   closed form of section 2 at the store's row cost. A mismatch voids the
+                   sitting; it is not averaged away.
+
+8. Measures (per block, per arm, per k; HELD-OUT only)
+   e(p) = |y_arm(p) - y_ref(p)|_2 / |y_ref(p)|_2 at each position p: median and 95th
+   percentile. Unexplained variance over the split, reported beside it because the
+   literature uses it; the two are not converted into each other. Bytes read per token,
+   counted (C6): every key row scored, every value row summed, every bias, at the row cost
+   of the store that holds them. No time, no tokens per second, no energy.
+
+9. Decision rule (per block; set before the sitting)
+   PASS(arm, k)       95th-percentile e <= eps  AND  bytes <= (1 - mu) B_ff.
+                      eps = <owner> (at or under the 0.684 prior null, or the block records
+                      it as weaker than the prior null by name). mu = <owner> (CHOSEN
+                      candidate 0.10).
+   DOMINATED(arm, k)  C3 at some k', or C4, has bytes <= the arm's and a 95th-percentile e
+                      <= the arm's.
+   GAIN for the block  some (arm, k) is PASS and not DOMINATED and beats C2 at the same k.
+                      The block's read is the PASS arm with the fewest bytes.
+   NO GAIN            otherwise. Recorded per block and per checkpoint; one block's verdict
+                      does not carry to another.
+   Reported total     sum over GAIN blocks of (B_ff - bytes of its read), beside the step's
+                      422,940,672 B (4-bit) or 798,887,936 B (8-bit). The ceiling of that
+                      total is fixed by section 2 and printed with it.
+
+10. Falsifier
+   H-TC-1 is false for a checkpoint if fewer than <owner> of 24 blocks are GAIN under A1 or
+   A3 at k = n/2. The competing prediction of section 2 is then the reading. H-TC-0 needs
+   no sitting: it is false by section 2 for every m + k at or over the line, and the block
+   records it so.
+
+11. What is not claimed
+   - No throughput, latency or energy. Bytes read are not time (the published gate-select
+     kernel turned 50% sparsity into about 40% on the block and about 20% end to end).
+   - No token agreement and no task quality: that is stage (b) of PR-DECOUPLE-1. Published
+     whole-model replacements agree with the model's top token about half the time; a
+     GAIN block here licenses nothing on the served path by itself.
+   - Nothing about a second teacher, about sharing atoms across teachers, or about D-2.
+   - Nothing about interpretability, and no claim that a kept unit is "a piece of
+     knowledge".
+   - No lossless claim. A read with k < n is in the lossy class (Q12) and stays off the
+     served path until the owner opens that class.
+   - No number from a source is a result of this system.
+
+12. Receipts
+   Each sitting binds: both weights digests, the prompt-set and split digests, the
+   hidden-state file digest, the commit of om-torus and of the tap, k, eps, mu, lambda, the
+   row cost of every store, the seed of C2, and for A4 the mint commit and fit-data digest.
+   Raw files under evidence/t6/<teacher-digest>/ffread/. A change to any procedure is a new
+   preregistration.
+
+13. Reproduce (placeholder; neither the script nor the tap exists yet)
+   scripts/t6/ffread.sh <teacher-digest> <hidden-state-set-digest> --split held-out
+   Named by the packet that builds the block tap (TC-1). Until then this block cannot run.
+
+14. Blocks on (in order)
+   TC-0 (packet.txt): the gated reference, the linear reads and the byte meter. T-CPU.
+   TC-1: a tap of every block's feed-forward input, on a machine with the checkpoints.
+   TC-2: a value store by unit (transposed down_proj), with its own digest (card 4.6, Q7).
+   The owner's answers to card Q1 to Q4 and Q9, and eps, mu, the block count and lambda.

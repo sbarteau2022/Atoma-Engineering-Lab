@@ -1,0 +1,561 @@
+tc: mint the mind with transcoders. R22 card (research, bound, neighbours, prediction).
+
+Date: 2026-12-23. Read at main c826747 (read-only clone). Author: research subagent "tc".
+Under R15 the author does not certify this. Nothing below is MEASURED: no code was built, no
+model was run. The arithmetic of part 4 is closed form on shapes the repository states.
+
+Labels: READ = read in this repository at c826747. EXTERNAL = published, opened 2026-12-23,
+not reproduced here. DERIVED = arithmetic on READ numbers. DESIGNED = specified here, not
+built. OPEN = unknown. "not verified" = the page opened did not state it.
+
+THE BOUND FIRST (R14), IN SIX LINES
+  a. One feed-forward block of the served model reads 3 x 3,584 x 1,024 weights a token:
+     6,193,152 B at 4-bit, 11,698,176 B at 8-bit. All 24 blocks are 35.1% of the bytes a
+     decode step reads. So a feed-forward read that cost nothing would cut bytes per token by
+     1.54 times at most. That is the ceiling of the whole idea.
+  b. A transcoder with m features must score every key to learn which k fire. With a dense
+     key scan it reads (m + k) rows of 1,024. It reads fewer bytes than the block only if
+     m + k < 10,752 x (bytes per element of the block / bytes per element of the atoms).
+  c. Published transcoders for a 1,024-wide model have 32,768 features (32 x width). That is
+     3.05 times the block's own bytes. Wider ones (65k to 262k) are 6 to 24 times. FORBIDDEN.
+  d. The only published width class under the line is 8 x width (8,192 here): 77% of the
+     block's bytes, a saving of 8% of the step at best, and only if the atoms are stored at
+     the block's own 0.5625 bytes an element. With 8-bit atoms against the 4-bit block the
+     line is m + k < 5,692 and 8 x width is forbidden too.
+  e. So the idea AS STATED (a transcoder of published width, read by a dense soft top-k) is
+     killed by arithmetic, and that is recorded as this cycle's result (H-TC-0, part 4).
+  f. What survives is narrower and plainer: a top-k read over the block's OWN units selected
+     by the gate matrix alone (at best 2/3 of the block, 23% of the step, and 1/3 of the
+     block at the sparsity with published fidelity), a fitted table no wider than 2 x 3,584,
+     or a wide table behind an index nobody has published for this use. Parts 4 to 6.
+
+
+1. THE IDEA, AND WHAT IT IS NOT
+
+1.1 The idea. ONE_MIND 3.7.10 part 2 reads a feed-forward block as a key-value memory whose
+    keys and values are atoms in the mind, read by a soft top-k. Its prior says unfitted
+    reads miss (0.684 held-out error for the map-value adapter). The proposal: FIT the atoms.
+    A transcoder is a wide layer with few active units, trained to imitate one block:
+        z = TopK_k( W_enc h + b_enc ),   y_hat = W_dec z + b_dec,   target y = FF(h).
+    Feature i becomes one atom: (key row W_enc[i], bias b_enc[i], value row W_dec[:, i]).
+    A read scores keys against the hidden state, keeps k, and sums k value rows.
+
+1.2 What it is not.
+    - Not unfitted. A transcoder is trained by gradient descent on the teacher's activations.
+      PR-DECOUPLE-1 says "nothing fitted"; CARRY.txt A1 says no optimizer; the Q22 ruling
+      (ONE_MIND line 4823) says no gradient descent on a corpus. Owner question Q1, part 8.
+    - Not the operator PR-DECOUPLE-1 tests. That one is softmax(top_K(h.K/sqrt(d))).V: its
+      weights are positive and sum to 1, so its output is a convex combination of K value
+      rows and can never carry the scale or sign of a feed-forward output. A transcoder read
+      is linear: unnormalised, signed coefficients, a bias per key, an output bias. (4.9)
+    - Not lossless. Every published transcoder changes the model's loss (part 3). A swap is
+      in the lossy class (Q12), and stage (b) of PR-DECOUPLE-1 is where that is judged.
+    - Not "weightless". The atoms ARE parameters; at a dense scan a transcoder of width m is,
+      byte for byte, a two-matrix feed-forward of width m with a sparse output read (4.5).
+    - Not a throughput claim, not an interpretability project, not a statement on D-2.
+
+
+2. GROUNDING: THE CODE IT LANDS IN (READ at c826747)
+
+2.1 The served block. Qwen3.5-0.8B: hidden 1,024, 24 layers (18 gated-delta, 6 attention),
+    all with a dense gated feed-forward: gate_proj and up_proj 3,584 x 1,024, down_proj
+    1,024 x 3,584 (ONE_MIND line 798; evidence/m1/bytes/4bit-per-tensor.tsv, rows
+    `layers.N.mlp.{gate,up,down}_proj.weight`, 3,670,016 codes each). The block is SwiGLU:
+    y = W_down( silu(W_gate h) * (W_up h) ) (ONE_MIND K-REC.4, line 1120). Three matrices,
+    not two. A weight costs bits/8 + 4/64 bytes with its group scale and bias: 0.5625 at
+    4-bit, 1.0625 at 8-bit. A step reads 422,940,672 B at 4-bit and 798,887,936 B at 8-bit.
+
+2.2 What exists.
+    crates/om-torus/src/mind_read.rs
+      :54   pub fn read_f64(h, keys, values, top_k) -> Result<Vec<f64>, Refuse>
+            the softmax top-K read, f64, ties to the lower index; scans every key.
+      :162  bytes_read_per_token_full_search(d, atoms, top_k) = atoms*d*8 + top_k*d*8 + ...
+      :169  bytes_read_per_token_indexed(d, top_k): assumes the index itself reads nothing.
+      :180  bytes_read_per_token_ff(d, d_ff) = d_ff*d*8*2: TWO matrices, at f64.
+    crates/om-torus/src/mind_read_scaled.rs
+      :113  struct Scaled (one exponent a row, i16 mantissas of 2..=16 bits)
+      :343  struct Table; :354 Table::mint; :471 Table::read (linear-time top-K select)
+      :550  struct Read (atoms, Q32.31 weights, exact integer output)
+      :691  bytes_read_per_token(d, atoms, top_k, bits): row = d*ceil(bits/8) + 4
+      :698  bytes_read_per_token_indexed(d, top_k, bits)
+            its module doc: it still reads every key; there is no index here.
+    crates/om-mind/src/record.rs
+      :62   enum AtomClass { Weight, Hidden, Text }   (W, H, X)
+      :150  struct Address (H3 point, T2 phase, version); :170 struct Atom (class, payload
+            digest and length, run, receipt, address). No payload schema per class.
+    crates/om-mind/src/mind.rs :71 struct MintAtom, :172 Mind::mint (feature `surreal`).
+    crates/om-server/src/tap.rs :72 struct HiddenAtom, :135 candidate, :243 run (DIST-5):
+            the hidden row AFTER THE FINAL NORM, with its token and entropy.
+    evidence/intake/distillation/CARRY.txt A1 (no optimizer, one read of the teacher), A2
+            (W = frozen weight rows), B1 (a W atom is a locator of one row of one tensor).
+    ONE_MIND 8.7 (lines 5773, 5774): mind_read and mind_read_scaled are "tests only".
+    scripts/kaggle/kaggle0.py: a free T4 path at the Python edge, outside crates/.
+    FRONTIER.md: no entry on transcoders, sparse autoencoders, key-value memories or
+            activation sparsity (grep, 0 hits). Nearest entries: LIT-A-SPEC-37 (an HNSW index
+            in place of the output multiply; approximate) and LIT-A-SPEC-18 (Engram tables).
+
+2.3 What is missing, in the order a build would hit it.
+    M1  A reference of the GATED block. Every count above models W_out.sigma(W_in.h). With
+        three matrices `bytes_read_per_token_ff` under-counts the block by one third.
+    M2  A byte METER. PR-DECOUPLE-1 asks for bytes "counted exactly from the executor's
+        memory reads, not estimated"; the three functions are formulas no read path feeds.
+        The block's own wording lists "the bytes of the top-K keys", which omits the scan;
+        the code's full-search count is right and the block text should say so before freeze.
+    M3  The linear top-k read (signed, biased, unnormalised). Only the softmax read exists.
+    M4  Which matrix supplies the keys of a gated unit. A unit has TWO key rows (gate, up)
+        and one value COLUMN. Stage (a) of PR-DECOUPLE-1 does not say.
+    M5  A value store by unit. down_proj is 1,024 rows of 3,584: a unit's value is a strided
+        column. Reading it from the checkpoint layout saves no bytes (4.6).
+    M6  A tap of each block's input and output. DIST-5 taps only the last hidden row, so no
+        activation set exists to fit or to score a read on.
+    M7  A payload format for a feed-forward atom (class W today is one row of one tensor).
+    M8  An index over keys. None is built; none is published for this use (3.10).
+    M9  A training tier. The 8 GB M1 does not train (ONE_MIND line 2009).
+
+
+3. FRONTIER AUDIT (EXTERNAL; each source was opened; what need not be re-measured)
+
+    How these were read: through a fetch tool that returns a model's summary of each page,
+    not the page's bytes. Each figure below is therefore a summary of the source and is to
+    be checked against the paper's own PDF before it is copied into FRONTIER.md. Budget
+    used: 5 searches, 15 fetches. Nothing is quoted.
+
+3.1 Geva, Schuster, Berant, Levy. "Transformer Feed-Forward Layers Are Key-Value Memories".
+    arXiv 2012.14913 (v2 2021-09-05). https://arxiv.org/abs/2012.14913  Read: abstract.
+    Shows: keys correlate with textual patterns, values induce a distribution over the
+    vocabulary, and the block's output is a composition of its memories that later layers
+    refine. Relevance: the source of the POSTULATE in 3.7.10 part 2. It is a reading of the
+    trained weights, not a retrieval scheme: every key is still multiplied. It gives no
+    byte or fidelity number. Need not re-measure: the qualitative key-value reading.
+
+3.2 Dunefsky, Chlenski, Nanda. "Transcoders Find Interpretable LLM Feature Circuits".
+    NeurIPS 2024, arXiv 2406.11944. https://arxiv.org/abs/2406.11944  Read: abstract and
+    HTML to character 100,000. Shows: encoder ReLU(W_enc x + b_enc), decoder W_dec z + b_dec,
+    loss = squared error to the block's output plus an L1 term. Width is 32 x d_model:
+    24,576 (GPT-2 small), 32,768 (Pythia-410M, d_model 1,024), 65,536 (Pythia-1.4B).
+    Pythia-410M layer 15: mean L0 44.04 at 3.35 nats spliced in, against an SAE at L0 47.85
+    and 3.36. Trained on 60M tokens; 30 minutes to 3.5 hours on an A100. The authors say a
+    transcoder is about as unfaithful as an SAE. Relevance: the width a 1,024-wide model
+    gets in print is 32,768, which part 4 shows is 3.05 times the block's own bytes.
+    Need not re-measure: that a transcoder at 32 x reaches SAE-level loss at L0 near 44.
+
+3.3 Paulo, Shabalin, Belrose. "Transcoders Beat Sparse Autoencoders for Interpretability".
+    arXiv 2501.18823 v2 (2025-02-12). https://arxiv.org/abs/2501.18823  Read: abstract and
+    HTML v2. Shows: skip transcoder f(x) = W2 TopK(W1 x + b1) + W_skip x + b2, k in
+    {32, 64, 128}, sizes 2^15 to 2^17. Loss increase when spliced into ONE layer, percent,
+    SAE / transcoder / skip: Pythia-160M 2^15 k=32: 1.10 / 1.23 / 0.73; k=64: 0.79 / 1.46 /
+    0.59; Pythia-410M 2^16 k=32: 0.49 / none / 0.43; Llama-1B 2^17: 1.50 / none / 1.00;
+    Gemma-2-2B 2^17: 1.60 / none / 0.53. Variance explained on Pythia-160M, same order:
+    layer 2 82.3 / 80.7 / 85.3; layer 6 81.0 / 77.8 / 86.5; layer 10 86.5 / 84.4 / 88.8.
+    Relevance: the fidelity numbers by width. At 32,768 features a plain transcoder leaves
+    16% to 22% of the variance unexplained, a skip transcoder 11% to 15%. If that is read as
+    a squared relative error it is 0.33 to 0.47 (the two normalisations differ; indicative
+    only), against the repository's prior null of 0.684. The linear skip path removes a
+    quarter to two fifths of the unexplained variance for d extra rows. Need not re-measure:
+    that a dense linear path helps.
+
+3.4 Shabalin, Piotrowski. "Comparing Sparsified MLPs and Transcoders: Many Transcoder
+    Features Are Neurons in Disguise". arXiv 2610.24521 v1 (2026-10-20).
+    https://arxiv.org/abs/2610.24521  Read: abstract; HTML characters 0 to 200,000 of
+    264,147 (appendices L onward not read). Shows: a "neuron feature" is a transcoder feature
+    whose encoder and decoder both align (cosine above about 0.7) with one unit of the gated
+    block: encoder with W_up +/- W_gate, decoder with W_down. Across 13 open transcoders
+    (among them Gemma 3 at 262k features, Qwen 3 at 164k, Llama 3.1 8B TopK at 8 x = 32k
+    and 32 x = 131k, and two cross-layer ones) such features are a minority of the
+    dictionary but the majority of what fires in late layers: across Gemma sizes the
+    dictionary share runs 5.9% to 37.1% and the activation share 57.9% to 82.8%. The
+    sparsified block keeps, per token, the top k units by |silu(g).u|, k in {32, 64, 128}.
+    With no correction its error is larger than the signal (unexplained variance above 1
+    on Gemma 3 4B). A TRAINED linear
+    map on its output brings the divergence from the model below the transcoder's while its
+    unexplained variance stays above; adding a skip path puts it below the transcoder on
+    both, as the page orders them (figures only; no table values in the part read; not
+    verified beyond the ordering). Neuron initialisation cuts dead features. A cost note
+    says a theoretical speedup near 160 times shrinks to about 2 in practice because the
+    computation is bound by memory bandwidth (what "NFT" abbreviates: not verified).
+    Relevance: (i) much of what a wide transcoder does in late layers is select single
+    units, which the block's own rows already are; (ii) at k near 64 the block's own units
+    WITHOUT a fit miss badly, the same direction as the 0.684 prior; (iii) their
+    selection needs both key matrices; (iv) bytes, not operations, set the speed.
+    Need not re-measure: (i) and (ii) on Gemma, Qwen 3 and Llama. Not covered: Qwen3.5,
+    a 0.8B model, selection by the gate alone, any k near half the units.
+
+3.5 Ameisen, Lindsey, Pearce, Gurnee, Batson and others. "Circuit Tracing: Revealing
+    Computational Graphs in Language Models". Transformer Circuits Thread, 2025-03-27.
+    https://transformer-circuits.pub/2025/attribution-graphs/methods.html  Read: characters
+    0 to 100,000 of 214,453. Shows: a cross-layer transcoder reads the residual stream at
+    one layer and writes to the feed-forward outputs of that layer and all later ones;
+    300K to 10M features on an 18-layer model, to 30M on Claude 3.5 Haiku. Largest 18-layer
+    one: normalised reconstruction error about 11.5% at L0 88; Haiku: 21.7% at L0 235. The
+    replacement model agrees with the model's top token on about half of a filtered prompt
+    set. One layer after a perturbation the two agree at about 0.8 cosine and about 0.4
+    normalised squared error, and the gap compounds with depth. Relevance: the published
+    answer to stage (b) of PR-DECOUPLE-1 at k = all layers: with ten million features,
+    token agreement near one half. A whole-model swap is not supported by any published
+    fidelity. Cross-layer writing also multiplies value bytes by the layers written.
+
+3.6 Lindsey, Templeton, Marcus, Conerly, Batson, Olah. "Sparse Crosscoders for Cross-Layer
+    Features and Model Diffing". Transformer Circuits Thread, 2024-10-25 (a preliminary
+    note). https://transformer-circuits.pub/2024/crosscoders/index.html  Read: whole page.
+    Shows: one dictionary reads and writes several layers or several models. On a model and
+    its fine-tune, of 1M features about 4,000 to 5,000 were specific to each model; the rest
+    were shared, nearly all with aligned decoder directions. At equal features a crosscoder beat
+    per-layer SAEs on loss; per training operation it was about 2 times less efficient.
+    Relevance: the only published form of "several teachers fill one mind" at feature
+    level, and only for two versions of ONE model. Nothing here covers teachers of
+    different families, which T6 asks for. Need not re-measure: sharing within a family.
+
+3.7 Gao, Dupre la Tour, Tillman, Goh, Troll, Radford, Sutskever, Leike, Wu. "Scaling and
+    evaluating sparse autoencoders". arXiv 2406.04093 (2024-06-06).
+    https://arxiv.org/abs/2406.04093  Read: abstract. Shows: k-sparse autoencoders set the
+    sparsity directly and improve the reconstruction against sparsity frontier; few dead
+    latents; a 16M-latent autoencoder on GPT-4 activations over 40B tokens. Relevance: TopK
+    is the activation whose read cost is fixed at k value rows, which makes the bytes of a
+    read a closed form. The encoder scan cost is not in the abstract (not verified).
+
+3.8 Lee, Lee, Zhang, Tiwari, Mirhoseini. "CATS: Contextually-Aware Thresholding for
+    Sparsity in Large Language Models". arXiv 2404.08763 v4 (2024-11-03; venue not
+    verified). https://arxiv.org/abs/2404.08763  Read: HTML v4. Shows: for the gated block
+    (silu(x W_gate) * (x W_up)) W_down, zero every unit whose |silu(gate)| is under a
+    per-block threshold (a percentile from about 500 samples). W_gate is computed in full;
+    W_up and W_down are loaded only for surviving units. With no fine-tuning, mean zero-shot
+    score: Mistral-7B 0.6994 base, 0.6890 at 50% sparsity, 0.6709 at 70%, 0.4368 at 90%;
+    Llama2-7B 0.6589, 0.6433, 0.6143, 0.4764. A custom kernel gives about 40% on one block
+    at 50% and about 70% at 70%; end to end about 18% to 21% more throughput at 50% (the
+    abstract says about 15% lower latency). Tested on Mistral and Llama2 at 7B. Relevance:
+    this IS a top-k read over the block's own units with keys = gate rows, published, with
+    its fidelity. It fixes the regime: half the units survive, not 64. Need not re-measure:
+    that gate-only selection at 50% costs 1.5% to 2.4% on 7B models and collapses by 90%.
+
+3.9 Liu, Wang, Dao, Zhou, Yuan, Song, Shrivastava, Zhang, Tian, Re, Chen. "Deja Vu:
+    Contextual Sparsity for Efficient LLMs at Inference Time". arXiv 2310.17157
+    (2023-10-26). https://arxiv.org/abs/2310.17157  Read: abstract. Shows: small
+    input-dependent sets of heads and feed-forward parameters reproduce the dense output; a
+    cheap algorithm predicts the set per layer; over 2 times lower latency than
+    FasterTransformer on OPT-175B with quality kept. How the set is predicted is not in the
+    abstract (not verified). Relevance: selection can be PREDICTED on fewer bytes than the
+    key table; the win came from the predictor, on a 175B model.
+
+3.10 Sublinear search over a learned dictionary. Two searches for an approximate
+    nearest-neighbour, hashing or graph index over the encoder of a sparse autoencoder or
+    transcoder found none (not verified that none exists). The one published scheme opened:
+    Mudide, Engels, Michaud, Tegmark, Schroeder de Witt. "Efficient Dictionary Learning with
+    Switch Sparse Autoencoders". arXiv 2410.08201 v2 (2025-06-02).
+    https://arxiv.org/abs/2410.08201  Read: HTML v2. Shows: a softmax router sends each
+    input to ONE of N expert TopK dictionaries; operations per token about 2Md/N against
+    2Md. At equal total width it reconstructs worse than a dense TopK dictionary, and the
+    gap depends on the site: fraction of loss recovered 0.994 against 0.993 on a residual
+    stream, but 0.888 against 0.701 on a feed-forward output (GPT-2 layer 2, k=64, 8
+    experts). Between 5% and 10% of features are duplicated across experts. The saving is
+    analytic; whether the released code skips the other experts is not stated (not
+    verified). Relevance: the nearest thing to an index over keys, and its worst published
+    case is the site this idea needs.
+    Also opened: Chen, Medini, Farwell, Gobriel, Tai, Shrivastava. "SLIDE: In Defense of
+    Smart Algorithms over Hardware Acceleration for Large-Scale Deep Learning Systems".
+    arXiv 1903.03129 v2. https://arxiv.org/abs/1903.03129  Read: abstract: randomised
+    algorithms on a 44-core CPU train large fully connected networks over 3.5 times faster
+    than a V100. That the selection is by hashing is not on the page opened (not verified).
+
+3.11 Found and not read (not cited as evidence): Gemma Scope (arXiv 2408.05147) and the
+    Gemma Scope 2 announcement; O'Neill, Gumran, Klindt on the amortisation gap of SAE
+    encoders (arXiv 2411.13117); the two works 3.4's abstract names for circuits from
+    neurons alone (Arora and others 2026, Ye and others 2025).
+
+
+4. HYPOTHESIS, CLOSED-FORM BOUND, FALSIFIER (DERIVED unless marked)
+
+4.1 Symbols. d = 1,024. n = 3,584 units. L = 24 blocks. c(b) = b/8 + 4/64 bytes a weight
+    (ONE_MIND line 798): c(4) = 0.5625, c(8) = 1.0625. A row of d weights: 576 B at 4-bit,
+    1,088 B at 8-bit. m = features of a fitted table, k = features kept per token, c_a =
+    bytes an element of an atom row.
+
+4.2 The block. It reads gate, up and down once a token:
+        B_ff = 3 n d c = 11,010,048 c  =  6,193,152 B (4-bit),  11,698,176 B (8-bit).
+    Check against the repository: 3,670,016 codes a matrix x 0.5625 x 3 = 6,193,152. All
+    24: 148,635,648 B of the step's 422,940,672 B at 4-bit, and 280,756,224 of 798,887,936
+    at 8-bit: 35.14% of the step either way, 53.10% of the layers' bytes.
+
+4.3 The ceiling. If every feed-forward read cost zero, a step would read 274,305,024 B at
+    4-bit: bytes per token fall by 422,940,672 / 274,305,024 = 1.542 times. No mint, no
+    index and no geometry can pass that; the head alone is 33.8% of the step.
+
+4.4 A transcoder read with a dense key scan.
+        B_tc(m, k) = m (d c_a + b) + k d c_a + d b        (b = bytes of one bias)
+    The first term is the scan: every key row and its bias. Dropping the small bias terms,
+        B_tc < B_ff   <=>   m + k < 3 n (c / c_a) = 10,752 (c / c_a).
+    The line, per block (exact integers with 2-byte biases in brackets, k = 64):
+        block 4-bit, atoms 4-bit with group scale (0.5625):  m + k < 10,752   [m <= 10,647]
+        block 4-bit, atoms 8-bit with group scale (1.0625):  m + k <  5,692   [m <=  5,616]
+        block 4-bit, atoms as mind_read_scaled packs them (1,028 B a row): m + k < 6,024
+        block 4-bit, atoms bf16 (2 B):                       m + k <  3,024   [m <=  2,956]
+        block 4-bit, atoms f32 (4 B):                        m + k <  1,512
+        block 8-bit, atoms 8-bit:                            m + k < 10,752   [m <= 10,666]
+        block 8-bit, atoms 4-bit:                            m + k < 20,309   [m <= 20,171]
+        block 8-bit, atoms bf16:                             m + k <  5,712   [m <=  5,641]
+    Read as shares of the block at equal bytes an element, k = 64:
+        m =  3,584 (1 x n)   0.339      saves 66.1% of the block, 23.2% of the step
+        m =  7,168 (2 x n)   0.673      saves 32.7%,              11.5%
+        m =  8,192 (8 x d)   0.768      saves 23.2%,               8.2%
+        m = 16,384 (16 x d)  1.530      reads 53% MORE than the block
+        m = 32,768 (32 x d)  3.054      reads 3.05 times the block (3.2's published width)
+        m = 163,840          15.24      (3.4: the Qwen 3 transcoders)
+        m = 262,144          24.39      (3.4: the Gemma 3 transcoders)
+    A skip path adds d rows: m = 8,192 becomes 0.863 of the block, 4.8% of the step.
+
+4.5 What a dense-scan transcoder is, in bytes. It scans m key rows and reads k value rows.
+    A two-matrix feed-forward of width m with a sparse output read does exactly that. Its
+    byte advantages over the gated block are only two: one key row a unit where the block
+    has two, and k value rows where the block reads n. It has no advantage in the scan
+    unless m < 2n = 7,168 (against gate and up) or m < n (against the gate alone, 4.7).
+
+4.6 The layout term. The saving on value rows is real only if a unit's value is stored as
+    one contiguous row. In the checkpoint it is a column of down_proj: one 4-bit code in
+    each of 1,024 rows, each with its group's scale and bias. Gathering one column touches
+    at least 1,024 x (4 + 4) = 8,192 B in 1,024 places, against 576 B for a transposed
+    4-bit row; at half the units kept nearly every 32-bit word of the matrix holds a kept
+    code, so the whole matrix is read anyway. A transposed copy needs its own quantisation groups
+    (a re-mint with its own digest and its own small error), or bf16 rows at 2,048 B, which
+    cost more than reading all of down_proj at 4-bit (2,064,384 B) once k > 1,008 (28% of
+    the units). So "one atom = one record" is a storage requirement, not a convenience.
+
+4.7 The best a top-k read over the block's OWN units can do (no fit; class W).
+    (i)  Selection by the gate alone, as 3.8: scan n gate rows, then k up rows and k value
+         rows:  B = (n + 2k) d c.  Saving = (2/3)(1 - k/n) of the block. Supremum 2/3 as
+         k -> 0: 99,090,432 B of the step at 4-bit, 23.4%, bytes per token down 1.306
+         times. Nothing published reaches it: at k near 64 the unfitted error exceeds
+         the signal even under the better selection rule (3.4, Gemma 3 4B). At the
+         sparsity with published fidelity, k = n/2 = 1,792: exactly 1/3 of the block,
+         49,545,216 B, 11.7% of the step. At k = n/4: 50% of the block, 17.6% of the
+         step. At k = n/10: 60%, 21.1%.
+    (ii) Selection by the true coefficient |silu(g).u|, as 3.4: scan gate AND up, then k
+         value rows:  B = (2n + k) d c.  Saving = (1/3)(1 - k/n): supremum 1/3 of the
+         block, 11.7% of the step; at k = n/2, 1/6 of the block, 5.9% of the step.
+    These are ceilings on bytes. Time is another matter: 3.8 turned 50% sparsity into 40%
+    on the block and about 20% end to end; 3.4 notes a 160-fold count becoming 2.
+
+4.8 With an index over keys. A read then costs  I + (P + k) rows, where I is what the index
+    itself reads and P the candidate keys it re-scores. It passes the byte line iff
+        P + k + I / (d c_a)  <  10,752 (c / c_a),
+    and it must still find the active set. Three forms, as headroom analysis only:
+    - Two-level routing (3.10): E router rows plus the m/E keys of one expert: E + m/E + k
+      rows, least at E = sqrt(m): 426 rows at m = 32,768 (4.0% of the block), 874 at
+      m = 163,840 (8.1%). The arithmetic is generous; the published fidelity is not: at
+      fixed width routing loses most on feed-forward outputs (0.888 to 0.701).
+    - Random-hyperplane hashing (DESIGNED analysis under a stated model; the exponent rule
+      is the standard one and was not opened here: not verified). Model: h is a sum of k
+      near-orthogonal directions of equal size, so an active key meets h at cosine 1/sqrt(k)
+      and an idle one near 0. A hyperplane separates two vectors at angle t with
+      probability t/pi, so p1 = 1 - acos(1/sqrt(k))/pi, p2 = 1/2, rho = ln(1/p1)/ln 2:
+          k = 32: rho 0.845;  k = 64: rho 0.889;  k = 128: rho 0.921.
+      Probes of order m^rho: at m = 32,768 that is 6,565, 10,361 and 14,400 rows against a
+      line of 10,752. A data-blind hash does not rescue a 32 x table at k >= 64. The reason
+      is structural: the features that fire are NOT near neighbours of h; each explains
+      about 1/k of it. A top-k of this kind is the hard regime for inner-product search.
+    - A low-rank scorer (the predictor of 3.9 in closed form): r (d + m) elements, then
+      P + k exact rows. m = 32,768, r = 64, P = 256: 22.6% of the block. Whether a rank-64
+      scorer recalls the active set of a transcoder is unpublished. OPEN.
+
+4.9 Why the softmax read cannot reach the block, in one line. Its output is
+    sum_i w_i v_i with w_i >= 0 and sum_i w_i = 1, so |y| <= max_i |v_i| whatever h is,
+    while the block's output is sum_i a_i(h) v_i with signed, unbounded a_i = silu(g_i).u_i.
+    Scale h up and the block's output grows without limit; the softmax read's stays under
+    its largest value row. The linear read with a_i from the unit's own nonlinearity and
+    K = n is the block exactly (error 0).
+    So the operator of stage (a) should be the linear read; the softmax one stays as the
+    prior-null control. (PROVED by the convexity of the weights; owner question Q4.)
+
+4.10 The fidelity budget. For any read, by the triangle inequality, with every term taken
+    relative to the norm of the block's own output,
+        e_read <= e_fit + e_search + e_quant
+    (fit: the table against the block; search: active features the selection missed;
+    quant: the atoms' precision). A bound eps must be split across the three before a run.
+    "Equal fidelity" in the kill line also needs its comparator named. The cheapest way to
+    cut the block's bytes is fewer bits: the 4-bit block is 0.529 of the 8-bit block's
+    bytes (0.5625 / 1.0625) at an error the repository can measure on its two checkpoints.
+    A read that is beaten by that point saves nothing a quantiser does not. (Q3.)
+
+4.11 Hypotheses and falsifiers.
+    H-TC-0 (the idea as stated). A transcoder at a published width, read by a dense soft
+      top-k, reads fewer bytes than the block at the fidelity bound.
+      KILLED by 4.4 for every m + k >= 10,752 (c / c_a): every 16 x, 32 x and wider table,
+      every Qwen-family transcoder listed in 3.4, and 8 x unless the atoms cost no more per
+      element than the block. No run is owed. Recorded as the result of this cycle.
+    H-TC-1 (survives; narrow). Some read that scans at most n key rows (the gate rows of
+      the block's own units, or a fitted single-key table with m <= n) reaches the bound
+      eps at the 95th percentile on held-out hidden states with k <= n/2.
+      Bound: it reads at most (n + 2k) d c <= (2/3) B_ff, so it can save between 1/3 and
+      2/3 of the block: 11.7% to 23.4% of the step, never more.
+      Falsifier: at k = n/2 it misses eps in more than the owner's count of layers, or the
+      precision control (4.10) or a context-free pruned block of the same bytes is no worse.
+      Prior, EXTERNAL: passes on 7B models at 50% (3.8); fails at k near 64 (3.4); a 0.8B
+      model has less slack (not verified by any source opened).
+    H-TC-2 (survives; wide; not buildable today). A table with m above the line behind an
+      index with P + k + I/(d c_a) under the line and e_search inside the budget.
+      Falsifier: 4.8's condition, checked by arithmetic before any run, then recall.
+      Prior: no published index; routing is worst on this site; hashing has rho near 0.9.
+
+4.12 The verdict. The bound forbids the target with a dense key scan at every published
+    width but the narrowest, and caps the narrowest at 8% of the step. For the idea to
+    survive at 16 x or more, an index over keys must exist that touches fewer than about
+    10,000 rows' worth of bytes a token INCLUDING itself and still returns the features
+    that carry the output; none is published. What can be tested honestly now is H-TC-1,
+    where the keys are the block's own gate rows and the question is only how small k can
+    be at eps, with a fitted linear correction as the one fitted arm (3.4).
+
+
+5. NEAREST NEIGHBOURS, AND WHERE THE LAST ENGINEERING WINS CAME FROM
+
+  neighbour                  what it does                    where its win came from
+  CATS (3.8)                 gate-threshold top-k over the   scoring on ONE of two key
+                             block's own units               matrices, and a kernel that
+                                                             never loads unselected rows
+  Deja Vu (3.9)              predicts the active set per     a cheap predictor in place of
+                             layer                           the full scan; a 175B model
+  Sparsified blocks (3.4)    top-k units by coefficient,     a trained linear correction and
+                             then a small fitted map         a skip path, not a wider table
+  Skip transcoders (3.3)     dense linear path beside the    the linear part of the block is
+                             sparse one                      cheap to carry densely (d rows)
+  Switch dictionaries (3.10) one of N experts per input      routing cuts the scan by N; it
+                                                             pays in fidelity on FF outputs
+  Cross-layer (3.5)          one feature writes many layers  fewer, deeper features; value
+                                                             bytes multiply with depth
+  LIT-A-SPEC-37 (in repo)    index in place of the output    a small model with a large
+                             multiply; approximate           vocabulary; the repository keeps
+                                                             the exact form (K-9) instead
+  LIT-A-SPEC-18 (in repo)    hashed lookup tables added to   addresses from token ids, so
+                             the residual, trained in        rows are fetched ahead of use
+  Quantisation (in repo)     8-bit to 4-bit checkpoints      0.529 of the bytes for every
+                                                             matrix; the lever to beat
+
+  Read together (INFERRED): no published win came from a wider dictionary read densely.
+  Wins came from (1) scoring on fewer bytes than the key table, (2) not loading what was
+  not selected, (3) a dense linear path for the linear part, (4) fewer bits. The transcoder
+  literature optimises explanation per feature and pays for it in scan bytes; the
+  efficiency literature optimises bytes and keeps the block's own units.
+
+
+6. PREDICTED NEXT 2 TO 5 STEPS (what the wins of part 5 point at; none is built)
+
+  P1 Selection apart from evaluation, at two precisions. Scan a coarse copy of the gate
+     rows (1 or 2 bits an element), re-score a short candidate list at full precision,
+     evaluate only those units. Arithmetic: a 1-bit scan of n rows is 458,752 B, 7.4% of
+     the 4-bit block; with P = 2k candidates and k = n/4 the read is 40.7% of the block
+     against 50.0% for the full-precision gate scan. Prediction: the next published gain
+     on gated blocks is here, and its limit is recall of the coarse scan.
+  P2 Neuron-anchored tables. Dictionaries initialised from, or tied to, the block's units
+     with a small fitted correction (linear, then low rank), as 3.4 points to. In this
+     repository's terms: class W atoms for the keys, one small fitted payload a block.
+  P3 Unit records as the storage form. Gate row, up row and value row of a unit laid
+     together, value rows transposed and re-quantised once, so a kept unit is one
+     contiguous read; the repository's weight-stationary row kernel (FX-1) is the neighbour
+     on the kernel side. This is what turns a count of rows into bytes not read (4.6).
+  P4 Routed or predicted selection for wide tables, only if P1's recall fails: top-p
+     routing in place of top-1 to stop duplication, or a low-rank predictor (4.8).
+  P5 Reuse of the active set across adjacent tokens. No source opened supports or refutes
+     it. OPEN; named so it is not mistaken for a result.
+
+
+7. RISKS, CONTROLS, KILL LINE
+
+7.1 Risks.
+    R1  Policy. A transcoder fit uses an optimizer; A1, PR-DECOUPLE-1 and the Q22 ruling
+        say none. Until Q1 is answered only unfitted and closed-form arms can run.
+    R2  Lossy class. The read changes tokens. Q12 is not open; stage (b) judges agreement.
+    R3  Depth. Errors compound (3.5: about half the top tokens at ten million features).
+        A pass at one block says nothing about 24.
+    R4  Small model. Every fidelity number in part 3 is from 120M to 27B models other than
+        the served one; the activation-sparsity results are from 7B and up. OPEN here.
+    R5  Layout (4.6). Without a transposed value store the sparse read saves nothing.
+    R6  Precision. No source opened reports a transcoder stored at 4 or 8 bits. e_quant of
+        the atoms is unmeasured in anything read here.
+    R7  The meter. Counting only the k winning keys (the wording of PR-DECOUPLE-1, and what
+        `bytes_read_per_token_indexed` returns) would pass a dense scan through the kill
+        line. The count must come from the code path that touched the rows.
+    R8  Two error scales. Published work reports unexplained variance and loss; the block
+        of section 6 reports a relative L2 error. They are not interchangeable.
+    R9  Bytes are not time (4.7). No time is claimed anywhere on this card.
+    R10 No tap of block inputs and outputs exists (M6), so no arm can be scored yet.
+
+7.2 Controls every sitting carries.
+    C1  FULL: the block itself through the same code path with all units kept: error 0 and
+        bytes equal to 4.2's figure, or the sitting is void.
+    C2  RANDOM-k: the same k, units drawn by a seeded permutation. Selection must beat it.
+    C3  STATIC-k: the same k units for every token (context-free pruning). If it reaches
+        eps, the block is simply too wide and no contextual read or mind is needed.
+    C4  PRECISION: the 4-bit block against the 8-bit block on the same hidden states, at
+        0.529 of the bytes. A read must not be dominated by it.
+    C5  SOFTMAX: the PR-DECOUPLE-1 operator on the same atoms, the prior-null family.
+    C6  METER: counted bytes equal the closed form for every arm.
+
+7.3 Kill line. Already applied: H-TC-0 is killed by 4.4. For what survives, per teacher and
+    per block: "no gain" if no arm under the byte line reaches eps at the 95th percentile on
+    held-out states, or if C3 or C4 reaches the same error at no more bytes. An arm above
+    the byte line is not run; arithmetic has already answered it.
+
+
+8. OPEN QUESTIONS FOR THE OWNER
+
+  Q1 Is fitting atoms by gradient descent on the teacher's own activations (no labels, no
+     text objective) inside "distillation, no corpus training", or is it the training the
+     Q22 ruling excludes? If excluded: is a closed-form least-squares fit of a d x d output
+     map, or of value rows, admissible?
+  Q2 The fidelity bound eps and its scale: the 95th-percentile relative error of
+     PR-DECOUPLE-1, or loss and token agreement as the literature reports?
+  Q3 Does the kill line compare the read with the block as stored, or with the cheapest
+     read of the block's own weights at the same error, fewer bits included? This card
+     recommends the second (4.10).
+  Q4 May stage (a)'s operator become the linear read, with the softmax read kept as a
+     control (4.9)? And for a gated unit, which rows are its keys: gate, up, or both (M4)?
+  Q5 May a lossy feed-forward read be measured before Q12 opens the lossy class, as a
+     measurement that enables nothing on the served path?
+  Q6 A fitted feature is not "a row of a frozen checkpoint". A new atom class, or a payload
+     kind of W with the fit's commit and data digest in its receipt?
+  Q7 May the mind hold a transposed, re-quantised copy of down_proj as a derived payload
+     (a re-mint with its own digest), which 4.6 shows a sparse read needs?
+  Q8 If a fit is admitted: where it runs (the Kaggle T4 path exists; the M1 does not
+     train) and on which committed prompt set.
+  Q9 PR-DECOUPLE-1 names the 8-bit checkpoint as the first teacher; the byte lines differ
+     by precision (4.4). Which precision is the reference for the kill line?
+
+
+SOURCES (opened 2026-12-23)
+  Geva et al. 2021, Transformer Feed-Forward Layers Are Key-Value Memories
+      https://arxiv.org/abs/2012.14913
+  Dunefsky, Chlenski, Nanda 2024, Transcoders Find Interpretable LLM Feature Circuits
+      https://arxiv.org/abs/2406.11944  (HTML: https://arxiv.org/html/2406.11944)
+  Paulo, Shabalin, Belrose 2025, Transcoders Beat Sparse Autoencoders for Interpretability
+      https://arxiv.org/abs/2501.18823  (HTML: https://arxiv.org/html/2501.18823v2)
+  Shabalin, Piotrowski 2026, Comparing Sparsified MLPs and Transcoders: Many Transcoder
+      Features Are Neurons in Disguise
+      https://arxiv.org/abs/2610.24521  (HTML: https://arxiv.org/html/2610.24521v1)
+  Ameisen et al. 2025, Circuit Tracing: Revealing Computational Graphs in Language Models
+      https://transformer-circuits.pub/2025/attribution-graphs/methods.html
+  Lindsey et al. 2024, Sparse Crosscoders for Cross-Layer Features and Model Diffing
+      https://transformer-circuits.pub/2024/crosscoders/index.html
+  Gao et al. 2024, Scaling and evaluating sparse autoencoders
+      https://arxiv.org/abs/2406.04093
+  Lee et al. 2024, CATS: Contextually-Aware Thresholding for Sparsity in Large Language
+      Models  https://arxiv.org/abs/2404.08763  (HTML: https://arxiv.org/html/2404.08763v4)
+  Liu et al. 2023, Deja Vu: Contextual Sparsity for Efficient LLMs at Inference Time
+      https://arxiv.org/abs/2310.17157
+  Mudide et al. 2024, Efficient Dictionary Learning with Switch Sparse Autoencoders
+      https://arxiv.org/abs/2410.08201  (HTML: https://arxiv.org/html/2410.08201v2)
+  Chen et al. 2019, SLIDE: In Defense of Smart Algorithms over Hardware Acceleration for
+      Large-Scale Deep Learning Systems  https://arxiv.org/abs/1903.03129
+
+
+9. ADDED BY THE THREAD THAT BUILT TC-0 (2026-12-23; parts 1 to 8 above are the research
+   agent's and are unchanged)
+
+9.1 Where the companion files are. packet.txt is evidence/review/tc-0-packet.txt, as issued.
+    prereg.txt (PR-FFREAD-1) is evidence/review/tc-prereg-draft.txt: a draft file, not a
+    block of ONE_MIND section 6. It needs the block tap of TC-1 and the owner's answer to
+    Q1 (is a fitted table allowed at all) before it can be anything else.
+
+9.2 The arithmetic of the bound is now computed by code and pinned by a test
+    (crates/om-torus/tests/ff_read.rs, the_cost_pins_are_the_checkpoints): 6,193,152 and
+    11,698,176 bytes a block, 148,635,648 for 24 blocks, 4,128,768 for a gate-selected half
+    (two thirds of the block), and the break-even widths 10,647, 5,616, 2,956, 10,666 and
+    20,171. They are this card's figures. Nothing about any model is measured by it.
+
+9.3 What the build did differently from the packet: evidence/review/tc-audit.txt.

@@ -35,6 +35,7 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | D-2 block kernel | Built, not served: the toroidal score with a conjunction order `b` (pairs multiplied inside blocks, blocks summed), exact features, bit-equal to the pair kernel at `b = 1`. No measurement on a model; PR-BLOCK-1 is a draft. | ONE_MIND §3.7.11 |
 | Phase address for memory (helix) | Offline tool only: `om-reuse helix0` counts what a phase key (step of the session, act of the call) could add to recency, popularity and text before any phase arm exists. One development run, where the step phase is not shown. PR-MEM-2E is a draft; the run that decides is owed. | ONE_MIND §3.5.5 |
 | Clock as an instrument | Built, not wired: a content-driven push on the clock's offset and window readings of any series. The early-warning reading of it is closed by a bound (the offset cannot beat the series it is computed from). No run log read. | ONE_MIND §3.7.12 |
+| Feed-forward byte meter | Built, not wired: the gated feed-forward block as rows per unit, linear top-k reads over it, and a count of the rows each read touched. Minting the mind with transcoders is closed by the arithmetic it pins (a transcoder's key scan reads more bytes than the block). Nothing trained, no block tapped. | ONE_MIND §3.7.13 |
 
 Full ledger: ONE_MIND §9. Preregistrations: §6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
 <!-- /block:status -->
