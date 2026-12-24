@@ -38,6 +38,18 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
+# Test speed (ONE_MIND §3.3.1). The dev and test profiles keep debug assertions and overflow
+# checks; only code generation changes, and only for sha2 and om-engine-sys, whose build script
+# compiles native/rt's reference executor: the slow tests spend most of their time in the two.
+# Numbers and the arms that lost are in §3.3.1. Rust never fuses or reassociates floats at any
+# opt-level. The C++ compiler may fuse a*b+c where the target has FMA by default (arm64; not
+# x86-64, which CI uses): the pinned math is written so nothing is left to fuse (om-pmath).
+[profile.dev.package.sha2]
+opt-level = 1
+
+[profile.dev.package.om-engine-sys]
+opt-level = 1
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

@@ -486,6 +486,47 @@ Moving a record never changes its bytes: encodings, magic strings and recorded t
 
 Not allowed anywhere: files named after a packet or a session (`p2-21.md`, `notes.md`, `TODO`), scratch output, build products, a second copy of a source file outside `sandbox/`, a branch left open after its work is on `main`. The `<record>` folder name is the same under `sandbox/`, `evidence/intake/` and `evidence/review/`.
 
+#### 3.3.1 The crates in four parts, and how they are refactored (2026-12-24)
+
+Owner, 2026-12-24: refactor "with not just a parity, but established gain"; smaller crates, cleaner upgrades, faster tests; and, on the crate graph, "there has to be a way to refactor and condense this".
+
+**The parts.** `scripts/checks/crate_domains.toml` puts every crate in one part and says which parts its shipped code may use. At main c826747 (28 crates, 234,177 source lines, 78 normal dependencies, 24 of them on `om-ir`):
+
+| Part | Crates | Source lines | May use |
+|---|---|---|---|
+| base | `om-ir` | 1,794 | nothing |
+| engine | 14 | 107,695 | base |
+| harness | 10 | 107,898 | base |
+| tools | 3 | 16,790 | base, engine, harness |
+
+The engine and the harness have no normal dependency on each other. One dev-dependency crosses (`om-harness-model` on `om-server`, for tests); dev-dependencies are not restricted. `scripts/checks/crate_map.py` refuses a crate in no part or in two, and a normal dependency its part may not have. The gate's scope job runs it, writes the map (inventory, parts, graph, one situation report a crate) to the run summary and keeps the data as the `crate-map` artifact. The map is not committed: a copy would be stale after the next edit.
+
+**Gate for every cut.** *Parity:* the tests that exist before the cut pass after it, same count, none ignored or weakened; encodings, digests and recorded texts are byte-identical. *Gain:* the change names one number before it starts (lines behind a crate's edge, crates retested by an edit, test seconds) and reports it before and after. A cut whose number does not improve is reverted and recorded here.
+
+**Result 1: test speed.** `sha2` and `om-engine-sys` are built at opt-level 1 in the dev profile. Cloud Linux, 4 cores, build excluded except in the first row; one run for the first two arms, two for the kept one (both shown); "all third-party" is every non-workspace crate plus `om-engine-sys`:
+
+| | before | all third-party | `sha2` + `om-engine-sys` (kept) |
+|---|---|---|---|
+| cold build, workspace, all targets | 100 s | 110 s | 92 s |
+| `om-drive` tests (239 passed, 3 ignored before and after) | 111.5 s | 57 s | 58.4 s, 41.7 s |
+| `om-harness-mcp` tests | 45 s | 12 s | 7.1 s, 4.0 s |
+| `om-code` tests | 22 s | 17 s | 21.3 s, 20.6 s |
+
+The two rounds of the kept arm differ by up to 1.8 times, so the claim is only what clears that: `om-drive` and `om-harness-mcp` are faster, and `om-code` and the cold build are not claimed. The whole workspace at opt-level 1 was rejected: its build took 285 s against 109 s in the same comparison. The CI baseline is run 51356053526: 450.7 s of test run time over 186 test binaries, 2,941 tests.
+
+**Next cuts, in order, each with its number and kill line (written before the work).**
+
+| Cut | Evidence | Number | Kill line |
+|---|---|---|---|
+| `om_harness::ir` to a types crate | 26,606 lines that name nothing else in the crate | lines of `om-harness`; dependents that still need all of it | no dependent can drop `om-harness` and its test time does not fall |
+| `om_harness::coord` to its own crate | 6.4k lines, used only by `om-harness-model` | crates retested by a `coord` edit | the count does not fall |
+| JSON out of `om-harness-mcp` | `om-hosted` uses that crate only for `json` | dependencies of `om-hosted` | the dependency stays |
+| one SHA-256 function, one hex printer | 13 and 26 definitions outside tests; `Digest32` already prints itself as hex | definitions | any digest or printed byte changes |
+| `om-server` through `om-drive` | 11 of the 13 other engine crates are direct dependencies | direct dependencies of `om-server` | `om-drive` only re-exports and holds no interface |
+| links of one or two names | 11 links besides those to `om-ir` | links | the name's new home gains more dependents than the link removed |
+
+The first three wait for pull requests 205 and 206, which change the same files.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
