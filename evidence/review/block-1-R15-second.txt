@@ -1,0 +1,245 @@
+REVIEW (R15), SECOND READ: packet BLOCK-1, om-torus::block after its first review, at commit
+960d9468 (the fix; compared with fb5937f6). Date 2026-12-23. The reviewer wrote none of it and is
+not the first reviewer. Read in the worktree review/block2, where nothing was edited; faults and
+experiments ran in two scratch clones. Nothing here trains a model or measures quality.
+
+VERDICT: REJECT.
+F1 and F2 are blocking: the first review's F1 is narrowed and not closed. A state that new(),
+start_q(), push() and readout() all accept can still read far outside the hull of its values with
+no refusal, at the ordinary floor 1e-3, in both paths. The cause is one thing the rule does not
+count: the number of pushes. For states of 1 to 8 keys the rule holds, with margin.
+F4 blocks the freeze of PR-BLOCK-1, not a merge.
+
+Counts: 9 findings (2 blocking, 1 blocks the freeze, 3 should fix, 3 notes). 26 unit tests and 3
+vector tests in the module, 176 in the crate, all pass at 960d9468. 24 new faults planted, 20
+caught, 4 survive. The first review's six survivors and M4, re-planted in my wording: all caught.
+
+-------------------------------------------------------------------------------------------------
+PART 1  FINDINGS
+
+F1 (BLOCKING). Q32.31: the error grows with the number of pushes; the line does not.
+  Where. crates/om-torus/src/block.rs:41-49 ("keeps an absolute error ... Above it the readout
+  stays within 2^-9 of the hull"), :244-247 (q_line), :462-497 (push), :519-540 (readout_q);
+  ONE_MIND.md 3.7.11 "As built".
+  What. kernel::mul shifts right, which rounds toward minus infinity. Every push loses up to one
+  unit in every slot of z and up to two in s (for |v| <= 1), and a leak loses one more per slot
+  per push, also when the pushed weight is 0. The losses share a sign, so they
+  add up as N, not as sqrt(N). q_line() has no N in it. The tests push one key or four.
+  How I know. Public API, query at exact reversal unless said. "tol" is the asserted 2^-9.
+  a. All keys hold the value 0.7, so the hull is a point. (4,2), P=2, eps 1e-3, leak 0, total
+     weight 1.5: 1,000 keys read 0.6863 (7 tol); 10,000 read 0.5442 (80 tol); 100,000 read
+     -0.3808 (553 tol). No refusal.
+  b. Smallest run found outside tol at eps 1e-3, total weight 1.5: 192 keys at (4,2), 256 at
+     (2,3) and (8,1), 64 at (12,1), 2,048 at (1,2). At the edge floor: 24 at (1,2), 32 at (8,1).
+     At total weight 10 it takes about 8 times as many.
+  c. Distinct keys within 0.05 rad of reversal, eps 1e-3, total weight 1.5: outside tol in 3 of
+     40 states at (4,2) with 256 keys, 11 of 40 at (8,1) with 1,024, 7 of 12 at (4,2) with
+     4,096 (worst 6.2e-2). With total weight 4,096 (weights near 1): none.
+  d. Decay. (1,2), eps 1e-3, leak 2^-12: one key of weight 1 and value 0.7, then 17,408 keys of
+     weight 0, reads 0.5328 (86 tol). At leak 2^-10, 0.6598; at 2^-14, 0.1015.
+  e. Two values. (1,2), leak 2^-14, 131,072 keys of weight 1e-6, values 0.25 and 0.75 in turn:
+     reads -0.633.
+  Smallest fix. Keep the push count in the state and scale the line by it. By Cauchy-Schwarz the
+  loss is at most about 2 N S units, S = (P/b) (2n+1)^(b/2) 2^(nb/2). I tried the line times
+  max(1, 4 N / (2n+1)^(b/2)) at leak 0 on 780 readable states, 1.6e1 to 4.1e3 keys: 52 were
+  outside tol and none of them passed; 432 sound states were kept and 296 sound ones refused.
+  With a leak, N is min(N, 1/leak), and a push of weight 0 counts. I did not test that part.
+  Rounding to nearest in mul would also cut the drift, but it moves the pinned words and
+  kernel.rs. Add the four tests of review2_hull.rs (Part 2).
+
+F2 (BLOCKING). f64: the same omission.
+  Where. block.rs:36-40 ("a relative error, measured at about 2^-53 (P/b) 2^(nb) for each unit of
+  stored weight. ... Above it the readout stays within 2^-12"), :176-180, :381-403.
+  What. Repeated equal keys round the same way at each addition, so the error again grows about
+  as N. Distinct keys give a random walk, about sqrt(N). new() cannot know N and readout()
+  does not look.
+  How I know. One value 0.7, exact reversal, leak 0, tol = 2^-12:
+  a. (14,2), P=2, eps 1e-3, weight 0.3 each: 1,000 equal keys 4 tol, 10,000 52 tol (reads
+     0.7090), 100,000 482 tol (reads 0.7823).
+  b. At the edge floor: (1,2) with 100 keys 3.9 tol, 1,000 32 tol, 100,000 reads 0.1129.
+  c. Leak 2^-16, (14,2), eps 1e-3: reads 0.5627 (804 tol). Leak 2^-8 already gives 5 tol.
+  d. Distinct keys, eps 1e-3, (28,1): 1 of 40 states over at 1,024 keys, 3 of 12 at 4,096. At
+     the edge floor (4,2), (28,1) and (4,1) with P=126 go over in 7, 6 and 9 of 12 states at
+     4,096 keys of total weight 1.5.
+  e. Where eps is far above the edge the path is sound: (4,2) at 1e-3 with 100,000 equal keys is
+     off by 1.8e-7.
+  Smallest fix. The same count: at readout refuse unless eps carries N (or 1/leak) times the
+  present error term, or use compensated sums, or state and enforce a largest N. Not tested.
+
+F3 (should fix). f64: large phases and subnormal weights leave the hull or return Sign.
+  Where. block.rs:269-277 (check_phases asks only for finite), :86-88, :399; kernel.rs:342 (phi
+  forms m*theta in f64).
+  What. m*theta is rounded by about |m theta| 2^-53, differently for each m, so the features no
+  longer lie on the curve and the computed K can be negative by far more than the floor.
+  How I know. Two keys of weight 1, values 1 and 0, one near reversal. (28,1), eps 1e-3:
+  phases below 1e4 none over; below 1e5, 12 of 2,000 over (worst 0.38); below 1e6, 155 of 2,000
+  over (worst 85) and 316 Sign. (8,1) at the edge floor: 24 of 2,000 over below 1e5. (4,2) and
+  (14,2) showed none in the same draws. Q32.31 showed none up to 1e8 with one key.
+  Phases of position times frequency reach 1e5 when they are not reduced.
+  Also: (4,2), leak 0.5, one key of weight 1 then 1,060 keys of weight 0 reads 0.889 for a stored
+  0.7, and after 1,070 reads -0.333; a single key of weight 1e-318 is off by 71 tol.
+  Smallest fix. Refuse a phase above a stated bound (or say the caller must reduce it and check
+  it), and refuse a readout whose eps*w is below a stated multiple of f64::MIN_POSITIVE.
+
+F4 (BLOCKS THE FREEZE). PR-BLOCK-1 revision 2: the decision measure cannot see interaction.
+  Where. ONE_MIND.md:4485-4507, Arms, Measures, Gates, Decision rule.
+  a. Spearman depends on ranks only. A softmax head's weights are a monotone function of
+     q.k = sum over pairs of |q_p||k_p| cos(Delta_p), which is a sum over pairs. So every head the
+     draft would read is, in ranks, a head with no interaction. D(A2) > D(A1) can then only say
+     that (1+cos)^4 bends more than A2 does. The interaction is in the weights, not the ranks.
+  b. REF is A7. exp(beta sum cos) has the ranks of sum (1 + cos) for every beta > 0. "One beta
+     chosen to maximise the decision measure" has no maximum, and headroom D(REF) - D(A1) is
+     D(A7) - D(A1). In my runs D(A7) and D(REF) agree to the digits printed at beta 0.1 and 2.
+  c. The rule fires on heads with no conjunction. Constructed head sum (1 + cos), 126 pairs, 300
+     positions, 64 to 255 keys, offsets of sd 0.6 to 0.7 rad: median D is A1 0.963, A2 0.992,
+     A8 0.979; A2 > A1 in 300 of 300, A2 > A8 in 300 of 300, SHUF < A1 in 300 of 300. A
+     phase-only softmax head gives the same. With sd 0.9 to 1.0: 0.920, 0.969, 0.951. With
+     independent uniform phases it reverses (A1 0.878, A2 0.782). Only the owner's threshold
+     stands between that and H-BLOCK-1.
+  d. Gate 1 cannot fail. NULL-ADD is A1's own score, so D(A1) = 1 by construction. It finds a
+     broken reader, not a bad measure. An additive head of another degree is the null that
+     matters (c), and A7, the arm that wins it, is not in the rule.
+  e. There is no positive control: no constructed head with a conjunction that A2 must win.
+  f. The falsifier asks for an interval at or below 0 on every head of every layer. Heads whose
+     interval straddles 0 stop it, and with no true difference about 1 head in 40 is above 0 by
+     chance. A real null therefore ends UNDETERMINED. No correction for the number of heads and
+     layers is stated, and D(A2) - D(A8) has no interval.
+  What holds. 126 pairs divide by 1, 2 and 3; the feature counts 9, 9, 4.5, 5, 12.5, 13 P' are
+  right (A7 is 3, A8 is 7); new() accepts every arm at 1e-3 (largest edge 1.5e-8, A6); the
+  state formula, the SHUF and PERM descriptions and the UNDETERMINED zone read correctly.
+  P' = 126 is fixed in the text while P is read at the sitting; say what happens if P < 126.
+  Smallest fix. Decide on a distance between the two normalised weight vectors; require A2 to
+  beat the best of all b = 1 arms (A1, A4, A6, A7, A8), not A1; nulls from additive heads of
+  degree 1, 2 and 4; a positive control from a b = 3 head; a falsifier that can be met, such as
+  a share of heads. In my runs total variation gives A2 0 on its own head and A1 0.002 to
+  0.071, but on the degree 1 head at sd 0.4 to 0.5 it still puts A2 (0.007) ahead of A1
+  (0.008), with A8 at 0.005, which is why the best b = 1 arm must be the comparison. I did not
+  validate a full replacement.
+
+F5 (should fix). Four planted faults survive (Part 3); the line at the read is barely pinned.
+  Where. block.rs:1398; the light state at the edge has 0.01 of the line, so a line 8 times too
+  low still refuses it (S10).
+  Smallest fix. (S10) at the edge floor a key of weight 0.5 at reversal is Resolution. (S6) a
+  floor at the one-block edge is refused by start_q at 8 blocks. (S9) set a state whose Z equals
+  the line and assert it is read. (S16) f64, n = 2, weight 1.5e308 at phase 0 is Overflow: w is
+  finite and z is not.
+
+F6 (should fix). In Q32.31 Sign is an ordinary outcome, and its text says it cannot happen.
+  Where. block.rs:86-88 ("The floor rule is meant to make this unreachable; it is a fault"),
+  :528-533.
+  How I know. One key of weight 1e-5 at exact reversal, eps 1e-3: Sign in 199 of 200 at (4,2) and
+  134 of 200 at (12,1). In my wide search 15,041 of 258,791 states gave Sign. It is the same loss
+  as Resolution, seen on the other side of 0. The refusal is right; the name misleads.
+  Smallest fix. Test the line first in readout_q, or correct the sentence for Q32.31.
+
+F7 (note). "Could carry one unit of weight over the line" is not met at the edge.
+  Where. block.rs:46-47 and :249-251; the test comment that states of unit weight are never
+  refused; the response, "no state of unit weight refused".
+  How I know. At start_q's smallest floor a key of weight exactly 1 at exact reversal is refused
+  in 199 of 200 states at (1,2), 200 at (4,2), (2,3) and (1,7), 90 at (8,1). The author's
+  weights there are 1.0 to 2.0, drawn, so they never sit at 1.
+  Smallest fix. Ask start_q for twice the line, or say "somewhat more than one unit".
+
+F8 (note). The rule refuses states that were fine, and the code and 3.7.11 do not say so.
+  How I know. The old path at eps 1e-3 with one key of weight 1, 200 states each: worst error
+  8.1e-5 at (5,2), 1.6e-4 at (6,2), 3.9e-4 at (8,2), 3.2e-4 at (16,1), 2.9e-4 at (2,4), 3.4e-4 at
+  (1,6). All are inside 2^-9 and all are now refused by start_q. The first real failures are at
+  (12,2) and (24,1). In f64 (15,2) and (30,1) were inside tol and are refused; (18,2) was not.
+  In random states accepted before, 7,405 of 26,993 readouts now refused had agreed with f64 to
+  2^-9. The response admits it for Q32.31 at high degree; block.rs and 3.7.11 only say what
+  holds above the line. With F1 open this slack is also what hides the push count.
+  Smallest fix. One sentence in block.rs and in 3.7.11.
+
+F9 (note). Counts and stale text.
+  a. ONE_MIND 3.7.11 and the response: 17 and 15 settings, 3,400 and 3,000 states. The tests
+     print 16 and 16, so 3,200 and 3,200. The worst values 5.3e-5 and 4.6e-4 reproduce.
+  b. crate_limits.toml: "583 of those test lines came with the fix". The diff adds 481 lines to
+     the tests and 152 to the code. The total (1,043) is right.
+  c. evidence/review/block-r22.txt 3.4 still states H-BLOCK-1 on the top 8 keys, the measure that
+     revision 2 dropped, with revision 1's falsifier.
+
+-------------------------------------------------------------------------------------------------
+PART 2  THE QUESTIONS ASKED
+
+1. Margin on short states (1 to 8 keys), random over every accepted (n, b), up to 512 blocks in
+   f64 and 64 in Q32.31, spreads 0 to 0.6 rad, weights 1e-8 to 1e2, values to 1e6, leak 0:
+     f64     462,674 states, none over 2^-12, none refused; worst 1.08e-4 at (1,1), P = 1, one
+             key, edge floor. Margin 2.3 (the record says 5.3e-5).
+     Q32.31  258,791 states, none over 2^-9; worst 4.9e-4 at (1,2), P = 16. Margin 4.0.
+   On long runs, large phases and subnormal weights the constants do not hold (F1 to F3).
+   Worst found, Q32.31: 1.08 from the hull (F1 a, 100,000 keys).
+   Worst found, f64, ordinary phases: 0.84 of the value (F2 b, 100,000 keys, edge floor); at eps
+   1e-3, 0.12 with no leak and 0.20 with one. Large phases: 450 at (28,1), eps 4.9e-4.
+2. Conservative by up to about 24 times in Q32.31; not said in the code (F8).
+3. Answers unchanged. 248,704 random kernels against fb5937f6 (128,791 now refused by new):
+   1,423,967 f64 readouts bit-equal, 495,780 Q32.31 pushes with equal words, 286,056 Q32.31
+   readouts equal, 26,993 answers now refused, 0 different. kernel.rs, om-fixed, om-ir and the
+   vector file are unchanged between the commits.
+4. The response. True as far as I checked: F2, F3 (all six), F4, F6, F7, F8 except the counts,
+   F9. Not true, or not true as worded:
+     - F1 "ACCEPTED AND FIXED": not for long runs (F1, F2).
+     - F1 "Q32.31's error is absolute, whatever the stored weight": per push only.
+     - F1 "no state of unit weight refused": of the drawn weights only (F7).
+     - F1 "17 settings", "15 settings": 16 and 16 (F9 a).
+     - F5 a, the Spearman correlation as the answer to a measure that does not see interaction:
+       the text was changed as described, and the new measure does not see it either (F4).
+   Not checked: "First attempt" floors 4.6e-4 and 1.61. At (12,2) the unguarded path was wrong
+   in 27 of 200 of my draws; the author says 20 of his.
+5. Part 3.
+6. Buildable, not sound, not fit to freeze (F4).
+
+WHAT I RAN
+  cargo test -p om-torus (scratch clone), block::tests in the worktree with its own target
+  directory; clippy -D warnings and fmt --check, exit 0; check_readme.py, check_crate_limits.py,
+  OK. The worktree is clean after all of it.
+  Probes in staging/block/review2-scratch/crates/om-torus/examples: r2_directed.rs, r2_search.rs,
+  r2_compare.rs (with block_old.rs, the module of fb5937f6), r2_final.rs, r2_prereg.rs,
+  r2_prereg2.rs. Outputs in staging/block/r2_*.txt.
+  staging/block/review2_hull.rs: four integration tests, public API only, one each for F1 a,
+  F1 d, F2 a and F3. All four fail at 960d9468.
+  A slip of mine, for the record: my two clones first shared a target directory and cargo ran a
+  mutant's binary in the wrong clone. The mutants and the baseline were run again apart; the
+  results here are from the second run.
+
+-------------------------------------------------------------------------------------------------
+PART 3  PLANTED FAULTS (block.rs alone, one at a time, `cargo test -p om-torus block`, file
+        restored after each)
+
+S1  new(): f64 Resolution refusal removed                      caught
+S2  F64_GUARD_BITS 14 to 13                                    caught
+S3  Q_GUARD_BITS 10 to 9                                       caught
+S4  new(): eps < edge becomes <=                               caught
+S5  new(): block count dropped from the rule                   caught
+S6  q_line(): block count dropped                              SURVIVED
+S7  readout_q: line refusal removed                            caught
+S8  readout_q: line and sign checks swapped                    caught
+S9  readout_q: Z < line becomes <=                             SURVIVED
+S10 readout_q: line 8 times lower at the read only             SURVIVED
+S11 start_q: floor check removed                               caught
+S12 start_q: leak check removed                                caught
+S13 push, Q32.31: vanishing weight accepted                    caught
+S14 push, Q32.31: z assigned before w and wv are checked (M4)  caught
+S15 push, f64: state assigned before the finite check          caught
+S16 push, f64: z and s not checked for finiteness              SURVIVED
+S17 readout, f64: non-finite refusal removed                   caught
+S18 readout, f64: Sign refusal removed                         caught
+S19 readout_q: quotient saturates again                        caught
+S20 readout_q: kernel guard removed                            caught
+S21 new(): peak uses n, not n*b                                caught
+S22 q_line(): ceil(nb/2) becomes floor                         caught
+S23 q_line(): width dropped                                    caught
+S24 sums(): floor term dropped from the numerator              caught
+20 caught, 4 survive. None of the four is equivalent. First review's R2 to R7, re-planted: six
+of six caught.
+
+-------------------------------------------------------------------------------------------------
+PART 4  WHAT I DID NOT CHECK
+
+- Any model, capture, Metal or MLX code. Linux x86_64 only.
+- The fix proposed in F1 with a leak, and any fix for F2. A proof of either.
+- Pushes above 400,000, order above 7, Q32.31 phases above 1e8.
+- PR-BLOCK-1 on a real head. My heads are constructed, and the size of the effect in F4 c on real
+  phases is unknown; a and b do not depend on them.
+- The proofs of B1 to B7 (upheld by the first review) and the literature entry's sources.
+- om-freeze, gen_index.py's verdict, the workspace beyond om-torus, CI.
+- kernel.rs, which has no resolution rule and, by the same arithmetic, the same drift. Owed.
