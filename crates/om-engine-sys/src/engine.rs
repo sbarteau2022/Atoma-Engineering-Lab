@@ -1,5 +1,5 @@
-//! The engine shell of `native/rt`, bound with the CPU reference executor
-//! (ONE_MIND.md §3.3; packet P2-37).
+//! The engine shell of `native/rt`, bound with the CPU reference executor and,
+//! with the feature `mlx`, the real-weight one (ONE_MIND.md §3.3; packet P2-37).
 //!
 //! Provenance: written in this repository (packet P2-37). It binds the C ABI
 //! of `native/rt`, which is carried under record IR-A-ENG-01 (ONE_MIND.md
@@ -14,7 +14,7 @@
 //! sequence, by [`Engine::run_drafted`] alone (packet U-1).
 //!
 //! The C++ is compiled by `build.rs` from `native/rt` unchanged, without
-//! `RT_TESTING` and without the MLX executor. The engine runs its own worker
+//! `RT_TESTING`. The engine runs its own worker
 //! thread; this binding passes no completion callback and polls
 //! `rt_collect_detail`, which answers `RT_NOT_READY` until the step is done.
 //!
@@ -41,6 +41,7 @@
 //!   invents one.
 
 use crate::abi;
+use crate::ffi::{blank, text};
 use crate::raw::RawModel;
 use crate::weights::WeightsDesc;
 use om_engine_ir::model::{Dtype, ModelDescription};
@@ -74,6 +75,8 @@ pub const COLLECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// `AttnRead::GatherSdpa` is the read.
 pub const PAGED_DECODE_BUILT: bool = cfg!(not(any(om_mlx_cpu, om_mlx_cuda)));
 
+const LATE: &str = "a step was not done in time";
+
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("engine.{site}: {what} ({detail})"))
 }
@@ -94,17 +97,6 @@ fn status_name(status: i32) -> &'static str {
     }
 }
 
-/// The text of an `rt_error`, up to its first NUL.
-fn message(err: &abi::rt_error) -> String {
-    let bytes: Vec<u8> = err
-        .message
-        .iter()
-        .take_while(|c| **c != 0)
-        .map(|c| *c as u8)
-        .collect();
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
 fn engine_error(site: &str, status: i32, err: &abi::rt_error) -> OmError {
     refuse(
         site,
@@ -113,16 +105,9 @@ fn engine_error(site: &str, status: i32, err: &abi::rt_error) -> OmError {
             "status={} ({}), message=\"{}\"",
             status,
             status_name(status),
-            message(err)
+            text(&err.message)
         ),
     )
-}
-
-fn blank_error() -> abi::rt_error {
-    abi::rt_error {
-        status: 0,
-        message: [0; 256],
-    }
 }
 
 /// A page in the engine's pool: its slot and generation.
@@ -273,9 +258,7 @@ impl MoePath {
     }
 }
 
-/// The test arms of the MLX executor. Everything else states `Off`. The
-/// overlapped step, once a K-11 arm, is [`Engine::set_overlap`] (packet S-7b);
-/// the K-10 condense arms and the K-11 CPU head share were removed (DEL-2).
+/// The test arms of the MLX executor. Everything else states `Off`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TestArm {
     Off,
@@ -422,7 +405,7 @@ pub struct StateLease {
 impl StateLease {
     /// The bytes as pieces: end to end they are the snapshot.
     pub fn parts(&mut self) -> Result<Vec<&[u8]>, OmError> {
-        let (mut out, mut err) = (Vec::new(), blank_error());
+        let (mut out, mut err) = (Vec::new(), blank());
         let status = sys::lease_read(&mut self.lease, &mut out, &mut err);
         if status != abi::RT_OK {
             return Err(engine_error("state_lease_read", status, &err));
@@ -828,62 +811,12 @@ struct ResultBuf {
 
 impl ResultBuf {
     fn new(seq_count: usize, token_count: usize, logits_floats: usize) -> ResultBuf {
-        let none = abi::rt_snapshot_ref {
-            index: 0,
-            generation: 0,
-        };
         ResultBuf {
-            seqs: vec![
-                abi::rt_seq_result {
-                    seq_id: 0,
-                    token_offset: 0,
-                    token_count: 0,
-                    accepted_drafts: 0,
-                    status: 0,
-                    snapshot_out: none,
-                };
-                seq_count
-            ],
+            seqs: vec![blank(); seq_count],
             tokens: vec![0; token_count],
             logits: vec![0.0; logits_floats],
-            result: abi::rt_step_result {
-                plan_id: 0,
-                status: 0,
-                seq_count: 0,
-                seqs: std::ptr::null_mut(),
-                seq_capacity: 0,
-                token_capacity: 0,
-                tokens: std::ptr::null_mut(),
-                token_count: 0,
-                reserved: 0,
-                logits: std::ptr::null_mut(),
-                logits_capacity: 0,
-                logits_count: 0,
-                encode_ns: 0,
-                gpu_ns: 0,
-                receipt_sha256: [0; 32],
-            },
-            detail: abi::rt_step_detail {
-                ticket: 0,
-                prev_ticket: 0,
-                submit_ns: 0,
-                start_ns: 0,
-                exec_end_ns: 0,
-                done_ns: 0,
-                collect_ns: 0,
-                gap_ns: 0,
-                prev_callback_ns: 0,
-                submit_cost_ns: 0,
-                receipt_ns: 0,
-                gpu_ns: 0,
-                digest_check_ns: 0,
-                seq_count: 0,
-                failed_seqs: 0,
-                tokens_out: 0,
-                queue_depth: 0,
-                failure: blank_error(),
-                reserved: 0,
-            },
+            result: blank(),
+            detail: blank(),
         }
     }
 }
@@ -894,8 +827,11 @@ mod sys {
 
     use super::{PlanBuf, ResultBuf};
     use crate::abi;
+    use crate::ffi::blank;
     use std::ffi::c_void;
+    use std::io::Write;
     use std::ptr::NonNull;
+    use std::time::{Duration, Instant};
 
     /// The opaque `rt_engine`.
     #[repr(C)]
@@ -910,6 +846,13 @@ mod sys {
     }
 
     type CompleteFn = unsafe extern "C" fn(*mut c_void, u64);
+
+    /// No callback: the engine takes a NULL one. The tests hang the worker in
+    /// theirs.
+    #[cfg(not(test))]
+    const ON_COMPLETE: Option<CompleteFn> = None;
+    #[cfg(test)]
+    const ON_COMPLETE: Option<CompleteFn> = Some(super::wait_tests::stall);
 
     extern "C" {
         fn rt_engine_create(
@@ -1119,15 +1062,65 @@ mod sys {
 
     /// A live engine. Only [`create`] makes one and only `Drop` ends it, so
     /// a value of this type is always a pointer to an engine that exists.
-    pub struct Handle(NonNull<RtEngine>);
+    /// The engine locks for itself, so calls take it by `&`.
+    pub struct Handle {
+        engine: NonNull<RtEngine>,
+        newest_ticket: u64,
+        pub(super) deadline: Duration,
+        /// A step missed the deadline.
+        pub(super) late: bool,
+    }
+
+    impl Handle {
+        fn open(engine: *mut RtEngine) -> Option<Handle> {
+            Some(Handle {
+                engine: NonNull::new(engine)?,
+                newest_ticket: 0,
+                deadline: super::COLLECT_DEADLINE,
+                late: false,
+            })
+        }
+
+        /// Asks `ready` until it holds or the deadline has passed; once a step
+        /// was late it is asked once. It sleeps in between: woken from the
+        /// completion callback the caller was no sooner back (60 us, as long
+        /// as a bare thread wake-up takes there; ESY-7, 2026-12-24).
+        pub fn poll(&mut self, mut ready: impl FnMut(&Handle) -> bool) -> bool {
+            let started = Instant::now();
+            while !ready(self) {
+                if self.late || started.elapsed() >= self.deadline {
+                    self.late = true;
+                    return false;
+                }
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            true
+        }
+    }
 
     impl Drop for Handle {
         fn drop(&mut self) {
-            // SAFETY: the pointer came from a successful `rt_engine_create`,
-            // has not been destroyed (this is the only place that does it,
-            // and `Drop` runs once), and no reference to the engine outlives
-            // this call.
-            unsafe { rt_engine_destroy(self.0.as_ptr()) }
+            // `rt_engine_destroy` joins the worker, so it is called only when
+            // the newest step, which runs last, has ended. Else the engine is
+            // leaked, and with it all the worker may still use: its weights,
+            // pools and copies of the descriptors and plans.
+            let newest = self.newest_ticket;
+            let mut none = ResultBuf::new(0, 0, 0);
+            if !self
+                .poll(|h| collect_detail(h, newest, &mut none, &mut blank()) != abi::RT_NOT_READY)
+            {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "om-engine-sys: step {newest} had not ended at the deadline (deadline_ms={}); its engine is left \
+                     behind, not destroyed: thread, weights, pages and snapshots stay until the process ends",
+                    self.deadline.as_millis()
+                );
+                return;
+            }
+            // SAFETY: the pointer came from a successful create, has not been
+            // destroyed (only this does it, once), and no reference to the
+            // engine outlives this call.
+            unsafe { rt_engine_destroy(self.engine.as_ptr()) }
         }
     }
 
@@ -1150,14 +1143,17 @@ mod sys {
     }
 
     pub fn snapshot_lease(
-        h: &mut Handle,
+        h: &Handle,
         snap: abi::rt_snapshot_ref,
+        lease: &mut Option<Lease>,
         err: &mut abi::rt_error,
-    ) -> (i32, Option<Lease>) {
+    ) -> i32 {
         let (mut out, mut parts) = (std::ptr::null_mut(), 0);
         // SAFETY: `h` is live; the other three are exclusive references.
-        let status = unsafe { rt_snapshot_lease(h.0.as_ptr(), snap, &mut out, &mut parts, err) };
-        (status, NonNull::new(out).map(|p| Lease(p, parts)))
+        let status =
+            unsafe { rt_snapshot_lease(h.engine.as_ptr(), snap, &mut out, &mut parts, err) };
+        *lease = NonNull::new(out).map(|p| Lease(p, parts));
+        status
     }
 
     pub fn lease_read<'a>(
@@ -1190,7 +1186,7 @@ mod sys {
         status
     }
 
-    /// Creates an engine with no completion callback.
+    /// Creates a reference engine.
     pub fn create(
         model: &abi::rt_model_desc,
         pool: &abi::rt_pool_desc,
@@ -1199,14 +1195,13 @@ mod sys {
         // SAFETY: `model`, `pool` and `err` are references, so valid and
         // aligned for the call. The model's pointer fields point into a
         // `RawModel` the caller holds for the call (the engine copies what it
-        // needs). No callback and a null context: the engine accepts a NULL
-        // `on_complete` (`rt_engine.cpp`, `if (on_complete)`).
-        let p = unsafe { rt_engine_create(model, pool, None, std::ptr::null_mut(), err) };
-        NonNull::new(p).map(Handle)
+        // needs). The callback reads no context, so a null one is passed.
+        Handle::open(unsafe {
+            rt_engine_create(model, pool, ON_COMPLETE, std::ptr::null_mut(), err)
+        })
     }
 
-    /// Creates a real-weight engine on the MLX executor, with no completion
-    /// callback.
+    /// Creates a real-weight engine on the MLX executor.
     pub fn create_mlx(
         model: &abi::rt_model_desc,
         weights: &abi::rt_weights_desc,
@@ -1217,37 +1212,33 @@ mod sys {
     ) -> Option<Handle> {
         // SAFETY: every argument is a reference, so valid and aligned for the
         // call; `conventions` holds no pointer. The pointer fields of `model`,
-        // `weights` and `settings` point
-        // into a `RawModel`, a `RawWeights` and a vector of C strings that
-        // the caller holds across the call; the header states that the engine
-        // reads them during this call only and copies what it keeps. No
-        // callback and a null context, as in `create`.
-        let p = unsafe {
+        // `weights` and `settings` point into a `RawModel`, a `RawWeights` and
+        // a vector of C strings that the caller holds across the call; the
+        // engine reads them during this call only and copies what it keeps.
+        // The callback and its context are as in `create`.
+        Handle::open(unsafe {
             rt_engine_create_mlx_conv(
                 model,
                 weights,
                 conventions,
                 settings,
                 pool,
-                None,
+                ON_COMPLETE,
                 std::ptr::null_mut(),
                 err,
             )
-        };
-        NonNull::new(p).map(Handle)
+        })
     }
 
     pub fn describe(h: &Handle, out: &mut abi::rt_engine_caps, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is a live engine; `out` and `err` are exclusive
         // references to correctly sized `#[repr(C)]` structs.
-        unsafe { rt_engine_describe(h.0.as_ptr(), out, err) }
+        unsafe { rt_engine_describe(h.engine.as_ptr(), out, err) }
     }
 
     /// A slice length as the `uint32_t` count the ABI takes. A length above
-    /// `u32::MAX` used to be cut by `as u32`, so the engine would allocate,
-    /// free or read fewer entries than the slice holds and report success
-    /// (outside audit 2026-12-19, ONE_MIND.md 8.4.21). It is refused here
-    /// instead: `err` is written as the engine writes it and the call
+    /// `u32::MAX`, which `as u32` would cut to a smaller count, is refused
+    /// (ONE_MIND.md 8.4.21): `err` is written as the engine writes it and the call
     /// returns `RT_INVALID_ARGUMENT` without crossing into C.
     pub(super) fn count_u32(
         len: usize,
@@ -1269,32 +1260,28 @@ mod sys {
         })
     }
 
-    pub fn page_alloc(
-        h: &mut Handle,
-        out: &mut [abi::rt_page_ref],
-        err: &mut abi::rt_error,
-    ) -> i32 {
+    pub fn page_alloc(h: &Handle, out: &mut [abi::rt_page_ref], err: &mut abi::rt_error) -> i32 {
         let count = match count_u32(out.len(), "rt_page_alloc", "out", err) {
             Ok(n) => n,
             Err(status) => return status,
         };
         // SAFETY: `h` is live; `out` is a slice of exactly `count` entries,
         // which the engine fills.
-        unsafe { rt_page_alloc(h.0.as_ptr(), count, out.as_mut_ptr(), err) }
+        unsafe { rt_page_alloc(h.engine.as_ptr(), count, out.as_mut_ptr(), err) }
     }
 
-    pub fn page_free(h: &mut Handle, pages: &[abi::rt_page_ref], err: &mut abi::rt_error) -> i32 {
+    pub fn page_free(h: &Handle, pages: &[abi::rt_page_ref], err: &mut abi::rt_error) -> i32 {
         let count = match count_u32(pages.len(), "rt_page_free", "pages", err) {
             Ok(n) => n,
             Err(status) => return status,
         };
         // SAFETY: `h` is live; `pages` is a slice of exactly `count` entries
         // the engine only reads.
-        unsafe { rt_page_free(h.0.as_ptr(), pages.as_ptr(), count, err) }
+        unsafe { rt_page_free(h.engine.as_ptr(), pages.as_ptr(), count, err) }
     }
 
     pub fn snapshot_alloc(
-        h: &mut Handle,
+        h: &Handle,
         out: &mut [abi::rt_snapshot_ref],
         err: &mut abi::rt_error,
     ) -> i32 {
@@ -1303,11 +1290,11 @@ mod sys {
             Err(status) => return status,
         };
         // SAFETY: as `page_alloc`.
-        unsafe { rt_snapshot_alloc(h.0.as_ptr(), count, out.as_mut_ptr(), err) }
+        unsafe { rt_snapshot_alloc(h.engine.as_ptr(), count, out.as_mut_ptr(), err) }
     }
 
     pub fn snapshot_free(
-        h: &mut Handle,
+        h: &Handle,
         snaps: &[abi::rt_snapshot_ref],
         err: &mut abi::rt_error,
     ) -> i32 {
@@ -1316,11 +1303,11 @@ mod sys {
             Err(status) => return status,
         };
         // SAFETY: as `page_free`.
-        unsafe { rt_snapshot_free(h.0.as_ptr(), snaps.as_ptr(), count, err) }
+        unsafe { rt_snapshot_free(h.engine.as_ptr(), snaps.as_ptr(), count, err) }
     }
 
     pub fn page_read_raw(
-        h: &mut Handle,
+        h: &Handle,
         page: abi::rt_page_ref,
         out: &mut [u8],
         err: &mut abi::rt_error,
@@ -1330,7 +1317,7 @@ mod sys {
         // writing) into the exclusively borrowed slice of that length.
         unsafe {
             rt_page_read_raw(
-                h.0.as_ptr(),
+                h.engine.as_ptr(),
                 page,
                 out.as_mut_ptr().cast(),
                 out.len() as u64,
@@ -1340,7 +1327,7 @@ mod sys {
     }
 
     pub fn page_write_raw(
-        h: &mut Handle,
+        h: &Handle,
         page: abi::rt_page_ref,
         bytes: &[u8],
         err: &mut abi::rt_error,
@@ -1349,7 +1336,7 @@ mod sys {
         // borrowed slice.
         unsafe {
             rt_page_write_raw(
-                h.0.as_ptr(),
+                h.engine.as_ptr(),
                 page,
                 bytes.as_ptr().cast(),
                 bytes.len() as u64,
@@ -1359,7 +1346,7 @@ mod sys {
     }
 
     pub fn snapshot_read_raw(
-        h: &mut Handle,
+        h: &Handle,
         snap: abi::rt_snapshot_ref,
         out: &mut [u8],
         err: &mut abi::rt_error,
@@ -1367,7 +1354,7 @@ mod sys {
         // SAFETY: as `page_read_raw`.
         unsafe {
             rt_snapshot_read_raw(
-                h.0.as_ptr(),
+                h.engine.as_ptr(),
                 snap,
                 out.as_mut_ptr().cast(),
                 out.len() as u64,
@@ -1377,7 +1364,7 @@ mod sys {
     }
 
     pub fn snapshot_write_raw(
-        h: &mut Handle,
+        h: &Handle,
         snap: abi::rt_snapshot_ref,
         bytes: &[u8],
         err: &mut abi::rt_error,
@@ -1385,7 +1372,7 @@ mod sys {
         // SAFETY: as `page_write_raw`.
         unsafe {
             rt_snapshot_write_raw(
-                h.0.as_ptr(),
+                h.engine.as_ptr(),
                 snap,
                 bytes.as_ptr().cast(),
                 bytes.len() as u64,
@@ -1436,24 +1423,28 @@ mod sys {
         // the plan states (counts checked to fit 32 bits when `buf` was
         // built). `rt_submit` copies the plan, so nothing is kept after it
         // returns. `ticket` and `err` are exclusive references.
-        unsafe { rt_submit(h.0.as_ptr(), &plan, ticket, err) }
+        let status = unsafe { rt_submit(h.engine.as_ptr(), &plan, ticket, err) };
+        if status == abi::RT_OK {
+            h.newest_ticket = *ticket;
+        }
+        status
     }
 
-    pub fn set_content_check(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+    pub fn set_content_check(h: &Handle, on: bool, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live and exclusively borrowed, and `err` is an
         // exclusive reference.
-        unsafe { rt_engine_set_content_check(h.0.as_ptr(), u32::from(on), err) }
+        unsafe { rt_engine_set_content_check(h.engine.as_ptr(), u32::from(on), err) }
     }
 
-    pub fn set_overlap(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+    pub fn set_overlap(h: &Handle, on: bool, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live and exclusively borrowed, and `err` is an
         // exclusive reference.
-        unsafe { rt_engine_set_overlap(h.0.as_ptr(), u32::from(on), err) }
+        unsafe { rt_engine_set_overlap(h.engine.as_ptr(), u32::from(on), err) }
     }
 
-    pub fn set_state_residency(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+    pub fn set_state_residency(h: &Handle, on: bool, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
-        unsafe { rt_engine_set_state_residency(h.0.as_ptr(), u32::from(on), err) }
+        unsafe { rt_engine_set_state_residency(h.engine.as_ptr(), u32::from(on), err) }
     }
 
     pub fn state_get(h: &Handle, out: &mut super::StateCounts, err: &mut abi::rt_error) -> i32 {
@@ -1461,7 +1452,7 @@ mod sys {
         // to five separate places.
         unsafe {
             rt_engine_state_get(
-                h.0.as_ptr(),
+                h.engine.as_ptr(),
                 &mut out.held,
                 &mut out.kept,
                 &mut out.settled,
@@ -1471,13 +1462,13 @@ mod sys {
         }
     }
 
-    pub fn set_capture(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+    pub fn set_capture(h: &Handle, on: bool, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
-        unsafe { rt_engine_set_capture(h.0.as_ptr(), u32::from(on), err) }
+        unsafe { rt_engine_set_capture(h.engine.as_ptr(), u32::from(on), err) }
     }
 
     pub fn capture_read(
-        h: &mut Handle,
+        h: &Handle,
         ticket: u64,
         kind: u32,
         r: (u32, u32),
@@ -1488,7 +1479,7 @@ mod sys {
         // passed, which is all the callee writes; `err` is exclusive.
         unsafe {
             rt_capture_read(
-                h.0.as_ptr(),
+                h.engine.as_ptr(),
                 ticket,
                 kind,
                 r.0,
@@ -1500,14 +1491,14 @@ mod sys {
         }
     }
 
-    pub fn capture_release(h: &mut Handle, ticket: u64, err: &mut abi::rt_error) -> i32 {
+    pub fn capture_release(h: &Handle, ticket: u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
-        unsafe { rt_capture_release(h.0.as_ptr(), ticket, err) }
+        unsafe { rt_capture_release(h.engine.as_ptr(), ticket, err) }
     }
 
-    pub fn end_sequence(h: &mut Handle, seq_id: u64, err: &mut abi::rt_error) -> i32 {
+    pub fn end_sequence(h: &Handle, seq_id: u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
-        unsafe { rt_engine_end_sequence(h.0.as_ptr(), seq_id, err) }
+        unsafe { rt_engine_end_sequence(h.engine.as_ptr(), seq_id, err) }
     }
 
     pub fn overlap_get(
@@ -1516,17 +1507,17 @@ mod sys {
         err: &mut abi::rt_error,
     ) -> i32 {
         // SAFETY: `h` is live; `out` and `err` are exclusive references.
-        unsafe { rt_engine_overlap_get(h.0.as_ptr(), out, err) }
+        unsafe { rt_engine_overlap_get(h.engine.as_ptr(), out, err) }
     }
 
     pub fn rows_get(h: &Handle, passes: &mut u64, rows: &mut u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; the other three are exclusive references.
-        unsafe { rt_engine_rows_get(h.0.as_ptr(), passes, rows, err) }
+        unsafe { rt_engine_rows_get(h.engine.as_ptr(), passes, rows, err) }
     }
 
-    pub fn set_step_program(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+    pub fn set_step_program(h: &Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
-        unsafe { rt_engine_set_step_program(h.0.as_ptr(), mode, err) }
+        unsafe { rt_engine_set_step_program(h.engine.as_ptr(), mode, err) }
     }
 
     pub fn step_program_get(
@@ -1538,7 +1529,7 @@ mod sys {
         // references, each written once by the callee.
         unsafe {
             rt_engine_step_program_get(
-                h.0.as_ptr(),
+                h.engine.as_ptr(),
                 &mut out.0,
                 &mut out.1,
                 &mut out.2,
@@ -1549,54 +1540,56 @@ mod sys {
         }
     }
 
-    pub fn set_math(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+    pub fn set_math(h: &Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
-        unsafe { rt_engine_set_math(h.0.as_ptr(), mode, err) }
+        unsafe { rt_engine_set_math(h.engine.as_ptr(), mode, err) }
     }
 
     pub fn math_get(h: &Handle, out: &mut (u32, u64), err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; the two outputs and `err` are exclusive
         // references, each written once by the callee.
-        unsafe { rt_engine_math_get(h.0.as_ptr(), &mut out.0, &mut out.1, err) }
+        unsafe { rt_engine_math_get(h.engine.as_ptr(), &mut out.0, &mut out.1, err) }
     }
 
-    pub fn set_gdn_verify(h: &mut Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
+    pub fn set_gdn_verify(h: &Handle, mode: u32, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
-        unsafe { rt_engine_set_gdn_verify(h.0.as_ptr(), mode, err) }
+        unsafe { rt_engine_set_gdn_verify(h.engine.as_ptr(), mode, err) }
     }
 
     pub fn gdn_verify_get(h: &Handle, out: &mut (u32, u64, u64), err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; the three outputs and `err` are exclusive
         // references, each written once by the callee.
-        unsafe { rt_engine_gdn_verify_get(h.0.as_ptr(), &mut out.0, &mut out.1, &mut out.2, err) }
+        unsafe {
+            rt_engine_gdn_verify_get(h.engine.as_ptr(), &mut out.0, &mut out.1, &mut out.2, err)
+        }
     }
 
     pub fn rows_joined_get(h: &Handle, joined: &mut u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; the other two are exclusive references.
-        unsafe { rt_engine_rows_joined_get(h.0.as_ptr(), joined, err) }
+        unsafe { rt_engine_rows_joined_get(h.engine.as_ptr(), joined, err) }
     }
 
     pub fn memory_get(h: &Handle, out: &mut abi::rt_memory_stats, err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; `out` and `err` are exclusive references.
-        unsafe { rt_engine_memory_get(h.0.as_ptr(), out, err) }
+        unsafe { rt_engine_memory_get(h.engine.as_ptr(), out, err) }
     }
 
-    pub fn set_cache_limit(h: &mut Handle, bytes: u64, err: &mut abi::rt_error) -> i32 {
+    pub fn set_cache_limit(h: &Handle, bytes: u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
-        unsafe { rt_engine_set_cache_limit(h.0.as_ptr(), bytes, err) }
+        unsafe { rt_engine_set_cache_limit(h.engine.as_ptr(), bytes, err) }
     }
 
     pub fn kernel_answer(h: &Handle, out: &mut [u8; 32], err: &mut abi::rt_error) -> i32 {
         // SAFETY: `h` is live; `out` is 32 writable bytes, which is what the
         // callee writes; `err` is an exclusive reference.
-        unsafe { rt_engine_kernel_answer(h.0.as_ptr(), out.as_mut_ptr(), err) }
+        unsafe { rt_engine_kernel_answer(h.engine.as_ptr(), out.as_mut_ptr(), err) }
     }
 
     /// Collects a ticket into `buf`. The `rt_step_result` pointers are set
     /// here, from `buf`'s vectors, which are exclusively borrowed for the
     /// call and have the capacities the result states.
     pub fn collect_detail(
-        h: &mut Handle,
+        h: &Handle,
         ticket: u64,
         buf: &mut ResultBuf,
         err: &mut abi::rt_error,
@@ -1621,15 +1614,21 @@ mod sys {
         // with their true capacities (set just above), and `&mut buf` is the
         // only access to them for the call. `detail` and `err` are
         // exclusive references.
-        unsafe { rt_collect_detail(h.0.as_ptr(), ticket, &mut buf.result, &mut buf.detail, err) }
+        unsafe {
+            rt_collect_detail(
+                h.engine.as_ptr(),
+                ticket,
+                &mut buf.result,
+                &mut buf.detail,
+                err,
+            )
+        }
     }
 }
 
-/// A live engine over the reference executor.
+/// A live engine.
 pub struct Engine {
     handle: sys::Handle,
-    /// Kept alive for the engine's life although the engine copies it.
-    _model: RawModel,
     vocab: u32,
     hidden: u32,
     caps: Caps,
@@ -1669,10 +1668,10 @@ impl Engine {
             max_in_flight: pool.max_in_flight,
             executor: abi::RT_EXECUTOR_REFERENCE,
         };
-        let mut err = blank_error();
+        let mut err = blank();
         let handle = sys::create(raw.raw(), &pool_desc, &mut err)
             .ok_or_else(|| engine_error("create", err.status, &err))?;
-        Engine::opened(handle, raw, (model.vocab_size, model.hidden_size))
+        Engine::opened(handle, (model.vocab_size, model.hidden_size))
     }
 
     /// Creates an engine that runs `model` with real weights on the MLX
@@ -1749,7 +1748,7 @@ impl Engine {
             max_in_flight: pool.max_in_flight,
             executor: abi::RT_EXECUTOR_MLX,
         };
-        let mut err = blank_error();
+        let mut err = blank();
         let handle = sys::create_mlx(
             raw.raw(),
             raw_weights.raw(),
@@ -1759,34 +1758,13 @@ impl Engine {
             &mut err,
         )
         .ok_or_else(|| engine_error("create_mlx", err.status, &err))?;
-        Engine::opened(handle, raw, (model.vocab_size, model.hidden_size))
+        Engine::opened(handle, (model.vocab_size, model.hidden_size))
     }
 
     /// Reads the capabilities of a new engine and wraps it.
-    fn opened(
-        handle: sys::Handle,
-        raw: RawModel,
-        (vocab, hidden): (u32, u32),
-    ) -> Result<Engine, OmError> {
-        let mut err = blank_error();
-        let mut caps = abi::rt_engine_caps {
-            abi_version: 0,
-            layer_count: 0,
-            attention_layers: 0,
-            recurrent_layers: 0,
-            max_kv_heads: 0,
-            max_head_dim: 0,
-            page_tokens: 0,
-            page_count: 0,
-            snapshot_count: 0,
-            determinism_modes: 0,
-            max_in_flight: 0,
-            executor: 0,
-            page_bytes: 0,
-            snapshot_bytes: 0,
-            page_dtype: 0,
-            snapshot_dtype: 0,
-        };
+    fn opened(handle: sys::Handle, (vocab, hidden): (u32, u32)) -> Result<Engine, OmError> {
+        let mut err = blank();
+        let mut caps = blank();
         let status = sys::describe(&handle, &mut caps, &mut err);
         if status != abi::RT_OK {
             return Err(engine_error("describe", status, &err));
@@ -1819,7 +1797,6 @@ impl Engine {
             handle,
             vocab,
             hidden,
-            _model: raw,
             write_stamps: vec![0; caps.page_count as usize],
             capture: false,
             next_stamp: 0,
@@ -1827,16 +1804,31 @@ impl Engine {
         })
     }
 
+    /// One engine call. None is made after a step missed the deadline: what
+    /// hung may hold what the call would wait for.
+    fn call(
+        &self,
+        site: &str,
+        f: impl FnOnce(&sys::Handle, &mut abi::rt_error) -> i32,
+    ) -> Result<(), OmError> {
+        if self.handle.late {
+            return Err(refuse(site, LATE, "the engine is not called again"));
+        }
+        let mut err = blank();
+        let status = f(&self.handle, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error(site, status, &err));
+        }
+        Ok(())
+    }
+
     /// Turns the content check of pages and recurrent snapshots on or off
     /// (`rt_engine_set_content_check`, packet SV-7b). The engine refuses with
     /// `BUSY` once a step has been submitted.
     pub fn set_content_check(&mut self, on: bool) -> Result<(), OmError> {
-        let mut err = blank_error();
-        let status = sys::set_content_check(&mut self.handle, on, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("set_content_check", status, &err));
-        }
-        Ok(())
+        self.call("set_content_check", |h, err| {
+            sys::set_content_check(h, on, err)
+        })
     }
 
     /// Turns the overlapped step on or off (`rt_engine_set_overlap`, packet
@@ -1844,12 +1836,7 @@ impl Engine {
     /// with the content check on, and with `UNSUPPORTED` on an executor that
     /// has no such step.
     pub fn set_overlap(&mut self, on: bool) -> Result<(), OmError> {
-        let mut err = blank_error();
-        let status = sys::set_overlap(&mut self.handle, on, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("set_overlap", status, &err));
-        }
-        Ok(())
+        self.call("set_overlap", |h, err| sys::set_overlap(h, on, err))
     }
 
     /// Whether a snapshot a step wrote may stay the step's arrays, its pool
@@ -1857,20 +1844,14 @@ impl Engine {
     /// `rt_engine_set_state_residency`; on unless this turns it off). What any
     /// call returns is the same. `BUSY` once a step has been submitted.
     pub fn set_state_residency(&mut self, on: bool) -> Result<(), OmError> {
-        let mut err = blank_error();
-        let status = sys::set_state_residency(&mut self.handle, on, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("set_state_residency", status, &err));
-        }
-        Ok(())
+        self.call("set_state_residency", |h, err| {
+            sys::set_state_residency(h, on, err)
+        })
     }
 
     pub fn state_counts(&self) -> Result<StateCounts, OmError> {
-        let (mut out, mut err) = (StateCounts::default(), blank_error());
-        let status = sys::state_get(&self.handle, &mut out, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("state_counts", status, &err));
-        }
+        let mut out = StateCounts::default();
+        self.call("state_counts", |h, err| sys::state_get(h, &mut out, err))?;
         Ok(out)
     }
 
@@ -1878,27 +1859,12 @@ impl Engine {
     /// pass enqueued ahead with it is discarded and no longer reads its pages,
     /// so this comes before the pages are used for anything else.
     pub fn end_sequence(&mut self, seq_id: u64) -> Result<(), OmError> {
-        let mut err = blank_error();
-        let status = sys::end_sequence(&mut self.handle, seq_id, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("end_sequence", status, &err));
-        }
-        Ok(())
+        self.call("end_sequence", |h, err| sys::end_sequence(h, seq_id, err))
     }
 
     pub fn overlap_stats(&self) -> Result<OverlapStats, OmError> {
-        let mut raw = abi::rt_overlap_stats {
-            on: 0,
-            held: 0,
-            enqueued: 0,
-            used: 0,
-            dropped: 0,
-        };
-        let mut err = blank_error();
-        let status = sys::overlap_get(&self.handle, &mut raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("overlap_stats", status, &err));
-        }
+        let mut raw: abi::rt_overlap_stats = blank();
+        self.call("overlap_stats", |h, err| sys::overlap_get(h, &mut raw, err))?;
         Ok(OverlapStats {
             on: raw.on == 1,
             held: raw.held != 0,
@@ -1911,11 +1877,10 @@ impl Engine {
     /// How many passes computed one token of each of several sequences, and
     /// the sequences' steps in them (`rt_engine_rows_get`, packet S-7c).
     pub fn rows_in_one_pass(&self) -> Result<(u64, u64), OmError> {
-        let (mut passes, mut rows, mut err) = (0, 0, blank_error());
-        let status = sys::rows_get(&self.handle, &mut passes, &mut rows, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("rows_in_one_pass", status, &err));
-        }
+        let (mut passes, mut rows) = (0, 0);
+        self.call("rows_in_one_pass", |h, err| {
+            sys::rows_get(h, &mut passes, &mut rows, err)
+        })?;
         Ok((passes, rows))
     }
 
@@ -1924,49 +1889,41 @@ impl Engine {
     /// `BUSY` once a step has been submitted or with the overlapped step on,
     /// and with `UNSUPPORTED` on an executor that has no step program.
     pub fn set_step_program(&mut self, mode: StepProgram) -> Result<(), OmError> {
-        let mut err = blank_error();
         let raw = match mode {
             StepProgram::Off => abi::RT_STEP_PROGRAM_OFF,
             StepProgram::Compiled => abi::RT_STEP_PROGRAM_COMPILED,
             StepProgram::Fused => abi::RT_STEP_PROGRAM_FUSED,
         };
-        let status = sys::set_step_program(&mut self.handle, raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("set_step_program", status, &err));
-        }
-        Ok(())
+        self.call("set_step_program", |h, err| {
+            sys::set_step_program(h, raw, err)
+        })
     }
 
     /// How many of those passes, discarded ones included, had to copy their
     /// sequences' recurrent states side by side
     /// (`rt_engine_rows_joined_get`, packet GDB).
     pub fn passes_joined(&self) -> Result<u64, OmError> {
-        let (mut joined, mut err) = (0, blank_error());
-        let status = sys::rows_joined_get(&self.handle, &mut joined, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("passes_joined", status, &err));
-        }
+        let mut joined = 0;
+        self.call("passes_joined", |h, err| {
+            sys::rows_joined_get(h, &mut joined, err)
+        })?;
         Ok(joined)
     }
 
     /// Bounds the freed buffers MLX keeps for reuse on this engine's behalf
     /// (`rt_engine_set_cache_limit`, packet MEM-1). Before the first step.
     pub fn set_cache_limit(&mut self, bytes: u64) -> Result<(), OmError> {
-        let mut err = blank_error();
-        let status = sys::set_cache_limit(&mut self.handle, bytes, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("set_cache_limit", status, &err));
-        }
-        Ok(())
+        self.call("set_cache_limit", |h, err| {
+            sys::set_cache_limit(h, bytes, err)
+        })
     }
 
     /// The step program's setting and counts (`rt_engine_step_program_get`).
     pub fn step_program_stats(&self) -> Result<StepProgramStats, OmError> {
-        let (mut raw, mut err) = ((0u32, 0u64, 0u64, 0u64, 0u64), blank_error());
-        let status = sys::step_program_get(&self.handle, &mut raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("step_program_stats", status, &err));
-        }
+        let mut raw = (0u32, 0u64, 0u64, 0u64, 0u64);
+        self.call("step_program_stats", |h, err| {
+            sys::step_program_get(h, &mut raw, err)
+        })?;
         let mode = match raw.0 {
             abi::RT_STEP_PROGRAM_OFF => StepProgram::Off,
             abi::RT_STEP_PROGRAM_COMPILED => StepProgram::Compiled,
@@ -1991,21 +1948,13 @@ impl Engine {
     /// once a step has been submitted, and with `UNSUPPORTED` on an executor
     /// that has no pinned math.
     pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
-        let mut err = blank_error();
-        let status = sys::set_math(&mut self.handle, mode.code(), &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("set_math", status, &err));
-        }
-        Ok(())
+        self.call("set_math", |h, err| sys::set_math(h, mode.code(), err))
     }
 
     /// The math setting and the pinned ops built (`rt_engine_math_get`).
     pub fn math_stats(&self) -> Result<MathStats, OmError> {
-        let (mut raw, mut err) = ((0u32, 0u64), blank_error());
-        let status = sys::math_get(&self.handle, &mut raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("math_stats", status, &err));
-        }
+        let mut raw = (0u32, 0u64);
+        self.call("math_stats", |h, err| sys::math_get(h, &mut raw, err))?;
         let mode = match raw.0 {
             abi::RT_MATH_LIBRARY => Math::Library,
             abi::RT_MATH_PINNED => Math::Pinned,
@@ -2029,25 +1978,19 @@ impl Engine {
     /// commit. Both commit the same bits. `BUSY` while a step is in flight,
     /// `UNSUPPORTED` for `Replay` on an executor with no verify pass.
     pub fn set_gdn_verify(&mut self, mode: GdnVerify) -> Result<(), OmError> {
-        let mut err = blank_error();
         let raw = match mode {
             GdnVerify::Keep => abi::RT_GDN_VERIFY_KEEP,
             GdnVerify::Replay => abi::RT_GDN_VERIFY_REPLAY,
         };
-        let status = sys::set_gdn_verify(&mut self.handle, raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("set_gdn_verify", status, &err));
-        }
-        Ok(())
+        self.call("set_gdn_verify", |h, err| sys::set_gdn_verify(h, raw, err))
     }
 
     /// The verify mode and the replays run (`rt_engine_gdn_verify_get`).
     pub fn gdn_verify_stats(&self) -> Result<GdnVerifyStats, OmError> {
-        let (mut raw, mut err) = ((0u32, 0u64, 0u64), blank_error());
-        let status = sys::gdn_verify_get(&self.handle, &mut raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("gdn_verify_stats", status, &err));
-        }
+        let mut raw = (0u32, 0u64, 0u64);
+        self.call("gdn_verify_stats", |h, err| {
+            sys::gdn_verify_get(h, &mut raw, err)
+        })?;
         let mode = match raw.0 {
             abi::RT_GDN_VERIFY_KEEP => GdnVerify::Keep,
             abi::RT_GDN_VERIFY_REPLAY => GdnVerify::Replay,
@@ -2067,17 +2010,8 @@ impl Engine {
     /// What MLX's allocator holds, for the whole process
     /// (`rt_engine_memory_get`, packet MEM-1).
     pub fn memory(&self) -> Result<MemoryStats, OmError> {
-        let mut raw = abi::rt_memory_stats {
-            active_bytes: 0,
-            cache_bytes: 0,
-            peak_active_bytes: 0,
-            cache_limit_bytes: 0,
-        };
-        let mut err = blank_error();
-        let status = sys::memory_get(&self.handle, &mut raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("memory", status, &err));
-        }
+        let mut raw: abi::rt_memory_stats = blank();
+        self.call("memory", |h, err| sys::memory_get(h, &mut raw, err))?;
         Ok(MemoryStats {
             active_bytes: raw.active_bytes,
             cache_bytes: raw.cache_bytes,
@@ -2089,11 +2023,10 @@ impl Engine {
     /// What the executor's recurrent layer gives for fixed inputs, hashed
     /// (`rt_engine_kernel_answer`): it tells the kernels MLX may choose apart.
     pub fn kernel_answer(&self) -> Result<[u8; 32], OmError> {
-        let (mut out, mut err) = ([0u8; 32], blank_error());
-        let status = sys::kernel_answer(&self.handle, &mut out, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("kernel_answer", status, &err));
-        }
+        let mut out = [0u8; 32];
+        self.call("kernel_answer", |h, err| {
+            sys::kernel_answer(h, &mut out, err)
+        })?;
         Ok(out)
     }
 
@@ -2133,11 +2066,7 @@ impl Engine {
             };
             count as usize
         ];
-        let mut err = blank_error();
-        let status = sys::page_alloc(&mut self.handle, &mut out, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("page_alloc", status, &err));
-        }
+        self.call("page_alloc", |h, err| sys::page_alloc(h, &mut out, err))?;
         for r in &out {
             self.touch(r.index);
         }
@@ -2151,12 +2080,7 @@ impl Engine {
             self.touch(p.index);
         }
         let raw: Vec<abi::rt_page_ref> = pages.iter().map(|p| p.raw()).collect();
-        let mut err = blank_error();
-        let status = sys::page_free(&mut self.handle, &raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("page_free", status, &err));
-        }
-        Ok(())
+        self.call("page_free", |h, err| sys::page_free(h, &raw, err))
     }
 
     /// Allocates `count` snapshots; refuses for a model with no recurrence.
@@ -2168,11 +2092,9 @@ impl Engine {
             };
             count as usize
         ];
-        let mut err = blank_error();
-        let status = sys::snapshot_alloc(&mut self.handle, &mut out, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("snapshot_alloc", status, &err));
-        }
+        self.call("snapshot_alloc", |h, err| {
+            sys::snapshot_alloc(h, &mut out, err)
+        })?;
         out.into_iter()
             .map(|r| {
                 SnapshotId::from_raw(r).ok_or_else(|| {
@@ -2188,12 +2110,7 @@ impl Engine {
 
     pub fn free_snapshots(&mut self, snaps: &[SnapshotId]) -> Result<(), OmError> {
         let raw: Vec<abi::rt_snapshot_ref> = snaps.iter().map(|s| s.raw()).collect();
-        let mut err = blank_error();
-        let status = sys::snapshot_free(&mut self.handle, &raw, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("snapshot_free", status, &err));
-        }
-        Ok(())
+        self.call("snapshot_free", |h, err| sys::snapshot_free(h, &raw, err))
     }
 
     fn sized(&self, site: &str, what: &str, bytes: u64) -> Result<usize, OmError> {
@@ -2210,11 +2127,9 @@ impl Engine {
     /// live and not in a step in flight.
     pub fn read_page(&mut self, page: PageId) -> Result<Vec<u8>, OmError> {
         let mut out = vec![0u8; self.sized("page_read", "page", self.caps.page_bytes)?];
-        let mut err = blank_error();
-        let status = sys::page_read_raw(&mut self.handle, page.raw(), &mut out, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("page_read", status, &err));
-        }
+        self.call("page_read", |h, err| {
+            sys::page_read_raw(h, page.raw(), &mut out, err)
+        })?;
         Ok(out)
     }
 
@@ -2222,12 +2137,9 @@ impl Engine {
     pub fn write_page(&mut self, page: PageId, bytes: &[u8]) -> Result<(), OmError> {
         // Before the call: a refused write may still have changed bytes.
         self.touch(page.index);
-        let mut err = blank_error();
-        let status = sys::page_write_raw(&mut self.handle, page.raw(), bytes, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("page_write", status, &err));
-        }
-        Ok(())
+        self.call("page_write", |h, err| {
+            sys::page_write_raw(h, page.raw(), bytes, err)
+        })
     }
 
     /// The pool's own bytes of one recurrent snapshot.
@@ -2249,12 +2161,9 @@ impl Engine {
     ) -> Result<(), OmError> {
         let n = self.sized("snapshot_read", "snapshot", self.caps.snapshot_bytes)?;
         out.resize(n, 0);
-        let mut err = blank_error();
-        let status = sys::snapshot_read_raw(&mut self.handle, snap.raw(), out, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("snapshot_read", status, &err));
-        }
-        Ok(())
+        self.call("snapshot_read", |h, err| {
+            sys::snapshot_read_raw(h, snap.raw(), out, err)
+        })
     }
 
     /// The same bytes without a copy, for as long as the lease is kept and
@@ -2263,22 +2172,18 @@ impl Engine {
     /// then they are read with [`Engine::read_snapshot_into`].
     pub fn lease_snapshot(&mut self, snap: SnapshotId) -> Result<Option<StateLease>, OmError> {
         let bytes = self.sized("snapshot_lease", "snapshot", self.caps.snapshot_bytes)?;
-        let mut err = blank_error();
-        let (status, lease) = sys::snapshot_lease(&mut self.handle, snap.raw(), &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("snapshot_lease", status, &err));
-        }
+        let mut lease = None;
+        self.call("snapshot_lease", |h, err| {
+            sys::snapshot_lease(h, snap.raw(), &mut lease, err)
+        })?;
         Ok(lease.map(|lease| StateLease { lease, bytes }))
     }
 
     /// Overwrites a snapshot's bytes. `bytes` must be exactly one snapshot.
     pub fn write_snapshot(&mut self, snap: SnapshotId, bytes: &[u8]) -> Result<(), OmError> {
-        let mut err = blank_error();
-        let status = sys::snapshot_write_raw(&mut self.handle, snap.raw(), bytes, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("snapshot_write", status, &err));
-        }
-        Ok(())
+        self.call("snapshot_write", |h, err| {
+            sys::snapshot_write_raw(h, snap.raw(), bytes, err)
+        })
     }
 
     /// Submits `plan`, waits for it and returns what the engine reported.
@@ -2414,11 +2319,7 @@ impl Engine {
     /// ASYNC-1): with it on, every report carries [`StepReport::capture`].
     /// Only before the first step; the engine refuses with `BUSY` after.
     pub fn set_capture(&mut self, on: bool) -> Result<(), OmError> {
-        let mut err = blank_error();
-        let status = sys::set_capture(&mut self.handle, on, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("set_capture", status, &err));
-        }
+        self.call("set_capture", |h, err| sys::set_capture(h, on, err))?;
         self.capture = on;
         Ok(())
     }
@@ -2456,43 +2357,34 @@ impl Engine {
         drafts: usize,
         logits_floats: usize,
     ) -> Result<Pending, RunFailure> {
+        if self.handle.late {
+            let left = "the engine is not called again";
+            return Err(RunFailure::Binding(refuse("submit", LATE, left)));
+        }
         // The step may write rows at [context_len, context_len + rows), drafts
         // included, whether or not it succeeds.
-        let pt = u64::from(self.caps.page_tokens.max(1));
+        let pt = u64::from(self.caps.page_tokens);
+        let mut writes = Vec::with_capacity(plan.seqs.len());
         for s in &plan.seqs {
             let first = u64::from(s.context_len) / pt;
             let end = u64::from(s.context_len) + (s.tokens.len() + drafts) as u64;
-            let last = end.div_ceil(pt);
-            for p in s.pages.iter().take(last as usize).skip(first as usize) {
+            let written = s.pages.iter().take(end.div_ceil(pt) as usize);
+            let pages: Vec<PageId> = written.skip(first as usize).copied().collect();
+            for p in &pages {
                 self.touch(p.index);
             }
+            writes.push((pages, s.snapshot_out));
         }
         let mut ticket = 0u64;
-        let mut err = blank_error();
+        let mut err = blank();
         let status = sys::submit(&mut self.handle, buf, &mut ticket, &mut err);
         if status != abi::RT_OK {
             return Err(RunFailure::Engine(EngineRefusal {
                 site: "submit",
                 status,
-                message: message(&err),
+                message: text(&err.message),
             }));
         }
-        let writes = plan
-            .seqs
-            .iter()
-            .map(|s| {
-                let first = u64::from(s.context_len) / pt;
-                let end = u64::from(s.context_len) + (s.tokens.len() + drafts) as u64;
-                let last = end.div_ceil(pt);
-                let mut pages: Vec<PageId> = Vec::new();
-                for p in s.pages.iter().take(last as usize).skip(first as usize) {
-                    if !pages.contains(p) {
-                        pages.push(*p);
-                    }
-                }
-                (pages, s.snapshot_out)
-            })
-            .collect();
         Ok(Pending {
             ticket,
             plan_id: plan.plan_id,
@@ -2508,13 +2400,12 @@ impl Engine {
     /// the step left in its pages and snapshots, and the engine's copy is
     /// released.
     pub fn collect(&mut self, pending: Pending) -> Result<StepReport, RunFailure> {
-        let mut err = blank_error();
         let mut result = ResultBuf::new(
             pending.seq_ids.len(),
             pending.seq_ids.len() + pending.drafts,
             pending.logits_floats,
         );
-        self.await_collect_detail(&pending, &mut result, &mut err)?;
+        self.await_collect_detail(&pending, &mut result)?;
         let logits_floats = pending.logits_floats;
         let capture = if self.capture {
             Some(self.take_capture(&pending).map_err(RunFailure::Binding)?)
@@ -2538,7 +2429,7 @@ impl Engine {
         Ok(StepReport {
             plan_id: r.plan_id,
             status: r.status,
-            failure: message(&result.detail.failure),
+            failure: text(&result.detail.failure.message),
             seqs,
             logits,
             receipt_sha256: r.receipt_sha256,
@@ -2554,43 +2445,35 @@ impl Engine {
         })
     }
 
-    /// Waits for `sys::collect_detail` to report the step finished, polling
-    /// with the collect deadline. Returns `RunFailure::Binding` on timeout and
-    /// `RunFailure::Engine` on any other non-OK status.
+    /// Waits for the step and collects it into `result`.
     fn await_collect_detail(
         &mut self,
         pending: &Pending,
         result: &mut ResultBuf,
-        err: &mut abi::rt_error,
     ) -> Result<(), RunFailure> {
         let started = Instant::now();
-        loop {
-            let status = sys::collect_detail(&mut self.handle, pending.ticket, result, err);
-            match status {
-                abi::RT_OK => break,
-                abi::RT_NOT_READY => {
-                    if started.elapsed() > COLLECT_DEADLINE {
-                        return Err(RunFailure::Binding(refuse(
-                            "collect",
-                            "the step was not done in time",
-                            format!(
-                                "ticket={}, plan_id={}, waited_ms={}",
-                                pending.ticket,
-                                pending.plan_id,
-                                started.elapsed().as_millis()
-                            ),
-                        )));
-                    }
-                    std::thread::sleep(Duration::from_micros(50));
-                }
-                other => {
-                    return Err(RunFailure::Engine(EngineRefusal {
-                        site: "collect",
-                        status: other,
-                        message: message(err),
-                    }))
-                }
-            }
+        let (mut status, mut err) = (abi::RT_NOT_READY, blank());
+        if !self.handle.poll(|h| {
+            status = sys::collect_detail(h, pending.ticket, result, &mut err);
+            status != abi::RT_NOT_READY
+        }) {
+            return Err(RunFailure::Binding(refuse(
+                "collect",
+                "the step was not done in time",
+                format!(
+                    "ticket={}, plan_id={}, waited_ms={}",
+                    pending.ticket,
+                    pending.plan_id,
+                    started.elapsed().as_millis()
+                ),
+            )));
+        }
+        if status != abi::RT_OK {
+            return Err(RunFailure::Engine(EngineRefusal {
+                site: "collect",
+                status,
+                message: text(&err.message),
+            }));
         }
         Ok(())
     }
@@ -2700,48 +2583,30 @@ impl Engine {
     /// is a broken contract (the engine captures by the same write rule).
     fn take_capture(&mut self, pending: &Pending) -> Result<StepCapture, OmError> {
         let mut cap = StepCapture::default();
-        let page_bytes = self.caps.page_bytes as usize;
-        let snap_bytes = self.caps.snapshot_bytes as usize;
-        let mut err = blank_error();
+        let read = |kind, r, bytes: u64| {
+            let mut out = vec![0u8; bytes as usize];
+            self.call("capture_read", |h, err| {
+                sys::capture_read(h, pending.ticket, kind, r, &mut out, err)
+            })?;
+            Ok::<_, OmError>(out)
+        };
         for (pages, snap) in &pending.writes {
             for p in pages {
-                if cap.page(*p).is_some() {
-                    continue;
+                if cap.page(*p).is_none() {
+                    let r = (p.index, p.generation);
+                    let bytes = read(abi::RT_CAPTURE_PAGE, r, self.caps.page_bytes)?;
+                    cap.pages.push((*p, bytes));
                 }
-                let mut bytes = vec![0u8; page_bytes];
-                let st = sys::capture_read(
-                    &mut self.handle,
-                    pending.ticket,
-                    abi::RT_CAPTURE_PAGE,
-                    (p.index, p.generation),
-                    &mut bytes,
-                    &mut err,
-                );
-                if st != abi::RT_OK {
-                    return Err(engine_error("capture_read", st, &err));
-                }
-                cap.pages.push((*p, bytes));
             }
             if let Some(sn) = snap {
-                let mut bytes = vec![0u8; snap_bytes];
-                let st = sys::capture_read(
-                    &mut self.handle,
-                    pending.ticket,
-                    abi::RT_CAPTURE_SNAPSHOT,
-                    (sn.index, sn.generation),
-                    &mut bytes,
-                    &mut err,
-                );
-                if st != abi::RT_OK {
-                    return Err(engine_error("capture_read", st, &err));
-                }
+                let r = (sn.index, sn.generation);
+                let bytes = read(abi::RT_CAPTURE_SNAPSHOT, r, self.caps.snapshot_bytes)?;
                 cap.snapshots.push((*sn, bytes));
             }
         }
-        let st = sys::capture_release(&mut self.handle, pending.ticket, &mut err);
-        if st != abi::RT_OK {
-            return Err(engine_error("capture_release", st, &err));
-        }
+        self.call("capture_release", |h, err| {
+            sys::capture_release(h, pending.ticket, err)
+        })?;
         Ok(cap)
     }
 }
@@ -2765,7 +2630,7 @@ mod count_tests {
             Ok(u32::MAX)
         );
         assert_eq!(err.status, 0);
-        // Before the fix `as u32` turned this length into 1.
+        // `as u32` turns this length into 1.
         let over = u32::MAX as usize + 2;
         assert_eq!(
             sys::count_u32(over, "rt_page_free", "pages", &mut err),
@@ -2783,5 +2648,180 @@ mod count_tests {
             "rt_page_free: pages does not fit the ABI's uint32 count (len=4294967297, \
              limit=4294967295)"
         );
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::*;
+    use om_engine_ir::fact::Fact;
+    use om_engine_ir::model::{FamilyStatus, FfnKind, LayerDescription, Mixer, ModelNumerics};
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+
+    /// While set, the worker does not return from its callback: every later
+    /// step hangs. Set only in the child process of the test below.
+    static STALL: AtomicBool = AtomicBool::new(false);
+    static CALLBACKS: AtomicU64 = AtomicU64::new(0);
+
+    /// `sys::ON_COMPLETE`: the engine's worker calls it after each step.
+    pub extern "C" fn stall(_: *mut std::ffi::c_void, _: u64) {
+        CALLBACKS.fetch_add(1, SeqCst);
+        while STALL.load(SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn engine() -> (Engine, StepPlan) {
+        let model = ModelDescription {
+            layers: vec![LayerDescription {
+                mixer: Mixer::GatedDelta { state_elems: 64 },
+                ffn: FfnKind::Dense,
+            }],
+            hidden_size: 32,
+            vocab_size: 256,
+            dtype: None,
+            family: FamilyStatus::Unlisted,
+            conventions: vec![],
+            tppe: None,
+            injections: vec![],
+            feature_levels: 0,
+            numerics: ModelNumerics::UNKNOWN,
+            experts: Fact::NotApplicable,
+        };
+        let pool = PoolConfig {
+            page_tokens: 4096,
+            page_count: 1,
+            snapshot_count: 1,
+            max_in_flight: 3,
+        };
+        let mut e = Engine::reference(&model, Dtype::F32, [7; 32], pool).unwrap();
+        let seq = SeqPlan {
+            seq_id: 1,
+            context_len: 0,
+            tokens: vec![1; 4096],
+            pages: e.alloc_pages(1).unwrap(),
+            snapshot_in: None,
+            snapshot_out: Some(e.alloc_snapshots(1).unwrap()[0]),
+            sample: Sample::Greedy,
+            emit_logits: false,
+        };
+        let plan = StepPlan {
+            plan_id: 5,
+            seqs: vec![seq],
+        };
+        (e, plan)
+    }
+
+    #[test]
+    fn steps_are_collected_in_either_order_and_a_foreign_ticket_is_refused() {
+        let (mut e, plan) = engine();
+        let first = e.submit(&plan, &[], &[]).unwrap();
+        let second = e.submit(&plan, &[], &[]).unwrap();
+        assert_eq!(e.collect(second).unwrap().status, abi::RT_OK);
+        assert_eq!(e.collect(first).unwrap().status, abi::RT_OK);
+
+        let (mut fresh, _) = engine();
+        let foreign = e.submit(&plan, &[], &[]).unwrap();
+        match fresh.collect(foreign).unwrap_err() {
+            RunFailure::Engine(r) => {
+                assert_eq!((r.site, r.status), ("collect", abi::RT_UNKNOWN_TICKET))
+            }
+            other => panic!("{other}"),
+        }
+    }
+
+    /// ESY-3. The child hangs its worker; this process is its watchdog.
+    #[test]
+    fn a_hung_step_is_refused_and_its_engine_is_left_behind() {
+        if std::env::var_os("OM_HUNG_STEP").is_some() {
+            return hung_step();
+        }
+        let name = "engine::wait_tests::a_hung_step_is_refused_and_its_engine_is_left_behind";
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("OM_HUNG_STEP", "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if started.elapsed() > Duration::from_secs(30) {
+                child.kill().unwrap();
+                panic!("the child hung");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(out.status.success(), "{err}");
+        let left: Vec<&str> = err.lines().filter(|l| l.contains("left behind")).collect();
+        assert_eq!(left.len(), 2, "one line for each engine left: {err}");
+        for line in left {
+            assert!(
+                line.starts_with(
+                    "om-engine-sys: step 3 had not ended at the deadline (deadline_ms=200)"
+                ),
+                "{line}"
+            );
+        }
+    }
+
+    fn hung_step() {
+        let stalled = || {
+            let (mut e, plan) = engine();
+            e.handle.deadline = Duration::from_millis(200);
+            STALL.store(true, SeqCst);
+            CALLBACKS.store(0, SeqCst);
+            e.run(&plan).unwrap();
+            let second = e.submit(&plan, &[], &[]).unwrap();
+            e.submit(&plan, &[], &[]).unwrap();
+            (e, plan, second)
+        };
+        let resume = |callbacks| {
+            STALL.store(false, SeqCst);
+            while CALLBACKS.load(SeqCst) < callbacks {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+
+        // Refused at the deadline, and nothing is asked of the engine after.
+        let (mut e, plan, second) = stalled();
+        let started = Instant::now();
+        let m = e.collect(second).unwrap_err().to_string();
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert!(
+            m.starts_with(
+                "engine.collect: the step was not done in time (ticket=2, plan_id=5, waited_ms="
+            ),
+            "{m}"
+        );
+        let late = |site: &str| {
+            format!("engine.{site}: a step was not done in time (the engine is not called again)")
+        };
+        assert_eq!(e.run(&plan).unwrap_err().to_string(), late("submit"));
+        assert_eq!(
+            e.state_counts().unwrap_err().to_string(),
+            late("state_counts")
+        );
+        // Left behind at once, whole: its worker still runs both steps.
+        let dropping = Instant::now();
+        drop(e);
+        assert!(dropping.elapsed() < Duration::from_millis(200));
+        resume(3);
+
+        // Never collected: the drop waits for the deadline itself.
+        let (e, ..) = stalled();
+        let dropping = Instant::now();
+        drop(e);
+        assert!(dropping.elapsed() >= Duration::from_millis(200));
+        resume(3);
+
+        // Late, then ended: destroyed, so no line says it was left.
+        let (mut e, _, second) = stalled();
+        e.collect(second).unwrap_err();
+        resume(3);
+        drop(e);
     }
 }

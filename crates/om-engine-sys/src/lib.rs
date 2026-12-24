@@ -6,7 +6,7 @@
 //! `native/rt`, which is carried under record IR-A-ENG-01 (§4.6) and has its
 //! own provenance there. No Rust source file is carried.
 //!
-//! Two slices are here.
+//! Three slices are here, and a kernel.
 //!
 //! The hardware probe (§3.4.3): `rt_substrate_describe` and
 //! `rt_accel_describe`. [`describe`] and [`describe_accelerator`] run them on
@@ -20,9 +20,9 @@
 //! typed [`om_engine_ir::model::ModelDescription`], and [`weights`] holds the
 //! weights descriptor and its C form.
 //!
-//! The engine shell: [`engine`] binds `rt_engine_create` with the CPU
-//! reference executor, step submission and collection, and the page and
-//! snapshot calls (packet P2-37). The real-weight executor is not bound.
+//! The engine shell: [`engine`] binds the CPU reference executor and, with the
+//! `mlx` feature, the real-weight executor, step submission and collection,
+//! and the page and snapshot calls (packet P2-37).
 //!
 //! The toroidal kernel (packet T-K1, ONE_MIND.md §8.4.12) is behind the
 //! `torus-kernel` feature, off by default. That build declares the C entry
@@ -56,12 +56,6 @@ use om_ir::{HoleId, OmError};
 /// (`om_intel::EngineDigest::of`; packet INT-3).
 pub const ENGINE_BUILD: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/engine_build.rs"));
 
-/// `RT_SUBSTRATE_KNOWN_*` in `rt_abi.h`.
-const KNOWN_CORES: u32 = 1;
-const KNOWN_PERF_CORES: u32 = 2;
-const KNOWN_MEMORY: u32 = 4;
-const KNOWN_CPU_NAME: u32 = 8;
-
 /// The probe's record with its text already copied out of the C buffer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Raw {
@@ -75,16 +69,6 @@ struct Raw {
     known: u32,
     cpu_name: String,
 }
-
-/// `RT_UNSUPPORTED` in `rt_abi.h`.
-const RT_UNSUPPORTED: i32 = 6;
-/// `RT_ACCEL_KNOWN_*` in `rt_abi.h`.
-const ACCEL_KNOWN_NAME: u32 = 1;
-const ACCEL_KNOWN_WORKING_SET: u32 = 2;
-const ACCEL_KNOWN_MAX_BUFFER: u32 = 4;
-
-/// `RT_ACCEL_ARCH_KNOWN_ID` in `rt_abi.h`.
-const ACCEL_ARCH_KNOWN_ID: u32 = 1;
 
 /// The architecture probe's record with its text copied out of the C buffers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,34 +98,14 @@ mod ffi {
     #![allow(unsafe_code)]
 
     use super::{Raw, RawAccel, RawAccelArch};
-    use std::ffi::{c_char, CStr};
+    use std::ffi::c_char;
 
-    /// `rt_error`, 260 bytes.
-    #[repr(C)]
-    struct RtError {
-        status: i32,
-        message: [c_char; 256],
-    }
-
-    /// `rt_substrate` and `rt_accel` are the checked mirrors in `crate::abi`
-    /// (their offsets are compared with the header's by
-    /// `abi::verify_layout`; outside audit 2026-12-19, ONE_MIND.md 8.4.21).
-    use crate::abi::rt_accel as RtAccel;
-    use crate::abi::rt_substrate as RtSubstrate;
-
-    /// `rt_accel_arch` is the checked mirror in `crate::abi` (its offsets are
-    /// compared with the header's by `abi::verify_layout`).
-    use crate::abi::rt_accel_arch as RtAccelArch;
-
-    // The header pins the same sizes with static assertions.
-    const _: () = assert!(std::mem::size_of::<RtError>() == 260);
-    const _: () = assert!(std::mem::size_of::<RtSubstrate>() == 136);
-    const _: () = assert!(std::mem::size_of::<RtAccel>() == 128);
+    use crate::abi::{rt_accel, rt_accel_arch, rt_error, rt_substrate};
 
     extern "C" {
-        fn rt_substrate_describe(out: *mut RtSubstrate, err: *mut RtError) -> i32;
-        fn rt_accel_describe(out: *mut RtAccel, err: *mut RtError) -> i32;
-        fn rt_accel_arch_describe(out: *mut RtAccelArch, err: *mut RtError) -> i32;
+        fn rt_substrate_describe(out: *mut rt_substrate, err: *mut rt_error) -> i32;
+        fn rt_accel_describe(out: *mut rt_accel, err: *mut rt_error) -> i32;
+        fn rt_accel_arch_describe(out: *mut rt_accel_arch, err: *mut rt_error) -> i32;
         /// `native/abi_layout.cpp`.
         fn om_abi_layout(out: *mut u32, capacity: u32, version: *mut u32) -> u32;
     }
@@ -161,43 +125,63 @@ mod ffi {
         (version, out)
     }
 
-    /// Text of a C buffer up to its first NUL, or all of it if none is there.
-    fn text(buf: &[c_char]) -> String {
-        // SAFETY: `c_char` and `u8` have the same size and alignment, and the
-        // slice covers exactly the bytes of `buf`.
-        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), buf.len()) };
-        match CStr::from_bytes_until_nul(bytes) {
-            Ok(s) => s.to_string_lossy().into_owned(),
-            Err(_) => String::from_utf8_lossy(bytes).into_owned(),
-        }
+    /// A struct of the header whose fields are integers, floats and raw
+    /// pointers, for which all zero bytes is a value.
+    ///
+    /// # Safety
+    /// Implement it for such a struct only.
+    pub(crate) unsafe trait Plain {}
+    macro_rules! plain {
+        ($($ty:ident),+) => { $(unsafe impl Plain for crate::abi::$ty {})+ };
+    }
+    // SAFETY: `crate::abi` declares each with such fields alone.
+    plain!(
+        rt_error,
+        rt_substrate,
+        rt_accel,
+        rt_accel_arch,
+        rt_engine_caps,
+        rt_overlap_stats
+    );
+    plain!(
+        rt_memory_stats,
+        rt_seq_result,
+        rt_step_result,
+        rt_step_detail
+    );
+
+    /// What the engine is given to fill in.
+    pub(crate) fn blank<T: Plain>() -> T {
+        // SAFETY: `Plain` says all zero bytes is a value of `T`.
+        unsafe { std::mem::zeroed() }
     }
 
-    /// Runs the native probe. On failure returns the native status and text.
-    pub(super) fn describe() -> Result<Raw, (i32, String)> {
-        let mut out = RtSubstrate {
-            os: 0,
-            arch: 0,
-            logical_cores: 0,
-            perf_cores: 0,
-            memory_bytes: 0,
-            page_bytes: 0,
-            backends: 0,
-            known: 0,
-            reserved: 0,
-            cpu_name: [0; 96],
-        };
-        let mut err = RtError {
-            status: 0,
-            message: [0; 256],
-        };
+    /// Text of a C buffer up to its first NUL, or all of it if none is there.
+    pub(crate) fn text(buf: &[c_char]) -> String {
+        let bytes: Vec<u8> = buf
+            .iter()
+            .take_while(|c| **c != 0)
+            .map(|c| *c as u8)
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// Runs a native probe. On failure returns the native status and text.
+    fn probe<T: Plain>(
+        call: unsafe extern "C" fn(*mut T, *mut rt_error) -> i32,
+    ) -> Result<T, (i32, String)> {
+        let (mut out, mut err) = (blank::<T>(), blank::<rt_error>());
         // SAFETY: both pointers are to live, writable, correctly sized and
         // aligned structs that outlive the call; the callee writes at most
         // `sizeof` bytes into each and keeps neither pointer.
-        let status = unsafe { rt_substrate_describe(&mut out, &mut err) };
-        if status != 0 {
-            return Err((status, text(&err.message)));
+        match unsafe { call(&mut out, &mut err) } {
+            0 => Ok(out),
+            status => Err((status, text(&err.message))),
         }
-        Ok(Raw {
+    }
+
+    pub(super) fn describe() -> Result<Raw, (i32, String)> {
+        probe(rt_substrate_describe).map(|out| Raw {
             os: out.os,
             arch: out.arch,
             logical_cores: out.logical_cores,
@@ -210,29 +194,8 @@ mod ffi {
         })
     }
 
-    /// Runs the native accelerator probe. On failure returns the native
-    /// status and text.
     pub(super) fn describe_accelerator() -> Result<RawAccel, (i32, String)> {
-        let mut out = RtAccel {
-            kind: 0,
-            unified_memory: 0,
-            working_set_bytes: 0,
-            max_buffer_bytes: 0,
-            known: 0,
-            reserved: 0,
-            name: [0; 96],
-        };
-        let mut err = RtError {
-            status: 0,
-            message: [0; 256],
-        };
-        // SAFETY: as in `describe`: two live, writable, correctly sized and
-        // aligned structs; the callee writes within them and keeps neither.
-        let status = unsafe { rt_accel_describe(&mut out, &mut err) };
-        if status != 0 {
-            return Err((status, text(&err.message)));
-        }
-        Ok(RawAccel {
+        probe(rt_accel_describe).map(|out| RawAccel {
             kind: out.kind,
             unified_memory: out.unified_memory,
             working_set_bytes: out.working_set_bytes,
@@ -242,30 +205,8 @@ mod ffi {
         })
     }
 
-    /// Runs the native architecture probe. On failure returns the native
-    /// status and text.
     pub(super) fn describe_accelerator_arch() -> Result<RawAccelArch, (i32, String)> {
-        let mut out = RtAccelArch {
-            kind: 0,
-            known: 0,
-            families_asked: 0,
-            families: 0,
-            features_probed: 0,
-            features: 0,
-            arch_id: [0; 64],
-            note: [0; 128],
-        };
-        let mut err = RtError {
-            status: 0,
-            message: [0; 256],
-        };
-        // SAFETY: as in `describe`: two live, writable, correctly sized and
-        // aligned structs; the callee writes within them and keeps neither.
-        let status = unsafe { rt_accel_arch_describe(&mut out, &mut err) };
-        if status != 0 {
-            return Err((status, text(&err.message)));
-        }
-        Ok(RawAccelArch {
+        probe(rt_accel_arch_describe).map(|out| RawAccelArch {
             kind: out.kind,
             known: out.known,
             families_asked: out.families_asked,
@@ -278,19 +219,19 @@ mod ffi {
     }
 }
 
-/// `RT_ACCEL_*` in `rt_abi.h`, 0 (`RT_ACCEL_NONE`) excepted.
+/// A device's kind; `RT_ACCEL_NONE` is no device.
 fn accel_kind(kind: u32) -> Option<AcceleratorKind> {
     match kind {
-        1 => Some(AcceleratorKind::Metal),
-        2 => Some(AcceleratorKind::MlxCpu),
-        3 => Some(AcceleratorKind::Cuda),
+        abi::RT_ACCEL_METAL => Some(AcceleratorKind::Metal),
+        abi::RT_ACCEL_MLX_CPU => Some(AcceleratorKind::MlxCpu),
+        abi::RT_ACCEL_CUDA => Some(AcceleratorKind::Cuda),
         _ => None,
     }
 }
 
 fn typed_accel(raw: &RawAccel) -> Result<Option<Accelerator>, OmError> {
     let kind = match raw.kind {
-        0 => return Ok(None),
+        abi::RT_ACCEL_NONE => return Ok(None),
         other => accel_kind(other).ok_or_else(|| {
             OmError::Refused(format!(
                 "accelerator: the probe named a kind this crate does not know (kind={other}, known={:#x})",
@@ -301,10 +242,11 @@ fn typed_accel(raw: &RawAccel) -> Result<Option<Accelerator>, OmError> {
     Ok(Some(Accelerator {
         kind,
         unified_memory: raw.unified_memory != 0,
-        working_set_bytes: (raw.known & ACCEL_KNOWN_WORKING_SET != 0)
+        working_set_bytes: (raw.known & abi::RT_ACCEL_KNOWN_WORKING_SET != 0)
             .then_some(raw.working_set_bytes),
-        max_buffer_bytes: (raw.known & ACCEL_KNOWN_MAX_BUFFER != 0).then_some(raw.max_buffer_bytes),
-        name: (raw.known & ACCEL_KNOWN_NAME != 0).then(|| raw.name.clone()),
+        max_buffer_bytes: (raw.known & abi::RT_ACCEL_KNOWN_MAX_BUFFER != 0)
+            .then_some(raw.max_buffer_bytes),
+        name: (raw.known & abi::RT_ACCEL_KNOWN_NAME != 0).then(|| raw.name.clone()),
     }))
 }
 
@@ -315,7 +257,7 @@ fn typed_accel(raw: &RawAccel) -> Result<Option<Accelerator>, OmError> {
 pub fn describe_accelerator() -> Result<Option<Accelerator>, OmError> {
     match ffi::describe_accelerator() {
         Ok(raw) => typed_accel(&raw),
-        Err((RT_UNSUPPORTED, _)) => Err(OmError::hole(HoleId::Accel01)),
+        Err((abi::RT_UNSUPPORTED, _)) => Err(OmError::hole(HoleId::Accel01)),
         Err((status, text)) => Err(OmError::Refused(format!("{text} (native_status={status})"))),
     }
 }
@@ -323,14 +265,14 @@ pub fn describe_accelerator() -> Result<Option<Accelerator>, OmError> {
 fn typed_accel_arch(raw: &RawAccelArch) -> Result<Option<AcceleratorArch>, OmError> {
     // Certifier (SV-1 audit): a record the probe filled in a way the header
     // does not allow is refused with its values, never read past.
-    if raw.known & !ACCEL_ARCH_KNOWN_ID != 0 {
+    if raw.known & !abi::RT_ACCEL_ARCH_KNOWN_ID != 0 {
         return Err(OmError::Refused(format!(
             "accelerator_arch: the probe set a known bit this crate does not know (known={:#x})",
             raw.known
         )));
     }
     let kind = match raw.kind {
-        0 => {
+        abi::RT_ACCEL_NONE => {
             let empty = raw.known == 0
                 && raw.families_asked == 0
                 && raw.families == 0
@@ -352,7 +294,7 @@ fn typed_accel_arch(raw: &RawAccelArch) -> Result<Option<AcceleratorArch>, OmErr
             ))
         })?,
     };
-    let arch_id = if raw.known & ACCEL_ARCH_KNOWN_ID != 0 {
+    let arch_id = if raw.known & abi::RT_ACCEL_ARCH_KNOWN_ID != 0 {
         // The probe said it read one; text that is not an identifier is
         // refused with the text, never dropped.
         Some(ArchId::new(&raw.arch_id)?)
@@ -381,7 +323,7 @@ pub fn describe_accelerator_arch() -> Result<Option<AcceleratorArch>, OmError> {
     abi::verify_layout()?;
     match ffi::describe_accelerator_arch() {
         Ok(raw) => typed_accel_arch(&raw),
-        Err((RT_UNSUPPORTED, _)) => Err(OmError::hole(HoleId::Accel01)),
+        Err((abi::RT_UNSUPPORTED, _)) => Err(OmError::hole(HoleId::Accel01)),
         Err((status, text)) => Err(OmError::Refused(format!("{text} (native_status={status})"))),
     }
 }
@@ -394,19 +336,19 @@ fn typed(raw: &Raw) -> Result<Substrate, OmError> {
         ))
     };
     let os = match raw.os {
-        1 => Os::Linux,
-        2 => Os::Macos,
+        abi::RT_OS_LINUX => Os::Linux,
+        abi::RT_OS_MACOS => Os::Macos,
         _ => return Err(refuse("the probe did not name the operating system")),
     };
     let arch = match raw.arch {
-        1 => Arch::X86_64,
-        2 => Arch::Arm64,
+        abi::RT_ARCH_X86_64 => Arch::X86_64,
+        abi::RT_ARCH_ARM64 => Arch::Arm64,
         _ => return Err(refuse("the probe did not name the CPU architecture")),
     };
-    if raw.known & KNOWN_CORES == 0 || raw.logical_cores == 0 {
+    if raw.known & abi::RT_SUBSTRATE_KNOWN_CORES == 0 || raw.logical_cores == 0 {
         return Err(refuse("the platform did not report its core count"));
     }
-    if raw.known & KNOWN_MEMORY == 0 || raw.memory_bytes == 0 {
+    if raw.known & abi::RT_SUBSTRATE_KNOWN_MEMORY == 0 || raw.memory_bytes == 0 {
         return Err(refuse("the platform did not report its memory size"));
     }
     if raw.page_bytes == 0 {
@@ -416,11 +358,11 @@ fn typed(raw: &Raw) -> Result<Substrate, OmError> {
         os,
         arch,
         logical_cores: raw.logical_cores,
-        perf_cores: (raw.known & KNOWN_PERF_CORES != 0).then_some(raw.perf_cores),
+        perf_cores: (raw.known & abi::RT_SUBSTRATE_KNOWN_PERF_CORES != 0).then_some(raw.perf_cores),
         memory_bytes: raw.memory_bytes,
         page_bytes: raw.page_bytes,
         backends: Backends::from_bits(raw.backends)?,
-        cpu_name: (raw.known & KNOWN_CPU_NAME != 0).then(|| raw.cpu_name.clone()),
+        cpu_name: (raw.known & abi::RT_SUBSTRATE_KNOWN_CPU_NAME != 0).then(|| raw.cpu_name.clone()),
     })
 }
 
@@ -624,7 +566,7 @@ mod tests {
         let a = typed_accel_arch(&unread_id).unwrap().unwrap();
         assert_eq!(a.arch_id, None, "known bit clear: no id, never a guess");
         let bad_id = RawAccelArch {
-            known: ACCEL_ARCH_KNOWN_ID,
+            known: abi::RT_ACCEL_ARCH_KNOWN_ID,
             arch_id: "Apple M1".into(),
             ..unread_id.clone()
         };
@@ -633,7 +575,7 @@ mod tests {
             .to_string()
             .starts_with("arch_id: not an architecture identifier (got=\"Apple M1\""));
         let good = RawAccelArch {
-            known: ACCEL_ARCH_KNOWN_ID,
+            known: abi::RT_ACCEL_ARCH_KNOWN_ID,
             arch_id: "applegpu_g13s".into(),
             ..unread_id.clone()
         };
@@ -665,7 +607,7 @@ mod tests {
                 "accelerator_arch: the probe said no device and filled the record anyway"
             ));
         let device_claims_oracle = RawAccelArch {
-            known: ACCEL_ARCH_KNOWN_ID,
+            known: abi::RT_ACCEL_ARCH_KNOWN_ID,
             arch_id: "cpu:macos-arm64".into(),
             ..unread_id.clone()
         };
@@ -693,7 +635,7 @@ mod tests {
     #[test]
     fn a_value_the_platform_did_not_report_is_none_not_zero() {
         let mut raw = m1();
-        raw.known = KNOWN_CORES | KNOWN_MEMORY;
+        raw.known = abi::RT_SUBSTRATE_KNOWN_CORES | abi::RT_SUBSTRATE_KNOWN_MEMORY;
         raw.perf_cores = 0;
         raw.cpu_name.clear();
         let s = typed(&raw).unwrap();
@@ -710,7 +652,7 @@ mod tests {
             "substrate: the probe did not name the CPU architecture (os=2, arch=0, known=0xf)"
         );
         let mut raw = m1();
-        raw.known &= !KNOWN_MEMORY;
+        raw.known &= !abi::RT_SUBSTRATE_KNOWN_MEMORY;
         assert_eq!(
             typed(&raw).unwrap_err().to_string(),
             "substrate: the platform did not report its memory size (os=2, arch=2, known=0xb)"

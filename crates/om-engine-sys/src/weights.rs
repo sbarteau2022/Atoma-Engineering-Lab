@@ -5,23 +5,19 @@
 //! in `sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`,
 //! `src/rt/discover.rs`; intake record IR-A-ADAPT-01 (ONE_MIND.md §4.6).
 //!
-//! What changed from the source (audit findings D10, D14):
+//! Its rules (audit findings D10, D14):
 //!
 //! - Geometry that belongs to a layer kind exists only when the checkpoint
-//!   has it ([`MoeGeometry`], [`GatedDeltaGeometry`]). The source held flat
-//!   integers and wrote zero for a value the configuration did not state.
+//!   has it ([`MoeGeometry`], [`GatedDeltaGeometry`]).
 //! - Every value the checkpoint did not state carries that fact
 //!   ([`Supplied`]).
 //! - The header's own rules ("every geometry field > 0 when the
 //!   corresponding layer kind / mlp kind is present", the allowed
 //!   quantization widths) are checked against the model here
-//!   ([`WeightsDesc::check_against`]). The source left them to the engine.
-//!
-//! No executor in this repository reads weights yet, so nothing consumes the
-//! C form; it is built and tested so that the attach path (packet P2-06) has
-//! one checked way to make it.
+//!   ([`WeightsDesc::check_against`]).
 
 use crate::abi;
+use crate::raw::{c_text, path_bytes};
 use om_engine_ir::model::{FfnKind, LayerKind, ModelDescription, Supplied};
 use om_ir::OmError;
 use std::ffi::{c_char, CString};
@@ -167,8 +163,7 @@ pub struct GatedDeltaConventions {
 }
 
 /// Facts of a family's reference code that the configuration does not carry
-/// and the executor used to hold as literals (packet MC-1). Formed by
-/// discovery; `source` names where each came from, for the attach report.
+/// (packet MC-1). Formed by discovery; `source` names where each came from, for the attach report.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeightConventions {
     /// `f` in `down(f(gate(x)) * up(x))`.
@@ -401,42 +396,17 @@ impl WeightsDesc {
     /// Build the C form. Geometry of a layer kind the checkpoint does not
     /// have is written as zero, which is how the header spells "absent".
     pub fn to_raw(&self) -> Result<RawWeights, OmError> {
-        let cstring = |site: &str, bytes: Vec<u8>| -> Result<CString, OmError> {
-            CString::new(bytes).map_err(|e| {
-                OmError::Refused(format!(
-                    "weights.{site}: the text contains a NUL byte, which would end it early in C \
-                     (nul_at_byte={})",
-                    e.nul_position()
-                ))
-            })
-        };
         let mut strings = Vec::with_capacity(self.shards.len() + self.quant_rules.len() + 1);
         let mut shards: Vec<*const c_char> = Vec::with_capacity(self.shards.len());
         for (i, path) in self.shards.iter().enumerate() {
-            #[cfg(unix)]
-            let bytes: Vec<u8> = {
-                use std::os::unix::ffi::OsStrExt;
-                path.as_os_str().as_bytes().to_vec()
-            };
-            #[cfg(not(unix))]
-            let bytes: Vec<u8> = path
-                .to_str()
-                .ok_or_else(|| {
-                    OmError::Refused(format!(
-                        "weights.shards[{i}]: the path is not UTF-8 and this platform has no \
-                         byte form for it (path={path:?})"
-                    ))
-                })?
-                .as_bytes()
-                .to_vec();
-            let s = cstring(&format!("shards[{i}]"), bytes)?;
+            let s = path_bytes(&format!("weights.shards[{i}]"), path)?;
             shards.push(s.as_ptr());
             strings.push(s);
         }
         let mut rules = Vec::with_capacity(self.quant_rules.len());
         for (i, r) in self.quant_rules.iter().enumerate() {
-            let s = cstring(
-                &format!("quant_rules[{i}].module"),
+            let s = c_text(
+                &format!("weights.quant_rules[{i}].module"),
                 r.module.clone().into_bytes(),
             )?;
             rules.push(abi::rt_quant_rule {
@@ -446,7 +416,7 @@ impl WeightsDesc {
             });
             strings.push(s);
         }
-        let prefix = cstring("prefix", self.prefix.clone().into_bytes())?;
+        let prefix = c_text("weights.prefix", self.prefix.clone().into_bytes())?;
         let prefix_ptr = prefix.as_ptr();
         strings.push(prefix);
         let count = |what: &str, n: usize| -> Result<u32, OmError> {
