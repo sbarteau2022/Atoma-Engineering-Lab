@@ -248,14 +248,14 @@ pub(crate) fn tally_lookup<'a>(
     let of = |f: &str| seen.get(f).copied().unwrap_or_default();
     let near: u16 = NEAR.iter().fold(0, |m, d| m | (1 << d));
     let cands = l.cands.len().max(1) as f64;
-    for d in 0..CELLS {
+    for (d, at) in t.null_at.iter_mut().enumerate() {
         let with = l.cands.keys().filter(|f| of(f).mask >> d & 1 == 1).count();
-        t.null_at[d] = l.pos.len() as f64 * with as f64 / cands;
+        *at = l.pos.len() as f64 * with as f64 / cands;
     }
     for f in &l.pos {
         let s = of(f);
-        for d in 0..CELLS {
-            t.pos_at[d] += u64::from(s.mask >> d & 1);
+        for (d, at) in t.pos_at.iter_mut().enumerate() {
+            *at += u64::from(s.mask >> d & 1);
         }
         for (b, kept) in kept.iter().enumerate() {
             if kept.contains(f) {
