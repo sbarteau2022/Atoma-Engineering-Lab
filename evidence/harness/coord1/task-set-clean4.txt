@@ -1,0 +1,72 @@
+om-loop task set v1
+task dag-chunk-page-edges
+source commit 64b7806ad1c00c93dd04bcb1574abe4c0645f627ebb1ae68174541f054dffd25 patches/dag-chunk-page-edges.patch 3a8e3c8c65d7b5606112d3f387bcac628f9440ad1d63a6401e91dd5b84e7559d
+gate gates/dag-chunk-page-edges.txt 95d3e0ffd7500cd2be9f4309a3e7285619d500ce2c8406060c8876e6a3fc9ac6
+text 640
+om-dag's prefill chunk plan does not cut at page edges.
+
+chunk_ends cuts a prompt at every span start and then every `chunk` ids
+inside a span, so once a span starts off a page boundary none of the
+following cuts land on a page edge. Page-aligned reuse and recurrent
+checkpoints need a cut at every multiple of `chunk` (the page edges), and
+every span end must stay a cut too. The plan must stay prefix-local: the
+cuts up to a span's end depend only on that span and those before it.
+
+The test chunk::tests::cuts_fall_at_every_chunk_edge_and_every_span_end in
+crates/om-dag/src/chunk.rs fails today. Make it pass without changing the
+test.
+
+task freeze-claims-table
+source commit 467f90287eed39b96c04fbaff1e455cf1e64805ba19bad53d81a1b3b1556322b patches/freeze-claims-table.patch 994f664d3211ede11533b4d63793b2469e64325d4f969c0a71965dc6a03f5420
+gate gates/freeze-claims-table.txt 435be44e38895e33975a490403227e42f89b568737407317ea82ea9ee507e2c6
+text 817
+om-freeze reads the claims table of a document wrongly in three ways.
+
+- A claim row whose Row cell is not a ledger id (R-###) is skipped, so a
+  claim that cites no ledger row passes the check instead of failing.
+- The claims subsection (§9.1) is supposed to end at the next heading, but
+  a ### heading that comes before a later ## heading is not seen as its end.
+- The ledger reader (doc.rs, check G-DOC-3) can pick up rows of the claims
+  table as ledger rows, or drop malformed ledger rows silently.
+
+The tests in crates/om-freeze/tests/claims.rs and tests/doc.rs
+(a_claim_citing_no_row_id_fails_by_name,
+a_later_subsection_ends_the_claims_table,
+the_claims_table_is_never_read_as_ledger,
+k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked)
+fail today. Make them pass without changing them.
+
+task regulator-surprise-out-of-range
+source commit d8192a045f85b57c7844f9ce11cce52c40f0cf6abec64dfd92afec29dcded2f0 patches/regulator-surprise-out-of-range.patch 1587379541dc33b46d7d5069021ee0cd897ac5f42d9c163509fda50feb223620
+gate gates/regulator-surprise-out-of-range.txt df1dde0bf68d2eaf31dbc03941e2ca624b253849893e3821b83ee8fa21e11303
+text 710
+The regulator stops working once it predicts well.
+
+After a run of correctly predicted outcomes the scale tightens, and
+observe() starts returning an error when the probability of an outcome is
+below what Q32.31 can hold. That is the steady state of a regulator that
+predicts well, so the run dies exactly when things are going right. Such an
+outcome should be recorded as having no surprise value, for its own stated
+reason, and the regulator should go on; nothing may be clamped.
+
+The tests a_surprising_outcome_lifts_and_a_predicted_one_reads_flat and
+the_two_no_value_cases_emit_none_and_do_not_step in
+crates/om-regulator/tests/retired.rs do not build or pass today. Make them
+pass without changing them.
+
+task torus-hold-q32-range
+source commit d7801acfd24eb93f686b3196a5a3288eb771762ecf01408b0281e471188113ff patches/torus-hold-q32-range.patch 3cd9d5acabb1bc093a9a99e4cbfcb59a02484ac5a035a96a04956344723bfe4b
+gate gates/torus-hold-q32-range.txt 0d6345a26f926c41bb2cddc507f5cbc3ec1fc880697252f82c7116d850ded64e
+text 506
+om-torus's hold clamps an amplitude that is out of range instead of
+refusing it.
+
+An amplitude past the Q32.31 fixed-point range is accepted by the hold and
+only clamped, silently, when it is read back. It should be refused when it
+enters the hold, and at recall, by name.
+
+The tests hold::tests::an_amplitude_past_the_fixed_point_range_is_refused_at_entry
+and hold::tests::x6_absorbed_is_evicted_and_unabsorbed_is_held in
+crates/om-torus/src/hold.rs fail today. Make them pass without changing the
+tests.
+

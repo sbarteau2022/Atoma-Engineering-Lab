@@ -53,6 +53,7 @@
 //!   `Malformed`.
 
 pub mod arms;
+pub mod call_command;
 pub mod campaign;
 pub mod clock;
 pub mod code_command;
@@ -62,13 +63,20 @@ pub mod enrol;
 pub mod gate;
 pub mod govern;
 pub mod http;
+pub mod kit;
+pub mod kit_trial;
 pub mod memory;
 pub mod port;
 pub mod shell;
 pub mod slice_command;
 pub mod task_set;
+pub mod tree;
 pub mod turns_file;
 pub mod wire;
+pub mod work_core;
+pub mod work_recall;
+pub mod work_run;
+pub mod work_tool;
 pub mod workspace;
 
 pub use clock::WallClock;
