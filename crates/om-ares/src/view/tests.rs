@@ -1,3 +1,8 @@
+//! Tests of the view types: every variant round-trips, the corpora the
+//! pinned TypeScript compiler reads, and G-BND-2.
+//!
+//! Provenance: written in this repository (packet EDGE-6, 2026-12-24).
+
 use super::*;
 use crate::routes;
 use std::fmt::Debug;

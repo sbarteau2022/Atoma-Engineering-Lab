@@ -31,6 +31,9 @@
 //! Files are created 0600 and opened only when they are a regular file, not
 //! a link. When PR 220 merges this moves to `om_private::append_own`, which
 //! holds that rule for every log of the repository.
+//!
+//! Provenance: written in this repository (packet EDGE-3, 2026-12-24). No
+//! source file is carried.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};

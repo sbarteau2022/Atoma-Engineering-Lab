@@ -17,6 +17,9 @@
 //!   it lacks, one of the wrong type and one out of range, and names it by
 //!   its path from `body` (the house rule: point to the hole). `om-json`
 //!   already refuses a duplicate member and anything after the value.
+//!
+//! Provenance: written in this repository (packet EDGE-6, 2026-12-24). No
+//! source file is carried.
 
 use std::fmt;
 

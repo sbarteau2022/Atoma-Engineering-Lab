@@ -3,6 +3,9 @@
 //! Each route has one class fixed here, and nowhere else; a test reads the
 //! table in ONE_MIND.md and fails when the two differ, so the document and
 //! the edge cannot drift apart. A route not in this table does not exist.
+//!
+//! Provenance: written in this repository (packet EDGE-6, 2026-12-24). No
+//! source file is carried.
 
 use crate::view::{Limits, Method, RouteRow};
 
