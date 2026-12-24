@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+# The brigade coordinator, its chain and its buses (out of om-harness, 2026-12-24).
+om-coord = { path = "../om-coord" }
 # The command says whether a closed run may open a frontier goal.
 om-frontier = { path = "../om-frontier" }
 # The harness's one strict JSON reader and writer.
@@ -30,6 +32,8 @@ om-memory = { path = "../om-memory" }
 # the workspace by om-code's index and link steps. Its C-family parser is
 # behind its feature `c-family`, forwarded below.
 om-code = { path = "../om-code" }
+# A governed subagent answers for what its change touches (packet GOVERN-2).
+om-contract = { path = "../om-contract" }
 # `om-loop library` and `om-loop export`: the hosted research library client
 # and the OTLP export of the SQLite store of record. Off the network unless a
 # flag names an endpoint; TLS behind the feature `hosted-tls` below.

@@ -91,8 +91,8 @@
 
 use crate::dispatch::{digest_from_hex, entry_digest_in, landing, parse_template, Landing};
 use crate::handback::{self, HeldTree, Next, Point, Taken};
+use om_contract::{is_a_reason, Answer, Contract};
 use om_harness::agent::slice::Decomposition;
-use om_harness::coord::contract::{is_a_reason, Answer, Contract};
 use om_harness::sha256;
 use om_ir::digest::Digest32;
 use std::fs;

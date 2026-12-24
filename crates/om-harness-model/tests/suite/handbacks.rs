@@ -6,7 +6,7 @@
 
 use super::dispatch::COMMIT;
 use om_code::contract::{differences, issue, issue_over, moved, Tree};
-use om_harness::coord::contract::{Answer, Contract, Handback, Place, Side, Taken};
+use om_contract::{Answer, Contract, Handback, Place, Side, Taken};
 use om_harness_model::govern::Prediction;
 use om_harness_model::handback::{ask_for, HeldTree};
 use om_harness_model::slice_command::{canonical_exclusions, commit_hex};

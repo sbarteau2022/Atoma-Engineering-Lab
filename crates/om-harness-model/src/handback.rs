@@ -1,7 +1,7 @@
 //! The handback of a governed subagent (packet GOVERN-2, ONE_MIND.md
 //! §8.4.49): what ties `om-loop dispatch --prereg` to the contract of packet
 //! WHY-1 (§3.6.5; the records and the check are
-//! `om_harness::coord::contract`'s and `om_code::contract`'s).
+//! `om_contract`'s and `om_code::contract`'s).
 //!
 //! # The run option
 //!
@@ -56,11 +56,9 @@ use crate::slice_command::manifest_of;
 use crate::workspace::DirWorkspace;
 use om_code::contract::{ask_of, check, crossings, issue, issue_over, moved, Ask, Crossing, Tree};
 use om_code::port::LinkedCode;
+use om_contract::{open_points, Answer, Bound, Contract, Ends, Handback, Place, Side, Verdict};
 use om_harness::agent::sitrep;
 use om_harness::agent::slice::Manifest;
-use om_harness::coord::contract::{
-    open_points, Answer, Bound, Contract, Ends, Handback, Place, Side, Verdict,
-};
 use om_harness::ir::harness_loop::{Disposition, EntryKind, Exclusion, LoopPlan};
 use om_harness::{sha256, DeliverableStore, DirStore, LoopLog, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
@@ -788,7 +786,7 @@ pub fn without_graph(base: &HeldTree, merged: &HeldTree) -> Vec<Point> {
 
 /// The predictions no slice's handback says it uses or meets.
 pub fn untaken(id: &str, predictions: &[Prediction], all: &[(String, Taken)]) -> Vec<Point> {
-    use om_harness::coord::contract::Taken as How;
+    use om_contract::Taken as How;
     let takes = |t: &Taken, node: &str| {
         let nodes = t.contract.context.iter().zip(&t.handback.context);
         nodes

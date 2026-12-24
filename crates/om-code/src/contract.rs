@@ -1,7 +1,7 @@
 //! The orchestrator's side of the subagent contract, over the linked graph
 //! (packet WHY-1, ONE_MIND.md §3.6.5): which places a change is tied to, and
 //! which symbols two trees differ in. The records and the check are
-//! [`om_harness::coord::contract`]'s.
+//! [`om_contract`]'s.
 //!
 //! Provenance: written in this repository, packet WHY-1, 2026-12-23; no
 //! source carried.
@@ -20,12 +20,12 @@
 //! is found all the same ([`seen`]), by its bytes.
 
 use crate::port::LinkedCode;
+use om_contract::{
+    check_handback, site_lines_differ, writes, Contract, Handback, Place, Seen, Side, Site, Verdict,
+};
 use om_harness::agent::code::{
     impl_names_type, last_name, parent_name, CodePort, CodeSeam, FileLevel, SeamClass, SymbolFact,
     SymbolKind,
-};
-use om_harness::coord::contract::{
-    check_handback, site_lines_differ, writes, Contract, Handback, Place, Seen, Side, Site, Verdict,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -402,7 +402,7 @@ pub fn crossings(
     Ok(out.into_iter().collect())
 }
 
-/// How two trees differ, as [`om_harness::coord::contract::check_handback`]
+/// How two trees differ, as [`om_contract::check_handback`]
 /// is told it. `differ` holds every path whose bytes are not the
 /// same in both, or that only one of them has; `read` gives a file's bytes in
 /// the base tree (`false`) or the submitted one (`true`).

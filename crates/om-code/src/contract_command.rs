@@ -17,11 +17,11 @@
 use super::{read_list, Fail};
 use om_code::contract::{check, issue, Ask, Tree};
 use om_code::port::LinkedCode;
-use om_harness::agent::code::CodePort;
-use om_harness::coord::contract::{
+use om_contract::{
     digest_of, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback, Side,
     MAX_EVIDENCE,
 };
+use om_harness::agent::code::CodePort;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 

@@ -13,8 +13,8 @@ use super::dispatch::{
 };
 use super::handbacks::{finish, shown_first, tree, Work};
 use om_code::contract::Tree;
+use om_contract::{Answer, Bound, Handback, Side, Taken};
 use om_harness::agent::code::CodePort;
-use om_harness::coord::contract::{Answer, Bound, Handback, Side, Taken};
 use om_harness_model::govern::{
     claim_for, parse_governed_block, parse_record, record_dispatched, record_text, verify_governed,
     Prediction,

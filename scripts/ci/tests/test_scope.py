@@ -111,12 +111,96 @@ class Scope(unittest.TestCase):
     def test_readers_are_found_through_folders_native_files_and_other_crates(self):
         self.put("crates/om-mind/tests/dirs.rs", 'let a = root.join("../../evidence").join("m1/runs");\n'
                  'let b = "../../native/rt";\n#[path = "../../om-bench/tests/shared/mod.rs"]\nmod shared;\n'
-                 '// "../../evidence/quiet/x"\n')
+                 '// "../../evidence/quiet/x"\n    // "../../evidence/indent/x"\n# "../../evidence/hash/x"\n')
         self.commit()
         for path, want in (("evidence/m1/runs/7/log.bin", True), ("evidence/quiet/x/y", False),
+                           ("evidence/indent/x/y", False), ("evidence/hash/x/y", False),
                            ("native/rt/a.cpp", True), ("crates/om-bench/tests/shared/mod.rs", True),
                            ("crates/om-bench/src/lib.rs", False)):
             self.assertEqual("om-mind" in self.scope(path)[0], want, path)
+
+    def test_a_reader_is_found_in_a_binary_file_and_in_a_line_that_is_not_plain_text(self):
+        # The store of a recorded run names a folder: git prints "Binary file … matches" for it and no line.
+        blob = self.root / "crates/om-mind/tests/fixtures/store/blob"
+        blob.parent.mkdir(parents=True)
+        blob.write_bytes(b'om-loop-reply\x03\x00\x00{"run":"ls crates/om-bench/src/"}\x00')
+        # A text file whose line holds a form feed, a line separator and a byte that is not UTF-8 after the name.
+        text = self.root / "crates/om-server/tests/odd.rs"
+        text.parent.mkdir(parents=True)
+        text.write_bytes(b'let p = "../../evidence/quoted.txt"; \x0c \xe2\x80\xa8 caf\xe9\n')
+        # A reader whose own name holds a line feed: the path ends at a NUL, not at the end of a line.
+        self.put("crates/om-core/tests/two\nlines.rs", 'let p = "evidence/quoted.txt";\n')
+        self.commit()
+        self.assertEqual(self.scope("crates/om-bench/src/lib.rs")[0], ["om-bench", "om-mind"])
+        self.assertEqual(self.scope("evidence/quoted.txt")[0], ["om-core", "om-server"])
+        self.assertEqual(self.scope("crates/om-bench/tests/t.rs")[0], ["om-bench"])  # the blob names src/ only
+
+    def test_a_binary_reader_counts_beside_text_hits_and_beside_another_binary_reader(self):
+        # Two stores in two crates hold the name; a comment next to one of them, a comment in a fourth crate and a
+        # real use in a third hold it too. Neither a text hit nor the other store hides a store.
+        for crate in ("om-mind", "om-core"):
+            blob = self.root / f"crates/{crate}/tests/fixtures/store/blob"
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(b'\x00{"run":"ls crates/om-bench/src/"}')
+        self.put("crates/om-mind/tests/fixtures/store/note.rs", '// "crates/om-bench/src/"\n')
+        self.put("crates/om-server/tests/u.rs", 'let d = "crates/om-bench/src/";\n')
+        self.put("crates/om-ir/tests/c.rs", '// "crates/om-bench/src/"\n')
+        self.commit()
+        self.assertEqual(self.scope("crates/om-bench/src/lib.rs")[0], ["om-bench", "om-core", "om-mind", "om-server"])
+
+    def test_two_readers_whose_names_differ_only_in_bytes_that_are_not_text_stay_two(self):
+        # A comment in one file and a store beside it: under a lossy reading of the names the comment hides the store.
+        folder = os.fsencode(self.root / "crates/om-ir/tests")
+        os.makedirs(folder)
+        for name, body in ((b"f\xff", b'// "evidence/quoted.txt"\n'), (b"f\xfe", b'\x00{"read":"evidence/quoted.txt"}')):
+            with open(folder + b"/" + name, "wb") as file:
+                file.write(body)
+        self.commit()
+        self.assertEqual(self.scope("evidence/quoted.txt")[0], ["om-ir"])
+
+    def test_a_git_grep_that_fails_stops_the_script(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import scope
+        with tempfile.TemporaryDirectory() as outside:  # no repository: git grep ends with 128
+            with self.assertRaises(SystemExit):
+                scope.readers(pathlib.Path(outside), {"om-mind": ("crates/om-mind/", set())}, "evidence/quoted.txt")
+
+    def test_git_grep_output_that_is_not_hits_stops_the_script(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import scope
+        self.assertEqual(scope.grep_lines("a/b\nc.rs\x001\x00 x\x00y \na\x0012\x00\n"),
+                         [("a/b\nc.rs", " x\x00y "), ("a", "")])
+        self.assertEqual(scope.grep_lines(""), [])
+        self.assertEqual(scope.grep_lines("a\x0012:x\n"), [("a", "x")])  # a git that ends the line number as grep does
+        for text in ("Binary file crates/a/blob matches\n", "a\x001\x00x\nBinary file b matches\n", "a\x001\x00x",
+                     "a:1:x\n", "a\x00one\x00x\n"):
+            with self.assertRaises(SystemExit, msg=repr(text)):
+                scope.grep_lines(text)
+        # Text that is not a hit, before a hit or before a listed file, is read as the start of that path: the
+        # reading stops on a path that is not under crates/.
+        crates = {"om-mind": ("crates/om-mind/", set())}
+        self.assertEqual(scope.grep_readers("crates/om-mind/t.rs\x001\x00// x\n", "crates/om-mind/t.rs\0", crates), set())
+        self.assertEqual(scope.grep_readers("crates/om-mind/t.rs\x001\x00// x\n",
+                                            "crates/om-mind/t.rs\0crates/om-mind/blob\0", crates), {"om-mind"})
+        for lines, listed in (("Binary file b matches\ncrates/om-mind/t.rs\x001\x00x\n", "crates/om-mind/t.rs\0"),
+                              ("", "warning: w\ncrates/om-mind/blob\0"),
+                              ("", "\x1b[35mcrates/om-mind/blob\x1b[m\0")):
+            with self.assertRaises(SystemExit, msg=repr((lines, listed))):
+                scope.grep_readers(lines, listed, crates)
+
+    def test_the_colour_and_column_settings_of_git_change_nothing(self):
+        # om-mind names evidence/quoted.txt in a comment, evidence/read.txt in a use; om-core's store names the first.
+        blob = self.root / "crates/om-core/tests/fixtures/store/blob"
+        blob.parent.mkdir(parents=True)
+        blob.write_bytes(b'\x00{"read":"evidence/quoted.txt"}')
+        self.commit()
+        for setting in (None, ("color.grep", "always"), ("color.ui", "always"), ("grep.column", "true")):
+            if setting:
+                self.git("config", *setting)
+            self.assertEqual(self.scope("evidence/quoted.txt")[0], ["om-core"], setting)
+            self.assertEqual(self.scope("evidence/read.txt")[0], ["om-mind"], setting)
+            if setting:
+                self.git("config", "--unset", setting[0])
 
     def test_a_patched_package_touches_the_crates_that_reach_it(self):
         self.put("Cargo.lock", self.LOCK)
@@ -216,6 +300,122 @@ checksum = "dd"
             _, crates, full = self.lock_change(old, new)
             self.assertEqual((crates, full), (sorted(CRATES), "true"), new)
 
+    MANIFEST = """[workspace]
+members = [
+    "crates/om-ir",
+    "crates/om-engine-sys",
+    "crates/om-core",
+    "crates/om-server",
+    "crates/om-mind",
+]
+exclude = ["third_party"]
+resolver = "2"
+
+[profile.dev.package.sha2]
+opt-level = 1
+"""
+
+    def manifest_change(self, old, new, also=None):
+        """Scope of a commit that rewrites the workspace manifest (`old` to `new`), with the files in `also`."""
+        file = self.root / "Cargo.toml"
+        if not file.exists() or file.read_text() != self.MANIFEST:
+            self.put("Cargo.toml", self.MANIFEST)
+            self.commit()
+        self.assertIn(old, self.MANIFEST)
+        self.put("Cargo.toml", self.MANIFEST.replace(old, new, 1))
+        for path, text in (also or {}).items():
+            self.put(path, text)
+        self.commit()
+        r, out = self.run_script("--base", "HEAD^1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(out["touched"]), json.loads(out["crates"]), out["full"]
+
+    ADD_BENCH = ('    "crates/om-mind",\n', '    "crates/om-mind",\n    "crates/om-bench",\n')
+
+    def test_a_new_crate_with_its_member_line_is_a_scoped_change(self):
+        # As a pull request adds a crate: its files, the member line, and om-mind starts to use it. The crate and its
+        # user are touched by their own files here; what this holds is that the manifest no longer selects everything.
+        new = {"crates/om-new/Cargo.toml": '[package]\nname = "om-new"\n[dependencies]\nom-ir = { path = "../om-ir" }\n',
+               "crates/om-new/src/lib.rs": "",
+               "crates/om-mind/Cargo.toml": '[package]\nname = "om-mind"\n[dependencies]\nom-new = { path = "../om-new" }\n'}
+        got = self.manifest_change('    "crates/om-mind",\n', '    "crates/om-mind",\n    "crates/om-new",\n', new)
+        self.assertEqual(got, (["om-mind", "om-new"], ["om-mind", "om-new"], "false"))
+
+    def test_a_member_added_goes_with_what_the_lock_and_a_patched_package_touch(self):
+        # A pull request that adds a member changes the lock too: both rules run, and neither stops the other.
+        self.put("Cargo.lock", self.LOCK)
+        self.put("third_party/surrealdb-2.0.0/Cargo.toml", '[package]\nname = "surrealdb"\n')
+        self.commit()
+        bumped = {"Cargo.lock": self.LOCK.replace('checksum = "bb"', 'checksum = "b2"')}  # under serde: om-server
+        self.assertEqual(self.manifest_change(*self.ADD_BENCH, bumped), (["om-bench", "om-server"], ["om-bench", "om-server"], "false"))
+        self.put("Cargo.lock", self.LOCK)
+        self.commit()
+        patched = {"third_party/surrealdb-2.0.0/src/lib.rs": "x"}
+        self.assertEqual(self.manifest_change(*self.ADD_BENCH, patched), (["om-bench", "om-mind"], ["om-bench", "om-mind"], "false"))
+        for also in ({"Cargo.lock": self.LOCK.replace("version = 4", "version = 5")},   # a lock no rule reads
+                     {"Cargo.lock": self.LOCK.replace('[[package]]\nname = "cc"', '[[package]\nname = "cc"')}):
+            _, crates, full = self.manifest_change(*self.ADD_BENCH, also)
+            self.assertEqual((crates, full), (sorted(CRATES), "true"), also)
+
+    def test_a_crate_that_reads_the_workspace_manifest_is_selected_when_it_changes(self):
+        # om-mind's test opens the root manifest: whatever the change to it, that test runs.
+        self.put("crates/om-mind/tests/seam.rs", 'let root = dir.join("../../Cargo.toml");\n')
+        self.commit()
+        self.assertEqual(self.manifest_change('resolver = "2"', 'resolver = "2" # the same value'), ([], ["om-mind"], "false"))
+        self.assertEqual(self.manifest_change(*self.ADD_BENCH), (["om-bench"], ["om-bench", "om-mind"], "false"))
+
+    def test_a_crate_that_becomes_a_member_is_touched_though_no_file_of_it_changed(self):
+        # om-bench is under crates/ and was no member: nothing but the manifest names it in this change.
+        got = self.manifest_change('    "crates/om-mind",\n', '    "crates/om-mind",\n    "crates/om-bench/",\n')
+        self.assertEqual(got, (["om-bench"], ["om-bench"], "false"))
+
+    def test_a_manifest_whose_values_are_the_same_selects_no_crate(self):
+        for old, new in (('resolver = "2"', 'resolver = "2" # the same value'),
+                         ('    "crates/om-ir",\n    "crates/om-engine-sys",\n', '    "crates/om-engine-sys",\n    "crates/om-ir",\n')):
+            self.assertEqual(self.manifest_change(old, new), ([], [], "false"), new)
+
+    def test_any_other_change_to_the_workspace_manifest_selects_everything(self):
+        for old, new in (("opt-level = 1", "opt-level = 2"),                       # a profile
+                         ('resolver = "2"', 'resolver = "1"'),
+                         ('exclude = ["third_party"]', 'exclude = []'),
+                         ('    "crates/om-mind",\n', ''),                          # a member removed
+                         ('    "crates/om-mind",\n', '    "crates/om-mind",\n    "tools/elsewhere",\n'),  # no crate here
+                         ('    "crates/om-mind",\n', '    "crates/om-mind",\n    "crates/*",\n'),
+                         ('resolver = "2"', 'resolver = "2"\n\n[patch.crates-io]\nserde = { path = "x" }'),
+                         ('[workspace]', '[workspace'),                             # does not parse
+                         ('members = [', 'members = "crates/om-ir"\nold = ['),    # members is no list
+                         ("opt-level = 1", "opt-level = true"),                     # equal to Python, not to cargo
+                         ("opt-level = 1", "opt-level = 1.0"),
+                         ):
+            _, crates, full = self.manifest_change(old, new)
+            self.assertEqual((crates, full), (sorted(CRATES), "true"), new)
+
+    def test_a_manifest_the_rule_cannot_read_selects_everything_at_either_end(self):
+        # The same unreadable members at both ends, and only a comment between them: "nothing changed" is not known.
+        for members in ('members = "crates/om-ir"', 'members = ["crates/om-ir", 1]', ''):
+            self.put("Cargo.toml", f"[workspace]\n{members}\n")
+            self.commit()
+            self.put("Cargo.toml", f"[workspace]\n{members}\n# a comment\n")
+            self.commit()
+            r, out = self.run_script("--base", "HEAD^1")
+            self.assertEqual((r.returncode, out.get("full")), (0, "true"), members + r.stderr)
+        # No table under `workspace`, and bytes that are no text: everything, not a failed scope job.
+        for body in (b"workspace = 1\n", self.MANIFEST.encode() + b"# caf\xe9\n"):
+            self.put("Cargo.toml", self.MANIFEST)
+            self.commit()
+            (self.root / "Cargo.toml").write_bytes(body)
+            self.commit()
+            r, out = self.run_script("--base", "HEAD^1")
+            self.assertEqual((r.returncode, out.get("full")), (0, "true"), repr(body) + r.stderr)
+
+    def test_a_manifest_that_is_new_or_goes_with_an_unnamed_path_selects_everything(self):
+        self.put("Cargo.toml", self.MANIFEST)
+        self.commit()
+        _, out = self.run_script("--base", "HEAD^1")
+        self.assertEqual(out["full"], "true")
+        _, crates, full = self.manifest_change('resolver = "2"', 'resolver = "2" # same', {"new-place/file": "x"})
+        self.assertEqual((crates, full), (sorted(CRATES), "true"))
+
     def test_a_deleted_crate_selects_everything(self):
         self.git("rm", "-rq", "crates/om-mind")
         self.commit()
@@ -229,6 +429,27 @@ checksum = "dd"
         self.commit()
         _, out = self.run_script("--base", "HEAD^1")
         self.assertEqual(json.loads(out["touched"]), ["om-bench", "om-mind"])
+
+    def test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and_for_nothing_else(self):
+        for path in ("scripts/bench/spec_s1_read.py", "scripts/bench/tests/test_spec_s1_read.sh",
+                     "scripts/bench/tests/spec_s1_reader_mutants.sh"):
+            self.put(path, "")
+        self.commit()
+        for path, want in (("scripts/bench/spec_s1_read.py", "true"), ("scripts/bench/tests/test_spec_s1_read.sh", "true"),
+                           ("scripts/bench/tests/spec_s1_reader_mutants.sh", "true"), ("ONE_MIND.md", "false"),
+                           ("scripts/bench/inf1_read.py", "false"), ("scripts/bench/spec_s1_read.py.orig", "false"),
+                           ("crates/om-ir/src/lib.rs", "false"), ("evidence/read.txt", "false")):
+            crates, out = self.scope(path)
+            self.assertEqual(out["spec_s1_mutants"], want, path)
+            self.assertEqual(out["full"], "false", path)
+        # One of the three beside other files, and a deleted one, count; a change that selects everything runs them.
+        self.assertEqual(self.scope("ONE_MIND.md", "scripts/bench/spec_s1_read.py")[1]["spec_s1_mutants"], "true")
+        (self.root / "scripts/bench/tests/test_spec_s1_read.sh").unlink()
+        self.commit()
+        self.assertEqual(self.run_script("--base", "HEAD^1")[1]["spec_s1_mutants"], "true")
+        _, out = self.scope("scripts/ci/scope.py")
+        self.assertEqual((out["spec_s1_mutants"], out["full"]), ("true", "true"))
+        self.assertEqual(self.run_script("--full")[1]["spec_s1_mutants"], "true")
 
     def test_full_is_everything_and_a_missing_base_fails(self):
         _, out = self.run_script("--full")
