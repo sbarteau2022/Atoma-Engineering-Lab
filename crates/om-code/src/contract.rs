@@ -10,19 +10,21 @@
 //! of [`LinkedCode::seams_of`], every class of them, the file floor included,
 //! so where the graph cannot rule a dependency out the place is issued and
 //! not dropped; the one thing left out is a file that writes a touched name
-//! and that no chain of links ties to what it names, and those are counted. *Dependencies* are the definitions in other files that the
-//! touched symbols name, by proven links alone: a name the link step could
-//! not resolve is not issued, and is counted.
+//! and that no chain of links ties to what it names, and those are counted
+//! in the contract. *Dependencies* are the definitions in other files that
+//! the touched symbols name, by proven links alone: a name the link step
+//! could not resolve is not issued, and is counted there too.
 //!
-//! What the graph does not hold is outside the contract: a document, a
-//! script, a manifest, a C-family file in a build without its parser.
+//! What the graph does not hold has no place: a document, a script, a
+//! manifest, a C-family file in a build without its parser. A change to one
+//! is found all the same ([`seen`]), by its bytes.
 
 use crate::port::LinkedCode;
 use om_harness::agent::code::{
     impl_names_type, last_name, parent_name, CodePort, CodeSeam, FileLevel, SeamClass, SymbolFact,
     SymbolKind,
 };
-use om_harness::coord::contract::{Contract, Place, Side, Site};
+use om_harness::coord::contract::{Contract, Place, Seen, Side, Site};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn text(b: &[u8]) -> String {
@@ -45,18 +47,8 @@ pub struct Ask {
     pub may_leave: u32,
 }
 
-/// What a contract leaves out, in counts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LeftOut {
-    /// Names the touched symbols write that the graph could not resolve.
-    pub unresolved: usize,
-    /// Files that write a touched name and that no chain of links ties to it,
-    /// counted once for each touched file.
-    pub untied: usize,
-}
-
-/// The contract for a change to `ask.touched`, and what it leaves out.
-pub fn issue(code: &LinkedCode, ask: &Ask) -> Result<(Contract, LeftOut), String> {
+/// The contract for a change to `ask.touched`.
+pub fn issue(code: &LinkedCode, ask: &Ask) -> Result<Contract, String> {
     let mut touched = ask.touched.clone();
     touched.sort();
     touched.dedup();
@@ -146,7 +138,10 @@ pub fn issue(code: &LinkedCode, ask: &Ask) -> Result<(Contract, LeftOut), String
             sites: sites.into_iter().collect(),
         })
         .collect();
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     let contract = Contract {
+        unresolved: count(unresolved),
+        untied: count(untied),
         packet: ask.packet.clone(),
         base: ask.base.clone(),
         graph: code.graph_digest(),
@@ -155,7 +150,7 @@ pub fn issue(code: &LinkedCode, ask: &Ask) -> Result<(Contract, LeftOut), String
         places,
         context: ask.context.clone(),
     };
-    Ok((contract, LeftOut { unresolved, untied }))
+    Ok(contract)
 }
 
 /// The functions and constants of every `impl` of the types among `own`: a
@@ -183,10 +178,61 @@ fn members(code: &LinkedCode, own: &[SymbolFact]) -> Vec<(Vec<u8>, Vec<u8>)> {
     out
 }
 
+/// How two trees differ, as [`om_harness::coord::contract::check_handback`]
+/// is told it. `differ` holds every path whose bytes are not the
+/// same in both, or that only one of them has; `read` gives a file's bytes in
+/// the base tree (`false`) or the submitted one (`true`).
+pub fn seen(
+    base: &LinkedCode,
+    sent: &LinkedCode,
+    differ: &BTreeSet<String>,
+    read: &dyn Fn(bool, &str) -> Option<Vec<u8>>,
+) -> Seen {
+    // White space aside: what of a file no symbol holds, and the bytes of
+    // each innermost symbol by its name and by the digest of its code, which
+    // does not see a comment.
+    let parts = |code: &LinkedCode, of_sent: bool, path: &str| {
+        let whole = matches!(code.file(path.as_bytes()), Ok(f) if f.level == FileLevel::Symbols);
+        let symbols = code.symbols_of(path.as_bytes()).ok().filter(|_| whole)?;
+        let bytes = read(of_sent, path)?;
+        let solid = |b: &[u8]| -> Vec<u8> {
+            let kept = b.iter().filter(|b| !b.is_ascii_whitespace());
+            kept.copied().collect()
+        };
+        let mut rest = bytes.clone();
+        let mut own: BTreeMap<(Vec<u8>, _), Vec<u8>> = BTreeMap::new();
+        for s in &symbols {
+            let inner = symbols.iter().any(|t| {
+                (t.start, t.end) != (s.start, s.end) && s.start <= t.start && t.end <= s.end
+            });
+            if !inner {
+                let at = s.start as usize..s.end as usize;
+                own.insert((s.name.clone(), s.body), solid(&bytes[at.clone()]));
+                rest[at].fill(b' ');
+            }
+        }
+        let names: BTreeSet<Vec<u8>> = symbols.into_iter().map(|s| s.name).collect();
+        Some((solid(&rest), own, names))
+    };
+    let also = differ.iter().filter(|path| {
+        let (Some(was), Some(is)) = (parts(base, false, path), parts(sent, true, path)) else {
+            return true;
+        };
+        let commented =
+            is.1.iter()
+                .any(|(k, b)| was.1.get(k).is_some_and(|a| a != b));
+        was.0 != is.0 || commented || !is.2.is_subset(&was.2)
+    });
+    Seen {
+        moved: moved(base, sent),
+        also: also.cloned().collect(),
+    }
+}
+
 /// Every symbol of `base` whose bytes are not the same in `sent`, a removed
 /// one included: the innermost ones, so a changed method is named and not its
-/// `impl` and its module with it. A symbol only `sent` has is not here: it
-/// had no neighbours to read.
+/// `impl` and its module with it. A symbol only `sent` has is not here; its
+/// file is in [`Seen::also`].
 pub fn moved(base: &LinkedCode, sent: &LinkedCode) -> Vec<(String, String)> {
     let mut out: BTreeSet<(String, String)> = BTreeSet::new();
     for path in base.paths() {

@@ -3,21 +3,26 @@
 //! Provenance: written in this repository, packet WHY-1, 2026-12-23; no
 //! source carried.
 //!
-//! `issue` reads the tree at `<root>`, links it and writes the contract for a
-//! change to the named symbols. `check` links both trees, computes the
-//! contract's places again from the base tree, finds every symbol that
-//! differs between the two, and prints what is wrong with the handback, or
-//! that it is taken. `bound` judges bound reports alone. Exit status: 0 when
-//! taken, 1 when not or on an error, 2 on a usage error.
+//! `issue` reads the tree at `<root>`, links it, writes the contract for a
+//! change to the named symbols and prints its digest, which the orchestrator
+//! keeps. `check` takes that digest, so that a contract edited on the way is
+//! not the one checked; links both trees; computes the contract again from the
+//! base tree; finds every symbol and every listed file that differs between
+//! the two; and prints what is wrong with the handback, or that it is taken.
+//! `bound` judges bound reports alone and prints what each leaves open.
+//! Evidence is a regular file of the tree, by a path that stays inside it.
+//! Exit status: 0 when taken, 1 when not or on an error, 2 on a usage error.
 
 use super::{read_list, Fail};
-use om_code::contract::{issue, moved, Ask};
+use om_code::contract::{issue, seen, Ask};
 use om_code::port::LinkedCode;
 use om_harness::agent::code::CodePort;
 use om_harness::coord::contract::{
-    check_handback, judge_bound, Answer, Bound, Contract, Ends, Handback,
+    check_handback, digest_of, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback,
+    Side, MAX_EVIDENCE,
 };
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Component, Path};
 
 #[derive(Default)]
 struct Args {
@@ -25,6 +30,7 @@ struct Args {
     list: Option<String>,
     sent_list: Option<String>,
     contract: Option<String>,
+    digest: Option<String>,
     handback: Option<String>,
     out: Option<String>,
     commit: String,
@@ -47,6 +53,7 @@ fn parse(args: &[String]) -> Result<Args, Fail> {
             "--list" => a.list = Some(v),
             "--sent-list" => a.sent_list = Some(v),
             "--contract" => a.contract = Some(v),
+            "--digest" => a.digest = Some(v),
             "--handback" => a.handback = Some(v),
             "--out" => a.out = Some(v),
             "--commit" => a.commit = v,
@@ -119,7 +126,7 @@ fn issue_cmd(root: &str, a: &Args) -> Result<(), Fail> {
     } else {
         a.commit.clone()
     };
-    let (contract, left_out) = issue(&code, &ask).map_err(Fail::Error)?;
+    let contract = issue(&code, &ask).map_err(Fail::Error)?;
     let text = contract.render();
     // What is written is what the other side will read back.
     Contract::parse(&text).map_err(refused)?;
@@ -127,7 +134,7 @@ fn issue_cmd(root: &str, a: &Args) -> Result<(), Fail> {
     let callers = contract
         .places
         .iter()
-        .filter(|p| p.side == om_harness::coord::contract::Side::Caller)
+        .filter(|p| p.side == Side::Caller)
         .count();
     println!("contract {} digest {}", contract.packet, contract.digest());
     println!(
@@ -137,17 +144,52 @@ fn issue_cmd(root: &str, a: &Args) -> Result<(), Fail> {
         contract.places.len(),
         contract.places.len() - callers,
         contract.context.len(),
-        left_out.unresolved,
-        left_out.untied
+        contract.unresolved,
+        contract.untied
     );
     Ok(())
 }
 
+/// The bytes of a regular file of the tree at `root`: no path that leaves it,
+/// no link, no device, nothing over the limit.
+fn in_tree(root: &str, path: &str) -> Option<Vec<u8>> {
+    let inside = |c| matches!(c, Component::Normal(_));
+    if path.is_empty() || !Path::new(path).components().all(inside) {
+        return None;
+    }
+    let mut at = Path::new(root).to_path_buf();
+    for part in Path::new(path).components() {
+        at.push(part);
+        if at.symlink_metadata().ok()?.is_symlink() {
+            return None;
+        }
+    }
+    let meta = at.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_EVIDENCE {
+        return None;
+    }
+    std::fs::read(at).ok()
+}
+
 fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
     let contract = Contract::parse(&read(need(&a.contract, "--contract")?)?).map_err(refused)?;
+    let issued = need(&a.digest, "--digest")?;
+    if digest_of(issued) != Some(contract.digest()) {
+        return Err(Fail::Error(format!(
+            "the contract is not the one issued: its digest is {}",
+            contract.digest()
+        )));
+    }
+    if contract.base != "-" && contract.base != a.commit {
+        return Err(Fail::Error(format!(
+            "the contract is of commit {} and the base tree is said to be {:?}",
+            contract.base, a.commit
+        )));
+    }
     let handback = Handback::parse(&read(need(&a.handback, "--handback")?)?).map_err(refused)?;
-    let base = build(base_root, need(&a.list, "--list")?, &a.commit)?;
-    let sent = build(sent_root, need(&a.sent_list, "--sent-list")?, &a.commit)?;
+    let (list, sent_list) = (need(&a.list, "--list")?, need(&a.sent_list, "--sent-list")?);
+    let base = build(base_root, list, &a.commit)?;
+    let sent = build(sent_root, sent_list, &a.commit)?;
     let ask = Ask {
         packet: contract.packet.clone(),
         base: contract.base.clone(),
@@ -155,28 +197,56 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
         context: contract.context.clone(),
         may_leave: contract.may_leave,
     };
-    let (again, _) = issue(&base, &ask).map_err(Fail::Error)?;
+    let again = issue(&base, &ask).map_err(Fail::Error)?;
     if again != contract {
         return Err(Fail::Error(
             "the contract is not the one this base tree gives for its symbols".to_string(),
         ));
     }
-    let of = |root: &str| {
-        let root = Path::new(root).to_path_buf();
-        move |p: &str| std::fs::read(root.join(p)).ok()
+    let (listed, sent_listed) = (read_list(list)?, read_list(sent_list)?);
+    let both = |sent: bool, p: &str| {
+        let (root, listed) = if sent {
+            (sent_root, &sent_listed)
+        } else {
+            (base_root, &listed)
+        };
+        listed
+            .contains(p)
+            .then(|| std::fs::read(Path::new(root).join(p)).ok())?
     };
-    let (in_base, in_sent) = (of(base_root), of(sent_root));
-    let changed = moved(&base, &sent);
-    let v = check_handback(&contract, &handback, &in_base, &in_sent, &changed);
+    let differ: BTreeSet<String> = listed
+        .union(&sent_listed)
+        .filter(|p| both(false, p) != both(true, p))
+        .cloned()
+        .collect();
+    let differs = seen(&base, &sent, &differ, &both);
+    let v = check_handback(
+        &contract,
+        &handback,
+        &|p| in_tree(base_root, p),
+        &|p| in_tree(sent_root, p),
+        &differs,
+    );
     println!(
-        "places {}: changed {}, held {}, unread {}; context {}; symbols changed {}; bounds {}; \
-         graph {}",
+        "packet {} base {} may-leave {} contract {issued}",
+        contract.packet, contract.base, contract.may_leave
+    );
+    for (path, name) in &contract.touched {
+        println!("touch {path} {name}");
+    }
+    println!(
+        "places {}: changed {}, held {} for {} reasons, unread {}; left out by the graph: {} \
+         names, {} files; context {}; symbols changed {}; files also {}; bounds {}; graph {}",
         contract.places.len(),
         v.changed,
         v.held,
+        v.reasons,
         v.unread,
+        contract.unresolved,
+        contract.untied,
         handback.context.len(),
-        changed.len(),
+        differs.moved.len(),
+        differs.also.len(),
         handback.bounds.len(),
         base.graph_digest()
     );
@@ -202,14 +272,18 @@ fn print_bound(b: &Bound) {
                 format!("iterate: {}", r.approach)
             }),
     };
+    let causes: Vec<&str> = b.causes.iter().map(|c| c.name()).collect();
     println!(
         "bound {} {} cause {} digest {}\n  why {}\n  {ends}",
         b.name,
         b.kind.name(),
-        b.cause.name(),
+        causes.join(" and "),
         b.digest(),
         b.why
     );
+    for o in open_points(b) {
+        println!("  open: {o}");
+    }
 }
 
 fn verdict(wrong: &[String]) -> Result<(), Fail> {
@@ -225,12 +299,11 @@ fn verdict(wrong: &[String]) -> Result<(), Fail> {
 }
 
 fn bound_cmd(root: &str, files: &[String]) -> Result<(), Fail> {
-    let root = Path::new(root);
     let mut wrong = Vec::new();
     for f in files {
         let b = Bound::parse(&read(f)?).map_err(|e| Fail::Error(format!("{f}: {e}")))?;
         print_bound(&b);
-        wrong.extend(judge_bound(&b, &|p| std::fs::read(root.join(p)).ok()));
+        wrong.extend(judge_bound(&b, &|p| in_tree(root, p)));
     }
     verdict(&wrong)
 }

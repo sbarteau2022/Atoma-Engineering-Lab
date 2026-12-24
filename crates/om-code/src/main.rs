@@ -13,7 +13,7 @@
 //! om-code contract issue <root> --list <paths file> --packet P (--touch PATH#SYMBOL)...
 //!                  [--context REF]... [--may-leave N] [--commit C] --out <contract file>
 //! om-code contract check <base root> <sent root> --list <paths file> --sent-list <paths file>
-//!                  --contract <file> --handback <file> [--commit C]
+//!                  --contract <file> --digest <hex> --handback <file> [--commit C]
 //! om-code contract bound <root> <bound file>...
 //! ```
 //!
@@ -89,7 +89,7 @@ use std::process::ExitCode;
 
 mod contract_command;
 
-const USAGE: &str = "usage: om-code unit <file> [--commit C]\n       om-code index <root> --list <paths file> --out <dir> [--commit C] [--rust-only]\n       om-code link <root> --list <paths file> --out <graph file> [--commit C] [--rust-only]\n       om-code seams <graph file> (--enum NAME | --symbol NAME)...\n       om-code edges <graph file>\n       om-code contract issue <root> --list <paths file> --packet P (--touch PATH#SYMBOL)... [--context REF]... [--may-leave N] [--commit C] --out <contract file>\n       om-code contract check <base root> <sent root> --list <paths file> --sent-list <paths file> --contract <file> --handback <file> [--commit C]\n       om-code contract bound <root> <bound file>...";
+const USAGE: &str = "usage: om-code unit <file> [--commit C]\n       om-code index <root> --list <paths file> --out <dir> [--commit C] [--rust-only]\n       om-code link <root> --list <paths file> --out <graph file> [--commit C] [--rust-only]\n       om-code seams <graph file> (--enum NAME | --symbol NAME)...\n       om-code edges <graph file>\n       om-code contract issue <root> --list <paths file> --packet P (--touch PATH#SYMBOL)... [--context REF]... [--may-leave N] [--commit C] --out <contract file>\n       om-code contract check <base root> <sent root> --list <paths file> --sent-list <paths file> --contract <file> --digest <hex> --handback <file> [--commit C]\n       om-code contract bound <root> <bound file>...";
 const INDEX_DOMAIN: &[u8] = b"om-code-index-v1";
 
 const KINDS: [SymbolKind; 12] = [
