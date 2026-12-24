@@ -33,7 +33,8 @@ no part or two, or a normal or build dependency its part may not have, exits 2. 
 that is no workspace crate and depends on one, however many steps away: such an edge would cross the parts
 unseen. The gate builds with `--locked`, so a lock that does not match the manifests fails there. And so does a
 crate that names another's items only through the re-export of a third: scope.py tests direct dependents, so it
-must be one.
+must be one. And so does a `test-seam` feature that a served build could have: one that is on by default, or
+that a normal or build dependency or another feature turns on. Only a dev-dependency may.
 
 Provenance: written in this repository (2026-12-24). Consumer: the scope job of the CI gate.
 """
@@ -359,6 +360,9 @@ def load_crates() -> dict:
     bad = outside_edges(tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8")), ws)
     if bad:
         die("\n  ".join(["the crate graph has an edge the parts cannot see:"] + bad))
+    bad = seam_edges(meta["packages"], ws)
+    if bad:
+        die("\n  ".join(["a test seam can reach a served build:"] + bad))
     crates = {}
     for p in meta["packages"]:
         d = sorted({x["name"] for x in p["dependencies"] if x["name"] in ws and x.get("kind") != "dev"})
@@ -387,6 +391,29 @@ def outside_edges(lock: dict, members: dict[str, str]) -> list[str]:
             name, *rest = x.split()
             if name in members and (not rest or rest == [members[name]]):
                 out.append(f"{p['name']} is outside the workspace and depends on {name}: no part can be checked through it")
+    return out
+
+
+SEAM = "test-seam"
+
+
+def seam_edges(packages: list[dict], members: dict[str, str]) -> list[str]:
+    """Ways a crate's `test-seam` feature could be on outside a test build.
+
+    The feature holds what only a test may build: a gate that admits every plan, a store that fails when told to.
+    A dev-dependency may turn it on (cargo then adds it only to builds of tests). Refused: a normal or build
+    dependency that turns it on, and any feature that turns on a seam, its own crate's or another's (`default`
+    is one such feature): a feature is not `dev` or `normal`, so it reaches every build that names it."""
+    out = []
+    for p in packages:
+        for f, turns in sorted(p.get("features", {}).items()):
+            for t in turns:
+                if t.split("/")[-1] == SEAM:
+                    out.append(f"{p['name']}: the feature {f} turns on {t}")
+        for x in p["dependencies"]:
+            if x["name"] in members and x.get("kind") != "dev" and SEAM in x.get("features", []):
+                out.append(f"{p['name']} turns on {SEAM} of {x['name']} in a {x.get('kind') or 'normal'} dependency: "
+                           f"only a dev-dependency may")
     return out
 
 

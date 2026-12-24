@@ -18,7 +18,7 @@
 //! `--coord-*` option needs them. The plan then carries a coordination
 //! policy (`om_harness::ir::harness_loop::CoordPolicy`) and declares
 //! the tool `propose` ([`propose_tool`]); the run's bus is the spool
-//! endpoint of NAME under DIR (`om_harness::coord::SpoolEndpoint`), which
+//! endpoint of NAME under DIR (`om_coord::SpoolEndpoint`), which
 //! must be empty. `--coord-wait-ms` (0 ..= 86400000) is how long the pause
 //! after a trigger waits for the coordinator's answer; it has no default,
 //! because a wait the caller did not choose would decide whether the run
@@ -50,7 +50,7 @@
 //! build tools until the proposal is taken, so the tool that takes it
 //! cannot be one).
 
-use om_harness::coord::SpoolEndpoint;
+use om_coord::SpoolEndpoint;
 use om_harness::ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
 use om_harness::ir::harness_loop::{
     CoordPolicy, OnSilence, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget, MAX_REDESIGNS,
