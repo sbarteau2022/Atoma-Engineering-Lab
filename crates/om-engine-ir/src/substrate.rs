@@ -41,31 +41,21 @@ impl Arch {
     }
 }
 
-/// An executor that can be compiled into the native engine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Backend {
-    /// The deterministic CPU reference oracle. Not a serving kernel.
-    Reference,
-    /// The MLX executor (not in this repository yet, §3.4.3).
-    Mlx,
+listed! {
+    /// An executor that can be compiled into the native engine.
+    Backend {
+        /// The deterministic CPU reference oracle. Not a serving kernel.
+        Reference = 1, "reference";
+        /// The MLX executor (`native/rt/rt_mlx_model_executor.cpp`), compiled with
+        /// the `mlx` feature of `om-engine-sys`.
+        Mlx = 2, "mlx";
+    }
 }
 
 impl Backend {
-    pub const ALL: &'static [Backend] = &[Backend::Reference, Backend::Mlx];
-
     /// The `RT_BACKEND_*` bit in `rt_abi.h`.
     pub const fn bit(self) -> u32 {
-        match self {
-            Backend::Reference => 1,
-            Backend::Mlx => 2,
-        }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Backend::Reference => "reference",
-            Backend::Mlx => "mlx",
-        }
+        self as u32
     }
 }
 
@@ -77,7 +67,7 @@ impl Backends {
     /// From the probe's bit mask. A bit this crate does not know is refused:
     /// selecting kernels against a backend nobody can name would be a guess.
     pub fn from_bits(bits: u32) -> Result<Self, OmError> {
-        let known = Backend::ALL.iter().fold(0, |m, b| m | b.bit());
+        let known = Backends::of(Backend::ALL).0;
         if bits & !known != 0 {
             return Err(OmError::Refused(format!(
                 "substrate.backends: unknown backend bit (got={bits:#x}, known={known:#x})"
@@ -155,7 +145,7 @@ impl fmt::Display for Substrate {
             self.memory_bytes, self.page_bytes, self.backends
         )?;
         match &self.cpu_name {
-            Some(n) => write!(f, " cpu=\"{n}\""),
+            Some(n) => write!(f, " cpu={n:?}"),
             None => f.write_str(" cpu=not-reported"),
         }
     }
@@ -185,8 +175,9 @@ impl AcceleratorKind {
 }
 
 /// The accelerator half of the hardware record, as the platform states it
-/// (`rt_accel_describe`). No rule reads it yet: the device-budget rule that
-/// will (AI-M0, ONE_MIND.md §3.4.4) waits for a kernel set that runs on it.
+/// (`rt_accel_describe`). The device budget (AI-M0, ONE_MIND.md §3.4.4) reads
+/// its working set and largest buffer, and a kernel entry its kind and whether
+/// memory is shared.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Accelerator {
     pub kind: AcceleratorKind,
@@ -215,7 +206,7 @@ impl fmt::Display for Accelerator {
             bytes(self.max_buffer_bytes)
         )?;
         match &self.name {
-            Some(n) => write!(f, " name=\"{n}\""),
+            Some(n) => write!(f, " name={n:?}"),
             None => f.write_str(" name=not-reported"),
         }
     }
@@ -223,12 +214,12 @@ impl fmt::Display for Accelerator {
 
 // ---------------------------------------------------------------------------
 // The certification key (packet SV-1, record IR-A-SRVF-01, ONE_MIND.md §3.4.4
-// "Hardware-agnostic identification"). Added 2026-12-15 beside the records
-// above; nothing above changed.
+// "Hardware-agnostic identification").
 //
 // The frontier keys kernels on the platform's own architecture string (MLX:
 // `applegpu_gNN`, CUDA: `sm_XX[a]`, ROCm: `gfxNNNN`), not on the operating
-// system and CPU. `ArchId` is that string, `AcceleratorArch` is what the
+// system and CPU. `ArchId` is that string (after `mlx-cpu:` or `mlx-cuda:` in
+// a non-Apple build, `rt_accel_mlx.cpp`), `AcceleratorArch` is what the
 // native probe `rt_accel_arch_describe` stated, and `CertKey` is the pair a
 // parity receipt is recorded under (rule AI-S2 in om-intel).
 // ---------------------------------------------------------------------------
@@ -240,10 +231,9 @@ impl fmt::Display for Accelerator {
 ///
 /// The `cpu:` prefix is reserved for [`ArchId::cpu`]: a device-reported
 /// string that starts with it is refused, so a device can never claim the
-/// oracle's receipts. The oracle's key keeps the operating system (certifier
-/// fix, SV-1 audit): its float32 output differs between platforms (the R-001
-/// and R-003 traces have different digests), so a receipt read on macOS arm64
-/// does not certify Linux arm64.
+/// oracle's receipts. The oracle's key keeps the operating system: its float32
+/// output differs between platforms (the R-001 and R-003 traces have different
+/// digests), so a receipt read on macOS arm64 does not certify Linux arm64.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ArchId(String);
 
@@ -282,80 +272,37 @@ impl fmt::Display for ArchId {
     }
 }
 
-/// A GPU family the native probe asks about (`RT_GPU_FAMILY_*`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum GpuFamily {
-    Apple7,
-    Apple8,
-    Apple9,
-    Apple10,
-    Metal3,
-    Metal4,
+listed! {
+    /// A GPU family the native probe asks about (`RT_GPU_FAMILY_*`).
+    GpuFamily {
+        Apple7 = 1, "apple7";
+        Apple8 = 2, "apple8";
+        Apple9 = 4, "apple9";
+        Apple10 = 8, "apple10";
+        Metal3 = 16, "metal3";
+        Metal4 = 32, "metal4";
+    }
 }
 
 impl GpuFamily {
-    pub const ALL: &'static [GpuFamily] = &[
-        GpuFamily::Apple7,
-        GpuFamily::Apple8,
-        GpuFamily::Apple9,
-        GpuFamily::Apple10,
-        GpuFamily::Metal3,
-        GpuFamily::Metal4,
-    ];
-
     pub const fn bit(self) -> u32 {
-        match self {
-            GpuFamily::Apple7 => 1,
-            GpuFamily::Apple8 => 2,
-            GpuFamily::Apple9 => 4,
-            GpuFamily::Apple10 => 8,
-            GpuFamily::Metal3 => 16,
-            GpuFamily::Metal4 => 32,
-        }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            GpuFamily::Apple7 => "apple7",
-            GpuFamily::Apple8 => "apple8",
-            GpuFamily::Apple9 => "apple9",
-            GpuFamily::Apple10 => "apple10",
-            GpuFamily::Metal3 => "metal3",
-            GpuFamily::Metal4 => "metal4",
-        }
+        self as u32
     }
 }
 
-/// A capability the native probe establishes by compiling a kernel that uses
-/// it into a pipeline (`RT_ACCEL_FEATURE_*`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum AccelFeature {
-    SimdgroupMatrix,
-    Bf16,
-    TensorOps,
+listed! {
+    /// A capability the native probe establishes by compiling a kernel that uses
+    /// it into a pipeline (`RT_ACCEL_FEATURE_*`).
+    AccelFeature {
+        SimdgroupMatrix = 1, "simdgroup_matrix";
+        Bf16 = 2, "bf16";
+        TensorOps = 4, "tensor_ops";
+    }
 }
 
 impl AccelFeature {
-    pub const ALL: &'static [AccelFeature] = &[
-        AccelFeature::SimdgroupMatrix,
-        AccelFeature::Bf16,
-        AccelFeature::TensorOps,
-    ];
-
     pub const fn bit(self) -> u32 {
-        match self {
-            AccelFeature::SimdgroupMatrix => 1,
-            AccelFeature::Bf16 => 2,
-            AccelFeature::TensorOps => 4,
-        }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            AccelFeature::SimdgroupMatrix => "simdgroup_matrix",
-            AccelFeature::Bf16 => "bf16",
-            AccelFeature::TensorOps => "tensor_ops",
-        }
+        self as u32
     }
 }
 
@@ -486,7 +433,7 @@ impl fmt::Display for AcceleratorArch {
         }
         f.write_str("]")?;
         if let Some(n) = &self.note {
-            write!(f, " note=\"{n}\"")?;
+            write!(f, " note={n:?}")?;
         }
         Ok(())
     }
@@ -571,6 +518,18 @@ mod tests {
     }
 
     #[test]
+    fn a_backend_mask_is_kept_as_it_was_given() {
+        for bits in 0..=3 {
+            let b = Backends::from_bits(bits).unwrap();
+            assert_eq!(b.bits(), bits);
+            assert_eq!(b.has(Backend::Reference), bits & 1 != 0);
+            assert_eq!(b.has(Backend::Mlx), bits & 2 != 0);
+        }
+        assert_eq!(Backends::of(&[Backend::Mlx, Backend::Mlx]).bits(), 2);
+        assert_eq!(Backends::of(Backend::ALL).to_string(), "reference+mlx");
+    }
+
+    #[test]
     fn an_arch_id_is_validated_and_the_cpu_key_is_named_by_isa() {
         assert_eq!(
             ArchId::new("applegpu_g13s").unwrap().as_str(),
@@ -613,23 +572,85 @@ mod tests {
              apple10=no metal3=yes metal4=no] features=[simdgroup_matrix=yes bf16=no \
              tensor_ops=not-probed] note=\"bf16: example\""
         );
-        let answered_unasked =
-            AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 1, 3, 0, 0, None);
-        assert!(answered_unasked
-            .unwrap_err()
-            .to_string()
-            .starts_with("accelerator_arch: a family answered that was not asked"));
-        let unknown = AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 64, 0, 0, 0, None);
-        assert!(unknown
-            .unwrap_err()
-            .to_string()
-            .starts_with("accelerator_arch: unknown GPU family bit"));
-        let passed_unprobed =
-            AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 0, 0, 1, 3, None);
-        assert!(passed_unprobed
-            .unwrap_err()
-            .to_string()
-            .starts_with("accelerator_arch: a feature passed that was not probed"));
+        let few = AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 1, 1, 0, 0, None);
+        let few = few.unwrap();
+        assert_eq!(few.family(GpuFamily::Apple7), Probed::Yes);
+        assert_eq!(few.family(GpuFamily::Apple8), Probed::NotAsked);
+        let metal = AcceleratorKind::Metal;
+        let off = "a cuda device answered Metal's family or feature questions";
+        for (kind, masks, what) in [
+            (metal, [64, 0, 0, 0], "unknown GPU family bit"),
+            (metal, [64, 64, 0, 0], "unknown GPU family bit"),
+            (metal, [0, 0, 8, 0], "unknown feature bit"),
+            (metal, [0, 0, 8, 8], "unknown feature bit"),
+            (metal, [1, 3, 0, 0], "a family answered that was not asked"),
+            (metal, [0, 0, 1, 3], "a feature passed that was not probed"),
+            (AcceleratorKind::Cuda, [1, 0, 0, 0], off),
+            (AcceleratorKind::Cuda, [0, 0, 1, 0], off),
+            (AcceleratorKind::Cuda, [1, 0, 1, 0], off),
+        ] {
+            let [asked, families, probed, features] = masks;
+            let e =
+                AcceleratorArch::from_masks(kind, None, asked, families, probed, features, None)
+                    .unwrap_err()
+                    .to_string();
+            assert!(e.starts_with(&format!("accelerator_arch: {what} (")), "{e}");
+        }
+    }
+
+    /// A label is the driver's text. Its quotes and line ends are escaped, so it
+    /// cannot write a field or a line of the record.
+    #[test]
+    fn a_label_cannot_forge_a_field_or_a_line_of_a_record() {
+        let label = || Some("x\" kind=cuda\nos=linux".to_owned());
+        let mut machine = Substrate {
+            os: Os::Linux,
+            arch: Arch::X86_64,
+            logical_cores: 1,
+            perf_cores: None,
+            memory_bytes: 1,
+            page_bytes: 1,
+            backends: Backends::of(&[]),
+            cpu_name: label(),
+        };
+        let mut device = Accelerator {
+            kind: AcceleratorKind::Metal,
+            unified_memory: true,
+            working_set_bytes: Some(2),
+            max_buffer_bytes: None,
+            name: label(),
+        };
+        let arch = |note| {
+            AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 0, 0, 0, 0, note).unwrap()
+        };
+        let forged = r#""x\" kind=cuda\nos=linux""#;
+        for text in [
+            machine.to_string(),
+            device.to_string(),
+            arch(label()).to_string(),
+        ] {
+            assert!(text.ends_with(&format!("={forged}")), "{text}");
+        }
+        (machine.cpu_name, device.name) = (None, None);
+        assert_eq!(
+            machine.to_string(),
+            "os=linux arch=x86_64 logical_cores=1 perf_cores=not-reported memory_bytes=1 \
+             page_bytes=1 backends=none cpu=not-reported"
+        );
+        assert_eq!(
+            device.to_string(),
+            "kind=metal unified_memory=yes working_set_bytes=2 max_buffer_bytes=not-reported \
+             name=not-reported"
+        );
+        let none = "apple7=not-probed apple8=not-probed apple9=not-probed apple10=not-probed \
+                    metal3=not-probed metal4=not-probed";
+        assert_eq!(
+            arch(None).to_string(),
+            format!(
+                "kind=metal arch_id=not-reported families=[{none}] \
+                 features=[simdgroup_matrix=not-probed bf16=not-probed tensor_ops=not-probed]"
+            )
+        );
     }
 
     #[test]

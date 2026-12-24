@@ -64,100 +64,53 @@ fn refuse(site: &str, what: &str, detail: impl fmt::Display) -> OmError {
 
 // ------------------------------------------------------------- operations
 
-/// What a model can ask a kernel to do, at the grain the registry speaks
-/// (K-R7: mixers, feed-forward, embedding, norms, output head).
-///
-/// The set is closed over what [`crate::model::ModelFacts`] can express. A
-/// layer kind the facts cannot state (looped depth, a hyperbolic layer,
-/// latent attention, attention sinks) has no operation here: it enters with
-/// the field that states it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Operation {
-    /// Token ids to rows of the embedding table.
-    Embed,
-    /// A normalisation of the residual stream.
-    Norm,
-    /// A weight matrix applied to rows (one row: GEMV; many: GEMM), dense or
-    /// quantized as the checkpoint stores it. Projections of every mixer and
-    /// the dense feed-forward part.
-    Linear,
-    /// The position scheme applied to query and key head vectors.
-    Position,
-    /// Causal softmax attention over K/V pages, all earlier positions.
-    /// Multi-head, grouped-query and multi-query are one operation: they
-    /// differ in head counts, which the kernel is handed.
-    AttentionPaged,
-    /// As `AttentionPaged`, over a window of the most recent positions.
-    AttentionSliding,
-    /// The gated-delta recurrent state update.
-    GatedDeltaUpdate,
-    /// The Mamba2 selective state update.
-    Mamba2Update,
-    /// The router of a sparse mixture of experts: scores and the chosen set.
-    MoeRoute,
-    /// The chosen experts' weights gathered and applied.
-    MoeExperts,
-    /// The output head: the residual stream to vocabulary logits.
-    Head,
-    /// The elementwise activation of a feed-forward part (SwiGLU of a dense
-    /// or expert feed-forward: `silu(gate) * up`).
-    Activation,
-    /// The choice of the next token from a row's logits.
-    Sample,
+listed! {
+    /// What a model can ask a kernel to do, at the grain the registry speaks
+    /// (K-R7: mixers, feed-forward, embedding, norms, output head).
+    ///
+    /// The set is closed over what [`crate::model::ModelFacts`] can express. A
+    /// layer kind the facts cannot state (looped depth, a hyperbolic layer,
+    /// latent attention, attention sinks) has no operation here: it enters with
+    /// the field that states it.
+    Operation {
+        /// Token ids to rows of the embedding table.
+        Embed = 1, "embed";
+        /// A normalisation of the residual stream.
+        Norm = 2, "norm";
+        /// A weight matrix applied to rows (one row: GEMV; many: GEMM), dense or
+        /// quantized as the checkpoint stores it. Projections of every mixer and
+        /// the dense feed-forward part.
+        Linear = 3, "linear";
+        /// The position scheme applied to query and key head vectors.
+        Position = 4, "position";
+        /// Causal softmax attention over K/V pages, all earlier positions.
+        /// Multi-head, grouped-query and multi-query are one operation: they
+        /// differ in head counts, which the kernel is handed.
+        AttentionPaged = 5, "attention_paged";
+        /// As `AttentionPaged`, over a window of the most recent positions.
+        AttentionSliding = 6, "attention_sliding";
+        /// The gated-delta recurrent state update.
+        GatedDeltaUpdate = 7, "gated_delta_update";
+        /// The Mamba2 selective state update.
+        Mamba2Update = 8, "mamba2_update";
+        /// The router of a sparse mixture of experts: scores and the chosen set.
+        MoeRoute = 9, "moe_route";
+        /// The chosen experts' weights gathered and applied.
+        MoeExperts = 10, "moe_experts";
+        /// The output head: the residual stream to vocabulary logits.
+        Head = 11, "head";
+        /// The elementwise activation of a feed-forward part (SwiGLU of a dense
+        /// or expert feed-forward: `silu(gate) * up`).
+        Activation = 12, "activation";
+        /// The choice of the next token from a row's logits.
+        Sample = 13, "sample";
+    }
 }
 
 impl Operation {
-    pub const ALL: &'static [Operation] = &[
-        Operation::Embed,
-        Operation::Norm,
-        Operation::Linear,
-        Operation::Position,
-        Operation::AttentionPaged,
-        Operation::AttentionSliding,
-        Operation::GatedDeltaUpdate,
-        Operation::Mamba2Update,
-        Operation::MoeRoute,
-        Operation::MoeExperts,
-        Operation::Head,
-        Operation::Activation,
-        Operation::Sample,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Operation::Embed => "embed",
-            Operation::Norm => "norm",
-            Operation::Linear => "linear",
-            Operation::Position => "position",
-            Operation::AttentionPaged => "attention_paged",
-            Operation::AttentionSliding => "attention_sliding",
-            Operation::GatedDeltaUpdate => "gated_delta_update",
-            Operation::Mamba2Update => "mamba2_update",
-            Operation::MoeRoute => "moe_route",
-            Operation::MoeExperts => "moe_experts",
-            Operation::Head => "head",
-            Operation::Activation => "activation",
-            Operation::Sample => "sample",
-        }
-    }
-
     /// The id a step receipt's launch carries. Never 0, never reused.
     pub const fn id(self) -> OperationId {
-        OperationId(match self {
-            Operation::Embed => 1,
-            Operation::Norm => 2,
-            Operation::Linear => 3,
-            Operation::Position => 4,
-            Operation::AttentionPaged => 5,
-            Operation::AttentionSliding => 6,
-            Operation::GatedDeltaUpdate => 7,
-            Operation::Mamba2Update => 8,
-            Operation::MoeRoute => 9,
-            Operation::MoeExperts => 10,
-            Operation::Head => 11,
-            Operation::Activation => 12,
-            Operation::Sample => 13,
-        })
+        OperationId(self as u16)
     }
 
     pub fn from_id(id: OperationId) -> Option<Operation> {
@@ -185,127 +138,77 @@ impl fmt::Display for Operation {
     }
 }
 
-/// Every kernel variant in this source tree. One variant per kernel that an
-/// executor in `native/` runs and that holds a parity receipt; the registry
-/// row that describes it is in `om_intel::kernels`. A kernel that exists
-/// only in a source repository or under `sandbox/` has no variant.
-///
-/// The `Mlx*` and `Rt*` variants are what the served MLX executor
-/// (`native/rt/rt_mlx_model_executor.cpp`, compiled only with the `mlx`
-/// feature) runs. `Mlx*` names a kernel of the MLX library the executor
-/// calls; `Rt*` names a kernel of this repository it calls
-/// (`native/rt/rt_qmv_rows.h`, `native/rt/rt_paged_sdpa.cpp`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum KernelVariant {
-    /// `native/rt/rt_attention_reference.cpp`: paged causal attention and
-    /// the K/V write, scalar, float32, on the CPU.
-    ReferenceAttention,
-    /// `native/rt/rt_position.cpp`: rotary and toroidal-phase position
-    /// transforms, angles in double, on the CPU.
-    ReferencePosition,
-    /// The executor's `embed`: `mx::take` of the quantized rows, scales and
-    /// biases of the token ids, then `mx::dequantize` to bfloat16.
-    MlxEmbed,
-    /// The executor's `rms`: `mx::fast::rms_norm` with the stored weight.
-    MlxRmsNorm,
-    /// The executor's `linear` on one row: `mx::quantized_matmul`, affine,
-    /// which MLX gives to its vector kernel (`qmv_fast` on the M1; ONE_MIND
-    /// §3.4.5.1 K-LIN-2). Dequantization form: factored (MLX `qdot`,
-    /// K-LIN-6).
-    MlxQmv,
-    /// The executor's `linear` on enough rows that MLX gives every matrix to
-    /// its matrix kernels, `qmm` or `qmm_splitk` (K-LIN-4).
-    /// Dequantization form: per weight (K-LIN-6, K-E2 read). It rounds
-    /// differently from [`KernelVariant::MlxQmv`] (`native/rt/rt_qmv_rows.h`).
-    MlxQmm,
-    /// The executor's `linear_rows`: `rt_qmv_rows` (`native/rt/rt_qmv_rows.h`,
-    /// packet S-7c), every row summed as MLX's vector kernel sums it alone,
-    /// the matrix read once for all rows.
-    RtQmvRows,
-    /// `mx::fast::rope`, not traditional: the half-split rotary layout.
-    MlxRope,
-    /// The gather read: the context pages gathered into one array, then
-    /// `mx::fast::scaled_dot_product_attention`.
-    MlxSdpa,
-    /// The paged read: `rt::paged_sdpa` (`native/rt/rt_paged_sdpa.cpp`),
-    /// MLX's vector attention kernel reading the page pool through the
-    /// block table.
-    RtPagedSdpa,
-    /// The executor's `gated_delta`: `mx::conv1d` and SiLU on the window,
-    /// `mx::fast::rms_norm` of q and k, then `mx::fast::gated_delta_update`.
-    MlxGatedDelta,
-    /// The executor's compiled `swiglu`: `silu(gate) * up`.
-    MlxSwiglu,
-    /// Greedy choice on the device: `mx::argmax` over a row's logits.
-    MlxArgmax,
-    /// The executor's `linear` on a prefill piece of a few rows:
-    /// `mx::quantized_matmul`, affine, which MLX gives to a kernel per
-    /// matrix by its dispatch rule (MLX 0.32.5 `quantized.cpp`, read in
-    /// `evidence/intake/qmv-rows/AUDIT.txt` §3): one or two rows go to the
-    /// vector kernel (`qmv_fast`, factored); three or more go to `qmv_mma`
-    /// (per weight) for a matrix that passes its gate (K a multiple of 128,
-    /// N and K at least 512, N a multiple of 16, N x K at least 2^21) and
-    /// stay on `qmv_fast` for one that does not, until the rows reach the
-    /// matrix's vector limit, where `qmm` takes it. The variant is that
-    /// rule, not one kernel: its form is [`DequantForm::ByMatrix`].
-    MlxQmatmulDispatch,
+listed! {
+    /// Every kernel variant in this source tree. One variant per kernel that an
+    /// executor in `native/` runs and that holds a parity receipt; the registry
+    /// row that describes it is in `om_intel::kernels`. A kernel that exists
+    /// only in a source repository or under `sandbox/` has no variant.
+    ///
+    /// The `Mlx*` and `Rt*` variants are what the served MLX executor
+    /// (`native/rt/rt_mlx_model_executor.cpp`, compiled only with the `mlx`
+    /// feature) runs. `Mlx*` names a kernel of the MLX library the executor
+    /// calls; `Rt*` names a kernel of this repository it calls
+    /// (`native/rt/rt_qmv_rows.h`, `native/rt/rt_paged_sdpa.cpp`).
+    KernelVariant {
+        /// `native/rt/rt_attention_reference.cpp`: paged causal attention and
+        /// the K/V write, scalar, float32, on the CPU.
+        ReferenceAttention = 1, "reference-attention";
+        /// `native/rt/rt_position.cpp`: rotary and toroidal-phase position
+        /// transforms, angles in double, on the CPU.
+        ReferencePosition = 2, "reference-position";
+        /// The executor's `embed`: `mx::take` of the quantized rows, scales and
+        /// biases of the token ids, then `mx::dequantize` to bfloat16.
+        MlxEmbed = 3, "mlx-embed";
+        /// The executor's `rms`: `mx::fast::rms_norm` with the stored weight.
+        MlxRmsNorm = 4, "mlx-rms-norm";
+        /// The executor's `linear` on one row: `mx::quantized_matmul`, affine,
+        /// which MLX gives to its vector kernel (`qmv_fast` on the M1; ONE_MIND
+        /// §3.4.5.1 K-LIN-2). Dequantization form: factored (MLX `qdot`,
+        /// K-LIN-6).
+        MlxQmv = 5, "mlx-qmv";
+        /// The executor's `linear` on enough rows that MLX gives every matrix to
+        /// its matrix kernels, `qmm` or `qmm_splitk` (K-LIN-4).
+        /// Dequantization form: per weight (K-LIN-6, K-E2 read). It rounds
+        /// differently from [`KernelVariant::MlxQmv`] (`native/rt/rt_qmv_rows.h`).
+        MlxQmm = 6, "mlx-qmm";
+        /// The executor's `linear_rows`: `rt_qmv_rows` (`native/rt/rt_qmv_rows.h`,
+        /// packet S-7c), every row summed as MLX's vector kernel sums it alone,
+        /// the matrix read once for all rows.
+        RtQmvRows = 7, "rt-qmv-rows";
+        /// `mx::fast::rope`, not traditional: the half-split rotary layout.
+        MlxRope = 8, "mlx-rope";
+        /// The gather read: the context pages gathered into one array, then
+        /// `mx::fast::scaled_dot_product_attention`.
+        MlxSdpa = 9, "mlx-sdpa";
+        /// The paged read: `rt::paged_sdpa` (`native/rt/rt_paged_sdpa.cpp`),
+        /// MLX's vector attention kernel reading the page pool through the
+        /// block table.
+        RtPagedSdpa = 10, "rt-paged-sdpa";
+        /// The executor's `gated_delta`: `mx::conv1d` and SiLU on the window,
+        /// `mx::fast::rms_norm` of q and k, then `mx::fast::gated_delta_update`.
+        MlxGatedDelta = 11, "mlx-gated-delta";
+        /// The executor's compiled `swiglu`: `silu(gate) * up`.
+        MlxSwiglu = 12, "mlx-swiglu";
+        /// Greedy choice on the device: `mx::argmax` over a row's logits.
+        MlxArgmax = 13, "mlx-argmax";
+        /// The executor's `linear` on a prefill piece of a few rows:
+        /// `mx::quantized_matmul`, affine, which MLX gives to a kernel per
+        /// matrix by its dispatch rule (MLX 0.32.5 `quantized.cpp`, read in
+        /// `evidence/intake/qmv-rows/AUDIT.txt` §3): one or two rows go to the
+        /// vector kernel (`qmv_fast`, factored); three or more go to `qmv_mma`
+        /// (per weight) for a matrix that passes its gate (K a multiple of 128,
+        /// N and K at least 512, N a multiple of 16, N x K at least 2^21) and
+        /// stay on `qmv_fast` for one that does not, until the rows reach the
+        /// matrix's vector limit, where `qmm` takes it. The variant is that
+        /// rule, not one kernel: its form is [`DequantForm::ByMatrix`].
+        MlxQmatmulDispatch = 14, "mlx-qmatmul-dispatch";
+    }
 }
 
 impl KernelVariant {
-    pub const ALL: &'static [KernelVariant] = &[
-        KernelVariant::ReferenceAttention,
-        KernelVariant::ReferencePosition,
-        KernelVariant::MlxEmbed,
-        KernelVariant::MlxRmsNorm,
-        KernelVariant::MlxQmv,
-        KernelVariant::MlxQmm,
-        KernelVariant::RtQmvRows,
-        KernelVariant::MlxRope,
-        KernelVariant::MlxSdpa,
-        KernelVariant::RtPagedSdpa,
-        KernelVariant::MlxGatedDelta,
-        KernelVariant::MlxSwiglu,
-        KernelVariant::MlxArgmax,
-        KernelVariant::MlxQmatmulDispatch,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            KernelVariant::ReferenceAttention => "reference-attention",
-            KernelVariant::ReferencePosition => "reference-position",
-            KernelVariant::MlxEmbed => "mlx-embed",
-            KernelVariant::MlxRmsNorm => "mlx-rms-norm",
-            KernelVariant::MlxQmv => "mlx-qmv",
-            KernelVariant::MlxQmm => "mlx-qmm",
-            KernelVariant::RtQmvRows => "rt-qmv-rows",
-            KernelVariant::MlxRope => "mlx-rope",
-            KernelVariant::MlxSdpa => "mlx-sdpa",
-            KernelVariant::RtPagedSdpa => "rt-paged-sdpa",
-            KernelVariant::MlxGatedDelta => "mlx-gated-delta",
-            KernelVariant::MlxSwiglu => "mlx-swiglu",
-            KernelVariant::MlxArgmax => "mlx-argmax",
-            KernelVariant::MlxQmatmulDispatch => "mlx-qmatmul-dispatch",
-        }
-    }
-
     /// The id a step receipt carries. Never 0, never reused.
     pub const fn id(self) -> VariantId {
-        VariantId(match self {
-            KernelVariant::ReferenceAttention => 1,
-            KernelVariant::ReferencePosition => 2,
-            KernelVariant::MlxEmbed => 3,
-            KernelVariant::MlxRmsNorm => 4,
-            KernelVariant::MlxQmv => 5,
-            KernelVariant::MlxQmm => 6,
-            KernelVariant::RtQmvRows => 7,
-            KernelVariant::MlxRope => 8,
-            KernelVariant::MlxSdpa => 9,
-            KernelVariant::RtPagedSdpa => 10,
-            KernelVariant::MlxGatedDelta => 11,
-            KernelVariant::MlxSwiglu => 12,
-            KernelVariant::MlxArgmax => 13,
-            KernelVariant::MlxQmatmulDispatch => 14,
-        })
+        VariantId(self as u16)
     }
 
     pub fn from_id(id: VariantId) -> Option<KernelVariant> {
@@ -321,22 +224,6 @@ impl fmt::Display for KernelVariant {
 
 // ------------------------------------------------------------------ bands
 
-const fn phase_tag(phase: Phase) -> u16 {
-    match phase {
-        Phase::PrefillChunk => 1,
-        Phase::Decode => 2,
-        Phase::Verify => 3,
-    }
-}
-
-const fn phase_name(phase: Phase) -> &'static str {
-    match phase {
-        Phase::PrefillChunk => "prefill",
-        Phase::Decode => "decode",
-        Phase::Verify => "verify",
-    }
-}
-
 /// `ceil(log2(v))` for `v >= 2`.
 const fn ceil_log2(v: u32) -> u8 {
     (32 - (v - 1).leading_zeros()) as u8
@@ -345,7 +232,7 @@ const fn ceil_log2(v: u32) -> u8 {
 /// The rows of one pass over the weights, banded: exact up to
 /// [`ROW_INVARIANT_MAX_ROWS`], octaves above.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RowBand(u8);
+pub struct RowBand(u8); // the band's code, 1..=59
 
 impl RowBand {
     /// Refuses zero rows: a pass with no row is not a pass.
@@ -366,11 +253,6 @@ impl RowBand {
         }
     }
 
-    /// The band's code, 1..=59.
-    pub const fn code(self) -> u8 {
-        self.0
-    }
-
     /// The fewest and the most rows of the band, inclusive.
     pub const fn range(self) -> (u32, u32) {
         if self.0 <= 32 {
@@ -389,7 +271,7 @@ impl RowBand {
 
 /// The context of a sequence after the step, banded by octave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ContextOctave(u8);
+pub struct ContextOctave(u8); // the octave, 0..=32
 
 impl ContextOctave {
     pub const fn of(context_tokens: u32) -> ContextOctave {
@@ -398,11 +280,6 @@ impl ContextOctave {
         } else {
             ContextOctave(ceil_log2(context_tokens))
         }
-    }
-
-    /// The octave, 0..=32.
-    pub const fn code(self) -> u8 {
-        self.0
     }
 
     /// The fewest and the most tokens of the octave, inclusive.
@@ -466,7 +343,7 @@ impl Band {
     pub const fn id(self) -> BandId {
         BandId(
             (BAND_VERSION << 14)
-                | (phase_tag(self.phase) << 12)
+                | ((self.phase as u16) << 12)
                 | ((self.rows.0 as u16) << 6)
                 | self.context.0 as u16,
         )
@@ -488,12 +365,11 @@ impl Band {
                 ))
             }
         }
-        let phase = match (id.0 >> 12) & 0x3 {
-            1 => Phase::PrefillChunk,
-            2 => Phase::Decode,
-            3 => Phase::Verify,
-            _ => return Err(bad("the id names no phase")),
-        };
+        let phase = Phase::ALL
+            .iter()
+            .copied()
+            .find(|p| *p as u16 == (id.0 >> 12) & 0x3)
+            .ok_or_else(|| bad("the id names no phase"))?;
         let rows = RowBand::from_code(((id.0 >> 6) & 0x3f) as u8)
             .ok_or_else(|| bad("the id names no row band"))?;
         let context = ContextOctave::from_code((id.0 & 0x3f) as u8)
@@ -524,7 +400,7 @@ impl fmt::Display for Band {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (r0, r1) = self.rows.range();
         let (c0, c1) = self.context.range();
-        write!(f, "{} rows=", phase_name(self.phase))?;
+        write!(f, "{} rows=", self.phase.name())?;
         if r0 == r1 {
             write!(f, "{r0}")?;
         } else {
@@ -595,7 +471,7 @@ impl KindSet {
     }
 
     /// Every kind.
-    pub const ALL: KindSet = KindSet(1 | 2 | 4 | 8 | 16);
+    pub const ALL: KindSet = KindSet::of(LayerKind::ALL);
 
     /// The set of these kinds.
     pub const fn of(kinds: &[LayerKind]) -> KindSet {
@@ -886,8 +762,6 @@ impl Family {
 mod tests {
     use super::*;
 
-    const PHASES: [Phase; 3] = [Phase::PrefillChunk, Phase::Decode, Phase::Verify];
-
     /// Row counts at and beside every cut of the layout.
     fn row_probes() -> Vec<u32> {
         let mut v: Vec<u32> = (1..=40).collect();
@@ -969,10 +843,10 @@ mod tests {
     #[test]
     fn a_band_id_round_trips_is_never_zero_and_no_two_bands_share_one() {
         let mut seen = std::collections::BTreeMap::new();
-        for phase in PHASES {
+        for phase in Phase::ALL {
             for rows in row_probes() {
                 for c in context_probes() {
-                    let b = Band::of(phase, rows, c).unwrap();
+                    let b = Band::of(*phase, rows, c).unwrap();
                     let id = b.id();
                     assert_ne!(id.0, 0);
                     assert_eq!(Band::from_id(id).unwrap(), b);
@@ -1028,12 +902,12 @@ mod tests {
 
     #[test]
     fn a_row_count_typed_as_not_zero_gives_the_band_of_the_checked_constructor() {
-        for phase in PHASES {
+        for phase in Phase::ALL {
             for rows in row_probes() {
                 for c in [0, 1, 100, 8192] {
                     assert_eq!(
-                        Band::of_rows(phase, NonZeroU32::new(rows).unwrap(), c),
-                        Band::of(phase, rows, c).unwrap()
+                        Band::of_rows(*phase, NonZeroU32::new(rows).unwrap(), c),
+                        Band::of(*phase, rows, c).unwrap()
                     );
                 }
             }
@@ -1164,6 +1038,9 @@ mod tests {
             assert!(!KindSet::NONE.contains(*k));
         }
         let full = KindSet::NONE.with(LayerKind::FullAttention);
+        assert_eq!(full.with(LayerKind::FullAttention), full);
+        let twice = [LayerKind::FullAttention, LayerKind::FullAttention];
+        assert_eq!(KindSet::of(&twice), full);
         assert!(attn.holds(full));
         assert!(!full.holds(attn));
         assert_eq!(
@@ -1221,6 +1098,8 @@ mod tests {
         );
         let devices = [Device::Cpu, Device::Accelerator(AcceleratorKind::Cuda)];
         assert_eq!(devices.map(Device::name), ["cpu", "cuda"]);
+        assert!(RowInvariance::Proven { evidence: "a test" }.is_proven());
+        assert!(!RowInvariance::NotShown.is_proven());
     }
 
     #[test]
