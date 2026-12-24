@@ -6,7 +6,7 @@
 
 use crate::common::{facts_of, read, repo_facts, tracked_rs};
 use om_code::bounds::{self, MAX_CHAIN, MAX_DELIMITER_DEPTH};
-use om_harness::ir::code_graph::{ParseStatus, UnitFacts};
+use om_code::code_graph::{ParseStatus, UnitFacts};
 use proc_macro2::TokenStream;
 use std::str::FromStr;
 

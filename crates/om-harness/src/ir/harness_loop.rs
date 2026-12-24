@@ -1338,7 +1338,7 @@ pub const MAX_SLICE_SYMBOLS: usize = 4096;
 /// A symbol a slice names (packet CODE-4, R22 card section 22 D8): a
 /// workspace file and the in-file qualified path of one of its symbols
 /// (the names from the outermost container down, joined by `::`, as
-/// `om_harness::ir::code_graph::UnitFacts::in_file_path` gives it: `EntryKind`,
+/// `om_code::code_graph::UnitFacts::in_file_path` gives it: `EntryKind`,
 /// `EntryKind::Open`, `<impl LoopPlan>::encode`). Written `<path>::<name>`
 /// and split at the first `::`, so a file whose path holds `::` cannot be
 /// named by a symbol rule (it stays nameable by a file rule). A rule names
