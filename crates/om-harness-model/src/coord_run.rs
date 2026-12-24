@@ -351,10 +351,15 @@ pub const POLICY_HEADER: &str = "om-loop dispatch coord v1";
 ///        "max-redesigns " n LF      each child's --coord-max-redesigns
 ///        "same-approach " n LF      each child's --coord-same-approach
 ///        "nudges " ("on" | "off") LF
+///        [ "governed " ("on" | "off") LF ]
 /// ```
 ///
 /// Every line exactly once, in this order; `n` a decimal. No JSON. Every
-/// refusal names the line.
+/// refusal names the line. The last line is optional (absent is off):
+/// `governed on` shows each of the coordinator's nudges to a Shadow
+/// regulator before it is sent (packet GOV-5, ONE_MIND.md §8.4.51); its
+/// verdicts are in `coord/regulator.log` and the chain's `Governed`
+/// entries, and nothing the children see changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DispatchCoord {
     pub coordinator: CoordinatorPolicy,
@@ -363,6 +368,8 @@ pub struct DispatchCoord {
     pub max_redesigns: u32,
     pub same_approach: u32,
     pub nudges: bool,
+    /// Packet GOV-5: the coordinator's nudges are governed.
+    pub governed: bool,
 }
 
 /// The spool's directory under a dispatch's output directory.
@@ -460,8 +467,21 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         "off" => false,
         _ => return Err(fault(n, "nudges is on or off")),
     };
+    let governed = match lines.next() {
+        None => false,
+        Some((_, "governed on")) => true,
+        Some((_, "governed off")) => false,
+        Some((n, line)) => {
+            return Err(fault(
+                n,
+                &format!(
+                    "the line after `nudges` is `governed on` or `governed off`, got {line:?}"
+                ),
+            ))
+        }
+    };
     if let Some((n, line)) = lines.next() {
-        return Err(fault(n, &format!("a line after `nudges`: {line:?}")));
+        return Err(fault(n, &format!("a line after `governed`: {line:?}")));
     }
     let coordinator = CoordinatorPolicy {
         repeat_window,
@@ -482,6 +502,7 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         max_redesigns,
         same_approach,
         nudges,
+        governed,
     })
 }
 

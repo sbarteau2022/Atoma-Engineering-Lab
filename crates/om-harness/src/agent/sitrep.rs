@@ -2863,6 +2863,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 let fits = match point {
                     LoopPoint::Reset => policy.reset.is_some() && *default <= 1 && *proposed <= 1,
                     LoopPoint::Recall => policy.memory.is_some(),
+                    LoopPoint::Nudge => false,
                 };
                 if !parts.policy.governed || !fits {
                     return Err(refuse(

@@ -931,6 +931,16 @@ pub enum CoordKind {
         epoch: u64,
         members: Vec<(Vec<u8>, Digest32)>,
     },
+    /// Packet GOV-5: the regulator was shown the nudge `signal` fired for
+    /// `agent` (send it, the default that runs, or wait) and proposed
+    /// `nudge`; `receipt` is its Decide receipt. Comes right before the
+    /// `Sent` of that nudge.
+    Governed {
+        agent: Vec<u8>,
+        signal: Signal,
+        nudge: bool,
+        receipt: Digest32,
+    },
 }
 
 /// Most messages one `Accept` entry may name.
@@ -1047,6 +1057,12 @@ impl CoordEntryBody {
                     return Err(bad("an accept entry's agents are not in name order", ""));
                 }
             }
+            CoordKind::Governed { agent, receipt, .. } => {
+                check_agent(agent)?;
+                if zero(receipt) {
+                    return Err(bad("a governed entry names the zero receipt", ""));
+                }
+            }
         }
         Ok(())
     }
@@ -1129,6 +1145,18 @@ impl CoordEntryBody {
                     put_bytes(&mut out, agent);
                     put_digest(&mut out, message);
                 }
+            }
+            CoordKind::Governed {
+                agent,
+                signal,
+                nudge,
+                receipt,
+            } => {
+                put_u8(&mut out, 0x08);
+                put_bytes(&mut out, agent);
+                put_u8(&mut out, signal.tag());
+                put_u8(&mut out, u8::from(*nudge));
+                put_digest(&mut out, receipt);
             }
         }
         Ok(out)
@@ -1244,6 +1272,22 @@ impl CoordEntryBody {
                     members.push((agent, message));
                 }
                 CoordKind::Accept { epoch, members }
+            }
+            0x08 => {
+                let agent = read_agent(&mut r)?;
+                let (sat, s) = r.tag("signal")?;
+                let signal = Signal::from_tag(s)
+                    .ok_or_else(|| r.refuse_at(sat, "unknown signal", format!("tag={s:#04x}")))?;
+                let (nat, n) = r.tag("nudge")?;
+                if n > 1 {
+                    return Err(r.refuse_at(nat, "a governed nudge is not 0 or 1", format!("{n}")));
+                }
+                CoordKind::Governed {
+                    agent,
+                    signal,
+                    nudge: n == 1,
+                    receipt: read_nonzero(&mut r, "receipt")?,
+                }
             }
             other => return Err(r.unknown_tag("coordinator entry kind", tat, other)),
         };

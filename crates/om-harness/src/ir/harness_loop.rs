@@ -7089,6 +7089,9 @@ pub enum LoopPoint {
     Reset,
     /// How many of the recalled entries to keep (`--memory-recall-k`).
     Recall,
+    /// The coordinator's monitor: send the nudge (1) or wait (0). Only in
+    /// the coordinator's chain (`CoordKind::Governed`), never a loop's.
+    Nudge,
 }
 
 impl LoopPoint {
@@ -7096,6 +7099,7 @@ impl LoopPoint {
         match self {
             LoopPoint::Reset => 0x01,
             LoopPoint::Recall => 0x02,
+            LoopPoint::Nudge => 0x03,
         }
     }
 }
@@ -9160,6 +9164,7 @@ impl LoopEntryBody {
                 let point = match tag {
                     0x01 => LoopPoint::Reset,
                     0x02 => LoopPoint::Recall,
+                    0x03 => LoopPoint::Nudge,
                     other => return Err(r.unknown_tag("governed point", at, other)),
                 };
                 let default = r.u16("governed default")?;

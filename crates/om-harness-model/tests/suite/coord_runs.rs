@@ -555,6 +555,92 @@ fn the_coordinator_nudges_a_child_that_repeats_a_call() {
     assert!(v.coordinator.unwrap().contains("sent 1"));
 }
 
+/// Packet GOV-5: the same nudge under `governed on`. The coordinator shows
+/// the nudge to its Shadow regulator first: a `Governed` entry comes right
+/// before the nudge's `Sent`, the nudge's bytes are the ungoverned run's,
+/// the regulator log replays to the entry's receipt, and `dispatch verify`
+/// proves it again and refuses an edited regulator log by name.
+#[test]
+fn a_governed_coordinator_shows_its_nudge_to_the_regulator_first() {
+    let same = || call("c", "shell", serde_json::json!({"script": "echo same"}));
+    let lines = vec![
+        same(),
+        same(),
+        same(),
+        "slow\t1500".to_string(),
+        call("c5", "shell", serde_json::json!({"script": A_SCRIPT})),
+        "finish-call".to_string(),
+    ];
+    let peer = RoutedPeer::start(&[(ALPHA, lines)]);
+    let dir = TempDir::new("coord-governed");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &[],
+    );
+    let policy = policy_file(dir.path(), 3, 0, "own", "on");
+    let mut text = std::fs::read_to_string(&policy).unwrap();
+    text.push_str("governed on\n");
+    std::fs::write(&policy, text).unwrap();
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+
+    let clog = coord_log(&out);
+    let kinds: Vec<_> = clog.entries().iter().map(|e| &e.body().kind).collect();
+    let at = kinds
+        .iter()
+        .position(|k| matches!(k, CoordKind::Governed { .. }))
+        .expect("a governed entry");
+    let CoordKind::Governed { agent, signal, .. } = kinds[at] else {
+        unreachable!()
+    };
+    assert_eq!(agent.as_slice(), b"packet-a");
+    assert_eq!(
+        *signal,
+        om_harness::ir::harness_loop::bus::Signal::RepeatedCall
+    );
+    assert!(matches!(kinds[at + 1], CoordKind::Sent { body: 0x11, .. }));
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, CoordKind::Governed { .. }))
+            .count(),
+        1
+    );
+    let sent = sent_bodies(&out, &clog);
+    let BusBody::Nudge { text, .. } = &sent[0] else {
+        panic!("not a nudge: {sent:?}")
+    };
+    assert!(String::from_utf8_lossy(text).starts_with("Coordinator nudge (repeated_call)"));
+    let g = om_harness_model::regulate::verify_coord_governed(&out.join("coord"), &kinds).unwrap();
+    assert_eq!(g.verdicts, 1);
+    // Least tokens: waiting costs none, so the shadow verdict is to wait.
+    assert_eq!(g.moved, 1);
+
+    let v = verify(&out).unwrap();
+    let said = v.coordinator.unwrap();
+    assert!(
+        said.contains("governed 1 verdicts, 1 would have waited"),
+        "{said}"
+    );
+    // An edited regulator log: refused by name.
+    let reg = out.join("coord/regulator.log");
+    let mut bytes = std::fs::read(&reg).unwrap();
+    let n = bytes.len();
+    bytes[n - 40] ^= 1;
+    std::fs::write(&reg, bytes).unwrap();
+    let Err(e) = verify(&out) else {
+        panic!("an edited regulator log verified")
+    };
+    assert!(e.contains("regulator log"), "{e}");
+}
+
 /// A copy of a directory tree.
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();

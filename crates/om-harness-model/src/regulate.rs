@@ -97,6 +97,20 @@ impl ShadowRegulator {
         Ok(me)
     }
 
+    /// Packet GOV-5: the regulator of a coordinator being recovered. The
+    /// log a dead coordinator left is begun again: recovery asks the fresh
+    /// regulator at every nudge the journal holds, and each verdict must mint
+    /// the journal's own `Governed` entry (the coordinator refuses one that
+    /// differs), so the log it rebuilds is the one the chain names.
+    pub fn restart(run_dir: &Path) -> Result<ShadowRegulator, OmError> {
+        let path = run_dir.join(REGULATOR_LOG);
+        if path.exists() {
+            fs::remove_file(&path)
+                .map_err(|e| refuse("cannot remove", format!("{}: {e}", path.display())))?;
+        }
+        ShadowRegulator::create(run_dir)
+    }
+
     fn write(&self) -> Result<(), OmError> {
         let tmp = self.path.with_extension("log.tmp");
         let io = |what: &str, e: std::io::Error| refuse(what, format!("{}: {e}", tmp.display()));
@@ -116,6 +130,11 @@ fn action(point: LoopPoint, value: u16) -> Result<PlanAction, OmError> {
             other => return Err(refuse("a reset option is not 0 or 1", other)),
         },
         LoopPoint::Recall => PlanAction::Recall { count: value },
+        LoopPoint::Nudge => match value {
+            0 => PlanAction::Nudge { nudge: false },
+            1 => PlanAction::Nudge { nudge: true },
+            other => return Err(refuse("a nudge option is not 0 or 1", other)),
+        },
     })
 }
 
@@ -130,6 +149,7 @@ impl RegulatorPort for ShadowRegulator {
         let dp = match point {
             LoopPoint::Reset => DecisionPoint::ContextReset,
             LoopPoint::Recall => DecisionPoint::RecallCount,
+            LoopPoint::Nudge => DecisionPoint::Nudge,
         };
         let mut plan = Vec::with_capacity(options.len());
         for o in options {
@@ -193,6 +213,7 @@ fn value_of(action: &PlanAction) -> Option<u16> {
     match action {
         PlanAction::Reset { reset } => Some(u16::from(*reset)),
         PlanAction::Recall { count } => Some(*count),
+        PlanAction::Nudge { nudge } => Some(u16::from(*nudge)),
         _ => None,
     }
 }
@@ -216,6 +237,33 @@ pub fn verify_governed(run_dir: &Path, entries: &[&EntryKind]) -> Result<Governe
             _ => None,
         })
         .collect();
+    verify_verdicts(run_dir, &governed)
+}
+
+/// Packet GOV-5: [`verify_governed`] for a coordinator's chain. Its
+/// `Governed` entries are nudge points whose default, the nudge that was
+/// sent, is 1; the turn shown is not in the chain and is not checked.
+pub fn verify_coord_governed(
+    dir: &Path,
+    entries: &[&om_harness::ir::harness_loop::bus::CoordKind],
+) -> Result<GovernedCheck, OmError> {
+    use om_harness::ir::harness_loop::bus::CoordKind;
+    let governed: Vec<_> = entries
+        .iter()
+        .filter_map(|k| match k {
+            CoordKind::Governed { nudge, receipt, .. } => {
+                Some((0, LoopPoint::Nudge, 1, u16::from(*nudge), *receipt))
+            }
+            _ => None,
+        })
+        .collect();
+    verify_verdicts(dir, &governed)
+}
+
+fn verify_verdicts(
+    run_dir: &Path,
+    governed: &[(u32, LoopPoint, u16, u16, Digest32)],
+) -> Result<GovernedCheck, OmError> {
     let path = run_dir.join(REGULATOR_LOG);
     let bytes =
         fs::read(&path).map_err(|e| refuse("cannot read", format!("{}: {e}", path.display())))?;
@@ -233,7 +281,7 @@ pub fn verify_governed(run_dir: &Path, entries: &[&EntryKind]) -> Result<Governe
     }
     let mut moved = 0;
     for (i, (r, (turn, point, default, proposed, digest))) in
-        log.receipts().iter().zip(&governed).enumerate()
+        log.receipts().iter().zip(governed).enumerate()
     {
         let place = |what: &str| refuse(what, format!("verdict={i}, turn={turn}, point={point:?}"));
         if r.digest() != *digest {
@@ -249,6 +297,7 @@ pub fn verify_governed(run_dir: &Path, entries: &[&EntryKind]) -> Result<Governe
         let want = match point {
             LoopPoint::Reset => DecisionPoint::ContextReset,
             LoopPoint::Recall => DecisionPoint::RecallCount,
+            LoopPoint::Nudge => DecisionPoint::Nudge,
         };
         let opts = d.decision().options();
         let at = |k: Option<usize>| {

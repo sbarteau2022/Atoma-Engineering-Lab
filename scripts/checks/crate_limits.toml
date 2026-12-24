@@ -33,9 +33,10 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # 63750 to 58000, 2026-12-24: the coordinator (6,379 lines) left for om-coord (ONE_MIND.md §3.3.1, Result 5), which is the
 # new dependent. The limit follows the crate down, so the room the cut made is spent only on purpose.
 [om-harness]
-src_lines = 58000
+src_lines = 58200
 dependents = ["om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
+# src_lines 58000 -> 58200, packet GOV-5, 2026-12-24: the nudge point (LoopPoint::Nudge) and the coordinator chain's Governed entry (tag 0x08).
 
 # 24 to 25 dependents, 2026-12-24: om-coord, cut out of om-harness, which was one already. Its errors and digests are
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,

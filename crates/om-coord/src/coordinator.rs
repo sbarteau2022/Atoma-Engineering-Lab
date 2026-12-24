@@ -107,12 +107,15 @@ use super::log::{read_journal, CoordLog, Journal};
 use super::monitor::{fired, nudge_text, read_chain, Grace, Planned};
 use om_harness::agent::LoopLog;
 use om_harness::agent::LoopReceipt;
+use om_harness::agent::{LoopOption, RegulatorPort};
 use om_harness::digest::sha256;
 use om_harness::ir::harness_loop::bus::{
     AnswererPolicy, BusBody, BusMessage, CoordKind, CoordinatorPolicy, Verdict, MAX_AGENTS,
     MAX_EPOCH_MEMBERS,
 };
-use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody, ModelReply, ENTRY_MAGIC};
+use om_harness::ir::harness_loop::{
+    EntryKind, LoopEntryBody, LoopPoint, ModelReply, ENTRY_MAGIC, REPORT_BYTES_PER_TOKEN,
+};
 use om_harness::store::{DeliverableStore, ReplayStore};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -349,6 +352,12 @@ pub struct Coordinator<'m, S: DeliverableStore> {
     faults: Vec<String>,
     sent: u32,
     took: u32,
+    /// Packet GOV-5: the regulator shown each nudge before it is sent, when
+    /// the coordinator is governed ([`Coordinator::govern`]).
+    regulator: Option<&'m mut dyn RegulatorPort>,
+    /// In replay: the `Governed` entries the record holds, in order, which
+    /// answer each nudge in place of a regulator.
+    recorded_governed: Option<VecDeque<CoordKind>>,
 }
 
 /// An epoch of concurrent arrivals being taken (finding H-02).
@@ -458,6 +467,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             faults: Vec::new(),
             sent: 0,
             took: 0,
+            regulator: None,
+            recorded_governed: None,
         };
         c.commit(CoordKind::Open {
             policy: policy_digest,
@@ -510,6 +521,44 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         model: Option<ModelAnswerer<'m>>,
         chains: &[(&[u8], &LoopLog)],
     ) -> Result<(Coordinator<'m, S>, Recovery), OmError> {
+        Coordinator::recover_inner(journal, policy, agents, store, model, chains, None)
+    }
+
+    /// [`Coordinator::recover`] for a governed coordinator (packet GOV-5):
+    /// `regulator` must be a fresh regulator of the same policy. It is asked
+    /// again at every nudge the journal holds, so each `Governed` entry it
+    /// mints is compared with the journal's like every other entry: a Shadow
+    /// regulator decides the same points the same way, and a verdict that
+    /// differs is refused by name.
+    pub fn recover_governed(
+        journal: &Path,
+        policy: CoordinatorPolicy,
+        agents: &[Vec<u8>],
+        store: S,
+        model: Option<ModelAnswerer<'m>>,
+        chains: &[(&[u8], &LoopLog)],
+        regulator: &'m mut dyn RegulatorPort,
+    ) -> Result<(Coordinator<'m, S>, Recovery), OmError> {
+        Coordinator::recover_inner(
+            journal,
+            policy,
+            agents,
+            store,
+            model,
+            chains,
+            Some(regulator),
+        )
+    }
+
+    fn recover_inner(
+        journal: &Path,
+        policy: CoordinatorPolicy,
+        agents: &[Vec<u8>],
+        store: S,
+        model: Option<ModelAnswerer<'m>>,
+        chains: &[(&[u8], &LoopLog)],
+        regulator: Option<&'m mut dyn RegulatorPort>,
+    ) -> Result<(Coordinator<'m, S>, Recovery), OmError> {
         let read = read_journal(journal)?;
         let answers = Coordinator::<S>::answers(&policy, model)?;
         if read.log.is_empty() {
@@ -523,7 +572,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 })?;
             }
             let j = Journal::create(journal)?;
-            let c = Coordinator::start(policy, agents, store, answers, Some(j))?;
+            let mut c = Coordinator::start(policy, agents, store, answers, Some(j))?;
+            c.regulator = regulator;
             return Ok((
                 c,
                 Recovery {
@@ -535,6 +585,16 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             ));
         }
         let record = read.log;
+        let governed = record
+            .entries()
+            .iter()
+            .any(|e| matches!(e.body().kind, CoordKind::Governed { .. }));
+        if governed && regulator.is_none() {
+            return Err(refuse(
+                "the journal is governed: recover it with its regulator (recover_governed)",
+                format!("path={}", journal.display()),
+            ));
+        }
         let mut names = agents.to_vec();
         names.sort();
         match &record.entries()[0].body().kind {
@@ -569,6 +629,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             faults: Vec::new(),
             sent: 0,
             took: 0,
+            regulator,
+            recorded_governed: None,
         };
         let policy_digest = c.store.put(&c.policy.encode()?)?;
         c.commit(CoordKind::Open {
@@ -831,10 +893,14 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         for (f, p) in plans {
             match p {
                 Planned::Nudge => {
+                    let text = nudge_text(&f);
+                    if let Some(kind) = self.govern_nudge(agent, &f, &text)? {
+                        self.commit(kind)?;
+                    }
                     let body = BusBody::Nudge {
                         signal: f.signal,
                         evidence: f.evidence.clone(),
-                        text: nudge_text(&f),
+                        text,
                     };
                     let digest = self.emit(reborrow(&mut bus), agent, body)?;
                     self.agent_mut(agent)?.grace.nudged(&f, digest);
@@ -853,6 +919,79 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             }
         }
         Ok(sent)
+    }
+
+    /// Packet GOV-5: governs this coordinator's nudges. Before each nudge
+    /// is sent, `regulator` is shown the point (send it, the default that
+    /// runs, or wait; each option's cost its tokens) and its verdict is
+    /// minted as a `Governed` entry right before the nudge's `Sent`. Refused
+    /// once any nudge was sent: a chain is governed throughout or not at
+    /// all. In recovery, give the regulator before
+    /// [`Coordinator::recover`] drives the journal (use
+    /// [`Coordinator::recover_governed`]). Nothing reaches the agent: the
+    /// nudge's bytes are the same, governed or not.
+    pub fn govern(&mut self, regulator: &'m mut dyn RegulatorPort) -> Result<(), OmError> {
+        if self.sent > 0 {
+            return Err(refuse(
+                "a coordinator is governed from its first message or not at all",
+                format!("sent={}", self.sent),
+            ));
+        }
+        self.regulator = Some(regulator);
+        Ok(())
+    }
+
+    fn govern_nudge(
+        &mut self,
+        agent: &[u8],
+        f: &super::monitor::Fired,
+        text: &[u8],
+    ) -> Result<Option<CoordKind>, OmError> {
+        if let Some(port) = self.regulator.as_deref_mut() {
+            let turn = f.evidence.last().map_or(0, |c| c.turn);
+            let tokens = (text.len() as u64).div_ceil(REPORT_BYTES_PER_TOKEN);
+            let options = [
+                LoopOption {
+                    value: 0,
+                    tokens: 0,
+                },
+                LoopOption { value: 1, tokens },
+            ];
+            let v = port.decide(LoopPoint::Nudge, turn, 1, &options)?;
+            if v.proposed > 1 || v.receipt == Digest32::ZERO {
+                return Err(refuse(
+                    "the regulator's nudge verdict is not an option or has no receipt",
+                    format!("agent={}, proposed={}", name(agent), v.proposed),
+                ));
+            }
+            return Ok(Some(CoordKind::Governed {
+                agent: agent.to_vec(),
+                signal: f.signal,
+                nudge: v.proposed == 1,
+                receipt: v.receipt,
+            }));
+        }
+        let Some(queue) = self.recorded_governed.as_mut() else {
+            return Ok(None);
+        };
+        match queue.pop_front() {
+            None => Ok(None),
+            Some(CoordKind::Governed {
+                agent: a,
+                signal,
+                nudge,
+                receipt,
+            }) if a == agent && signal == f.signal => Ok(Some(CoordKind::Governed {
+                agent: a,
+                signal,
+                nudge,
+                receipt,
+            })),
+            Some(other) => Err(refuse(
+                "replay reached a nudge the record governed for another agent or signal",
+                format!("agent={}, recorded={other:?}", name(agent)),
+            )),
+        }
     }
 
     /// Encodes and stores one down message (Prepared), mints and journals
@@ -1291,6 +1430,13 @@ pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
         Coordinator::start(*policy, agents, ReplayStore::over(store), answers, None)
             .map_err(|cause| refuse("entry 0 does not open again", format!("cause=\"{cause}\"")))?;
     coord.recorded = recorded_asks(log);
+    coord.recorded_governed = Some(
+        log.entries()
+            .iter()
+            .filter(|e| matches!(e.body().kind, CoordKind::Governed { .. }))
+            .map(|e| e.body().kind.clone())
+            .collect(),
+    );
     compare(log, &coord.log, 0, false)?;
     drive(&mut coord, log, chains, false)?;
     Ok(Replayed {
