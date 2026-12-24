@@ -51,7 +51,9 @@ dependents = ["om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
 
 [om-regulator]
 src_lines = 14600
-dependents = ["om-drive", "om-intel", "om-server"]
+dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
+# + om-harness-model, packet GOV-2, 2026-12-24 (DOC-6): the Shadow regulator of a governed plan
+# (`om-loop --governed`) decides the loop's decision points and writes regulator.log in the run folder.
 
 # Packet SYS, 2026-12-24: first entry at 3 dependents. om-harness-model only as a dev-dependency: the system
 # gate verifies the killed and the closed server runs by replay (`verify_unclosed`, `verify_run`).

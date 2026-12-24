@@ -23,6 +23,7 @@ mod dispatch;
 mod enrol;
 mod gate_runs;
 mod govern;
+mod governed;
 mod har_args;
 mod har_live;
 mod http_client;

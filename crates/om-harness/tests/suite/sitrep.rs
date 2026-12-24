@@ -1619,19 +1619,20 @@ fn an_entry_kind_this_reader_does_not_know_fails_loud_naming_the_kind() {
     let folder = clean(dir.path());
     let bytes = fs::read(folder.join("loop.log")).unwrap();
     let all = frames(&bytes);
-    // Keep the Open entry and append a well-chained entry of kind 0x12
+    // Keep the Open entry and append a well-chained entry of kind 0x13
     // (0x09 is the Reset entry of packet CTX-1b, 0x0a the Handed entry of
     // packet CTX-2, 0x0b the UserTurn entry of packet HAR-TURN, 0x0c the
     // TextYield entry of packet HAR-YIELD, 0x0d the Handed entry with pins
     // of packet CODE-PIN, and 0x0e to 0x10 the Redesign, Outbox and Inbox
-    // entries of packet COORD-1, and 0x11 the Sealed entry of packet SEAL;
-    // each was the unknown tag here before it).
+    // entries of packet COORD-1, 0x11 the Sealed entry of packet SEAL, and
+    // 0x12 the Governed entry of packet GOV; each was the unknown tag here
+    // before it).
     let mut body = Vec::new();
     body.extend_from_slice(b"om-loop-entry");
     body.extend_from_slice(&1u16.to_le_bytes());
     body.extend_from_slice(&all[0].2 .0);
     body.extend_from_slice(&1u64.to_le_bytes());
-    body.push(0x12);
+    body.push(0x13);
     body.extend_from_slice(&[0u8; 8]);
     let digest = sha256(&body);
     let mut log = bytes[..all[0].0 + 36 + all[0].1.len()].to_vec();
@@ -1642,7 +1643,7 @@ fn an_entry_kind_this_reader_does_not_know_fails_loud_naming_the_kind() {
     fs::write(folder.join("loop.head"), format!("{digest}\n")).unwrap();
     let why = facts_from_folder(&folder).unwrap_err().to_string();
     assert!(
-        why.contains("unknown entry kind tag") && why.contains("tag=0x12"),
+        why.contains("unknown entry kind tag") && why.contains("tag=0x13"),
         "{why}"
     );
 }

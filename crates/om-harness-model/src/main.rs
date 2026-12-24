@@ -3326,10 +3326,7 @@ fn run(args: Args) -> Result<(), String> {
         None => Box::new(EngineeringVerifier),
     };
     let mut regulator = if args.governed {
-        Some(
-            om_harness_model::regulate::ShadowRegulator::create(&out)
-                .map_err(|e| e.to_string())?,
-        )
+        Some(om_harness_model::regulate::ShadowRegulator::create(&out).map_err(|e| e.to_string())?)
     } else {
         None
     };

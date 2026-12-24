@@ -86,7 +86,7 @@ impl ShadowRegulator {
         }
         let policy = shadow_policy()?;
         let me = ShadowRegulator {
-            reg: Regulator::new(policy.clone()),
+            reg: Regulator::new(policy),
             log: RegulatorLog::new(policy),
             path,
         };

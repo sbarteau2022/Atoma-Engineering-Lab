@@ -10196,7 +10196,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 22;
+        bytes[12] = 23;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -14747,11 +14747,11 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        // (Packet SEAL made 21 a known version, so the unknown one is 22.)
+        // (Packet GOV made 22 a known version, so the unknown one is 23.)
         let mut unknown = bytes.clone();
-        unknown[12] = 22;
+        unknown[12] = 23;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
-        assert!(e.contains("version=22") && e.contains(",16,17"), "{e}");
+        assert!(e.contains("version=23") && e.contains(",16,17"), "{e}");
     }
 
     /// A plan with no finish tool and a live policy: version 17, or version
@@ -14922,12 +14922,12 @@ mod tests {
         }
         // A version this build does not know is refused naming 18 among
         // the ones it does.
-        // (Packet SEAL made 21 a known version, so the unknown one is 22.)
+        // (Packet GOV made 22 a known version, so the unknown one is 23.)
         let mut unknown = bytes.clone();
-        unknown[12] = 22;
+        unknown[12] = 23;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
         assert!(
-            e.contains("version=22") && e.contains(",16,17,18,19,20"),
+            e.contains("version=23") && e.contains(",16,17,18,19,20,21,22"),
             "{e}"
         );
     }

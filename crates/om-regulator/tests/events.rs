@@ -1181,7 +1181,7 @@ fn the_loop_points_decide_in_shadow_replay_and_are_never_acted_on() {
         DecisionPoint::Nudge,
     ];
     let mut reg = Regulator::new(policy(Mode::Shadow, ThrottleRule::StrainedBand));
-    let mut log = RegulatorLog::new(reg.policy().clone());
+    let mut log = RegulatorLog::new(*reg.policy());
     let mut rng = Rng(0x5EED_0B00);
     let mut moved = 0;
     for i in 0..300 {
@@ -1192,7 +1192,8 @@ fn the_loop_points_decide_in_shadow_replay_and_are_never_acted_on() {
         if out.verdict.proposed() != Some(d.default_index()) {
             moved += 1;
         }
-        log.append(out.receipt.expect("Shadow writes the receipt")).unwrap();
+        log.append(out.receipt.expect("Shadow writes the receipt"))
+            .unwrap();
     }
     assert!(moved > 30, "shadow would choose otherwise often: {moved}");
     let bytes = log.encode();
@@ -1204,6 +1205,9 @@ fn the_loop_points_decide_in_shadow_replay_and_are_never_acted_on() {
     for point in LOOP {
         let d = decision(&mut rng, point);
         let e = msg(acting.decide(Subject::Engine, &d));
-        assert!(e.contains("agent-loop action") && e.contains("rule=Q12"), "{e}");
+        assert!(
+            e.contains("agent-loop action") && e.contains("rule=Q12"),
+            "{e}"
+        );
     }
 }
