@@ -42,12 +42,13 @@ use tokio::sync::mpsc;
 /// scheduler, the driver, the logs), not a model.
 pub const REFERENCE_LABEL: &str = "reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output";
 
-/// The value of the `x-om-engine` header on every response of a server whose
-/// engine is the reference executor.
+/// The value of the `x-om-engine` header on every response the edge makes
+/// (see [`crate::http`]) when the engine is the reference executor.
 pub const REFERENCE_HEADER: &str = "reference-executor; loads-no-weights";
 
-/// The `engine` object that goes into every JSON body and event of a
-/// reference-executor server.
+/// The `engine` object of a reference-executor server: in every JSON body and
+/// event stream a generation route makes of a request it has read, and in
+/// `GET /v1/models` and `GET /v1/engine`.
 pub(crate) fn reference_label_json() -> Value {
     json!({
         "kind": "reference-executor",
@@ -380,19 +381,23 @@ impl EngineHandle {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
             Link::Linked(tx) | Link::Driven(tx, _) => tx,
         };
+        // The place first and the id after, so that a request refused for
+        // want of one takes no id and leaves no gap in them.
+        let place = match tx.try_reserve() {
+            Ok(place) => place,
+            Err(mpsc::error::TrySendError::Full(())) => return Err(OmError::Busy),
+            Err(mpsc::error::TrySendError::Closed(())) => return Err(OmError::EngineGone),
+        };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (events, rx) = mpsc::channel(event_buffer.max(1));
         let ticket = Ticket::default();
-        match tx.try_send(Submission {
+        place.send(Submission {
             id,
             request,
             events,
             body,
             ticket: Arc::clone(&ticket),
-        }) {
-            Ok(()) => Ok((id, rx, ticket)),
-            Err(mpsc::error::TrySendError::Full(_)) => Err(OmError::Busy),
-            Err(mpsc::error::TrySendError::Closed(_)) => Err(OmError::EngineGone),
-        }
+        });
+        Ok((id, rx, ticket))
     }
 }

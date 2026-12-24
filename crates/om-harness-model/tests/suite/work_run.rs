@@ -41,6 +41,7 @@ fn config(out: &PathBuf, shared: &PathBuf) -> WorkConfig {
         out: out.clone(),
         read: Vec::new(),
         write: vec![shared.clone()],
+        jail: om_harness_model::shell::JailChoice::Internet,
         kit: false,
         recall: true,
         tools: vec![(work_tool(), None)],
@@ -905,4 +906,80 @@ fn the_identity_is_what_the_scripts_run_under() {
         c.read.push("/usr".into());
     });
     assert_ne!(id(&a), id(&more));
+}
+
+/// HARDEN-1 finding H-7: the jail is part of the identity, by what it
+/// closes. Under the first jail the runner has the identity it had before
+/// 2026-12-24, made here again by hand from the fields of then.
+#[test]
+fn the_identity_names_the_jail_and_the_first_jail_s_is_the_one_of_before() {
+    use om_harness_model::shell::JailChoice;
+    use om_harness_model::work_run::{MAX_OUTPUT, RUNNER_SCHEME};
+    let under = |name: &str, jail: JailChoice| {
+        Bench::with(name, |c| {
+            c.env.truncate(1);
+            c.write.clear();
+            c.jail = jail;
+        })
+        .runner
+        .identity()
+    };
+    let closed = under("work-jail-closed", JailChoice::Offline);
+    let open = under("work-jail-open", JailChoice::Internet);
+    let first = under("work-jail-first", JailChoice::First);
+    assert!(closed != open && open != first && closed != first);
+
+    let mut h = RUNNER_SCHEME.as_bytes().to_vec();
+    h.push(0);
+    let mut put = |b: &[u8]| {
+        h.extend_from_slice(&(b.len() as u32).to_le_bytes());
+        h.extend_from_slice(b);
+    };
+    put(b"exec 2>&1\ncd -- \"$WORK\" || exit 126\n");
+    put(b"PATH");
+    put(b"/usr/bin:/bin");
+    put(b"no kit");
+    put(b"recall");
+    let handled = om_harness::Jail::new(vec![], vec![]).unwrap().handled();
+    for n in [handled, MAX_COPY, MAX_OUTPUT, MAX_REPORT as u64] {
+        put(&n.to_le_bytes());
+    }
+    put(&work_tool().name.0);
+    put(&work_tool().schema.0);
+    assert_eq!(first, sha(&h));
+}
+
+/// HARDEN-1 finding H-7: a step's command has no network under
+/// `--offline-shell`. The control is the same step under the default jail,
+/// which reaches the listener.
+#[test]
+fn a_step_of_an_offline_run_has_no_network() {
+    use om_harness_model::shell::JailChoice;
+    use std::io::Read as _;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let step = || {
+        one(
+            &[],
+            vec![read(&format!(
+                "echo hi > /dev/tcp/127.0.0.1/{port} && echo sent"
+            ))],
+        )
+    };
+
+    let mut closed = Bench::with("work-net-closed", |c| c.jail = JailChoice::Offline);
+    let (passed, report) = closed.call(step());
+    assert!(!passed && !report.contains("sent"), "{report}");
+    assert!(report.contains("Permission denied"), "{report}");
+    assert!(listener.accept().is_err(), "a closed step connected");
+
+    let mut open = Bench::with("work-net-open", |c| c.jail = JailChoice::Internet);
+    let (passed, report) = open.call(step());
+    assert!(passed && report.contains("sent"), "{report}");
+    let (mut stream, _) = listener.accept().expect("the open step did not connect");
+    stream.set_nonblocking(false).unwrap();
+    let mut got = String::new();
+    stream.read_to_string(&mut got).unwrap();
+    assert_eq!(got, "hi\n");
 }

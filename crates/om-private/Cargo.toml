@@ -1,0 +1,19 @@
+[package]
+name = "om-private"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Directories and files only their owner's account can reach, and the switch that hides a process from its user's others: one rule for the server's records and the harness's runs."
+
+# The caller's user id and the switch that hides its memory are system
+# calls, so this crate cannot inherit the workspace's
+# `unsafe_code = "forbid"`. Unsafe is denied crate-wide and allowed on the
+# two functions that make them.
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+# Used on Unix only; a plain dependency so om-code's manifest reader, which
+# reads no target tables, can read this file.
+libc = "0.2.191"

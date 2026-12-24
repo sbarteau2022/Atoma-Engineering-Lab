@@ -9,7 +9,7 @@ description = "Confines a child process to its working directory and named paths
 # This crate makes the Landlock system calls and installs the child's
 # restriction between fork and exec, so it cannot inherit the workspace's
 # `unsafe_code = "forbid"`. Unsafe is denied crate-wide and allowed only
-# inside the `sys` module and `confine`, as om-engine-sys does for ffi.
+# inside the `sys` module and `tree`, as om-engine-sys does for ffi.
 [lints.rust]
 unsafe_code = "deny"
 

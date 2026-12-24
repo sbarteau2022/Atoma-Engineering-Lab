@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=55 prereg=25 crates=34 -->
+<!-- readme-facts: ledger=55 prereg=25 crates=35 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -19,6 +19,8 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 |---|---|---|
 | Model forward pass (MLX) | **Passes** PR-MLX-3 against a float32 reference; PR-MLX-1 and PR-MLX-2 failed and stay failed. | R-020, R-022, R-030 |
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
+| Server access | One bearer token in front of every route but `/healthz`, a chained record of its decisions (refusals at a stated rate, the rest counted), checked by `om-server auth-verify`. Off by default; an address off loopback is refused without it. With or without it, a request a web page made, or one sent to a host name the server was not told of, is refused. Clear text and unmeasured. Reviewed twice by reviewers who built none of it (2026-12-24: 61 findings, 60 confirmed, none high, fixed or stated as open). The fixes were then read again, which found one high regression made by a fix and four medium points: all fixed before they were pushed but one, which is stated as open. Not independently reviewed: the jail against the kernel, and the harness's last round of fixes. No assessor has looked. | ONE_MIND §3.4.2, §8.4.48 |
+| Limits of the edge | Every transport limit is one checked record, shown at `GET /v1/engine`: connections, streams, headers, resets, body time and body bytes. Attack shapes are tests against the real binary. An independent review rejected the first form (a body in tiny chunks held forty times its size); mended, the mend unreviewed; no TLS yet. | ONE_MIND §3.4.2 |
 | Live requests at the edge | No thread per live request: 10 to 11 threads from 64 to 4,096 live requests; the 256 cap is gone. Cloud CPU, reference engine. | R-041 |
 | Speed against mlx-lm | **Lost** 36 of 36 verdicts, today's engine (main `ed03e56`). One stream, decode tok/s, ours against mlx-lm: 8-bit 51.7 vs 52.2 (inside the noise band), 4-bit 77.1 vs 85.3. At 4 streams per-stream decode is about half of mlx-lm's (8-bit 22.9 vs 39.5, 4-bit 22.5 vs 46.4), and first token takes 9 to 26% longer. oMLX not measured this time; R-035 (72 of 72 lost, 16 December) is superseded. | R-047 |
 | Batched verify and rollback | Exact at 2 to 16 rows. One verify pass costs 1.26 to 1.28 single steps at 2 rows, 1.79 to 1.81 at 4, 13.9 to 14.2 at 8 (cause unmeasured). Lookup draft lane off by default, reference engine only. | R-036, R-042 |
@@ -77,7 +79,7 @@ Every source moves through: sandbox copy, audit and literature deepdive, refacto
 
 <!-- block:build -->
 ```sh
-cargo test -p <crate>                 # scoped to what changed; CI runs the whole workspace
+cargo test -p <crate>                 # scoped to what changed; CI runs the whole workspace at night
 cargo run -p om-server -- intel       # identify this machine and what is resolved for it
 cargo run -p om-server -- --listen 127.0.0.1:4800
 native/rt/tests/run_tests.sh          # native suites under ASan + UBSan
@@ -92,7 +94,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 <!-- block:map -->
 | Path | Holds |
 |---|---|
-| `crates/` | 34 Rust crates (`om-*`): edge, app edge, run seal, pinned math, scheduler, intel, harness, brigade coordinator, competition entry, shell jail, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
+| `crates/` | 35 Rust crates (`om-*`): edge, app edge, run seal, pinned math, scheduler, intel, harness, brigade coordinator, competition entry, shell jail, private record folders, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
 | `sandbox/` | Unchanged source copies at pinned commits, never built |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |
