@@ -664,9 +664,10 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
     );
 
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    // Version 10's code policy, in a version 11 plan: every plan `om-loop`
-    // builds has the live policy since packet HAR-LIVE.
-    assert_eq!(&plan.encode()[12..14], &[11, 0]);
+    // Version 10's code policy, in a version 20 plan: every plan `om-loop`
+    // builds has the live policy since packet HAR-LIVE and typed calls since
+    // packet KIT-3.
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     assert!(plan.parts().policy.live.is_some());
     let policy = plan.parts().policy.code.as_ref().unwrap();
     assert_eq!(policy.graph, hex_unchecked(&code));
@@ -742,7 +743,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
         .unwrap();
     ok_stdout(&result);
     let plan = LoopPlan::decode(&std::fs::read(plain.join("plan.bin")).unwrap()).unwrap();
-    assert_eq!(&plan.encode()[12..14], &[11, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     assert!(plan.parts().policy.code.is_none());
     let text = std::fs::read_to_string(plain.join("run.txt")).unwrap();
     assert!(!text.contains("code_graph:"), "{text}");

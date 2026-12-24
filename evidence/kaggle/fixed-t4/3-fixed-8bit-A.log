@@ -1,0 +1,14 @@
+15:14:27 parity fixed: case chat-b02 done
+15:14:33 parity fixed: case chat-b04 done
+15:14:55 parity fixed: case p1-64 done
+15:15:55 parity fixed: case p1-256 done
+15:19:45 parity fixed: case p1-1024 done
+15:19:50 parity fixed: case one done
+15:20:01 parity fixed: case new-a done
+15:20:36 parity fixed: case new-b done
+15:21:44 parity fixed: case new-c done
+15:21:51 parity fixed: case held-a done
+15:22:10 parity fixed: case held-b done
+15:22:46 parity fixed: case held-c done
+15:23:54 parity fixed: case held-d done
+15:23:54 parity fixed: wrote /kaggle/working/out/8bit-fixed-A.txt
