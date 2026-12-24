@@ -3800,7 +3800,7 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
         ToolTarget::Tool(_) => {}
         ToolTarget::Work { form, .. } => {
             let ok = match form {
-                WorkForm::Sent => tool.offer.params == WorkPlan::params(),
+                WorkForm::Sent => WorkPlan::takes(&tool.offer.params),
                 WorkForm::Kit(_) => tool.offer.params.iter().all(|p| {
                     p.required && matches!(p.ty, ParamType::Str { .. } | ParamType::StrEnum { .. })
                 }),

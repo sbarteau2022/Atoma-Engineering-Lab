@@ -261,7 +261,7 @@ pub fn shell(id: &str, script: &str) -> NativeCall {
 
 // ---------------------------------------------------------------------- plan
 
-fn param(name: &str, ty: ParamType, required: bool) -> ParamDecl {
+pub fn param(name: &str, ty: ParamType, required: bool) -> ParamDecl {
     ParamDecl {
         name: name.as_bytes().to_vec(),
         ty,

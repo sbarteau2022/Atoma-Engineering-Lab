@@ -1,0 +1,58 @@
+typed look 2cfa7efc15939a462479c0f7787e4af84edcf37ec16633ce0966b8803a90f9b5
+typed look 20489c802183b5cb702434b0d02d1fa4abeaf7a53df3df6b80b22431ad36b32d
+typed look 252dca2a22f454fca1dbc16a5f570ac4f105ad9b5ecd1acc618d06b181c98ab4
+typed change afb1239c9533437c0e51947106084ca7cd8251010639a488cf6bab6478205052
+typed change 0647b30b708acd65847971ce6f052e01a12a0b4dd0cc17904cebf68e69b318e6
+typed change 7b792f6cb04f089a768b85c0dd2d25ffcd9e5fc491fb893e5e78023d266828fd
+typed change b78afd6e1ab0e7323161d7d5e595019ebc8b59b91bc63d648d9161c25b3c1a1b
+untyped order: is missing; it must be "one_at_a_time" or "parallel"
+untyped scope: is missing; it must be a list of paths
+untyped solutions: is missing; it must be a list of solutions
+untyped order: must be "one_at_a_time" or "parallel", not "serial"
+untyped note: is not a member here; a plan has order, scope and solutions
+untyped scope: must be a list of paths, and a string was sent
+untyped scope[0]: must be a string, and a number was sent
+untyped solutions: must be a list of solutions, and an object was sent
+untyped solutions[0].steps: is missing; it must be a list of steps
+untyped solutions[0]: must be { steps: Array<Step> }, and a list was sent
+untyped solutions[0].name: is not a member here; a solution has steps
+untyped solutions[0].steps[0]: must be a Step, and a string was sent
+untyped solutions[0].steps[0]: must be a Step, and null was sent
+untyped solutions[0].steps[0].kind: is missing; it must be "read", "edit", "change" or "check"
+untyped solutions[0].steps[0].kind: must be "read", "edit", "change" or "check", not "act"
+untyped solutions[0].steps[0].run: is missing; it must be a bash script, as a string
+untyped solutions[0].steps[0].expect: is not a member here; the members of read are kind, run
+untyped solutions[0].steps[0].run: must be a bash script, as a string, and a list was sent
+untyped solutions[0].steps[0].put: is missing; it must be the text that replaces it, as a string
+untyped solutions[0].steps[0].run: is not a member here; the members of edit are kind, path, find, put
+untyped solutions[0].steps[1].expect: is missing; it must be a list of texts the script must print (it may be empty)
+untyped solutions[0].steps[1].expect: must be a list of texts the script must print (it may be empty), and a string was sent
+untyped solutions[0].steps[1].expect[0]: must be a string, and a number was sent
+untyped the arguments are JSON but not an object
+untyped the arguments are JSON but not an object
+untyped solutions: has no solution
+untyped solutions[0].steps: has no step
+untyped solutions[1]: is the same as solutions[0]; a second solution must differ
+untyped solutions[0].steps[0].kind: is "read" in a plan that changes files; read in a plan of its own first, because these edits are already fixed
+untyped scope: must be empty: this plan has no edit and no change
+untyped solutions[0].steps[1].kind: must be "check": a solution that changes files ends with the check that decides it
+untyped scope: must be empty: this plan has no edit and no change
+untyped scope: must name the files or directories this plan may change
+untyped solutions[0].steps[0].path: "lib/a.rs" is not in scope
+untyped solutions[0].steps[0].path: must be plain names joined by single slashes, with no `.` or `..`
+untyped solutions[0].steps[0].path: is inside .git, which no plan may touch
+untyped solutions[0].steps[0].put: equals find, so the edit changes nothing
+untyped solutions[0].steps[0].run: is empty
+untyped solutions[0].steps[1].expect[0]: is empty, so every output would hold it
+untyped solutions: has 5 solutions; the most is 4
+untyped solutions[0].steps: has 9 steps; the most is 8
+untyped the arguments are not one strict JSON document
+untyped the arguments are not one strict JSON document
+untyped the arguments name one member twice
+untyped the arguments are not one strict JSON document
+untyped the arguments are not one strict JSON document
+untyped the arguments are not one strict JSON document
+untyped the arguments are not one strict JSON document
+untyped solutions[0].steps[0].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is kept in a file, and `grep -q` may ask of it
+typed look 657817dd4b87766b96cd41c7879aa82be7928b71138a86d6133e198fe8e64ab6
+untyped solutions: must be a list of solutions, and a string was sent

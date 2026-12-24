@@ -24,9 +24,10 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 
 # 62700 to 63700, packet KIT-3 (ONE_MIND.md §8.4.43): the work plan's type and the gate that keeps a malformed call out
 # of a run, with the rule for a check that cuts its own output. The loop, its replay and its checker decide with them, so
-# they cannot sit in om-harness-model.
+# they cannot sit in om-harness-model. 63700 to 63750, same packet: the reader of a recorded loop plan accepts the
+# wording its tool had when it was recorded, and holds its type.
 [om-harness]
-src_lines = 63700
+src_lines = 63750
 dependents = ["om-code", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-telemetry"]
 
 [om-ir]

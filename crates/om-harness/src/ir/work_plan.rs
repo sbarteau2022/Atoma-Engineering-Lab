@@ -780,6 +780,39 @@ impl WorkPlan {
             ),
         ]
     }
+
+    /// Whether a call of `params` is a call of a plan. What they say of
+    /// themselves may differ: a recorded loop plan keeps the wording of its
+    /// day. Another name, type or limit needs a new version of that plan.
+    pub fn takes(params: &[ParamDecl]) -> bool {
+        unworded(params) == unworded(&WorkPlan::params())
+    }
+}
+
+/// `params` with every description left out, at any depth.
+fn unworded(params: &[ParamDecl]) -> Vec<ParamDecl> {
+    fn within(ty: &ParamType) -> ParamType {
+        let mut ty = ty.clone();
+        match &mut ty {
+            ParamType::Array {
+                items,
+                items_description,
+                ..
+            } => {
+                items_description.clear();
+                **items = within(items);
+            }
+            ParamType::Object { props } => *props = unworded(props),
+            _ => {}
+        }
+        ty
+    }
+    let bare = |p: &ParamDecl| ParamDecl {
+        ty: within(&p.ty),
+        description: Vec::new(),
+        ..p.clone()
+    };
+    params.iter().map(bare).collect()
 }
 
 impl KitTool {

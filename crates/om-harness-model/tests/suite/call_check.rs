@@ -8,10 +8,13 @@ use super::common::*;
 use std::process::Command;
 
 const CORPUS: &str = include_str!("../../../om-harness/tests/fixtures/work_calls.jsonl");
+/// What the gate says of each, as plans of version 20 were told it.
+const SAID: &str = include_str!("../../../om-harness/tests/fixtures/work_calls.said-v20.txt");
 
 /// Criterion M4's Rust half: the gate takes the calls marked `typed` and
 /// refuses every other, naming what does not fit; one untyped line makes the
-/// exit code 3.
+/// exit code 3. A replay reads each recorded call with this gate again, so what
+/// it says, and the digest of each plan it takes, stay as they were.
 #[test]
 fn the_gate_gives_every_call_of_the_corpus_its_verdict() {
     let dir = TempDir::new("call-check");
@@ -36,6 +39,14 @@ fn the_gate_gives_every_call_of_the_corpus_its_verdict() {
     assert_eq!(out.status.code(), Some(3));
     let said = String::from_utf8(out.stdout).unwrap();
     assert_eq!(said.lines().count(), cases.len());
+    for (case, (now, then)) in cases.iter().zip(said.lines().zip(SAID.lines())) {
+        assert_eq!(
+            now, then,
+            "{}: a recorded run that was told the old words, or ran the plan of the old digest, no longer replays: give the new ones to a new version of the loop plan",
+            case["name"]
+        );
+    }
+    assert_eq!(SAID.lines().count(), cases.len());
     for (case, line) in cases.iter().zip(said.lines()) {
         let typed = case["verdict"] == "typed";
         assert_eq!(

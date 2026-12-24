@@ -25,6 +25,7 @@ mod agent_loop;
 mod agent_no_finish;
 mod agent_notice;
 mod agent_policy;
+mod agent_recorded;
 mod agent_replay;
 mod agent_reset;
 mod agent_slice;
