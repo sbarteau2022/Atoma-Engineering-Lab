@@ -1,0 +1,32 @@
+KIT-3 probe 2: results (2026-12-24, run 02:03Z to 02:23Z, settings in PREREG.txt)
+
+1. No gate passed. All four runs closed IdleLimit. No run got as far as a plan that changes a file.
+
+   run                               turns  tokens  plans run  untyped  gate   run's time
+   dag-chunk-page-edges                  4   23336          0        1  failed   238 s
+   freeze-claims-table                  13  223729          1        2  failed   393 s
+   regulator-surprise-out-of-range      17  282033         10        6  failed   281 s
+   torus-hold-q32-range                 16  397722          0        1  failed   260 s
+
+2. Calls to `work`: 21. 11 typechecked and ran, all of them plans that look; 10 did not. 0 of the 4
+   first calls typechecked. Two runs called `work` again in the next reply; both calls were refused.
+3. Why the 10 were refused: 7 sent `solutions` as a string (exchanges 35, 47, 57, 61, 62, 63, 71), 1
+   sent the same solution twice (31), 1 sent 5 solutions (34), 1 gave a read a `path` (48). All 7
+   strings are texts that are not JSON: 5 hold a script with `\|`, 1 a bare double quote in a
+   script, 1 leaves a bracket open. See ../broken-json.
+4. The 11 plans: 8 passed every step. 2 had a read that ends in `| head` counted as failed: head
+   closed the pipe, the program before it ended by SIGPIPE, and pipefail made that 141. That was our
+   hole; commit 3d97150 lets a read pass with 141. 1 had a `grep` that found nothing (exit 1).
+5. Replies cut at 4096 output tokens with nothing but thinking: 10 of 50. Three runs ended on three
+   idle replies of which at least two were such cuts; the regulator run ended on three broken calls
+   in a row.
+6. Predictions of PREREG.txt. (a) does not hold: 0 of 4 first calls typecheck. (b) holds in part: the
+   string is the commonest cause, and no plan had the wrong class, but the string is broken JSON and
+   not a list written as text. (c) holds. (d) holds. Section 5: 11 of 21 is just over half, so the
+   type stays; the next step is that a broken call cannot be generated at all (ONE_MIND.md 8.4.43,
+   prediction 3).
+7. The relay's record of both probes is not in the repository (exchanges 1 to 29 are probe 1's, 30 to
+   79 probe 2's): kit3/relay-exchanges.tar.gz in the project's files, sha256
+   d635917ca1d7a763b372cf08508c2217897d786581eabaa1f6007e77a7a816e2
+8. What it does not show: anything about typed plans against the shell. There is one cell and no
+   repeat.
