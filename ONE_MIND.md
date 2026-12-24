@@ -657,6 +657,27 @@ Owner's order: each crate is scoped (one crate or two?), audited adversarially (
 
 *Result, 2026-12-24.* All four lines hold, by two subagents' work and a third's attack on it. `om_ir::digest::unhex` replaces the private readers of 12 crates; one stays, om-reuse's `seeds_from_commit`, which reads integers for preregistered seeds. A hole is one row of a macro, and `om-freeze check holes` now also compares its section with §8.6. 3 of 143 mutants survive the crate's own tests, before 37 of 132. The attack found a build failure on Rust 1.101.0 (released the same day), a reader whose strictness on spaces no test held, and refusals that misled; all are corrected (`evidence/crate-audit/om-ir/RESULTS.txt`). IR-2 waits for PR 215.
 
+**2. `om-engine-ir` (audited on main `0d9f4d89`).** 3,800 lines, no `unsafe`, 7 dependents.
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| EIR-1 | medium | Sums of the memory description wrap: two layers of 2,147,483,648 heads of size 2,147,483,648 pass `validate` and cost 0 bytes a token, so admission control sees no cost | one bound in `ModelFacts::validate`, from the widest product downstream |
+| EIR-2 | low | A layer that reads another layer's K/V is not checked against that layer's kind and window | checked |
+| EIR-3 | low | `ModelDescription::validate` repeats rules `ModelFacts::validate` holds | the repeats go |
+| EIR-4 | low | 102 of 437 mutants that compile survive the crate's own tests | tests for the rules somebody relies on |
+| EIR-5 | low | Hand-kept lists of operations and kernel variants can miss one | the list comes from the enum's own rows |
+| EIR-6 | low | Comments describe a past state (MLX "not in the repository") | corrected |
+
+*Predictions checked* (`evidence/crate-audit/om-engine-ir/`, preregistered; Qwen3.5-0.8B). K/V cache and recurrent state want different precisions: holds, for the cache only. A 4-bit cache beside a full-precision state loses 0.011 nats a token at 48% of the bytes; a 4-bit state loses 8.7 and an 8-bit one 0.078, growing along the text. It waits for the owner's decision on lossy choices (Q12); no field is added before that. A storage tier of their own for checkpoints: killed, 1.00x on 96 recorded sessions, 1.3x asked. A convolution with a fixed sum order as the whole price of repeatable output on the T4: to 4 rows no row differs and the step costs 0.97 to 1.05 of the stock one; at 8 rows every row differs in both arms and a step takes 14 times the 4-row one, so the claim is killed as worded, row equality on that chip may be claimed to 4 rows only, and the cause belongs to `om-engine-sys`. A description derived from the model's own code: killed as worded, 284 of 302 fields; the 18 misses are one convolution input the reference stores and never reads.
+
+*One crate or two.* One: 3,800 lines, every dependent reads both the model and the kernel side.
+
+*Packet, preregistered before any code of it* (`PREREG-FIX.txt`).
+
+Kill lines: a crafted description still costs 0 bytes, or a real configuration changes its identity digest or is refused; anything refused before is accepted after; more than 40 mutants survive; a digest, frozen byte form or refusal code changes.
+
+*Result, 2026-12-24.* The lines hold, after a correction. `validate` refuses more than 2^30 K/V or state elements by name, and the five decoder configurations keep the same identity geometry. The reviewer broke two points of seven. Query heads times head size was left out of the bound, and the MLX executor wraps it in 32 bits: with 268,435,460 heads for 4 the engine passed its shape check and failed at the first step; such a layer is now refused above 2^29. And seven faults put in by hand passed the tests while only 8 of 383 mutants survived; each is now caught, and a low mutant count is not read as proof. Also fixed: a device label could forge a line of the machine record, and a CUDA device could state an Apple chip's id and with it that chip's receipts. The C++ side still trusts its caller for the first (`rt_mlx_model_executor.cpp`): a finding for `om-engine-sys`.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).

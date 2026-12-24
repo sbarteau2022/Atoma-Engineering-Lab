@@ -45,3 +45,37 @@ E4. Killed as written: 284 of 302 fields equal, and all were asked (e4-derive.tx
     No packet: discovery stays as it is. The script is a check of om-discover against the reference code that shares no
     table with it, and on this model it found om-discover right in every field, with the smaller state proved enough on
     layer 0.
+
+Of four predictions one holds in part (the cache of E1); E2, E3 and E4 are killed by their own lines, E3 only at 8 rows.
+
+The fixes, judged 2026-12-24 against PREREG-FIX.txt. Built by two subagents, then attacked by a third that was not told
+what they found. It broke two of seven points; both are closed below.
+EIR-1 holds after a correction. Before: two layers of 2,147,483,648 heads of that size pass and cost 0 bytes a token (release
+    build). Now `validate` refuses more than 2^30 elements a token or a sequence, by name; the sums saturate; om-intel's
+    public size_memory validates. Of the models read, the widest has 2^17 K/V and 16,465,920 state elements. The
+    identity geometry of the five decoder configurations is the same bytes as on main.
+    The reviewer found the product the bound left out: query heads times head size. The MLX executor computes it in 32-bit
+    signed numbers, and with 268,435,460 heads for 4 it wraps to the width the checkpoint has: the engine was created, and
+    the first step failed inside MLX. Such a layer is now refused above 2^29. The same product in C++ is still unchecked
+    (rt_mlx_model_executor.cpp:893), for a caller that does not come through Rust: a finding for om-engine-sys, with the
+    header's own rule for kv_source, which still asks only for equal geometry.
+EIR-2 holds. No configuration we have breaks it. om-discover cannot produce one, since it picks an earlier layer of the same kind.
+EIR-3 holds. 3,000,000 random descriptions of one layer (the builder) and 3,000,000 of one to six (the reviewer), old code
+    against new: none refused before is accepted now. 107,187 of the reviewer's are refused now that were accepted, all by EIR-1 or
+    EIR-2. The shipped part of description.rs went from 583 lines to 525.
+EIR-4 holds: 8 of 383 viable mutants survive (102 of 437 in the audit). Six change nothing that can be seen; two are the
+    text of Convention::name, printed in a report. But the reviewer put in seven faults by hand, and all seven passed the tests:
+    a rule checked on the first layer only, a reader of a reader, a wider window, other K/V heads, a second layer of the
+    phase encoder, an id without its colon, a fingerprint without the device's kind. The tests now catch each one (tried).
+    A low mutant count is not proof that the tests hold the rules.
+EIR-5 holds, and took in more than was asked: operations, variants, phases, backends, GPU families, features and layer
+    kinds are each one row of one macro. kernel, substrate, fact, ids and lib went from 1,463 to 1,311 lines without their
+    tests, the macro counted. Every id, bit and name is as it was, pinned before the change. RopeKind keeps its hand-written list:
+    one test reads it.
+EIR-6 holds: corrected against the code, and one claim beside them that was false ("No String identifiers live here").
+Found while fixing, and fixed: (a) a device's or CPU's label was printed raw, so a quote or a line end in it could forge a
+    field or a line of the machine record; it is escaped. (b) A device could state another kind's architecture id, and the
+    id alone keys the certificates: a CUDA device called applegpu_g13g would have held the M1's receipts. The native
+    probe never states one; now `from_masks` refuses it.
+Tests: 1,165 pass in the crate and its seven dependents, none fail, 23 are ignored. clippy 1.101.0 is clean.
+Not checked: Metal, and any build with the mlx feature here. The reviewer's engine test used MLX's CPU build.
