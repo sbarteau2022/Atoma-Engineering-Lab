@@ -30,7 +30,7 @@
 //! ([`crate::turns_file`]), no JSON:
 //!
 //! ```text
-//! template = "om-loop dispatch template v1" LF setting* task+
+//! template = "om-loop dispatch template v" ("1" | "2") LF setting* task+
 //! setting  = "wall-seconds " n LF        once: each child's wall, in seconds (1 ..= 86400)
 //!          | "arg " text LF               one argument of every child's command line, in order
 //! task     = "task " name " " len LF bytes LF
@@ -56,6 +56,18 @@
 //! library. The tool reads; nothing in a run writes to the library, and
 //! `om-loop library` (the write-back) is a subcommand, not a run option.
 //! `--ca` is refused: it is a path on this machine.
+//!
+//! The version is the jail of the children's commands (HARDEN-1 finding
+//! H-7). Version 1 was the only one before 2026-12-24, so a template of
+//! that version was registered under the jail of 2026-12-23: its children
+//! are started with `--jail-v1-shell` (unless it gives `--unjailed-shell`)
+//! and keep the network, the plan and the executor identity they were
+//! registered with, and its approach digests are what they were. It may not
+//! give `--networked-shell` or `--jail-v1-shell`. Version 2 is the template
+//! to write now: its children run in the second jail, with no network
+//! unless it gives `arg --networked-shell`, and its approach digests are of
+//! another domain, so no slice of a version 2 template shares one with a
+//! slice of version 1.
 //!
 //! # What a child is
 //!
@@ -320,8 +332,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-/// The first line of a run template.
+/// The first line of a run template of version 1: the only version before
+/// 2026-12-24, whose children run in the jail of 2026-12-23.
 pub const TEMPLATE_HEADER: &[u8] = b"om-loop dispatch template v1\n";
+/// The first line of a run template of version 2 (HARDEN-1 finding H-7):
+/// its children run in the second jail.
+pub const TEMPLATE_HEADER_V2: &[u8] = b"om-loop dispatch template v2\n";
+/// The options that pick the jail; a template of version 1 may give neither.
+const JAIL_OPTIONS: [&str; 2] = ["--networked-shell", "--jail-v1-shell"];
 /// The first line of a dispatch record.
 pub const RECORD_HEADER: &str = "om-dispatch record v2";
 /// The first line of a record of the version before (packet DISPATCH-ID):
@@ -335,8 +353,9 @@ pub const RECORD_HEADER_COORD: &str = "om-dispatch record v3";
 const ENTRY_DOMAIN_COORD: &[u8] = b"om-dispatch-entry-v3";
 /// The domain of a run content digest.
 const CONTENT_DOMAIN: &[u8] = b"om-dispatch-run-content-v1";
-/// The domain of an approach digest.
+/// The domain of an approach digest, of a template of version 1 and of 2.
 const APPROACH_DOMAIN: &[u8] = b"om-dispatch-approach-v1";
+const APPROACH_DOMAIN_V2: &[u8] = b"om-dispatch-approach-v2";
 /// A task's largest length.
 pub const MAX_TASK_BYTES: u64 = 1 << 20;
 /// The largest child wall.
@@ -408,6 +427,8 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--pre-typed-calls",
     "--pre-pipefail-shell",
     "--unjailed-shell",
+    "--networked-shell",
+    "--jail-v1-shell",
     "--work-plans",
     "--rerun-checks",
     "--code",
@@ -481,6 +502,8 @@ fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
 /// A parsed run template.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Template {
+    /// 1 or 2: the jail of the children (the module's text).
+    pub version: u8,
     pub wall_seconds: u64,
     pub args: Vec<String>,
     /// By slice name, ascending.
@@ -545,12 +568,16 @@ pub fn parse_template_settings(bytes: &[u8]) -> Result<Template, String> {
 }
 
 fn parse_template_of(bytes: &[u8], tasks_here: bool) -> Result<Template, String> {
-    if !bytes.starts_with(TEMPLATE_HEADER) {
+    let version = if bytes.starts_with(TEMPLATE_HEADER) {
+        1
+    } else if bytes.starts_with(TEMPLATE_HEADER_V2) {
+        2
+    } else {
         return Err(template_fault(
-            "the file does not begin with the line \"om-loop dispatch template v1\"",
+            "the file does not begin with the line \"om-loop dispatch template v2\" (or v1, a template registered before 2026-12-24)",
             0,
         ));
-    }
+    };
     let mut at = TEMPLATE_HEADER.len();
     let mut wall: Option<u64> = None;
     let mut args: Vec<String> = Vec::new();
@@ -648,8 +675,17 @@ fn parse_template_of(bytes: &[u8], tasks_here: bool) -> Result<Template, String>
         return Err(template_fault("no task is given", at));
     }
     check_template_args(&args)?;
+    if let Some(a) = args
+        .iter()
+        .find(|a| version == 1 && JAIL_OPTIONS.contains(&a.as_str()))
+    {
+        return Err(format!(
+            "the run template gives {a} and is of version 1, whose children run in the jail of 2026-12-23; write \"om-loop dispatch template v2\" to choose the jail"
+        ));
+    }
     tasks.sort();
     Ok(Template {
+        version,
         wall_seconds,
         args,
         tasks,
@@ -665,12 +701,31 @@ impl Template {
             .map(|(_, t)| t.as_slice())
     }
 
+    /// The arguments every child's command line starts with: the
+    /// template's, and for version 1 the option that keeps the jail it was
+    /// registered under, unless it runs with no jail at all. (A template
+    /// cannot give `--no-builtin-tools`, the one other run with no jail.)
+    pub fn child_args(&self) -> Vec<String> {
+        let mut args = self.args.clone();
+        if self.version == 1 && !args.iter().any(|a| a == "--unjailed-shell") {
+            args.push("--jail-v1-shell".to_string());
+        }
+        args
+    }
+
     /// The approach digest of slice `name`: the settings, the arguments
-    /// and its task. `None` when the template gives it no task.
+    /// and its task, under the domain of the template's version. `None`
+    /// when the template gives it no task.
     pub fn approach(&self, name: &[u8]) -> Option<Digest32> {
         let task = self.task(name)?;
         let mut b = Vec::new();
-        put_bytes(&mut b, APPROACH_DOMAIN);
+        put_bytes(
+            &mut b,
+            match self.version {
+                1 => APPROACH_DOMAIN,
+                _ => APPROACH_DOMAIN_V2,
+            },
+        );
         b.extend_from_slice(&self.wall_seconds.to_le_bytes());
         b.extend_from_slice(&(self.args.len() as u32).to_le_bytes());
         for a in &self.args {
@@ -1700,7 +1755,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             }
         }
         let n = String::from_utf8_lossy(name).into_owned();
-        let mut args = template.args.clone();
+        let mut args = template.child_args();
         args.extend([
             "--out".to_string(),
             format!("slices/{n}/run"),
@@ -3071,12 +3126,66 @@ mod tests {
             let e = parse_template(&tpl(body)).unwrap_err();
             assert!(e.contains(words), "{body:?}: {e}");
         }
-        let e = parse_template(b"om-loop dispatch template v2\n").unwrap_err();
+        let e = parse_template(b"om-loop dispatch template v3\n").unwrap_err();
         assert!(e.contains("does not begin with"), "{e}");
         let mut bad = tpl("wall-seconds 5\ntask a 2\n");
         bad.extend_from_slice(b"\xff\xfe\n");
         let e = parse_template(&bad).unwrap_err();
         assert!(e.contains("a task is not UTF-8"), "{e}");
+    }
+
+    /// HARDEN-1 finding H-7: the version is the jail of the children. A
+    /// version 1 template keeps what it was registered with: the same
+    /// approach digests, and children started with the option for the jail
+    /// of 2026-12-23. Version 2 runs the second jail and has digests of its
+    /// own.
+    #[test]
+    fn a_template_s_version_is_the_jail_of_its_children() {
+        let body = "wall-seconds 30\narg --model\narg m\ntask a 2\nhi\n";
+        let one = parse_template(&tpl(body)).unwrap();
+        let two =
+            parse_template(format!("om-loop dispatch template v2\n{body}").as_bytes()).unwrap();
+        assert_eq!((one.version, two.version), (1, 2));
+        assert_eq!(one.args, two.args);
+        assert_eq!(one.child_args(), ["--model", "m", "--jail-v1-shell"]);
+        assert_eq!(two.child_args(), ["--model", "m"]);
+
+        // Version 1's digest is the one of before: the first domain, the
+        // wall, the arguments as the template gives them, the task.
+        let mut b = Vec::new();
+        put_bytes(&mut b, b"om-dispatch-approach-v1");
+        b.extend_from_slice(&30u64.to_le_bytes());
+        b.extend_from_slice(&2u32.to_le_bytes());
+        put_bytes(&mut b, b"--model");
+        put_bytes(&mut b, b"m");
+        put_bytes(&mut b, b"hi");
+        assert_eq!(one.approach(b"a"), Some(sha256(&b)));
+        assert_ne!(one.approach(b"a"), two.approach(b"a"));
+
+        // A template with no jail at all is not given one.
+        let unjailed = parse_template(&tpl(
+            "wall-seconds 30\narg --unjailed-shell\ntask a 2\nhi\n",
+        ))
+        .unwrap();
+        assert_eq!(unjailed.child_args(), ["--unjailed-shell"]);
+        let e = parse_template(&tpl(
+            "wall-seconds 30\narg --no-builtin-tools\ntask a 2\nhi\n",
+        ))
+        .unwrap_err();
+        assert!(e.contains("--no-builtin-tools"), "{e}");
+
+        // The options that pick a jail belong to version 2.
+        for option in ["--networked-shell", "--jail-v1-shell"] {
+            let args = format!("wall-seconds 30\narg {option}\ntask a 2\nhi\n");
+            let e = parse_template(&tpl(&args)).unwrap_err();
+            assert!(
+                e.contains(option) && e.contains("template v2"),
+                "{option}: {e}"
+            );
+            let t =
+                parse_template(format!("om-loop dispatch template v2\n{args}").as_bytes()).unwrap();
+            assert_eq!(t.child_args(), [option]);
+        }
     }
 
     #[test]

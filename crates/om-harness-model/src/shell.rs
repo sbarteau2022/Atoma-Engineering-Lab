@@ -26,10 +26,28 @@
 //! description of before, byte for byte. All three are refused beside
 //! `--no-builtin-tools`, and the paths beside `--unjailed-shell`.
 //!
+//! # The second jail (HARDEN-1 finding H-7, 2026-12-24)
+//!
+//! The jail above limits files. Its commands still had the network, every
+//! device of `/dev` and, where the harness ran as root, root's
+//! capabilities. From 2026-12-24 the commands of this tool, of a work plan
+//! and of a kit tool run in om-jail's second jail ([`JailChoice`]): no
+//! socket, no device node, no capability. The description
+//! ([`NETWORK_NOTE`]), the start line and `run.txt` name the option that
+//! opens the network, so a task that needs it fails with the setting named.
+//! `--networked-shell` opens the network and keeps the rest.
+//! `--jail-v1-shell` is the jail of 2026-12-23 with the plan and the
+//! executor identity of then, byte for byte: for an experiment registered
+//! under it. A run template of version 1 gives it to its children
+//! ([`crate::dispatch`]). Both are refused beside `--unjailed-shell` and
+//! `--no-builtin-tools`, and beside each other.
+//!
 //! Provenance: written in this repository (2026-12-22, packet DIST). No source
 //! file is carried.
 
 use om_harness::ir::harness_loop::ProcessTool;
+use om_harness::jail::Network;
+use om_harness::Jail;
 use std::process::{Command, Stdio};
 
 pub const PROGRAM: &str = "/bin/bash";
@@ -41,6 +59,52 @@ pub const DESCRIPTION: &str = "Run a shell script with /bin/bash -o pipefail -c 
 /// so a wall it meets is not a surprise. The path is not named: the plan
 /// binds no run's absolute path.
 pub const JAIL_NOTE: &str = " The script starts in the scratch directory and can change files only there and under $TMPDIR; it can read the system's programs and libraries, and nothing else on the machine.";
+
+/// Appended after [`JAIL_NOTE`], and to the rules of a work plan, when the
+/// network is closed. It names the run's option so that the model's last
+/// answer can tell the operator what the task needed. The three reports are
+/// what python, curl and a name lookup printed in this jail (2026-12-24);
+/// no tool says the same thing, so none is promised.
+pub const NETWORK_NOTE: &str = " Commands have no network: none can open a connection, and a tool reports that in its own words (\"Permission denied\", \"Couldn't connect to server\", a name that does not resolve). If the task cannot be done without the network, say so when you finish: the run's option --networked-shell opens it.";
+
+/// Which jail a run's commands are in: the shell's, a work plan's and a kit
+/// tool's alike.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JailChoice {
+    /// The second jail with the network closed: every run that gives no
+    /// option, from 2026-12-24.
+    Closed,
+    /// `--networked-shell`: the second jail with the network open.
+    Networked,
+    /// `--jail-v1-shell`: the jail of 2026-12-23.
+    First,
+}
+
+impl JailChoice {
+    /// `jail` as this choice makes it. Refuses, naming the option to give, a
+    /// machine that cannot hold what the choice closes.
+    pub fn apply(self, jail: Jail) -> Result<Jail, String> {
+        match self {
+            JailChoice::Closed => jail.second(Network::Closed),
+            JailChoice::Networked => jail.second(Network::Open),
+            JailChoice::First => Ok(jail),
+        }
+    }
+
+    /// For the start line and `run.txt`: the jail and, for the second, its
+    /// network with the option that opens it.
+    pub fn shown(self) -> &'static str {
+        match self {
+            JailChoice::Closed => {
+                "landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it)"
+            }
+            JailChoice::Networked => {
+                "landlock-jail-2 devices=named capabilities=none network=open (--networked-shell)"
+            }
+            JailChoice::First => "landlock-jail (--jail-v1-shell: the jail of 2026-12-23)",
+        }
+    }
+}
 
 /// The system message's first sentence when the shell is jailed. Without the
 /// jail it stays "You are a careful assistant working in a scratch

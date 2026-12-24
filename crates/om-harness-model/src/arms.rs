@@ -718,7 +718,7 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
         let runs: Vec<(String, Vec<String>)> = names
             .iter()
             .map(|n| {
-                let mut args = template.args.clone();
+                let mut args = template.child_args();
                 args.extend(["--out".to_string(), format!("{cname}/{n}")]);
                 if let Some(st) = started.iter().find(|st| &st.name == n) {
                     args.extend([

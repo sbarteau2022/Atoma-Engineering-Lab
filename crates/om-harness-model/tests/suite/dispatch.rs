@@ -1603,3 +1603,100 @@ fn a_template_that_gives_the_executor_label_is_refused_before_any_copy() {
     );
     assert!(!out.exists());
 }
+
+/// HARDEN-1 finding H-7 (2026-12-24): a template's version is the jail of
+/// its children. The same template under each header: a version 1 dispatch,
+/// registered before the second jail, starts its children with the option
+/// for the jail of 2026-12-23 and records it among their arguments; a
+/// version 2 dispatch runs them in the second jail with the network closed.
+/// The approach digests of the two differ, and both records verify.
+#[test]
+fn a_template_s_version_is_the_jail_its_children_run_in() {
+    let dir = TempDir::new("dispatch-jail-version");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
+    let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
+    let one = template(
+        dir.path(),
+        "one.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let text = std::fs::read_to_string(&one).unwrap();
+    let two = dir.path().join("two.template");
+    std::fs::write(&two, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
+
+    // The plan's lines `slice NAME RESOLVED TASK APPROACH run`.
+    let approaches = |rec: &str| -> Vec<String> {
+        rec.lines()
+            .filter(|l| l.starts_with("slice packet-"))
+            .map(|l| l.split(' ').nth(4).unwrap().to_string())
+            .collect()
+    };
+    let mut seen = Vec::new();
+    for (tpl, name, given, confinement) in [
+        (
+            &one,
+            "v1",
+            true,
+            "os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23)",
+        ),
+        (
+            &two,
+            "v2",
+            false,
+            "os=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it)",
+        ),
+    ] {
+        let out = dir.path().join(name);
+        let o = dispatch(&root, &decomp, tpl, &out, &["--parallel", "1"]);
+        assert_eq!(code(&o), 0, "{name}: {}", shown(&o));
+        let rec = record(&out);
+        assert_eq!(
+            rec.matches("arg --jail-v1-shell\n").count(),
+            if given { 2 } else { 0 },
+            "{name}: {rec}"
+        );
+        for slice in ["packet-a", "packet-b"] {
+            let run = out.join("slices").join(slice).join("run");
+            let text = std::fs::read_to_string(run.join("run.txt")).unwrap();
+            let line = format!(
+                "shell-confinement: plan-arguments=unconfined {confinement} process-tree=ended-with-each-call\n"
+            );
+            assert!(text.contains(&line), "{name} {slice}: wants {line}\n{text}");
+        }
+        verify(&out).unwrap_or_else(|e| panic!("{name}: {e}"));
+        seen.push(approaches(&rec));
+    }
+    assert_eq!(seen[0].len(), 2, "{seen:?}");
+    assert_eq!(seen[1].len(), 2, "{seen:?}");
+    assert!(
+        seen[0].iter().all(|a| !seen[1].contains(a)),
+        "the two versions share an approach digest: {seen:?}"
+    );
+
+    // A version 1 template may not pick a jail: it has the one it was
+    // registered with.
+    let picks = dir.path().join("picks.template");
+    std::fs::write(
+        &picks,
+        text.replacen(
+            "arg --tokens-unlimited\n",
+            "arg --tokens-unlimited\narg --networked-shell\n",
+            1,
+        ),
+    )
+    .unwrap();
+    let out = dir.path().join("picks");
+    let o = dispatch(&root, &decomp, &picks, &out, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        e.contains("--networked-shell") && e.contains("om-loop dispatch template v2"),
+        "{e}"
+    );
+    assert!(!out.exists());
+}

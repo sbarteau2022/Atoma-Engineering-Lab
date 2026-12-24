@@ -507,7 +507,7 @@ pub fn trial(req: &TrialRequest) -> Result<(bool, String), String> {
                     &out.join(arm).join(&name).join("work"),
                     st.tree,
                 )?;
-                let mut args = template.args.clone();
+                let mut args = template.child_args();
                 args.extend([
                     "--out".to_string(),
                     format!("{arm}/{name}"),

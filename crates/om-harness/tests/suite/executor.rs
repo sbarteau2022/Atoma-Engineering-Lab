@@ -592,6 +592,127 @@ fn a_jailed_executor_confines_its_commands_and_its_identity_binds_the_jail() {
     assert!(twice.contains("already jailed"), "{twice}");
 }
 
+/// HARDEN-1 finding H-7: the second jail has its own scheme, which binds
+/// the names of what it closes after the first jail's fields, so the first
+/// jail keeps its identity and the three jails have three. With the network
+/// closed a command reaches no listener, and under every second jail it
+/// holds no capability; the first jail is the control for both.
+#[test]
+fn the_second_jail_has_its_own_identity_and_closes_what_its_names_say() {
+    use om_harness::jail::Network;
+    use om_harness::{Jail, PROCESS_EXECUTOR_JAIL_SCHEME, PROCESS_EXECUTOR_JAIL_V2_SCHEME};
+    let dir = TempDir::new("jail-second");
+    let work = dir.path().join("work");
+    let tmp = dir.path().join("shell-tmp");
+    for d in [&work, &tmp] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let jail = || {
+        Jail::new(vec![], vec![])
+            .unwrap()
+            .with_tmp(tmp.clone())
+            .unwrap()
+    };
+    let over = |j: Jail| {
+        ProcessExecutor::new(config(&work))
+            .unwrap()
+            .jailed(j)
+            .unwrap()
+    };
+    let plain = ProcessExecutor::new(config(&work)).unwrap();
+    let first = over(jail());
+    let open = over(jail().second(Network::Open).unwrap());
+    let closed = over(jail().second(Network::Closed).unwrap());
+
+    // The identity: the scheme, then the first jail's fields, then for the
+    // second jail the count of names and each name.
+    let identity = |scheme: &str, names: &[&str]| {
+        let mut h = Sha256::new();
+        h.update(scheme.as_bytes());
+        h.update([0u8]);
+        h.update(plain.identity().0);
+        h.update(first.jail().unwrap().handled().to_le_bytes());
+        h.update(0u32.to_le_bytes());
+        h.update(0u32.to_le_bytes());
+        h.update(1u32.to_le_bytes());
+        h.update(12u32.to_le_bytes());
+        h.update(b"../shell-tmp");
+        if !names.is_empty() {
+            h.update((names.len() as u32).to_le_bytes());
+            for name in names {
+                h.update((name.len() as u32).to_le_bytes());
+                h.update(name.as_bytes());
+            }
+        }
+        Digest32(h.finalize().into())
+    };
+    let devices = "om-jail-devices-closed-v1";
+    let capabilities = "om-jail-capabilities-dropped-v1";
+    let network = "om-jail-network-closed-v1";
+    assert_eq!(
+        first.identity(),
+        identity(PROCESS_EXECUTOR_JAIL_SCHEME, &[])
+    );
+    assert_eq!(
+        open.identity(),
+        identity(PROCESS_EXECUTOR_JAIL_V2_SCHEME, &[devices, capabilities])
+    );
+    assert_eq!(
+        closed.identity(),
+        identity(
+            PROCESS_EXECUTOR_JAIL_V2_SCHEME,
+            &[devices, capabilities, network]
+        )
+    );
+    assert_ne!(open.identity(), closed.identity());
+    assert_ne!(first.identity(), open.identity());
+
+    // The network: a listener on this machine, reached with the network
+    // open under either jail and not reached with it closed.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // bash, not sh: `/dev/tcp` is bash's own way to open a connection.
+    let script = format!("echo hi > /dev/tcp/127.0.0.1/{port} && echo sent");
+    let connect = program("/bin/bash", &["-c", &script]);
+    let arrived = |wait: Duration| {
+        let until = Instant::now() + wait;
+        loop {
+            match listener.accept() {
+                Ok(_) => return true,
+                Err(_) if Instant::now() >= until => return false,
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    };
+    for reaching in [&first, &open] {
+        assert_eq!(
+            run(reaching, &connect),
+            (Ended::Exited(0), b"sent\n".to_vec())
+        );
+        assert!(arrived(Duration::from_secs(5)));
+    }
+    let (ended, out) = run(&closed, &connect);
+    assert_ne!(ended, Ended::Exited(0));
+    assert!(out.is_empty());
+    assert!(!arrived(Duration::from_millis(300)));
+
+    // The work of a run, and the temporary directory, are as in the first.
+    let ok =
+        sh("echo a > a && cat a && f=$(mktemp) && echo t > $f && cat $f && echo x > /dev/null");
+    for exec in [&first, &open, &closed] {
+        assert_eq!(run(exec, &ok), (Ended::Exited(0), b"a\nt\n".to_vec()));
+    }
+    // No capability in effect under the second jail.
+    let effective = sh("grep CapEff /proc/self/status");
+    for exec in [&open, &closed] {
+        assert_eq!(
+            run(exec, &effective),
+            (Ended::Exited(0), b"CapEff:\t0000000000000000\n".to_vec())
+        );
+    }
+}
+
 /// Finding H-04: a supervised call ends what the command left running.
 /// Unsupervised, a background writer that let go of stdout outlives the call
 /// and writes into the workspace after the call's result is out; supervised,

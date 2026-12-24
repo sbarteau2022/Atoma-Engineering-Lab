@@ -70,3 +70,112 @@ retry-after header (the wire test auth_a_flood_without_the_credential_does_not_f
 reads the status and the count; a fault in the message text alone would pass). The
 --allow-host flag's parsing beyond the binary test origin_binary_refuses_an_allow_host_
 that_is_no_bare_name. The engine-info fields that report the rule.
+
+
+Finding H-7, the second jail (2026-12-24, on the same branch, before its commit)
+================================================================================
+
+Method as above, by the builder, not an independent review. Faults planted in the tree
+that holds H-7: om-jail, om-harness (executor) and om-harness-model (om-loop).
+
+Commands.
+  J (om-jail):   cargo test -p om-jail --locked
+  X (executor):  cargo test -p om-harness --locked --test suite -- executor::
+  L (om-loop):   cargo test -p om-harness-model --locked -- shell_jail:: work_plans:: work_run:: dispatch:: a_template
+Baseline, no fault: om-jail 5 + 5 + 7 pass, executor 24 pass, om-loop passes.
+
+Result, first pass. 26 faults, 26 caught, none broke the build.
+
+ID   FAULT PLANTED                                                          RESULT  FIRST TEST THAT FAILED
+---  ---------------------------------------------------------------------  ------  ----------------------
+J01  the filter lets socket through                                         caught  sys::tests::the_filter_refuses_two_calls_ends_another_table_and_allows_the_rest
+J02  the filter lets io_uring_setup through                                 caught  sys::tests::the_filter_refuses_two_calls_ends_another_table_and_allows_the_rest
+J03  a call of another architecture's table is allowed                      caught  sys::tests::the_filter_refuses_two_calls_ends_another_table_and_allows_the_rest
+J04  a number past the native table (x32) is allowed                        caught  sys::tests::the_filter_refuses_two_calls_ends_another_table_and_allows_the_rest
+J05  the filter is never installed                                          caught  a_call_of_another_architecture_ends_the_process
+J06  the capabilities are kept                                              caught  the_command_holds_no_capability
+J07  the bounding set is kept (only the sets of the process are emptied)    caught  the_command_holds_no_capability
+J08  device nodes may be made in the workspace                              caught  no_device_node_and_only_the_named_devices
+J09  all of /dev is granted in the second jail too                          caught  no_device_node_and_only_the_named_devices
+J10  as root, a working directory of another user is accepted               caught  as_root_a_working_directory_of_another_user_is_refused
+J11  a jail can be made the second jail twice                               caught  the_names_of_what_a_jail_closes_and_a_second_call_refused
+J12  a closed network is not named among what the jail closes               caught  the_names_of_what_a_jail_closes_and_a_second_call_refused
+X01  the executor identity leaves out what the jail closes                  caught  executor::the_second_jail_has_its_own_identity_and_closes_what_its_names_say
+X02  the second jail keeps the first jail's identity scheme                 caught  executor::the_second_jail_has_its_own_identity_and_closes_what_its_names_say
+L01  the default run opens the network                                      caught  shell_jail::the_shell_has_no_network_unless_the_run_opens_it_and_the_record_says_which
+L02  --jail-v1-shell gives the second jail                                  caught  work_run::the_identity_names_the_jail_and_the_first_jail_s_is_the_one_of_before
+L03  --networked-shell gives the first jail                                 caught  work_run::the_identity_names_the_jail_and_the_first_jail_s_is_the_one_of_before
+L04  the model is not told that the network is closed                       caught  shell_jail::a_jailed_shell_writes_its_workspace_and_cannot_write_beside_it
+L05  a work plan's rules do not say the network is closed                   caught  work_plans::a_run_works_by_typed_plans_and_replays
+L06  the work runner's steps run in the first jail whatever the run chose   caught  work_run::a_step_has_no_network_unless_the_run_opens_it
+L07  the work runner's identity leaves out the jail                         caught  work_run::the_identity_names_the_jail_and_the_first_jail_s_is_the_one_of_before
+L08  a version 1 template's children get the second jail                    caught  dispatch::tests::a_template_s_version_is_the_jail_of_its_children
+L09  a version 2 template's approach digests are version 1's                caught  dispatch::tests::a_template_s_version_is_the_jail_of_its_children
+L10  --networked-shell is accepted beside --unjailed-shell                  caught  shell_jail::the_jail_flags_are_refused_where_they_cannot_hold
+L11  run.txt always says the first jail                                     caught  dispatch::a_template_s_version_is_the_jail_its_children_run_in
+L12  a version 1 template may give --networked-shell                        caught  dispatch::tests::a_template_s_version_is_the_jail_of_its_children
+
+What the first pass did not show, and the second pass. The first test binary that fails
+ends a run, and unit tests run first. So J01 to J04 were caught by the unit test that
+reads the filter instruction by instruction, and L08, L09 and L12 by the template's unit
+test: the tests that run the kernel and the om-loop binary were never reached. And L02
+and L03 were caught by the work runner's test only: the shell's test had computed the
+identity it expected through the very function the fault was planted in, and had compared
+three identities that differed by their paths anyway. That test was written again: the
+three runs share one executor label, and the expected identity is built from the library's
+jail directly. Then eleven faults were planted again against the outer tests alone:
+  J:  cargo test -p om-jail --locked --test second
+  L:  cargo test -p om-harness-model --locked --test suite -- shell_jail:: dispatch::a_template_s_version
+
+ID   RESULT  FIRST TEST THAT FAILED
+---  ------  ----------------------
+J01  caught  a_closed_network_opens_no_socket_and_no_io_uring
+J02  caught  a_closed_network_opens_no_socket_and_no_io_uring
+J03  caught  a_call_of_another_architecture_ends_the_process
+J04  MISSED  (none)
+L01  caught  shell_jail::the_shell_has_no_network_unless_the_run_opens_it_and_the_record_says_which
+L02  caught  shell_jail::the_shell_has_no_network_unless_the_run_opens_it_and_the_record_says_which
+L03  caught  shell_jail::the_shell_has_no_network_unless_the_run_opens_it_and_the_record_says_which
+L08  caught  dispatch::a_template_s_version_is_the_jail_its_children_run_in
+L09  caught  dispatch::a_template_s_version_is_the_jail_its_children_run_in
+L11  caught  dispatch::a_template_s_version_is_the_jail_its_children_run_in
+L12  caught  dispatch::a_template_s_version_is_the_jail_its_children_run_in
+
+Two more, planted after the tests of the arms runner and of a kit trial gained a line that
+reads a child's run.txt (the children of a version 1 template keep the first jail):
+  cargo test -p om-harness-model --locked --test suite -- gate_runs::the_arms_runner kit::an_agent_writes
+
+L13  caught  gate_runs::the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate
+             (arms.rs starts its children with the template's arguments as written)
+L14  caught  kit::an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept
+             (kit_trial.rs does the same)
+
+In all: 28 faults for H-7, 28 caught by some test, 27 by a test that runs the real thing.
+
+J04 is missed by the kernel test and cannot be caught by one here: this host's kernel is
+built without x32 (CONFIG_X86_X32_ABI is not set), so a call number past the native table
+fails with ENOSYS with or without the filter. Only the instruction-level unit test
+(sys::tests::the_filter_refuses_two_calls_ends_another_table_and_allows_the_rest) holds
+that branch. It reads the filter by the meaning linux/filter.h gives its four
+instructions; it is not the kernel.
+
+Where each fault was planted.
+  J01 to J04  crates/om-jail/src/lib.rs (the filter NO_SOCKETS)
+  J05 to J07  crates/om-jail/src/lib.rs (restrict_self, drop_capabilities)
+  J08, J09    crates/om-jail/src/lib.rs (Jail::rules)
+  J10 to J12  crates/om-jail/src/lib.rs (Jail::ruleset, Jail::second, Jail::closes)
+  X01, X02    crates/om-harness/src/executor.rs (jailed_identity_of)
+  L01 to L03  crates/om-harness-model/src/shell.rs (JailChoice::apply)
+  L04, L05    crates/om-harness-model/src/main.rs (the shell's description; the work rules)
+  L06, L07    crates/om-harness-model/src/work_run.rs (a step's jail; the runner's identity)
+  L08, L09, L12  crates/om-harness-model/src/dispatch.rs (child_args, approach, the parser)
+  L13, L14    crates/om-harness-model/src/arms.rs and kit_trial.rs (the call of child_args)
+  L10, L11    crates/om-harness-model/src/main.rs (shell_jail_of, executor_lines)
+
+What no fault was planted for. can_drop_capabilities and can_refuse_sockets (the refusals
+at start on a machine that cannot hold the jail: no such machine was at hand). The
+ambient set (a process started by this harness has none to clear). The tests ran as root
+on x86_64, kernel 6.18; as another user the capability and device controls do not run
+(the tests say so by checking the user), and aarch64 was not run. An arms run and a kit
+trial are tested with a version 1 template only; under version 2 they call the same
+child_args as the dispatch, whose children are tested under both.

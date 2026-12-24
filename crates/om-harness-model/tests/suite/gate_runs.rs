@@ -453,6 +453,14 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
         )),
         "{run_txt}"
     );
+    // HARDEN-1 finding H-7: the template is of version 1, written before
+    // the second jail, so every child keeps the jail of 2026-12-23.
+    assert!(
+        run_txt.contains(
+            "shell-confinement: plan-arguments=unconfined os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23) "
+        ),
+        "{run_txt}"
+    );
     assert_eq!(
         std::fs::read(out.join("gates/t2.txt")).unwrap(),
         gate_b.as_bytes()

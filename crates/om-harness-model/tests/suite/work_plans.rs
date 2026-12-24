@@ -85,7 +85,20 @@ fn a_run_works_by_typed_plans_and_replays() {
         assert_eq!(names, ["finish", "file_read", "work"], "request {n}");
         let system = body["messages"][0]["content"].as_str().unwrap();
         assert!(system.contains("export type WorkPlan"), "{system}");
-        assert!(!system.contains("shell"), "{system}");
+        // HARDEN-1 finding H-7: the rules end with the note that a command
+        // has no network, and the name of the run's option that opens it is
+        // the one place the word "shell" stands.
+        assert!(
+            system.ends_with(&format!(
+                "does not run.\n{}",
+                om_harness_model::shell::NETWORK_NOTE.trim_start()
+            )),
+            "{system}"
+        );
+        assert!(
+            !system.replace("--networked-shell", "").contains("shell"),
+            "{system}"
+        );
     }
 
     // A call that is not one is refused; it ran nothing and left nothing.
@@ -133,7 +146,7 @@ fn a_run_works_by_typed_plans_and_replays() {
     assert_eq!(std::fs::read_to_string(work.join("n.txt")).unwrap(), "1\n");
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
     for line in [
-        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
+        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it) process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
         "replay: the same chain\n",
         "tool_calls: 3\nuntyped_calls: 3 (",
     ] {

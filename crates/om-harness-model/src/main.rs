@@ -785,6 +785,10 @@ struct Args {
     /// `--unsupervised-shell` (finding H-04): a call ends only the shell's
     /// own process, as before; what it started may outlive the call.
     unsupervised_shell: bool,
+    /// The jail of the run's commands (HARDEN-1 finding H-7): the second
+    /// jail with the network closed, unless `--networked-shell` or
+    /// `--jail-v1-shell`. Not read under `--unjailed-shell`.
+    shell_jail: shell::JailChoice,
     /// `--shell-read PATH`: read, list and execute under PATH in the jail.
     shell_read: Vec<PathBuf>,
     /// `--shell-write PATH`: every right under PATH in the jail.
@@ -1000,7 +1004,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--unsupervised-shell] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--networked-shell | --jail-v1-shell] [--unsupervised-shell] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
@@ -1017,6 +1021,8 @@ fn usage(why: &str) -> ExitCode {
          --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte but for the shell tool\n  \
          --pre-pipefail-shell       the shell tool of before, /bin/sh -c: a check piped into another command reads as a pass\n  \
          --unjailed-shell           the shell of before 2026-12-23: not confined to the run's workspace, with the system message and description of before\n  \
+         --networked-shell          the jail's commands may open sockets; without it they have no network, and a tool that needs one says so in its own words\n  \
+         --jail-v1-shell            the jail of 2026-12-23, with the plan and the executor identity of then: the network open, every device of /dev, and the capabilities of the user who started the run (for an experiment registered under it)\n  \
          --unsupervised-shell       a shell call ends only the shell's own process, as before 2026-12-23: what the script started may outlive the call\n  \
          --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
          --shell-write PATH         the jailed shell may also change files under PATH (absolute; repeatable)\n  \
@@ -1085,6 +1091,7 @@ fn parse_args() -> Result<Args, String> {
     let mut pre_typed_calls = false;
     let mut pre_pipefail_shell = false;
     let mut unjailed_shell = false;
+    let (mut networked_shell, mut jail_v1_shell) = (false, false);
     let mut unsupervised_shell = false;
     let mut shell_read: Vec<PathBuf> = Vec::new();
     let mut shell_write: Vec<PathBuf> = Vec::new();
@@ -1244,6 +1251,8 @@ fn parse_args() -> Result<Args, String> {
             "--pre-pipefail-shell" => pre_pipefail_shell = true,
             "--unjailed-shell" => unjailed_shell = true,
             "--unsupervised-shell" => unsupervised_shell = true,
+            "--networked-shell" => networked_shell = true,
+            "--jail-v1-shell" => jail_v1_shell = true,
             "--shell-read" => shell_read.push(PathBuf::from(value("--shell-read")?)),
             "--shell-write" => shell_write.push(PathBuf::from(value("--shell-write")?)),
             "--summary-grace-seconds" => {
@@ -1606,10 +1615,13 @@ fn parse_args() -> Result<Args, String> {
             pre_pipefail_shell,
             shell_jail_flags: unjailed_shell
                 || unsupervised_shell
+                || networked_shell
+                || jail_v1_shell
                 || !shell_read.is_empty()
                 || !shell_write.is_empty(),
         })?;
     }
+    let shell_jail = shell_jail_of(unjailed_shell, networked_shell, jail_v1_shell)?;
     if unjailed_shell && !(shell_read.is_empty() && shell_write.is_empty()) {
         return Err(
             "--unjailed-shell and --shell-read/--shell-write: the paths widen a jail, and the option runs without one"
@@ -1760,6 +1772,7 @@ fn parse_args() -> Result<Args, String> {
         pre_pipefail_shell,
         unjailed_shell,
         unsupervised_shell,
+        shell_jail,
         shell_read,
         shell_write,
         read_before_end,
@@ -1800,6 +1813,32 @@ struct WorkFlags {
     unjailed_shell: bool,
     unsupervised_shell: bool,
     pre_pipefail_shell: bool,
+}
+
+/// HARDEN-1 finding H-7: the jail the options choose. The two options pick
+/// a jail, so each is refused beside `--unjailed-shell`, which runs without
+/// one, and beside the other, whose jail has another network.
+fn shell_jail_of(
+    unjailed: bool,
+    networked: bool,
+    first: bool,
+) -> Result<shell::JailChoice, String> {
+    for (given, flag) in [(networked, "--networked-shell"), (first, "--jail-v1-shell")] {
+        if given && unjailed {
+            return Err(format!(
+                "--unjailed-shell and {flag}: the option picks the shell's jail, and --unjailed-shell runs without one"
+            ));
+        }
+    }
+    match (networked, first) {
+        (true, true) => Err(
+            "--networked-shell and --jail-v1-shell: the jail of 2026-12-23 has its network open already; give one of them"
+                .to_string(),
+        ),
+        (true, false) => Ok(shell::JailChoice::Networked),
+        (false, true) => Ok(shell::JailChoice::First),
+        (false, false) => Ok(shell::JailChoice::Closed),
+    }
 }
 
 /// A work plan runs typed, in the jail, with its processes ended; whatever
@@ -1859,8 +1898,8 @@ struct NoBuiltinFlags {
     legacy_history: bool,
     pre_live_plan: bool,
     pre_pipefail_shell: bool,
-    /// `--unjailed-shell`, `--unsupervised-shell`, `--shell-read` or
-    /// `--shell-write`.
+    /// `--unjailed-shell`, `--unsupervised-shell`, `--networked-shell`,
+    /// `--jail-v1-shell`, `--shell-read` or `--shell-write`.
     shell_jail_flags: bool,
 }
 
@@ -1905,7 +1944,7 @@ fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
     }
     if f.shell_jail_flags {
         return Err(
-            "--no-builtin-tools and --unjailed-shell/--unsupervised-shell/--shell-read/--shell-write: the options confine the shell, and the plan would offer none"
+            "--no-builtin-tools and --unjailed-shell/--unsupervised-shell/--networked-shell/--jail-v1-shell/--shell-read/--shell-write: the options confine the shell, and the plan would offer none"
                 .to_string(),
         );
     }
@@ -2182,6 +2221,13 @@ fn plan_for(
     // Finding F-C1: a jailed shell's description says where it can write.
     let shell_description = if args.unjailed_shell {
         shell_description.to_string()
+    } else if args.shell_jail == shell::JailChoice::Closed {
+        // Finding H-7: and that it has no network, with the option's name.
+        format!(
+            "{shell_description}{}{}",
+            shell::JAIL_NOTE,
+            shell::NETWORK_NOTE
+        )
     } else {
         format!("{shell_description}{}", shell::JAIL_NOTE)
     };
@@ -2525,7 +2571,16 @@ fn plan_for(
     }
     // Packet KIT-3: the type of a work plan, its gates and the kit are told
     // here and not in the tools' descriptions, which are bounded.
-    let told = args.work_plans.then(work_tool::system);
+    let told = args.work_plans.then(|| match args.shell_jail {
+        // Finding H-7: under work plans no shell description says it, so
+        // it is the last of the rules, on a line of its own.
+        shell::JailChoice::Closed => format!(
+            "{}\n{}",
+            work_tool::system().trim_end(),
+            shell::NETWORK_NOTE.trim_start()
+        ),
+        _ => work_tool::system(),
+    });
     let kit = args.kit.as_ref().map(|k| k.system(args.work_plans));
     for part in told.into_iter().chain(kit) {
         system.extend_from_slice(b"\n\n");
@@ -2762,8 +2817,12 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
 ///   shell's own process, as before. The executor's identity binds both
 ///   choices (schemes `om-harness-process-executor-jail-v1` and `-tree-v1`).
 ///
-/// The jail limits files, not the network or signals (`om-jail` says what
-/// Landlock does not govern).
+/// From 2026-12-24 (HARDEN-1 finding H-7) that jail is om-jail's second:
+/// no socket unless `--networked-shell`, no device node, only the named
+/// devices, no capability (scheme `om-harness-process-executor-jail-v2`).
+/// `--jail-v1-shell` is the jail of 2026-12-23, which limits files only.
+/// Neither limits signals to the user's other processes (`om-jail` says
+/// what is not governed).
 fn executor_lines(args: &Args) -> String {
     // Under `--work-plans` there is no shell executor to label: the runner's
     // identity never holds the scratch directory's path.
@@ -2781,7 +2840,7 @@ fn executor_lines(args: &Args) -> String {
             if args.unjailed_shell {
                 "none (--unjailed-shell)"
             } else {
-                "landlock-jail"
+                args.shell_jail.shown()
             },
             if args.unsupervised_shell {
                 "unsupervised (--unsupervised-shell)"
@@ -2801,10 +2860,11 @@ fn work_lines(args: &Args) -> String {
     }
     let (ran, not_run) = om_harness_model::work_recall::checks_of(&args.out);
     format!(
-        "work_plans: work={} call_seconds={} confinement=landlock-jail process-tree=ended-with-each-step records=plan/\n\
+        "work_plans: work={} call_seconds={} confinement={} process-tree=ended-with-each-step records=plan/\n\
          work_checks: ran={ran} not_run={not_run} ({})\n",
         if args.work_plans { "offered (no shell)" } else { "not offered (the kit's tools only)" },
         args.work_seconds.min(args.wall_seconds),
+        args.shell_jail.shown(),
         if args.rerun_checks {
             "--rerun-checks: each check runs"
         } else {
@@ -2840,6 +2900,7 @@ fn work_tools(args: &Args, out: &Path) -> Result<Option<Offered>, String> {
         env: vec![(b"PATH".to_vec(), SCRIPT_PATH.to_vec())],
         read: args.shell_read.clone(),
         write: args.shell_write.clone(),
+        jail: args.shell_jail,
         kit: args.kit.is_some(),
         recall: !args.rerun_checks,
         tools: Vec::new(),
@@ -3231,6 +3292,10 @@ fn run(args: Args) -> Result<(), String> {
     // written, naming the flag that runs unconfined.
     if !args.no_builtin_tools && !args.no_executor && !args.unjailed_shell {
         om_harness::jail::abi()?;
+        // Finding H-7: and a machine that cannot hold what the chosen jail
+        // closes, naming the option that runs without.
+        args.shell_jail
+            .apply(om_harness::Jail::new(Vec::new(), Vec::new())?)?;
     }
     let (work_decls, work_executor) = match work_tools(&args, &out)? {
         None => (Vec::new(), None),
@@ -3314,12 +3379,14 @@ fn run(args: Args) -> Result<(), String> {
                 write.push(draft.clone());
             }
             let jail = om_harness::Jail::new(read, write)?.with_tmp(shell_tmp)?;
+            let jail = args.shell_jail.apply(jail)?;
             println!(
-                "shell jail: landlock abi={} handled={:#x} read={} write={} tmp=shell-tmp",
+                "shell jail: landlock abi={} handled={:#x} read={} write={} tmp=shell-tmp os={}",
                 jail.abi(),
                 jail.handled(),
                 args.shell_read.len(),
                 args.shell_write.len(),
+                args.shell_jail.shown(),
             );
             executor.jailed(jail).map_err(|e| e.to_string())?
         };

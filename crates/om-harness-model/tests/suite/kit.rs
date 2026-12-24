@@ -213,6 +213,15 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str) -> PathBuf {
     let out = dir.join(name);
     let o = trial(k, p, "brigade-tester", &tpl, &set, &out);
     assert_eq!(code(&o), 0, "{}", shown(&o));
+    // HARDEN-1 finding H-7: the template is of version 1, so the runs of
+    // both arms keep the jail of 2026-12-23.
+    for arm in ["baseline", "candidate"] {
+        let run_txt = std::fs::read_to_string(out.join(arm).join("t1-1/run.txt")).unwrap();
+        assert!(
+            run_txt.contains("os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23) "),
+            "{arm}: {run_txt}"
+        );
+    }
     let receipt = dir.join(format!("{name}.txt"));
     std::fs::copy(out.join("trial.txt"), &receipt).unwrap();
     receipt
