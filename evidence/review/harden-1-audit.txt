@@ -591,3 +591,83 @@ Test runs on the tree with main (0d9f4d89) brought in. 2026-12-24, 18:03Z to 18:
   scripts/checks/check_crate_limits.py                                                  crate limits OK (om-jail 3,060 of 3,100 lines)
 
 The mode of the root directory was read after every step; it was 0755 each time.
+
+
+================================================================================
+Part 6. A run's folder is held, not only named (J-12), and the folder rule is a crate
+        of the base (2026-12-24, after the first push)
+================================================================================
+
+The fix. om-loop opens the folder of a run once, when it makes it, and keeps that descriptor to
+the run's last way out (om_private::hold, Held::keep_again). The end closes the folder through
+the descriptor first and asks after its name second. arms, dispatch and kit trial hold their own
+folder and the folder of every run they have going. A new line, in the record or, where no record
+can be written, on standard error:
+
+  run-folder: closed to other accounts (mode 0700), but its name is not safe to use: WHY
+
+and the run ends in an error, as before. The line "NOT closed to other accounts" is left
+for a folder that could not be closed at all.
+
+The case of the finding, as a whole run (tests/suite/run_folder.rs, a_run_folder_whose_name_a_
+command_took_away_is_closed_all_the_same): the command opens the run's folder to every account and
+sets the directory above it to 0077. When the run has ended the folder is at mode 0700 and the
+run ends in an error, as an ordinary user and as root. An ordinary user cannot write a record
+under a directory it may not enter, so the lines stand on standard error; root writes the record,
+and what its line names is that every account can write the directory above.
+
+The crate. crates/om-private is crates/om-jail/src/private.rs and its tests, moved (git records
+both as renames), with the hold added. The parts check of section 3.3.1 (scripts/checks/
+crate_map.py) had refused om-server, of the engine, a crate of the harness; it now exits 0. The
+rule's own text and its other functions did not change.
+
+Planted faults, in a copy of the repository with a build folder of its own, each run as root and
+as uid 12345. None survived.
+
+  id    fault                                                   tests that failed for it: root / uid 12345
+  HF1   the end asks after the name first                         2 / 2
+  HF2   another directory at the name passes                      1 / 1
+  HF3   a directory made again at the name passes                 1 / 1
+  HF4   the loss of a name never says the folder stood open       2 / 2
+  HF5   the held folder is not closed                             2 / 2
+  HF6   a program the run starts inherits the descriptor          1 / 1
+  HF7   a hold does not close the folder first                    3 / 3
+  HF8   a lost name is no error                                   9 / 5
+  HF9   the command does not hold the folders of its runs         7 / 2
+  HF10  a lost name is not said to have stood open                9 / 5
+  HF11  a run is started under a lost name                        2 / 2
+  HF12  only the first line of a child names its folder           1 / 1
+
+HF1 to HF7 are in om-private (its tests/private.rs), HF8 to HF12 in om-harness-model (its lib and
+suite, 78 tests of the folders). In the second group uid 12345 has no compiler, and 43 of the 78
+tests build a helper program first: they fail there with every fault and with none. They are not
+counted above. The same copy without a fault: root 78 of 78 pass, uid 12345 the other 35 pass. So
+for HF8 to HF12 the ordinary user's column rests on the unit tests of record_lines alone; in the
+test runs below the helper programs stood ready, and all 337 pass as that user.
+
+Test runs on this code. 2026-12-24, 18:24Z to 18:31Z, x86_64, kernel 6.18.
+
+  om-jail, three test programs                         each of three identities         28 passed
+  om-private, two test programs                        each of three identities         29 passed
+  om-harness, suite, filter executor::                 each of three identities         24 passed
+  om-server, every test program                        root                             311 passed, 11 ignored (they need a model file; ignored on main too)
+  om-server, 17 test programs                          uid 12345                        308 passed (no documentation tests in that run)
+  om-server, --features upstream-tls, --test relay     root                             17 passed, 1 ignored
+  om-harness-model, lib and suite                      root                             337 passed, 2 ignored (ignored on main too)
+                                                       uid 12345                        337 passed, 2 ignored
+  om-code, h_parse::bounds_hold                        root                             1 passed
+  scripts/ci/root_tests.sh, whole                      root                             8 programs, 106 tests passed; 15 cases listed as not
+                                                                                        shown: 14 of kind root, 1 of kind machine, none "not root"
+  scripts/ci/tests/test_root_tests.py                  root                             9 passed
+  cargo fmt --check; clippy -D warnings (also upstream-tls)                             exit 0
+  scripts/checks/check_crate_limits.py, crate_map.py                                    exit 0
+
+The three identities are root, uid 12345 and uid 0 with every capability dropped. One test of
+om-harness did not compile at first: it had asked the moved module for the user's id. The run
+above hid that (a step whose build failed ran no test and was read as passed) until the count of
+tests was looked at; the test now reads the id from /proc/self/status, and the line above is
+from the run after that. The mode of the root directory was 0755 after every step.
+
+Not shown: a system that is not Unix (there the hold holds nothing, and says so in its text), a
+run that ends by a panic or a signal, and the time between a command's change and the end of the
+run, during which the folder stands as the command left it.
