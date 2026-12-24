@@ -678,11 +678,12 @@ impl VerifierPort for TestCommandVerifier {
 }
 
 /// The `gate:` line of `run.txt`: the digest, the program as found, the
-/// arguments, the wall and the environment's names.
+/// arguments, the wall and the environment's names. After it, that the
+/// command has no jail: it runs the code the model edited.
 pub fn gate_line(g: &ReadyGate) -> String {
     let names: Vec<&str> = g.env.iter().map(|(k, _)| k.as_str()).collect();
     format!(
-        "gate: {TEST_COMMAND} sha256={} program={} args={:?} wall-seconds={} env={} expect-output={} (the plan names the verifier only; this digest is not in the plan)\n",
+        "gate: {TEST_COMMAND} sha256={} program={} args={:?} wall-seconds={} env={} expect-output={} (the plan names the verifier only; this digest is not in the plan)\n{GATE_CONFINEMENT}",
         g.gate.digest,
         g.program.display(),
         g.gate.args,
@@ -691,6 +692,10 @@ pub fn gate_line(g: &ReadyGate) -> String {
         g.gate.expect.len()
     )
 }
+
+/// What confines the gate's command: nothing (HARDEN-1, the largest hole
+/// left; a jail of its own is owed, ONE_MIND.md §8.4.48).
+pub const GATE_CONFINEMENT: &str = "gate-confinement: os=none (the gate's command runs what the model edited with no jail, as this user, with the network, whatever the shell's jail closes)\n";
 
 fn gate_usage(why: &str) -> ExitCode {
     eprintln!("om-loop gate: {why}");

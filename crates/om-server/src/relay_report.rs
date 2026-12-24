@@ -246,7 +246,11 @@ pub fn report(dir: &Path, inputs: &Inputs<'_>) -> Result<String, String> {
                 replies.push(r);
             }
             Err(word) => {
-                *by_fault.entry(word.clone()).or_default() += 1;
+                let word = match e.not_passed {
+                    Some((status, why)) => format!("{word} ({status} {})", why.word()),
+                    None => word.clone(),
+                };
+                *by_fault.entry(word).or_default() += 1;
                 replies.push(None);
             }
         }
