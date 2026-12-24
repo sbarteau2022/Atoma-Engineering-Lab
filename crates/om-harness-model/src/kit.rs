@@ -1788,6 +1788,11 @@ mod tests {
                 review_text("reviewer-b", "other", "accept", "held", false),
                 "attempt",
             ),
+            (
+                review_text("reviewer-b", "other", "accept", "held", true)
+                    + "point x:bound:1 settled e.txt it was read on the merge\n",
+                "a kit proposal leaves none",
+            ),
         ] {
             let r = parse_review(&text).unwrap();
             assert!(judge(&r, &p, &g).unwrap_err().contains(why), "{why}");

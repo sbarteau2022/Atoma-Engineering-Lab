@@ -12,12 +12,14 @@ use super::dispatch::{
     COMMIT,
 };
 use super::handbacks::{finish, shown_first, tree, Work};
+use om_code::contract::Tree;
 use om_harness::agent::code::CodePort;
 use om_harness::coord::contract::{Answer, Bound, Handback, Side, Taken};
 use om_harness_model::govern::{
-    parse_governed_block, parse_record, record_text, verify_governed, Prediction,
+    claim_for, parse_governed_block, parse_record, record_dispatched, record_text, verify_governed,
+    Prediction,
 };
-use om_harness_model::handback::{of_run, take};
+use om_harness_model::handback::{of_run, take, HeldTree};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -227,7 +229,8 @@ fn a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point() {
         finish("c2", "a() returns ten now"),
         shown_first("om-handback", &finish("c3", &early)),
         shown_first(
-            "you changed src/a.rs a, which the contract you were given does not name",
+            // Of the second finish and not of the first, which was no handback.
+            "1 points\\nwrong: you changed src/a.rs a, which the contract you were given does not name",
             &finish("c4", &guessed.render()),
         ),
         shown_first(
@@ -349,6 +352,29 @@ fn a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point() {
     std::fs::write(&kept, &text).unwrap();
     assert_eq!(std::fs::read_to_string(b.root.join("src/a.rs")).unwrap(), A);
 
+    // Entry 2 is written after children ran, on the claim they were started
+    // under and on no other.
+    let tpl = std::fs::read(out.join("plan/template.txt")).unwrap();
+    let split = std::fs::read(out.join("plan/decomposition.txt")).unwrap();
+    let mut claim = claim_for(ID, &b.plan, "builder", &tpl, &split).unwrap();
+    for n in ["packet-a", "packet-b"] {
+        let c = b.work(n, &[]).contracts().0;
+        claim.contracts.push((n.into(), c.digest()));
+    }
+    forge(
+        &out,
+        &[honest[0].replace("author builder", "author another")],
+    );
+    let e = record_dispatched(&out, &claim).unwrap_err();
+    assert!(
+        e.contains("something wrote it while the children ran"),
+        "{e}"
+    );
+    forge(&out, &honest[..1]);
+    record_dispatched(&out, &claim).unwrap();
+    assert_eq!(bodies(&out), honest[..2]);
+    forge(&out, &honest);
+
     let o = into(&out);
     assert!(o.status.success(), "{}", shown(&o));
     let merged = std::fs::read_to_string(b.root.join("src/a.rs")).unwrap();
@@ -408,6 +434,9 @@ fn a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_r
     // the slice that is carried brings its own.
     let run = out.join("slices/packet-b/run");
     let (nodes, report) = om_harness_model::handback::before(&run);
+    for want in [":goal", ":open:finish-not-accepted:2"] {
+        assert!(nodes.iter().any(|n| n.ends_with(want)), "{want}: {nodes:?}");
+    }
     let mut earlier = vec!["attempt:1:packet-b".to_string()];
     earlier.extend(nodes);
     let after = b.dir.path().join("second");
@@ -453,6 +482,12 @@ fn a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_r
     let o = dispatch(&b.root, &decomp, &tpl, &plain, &[]);
     assert_eq!(code(&o), 3, "{}", shown(&o));
     assert!(!plain.join("govern").exists() && !plain.join("slices/packet-a/brief.txt").exists());
+    // Its run ended with a finish nobody held against anything.
+    let e = of_run(&plain.join("slices/packet-a/run")).unwrap_err();
+    assert!(
+        e.contains("names the finish checker none, not handback"),
+        "{e}"
+    );
     let never = b.dir.path().join("never");
     let o = retry(&never, &plain, &b.govern());
     assert_eq!(code(&o), 1);
@@ -472,7 +507,7 @@ fn by_symbol(b: &Bench) -> String {
         &om_harness_model::slice_command::canonical_exclusions(vec![], false).unwrap(),
     )
     .unwrap();
-    let code = om_code::contract::Tree::code(&tree(&b.root)).graph_digest();
+    let code = tree(&b.root).code().graph_digest();
     format!(
         "om-decomposition v2\nbase {}\ncode {code}\nslice packet-a\ninterior-symbol src/a.rs::a\ninterior-symbol src/a.rs::rest\nslice packet-b\ninterior-symbol src/b.rs::b\n",
         base.digest()
@@ -618,4 +653,33 @@ fn what_would_let_a_child_out_of_its_contract_is_refused_before_it_starts() {
         );
         assert!(!out.exists());
     }
+}
+
+#[test]
+fn a_tree_is_only_what_its_manifest_holds() {
+    let dir = TempDir::new("handback-tree");
+    let root = repo(dir.path());
+    let (held, path) = (tree(&root), root.join("src/a.rs"));
+    let manifest = om_harness_model::slice_command::manifest_of(
+        &mut om_harness_model::DirWorkspace::open(&root).unwrap(),
+        &om_harness_model::slice_command::commit_hex(COMMIT).unwrap(),
+        &om_harness_model::slice_command::canonical_exclusions(vec![], false).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(held.read("src/a.rs").unwrap(), A.as_bytes());
+    assert_eq!(held.runs("src/a.rs"), Some(false));
+    // Written over since, and a link to the very same bytes.
+    write(&root, "src/a.rs", "pub fn a() {}\n");
+    assert_eq!(held.read("src/a.rs"), None);
+    let e = HeldTree::open(&root, manifest).err().unwrap();
+    assert!(
+        e.contains("src/a.rs changed while the tree was read"),
+        "{e}"
+    );
+    let beside = dir.path().join("beside.rs");
+    std::fs::write(&beside, A).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&beside, &path).unwrap();
+    assert_eq!((held.read("src/a.rs"), held.runs("src/a.rs")), (None, None));
+    assert_eq!(held.read("not/listed.rs"), None);
 }
