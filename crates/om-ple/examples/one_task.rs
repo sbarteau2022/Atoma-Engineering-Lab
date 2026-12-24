@@ -182,6 +182,10 @@ fn evaluate(
                 brief(frame["text"].as_str().unwrap_or(""))
             ),
             Some("usage") => {
+                println!(
+                    "[{at:>5}s] usage  in={} cached={} out={}",
+                    frame["input_tokens"], frame["cache_read_tokens"], frame["output_tokens"]
+                );
                 let mut add = |key: &str, n: u64| {
                     result[key] = json!(result[key].as_u64().unwrap_or(0) + n);
                 };

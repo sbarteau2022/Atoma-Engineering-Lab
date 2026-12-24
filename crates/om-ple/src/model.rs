@@ -455,6 +455,10 @@ impl ModelPort for StreamPort {
             u64::from(reply.usage.completion_tokens),
             got.cached,
         );
+        self.session.log(&format!(
+            "om-ple: a model call took {} tokens in and {} out",
+            reply.usage.prompt_tokens, reply.usage.completion_tokens
+        ));
         if got.dropped_calls > 0 {
             self.session.log(&format!(
                 "om-ple: {} calls past the most one reply may make were not made",

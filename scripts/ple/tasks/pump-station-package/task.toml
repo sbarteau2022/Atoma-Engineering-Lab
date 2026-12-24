@@ -1,0 +1,6 @@
+artifacts = ["/app/results.json"]
+[metadata]
+grading = "checks"
+source = "made up for the Atoma harness baseline; not from Google's dataset"
+[environment]
+workdir = "/app"
