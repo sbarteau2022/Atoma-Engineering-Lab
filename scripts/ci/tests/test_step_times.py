@@ -64,6 +64,27 @@ class StepTimes(unittest.TestCase):
         self.assertEqual(step_times.rows(9, two)[0], ("9", "-", "-", 900, ""))
         self.assertEqual(step_times.rows(9, {"jobs": [two["jobs"][2]]}), [])
 
+    def test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span(self):
+        """GitHub's listing of run 51537732043, cut to three jobs: two carried from attempt 1, one run again."""
+        job = lambda name, created, started, completed: {"name": name, "conclusion": "success", "created_at": created,
+                                                         "started_at": started, "completed_at": completed}
+        again = job("Metal kernels compile", "2026-12-24T08:37:53Z", "2026-12-24T08:37:56Z", "2026-12-24T08:39:23Z")
+        mixed = {"jobs": [again,
+                          job("scope", "2026-12-24T08:38:02Z", "2026-12-24T07:38:34Z", "2026-12-24T07:39:08Z"),
+                          job("om-mind", "2026-12-24T08:37:59Z", "2026-12-24T07:39:14Z", "2026-12-24T07:56:39Z")]}
+        self.assertEqual(step_times.rows(5, mixed), [
+            ("5", "-", "-", "-", "attempts mixed"),
+            ("5", "Metal kernels compile", "-", 87, "success"),
+            ("5", "scope", "-", 34, "success"),
+            ("5", "om-mind", "-", 1045, "success"),
+        ])
+        # One attempt: every job is created before it starts, or in the same second.
+        same = job("scope", "2026-12-24T08:37:56Z", "2026-12-24T08:37:56Z", "2026-12-24T08:38:30Z")
+        self.assertEqual(step_times.rows(5, {"jobs": [again, same]})[0], ("5", "-", "-", 87, ""))
+        # A skipped job that was carried over does not count: it did not run in either attempt.
+        skipped = dict(job("native", "2026-12-24T08:38:02Z", "2026-12-24T07:38:34Z", "2026-12-24T07:38:34Z"), conclusion="skipped")
+        self.assertEqual(step_times.rows(5, {"jobs": [again, skipped]})[0], ("5", "-", "-", 87, ""))
+
     def test_a_call_that_names_no_run_or_no_repository_prints_the_usage_and_fails(self):
         for args in ([], ["owner/name"], ["owner/name", "seven"], ["no-slash", "7"], ["--saved", "/nowhere"]):
             done = self.run_script(*args)

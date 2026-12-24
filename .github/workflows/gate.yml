@@ -413,26 +413,35 @@ jobs:
         with:
           components: clippy
 
-      # One cache for each set of steps this job can run. An exact hit is never saved again, so a
-      # single cache would hold only what the first run after a change of the lock happened to
-      # build, and every run that builds more would build it again each time.
+      # One cache for this job, saved only by a run that builds everything the job can build
+      # (om-mind's steps and om-hosted's); a run that builds less restores it and saves nothing.
+      # An exact hit is never saved again, so a cache any run could save would hold only what the
+      # first run after a change of the lock happened to build, and every run that builds more
+      # would build it again each time. One key and not one for each set of steps: a key has no
+      # fallback to another, and each is 0.9 to 2.2 GB of the repository's 10 GB (ONE_MIND
+      # §3.3.1, Result 8). The key names the bytes of the patched geo because the lock's hash does
+      # not see them (geo 0.32.0 has neither a source nor a checksum there): a change to them
+      # changes the copy's path below, every fingerprint of the chain with it, and an exact hit
+      # would then build the chain again in every run and never save it.
       - name: Cache the Cargo registry and the target directory
         uses: Swatinem/rust-cache@v2
         with:
-          key: geo-outside-${{ contains(fromJSON(needs.scope.outputs.crates), 'om-mind') && 'mind' || 'no-mind' }}-${{ contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') && 'hosted' || 'no-hosted' }}
+          key: geo-${{ hashFiles('third_party/geo-0.32.0/**') }}
+          save-if: ${{ contains(fromJSON(needs.scope.outputs.crates), 'om-mind') && contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') }}
 
       # The patched geo (root Cargo.toml, [patch.crates-io]) is a path crate inside the workspace.
       # Cargo judges a path crate by the times of its files, and each run's checkout gives them
       # new ones, so every run checked geo again and with it the whole SurrealDB chain: 173 to
       # 283 s of the om-harness-model step below over the 17 harness pull request runs read, the
       # same with a cache hit as without, and three times over in a full run (ONE_MIND §3.3.1,
-      # Result 8). The cache action also drops what it takes for the workspace's own crates, the
-      # packages whose manifest is under the workspace root. So this job builds geo from a copy
-      # outside the workspace: the same bytes, at a path that names the tree they came from, with
-      # fixed file times. Cargo takes a patch in its configuration file over the one in the
-      # manifest, and the last line fails the step if it does not. The manifest's patch is still
-      # what the gate job's `--locked` clippy resolves. A change to the patch changes the path,
-      # so nothing built from the old bytes is used.
+      # Result 8). So this job builds geo from a copy outside the workspace: the same bytes, at a
+      # path that names the tree they came from, with fixed file times. Cargo takes a patch in
+      # its configuration file over the one in the manifest, and the last line fails the step if
+      # it does not. The manifest's patch is still what the gate job's `--locked` clippy resolves.
+      # A change to the patch changes the path, so nothing built from the old bytes is used.
+      # The patch goes into the runner's own Cargo configuration and so holds for every Cargo
+      # command of this job: a second workspace built here would be given it too. The step
+      # refuses a configuration that already has a patch table, which it would otherwise break.
       - name: Build the patched geo from a copy outside the workspace
         run: |
           src=third_party/geo-0.32.0
@@ -440,11 +449,13 @@ jobs:
           test -z "$(git status --porcelain -- "$src")" || { echo "$src differs from the commit, so its tree hash would not name its bytes"; exit 1; }
           tree=$(git rev-parse "HEAD:$src")
           dst="$HOME/patched/geo-0.32.0-$tree"
+          cfg="${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          if grep -qs '^\[patch' "$cfg"; then echo "$cfg already has a patch table, and this step would add a second one: give geo's line to that table here"; exit 1; fi
           rm -rf "$dst"
-          mkdir -p "$HOME/patched"
+          mkdir -p "$HOME/patched" "$(dirname "$cfg")"
           cp -R "$src" "$dst"
           find "$dst" -exec touch -h -d '2020-01-01T00:00:00Z' {} +
-          printf '[patch.crates-io]\ngeo = { path = "%s" }\n' "$dst" >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          printf '[patch.crates-io]\ngeo = { path = "%s" }\n' "$dst" >> "$cfg"
           got=$(cargo pkgid --locked geo@0.32.0)
           test "$got" = "path+file://$dst#geo@0.32.0" || { echo "cargo resolves geo 0.32.0 to $got, not to the copy at $dst"; exit 1; }
 

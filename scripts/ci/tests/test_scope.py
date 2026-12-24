@@ -438,6 +438,7 @@ opt-level = 1
         for path, want in (("scripts/bench/spec_s1_read.py", "true"), ("scripts/bench/tests/test_spec_s1_read.sh", "true"),
                            ("scripts/bench/tests/spec_s1_reader_mutants.sh", "true"), ("ONE_MIND.md", "false"),
                            ("scripts/bench/inf1_read.py", "false"), ("scripts/bench/spec_s1_read.py.orig", "false"),
+                           ("scripts/other/spec_s1_read.py", "false"), ("evidence/spec_s1_reader_mutants.sh", "false"),
                            ("crates/om-ir/src/lib.rs", "false"), ("evidence/read.txt", "false")):
             crates, out = self.scope(path)
             self.assertEqual(out["spec_s1_mutants"], want, path)
@@ -450,6 +451,28 @@ opt-level = 1
         _, out = self.scope("scripts/ci/scope.py")
         self.assertEqual((out["spec_s1_mutants"], out["full"]), ("true", "true"))
         self.assertEqual(self.run_script("--full")[1]["spec_s1_mutants"], "true")
+
+    def test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_files(self):
+        """One of the three files counts wherever it sorts in the change and whatever the other files select."""
+        for path in ("scripts/bench/spec_s1_read.py", "scripts/bench/tests/test_spec_s1_read.sh",
+                     "scripts/bench/tests/spec_s1_reader_mutants.sh"):
+            self.put(path, "")
+        self.commit()
+        for paths, crates in (
+                (("scripts/bench/spec_s1_read.py", "scripts/verify/later.sh"), []),  # a path that sorts after it
+                (("crates/om-ir/src/lib.rs", "scripts/bench/spec_s1_read.py"), ["om-engine-sys", "om-ir"]),  # a crate
+                (("native/rt/a.cpp", "scripts/bench/tests/spec_s1_reader_mutants.sh"), ["om-core", "om-engine-sys"]),
+                (("ONE_MIND.md", "evidence/new.txt", "scripts/bench/tests/test_spec_s1_read.sh"), []),  # three files
+                (("evidence/read.txt", "scripts/bench/spec_s1_read.py"), ["om-mind"])):  # a file a crate's test reads
+            got, out = self.scope(*paths)
+            self.assertEqual((out["spec_s1_mutants"], out["full"], got), ("true", "false", crates), paths)
+        # A file of the three that the change adds counts as one that it edits or deletes.
+        (self.root / "scripts/bench/tests/test_spec_s1_read.sh").unlink()
+        self.commit()
+        self.put("scripts/bench/tests/test_spec_s1_read.sh", "back\n")
+        self.commit()
+        r, out = self.run_script("--base", "HEAD^1")
+        self.assertEqual((r.returncode, out["spec_s1_mutants"], out["full"]), (0, "true", "false"), r.stderr)
 
     def test_full_is_everything_and_a_missing_base_fails(self):
         _, out = self.run_script("--full")
