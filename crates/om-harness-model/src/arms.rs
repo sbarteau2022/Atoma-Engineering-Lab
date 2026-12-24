@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! om-loop arms --template FILE --coord FILE --out OUT [--parallel N]
-//!              [--task-set FILE [--repo DIR]]
+//!              [--task-set FILE [--repo DIR]] [--cells NAME,...]
 //! ```
 //!
 //! # The task set
@@ -64,8 +64,13 @@
 //!   chain written to OUT/CELL/coord/ and replayed against the runs' taps
 //!   before the table is written.
 //!
+//! - **W0** (packet KIT-3, run only when `--cells` names it): C0 with
+//!   `--work-plans`, so the agent works by typed plans and has no shell.
+//!   Against C0-off it is the trial of typed plans (ONE_MIND.md §8.4.43).
+//!
+//! `--cells NAME,...` runs only the cells it names, in the table's order.
 //! Cells run one after another in the order C0-off, C1-off, C1-on, C2-off,
-//! C2-on; within a cell at most `--parallel N` runs at once (default 1).
+//! C2-on, W0-off; within a cell at most `--parallel N` runs at once (default 1).
 //! Each run is `om-loop` started from OUT with `--out CELL/NAME` and the
 //! task file `tasks/NAME.txt`, stopped at the template's wall.
 //!
@@ -89,6 +94,11 @@
 //!   the wall, a run that could not start); they count as not passed and
 //!   add no tokens.
 //!
+//! A run's line also gives `calls` (tool calls that ran), `untyped` (calls
+//! that did not pass their type: none of them ran) and `millis` (from its
+//! start to its end by this process's clock; the one measure that a second
+//! run of the same replies need not repeat).
+//!
 //! One line per cell, then one line per run. Text, no JSON. Exit 0 when
 //! the table is written, 1 when refused before or a coordinator does not
 //! replay, 2 on a usage error.
@@ -98,7 +108,9 @@ use crate::dispatch::{parse_template, parse_template_settings, Template};
 use crate::gate::{parse_gate, TEST_COMMAND};
 use crate::task_set::{copy_tree, materialize, parse_task_set, read_pinned, TaskSet};
 use om_harness::coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
-use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan, OnSilence};
+use om_harness::ir::harness_loop::{
+    Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan, OnSilence,
+};
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_ir::digest::Digest32;
 use std::collections::VecDeque;
@@ -119,6 +131,7 @@ pub enum Arm {
     C0,
     C1,
     C2,
+    W0,
 }
 
 /// One cell of the table.
@@ -134,6 +147,7 @@ impl Cell {
             Arm::C0 => "C0",
             Arm::C1 => "C1",
             Arm::C2 => "C2",
+            Arm::W0 => "W0",
         };
         format!("{arm}-{}", if self.nudges { "on" } else { "off" })
     }
@@ -167,6 +181,32 @@ pub const CELLS: [Cell; 6] = [
     },
 ];
 
+/// The cell only `--cells` asks for: typed plans in the shell's place.
+pub const WORK_CELL: Cell = Cell {
+    arm: Arm::W0,
+    nudges: false,
+};
+
+/// The cells `--cells NAMES` names, in the table's order.
+pub fn cells_named(names: &str) -> Result<Vec<Cell>, String> {
+    let all: Vec<Cell> = CELLS.into_iter().chain([WORK_CELL]).collect();
+    let names: Vec<&str> = names.split(',').collect();
+    for (i, n) in names.iter().enumerate() {
+        if !all.iter().any(|c| c.name() == *n) {
+            let known: Vec<String> = all.iter().map(Cell::name).collect();
+            return Err(format!(
+                "--cells: no cell is named {n:?}; the cells are {}",
+                known.join(", ")
+            ));
+        }
+        if names[..i].contains(n) {
+            return Err(format!("--cells names {n} twice"));
+        }
+    }
+    let named = all.into_iter().filter(|c| names.contains(&&*c.name()));
+    Ok(named.collect())
+}
+
 /// Why a cell is not run, when it is not.
 pub fn not_run(cell: Cell) -> Option<&'static str> {
     match cell {
@@ -185,6 +225,7 @@ pub fn cell_args(cell: Cell, dc: &DispatchCoord, agent: &str) -> Vec<String> {
     let spool = PathBuf::from(cell.name()).join(DISPATCH_SPOOL);
     match cell.arm {
         Arm::C0 => Vec::new(),
+        Arm::W0 => vec!["--work-plans".to_string()],
         Arm::C1 => DispatchCoord {
             wait_ms: 0,
             on_silence: OnSilence::Own,
@@ -208,6 +249,10 @@ pub struct RunMeasures {
     pub redesigns: u32,
     pub redesign_then_pass: u32,
     pub own_stop_failing: bool,
+    /// Tool calls that ran.
+    pub calls: u32,
+    /// Calls that did not pass their type.
+    pub untyped: u32,
 }
 
 /// The measures of one chain (the module text).
@@ -243,6 +288,12 @@ pub fn measure(log: &LoopLog) -> Result<RunMeasures, String> {
                 }
                 GateResult::Failed(_) => last_attempt_failed = true,
             },
+            EntryKind::Turn(t) => {
+                for c in &t.calls {
+                    m.calls += u32::from(matches!(c.disposition, Disposition::Ran { .. }));
+                    m.untyped += u32::from(c.disposition.is_untyped());
+                }
+            }
             _ => {}
         }
     }
@@ -269,7 +320,7 @@ pub(crate) fn read_run(dir: &Path) -> Result<LoopLog, String> {
 /// One run's line of the table.
 struct RunRow {
     task: String,
-    exit: Option<i32>,
+    exit: Exit,
     measured: Result<RunMeasures, String>,
 }
 
@@ -330,9 +381,26 @@ fn spawn(exe: &Path, out: &Path, args: &[String], name: &str, dir: &Path) -> Res
         .map_err(|e| format!("cannot start the run of {name}: {e}"))
 }
 
+/// How a run of a cell ended.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Exit {
+    /// None: stopped at the wall, or by a signal.
+    pub(crate) code: Option<i32>,
+    pub(crate) millis: u128,
+}
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.code {
+            Some(c) => write!(f, "{c}"),
+            None => f.write_str("none"),
+        }
+    }
+}
+
 /// Runs one cell: every task, at most `parallel` at once, each stopped at
-/// `wall`, pumping `pump` at every look. Returns each task's exit code
-/// (`None`: stopped at the wall or never started) in task order.
+/// `wall`, pumping `pump` at every look. Returns how each task's run ended,
+/// in task order.
 pub(crate) fn run_cell(
     out: &Path,
     runs: &[(String, Vec<String>)],
@@ -340,9 +408,10 @@ pub(crate) fn run_cell(
     parallel: usize,
     wall: u64,
     mut pump: Option<&mut dyn FnMut() -> Result<(), String>>,
-) -> Result<Vec<Option<i32>>, String> {
+) -> Result<Vec<Exit>, String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
-    let mut exits: Vec<Option<i32>> = vec![None; runs.len()];
+    let mut exits = vec![Exit::default(); runs.len()];
+    let wall = Duration::from_secs(wall);
     let mut pending: VecDeque<usize> = (0..runs.len()).collect();
     let mut running: Vec<(usize, Child, Instant)> = Vec::new();
     loop {
@@ -351,7 +420,7 @@ pub(crate) fn run_cell(
             let (name, args) = &runs[i];
             let dir = out.join(cell).join(name);
             let child = spawn(&exe, out, args, name, &dir)?;
-            running.push((i, child, Instant::now() + Duration::from_secs(wall)));
+            running.push((i, child, Instant::now()));
         }
         if running.is_empty() && pending.is_empty() {
             break;
@@ -368,22 +437,27 @@ pub(crate) fn run_cell(
         }
         let mut k = 0;
         while k < running.len() {
-            let (i, child, deadline) = &mut running[k];
+            let (i, child, started) = &mut running[k];
+            let ran = started.elapsed();
             match child
                 .try_wait()
                 .map_err(|e| format!("cannot wait for a run: {e}"))?
             {
                 Some(status) => {
-                    exits[*i] = status.code();
+                    exits[*i] = Exit {
+                        code: status.code(),
+                        millis: ran.as_millis(),
+                    };
                     running.swap_remove(k);
                 }
-                None if Instant::now() >= *deadline => {
+                None if ran >= wall => {
                     child
                         .kill()
                         .map_err(|e| format!("cannot stop a run at its wall: {e}"))?;
                     child
                         .wait()
                         .map_err(|e| format!("cannot reap a run: {e}"))?;
+                    exits[*i].millis = ran.as_millis();
                     running.swap_remove(k);
                 }
                 None => k += 1,
@@ -403,6 +477,8 @@ pub struct ArmsRequest {
     pub task_set: Option<(PathBuf, Vec<u8>)>,
     /// `--repo DIR`: the repository of the set's commit sources.
     pub repo: Option<PathBuf>,
+    /// The cells to run, in the table's order.
+    pub cells: Vec<Cell>,
 }
 
 /// Whether `args` give `--verifier NAME`.
@@ -562,8 +638,8 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
     };
     // Every cell's settings are held to the rules a run holds them to before
     // anything is written.
-    for cell in CELLS {
-        if cell.arm != Arm::C0 && not_run(cell).is_none() {
+    for &cell in &req.cells {
+        if matches!(cell.arm, Arm::C1 | Arm::C2) {
             let probe = DispatchCoord {
                 nudges: cell.nudges,
                 ..dc.clone()
@@ -610,7 +686,7 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
         ));
     }
     let mut details = String::new();
-    for cell in CELLS {
+    for &cell in &req.cells {
         let cname = cell.name();
         if let Some(why) = not_run(cell) {
             table.push_str(&format!("{cname} on - {why}\n"));
@@ -649,7 +725,7 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
         let agents: Vec<Vec<u8>> = names.iter().map(|n| n.as_bytes().to_vec()).collect();
         let (exits, coordinator) = match cell.arm {
             // C1's runs make their own queues on a spool no one reads.
-            Arm::C0 | Arm::C1 => (
+            Arm::C0 | Arm::C1 | Arm::W0 => (
                 run_cell(
                     &out,
                     &runs,
@@ -744,19 +820,24 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
             t.no_record,
         ));
         for r in &rows {
-            let exit = r.exit.map_or("none".to_string(), |c| c.to_string());
+            let exit = r.exit;
             let what = match &r.measured {
                 Ok(m) => format!(
-                    "passed={} tokens={} redesigns={} redesign_then_pass={} own_stop_failing={}",
+                    "passed={} tokens={} redesigns={} redesign_then_pass={} own_stop_failing={} calls={} untyped={}",
                     if m.passed { "yes" } else { "no" },
                     m.tokens,
                     m.redesigns,
                     m.redesign_then_pass,
-                    if m.own_stop_failing { "yes" } else { "no" }
+                    if m.own_stop_failing { "yes" } else { "no" },
+                    m.calls,
+                    m.untyped,
                 ),
                 Err(why) => format!("no_record: {}", why.replace('\n', " ")),
             };
-            details.push_str(&format!("run {cname} {} exit={exit} {what}\n", r.task));
+            details.push_str(&format!(
+                "run {cname} {} exit={exit} {what} millis={}\n",
+                r.task, exit.millis
+            ));
         }
     }
     for st in &started {
@@ -773,7 +854,7 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
 fn usage(why: &str) -> ExitCode {
     eprintln!("om-loop arms: {why}");
     eprintln!(
-        "usage: om-loop arms --template FILE --coord FILE --out OUT [--parallel N] [--task-set FILE [--repo DIR]]"
+        "usage: om-loop arms --template FILE --coord FILE --out OUT [--parallel N] [--task-set FILE [--repo DIR]] [--cells NAME,...]"
     );
     ExitCode::from(2)
 }
@@ -786,6 +867,7 @@ pub fn arms_command(args: &[String]) -> ExitCode {
     let mut parallel = 1usize;
     let mut task_set: Option<PathBuf> = None;
     let mut repo: Option<PathBuf> = None;
+    let mut cells = CELLS.to_vec();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let Some(v) = it.next() else {
@@ -797,6 +879,10 @@ pub fn arms_command(args: &[String]) -> ExitCode {
             "--out" => out = Some(v.into()),
             "--task-set" => task_set = Some(v.into()),
             "--repo" => repo = Some(v.into()),
+            "--cells" => match cells_named(v) {
+                Ok(named) => cells = named,
+                Err(why) => return usage(&why),
+            },
             "--parallel" => match v.parse::<usize>() {
                 Ok(n) if (1..=crate::dispatch::MAX_PARALLEL).contains(&n) => parallel = n,
                 _ => {
@@ -834,6 +920,7 @@ pub fn arms_command(args: &[String]) -> ExitCode {
             parallel,
             task_set: set,
             repo,
+            cells,
         },
         (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
             eprintln!("om-loop arms: {e}");
@@ -878,6 +965,11 @@ mod tests {
             names,
             ["C0-off", "C0-on", "C1-off", "C1-on", "C2-off", "C2-on"]
         );
+        let named = cells_named("W0-off,C0-off").unwrap();
+        assert_eq!(named, [CELLS[0], WORK_CELL]);
+        assert_eq!(cell_args(WORK_CELL, &dc, "t"), ["--work-plans"]);
+        assert!(cells_named("W0-on").unwrap_err().ends_with("C2-on, W0-off"));
+        assert!(cells_named("C0-off,C0-off").unwrap_err().contains("twice"));
     }
 
     #[test]

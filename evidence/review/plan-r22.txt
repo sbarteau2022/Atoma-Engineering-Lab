@@ -1407,3 +1407,50 @@ Reviewer 3
       acting early. Separately, '48 findings read by four readers ... 35 of the 48 needed a
       correction' cites no file, so no reader can check either number or the corrected readings.
       DONE: the count is corrected and its cause stated; this file is the receipt.
+
+
+PART 3. WHERE THE GAINS CAME FROM (2026-12-24, after the owner's messages of
+01:01Z, 01:03Z and 01:05Z)
+
+Question: which way of shortening an agent's session has given the largest
+measured gains, and which of them this harness can still take. Read through a
+paper index as in part 1, by one reader (the author) and not checked again by
+a second; the numbers are the papers' own, on their workloads and engines.
+
+[1] Not computing again what is known.
+     Continuum (https://arxiv.org/abs/2511.02230): KV kept over a tool's pause;
+     1.12x to 3.66x, up to 8.18x under load.
+     SuffixDecoding (https://arxiv.org/abs/2411.04975): drafts from the agent's
+     own earlier output; up to 5.3x, about 2.5x on SWE-Bench.
+     AgentSpec (https://arxiv.org/abs/2608.24004): 2.02x.
+[2] A plan of what depends on what, made before the first call.
+     LLMCompiler (https://arxiv.org/abs/2312.04511): 1.80x, 3.74x and 2.15x on
+     three question sets whose calls are mostly independent.
+[3] The queue ordered by program, under load.
+     Autellix (https://arxiv.org/abs/2502.13965): 4x to 15x throughput at the
+     same latency against vLLM. With one agent at a time there is no queue.
+[4] Overlap: a call made before the turn that needs it.
+     AsyncFC (https://arxiv.org/abs/2605.15077): 1.40x on SWE-bench Lite.
+     SpecAgent (https://arxiv.org/abs/2610.21463): wall to 41-69% of the strong
+     model's alone, for 30 to 87% more FLOPs.
+     Speculate with Memory (https://arxiv.org/abs/2607.12236): 1.05x.
+
+What our own sessions say is in evidence/harness/tool-time/c3.txt. The tools
+take 71.1% of the time, one kind of tool nearly all of it, and a third of that
+is a check run again on files nothing had touched. So [1] applied to tools
+comes first. [2] is the work plan. [3] is the ranked queue of PLAN-1, which
+can only pay with several agents and one engine. [4] is worth 1.05x for one
+step with every guess right, and needs a new loop plan version, so it is last.
+
+The pasted proposal of 01:05Z (tools dispatched through Tokio) was considered.
+Taken from it: work that is ready starts without another planning pass, the
+queue has a bound, and its order is recorded. Not taken: the runtime. A tool
+call is a process that runs for seconds; four threads that wait for four
+processes cost nothing that can be measured beside them.
+
+A correction to what the owner was told at 01:2xZ. The 1.32x for not running a
+check again is a best case. By exact script only 1 of the 137 repeats is the
+same text (2 s); 59 more (1,337 s) differ only in the last filter of their
+output; the other 77 differ in how commands were joined. It can be had only if
+a check's command is kept apart from how its output is cut, which is why a
+check that cuts its own output does not typecheck.

@@ -17,10 +17,13 @@
 //! # What a kit is
 //!
 //! A directory `KIT` whose `live/` holds `skills/NAME/SKILL.md` and
-//! `tools/NAME/TOOL.md` + `tools/NAME/run`, and nothing else ([`read_tree`]).
-//! `SKILL.md` and `TOOL.md` open with the front matter of the Agent Skills
-//! format (`name:` equal to the folder, `description:`). `run` is a bash
-//! script; a call runs `/bin/bash -o pipefail run INPUT` in the run's jail.
+//! `tools/NAME/TOOL.md` + `tools/NAME/plan.json`, and nothing else
+//! ([`read_tree`]). `SKILL.md` and `TOOL.md` open with the front matter of the
+//! Agent Skills format (`name:` equal to the folder, `description:`).
+//! `plan.json` is one [`KitTool`]: the tool's parameters and a typed work plan
+//! (packet KIT-3, ONE_MIND.md §8.4.43), read by the strict reader that reads a
+//! model's calls. A call runs the plan under the gates of
+//! [`crate::work_run`], with the call's texts as `$ARG_name`.
 //! The kit's identity is the digest of its files ([`manifest_digest`]).
 //! Beside `live/`: `versions/DIGEST/` (every kit that was ever live, kept),
 //! `proposals/DIGEST/`, `reviews/`, `evidence/`, and the ledger
@@ -33,9 +36,9 @@
 //!    version its ledger says is live. It copies the kit to `OUT/kit`
 //!    (the jail reads it; nothing writes it) and to `OUT/kit-draft` (the
 //!    jail may write it), and offers the tool `skill` (the skills by name,
-//!    and how to change the kit) and one process tool per kit tool. The
+//!    and how to change the kit) and one tool per kit tool. The
 //!    agent writes, edits and deletes skills and tools in the draft with its
-//!    ordinary tools, can run a new tool there to test it, and writes
+//!    ordinary tools, and writes
 //!    `PROPOSAL.md`: a `**Design.**` line and a `**Predictions.**` table
 //!    with a falsifier per row (the governed shape of §8.4.36). Nothing
 //!    the run does changes the kit.
@@ -64,12 +67,12 @@
 //!
 //! # What the agent cannot change
 //!
-//! The kit holds skills and tool scripts only. The jail, the run's flags,
+//! The kit holds skills and tool plans only. The jail, the run's flags,
 //! the gates and these checks are the harness's code and its command line;
-//! no file the agent can write reaches them. A kit tool runs in the same
-//! jail and process tree as the `shell` tool, so a tool the agent wrote can
-//! do nothing the agent could not already do by hand; `--kit` is refused
-//! beside `--unjailed-shell`.
+//! no file the agent can write reaches them. A kit tool's scripts run in a
+//! jail that grants no more than the `shell` tool's, so a tool the agent
+//! wrote can do nothing the agent could not already do by hand; `--kit` is
+//! refused beside `--unjailed-shell`.
 //!
 //! # The frontier, read 2026-12-23, and what is taken
 //!
@@ -98,9 +101,10 @@ use crate::govern::{
     check_name, evidence_paths, parse_governed_block, parse_record_in, parse_review, read_bounded,
     record_text_in, write_durable, Governed, Outcome, Review,
 };
-use om_harness::ir::harness_loop::{
-    Confinement, ParamDecl, ParamType, ProcessTool, ToolDecl, ToolOffer, ToolTarget,
-};
+use crate::wire::parse_arguments_typed;
+use crate::work_tool::{class, types, WorkTool, RULES};
+use om_harness::ir::harness_loop::{check_offer, CallArgs};
+use om_harness::ir::work_plan::{Class, KitTool, Order, Param, Step, WorkPlan};
 use om_harness::sha256;
 use om_ir::digest::Digest32;
 use std::fs;
@@ -125,12 +129,10 @@ pub const RUN_DRAFT: &str = "kit-draft";
 pub const MAX_SKILLS: usize = 64;
 pub const MAX_TOOLS: usize = 32;
 pub const MAX_KIT_FILE: u64 = 64 << 10;
-/// The most bytes of a tool's description the model is shown.
-pub const MAX_TOOL_DESCRIPTION: usize = 8192;
-/// The most bytes of one kit tool's input.
-pub const MAX_TOOL_INPUT: u32 = 16384;
 /// The tool names a kit may not take: the loop's own and the kit's.
-pub const RESERVED_TOOLS: [&str; 3] = ["finish", "shell", "skill"];
+pub const RESERVED_TOOLS: [&str; 4] = ["finish", "shell", "skill", "work"];
+/// The file of a tool that says what it does.
+const PLAN_FILE: &str = "plan.json";
 
 // ---------------------------------------------------------------- the tree
 
@@ -224,6 +226,46 @@ pub fn entry_of(path: &str, folder: &str, bytes: &[u8]) -> Result<Entry, String>
     })
 }
 
+/// The tool a `plan.json` holds: strict JSON, then the types, as a model's
+/// call is read.
+pub fn tool_of(path: &str, bytes: &[u8]) -> Result<KitTool, String> {
+    let fault = |why: String| format!("the kit file {path}: {why}");
+    match parse_arguments_typed(bytes) {
+        CallArgs::Malformed(m) => Err(fault(m.says().to_string())),
+        CallArgs::Parsed { values, .. } => {
+            KitTool::from_args(&values).map_err(|m| fault(m.to_string()))
+        }
+    }
+}
+
+/// The tool `name` as a run offers it, from its `TOOL.md` and `plan.json`
+/// (each a path and its bytes), held to what a run's plan takes: a kit that
+/// was accepted must not be the reason a run cannot start.
+fn offered(
+    name: &str,
+    (text_path, text): &(String, Vec<u8>),
+    (plan_path, plan): &(String, Vec<u8>),
+) -> Result<WorkTool, String> {
+    let entry = entry_of(text_path, name, text)?;
+    let kit = tool_of(plan_path, plan)?;
+    let mut description = entry.description;
+    if !entry.body.is_empty() {
+        description.push_str("\n\n");
+        description.push_str(&entry.body);
+    }
+    let does = match class(&kit)? {
+        Class::Look => "it changes nothing".to_string(),
+        Class::Change => format!("it may change {}", kit.plan.scope.join(", ")),
+    };
+    description.push_str(&format!(
+        " (From your kit: ../{RUN_KIT}/{plan_path}; {does}.)"
+    ));
+    let tool = WorkTool::of_kit(name, description, kit);
+    check_offer(0, &tool.offer)
+        .map_err(|(what, detail)| format!("the kit's tools/{name}: {what} ({detail})"))?;
+    Ok(tool)
+}
+
 fn names_in(dir: &Path, what: &str) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for e in fs::read_dir(dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))? {
@@ -260,7 +302,7 @@ fn kit_file(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
 
 /// Reads and checks a kit directory: `skills/` and `tools/` only (and
 /// `PROPOSAL.md` when `draft`), each skill a folder holding exactly
-/// `SKILL.md`, each tool a folder holding exactly `TOOL.md` and `run`, no
+/// `SKILL.md`, each tool a folder holding exactly `TOOL.md` and `plan.json`, no
 /// links, no file over [`MAX_KIT_FILE`], text in UTF-8 with LF only, and
 /// names as [`entry_of`] and the bounds say. Every refusal names the file.
 pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
@@ -293,7 +335,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
     }
     for (kind, wanted, limit) in [
         ("skills", &["SKILL.md"][..], MAX_SKILLS),
-        ("tools", &["TOOL.md", "run"][..], MAX_TOOLS),
+        ("tools", &["TOOL.md", PLAN_FILE][..], MAX_TOOLS),
     ] {
         let root = dir.join(kind);
         if !root.exists() {
@@ -318,7 +360,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
                     if kind == "skills" {
                         "a skill's name is 1 to 64 bytes of [A-Za-z0-9._-]"
                     } else {
-                        "a tool's name is 1 to 48 bytes of [a-z0-9_] starting with a letter, and not finish, shell or skill"
+                        "a tool's name is 1 to 48 bytes of [a-z0-9_] starting with a letter, and not finish, shell, skill or work"
                     }
                 ));
             }
@@ -327,6 +369,11 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
                 return Err(format!("{kind}/{name} is not a directory"));
             }
             let inside = names_in(&folder, &format!("{kind}/{name}/"))?;
+            if kind == "tools" && inside.iter().any(|f| f == "run") {
+                return Err(format!(
+                    "tools/{name}/run: a tool is no longer one script; write {PLAN_FILE}, a typed plan (ONE_MIND.md §8.4.43)"
+                ));
+            }
             if inside != wanted {
                 return Err(format!(
                     "{kind}/{name} holds {inside:?}; it must hold exactly {wanted:?}"
@@ -335,12 +382,16 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
             for file in wanted {
                 let rel = format!("{kind}/{name}/{file}");
                 let bytes = kit_file(dir, &rel)?;
-                if *file == "run" {
-                    text_of(&rel, &bytes)?;
-                } else {
-                    entry_of(&rel, &name, &bytes)?;
-                }
                 files.push((rel, bytes));
+            }
+            // The files just read, in the order of `wanted`.
+            match &files[files.len() - wanted.len()..] {
+                [text, plan] => drop(offered(&name, text, plan)?),
+                texts => {
+                    for (rel, bytes) in texts {
+                        entry_of(rel, &name, bytes)?;
+                    }
+                }
             }
         }
     }
@@ -1397,80 +1448,41 @@ impl RunKit {
     }
 
     /// The tools a run with this kit offers: `skill`, then one per kit
-    /// tool, each a process tool under the run's executor (and so its jail).
-    pub fn decls(&self, max_calls: u32, wall_millis: u64) -> Result<Vec<ToolDecl>, String> {
+    /// tool.
+    pub fn tools(&self) -> Result<Vec<WorkTool>, String> {
         let (skills, tools) = entries(&self.tree);
-        let process = |fixed_args: Vec<&str>| ProcessTool {
-            program: b"/bin/bash".to_vec(),
-            fixed_args: fixed_args.iter().map(|a| a.as_bytes().to_vec()).collect(),
-            confinement: Confinement::Unconfined,
-            max_calls,
-            wall_millis,
-            max_output_bytes: 1 << 20,
+        let names = skills.into_iter().map(|s| s.name).collect();
+        let description = "Read one of your skills: instructions written for a kind of task by you or an earlier run. The system message lists them.";
+        let skill = WorkTool::of_kit("skill", description.to_string(), skill_tool(names));
+        let file = |path: String| {
+            let found = self.tree.files.iter().find(|(p, _)| *p == path);
+            found.ok_or_else(|| format!("--kit: the kit has no {path}"))
         };
-        let mut index = String::new();
+        let kit = tools.iter().map(|t| {
+            let text = file(format!("tools/{}/TOOL.md", t.name))?;
+            let plan = file(format!("tools/{}/{PLAN_FILE}", t.name))?;
+            offered(&t.name, text, plan)
+        });
+        std::iter::once(Ok(skill)).chain(kit).collect()
+    }
+
+    /// What the system message says of the kit: the skills there are, and
+    /// how the agent changes its kit. `beside_work` says whether the message
+    /// tells the types and the gates of a plan already.
+    pub fn system(&self, beside_work: bool) -> String {
+        let (skills, _) = entries(&self.tree);
+        let mut text =
+            "Your kit is at ../kit, read-only. Your skills, which the tool `skill` reads:"
+                .to_string();
+        if skills.is_empty() {
+            text.push_str(" none yet.");
+        }
         for s in &skills {
-            index.push_str(&format!("\n- {}: {}", s.name, s.description));
+            text.push_str(&format!("\n- {}: {}", s.name, s.description));
         }
-        if index.is_empty() {
-            index.push_str(" none yet.");
-        }
-        let skill = ToolDecl {
-            offer: ToolOffer {
-                name: b"skill".to_vec(),
-                description: format!(
-                    "Read one of your skills: instructions written for a kind of task by you or an earlier run. Your skills:{index}\n\n{KIT_NOTE}"
-                )
-                .into_bytes(),
-                params: vec![ParamDecl {
-                    name: b"name".to_vec(),
-                    ty: ParamType::Str { max_bytes: 64 },
-                    description: b"The skill's name.".to_vec(),
-                    required: true,
-                    default: None,
-                    format: None,
-                }],
-            },
-            target: ToolTarget::Process(process(vec!["-o", "pipefail", "-c", SKILL_SCRIPT, "skill"])),
-        };
-        let mut decls = vec![skill];
-        for t in &tools {
-            let mut description = t.description.clone();
-            if !t.body.is_empty() {
-                description.push_str("\n\n");
-                description.push_str(&t.body);
-            }
-            description.push_str(" (A tool of your kit: tools/");
-            description.push_str(&t.name);
-            description
-                .push_str("/run, run with the input as $1; the result starts with exit_code=N.)");
-            if description.len() > MAX_TOOL_DESCRIPTION {
-                return Err(format!(
-                    "--kit: the tool {}'s description is {} bytes, more than {MAX_TOOL_DESCRIPTION}",
-                    t.name,
-                    description.len()
-                ));
-            }
-            let run = format!("../{RUN_KIT}/tools/{}/run", t.name);
-            decls.push(ToolDecl {
-                offer: ToolOffer {
-                    name: t.name.as_bytes().to_vec(),
-                    description: description.into_bytes(),
-                    params: vec![ParamDecl {
-                        name: b"input".to_vec(),
-                        ty: ParamType::Str {
-                            max_bytes: MAX_TOOL_INPUT,
-                        },
-                        description: b"The tool's input, passed as its one argument.".to_vec(),
-                        required: true,
-                        default: None,
-                        format: None,
-                    }],
-                },
-                target: ToolTarget::Process(process(vec!["-o", "pipefail", &run])),
-            });
-        }
-        Ok(decls)
+        text.push_str("\n\n");
+        text.push_str(&changing_it(beside_work));
+        text
     }
 
     /// The `kit:` line of run.txt.
@@ -1485,11 +1497,41 @@ impl RunKit {
     }
 }
 
-/// What the `skill` tool tells the model about changing its kit.
-pub const KIT_NOTE: &str = "Your kit is at ../kit, read-only: your tools run from it. To add, change or remove a skill or a tool, edit the copy at ../kit-draft: skills/NAME/SKILL.md, or tools/NAME/TOOL.md and tools/NAME/run (a bash script that gets the input as $1); each .md opens with front matter `---`, `name: NAME`, `description: TEXT`, `---`. You can run a draft tool with the shell to test it. Then write ../kit-draft/PROPOSAL.md: a line `**Design.** what the change is and why`, and a `**Predictions.**` table `| Id | Prediction | Falsified if |` with rows P1, P2, ... A change takes effect only after someone other than you reviews and accepts it, in a later run.";
+fn changing_it(beside_work: bool) -> String {
+    let (plan, kit) = types();
+    let told = match beside_work {
+        true => "Its plan is a WorkPlan and runs as one you send does".to_string(),
+        false => format!("{plan}\n\n{RULES}\n"),
+    };
+    format!(
+        "To add, change or remove a skill or a tool of your kit, change the copy at ../kit-draft: skills/NAME/SKILL.md, or tools/NAME/TOOL.md and tools/NAME/plan.json. Each .md opens with front matter `---`, `name: NAME`, `description: TEXT`, `---`. plan.json is one JSON object, a KitTool:\n\n{kit}\n\n{told}; its scripts read each parameter as $ARG_name. Try the steps of a new tool with your own tools first. Then write ../kit-draft/PROPOSAL.md: a line `**Design.** what the change is and why`, and a `**Predictions.**` table `| Id | Prediction | Falsified if |` with rows P1, P2, ... A change takes effect only after someone other than you tries it against the kit of now, reviews it and accepts it, in a later run."
+    )
+}
 
-/// The `skill` tool's script: the skill's file, or exit 2.
-pub const SKILL_SCRIPT: &str = "case \"$1\" in ''|.|..|*[!A-Za-z0-9._-]*) echo \"no skill named $1\"; exit 2;; esac; f=\"../kit/skills/$1/SKILL.md\"; if [ -f \"$f\" ]; then cat -- \"$f\"; else echo \"no skill named $1\"; exit 2; fi";
+/// The `skill` tool: a look at the named skill's file. With no skill there is
+/// none to name.
+fn skill_tool(names: Vec<String>) -> KitTool {
+    let (params, run) = if names.is_empty() {
+        (Vec::new(), "echo 'You have no skills yet.'")
+    } else {
+        let name = Param {
+            name: "name".to_string(),
+            about: "The skill's name.".to_string(),
+            one_of: names,
+        };
+        (vec![name], "cat -- \"../kit/skills/$ARG_name/SKILL.md\"")
+    };
+    KitTool {
+        params,
+        plan: WorkPlan {
+            order: Order::OneAtATime,
+            scope: Vec::new(),
+            solutions: vec![vec![Step::Read {
+                run: run.to_string(),
+            }]],
+        },
+    }
+}
 
 // ---------------------------------------------------------------- command
 
@@ -1580,7 +1622,12 @@ mod tests {
             "tools/greet/TOOL.md",
             "---\nname: greet\ndescription: Says hello.\n---\n",
         );
-        w(&d, "tools/greet/run", "echo hello \"$1\"\n");
+        let greet = |text: &str| {
+            format!(
+                r#"{{"params":[{{"name":"who","about":"Whom to greet.","one_of":[]}}],"plan":{{"order":"one_at_a_time","scope":[],"solutions":[[{{"kind":"read","run":"echo {text} $ARG_who"}}]]}}}}"#
+            )
+        };
+        w(&d, "tools/greet/plan.json", &greet("hello"));
         let t = read_tree(&d, false).unwrap();
         assert_eq!(t.files.len(), 3);
         let (s, tl) = entries(&t);
@@ -1590,13 +1637,52 @@ mod tests {
         );
         // Order of creation does not move the digest; a byte does.
         let a = manifest_digest(&t);
-        w(&d, "tools/greet/run", "echo hello \"$1\" \n");
+        w(&d, "tools/greet/plan.json", &greet("hi"));
         assert_ne!(manifest_digest(&read_tree(&d, false).unwrap()), a);
 
         w(&d, "PROPOSAL.md", "x\n");
         assert!(read_tree(&d, false).unwrap_err().contains("PROPOSAL.md"));
         assert!(read_tree(&d, true).unwrap().proposal.is_some());
         fs::remove_file(d.join("PROPOSAL.md")).unwrap();
+
+        // A plan that is not typed is refused where it is, and so is the form
+        // of before.
+        w(
+            &d,
+            "tools/greet/plan.json",
+            &greet("hi").replace("run", "ran"),
+        );
+        let e = read_tree(&d, false).unwrap_err();
+        let at = "the kit file tools/greet/plan.json: plan.solutions[0][0].";
+        assert!(e.starts_with(at), "{e}");
+        w(&d, "tools/greet/plan.json", "{");
+        let e = read_tree(&d, false).unwrap_err();
+        assert!(e.starts_with("the kit file tools/greet/plan.json: "), "{e}");
+        w(&d, "tools/greet/plan.json", &greet("hi"));
+        w(&d, "tools/greet/run", "echo hello\n");
+        let e = read_tree(&d, false).unwrap_err();
+        assert!(
+            e.contains("tools/greet/run: a tool is no longer one script"),
+            "{e}"
+        );
+        fs::remove_file(d.join("tools/greet/run")).unwrap();
+
+        // What a run's plan would refuse is refused here.
+        let long = format!(
+            "---\nname: greet\ndescription: Says hello.\n---\n{}\n",
+            "x".repeat(1024)
+        );
+        w(&d, "tools/greet/TOOL.md", &long);
+        let e = read_tree(&d, false).unwrap_err();
+        assert!(
+            e.starts_with("the kit's tools/greet: a tool description is too long"),
+            "{e}"
+        );
+        w(
+            &d,
+            "tools/greet/TOOL.md",
+            "---\nname: greet\ndescription: Says hello.\n---\n",
+        );
 
         w(&d, "tools/greet/extra", "x\n");
         assert!(read_tree(&d, false).unwrap_err().contains("exactly"));
@@ -1607,10 +1693,10 @@ mod tests {
             "tools/shell/TOOL.md",
             "---\nname: shell\ndescription: x\n---\n",
         );
-        w(&d, "tools/shell/run", "x\n");
+        w(&d, "tools/shell/plan.json", &greet("hi"));
         assert!(read_tree(&d, false)
             .unwrap_err()
-            .contains("not finish, shell or skill"));
+            .contains("not finish, shell, skill or work"));
         fs::remove_dir_all(d.join("tools/shell")).unwrap();
 
         w(
@@ -1628,6 +1714,14 @@ mod tests {
         w(&d, "notes.txt", "x\n");
         assert!(read_tree(&d, true).unwrap_err().contains("notes.txt"));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_largest_kit_is_one_a_run_can_offer() {
+        let name = |i: usize| format!("{:x<64}", format!("s{i:02}"));
+        let names: Vec<String> = (0..MAX_SKILLS).map(name).collect();
+        let skill = WorkTool::of_kit("skill", String::new(), skill_tool(names));
+        check_offer(0, &skill.offer).unwrap();
     }
 
     fn proposal() -> (Proposal, Governed) {

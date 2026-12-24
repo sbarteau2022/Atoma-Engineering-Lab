@@ -45,13 +45,14 @@
 //!
 //! - **void**: no run, or a run of either arm has no record.
 //! - **unworthy**: the change adds or changes an entry and no candidate run
-//!   called one ("changed calls" 0): the change was never exercised.
+//!   made a passing call of one ("changed calls" 0: a call whose plan did
+//!   not pass its gates is not one): the change was never shown to work.
 //! - **worthy**: the candidate arm passed more gates than the baseline, or
 //!   as many (at least one) on fewer tokens.
 //! - **unworthy** otherwise.
 //!
-//! A change to a skill is counted as exercised by any call of `skill` (the
-//! call's argument is kept only as a digest).
+//! A change to a skill is counted as exercised by any passing call of
+//! `skill` (the call's argument is kept only as a digest).
 //!
 //! # What it gates
 //!
@@ -68,7 +69,7 @@
 //! code from other repositories.
 
 use crate::arms::{
-    check_set, gives_verifier, lay_out_set, measure, read_run, run_cell, set_dir_of,
+    check_set, gives_verifier, lay_out_set, measure, read_run, run_cell, set_dir_of, Exit,
 };
 use crate::dispatch::{digest_from_hex, parse_template_settings};
 use crate::gate::TEST_COMMAND;
@@ -77,6 +78,7 @@ use crate::kit::{
     append, entries, find, init_tree, ledger, manifest_digest, open_live, stored_proposal, Tree,
 };
 use crate::task_set::{copy_tree, parse_task_set};
+use om_harness::ir::harness::Ended;
 use om_harness::ir::harness_loop::{Disposition, EntryKind};
 use om_harness::{sha256, LoopLog};
 use om_ir::digest::Digest32;
@@ -201,16 +203,17 @@ pub fn changed_names(base: &Tree, cand: &Tree) -> Vec<String> {
 }
 
 /// The calls of a run that an executor ran, and how many of them were to
-/// one of `names`.
+/// one of `names` and passed: a changed tool whose plan did not pass was not
+/// shown to do anything.
 fn calls_of(log: &LoopLog, names: &[String]) -> (u32, u32) {
     let digests: Vec<Digest32> = names.iter().map(|n| sha256(n.as_bytes())).collect();
     let (mut all, mut changed) = (0, 0);
     for e in log.entries() {
         if let EntryKind::Turn(t) = &e.body().kind {
             for c in &t.calls {
-                if matches!(c.disposition, Disposition::Ran { .. }) {
+                if let Disposition::Ran { ended, .. } = &c.disposition {
                     all += 1;
-                    if digests.contains(&c.name) {
+                    if digests.contains(&c.name) && *ended == Ended::ToolReturned {
                         changed += 1;
                     }
                 }
@@ -253,7 +256,8 @@ pub fn verdict(base: Totals, cand: Totals, exercisable: bool) -> (&'static str, 
     if exercisable && cand.changed_calls == 0 {
         return (
             "unworthy",
-            "no candidate run called an entry the change adds or changes".to_string(),
+            "no candidate run made a passing call of an entry the change adds or changes"
+                .to_string(),
         );
     }
     if cand.passed > base.passed {
@@ -290,9 +294,8 @@ fn totals_line(arm: &str, t: Totals) -> String {
     )
 }
 
-fn run_line(r: &RunLine, exit: Option<i32>) -> String {
+fn run_line(r: &RunLine, exit: Exit) -> String {
     let head = format!("run {} {} {}", r.arm, r.task, r.repeat);
-    let exit = exit.map_or("none".to_string(), |c| c.to_string());
     match &r.measured {
         Ok(m) => format!(
             "{head} exit={exit} head={} passed={} tokens={} calls={} changed_calls={}",

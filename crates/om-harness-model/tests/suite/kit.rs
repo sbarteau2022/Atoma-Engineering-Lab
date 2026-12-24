@@ -19,10 +19,37 @@ use std::path::{Path, PathBuf};
 /// The trial task's marker: the peer finds the trial's replies by it.
 const GREET: &str = "MARKER-GREET";
 
-/// The agent asks for a skill that is not there, then writes a tool
-/// `greet` and its proposal into the draft with the shell, and tries to
-/// write into the kit the run reads, which the jail refuses.
-const WRITE_TOOL: &str = r#"call	c2	shell	{"script":"mkdir -p ../kit-draft/tools/greet && printf '%s\\n' --- 'name: greet' 'description: Writes a greeting to the file greeted.' --- > ../kit-draft/tools/greet/TOOL.md && printf '%s\\n' 'echo \"hello $1\" > greeted' > ../kit-draft/tools/greet/run && printf '%s\\n' '**Design.** add greet, a tool that writes a greeting' '' '**Predictions.**' '' '| Id | Prediction | Falsified if |' '|---|---|---|' '| P1 | greet writes hello INPUT to greeted | the file holds anything else |' > ../kit-draft/PROPOSAL.md; echo x > ../kit/intruder; true"}"#;
+/// The tool `greet` as a kit holds it: it writes `WORD WHO` to the file
+/// `greeted` and checks that it is there.
+fn greet_plan(word: &str) -> String {
+    serde_json::json!({
+        "params": [{"name": "who", "about": "Whom to greet.", "one_of": []}],
+        "plan": {
+            "order": "one_at_a_time",
+            "scope": ["greeted"],
+            "solutions": [[
+                {"kind": "change", "run": format!("echo \"{word} $ARG_who\" > greeted")},
+                {"kind": "check", "run": "cat greeted", "expect": [word]},
+            ]],
+        },
+    })
+    .to_string()
+}
+
+/// The agent writes the tool `greet` and its proposal into the draft with the
+/// shell, and tries to write into the kit the run reads, which the jail
+/// refuses.
+fn write_tool() -> String {
+    let script = format!(
+        "mkdir -p ../kit-draft/tools/greet && cd ../kit-draft && \
+         printf '%s\\n' --- 'name: greet' 'description: Writes a greeting to the file greeted.' --- > tools/greet/TOOL.md && \
+         printf '%s\\n' '{}' > tools/greet/plan.json && \
+         printf '%s\\n' '**Design.** add greet, a tool that writes a greeting' '' '**Predictions.**' '' '| Id | Prediction | Falsified if |' '|---|---|---|' '| P1 | greet writes hello WHO to greeted | the file holds anything else |' > PROPOSAL.md; \
+         echo x > ../kit/intruder; true",
+        greet_plan("hello")
+    );
+    call("c2", "shell", serde_json::json!({"script": script}))
+}
 
 fn plan_of(out: &Path) -> LoopPlan {
     LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap()
@@ -112,7 +139,7 @@ fn no_greet() -> Vec<String> {
 /// A run that calls the kit's `greet`, then passes its gate.
 fn with_greet() -> Vec<String> {
     vec![
-        call("g1", "greet", serde_json::json!({"input": "world"})),
+        call("g1", "greet", serde_json::json!({"who": "world"})),
         attempt("f0", 0),
     ]
 }
@@ -208,28 +235,28 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     let empty = line_value(&ok_stdout(&kit(&["init", k.to_str().unwrap()])), "kit: ");
 
     // Run 1: the agent writes the tool into its draft.
-    let peer = Peer::start(&[
-        r#"call	c1	skill	{"name":"debugging"}"#,
-        WRITE_TOOL,
-        "finish-call",
-    ]);
+    let peer = Peer::start(&["call\tc1\tskill\t{}", &write_tool(), "finish-call"]);
     let run1 = dir.path().join("run1");
     let stdout = ok_stdout(&run_with_kit(&peer, &run1, &dir, &k));
     assert!(
         stdout.contains(&format!("kit: {empty} skills=0 tools=0 draft=kit-draft")),
         "{stdout}"
     );
-    assert!(run1.join("kit-draft/tools/greet/run").is_file());
+    assert!(
+        stdout.contains("work_plans: work=not offered (the kit's tools only) call_seconds="),
+        "{stdout}"
+    );
+    assert!(run1.join("kit-draft/tools/greet/plan.json").is_file());
     assert!(
         !run1.join("kit/intruder").exists(),
         "the jail let the run write its kit"
     );
-    // The skill that is not there is answered as such.
+    // With no skill, `skill` takes no name and says so.
     let second = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
-    assert!(second.contains("no skill named debugging"), "{second}");
+    assert!(second.contains("You have no skills yet."), "{second}");
     let plan = plan_of(&run1);
-    let (_, skill) = plan.tool(b"skill").unwrap();
-    let text = String::from_utf8_lossy(&skill.offer.description).into_owned();
+    assert!(plan.tool(b"skill").is_some());
+    let text = String::from_utf8_lossy(&plan.parts().system).into_owned();
     assert!(
         text.contains("none yet.") && text.contains("../kit-draft"),
         "{text}"
@@ -319,7 +346,7 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     assert_eq!(code(&o), 3, "{}", shown(&o));
     let receipt = std::fs::read_to_string(lazy.join("trial.txt")).unwrap();
     assert!(
-        receipt.contains("verdict unworthy: no candidate run called"),
+        receipt.contains("verdict unworthy: no candidate run made a passing call"),
         "{receipt}"
     );
     assert!(receipt.contains("\nchanged greet\n"), "{receipt}");
@@ -364,7 +391,7 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
     let applied = ok_stdout(&kit(&["apply", k.to_str().unwrap(), &p]));
     let greet = applied.trim().rsplit(' ').next().unwrap().to_string();
-    assert!(k.join("live/tools/greet/run").is_file());
+    assert!(k.join("live/tools/greet/plan.json").is_file());
     let verified = ok_stdout(&kit(&["verify", k.to_str().unwrap()]));
     assert!(
         verified.contains("skills=0 tools=1")
@@ -374,7 +401,8 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     );
 
     // Run 2: the tool is offered and runs in the jail.
-    let peer = Peer::start(&[r#"call	c1	greet	{"input":"world"}"#, "finish-call"]);
+    let greet_world = call("c1", "greet", serde_json::json!({"who": "world"}));
+    let peer = Peer::start(&[&greet_world, "finish-call"]);
     let run2 = dir.path().join("run2");
     ok(&run_with_kit(&peer, &run2, &dir, &k));
     assert_eq!(
@@ -416,8 +444,8 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
     // A proposal from run 2 rests on the greet version, which is no longer
     // live: its trial is refused, so it can never be accepted.
     std::fs::write(
-        run2.join("kit-draft/tools/greet/run"),
-        "echo \"hi $1\" > greeted\n",
+        run2.join("kit-draft/tools/greet/plan.json"),
+        greet_plan("hi"),
     )
     .unwrap();
     std::fs::copy(
@@ -472,7 +500,7 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
     let dir = TempDir::new("kit-crash");
     let k = dir.path().join("kit");
     ok(&kit(&["init", k.to_str().unwrap()]));
-    let peer = Peer::start(&[WRITE_TOOL, "finish-call"]);
+    let peer = Peer::start(&[&write_tool(), "finish-call"]);
     let run1 = dir.path().join("run1");
     ok(&run_with_kit(&peer, &run1, &dir, &k));
     let p = line_value(
@@ -520,7 +548,7 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
     assert!(e.contains("interrupted"), "{e}");
     let done = ok_stdout(&kit(&["apply", k.to_str().unwrap(), &p]));
     assert!(done.contains("finished an interrupted apply"), "{done}");
-    assert!(k.join("live/tools/greet/run").is_file());
+    assert!(k.join("live/tools/greet/plan.json").is_file());
     ok(&kit(&["verify", k.to_str().unwrap()]));
     let e = refused(&kit(&["apply", k.to_str().unwrap(), &p]), 1);
     assert!(e.contains("already applied"), "{e}");
@@ -547,6 +575,6 @@ fn a_kit_is_refused_beside_an_unjailed_shell() {
         ],
     );
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("run only in the jail"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("runs only in the jail"));
     assert!(!out.join("kit").exists());
 }

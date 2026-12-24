@@ -394,6 +394,7 @@ pub const VALUE_OPTIONS: &[&str] = &[
     // (a toolchain); every child gets the same.
     "--shell-read",
     "--shell-write",
+    "--work-seconds",
 ];
 
 /// Run options with no value that a dispatched run may take.
@@ -407,6 +408,7 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--pre-typed-calls",
     "--pre-pipefail-shell",
     "--unjailed-shell",
+    "--work-plans",
     "--code",
 ];
 

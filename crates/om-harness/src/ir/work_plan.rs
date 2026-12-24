@@ -641,9 +641,10 @@ impl WorkPlan {
         Ok(())
     }
 
-    /// Whether a workspace path is one the plan may change.
+    /// Whether a workspace path is one the plan may change. Nothing under a
+    /// `.git` is, whatever the scope says.
     pub fn in_scope(&self, path: &str) -> bool {
-        self.scope.iter().any(|s| under(path, s))
+        !path.split('/').any(|c| c == ".git") && self.scope.iter().any(|s| under(path, s))
     }
 
     pub fn encode(&self) -> Vec<u8> {

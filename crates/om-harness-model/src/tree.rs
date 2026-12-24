@@ -1,0 +1,647 @@
+//! A directory tree read into memory: what is where, its digest, a copy of
+//! it, and what differs between two (packets COORD-4 and KIT-3).
+//!
+//! # The tree digest
+//!
+//! [`Tree::digest`] is SHA-256 over [`TREE_SCHEME`], one 0x00 byte, then
+//! every entry in ascending order of the bytes of its relative path: `d` and
+//! the path; `f`, the path, one byte that is 1 when any execute bit is set,
+//! and the SHA-256 of the contents; or `l`, the path and the link's target.
+//! A path and a target are a `u32` length and bytes. Times, owners and the
+//! other permission bits are not in it.
+//!
+//! A copy keeps each file's permission bits and modification time and each
+//! directory's modification time: build tools decide by them what to build
+//! again, and a copy whose files all look new or all look alike makes a check
+//! judge an old binary.
+//!
+//! # Reading and writing where a script may still run
+//!
+//! A script's process that got away from its supervisor (finding H-04) can
+//! still write in the directories its jail granted, and could put a link in
+//! place of a directory while the harness, which has no jail, works there. So
+//! a file is opened first and then, on Linux, asked where it is
+//! (`/proc/self/fd`): one that is not at the path it was opened by is a
+//! [`Fault::Moved`]. Writes go through the opened parent directory the same
+//! way.
+//!
+//! Provenance: the digest and the copy are those of `task_set.rs` (packet
+//! COORD-4), moved here and given times on 2026-12-24 (packet KIT-3). No
+//! source file is carried.
+
+use om_harness::sha256;
+use om_ir::digest::Digest32;
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs::{self, File, Metadata, Permissions};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// Hashed first in a tree digest; it names the scheme.
+pub const TREE_SCHEME: &str = "om-loop tree v1";
+
+/// What stands at one path.
+#[derive(Clone, Debug)]
+pub enum Node {
+    Dir {
+        mode: u32,
+        mtime: SystemTime,
+    },
+    File {
+        mode: u32,
+        mtime: SystemTime,
+        len: u64,
+        sha256: Digest32,
+    },
+    /// A symbolic link and its target.
+    Link(Vec<u8>),
+    /// Something a tree cannot carry, and why.
+    Odd(String),
+}
+
+impl Node {
+    /// Whether two nodes are the same to the tree digest.
+    pub fn same(&self, other: &Node) -> bool {
+        match (self, other) {
+            (Node::Dir { .. }, Node::Dir { .. }) => true,
+            (
+                Node::File { mode, sha256, .. },
+                Node::File {
+                    mode: m, sha256: s, ..
+                },
+            ) => executable(*mode) == executable(*m) && sha256 == s,
+            (Node::Link(a), Node::Link(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// The directories above `path`, outermost first.
+fn above(path: &[u8]) -> impl DoubleEndedIterator<Item = &[u8]> {
+    let ends = (0..path.len()).filter(|i| path[*i] == b'/');
+    ends.map(|i| &path[..i]).filter(|d| *d != b"..")
+}
+
+fn executable(mode: u32) -> bool {
+    mode & 0o111 != 0
+}
+
+/// A tree's entries by path relative to its root.
+#[derive(Clone, Debug, Default)]
+pub struct Tree(pub BTreeMap<Vec<u8>, Node>);
+
+/// Why a tree could not be read, copied or written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// Something else changed it meanwhile.
+    Moved(String),
+    /// The machine refused, or the tree holds what cannot be carried.
+    Io(String),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Fault::Moved(what) | Fault::Io(what) => f.write_str(what),
+        }
+    }
+}
+
+impl From<Fault> for String {
+    fn from(fault: Fault) -> String {
+        fault.to_string()
+    }
+}
+
+fn fault(doing: &str, path: &Path, e: std::io::Error) -> Fault {
+    let what = format!("cannot {doing} {}: {e}", path.display());
+    match e.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => Fault::Moved(what),
+        _ => Fault::Io(what),
+    }
+}
+
+/// Where an entry of a tree is under `root`. A path that begins with `../` is
+/// beside it.
+pub fn at(root: &Path, path: &[u8]) -> PathBuf {
+    match (path.strip_prefix(b"../"), root.parent()) {
+        (Some(beside), Some(parent)) => parent.join(OsStr::from_bytes(beside)),
+        _ => root.join(OsStr::from_bytes(path)),
+    }
+}
+
+/// Opens `path`, which must be there itself and not by way of a link (the
+/// module text). `path` is absolute and free of links up to the tree's root.
+fn open(path: &Path) -> Result<File, Fault> {
+    let file = File::open(path).map_err(|e| fault("open", path, e))?;
+    #[cfg(target_os = "linux")]
+    {
+        let real = fs::read_link(held(&file)).map_err(|e| fault("find", path, e))?;
+        if real != path {
+            let (path, real) = (path.display(), real.display());
+            return Err(Fault::Moved(format!("{path} is now {real}")));
+        }
+    }
+    Ok(file)
+}
+
+#[cfg(target_os = "linux")]
+fn held(file: &File) -> PathBuf {
+    use std::os::fd::AsRawFd;
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// The directory an entry is in, held open, and the entry's path through it.
+struct Place {
+    path: PathBuf,
+    #[cfg(target_os = "linux")]
+    _dir: File,
+}
+
+impl Place {
+    fn of(path: &Path) -> Result<Place, Fault> {
+        #[cfg(target_os = "linux")]
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            let dir = open(parent)?;
+            return Ok(Place {
+                path: held(&dir).join(name),
+                _dir: dir,
+            });
+        }
+        #[cfg(target_os = "linux")]
+        return Err(Fault::Io(format!("{} has no name", path.display())));
+        #[cfg(not(target_os = "linux"))]
+        Ok(Place {
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+/// The contents of the regular file at `path`.
+pub fn contents(path: &Path) -> Result<Vec<u8>, Fault> {
+    let mut bytes = Vec::new();
+    open(path)?
+        .read_to_end(&mut bytes)
+        .map_err(|e| fault("read", path, e))?;
+    Ok(bytes)
+}
+
+/// Puts a file of `bytes` with permissions `mode` at `path`, in place of a
+/// file or link there: written beside it, then renamed. Its time is now.
+pub fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Fault> {
+    let place = Place::of(path)?;
+    let mut beside = place.path.clone().into_os_string();
+    beside.push(".om-loop-new");
+    let write = || {
+        let mut file = File::create_new(&beside)?;
+        file.write_all(bytes)?;
+        file.set_permissions(Permissions::from_mode(mode))?;
+        fs::rename(&beside, &place.path)
+    };
+    write().map_err(|e| {
+        // Its own error is the one to report.
+        let _ = fs::remove_file(&beside);
+        fault("write", path, e)
+    })
+}
+
+/// Removes the file, link or empty directory at `path`.
+pub fn take_away(path: &Path, node: &Node) -> Result<(), Fault> {
+    let place = Place::of(path)?;
+    match node {
+        Node::Dir { .. } => fs::remove_dir(&place.path),
+        _ => fs::remove_file(&place.path),
+    }
+    .map_err(|e| fault("remove", path, e))
+}
+
+/// Makes the directory `path`.
+pub fn make_dir(path: &Path) -> Result<(), Fault> {
+    let place = Place::of(path)?;
+    fs::create_dir(&place.path).map_err(|e| fault("create", path, e))
+}
+
+/// The bytes of the files under `dir`, by their lengths alone.
+pub fn size(dir: &Path) -> Result<u64, Fault> {
+    let mut sum = 0;
+    for e in fs::read_dir(dir).map_err(|e| fault("list", dir, e))? {
+        let e = e.map_err(|e| fault("list", dir, e))?;
+        let meta = e.metadata().map_err(|x| fault("read", &e.path(), x))?;
+        sum += match meta.is_dir() {
+            true => size(&e.path())?,
+            false => meta.len(),
+        };
+    }
+    Ok(sum)
+}
+
+impl Tree {
+    /// Reads the tree under `root`.
+    pub fn read(root: &Path) -> Result<Tree, Fault> {
+        let mut tree = Tree::default();
+        tree.add(root, b"", &|_| None)?;
+        Ok(tree)
+    }
+
+    /// Adds what is in `root`, or the directory `root/under` and what is in
+    /// it when `under` is not empty.
+    /// `known` may give the node a path had before: a file whose length,
+    /// permissions and modification time are still that node's is taken to
+    /// be it and is not read.
+    pub fn add<'k>(
+        &mut self,
+        root: &Path,
+        under: &[u8],
+        known: &dyn Fn(&[u8]) -> Option<&'k Node>,
+    ) -> Result<(), Fault> {
+        let dir = at(root, under);
+        if !under.is_empty() {
+            let meta = fs::symlink_metadata(&dir).map_err(|e| fault("read", &dir, e))?;
+            self.0.insert(under.to_vec(), node_of(&dir, &meta, None)?);
+        }
+        let names = match fs::read_dir(&dir) {
+            Ok(names) => names,
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && !under.is_empty() => {
+                let why = "a directory that cannot be listed".to_string();
+                self.0.insert(under.to_vec(), Node::Odd(why));
+                return Ok(());
+            }
+            Err(e) => return Err(fault("list", &dir, e)),
+        };
+        for name in names {
+            let name = name.map_err(|e| fault("list", &dir, e))?.file_name();
+            let mut path = under.to_vec();
+            if !path.is_empty() {
+                path.push(b'/');
+            }
+            path.extend_from_slice(name.as_bytes());
+            let full = at(root, &path);
+            let meta = fs::symlink_metadata(&full).map_err(|e| fault("read", &full, e))?;
+            if meta.is_dir() {
+                self.add(root, &path, known)?;
+            } else {
+                let node = node_of(&full, &meta, known(&path))?;
+                self.0.insert(path, node);
+            }
+        }
+        Ok(())
+    }
+
+    /// The tree digest (the module text). A tree that holds a thing it
+    /// cannot carry has none.
+    pub fn digest(&self) -> Result<Digest32, String> {
+        let mut h = TREE_SCHEME.as_bytes().to_vec();
+        h.push(0);
+        let put = |h: &mut Vec<u8>, b: &[u8]| {
+            h.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            h.extend_from_slice(b);
+        };
+        for (path, node) in &self.0 {
+            match node {
+                Node::Dir { .. } => {
+                    h.push(b'd');
+                    put(&mut h, path);
+                }
+                Node::File { mode, sha256, .. } => {
+                    h.push(b'f');
+                    put(&mut h, path);
+                    h.push(u8::from(executable(*mode)));
+                    h.extend_from_slice(&sha256.0);
+                }
+                Node::Link(target) => {
+                    h.push(b'l');
+                    put(&mut h, path);
+                    put(&mut h, target);
+                }
+                Node::Odd(_) => return Err(self.odd().unwrap_or_default()),
+            }
+        }
+        Ok(sha256(&h))
+    }
+
+    /// The first entry a tree cannot carry, named.
+    pub fn odd(&self) -> Option<String> {
+        self.0.iter().find_map(|(path, node)| match node {
+            Node::Odd(why) => Some(format!("{} is {why}", String::from_utf8_lossy(path))),
+            _ => None,
+        })
+    }
+
+    /// The paths at which `after` is not the same as this tree, ascending.
+    pub fn differs<'a>(&'a self, after: &'a Tree) -> Vec<&'a [u8]> {
+        let gone = self.0.keys().filter(|p| !after.0.contains_key(*p));
+        let new = after
+            .0
+            .iter()
+            .filter(|(p, n)| !self.0.get(*p).is_some_and(|was| was.same(n)))
+            .map(|(p, _)| p);
+        let mut paths: Vec<&[u8]> = gone.chain(new).map(Vec::as_slice).collect();
+        paths.sort_unstable();
+        paths
+    }
+
+    /// This tree with what `after` changed at the paths `carry` names, and
+    /// nothing else; then the paths changed elsewhere, ascending. A new
+    /// directory on the way to a carried entry comes with it. `Err` says why
+    /// the two do not make a tree.
+    pub fn with_changes(
+        &self,
+        after: &Tree,
+        carry: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<(Tree, Vec<Vec<u8>>), String> {
+        let name = |path: &[u8]| String::from_utf8_lossy(path).into_owned();
+        let mut to = self.clone();
+        let mut left = Vec::new();
+        for path in self.differs(after) {
+            if !carry(path) {
+                left.push(path.to_vec());
+                continue;
+            }
+            let Some(node) = after.0.get(path) else {
+                to.0.remove(path);
+                continue;
+            };
+            to.0.insert(path.to_vec(), node.clone());
+            for dir in above(path) {
+                if !to.0.contains_key(dir) {
+                    if let Some(node) = after.0.get(dir) {
+                        to.0.insert(dir.to_vec(), node.clone());
+                    }
+                }
+            }
+        }
+        left.retain(|path| match (to.0.get(path), after.0.get(path)) {
+            (Some(a), Some(b)) => !a.same(b),
+            (a, b) => a.is_some() || b.is_some(),
+        });
+        for path in to.0.keys() {
+            let up = above(path).last();
+            if up.is_some_and(|d| !matches!(to.0.get(d), Some(Node::Dir { .. }))) {
+                let (path, up) = (name(path), name(up.unwrap_or_default()));
+                return Err(format!(
+                    "{path} needs the directory {up}, which is not one when only what is in \
+                     scope is carried over"
+                ));
+            }
+        }
+        Ok((to, left))
+    }
+
+    /// Makes the tree at `root`, which is this one, into `to`, whose new
+    /// files are under `from`. They get their permissions and the time now.
+    pub fn turn_into(&self, to: &Tree, from: &Path, root: &Path) -> Result<(), Fault> {
+        let paths = self.differs(to);
+        let is_file = |n: Option<&Node>| matches!(n, Some(Node::File { .. }));
+        for path in paths.iter().rev() {
+            let (was, is) = (self.0.get(*path), to.0.get(*path));
+            if let Some(node) = was.filter(|_| !(is_file(was) && is_file(is))) {
+                take_away(&at(root, path), node)?;
+            }
+        }
+        for path in paths {
+            let dst = at(root, path);
+            match to.0.get(path) {
+                None => {}
+                Some(Node::Dir { .. }) => make_dir(&dst)?,
+                Some(node) => copy_file(&at(from, path), &dst, node)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the tree under `to` from its files under `from`, each file
+    /// checked against the digest it was read with, with permissions and
+    /// times.
+    pub fn copy(&self, from: &Path, to: &Path) -> Result<(), Fault> {
+        for (path, node) in &self.0 {
+            let dst = at(to, path);
+            match node {
+                Node::Dir { .. } => make_dir(&dst)?,
+                Node::File { mtime, .. } => {
+                    copy_file(&at(from, path), &dst, node)?;
+                    set_mtime(&dst, *mtime)?;
+                }
+                Node::Link(target) => {
+                    std::os::unix::fs::symlink(OsStr::from_bytes(target), &dst)
+                        .map_err(|e| fault("make the link", &dst, e))?;
+                }
+                Node::Odd(_) => return Err(Fault::Io(self.odd().unwrap_or_default())),
+            }
+        }
+        // Children first: an entry made in a directory moves its time.
+        for (path, node) in self.0.iter().rev() {
+            if let Node::Dir { mode, mtime } = node {
+                let dst = at(to, path);
+                set_mtime(&dst, *mtime)?;
+                set_mode(&dst, *mode)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn node_of(full: &Path, meta: &Metadata, known: Option<&Node>) -> Result<Node, Fault> {
+    let mode = meta.permissions().mode() & 0o7777;
+    let mtime = meta.modified().map_err(|e| fault("read", full, e))?;
+    let kind = meta.file_type();
+    if kind.is_dir() {
+        return Ok(Node::Dir { mode, mtime });
+    }
+    if kind.is_symlink() {
+        let target = fs::read_link(full).map_err(|e| fault("read the link", full, e))?;
+        return Ok(Node::Link(target.as_os_str().as_bytes().to_vec()));
+    }
+    if !kind.is_file() {
+        let why = "neither a directory, a regular file nor a symbolic link";
+        return Ok(Node::Odd(why.to_string()));
+    }
+    if let Some(Node::File {
+        mode: m,
+        mtime: t,
+        len,
+        ..
+    }) = known
+    {
+        if (*m, *t, *len) == (mode, mtime, meta.len()) {
+            return Ok(known.cloned().expect("matched above"));
+        }
+    }
+    if File::open(full).is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) {
+        return Ok(Node::Odd("a file that cannot be read".to_string()));
+    }
+    let bytes = contents(full)?;
+    Ok(Node::File {
+        mode,
+        mtime,
+        len: bytes.len() as u64,
+        sha256: sha256(&bytes),
+    })
+}
+
+/// Copies one file, which must hold the bytes `node` says, with its
+/// permissions. Its time is now.
+pub fn copy_file(from: &Path, to: &Path, node: &Node) -> Result<(), Fault> {
+    let Node::File {
+        mode, sha256: want, ..
+    } = node
+    else {
+        let what = format!("{} is not a file to copy", from.display());
+        return Err(Fault::Io(what));
+    };
+    let bytes = contents(from)?;
+    if sha256(&bytes) != *want {
+        let what = format!("{} changed while it was copied", from.display());
+        return Err(Fault::Moved(what));
+    }
+    put(to, &bytes, *mode)
+}
+
+fn set_mode(path: &Path, mode: u32) -> Result<(), Fault> {
+    fs::set_permissions(path, Permissions::from_mode(mode))
+        .map_err(|e| fault("set the permissions of", path, e))
+}
+
+/// Works on a file with no write permission too: its owner may set times.
+fn set_mtime(path: &Path, mtime: SystemTime) -> Result<(), Fault> {
+    File::open(path)
+        .and_then(|f| f.set_modified(mtime))
+        .map_err(|e| fault("set the time of", path, e))
+}
+
+/// Removes a directory a script may have closed to its owner.
+pub fn remove(dir: &Path) -> Result<(), Fault> {
+    fn unlock(dir: &Path) {
+        // What cannot be opened is what the removal below names.
+        let _ = fs::set_permissions(dir, Permissions::from_mode(0o700));
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                unlock(&e.path());
+            }
+        }
+    }
+    if fs::remove_dir_all(dir).is_ok() {
+        return Ok(());
+    }
+    unlock(dir);
+    fs::remove_dir_all(dir).map_err(|e| fault("remove", dir, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("om-tree-{name}-{}", std::process::id()));
+        let _ = remove(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::canonicalize(d).unwrap()
+    }
+
+    /// A copy has the digest, the permissions and the times of its start; a
+    /// file that changed since it was read is refused.
+    #[test]
+    fn a_copy_is_the_tree_with_its_times() {
+        let d = tmp("copy");
+        let (from, to) = (d.join("from"), d.join("to"));
+        fs::create_dir_all(from.join("a/b")).unwrap();
+        fs::create_dir_all(from.join("empty")).unwrap();
+        fs::write(from.join("a/b/run"), "echo hi\n").unwrap();
+        fs::write(from.join("a-c"), "x").unwrap();
+        std::os::unix::fs::symlink("a/b/run", from.join("link")).unwrap();
+        set_mode(&from.join("a/b/run"), 0o555).unwrap();
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        for p in ["a/b/run", "a-c", "a/b", "a", "empty"] {
+            set_mtime(&from.join(p), old).unwrap();
+        }
+        let tree = Tree::read(&from).unwrap();
+        assert_eq!(size(&from).unwrap(), 9 + "a/b/run".len() as u64);
+        fs::create_dir(&to).unwrap();
+        tree.copy(&from, &to).unwrap();
+        let copy = Tree::read(&to).unwrap();
+        assert_eq!(copy.digest().unwrap(), tree.digest().unwrap());
+        assert!(tree.differs(&copy).is_empty());
+        for node in copy.0.values() {
+            match node {
+                Node::Dir { mtime, .. } | Node::File { mtime, .. } => assert_eq!(*mtime, old),
+                Node::Link(target) => assert_eq!(target, b"a/b/run"),
+                Node::Odd(why) => panic!("{why}"),
+            }
+        }
+        let mode = fs::metadata(to.join("a/b/run")).unwrap().permissions();
+        assert_eq!(mode.mode() & 0o777, 0o555);
+
+        fs::write(from.join("a-c"), "y").unwrap();
+        fs::create_dir(d.join("late")).unwrap();
+        let e = tree.copy(&from, &d.join("late")).unwrap_err();
+        assert!(matches!(&e, Fault::Moved(_)), "{e}");
+        assert!(e.to_string().contains("a-c changed while"), "{e}");
+        remove(&d).unwrap();
+    }
+
+    /// What differs is by contents, kind and the execute bit, never by time.
+    #[test]
+    fn trees_differ_by_what_they_hold() {
+        let d = tmp("differs");
+        for p in ["same", "touched", "edited", "gone", "mode"] {
+            fs::write(d.join(p), "x").unwrap();
+        }
+        let before = Tree::read(&d).unwrap();
+        set_mtime(&d.join("touched"), SystemTime::UNIX_EPOCH).unwrap();
+        fs::write(d.join("edited"), "y").unwrap();
+        fs::remove_file(d.join("gone")).unwrap();
+        fs::create_dir(d.join("gone")).unwrap();
+        set_mode(&d.join("mode"), 0o755).unwrap();
+        fs::write(d.join("new"), "").unwrap();
+        let mut after = Tree::default();
+        after.add(&d, b"", &|p| before.0.get(p)).unwrap();
+        let paths = before.differs(&after);
+        assert_eq!(paths, [&b"edited"[..], b"gone", b"mode", b"new"]);
+        assert_ne!(before.digest().unwrap(), after.digest().unwrap());
+
+        let made = std::process::Command::new("mkfifo")
+            .arg(d.join("pipe"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let odd = Tree::read(&d).unwrap();
+        let e = odd.digest().unwrap_err();
+        assert!(e.starts_with("pipe is neither"), "{e}");
+        remove(&d).unwrap();
+    }
+
+    /// A directory replaced by a link out of the tree: nothing is read from
+    /// where it leads, and nothing is written or removed there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_link_in_place_of_a_directory_is_not_followed() {
+        let d = tmp("link");
+        let (tree, out) = (d.join("tree"), d.join("out"));
+        for dir in [&tree, &out] {
+            fs::create_dir(dir).unwrap();
+        }
+        fs::write(out.join("f"), "x").unwrap();
+        std::os::unix::fs::symlink(&out, tree.join("a")).unwrap();
+        let (f, new) = (tree.join("a/f"), tree.join("a/new"));
+        let node = Tree::read(&out).unwrap().0.remove(&b"f"[..]).unwrap();
+        let moved = |r: Result<(), Fault>| assert!(matches!(r, Err(Fault::Moved(_))), "{r:?}");
+        moved(contents(&f).map(drop));
+        moved(put(&f, b"y", 0o644));
+        moved(put(&new, b"y", 0o644));
+        moved(make_dir(&new));
+        moved(take_away(&f, &node));
+        moved(copy_file(&f, &tree.join("g"), &node));
+        assert_eq!(fs::read(out.join("f")).unwrap(), b"x");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 1);
+        // The last name itself: a link there is replaced, not followed.
+        std::os::unix::fs::symlink(out.join("f"), tree.join("l")).unwrap();
+        put(&tree.join("l"), b"z", 0o600).unwrap();
+        assert_eq!(fs::read(tree.join("l")).unwrap(), b"z");
+        assert_eq!(fs::read(out.join("f")).unwrap(), b"x");
+        remove(&d).unwrap();
+    }
+}
