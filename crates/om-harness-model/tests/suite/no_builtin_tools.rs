@@ -147,29 +147,27 @@ fn only_the_mcp_tools_are_offered_and_a_finish_call_is_refused_as_unknown() {
         vec!["You are a careful assistant. Use the tools by making tool calls. A reply with no tool call is your answer to the user's current message and hands the turn back; the user's next message, if there is one, follows it."]
     );
     assert_eq!(messages(&peer, 1, "user"), vec![TASK]);
-    // The finish call's result is the refusal every unknown name gets, and
-    // the session went on: request 2 follows it.
-    assert_eq!(
-        messages(&peer, 2, "tool"),
-        vec!["refused: no tool of this name is offered in this run (tool=\"finish\")"]
-    );
+    // The finish call names no tool, so it is no call: the model is told, and
+    // the session went on (request 2 follows it).
+    assert!(messages(&peer, 2, "tool").is_empty());
+    let told = &messages(&peer, 2, "user")[1];
+    assert!(told.contains("\"finish\" is not a tool you have"), "{told}");
     // The second user turn followed the first text reply.
-    assert_eq!(messages(&peer, 4, "user"), vec![TASK, SECOND]);
-    assert_eq!(
-        messages(&peer, 5, "tool")[2],
-        "refused: no tool of this name is offered in this run (tool=\"shell\")"
-    );
+    assert_eq!(messages(&peer, 4, "user"), vec![TASK, told, SECOND]);
+    assert_eq!(messages(&peer, 5, "tool").len(), 1);
+    let told = messages(&peer, 5, "user").pop().unwrap();
+    assert!(told.contains("\"shell\" is not a tool you have"), "{told}");
     assert!(!out.join("work").join("ran-anyway").exists());
     // The MCP server ran in DIR/work, which is still made.
     let work = std::fs::canonicalize(out.join("work")).unwrap();
     assert!(
-        messages(&peer, 6, "tool")[3].contains(work.to_str().unwrap()),
+        messages(&peer, 6, "tool")[1].contains(work.to_str().unwrap()),
         "{:?}",
         messages(&peer, 6, "tool")
     );
 
     let (plan, log) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[18, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     assert!(plan.parts().policy.live.unwrap().read_before_end);
     assert!(plan.tool(b"finish").is_none() && plan.tool(b"shell").is_none());
     let names: Vec<&[u8]> = plan
@@ -265,7 +263,7 @@ fn without_the_option_the_same_finish_call_ends_the_session() {
     assert!(!text.contains("builtin_tools:"), "{text}");
     assert_eq!(offered(&peer, 1), vec!["finish", "shell", "echo"]);
     let (plan, _) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[12, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     assert!(!plan.parts().policy.turns.as_ref().unwrap().no_finish);
 }
 
@@ -307,7 +305,7 @@ fn a_turn_tool_and_a_later_tool_stand_beside_the_option() {
     assert_eq!(offered(&peer, 2), vec!["echo", "args"]);
     assert_eq!(offered(&peer, 3), vec!["echo", "args"]);
     let (plan, _) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[18, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     let policy = plan.parts().policy.turns.as_ref().unwrap();
     assert!(matches!(policy.source, TurnSource::Port { .. }));
     assert_eq!(policy.later_tools.len(), 1);
@@ -502,7 +500,7 @@ fn session_flags(dir: &TempDir, rest: &[&str]) -> Vec<String> {
 }
 
 /// Packet HAR-WALL-END: `--pre-wall-read-plan` beside `--no-builtin-tools`
-/// writes the version 17 plan of before: the default command line's plan
+/// writes the version 17 plan of before: the plan of `--pre-typed-calls`
 /// (version 18) is that plan's bytes with the version 18 and one byte
 /// more, the model end, and nothing else differs; the version 17 plan's
 /// live policy does not read before the end, and its `run.txt` holds the
@@ -515,7 +513,10 @@ fn the_pre_wall_read_plan_is_the_version_17_plan_of_before() {
     let dir = TempDir::new("no-builtin-pre-wall");
     let task = task_file(&dir);
     let mut plans = Vec::new();
-    for (name, rest) in [("now", &[][..]), ("before", &["--pre-wall-read-plan"][..])] {
+    for (name, rest) in [
+        ("now", &["--pre-typed-calls"][..]),
+        ("before", &["--pre-wall-read-plan"][..]),
+    ] {
         let peer = Peer::start(&["text\tfirst answer", "text\tsecond answer"]);
         // The same folder both times: the plan's grant binds the MCP
         // server's working directory, which is in it.
@@ -778,6 +779,7 @@ fn a_command_line_without_the_option_writes_the_plan_of_the_build_before() {
         let mut old = flags.to_vec();
         old.push("--pre-pipefail-shell");
         old.push("--unjailed-shell");
+        old.push("--pre-typed-calls");
         ok(&om_loop(&peer, &out, &task, &old));
         let bytes = std::fs::read(out.join("plan.bin")).unwrap();
         assert_eq!(
