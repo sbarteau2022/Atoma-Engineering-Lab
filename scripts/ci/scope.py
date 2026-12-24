@@ -25,10 +25,21 @@ reaches it through the lock's dependency lists, at either end. Names are matched
 select more. A lock that does not parse, or a change outside its package list, still selects everything. A patched
 package under third_party/ counts as a changed package of that name.
 
+The workspace manifest (2026-12-24, ONE_MIND §3.3.1): the root Cargo.toml used to select everything, so every pull
+request that added a crate ran every test at every push. Now it is read at both ends: when the two differ only in
+members added to the workspace, the new members are touched; a change of text that changes no value touches no
+crate. Either way the crates that read a Cargo.toml are selected, as for any file a crate reads (below): tests read
+the root manifest and each member's as text (om-drive's check that no manifest turns its test seam on, om-code's
+own manifest reader over this repository), and a new member is a manifest they have not seen. A member removed, any
+other difference (a profile, a lint, the resolver, `exclude`; values are compared with their types, so `debug = 1`
+is not `debug = true`), a member that is no crate under crates/, or a manifest that is not a table of values at
+either end still selects everything.
+
 Files crates read (audit, 2026-12-23): a changed file selects every crate that names it, or that joins paths onto a
-directory holding it, whatever part of the tree it is in. Two readers are left to the nightly run by choice:
-om-code's parse of every tracked .rs file, and the feature builds of om-harness-model when only a crate under it
-changed.
+directory holding it, whatever part of the tree it is in. Three readers are left to the nightly run by choice:
+om-code's parse of every tracked .rs file, the feature builds of om-harness-model when only a crate under it
+changed, and the tests that walk crates/ and read every member's manifest (the two named above) when a crate's own
+Cargo.toml changes and the root manifest does not.
 
 Provenance: written in this repository (2026-12-22).
 """
@@ -141,6 +152,31 @@ def lock_touched(root, base, members, patched=frozenset()):
     return touched
 
 
+def manifest_added(root, base, crates):
+    """Workspace crates the root Cargo.toml adds as members between `base` and HEAD, when that is all it changes.
+
+    None means "cannot tell" or "something else changed": the caller then selects everything."""
+    def read(rev):
+        r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:Cargo.toml"], capture_output=True)
+        try:
+            data = tomllib.loads(r.stdout.decode()) if r.returncode == 0 else None
+        except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+            return None
+        table = data.get("workspace") if isinstance(data, dict) else None
+        members = table.get("members") if isinstance(table, dict) else None
+        if not isinstance(members, list) or not all(isinstance(m, str) for m in members):
+            return None
+        rest = {**data, "workspace": {k: v for k, v in table.items() if k != "members"}}
+        # As text, so that a value keeps its type: to Python 1 == True, and to cargo `debug = 1` is not `debug = true`.
+        return set(members), json.dumps(rest, sort_keys=True, default=repr)
+    old, new = read(base), read("HEAD")
+    if old is None or new is None or old[1] != new[1] or old[0] - new[0]:
+        return None
+    by_folder = {where: name for name, (where, _) in crates.items()}
+    added = {by_folder.get(member.rstrip("/") + "/") for member in new[0] - old[0]}
+    return None if None in added else added
+
+
 def pinned(root, rev):
     """The line of MLX_PIN at a commit."""
     r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{MLX_PIN[0]}"], capture_output=True, text=True)
@@ -157,7 +193,7 @@ def package_of(root, path):
 
 def scope(root, changed, base=None):
     crates = workspace(root)
-    touched, read, patched, native, suites, lock, why = set(), set(), set(), False, False, False, None
+    touched, read, patched, native, suites, lock, manifest, why = set(), set(), set(), False, False, False, False, None
     for path in changed:
         owner = next((c for c, (where, _) in crates.items() if path.startswith(where)), None)
         suites |= path.startswith("native/") or path in NATIVE_INPUTS
@@ -171,6 +207,9 @@ def scope(root, changed, base=None):
             native = True
         elif path == "Cargo.lock":
             lock = True
+        elif path == "Cargo.toml":
+            manifest = True
+            read |= readers(root, crates, path)
         elif path.startswith("scripts/ci/"):
             why = why or path
         elif path.startswith("third_party/") and path.count("/") > 1:
@@ -181,8 +220,14 @@ def scope(root, changed, base=None):
             native |= path.startswith(PARITY)
             if not LIVING.match(path):
                 read |= readers(root, crates, path)
-        else:  # the workspace manifest, the workflows, a deleted crate, anything new
+        else:  # the workflows, a deleted crate, anything new
             why = why or path
+    if manifest and not why:
+        added = manifest_added(root, base, crates) if base is not None else None
+        if added is None:
+            why = "Cargo.toml"
+        else:
+            touched |= added
     if (lock or patched) and not why:
         locked = lock_touched(root, base, crates.keys(), frozenset(patched)) if base is not None else None
         if locked is None:

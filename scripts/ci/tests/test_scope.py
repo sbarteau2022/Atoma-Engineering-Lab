@@ -216,6 +216,122 @@ checksum = "dd"
             _, crates, full = self.lock_change(old, new)
             self.assertEqual((crates, full), (sorted(CRATES), "true"), new)
 
+    MANIFEST = """[workspace]
+members = [
+    "crates/om-ir",
+    "crates/om-engine-sys",
+    "crates/om-core",
+    "crates/om-server",
+    "crates/om-mind",
+]
+exclude = ["third_party"]
+resolver = "2"
+
+[profile.dev.package.sha2]
+opt-level = 1
+"""
+
+    def manifest_change(self, old, new, also=None):
+        """Scope of a commit that rewrites the workspace manifest (`old` to `new`), with the files in `also`."""
+        file = self.root / "Cargo.toml"
+        if not file.exists() or file.read_text() != self.MANIFEST:
+            self.put("Cargo.toml", self.MANIFEST)
+            self.commit()
+        self.assertIn(old, self.MANIFEST)
+        self.put("Cargo.toml", self.MANIFEST.replace(old, new, 1))
+        for path, text in (also or {}).items():
+            self.put(path, text)
+        self.commit()
+        r, out = self.run_script("--base", "HEAD^1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(out["touched"]), json.loads(out["crates"]), out["full"]
+
+    ADD_BENCH = ('    "crates/om-mind",\n', '    "crates/om-mind",\n    "crates/om-bench",\n')
+
+    def test_a_new_crate_with_its_member_line_is_a_scoped_change(self):
+        # As a pull request adds a crate: its files, the member line, and om-mind starts to use it. The crate and its
+        # user are touched by their own files here; what this holds is that the manifest no longer selects everything.
+        new = {"crates/om-new/Cargo.toml": '[package]\nname = "om-new"\n[dependencies]\nom-ir = { path = "../om-ir" }\n',
+               "crates/om-new/src/lib.rs": "",
+               "crates/om-mind/Cargo.toml": '[package]\nname = "om-mind"\n[dependencies]\nom-new = { path = "../om-new" }\n'}
+        got = self.manifest_change('    "crates/om-mind",\n', '    "crates/om-mind",\n    "crates/om-new",\n', new)
+        self.assertEqual(got, (["om-mind", "om-new"], ["om-mind", "om-new"], "false"))
+
+    def test_a_member_added_goes_with_what_the_lock_and_a_patched_package_touch(self):
+        # A pull request that adds a member changes the lock too: both rules run, and neither stops the other.
+        self.put("Cargo.lock", self.LOCK)
+        self.put("third_party/surrealdb-2.0.0/Cargo.toml", '[package]\nname = "surrealdb"\n')
+        self.commit()
+        bumped = {"Cargo.lock": self.LOCK.replace('checksum = "bb"', 'checksum = "b2"')}  # under serde: om-server
+        self.assertEqual(self.manifest_change(*self.ADD_BENCH, bumped), (["om-bench", "om-server"], ["om-bench", "om-server"], "false"))
+        self.put("Cargo.lock", self.LOCK)
+        self.commit()
+        patched = {"third_party/surrealdb-2.0.0/src/lib.rs": "x"}
+        self.assertEqual(self.manifest_change(*self.ADD_BENCH, patched), (["om-bench", "om-mind"], ["om-bench", "om-mind"], "false"))
+        for also in ({"Cargo.lock": self.LOCK.replace("version = 4", "version = 5")},   # a lock no rule reads
+                     {"Cargo.lock": self.LOCK.replace('[[package]]\nname = "cc"', '[[package]\nname = "cc"')}):
+            _, crates, full = self.manifest_change(*self.ADD_BENCH, also)
+            self.assertEqual((crates, full), (sorted(CRATES), "true"), also)
+
+    def test_a_crate_that_reads_the_workspace_manifest_is_selected_when_it_changes(self):
+        # om-mind's test opens the root manifest: whatever the change to it, that test runs.
+        self.put("crates/om-mind/tests/seam.rs", 'let root = dir.join("../../Cargo.toml");\n')
+        self.commit()
+        self.assertEqual(self.manifest_change('resolver = "2"', 'resolver = "2" # the same value'), ([], ["om-mind"], "false"))
+        self.assertEqual(self.manifest_change(*self.ADD_BENCH), (["om-bench"], ["om-bench", "om-mind"], "false"))
+
+    def test_a_crate_that_becomes_a_member_is_touched_though_no_file_of_it_changed(self):
+        # om-bench is under crates/ and was no member: nothing but the manifest names it in this change.
+        got = self.manifest_change('    "crates/om-mind",\n', '    "crates/om-mind",\n    "crates/om-bench/",\n')
+        self.assertEqual(got, (["om-bench"], ["om-bench"], "false"))
+
+    def test_a_manifest_whose_values_are_the_same_selects_no_crate(self):
+        for old, new in (('resolver = "2"', 'resolver = "2" # the same value'),
+                         ('    "crates/om-ir",\n    "crates/om-engine-sys",\n', '    "crates/om-engine-sys",\n    "crates/om-ir",\n')):
+            self.assertEqual(self.manifest_change(old, new), ([], [], "false"), new)
+
+    def test_any_other_change_to_the_workspace_manifest_selects_everything(self):
+        for old, new in (("opt-level = 1", "opt-level = 2"),                       # a profile
+                         ('resolver = "2"', 'resolver = "1"'),
+                         ('exclude = ["third_party"]', 'exclude = []'),
+                         ('    "crates/om-mind",\n', ''),                          # a member removed
+                         ('    "crates/om-mind",\n', '    "crates/om-mind",\n    "tools/elsewhere",\n'),  # no crate here
+                         ('    "crates/om-mind",\n', '    "crates/om-mind",\n    "crates/*",\n'),
+                         ('resolver = "2"', 'resolver = "2"\n\n[patch.crates-io]\nserde = { path = "x" }'),
+                         ('[workspace]', '[workspace'),                             # does not parse
+                         ('members = [', 'members = "crates/om-ir"\nold = ['),    # members is no list
+                         ("opt-level = 1", "opt-level = true"),                     # equal to Python, not to cargo
+                         ("opt-level = 1", "opt-level = 1.0"),
+                         ):
+            _, crates, full = self.manifest_change(old, new)
+            self.assertEqual((crates, full), (sorted(CRATES), "true"), new)
+
+    def test_a_manifest_the_rule_cannot_read_selects_everything_at_either_end(self):
+        # The same unreadable members at both ends, and only a comment between them: "nothing changed" is not known.
+        for members in ('members = "crates/om-ir"', 'members = ["crates/om-ir", 1]', ''):
+            self.put("Cargo.toml", f"[workspace]\n{members}\n")
+            self.commit()
+            self.put("Cargo.toml", f"[workspace]\n{members}\n# a comment\n")
+            self.commit()
+            r, out = self.run_script("--base", "HEAD^1")
+            self.assertEqual((r.returncode, out.get("full")), (0, "true"), members + r.stderr)
+        # No table under `workspace`, and bytes that are no text: everything, not a failed scope job.
+        for body in (b"workspace = 1\n", self.MANIFEST.encode() + b"# caf\xe9\n"):
+            self.put("Cargo.toml", self.MANIFEST)
+            self.commit()
+            (self.root / "Cargo.toml").write_bytes(body)
+            self.commit()
+            r, out = self.run_script("--base", "HEAD^1")
+            self.assertEqual((r.returncode, out.get("full")), (0, "true"), repr(body) + r.stderr)
+
+    def test_a_manifest_that_is_new_or_goes_with_an_unnamed_path_selects_everything(self):
+        self.put("Cargo.toml", self.MANIFEST)
+        self.commit()
+        _, out = self.run_script("--base", "HEAD^1")
+        self.assertEqual(out["full"], "true")
+        _, crates, full = self.manifest_change('resolver = "2"', 'resolver = "2" # same', {"new-place/file": "x"})
+        self.assertEqual((crates, full), (sorted(CRATES), "true"))
+
     def test_a_deleted_crate_selects_everything(self):
         self.git("rm", "-rq", "crates/om-mind")
         self.commit()
