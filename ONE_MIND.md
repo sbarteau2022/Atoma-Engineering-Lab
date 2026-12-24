@@ -6696,15 +6696,15 @@ These are bounds, not results. One finding decides the design: of the 137 repeat
 | H7 | `a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record` | The second attempt answers for the first (its goal, its last gate row, the finish that was not accepted); the carried slice is checked again; a slice from an attempt that was not governed is refused before anything is written |
 | H8 | the dispatch, kit and gate suites, unchanged | Pass. One thing did change for every dispatch: OUT is closed to other accounts (mode 0700), since it holds the whole workspace |
 | H9 | `a_record_without_contracts_is_refused_by_name` | Refused, saying to dispatch again. None is on file |
-| Reach | same as H1 | A child whose shell writes and removes the base copy, its contract, its brief and the governed record changes none of them: the jail holds. A governed template with `--unjailed-shell` or a checker of its own is refused |
+| Reach | same as H1 | A child whose shell writes and removes the base copy, its contract, its brief and the governed record changes none of them: the jail holds. A governed template with `--unjailed-shell` or a checker of its own is refused. HARDEN-1's `--networked-shell` and `--jail-v1-shell` are to be refused the same way by whichever of the two lands second |
 
-`om-harness`, `om-code` and `om-harness-model`: 1,153 passed, 0 failed before the last two tests were widened; clippy (1.100) with warnings denied and fmt clean.
+`om-contract`, `om-code`, `om-coord` and `om-harness-model`: 476 passed, 0 failed, 3 ignored (two need a model endpoint, one is the slow compiler check of the graph); clippy (1.100) with warnings denied and fmt clean.
 
-**The layers, one switched off at a time** (`evidence/review/govern-2-audit.txt`). With the child's checker passing everything (L1) the dispatcher fails the slice. With the dispatcher taking everything as well (L2) the governed record refuses to close, and there is nothing to review. With only the dispatcher's check off (D1) no test fails, which is what a layer with another before it looks like; it is listed as not caught.
+**The layers, one switched off at a time** (`evidence/review/govern-2-audit.txt`: 47 planted faults, 46 caught). With the child's checker passing everything (L1) the dispatcher fails the slice. With the dispatcher taking everything as well (L2) the governed record refuses to close, and there is nothing to review. With only the dispatcher's check off (D1) no test fails, which is what a layer with another before it looks like; it is the one listed as not caught.
 
 **What it does not show.**
 
-- *Whether a model can do it.* The replies are scripted. How many finishes a real model needs, and what share of slices it gets through, is not measured; a place count too large for one child is refused only by the child's budgets. This is the first thing owed.
+- *Whether a model can do it.* The replies are scripted. How many finishes a real model needs, and what share of slices it gets through, is not measured; a slice with more places than one child can answer is not refused beforehand, it runs into its budgets. This is the first thing owed.
 - That a reason is right (§3.6.5). The points put the ones that matter in front of a second party.
 - Who the second party is. Reviewers are declared names, as in GOVERN-1, until keys exist (SEC-5).
 - What uses a file where there is no graph. The reviewer is told that nobody looked. The reader still does not take workspace members given by a glob or dependencies inherited from the workspace, which are common; such a tree is held file by file until it does.
@@ -6724,7 +6724,7 @@ These are bounds, not results. One finding decides the design: of the 137 repeat
 
 The tenant comes first in that order: six of the seven rows need to know whose it is. That is packet SEC-2T, to be written by the thread that holds the security layer (§8.4.48, HARDEN-1); this packet builds none of it.
 
-**Size.** About 1,900 changed lines outside tests, over §8.2's 400: `handback.rs` 760 before its tests, `govern.rs` 330, `dispatch.rs` 240, `om-code` 230, `om-loop`'s options 90. The split, if the reviewer wants one: the shared check and the root package first (`om-code`, `om-harness`), the run option second, the dispatcher and the record third.
+**Size.** About 1,970 changed lines outside tests and 1,320 of tests, over §8.2's 400: `handback.rs` 820, `govern.rs` 440, `om-code` 320, `dispatch.rs` 260, `om-loop`'s options 90. The split, if the reviewer wants one: the shared check and the root package first (`om-code`, `om-contract`), the run option second, the dispatcher and the record third.
 
 **Review.** None yet. R15: the builder wrote the audit, and somebody else reads this before it lands.
 

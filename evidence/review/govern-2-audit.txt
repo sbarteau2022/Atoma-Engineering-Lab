@@ -1,0 +1,157 @@
+GOVERN-2: planted-fault audit, by the builder (2026-12-24)
+==========================================================
+
+Packet GOVERN-2, ONE_MIND.md section 8.4.49. Planted on 81bbc014, the merge of
+submit/why-1-bound-contract (with main d05a15fb) into submit/govern-2-handback.
+Nobody but the builder ran this. It is not an independent review.
+
+Method. Each row is planted in the source by exact text replacement, alone, in a worktree of
+its own with a build folder of its own; the scoped tests are run; the file is restored. A
+fault is caught when a test fails and the build did not break. The first binary that fails
+ends the row, so it names one test where several may fail.
+
+  cargo test -p om-harness-model --lib -- govern handback kit::
+  cargo test -p om-harness-model --test suite -- govern
+  cargo test -p om-code --test suite -- contract:: link::
+
+Result. B0 plants nothing and every test passes. 47 faults: 46 caught, 1 not (D1).
+
+A first round was run while the code was written. Six faults were not caught then, and each
+got a test: a file read as it is now and not as the manifest has it (H04), a run under
+another checker (H05), the failed run left out of the next contract (H13), the finding that
+issues the contract again (H15), a claim changed while the children ran (G11), a kit review
+that rules on points (K01). Some rows of that round were run on a build folder shared with
+another worktree, which linked a broken library into both; those are not used here.
+
+The layers, one after the other
+-------------------------------
+A child ends with a sentence instead of a handback, or with one that is wrong.
+
+  nothing off   the child's own checker refuses the finish and shows what is wrong; the run
+                goes on, and here ends without a handback: the slice fails, nothing merges
+  L1            the child's checker passes everything. The dispatcher:
+                  slice packet-a: failed at=handback cause=2 points of the handback are
+                  wrong: harness.contract: need `om-handback ...`
+  L2            and the dispatcher takes everything too. The governed record:
+                  om-loop dispatch: the governed record: slice packet-b: 2 points of the
+                  handback are wrong: harness.contract: need `om-handback ...`
+                It stays open at its claim, so there is nothing to review or to integrate.
+  D1            only the dispatcher takes everything. No test fails: the child's checker
+                stands before it and the record behind it. This is not caught, and a check
+                that is never needed while the others hold cannot be seen to be missing.
+
+All three call one checker (handback::answer). A fault in it is a fault in each; rows H01 to
+H06 and C01 to C06 are of that checker. What does not depend on it is the second party who
+rules on the points (G01 to G04).
+
+Rows
+----
+B0  no fault
+     no test fails
+L1  the child's checker passes everything
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+L2  and the dispatcher takes everything too
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+D1  the dispatcher takes everything, alone
+     NOT CAUGHT
+H01 a contract is not issued again over what changed
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+H02 a handback of the first contract is taken for the second
+     caught by a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point
+H03 the issued contract is not held against the base
+     caught by a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point
+H04 a file is read as it is now, not as the manifest has it
+     caught by a_tree_is_only_what_its_manifest_holds
+H17 a file that changed under the reader is a tree without a graph
+     caught by a_tree_is_only_what_its_manifest_holds
+H05 a run under another checker is read for its handback
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+H06 a child that breaks the graph is taken file by file
+     caught by a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point
+H07 a missing graph leaves no point
+     caught by governed_work_needs_frozen_predictions_and_an_independent_accept_to_land
+H08 crossings leave no point
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+H09 an untouched symbol leaves no point
+     caught by named_symbols_a_symbol_left_alone_and_a_bound_that_goes_on
+H10 a bound leaves no point
+     caught by named_symbols_a_symbol_left_alone_and_a_bound_that_goes_on
+H11 a prediction nobody takes up leaves no point
+     caught by named_symbols_a_symbol_left_alone_and_a_bound_that_goes_on
+H12 a bound that goes on is not carried
+     caught by named_symbols_a_symbol_left_alone_and_a_bound_that_goes_on
+H13 the failed run is no context
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+H14 the brief holds lines the harness reads as its own
+     caught by a_brief_holds_no_line_the_harness_reads_as_its_own
+H15 the findings do not show the contract again
+     caught by a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point
+H16 the table starts at the wrong place
+     caught by a_table_is_shown_in_parts_that_leave_nothing_out
+P01 the template may give a checker of its own
+     caught by what_would_let_a_child_out_of_its_contract_is_refused_before_it_starts
+P02 a governed child's shell may leave the jail
+     caught by what_would_let_a_child_out_of_its_contract_is_refused_before_it_starts
+P03 a child is not told it answers for a contract
+     caught by governed_work_needs_frozen_predictions_and_an_independent_accept_to_land
+P04 the claim binds no contract
+     caught by governed_work_needs_frozen_predictions_and_an_independent_accept_to_land
+P05 a carried slice is issued a new contract
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+P06 a retried slice is not told of the attempt
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+G01 an accept may be silent on a point
+     caught by an_accept_rules_on_every_point_and_on_nothing_else
+G02 an accept may leave a point open
+     caught by an_accept_rules_on_every_point_and_on_nothing_else
+G03 a review may rule on a point nobody left
+     caught by an_accept_rules_on_every_point_and_on_nothing_else
+G04 a point is ruled on without a reason
+     caught by an_accept_rules_on_every_point_and_on_nothing_else
+G05 the dispatched entry is not made again
+     caught by a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point
+G06 a stored contract is not held to its digest
+     caught by a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point
+G07 a record without contracts is read
+     caught by a_record_without_contracts_is_refused_by_name
+G08 a slice is carried from an ungoverned attempt
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+G09 the integration forgets the bounds that go on
+     caught by named_symbols_a_symbol_left_alone_and_a_bound_that_goes_on
+G10 verify does not ask for them
+     caught by named_symbols_a_symbol_left_alone_and_a_bound_that_goes_on
+G11 the claim is not held to what was begun with
+     caught by a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point
+G12 a review entry does not bind its rulings
+     caught by governed_work_needs_frozen_predictions_and_an_independent_accept_to_land
+K01 a kit review may rule on points
+     caught by the_review_rules_refuse_self_approval_and_an_unfinished_accept
+C01 a moved place is no crossing
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+C02 a caller a sibling added is no crossing
+     caught by what_a_sibling_changes_under_an_answer_is_a_crossing
+C03 a name taken away is not looked for
+     caught by what_a_sibling_changes_under_an_answer_is_a_crossing
+C04 any line of a file outside symbols crosses
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+C05 the contract grows with what it names already
+     caught by the_contract_grows_with_what_was_changed
+C06 nothing changed and no bound, for whole files
+     caught by the_contract_grows_with_what_was_changed
+R01 the root package is no member
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
+R02 its files are nobody's
+     caught by
+     a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record
