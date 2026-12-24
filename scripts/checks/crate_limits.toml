@@ -80,9 +80,10 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # Packet CIRC-2, 2026-12-24: 19400 -> 19600 for atom_store.rs and `recall-store --atoms` (the mind's exported atoms
 # read through the served tokenizer into a named recall store).
 # Packet SEC-1, 2026-12-24: 19600 -> 21800 for auth.rs and the gate's flags: the one decision in front of every route
-# has to be in the crate whose routes it stands before.
+# has to be in the crate whose routes it stands before. Packet XPORT-1, the same day: 21800 -> 22500 for limits.rs and
+# intake.rs, the edge's limits as one record and the budget a body is read under.
 [om-server]
-src_lines = 21800
+src_lines = 22500
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
