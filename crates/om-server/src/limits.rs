@@ -167,7 +167,7 @@ impl std::error::Error for LimitRefusal {}
 impl EdgeLimits {
     /// The record the binary runs with. Streams per connection stay at the
     /// 256 they had: the card proposes 64, which is the owner's to say
-    /// (ONE_MIND.md §8.4.42).
+    /// (ONE_MIND.md §8.4.46).
     pub const STATED: EdgeLimits = EdgeLimits {
         max_connections: 256,
         h1_header_read_timeout: Duration::from_secs(10),

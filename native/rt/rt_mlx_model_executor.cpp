@@ -2725,9 +2725,13 @@ private:
     // Freezes at load what every FX step reads: each matrix's row exponents, each attention layer's RoPE table,
     // scale and FX K/V slot, each gated-delta layer's frozen integers. A refusal names the layer and the tensor.
     void fx_freeze() {
-        if (s_->device == mx::Device(mx::Device::gpu) && !rt::kMlxMetal)
+        // The FX kernel bodies launch on Metal and, through rt::gpu_kernel, on MLX CUDA (rt_mlx_kernel.h); any
+        // other GPU has no launcher.
+#if !defined(__APPLE__) && !defined(RT_MLX_DEVICE_CUDA)
+        if (s_->device == mx::Device(mx::Device::gpu))
             fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no launcher for the FX kernel bodies on this "
-                                      "build's GPU (MLX CUDA); build with OM_MLX_DEVICE=cpu to run the twins"));
+                                      "build's GPU; build with OM_MLX_DEVICE=cuda (CUDA kernels) or cpu (the twins)"));
+#endif
         fx_eps_ = f32_bits(cfg_.norm_eps);
         if (!rt::fx_eps_ok(fx_eps_))
             fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED cannot take norm_eps: not a positive normal float32")
