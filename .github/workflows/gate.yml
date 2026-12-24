@@ -248,6 +248,12 @@ jobs:
           cargo build --package om-harness-model --bin om-loop
           python3 -I -B scripts/checks/ts_types.py target/debug/om-loop
 
+      # Packet EDGE-6 (ONE_MIND.md 3.4.2.1): the same compiler takes every value
+      # the app edge writes and refuses the bodies its reader refuses for shape.
+      - name: TypeScript 7.1 beta and the app edge agree on the view types
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-ares')
+        run: python3 -I -B scripts/checks/ts_views.py
+
       - name: om-freeze verify
         run: cargo run --quiet --package om-freeze -- verify
 

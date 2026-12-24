@@ -48,7 +48,9 @@ dependents = ["om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-dri
 
 [om-json]
 src_lines = 900
-dependents = ["om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+# + om-ares, packet EDGE-6, 2026-12-24: the app edge reads request bodies and writes its views through the
+# strict reader and writer, as every other edge crate does (ONE_MIND.md §3.4.2.1).
 
 [om-regulator]
 src_lines = 14600

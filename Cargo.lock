@@ -3515,6 +3515,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-ares"
+version = "0.1.0"
+dependencies = [
+ "om-json",
+ "ts-rs",
+]
+
+[[package]]
 name = "om-bench"
 version = "0.1.0"
 dependencies = [

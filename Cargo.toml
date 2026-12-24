@@ -33,6 +33,7 @@ members = [
     "crates/om-mind",
     "crates/om-ple",
     "crates/om-seal",
+    "crates/om-ares",
 ]
 exclude = ["third_party"]
 resolver = "2"
