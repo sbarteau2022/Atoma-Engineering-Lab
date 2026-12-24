@@ -1,0 +1,156 @@
+om-contract v1
+packet SEC-1
+base c8267477
+graph dc26ea0e385d33b21ca51d10042d49a40c9c841b0996ba2020012a10a56c6c86
+may-leave 0
+touch crates/om-server/src/http.rs <impl Default for ServerConfig>::default
+touch crates/om-server/src/http.rs ServerConfig
+touch crates/om-server/src/http.rs engine_info
+touch crates/om-server/src/http.rs generate
+touch crates/om-server/src/http.rs read_body
+touch crates/om-server/src/http.rs relay_route
+touch crates/om-server/src/http.rs route
+touch crates/om-server/src/http.rs text_route
+touch crates/om-server/src/main.rs Command
+touch crates/om-server/src/main.rs Command::Serve
+touch crates/om-server/src/main.rs RelayArgs
+touch crates/om-server/src/main.rs USAGE
+touch crates/om-server/src/main.rs main
+touch crates/om-server/src/main.rs open_relay
+touch crates/om-server/src/main.rs parse_args
+touch crates/om-server/src/main.rs parse_relay
+touch crates/om-server/src/main.rs run
+touch crates/om-server/src/main.rs tests::arguments_parse_and_bad_ones_say_what_is_wrong
+touch crates/om-server/src/main.rs tests::the_relay_commands_parse_and_say_what_is_missing
+place caller file crates/om-reuse/src/s0.rs - -
+place caller file crates/om-reuse/src/sim.rs - -
+place caller file crates/om-server/src/backend.rs - -
+place caller file crates/om-server/src/http.rs - -
+place caller use crates/om-server/src/http.rs 101:4958-4970 <impl Default for ServerConfig>
+place caller use crates/om-server/src/http.rs 123:5618-5630 State
+place caller use crates/om-server/src/http.rs 576:23303-23308 run_text
+place caller use crates/om-server/src/http.rs 133:5958-5970 serve
+place caller use crates/om-server/src/http.rs 928:36038-36050,930:36111-36132,933:36180-36191 tests::the_engine_route_keys_the_kernel_sets_by_the_probed_arch
+place caller use crates/om-server/src/lib.rs 52:2080-2092 -
+place caller use crates/om-server/src/main.rs 27:1476-1488 -
+place caller use crates/om-server/src/main.rs 1657:75719-75726,1682:76632-76649 parse_d2
+place caller use crates/om-server/src/main.rs 1089:52760-52767,1103:53520-53532 parse_ids
+place caller use crates/om-server/src/main.rs 1495:69399-69406,1529:70726-70742 parse_readout
+place caller use crates/om-server/src/main.rs 1143:55217-55224,1164:56045-56065 parse_recall_store
+place caller use crates/om-server/src/main.rs 1348:63403-63410,1387:65192-65212 parse_relay_report
+place caller use crates/om-server/src/main.rs 1332:62878-62885,1342:63221-63241 parse_relay_verify
+place caller use crates/om-server/src/main.rs 1114:54002-54009,1133:54843-54855 parse_tap
+place caller use crates/om-server/src/main.rs 1014:49614-49621,1067:51957-51975 parse_verify_run
+place caller use crates/om-server/src/main.rs 1481:68936-68957 relay_report
+place caller use crates/om-server/src/main.rs 2576:109935-109953 tests::decisions_parses_and_needs_a_run_dir
+place caller soft crates/om-server/src/main.rs 3312:136032-136046,3339:136839-136853,3351:137355-137465,3352:137381-137395,3358:137604-137720,3359:137630-137644,3365:137868-137982,3366:137894-137908 tests::intel_with_a_model_takes_what_is_stated_and_assumes_nothing
+place caller use crates/om-server/src/main.rs 2568:109705-109712,2569:109732-109742 tests::parse
+place caller use crates/om-server/src/main.rs 2590:110396-110412,2597:110627-110643 tests::readout_parses_and_a_ledger_needs_all_five_numbers
+place caller use crates/om-server/src/main.rs 3581:145479-145493 tests::restore_points_reach_both_engines_and_never_sit_inside_the_run_dir
+place caller hard crates/om-server/src/main.rs 2715:114780-115205,2716:114817-114831,2910:122204-122564,2912:122293-122311 tests::the_draft_lane_is_off_unless_named_and_belongs_to_the_reference_engine
+place caller use crates/om-server/src/main.rs 3052:127674-127688 tests::the_pipeline_depth_is_one_or_two_and_belongs_to_an_engine
+place caller soft crates/om-server/src/main.rs 3098:129148-129243,3100:129197-129211,3102:129261-129275,3121:129907-129921,3201:132405-132419,3259:134255-134269,3296:135524-135542 tests::the_reference_engine_is_opt_in_and_its_flags_come_with_it
+place caller use crates/om-server/src/main.rs 2990:125457-125471 tests::the_sched_policy_is_named_and_reaches_either_engine
+place caller file crates/om-server/src/mlx.rs - -
+place caller file crates/om-server/src/relay.rs - -
+place caller file crates/om-server/src/relay_report.rs - -
+place caller file crates/om-server/src/reply.rs - -
+place caller file crates/om-server/src/text.rs - -
+place caller use crates/om-server/tests/common/mod.rs 35:1591-1603 -
+place caller use crates/om-server/tests/common/mod.rs 243:8356-8368,245:8426-8447 <impl Default for Options>::default
+place caller use crates/om-server/tests/common/mod.rs 235:8171-8183 Options
+place caller use crates/om-server/tests/common/serve.rs 10:562-574 -
+place caller use crates/om-server/tests/common/serve.rs 40:1538-1550 start
+place caller file crates/om-server/tests/overlap.rs - -
+place caller use crates/om-server/tests/reference.rs 25:1062-1074 -
+place caller use crates/om-server/tests/reference.rs 331:12780-12792,333:12846-12867 without_the_flag_every_generation_request_is_still_the_engine_hole
+place caller file crates/om-server/tests/relay.rs - -
+place caller use crates/om-server/tests/relay.rs 1287:51000-51032 a_request_that_leaves_only_the_generation_prompt_is_not_a_rewrite
+place caller use crates/om-server/tests/relay.rs 1239:48458-48490 a_rewrite_whose_tool_list_changed_is_marked
+place caller use crates/om-server/tests/relay.rs 1190:46082-46114 the_report_names_the_request_that_rewrites_earlier_context
+place caller use crates/om-server/tests/relay.rs 1108:41923-41955 the_report_reads_the_record_through_this_servers_own_edge_and_lane_r
+place caller use crates/om-server/tests/text_routes.rs 33:1666-1678 -
+place caller use crates/om-server/tests/text_routes.rs 148:5244-5256,149:5263-5275,151:5324-5345 cfg_with
+place caller use crates/om-server/tests/text_routes.rs 1513:57921-57942 the_generate_route_submits_the_lane_defaults_to_interactive_and_refuses_a_class_by_name
+place caller use crates/om-server/tests/text_routes.rs 1306:49623-49644 the_health_check_reports_an_engine_that_has_stopped
+place caller use crates/om-server/tests/text_routes.rs 1224:46277-46298 the_models_route_lists_the_served_name_or_nothing
+place caller use crates/om-server/tests/transport.rs 25:944-956 -
+place caller use crates/om-server/tests/transport.rs 508:17329-17350 a_client_that_leaves_cancels_its_request
+place caller use crates/om-server/tests/transport.rs 451:15367-15388 a_full_engine_queue_is_429_and_a_stopped_engine_is_503
+place caller use crates/om-server/tests/transport.rs 398:13550-13571 an_engine_refusal_becomes_a_status_not_a_broken_stream
+place caller use crates/om-server/tests/transport.rs 427:14478-14499 an_engine_that_dies_mid_stream_ends_with_an_error_event
+place caller use crates/om-server/tests/transport.rs 191:6698-6710,195:6809-6830 bad_requests_get_specific_statuses
+place caller use crates/om-server/tests/transport.rs 119:3973-3994,135:4599-4611,138:4712-4733 engine_info_reports_the_machine_and_its_kernel_sets
+place caller use crates/om-server/tests/transport.rs 328:11137-11158 first_token_reaches_the_client_before_the_engine_finishes
+place caller use crates/om-server/tests/transport.rs 78:2478-2499 health_answers_on_http1_and_http2
+place caller use crates/om-server/tests/transport.rs 541:18463-18484 http2_multiplexes_many_streams_on_one_connection
+place caller use crates/om-server/tests/transport.rs 93:3031-3052 no_engine_is_a_named_hole_not_an_invented_answer
+place caller use crates/om-server/tests/transport.rs 365:12518-12539 non_streaming_returns_one_json_document
+place caller use crates/om-server/tests/transport.rs 600:20435-20456 shutdown_lets_an_open_stream_finish_and_refuses_new_connections
+place caller use crates/om-server/tests/transport.rs 648:21891-21903,650:21967-21988 shutdown_reports_a_stream_that_outlives_the_drain_timeout
+place caller use crates/om-server/tests/transport.rs 177:6207-6228 text_routes_with_no_tokenizer_loaded_are_the_tokenizer_hole
+place caller use crates/om-server/tests/transport.rs 272:9086-9107 tokens_stream_in_order_as_sse
+place dependency calls crates/om-drive/src/config.rs 183:8434-8632 <impl SchedPolicy>::from_name
+place dependency refers_to crates/om-drive/src/config.rs 156:7342-7578 SchedPolicy::FcfsLaneWidth
+place dependency refers_to crates/om-drive/src/lane.rs 148:6415-7193 DraftLane
+place dependency refers_to crates/om-drive/src/lane.rs 133:5956-6107 DraftSource::Recall
+place dependency refers_to crates/om-drive/src/ledger.rs 44:2168-2734 LedgerParams
+place dependency matches_on crates/om-drive/src/restore.rs 43:2070-2244 Kind
+place dependency refers_to crates/om-drive/src/restore.rs 47:2237-2241 Kind::Page
+place dependency refers_to crates/om-drive/src/restore.rs 46:2223-2231 Kind::Snapshot
+place dependency refers_to crates/om-engine-ir/src/substrate.rs 121:3251-3795 Substrate
+place dependency refers_to crates/om-engine-sys/src/engine.rs 345:12064-13088 Math
+place dependency refers_to crates/om-engine-sys/src/engine.rs 319:11160-11671 StepProgram
+place dependency calls crates/om-engine-sys/src/lib.rs 427:15883-16131 describe
+place dependency calls crates/om-engine-sys/src/lib.rs 311:11385-11965 describe_accelerator
+place dependency calls crates/om-engine-sys/src/lib.rs 375:13782-14517 describe_accelerator_arch
+place dependency refers_to crates/om-intel/src/resolve.rs 274:9542-9818 ENGINE_COMPLETION
+place dependency calls crates/om-intel/src/resolve.rs 290:10225-10621 thread_plan
+place dependency refers_to crates/om-intel/src/rule.rs 22:830-913 Evidence::Designed
+place dependency refers_to crates/om-intel/src/rule.rs 46:1384-1386 RuleId::T1
+place dependency calls crates/om-ir/src/error.rs 108:3983-4113 <impl OmError>::hole
+place dependency refers_to crates/om-ir/src/error.rs 20:803-889 HoleId::Tokenizer01
+place dependency refers_to crates/om-ir/src/error.rs 100:3717-3780 OmError::Invalid
+place dependency calls crates/om-server/src/backend.rs 515:20908-21204 <impl PrefixChoice>::parse
+place dependency refers_to crates/om-server/src/backend.rs 112:6058-6082 RegulatorChoice::Off
+place dependency refers_to crates/om-server/src/backend.rs 114:6088-6168 RegulatorChoice::Shadow
+place dependency calls crates/om-server/src/engine.rs 285:10969-11191 <impl EngineHandle>::unlinked
+place dependency refers_to crates/om-server/src/engine.rs 203:8276-9151 GenerateRequest
+place dependency calls crates/om-server/src/http.rs 126:5635-8756 serve
+place dependency calls crates/om-server/src/ids.rs 74:2339-3414 write
+place dependency calls crates/om-server/src/intel.rs 53:2320-2582 <impl From<Result<Option<Accelerator>,OmError>> for AcceleratorAnswer>::from
+place dependency refers_to crates/om-server/src/intel.rs 38:1702-2242 AcceleratorAnswer
+place dependency refers_to crates/om-server/src/intel.rs 43:1937-2014 AcceleratorAnswer::Device
+place dependency refers_to crates/om-server/src/intel.rs 239:8937-9821 ModelRequest
+place dependency calls crates/om-server/src/intel.rs 188:7015-8935 arch_report
+place dependency calls crates/om-server/src/intel.rs 337:12173-12815 model_report
+place dependency calls crates/om-server/src/intel.rs 72:2971-7013 report
+place dependency calls crates/om-server/src/mlx.rs 496:22150-22917 <impl Default for MlxConfig>::default
+place dependency calls crates/om-server/src/mlx.rs 1482:61787-62139 parse_math
+place dependency calls crates/om-server/src/mlx.rs 1462:61195-61550 parse_step_program
+place dependency calls crates/om-server/src/mlx.rs 1453:60952-61193 step_program_name
+place dependency calls crates/om-server/src/reference.rs 113:5696-6220 <impl Default for ReferenceConfig>::default
+place dependency calls crates/om-server/src/relay.rs 649:23763-26899 <impl Relay>::open
+place dependency calls crates/om-server/src/relay.rs 77:3903-5603 <impl UpstreamUrl>::parse
+place dependency matches_on crates/om-server/src/relay.rs 144:6132-6654 Mode
+place dependency refers_to crates/om-server/src/relay.rs 147:6243-6547 Mode::Live
+place dependency refers_to crates/om-server/src/relay.rs 155:6553-6651 Mode::Replay
+place dependency refers_to crates/om-server/src/relay.rs 577:21456-22000 Relay
+place dependency refers_to crates/om-server/src/relay.rs 159:6656-7217 RelayConfig
+place dependency refers_to crates/om-server/src/relay.rs 632:23056-23196 Unforwardable
+place dependency refers_to crates/om-server/src/relay.rs 66:3585-3878 UpstreamUrl
+place dependency calls crates/om-server/src/relay.rs 864:33682-34397 info_json
+place dependency refers_to crates/om-server/src/tap.rs 160:5943-6306 TapArgs
+place dependency calls crates/om-server/src/text.rs 113:5162-5717 <impl TextEdge>::load
+place dependency refers_to crates/om-server/src/text.rs 101:4757-5140 TextEdge
+place dependency refers_to crates/om-server/src/text.rs 94:4603-4755 TextRoute
+place dependency refers_to crates/om-server/src/text.rs 98:4737-4752 TextRoute::ChatCompletions
+place dependency refers_to crates/om-server/src/text.rs 97:4720-4731 TextRoute::Completions
+place dependency calls crates/om-server/src/text.rs 293:11660-12785 lane_of
+place dependency imports crates/om-torus/src/recall_store.rs 155:6281-7212 Rule
+place dependency refers_to crates/om-torus/src/recall_store.rs 161:6593-6738 Rule::Freq
+place dependency refers_to crates/om-torus/src/recall_store.rs 169:6970-7209 Rule::Scope
+context evidence/review/sec-r22.txt
+context PR-SEC-1
+context ONE_MIND 3.4.2
+end

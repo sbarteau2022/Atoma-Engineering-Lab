@@ -505,6 +505,16 @@ fn the_mcp_options_offer_a_listed_tool_and_the_call_goes_to_the_server() {
     assert!(text.contains("outcome: Finished"), "{text}");
     assert!(text.contains("tool_calls: 1"), "{text}");
     assert!(text.contains("replay: the same chain"), "{text}");
+    // Review finding JW-6: the record of a run that started a server says
+    // the server has no jail, beside the line of the shell, which has one.
+    assert!(
+        text.contains("mcp-confinement: os=none cwd=work ("),
+        "{text}"
+    );
+    assert!(
+        text.contains("shell-confinement: plan-arguments=unconfined os=landlock-jail-2 "),
+        "{text}"
+    );
 
     let (plan, log) = read_run(&out);
     let echo = plan

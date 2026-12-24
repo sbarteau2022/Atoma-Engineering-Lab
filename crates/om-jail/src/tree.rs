@@ -463,6 +463,7 @@ mod tests {
         assert!(!alive(bg));
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!late.exists(), "a stopped descendant wrote after the end");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -483,6 +484,7 @@ mod tests {
         let ended = tree.end(&mut child, END_BOUND).unwrap();
         assert!(ended.strays >= 1, "{ended:?}");
         assert!(!alive(escaped));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

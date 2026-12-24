@@ -16,7 +16,8 @@
 # Usage: scripts/bench/har1_api_pass.sh LABEL UPSTREAM_URL MODEL_ID CONTEXT_WINDOW OUTROOT [ENTRY...]
 #   With no ENTRY, every set-M bucket-0 entry the manifest keeps, in manifest order.
 # Needs: HAR1_SUITE (unpacked wheel), HAR1_SUITE_PYTHON (set-M venv made with --copies),
-#        HAR1_OM_LOOP, HAR1_OM_SERVER (built with feature upstream-tls), all readable by rlrun.
+#        HAR1_OM_LOOP, HAR1_OM_SERVER (built with feature upstream-tls, from 2026-12-24 or later:
+#        an earlier one refuses --unauthenticated-listen), all readable by rlrun.
 # HAR1_RUN_ARGS (optional, word-split) is appended to `adapter.py run`, e.g.
 #   "--context-window 1048576 --max-output-tokens 4096" (pass 2).
 set -euo pipefail
@@ -58,13 +59,18 @@ for eid in "${entries[@]}"; do
   rec="$records/$eid"
   [ -e "$rec" ] && { echo "$eid: $rec exists, skipped"; continue; }
   mkdir -p "$rec"
+  # --unauthenticated-listen: from 2026-12-24 a relay given a key asks for a token, or says by name
+  # that it does not. As before, any program here that reaches the port is served: the rules above
+  # hold the run's own user to the loopback, and root and that user are to be the only ones here.
   "$HAR1_OM_SERVER" relay --listen "127.0.0.1:$port" --edge-threads 2 --upstream-url "$url" \
     --upstream-model "$model" --context-window "$window" --run-dir "$rec/record" \
-    --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds "${RELAY_TIMEOUT:-1800}" 2> "$rec/relay.err" &
+    --api-key-env RL_KEY_PLACEHOLDER --unauthenticated-listen --timeout-seconds "${RELAY_TIMEOUT:-1800}" 2> "$rec/relay.err" &
   relay_pid=$!
   trap 'kill -TERM $relay_pid 2>/dev/null || true' EXIT
   for _ in $(seq 1 100); do grep -q 'listening on ' "$rec/relay.err" && break; sleep 0.1; done
-  grep -q 'listening on ' "$rec/relay.err" || { cat "$rec/relay.err" >&2; exit 1; }
+  grep -q 'listening on ' "$rec/relay.err" || {
+    # Out of the way, or the next pass would skip the entry as recorded.
+    cat "$rec/relay.err" >&2; mv "$rec" "$rec.not-started-$(date -u +%Y%m%dT%H%M%SZ)"; exit 1; }
   start=$(date -u +%FT%TZ)
   set +e
   ( cd "$outroot/$label" && env -i PATH=/usr/local/bin:/usr/bin:/bin \

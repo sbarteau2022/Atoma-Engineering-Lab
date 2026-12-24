@@ -41,6 +41,15 @@
 //! ledger gets a `trial` entry; `kit verify` reads the receipt back and
 //! derives the verdict again.
 //!
+//! After the verdict the receipt may carry lines that say and do not judge
+//! (packet HARDEN-1, second review, findings HV2-4 and HV2-8;
+//! [`crate::record_lines`]): `credential-reach:` when the template names a
+//! credential, who can read it from the runs; `run-folder of ARM/NAME:`
+//! when a run's folder had to be closed after the run; `run-folder:` when
+//! the trial's own folder did. A trial with none of these has the receipt
+//! of before, byte for byte. A reader of a receipt takes these lines and
+//! derives nothing from them.
+//!
 //! # The verdict (fixed here, not chosen per trial)
 //!
 //! - **void**: no run, or a run of either arm has no record.
@@ -69,7 +78,8 @@
 //! code from other repositories.
 
 use crate::arms::{
-    check_set, gives_verifier, lay_out_set, measure, read_run, run_cell, set_dir_of, Exit,
+    check_set, gives_verifier, lay_out_set, measure, read_run, run_cell, run_folder_of, set_dir_of,
+    Exit,
 };
 use crate::dispatch::{digest_from_hex, parse_template_settings};
 use crate::gate::TEST_COMMAND;
@@ -77,6 +87,7 @@ use crate::govern::{check_name, write_durable};
 use crate::kit::{
     append, entries, find, init_tree, ledger, manifest_digest, open_live, stored_proposal, Tree,
 };
+use crate::record_lines::CommandFolder;
 use crate::task_set::{copy_tree, parse_task_set};
 use om_harness::ir::harness::Ended;
 use om_harness::ir::harness_loop::{Disposition, EntryKind};
@@ -382,6 +393,15 @@ pub fn parse_receipt(text: &str) -> Result<Receipt, String> {
             arm_lines.push(l.to_string());
         } else if let Some(v) = l.strip_prefix("verdict ") {
             verdict_line = Some(v.to_string());
+        } else if l.starts_with("credential-reach: ")
+            || l.starts_with("run-folder: ")
+            || l.starts_with("run-folder of ")
+        {
+            // Said, not judged (the module text): the totals and the
+            // verdict are derived from the run lines alone. Review of the
+            // second round's fixes, finding H4-8: a folder line has these
+            // two forms (the trial's own folder, and a run's by its name);
+            // any other line that begins `run-folder` is an unknown line.
         } else {
             return Err(format!("the receipt line {l:?}"));
         }
@@ -418,7 +438,19 @@ fn template_model(args: &[String]) -> String {
 
 /// `kit trial`: runs both arms in OUT, writes OUT/trial.txt, keeps it in
 /// the kit and records the trial. Returns the receipt's verdict line.
+///
+/// Review of the second round's fixes, finding H4-1: once OUT is taken,
+/// every way out closes it and says what the end check found
+/// ([`CommandFolder::to_the_end`]).
 pub fn trial(req: &TrialRequest) -> Result<(bool, String), String> {
+    CommandFolder::to_the_end("kit trial", |folder| trial_in(req, folder))
+}
+
+/// [`trial`], with the slot its folder goes into as soon as OUT is taken.
+fn trial_in(
+    req: &TrialRequest,
+    folder: &mut Option<CommandFolder>,
+) -> Result<(bool, String), String> {
     check_name("--runner", &req.runner)?;
     if req.repeats == 0 || req.repeats > MAX_REPEATS {
         return Err(format!("--repeats is 1 to {MAX_REPEATS}"));
@@ -461,22 +493,26 @@ pub fn trial(req: &TrialRequest) -> Result<(bool, String), String> {
     let set = parse_task_set(&req.task_set.1)?;
     let set_dir = set_dir_of(&req.task_set.0)?;
     let gates = check_set(&set, &set_dir, req.repo.as_deref())?;
-    if let Ok(mut e) = fs::read_dir(&req.out) {
-        if e.next().is_some() {
-            return Err(format!(
-                "{} already holds files; a trial writes to a new or empty directory",
-                req.out.display()
-            ));
-        }
-    }
-    fs::create_dir_all(req.out.join("tasks"))
-        .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
+    // Review finding HC-2: OUT holds every task's text and the children's
+    // output, and is this account's own closed directory before the first.
+    crate::dispatch::new_or_empty(&req.out, "a trial")?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
+    let folder = folder.insert(CommandFolder::taken(&out)?);
+    fs::create_dir_all(out.join("tasks"))
+        .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     for t in &set.tasks {
         fs::write(out.join("tasks").join(format!("{}.txt", t.name)), &t.text)
             .map_err(|e| e.to_string())?;
     }
     fs::write(out.join("template.txt"), &req.template).map_err(|e| e.to_string())?;
+    // Second review, finding HV2-8: each run holds the credential the
+    // template names, with the gate's command and the kit's tools beside
+    // it; each run's own warning goes to a file under OUT, so it is said
+    // once here. The helpers that make the start states do not get it.
+    let mut reach = crate::record_lines::Reach::of_template(&template.child_args());
+    (reach.gate, reach.plans) = (true, true);
+    let credentials = reach.variables();
+    let reach = crate::record_lines::children_s_reach("kit trial", &reach);
     let started = lay_out_set(
         &out,
         &set,
@@ -484,6 +520,7 @@ pub fn trial(req: &TrialRequest) -> Result<(bool, String), String> {
         &gates,
         &set_dir,
         req.repo.as_deref(),
+        &credentials,
     )?;
     for (arm, tree, want) in [
         (ARMS[0], &base_tree, base),
@@ -504,10 +541,10 @@ pub fn trial(req: &TrialRequest) -> Result<(bool, String), String> {
                 let name = format!("{}-{r}", st.name);
                 copy_tree(
                     &out.join("start").join(&st.name),
-                    &out.join(arm).join(&name).join("work"),
+                    &run_folder_of(folder, arm, &name)?.join("work"),
                     st.tree,
                 )?;
-                let mut args = template.args.clone();
+                let mut args = template.child_args();
                 args.extend([
                     "--out".to_string(),
                     format!("{arm}/{name}"),
@@ -525,7 +562,14 @@ pub fn trial(req: &TrialRequest) -> Result<(bool, String), String> {
                 ]);
                 batch.push((name, args));
             }
-            let exits = run_cell(&out, &batch, arm, req.parallel, template.wall_seconds, None)?;
+            let exits = run_cell(
+                folder,
+                &batch,
+                arm,
+                req.parallel,
+                template.wall_seconds,
+                None,
+            )?;
             for ((name, _), (st, exit)) in batch.iter().zip(started.iter().zip(exits)) {
                 let measured = read_run(&out.join(arm).join(name)).and_then(|log| {
                     let m = measure(&log)?;
@@ -575,10 +619,27 @@ pub fn trial(req: &TrialRequest) -> Result<(bool, String), String> {
         text.push('\n');
     }
     text.push_str(&format!("verdict {v}: {reason}\n"));
+    // Second review, findings HV2-8 and HV2-4: who can read the runs'
+    // credential, the runs' folders that had to be closed, and the trial's
+    // own folder, looked at again before the receipt is written (a run's
+    // command can open it; a jail does not govern a mode). Finding H4-1:
+    // the lines kept when OUT was closed before a run stand before the end
+    // check's line.
+    let (own_lines, unkept) = folder.at_the_end();
+    text.push_str(&reach);
+    text.push_str(folder.children());
+    text.push_str(&own_lines);
     // The receipt is read back by the same rules `kit verify` uses.
     let read = parse_receipt(&text)?;
     debug_assert_eq!(read.verdict, v);
-    write_durable(&out.join("trial.txt"), text.as_bytes())?;
+    write_durable(&folder.way()?.join("trial.txt"), text.as_bytes())?;
+    folder.recorded();
+    if let Some(unkept) = unkept {
+        return Err(format!(
+            "{}; the receipt is in that folder and is not recorded in the kit",
+            unkept.error("the trial's folder", "trial.txt")
+        ));
+    }
     let d = sha256(text.as_bytes());
     write_durable(
         &req.kit.join("evidence").join(d.to_string()),
@@ -753,8 +814,9 @@ mod tests {
         assert!(changed_names(&base, &only_removed).is_empty());
     }
 
-    #[test]
-    fn a_receipt_whose_lines_disagree_with_its_runs_is_refused() {
+    /// A receipt up to its verdict line: one run of each arm, and the
+    /// totals those runs give.
+    fn one_run_of_each_arm() -> String {
         let d = Digest32([5; 32]);
         let mut text = format!(
             "{RECEIPT_HEADER}\nproposal {d}\nbase {d}\ncandidate {d}\nrunner r\nmodel m\ntemplate sha256={d}\ntask-set sha256={d} tasks=1\nrepeats 1\nchanged greet\n"
@@ -767,7 +829,16 @@ mod tests {
         ));
         text.push_str("arm baseline runs=1 passed=0 tokens=30 changed_calls=0 no_record=0\n");
         text.push_str("arm candidate runs=1 passed=1 tokens=20 changed_calls=1 no_record=0\n");
-        let good = format!("{text}verdict worthy: the candidate passed 1 gates, the baseline 0\n");
+        text
+    }
+
+    /// The verdict the runs of [`one_run_of_each_arm`] give.
+    const WORTHY: &str = "verdict worthy: the candidate passed 1 gates, the baseline 0\n";
+
+    #[test]
+    fn a_receipt_whose_lines_disagree_with_its_runs_is_refused() {
+        let text = one_run_of_each_arm();
+        let good = format!("{text}{WORTHY}");
         assert_eq!(parse_receipt(&good).unwrap().verdict, "worthy");
         // A verdict line that its runs do not give.
         let bad = format!("{text}verdict worthy: because\n");
@@ -775,5 +846,35 @@ mod tests {
         // A run line edited to pass: the totals no longer sum.
         let edited = good.replace("passed=no tokens=30", "passed=yes tokens=30");
         assert!(parse_receipt(&edited).unwrap_err().contains("sums"));
+    }
+
+    /// Review of the second round's fixes, finding H4-8. The reader took
+    /// every line that began `run-folder` for a line about a folder. It
+    /// takes the two forms such a line has, and refuses any other as it
+    /// refuses a line it does not know. The control is the receipt with no
+    /// such line.
+    #[test]
+    fn a_receipt_takes_the_two_forms_of_a_folder_line_and_no_other() {
+        let good = format!("{}{WORTHY}", one_run_of_each_arm());
+        assert_eq!(parse_receipt(&good).unwrap().verdict, "worthy");
+        for said in [
+            crate::record_lines::OPENED_BEFORE_A_RUN,
+            "run-folder of baseline/t1-1: NOT closed to other accounts: why\n",
+            "credential-reach: --api-key-env K: held\n",
+        ] {
+            let read = parse_receipt(&format!("{good}{said}"));
+            assert_eq!(read.map(|r| r.verdict), Ok("worthy"), "{said}");
+        }
+        for unknown in [
+            "run-folderX: opened to other accounts",
+            "run-folder",
+            "run-folders of baseline/t1-1: opened",
+            "run-folder-of baseline/t1-1: opened",
+        ] {
+            assert_eq!(
+                parse_receipt(&format!("{good}{unknown}\n")).map(|r| r.verdict),
+                Err(format!("the receipt line {unknown:?}"))
+            );
+        }
     }
 }

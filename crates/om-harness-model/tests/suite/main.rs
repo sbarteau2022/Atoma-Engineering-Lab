@@ -43,6 +43,7 @@ mod recorded_runs;
 mod recorder;
 mod reference_model;
 mod relay_e2e;
+mod run_folder;
 mod seal_e2e;
 mod shell_jail;
 mod symbol_pins_options;

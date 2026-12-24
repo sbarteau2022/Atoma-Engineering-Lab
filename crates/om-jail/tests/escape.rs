@@ -135,15 +135,34 @@ fn truncation_new_device_entries_and_new_privileges_are_held() {
     let root = fresh("rights");
     let fix = root.join("host").join("fix.txt");
     let read = Jail::new(vec![root.join("host")], vec![]).unwrap();
-    if read.abi() >= 3 {
-        let (code, _) = run(
-            &read,
-            &root,
-            &format!(
-                "python3 -c 'import os,sys; os.truncate(sys.argv[1], 0)' {}",
-                fix.display()
-            ),
+    let truncate = |file: &Path| {
+        format!(
+            "python3 -c 'import os,sys; os.truncate(sys.argv[1], 0)' {}",
+            file.display()
+        )
+    };
+    // The control (review of 2026-12-24): the same call on a file under a
+    // write grant empties it. Without it a machine with no python3 passed
+    // the refusal below having shown nothing.
+    let spare = root.join("host").join("spare.txt");
+    fs::write(&spare, "to be emptied\n").unwrap();
+    let write = Jail::new(vec![], vec![root.join("host")]).unwrap();
+    let (code, _) = run(&write, &root, &truncate(&spare));
+    let emptied = code == 0 && fs::read_to_string(&spare).unwrap().is_empty();
+    if read.abi() < 3 {
+        eprintln!(
+            "NOT CHECKED (kernel): this kernel's Landlock is version {}, before truncation \
+             is a right of its own (version 3), so a read grant's file can be truncated by \
+             path.",
+            read.abi()
         );
+    } else if !emptied {
+        eprintln!(
+            "NOT CHECKED (tool): python3 did not truncate a file under a write grant (status \
+             {code}), so the refusal under a read grant has no control and was not checked."
+        );
+    } else {
+        let (code, _) = run(&read, &root, &truncate(&fix));
         assert_ne!(code, 0, "truncated a read grant by path");
         assert_eq!(fs::read_to_string(&fix).unwrap(), "the answer\n");
     }

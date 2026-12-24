@@ -1,0 +1,36 @@
+1. proto.py HKDF against RFC 5869 A.1 and against the cryptography package
+   PRK matches RFC 5869 A.1: True
+   OKM matches RFC 5869 A.1: True
+   500 random Expand calls, proto vs cryptography vs mine, mismatches: 0
+   Extract with empty salt equals Extract with 32 zero bytes (RFC 5869 default): True ; equals cryptography HKDF(salt=None): True
+2. Sizes of Definition 9 (paper lines 935-937), measured with cryptography 50.0.1
+   |ek_P|, |ct_P|, |ss_P| = 1184 1088 32 ; decapsulate agrees: True
+   |pk_C|, |ss_C| = 32 32
+3. Padding rule (48): every L from 0 to 65,535
+   proto.pad length differs from 256*ceil((L+2)/256): 0 ; distinct wire lengths: 257 = ceil((65535+2)/256) = 257 ; log2 = 8.006 bits
+   spot check of bytes, proto.pad == mine.pad for 2,000 random plaintexts: True
+   largest envelope: L=65535 -> 65808 bytes; 4112 blocks of plaintext
+   L=65536 refused by LE16: 'H' format requires 0 <= number <= 65535
+4. The geodesic: proto.gamma against the paper's eq. (exp) and (dh)
+   d_H(u0, gamma(t)) = t, worst relative error over 360 cases: 7.44e-11  (so the bench walks the unit-speed geodesic of line 124)
+   two implementations of the same formula (proto: tanh(t/2)*vhat; mine: eq. (exp) literally, tanh(lambda*|t v0|/2)): first step j where the 2^-32 labels differ
+   n= 2 delta=0.001: forked 0/60 within 4000 steps
+   n= 8 delta=0.01: forked 0/60 within 4000 steps
+   n=64 delta=0.001: forked 0/60 within 4000 steps
+   saturation from the origin: 1-tanh(t/2) < 2^-32 first at t = 22.874 (33 ln 2 = 22.874 )
+   origin anchor, delta 0.1: last new label at step 236 (t = 23.6); first coordinate there = 4294967296 of 2^32 = 4294967296
+5. Byte-for-byte: proto.AsWritten against mine (same K, same label function), and Algorithm 1 across the two
+   60 envelopes sealed by both, identical bytes: 60 / 60
+   mine.open_window on proto's envelopes with gaps 0,0,0,5,30,0,18: opened 7 / 7, index 60
+   proto.open on mine's envelopes 1, 32 (gap 30): b'x1' b'x32' ; a fresh receiver given envelope 33 (gap 32): None ; mine the same: None
+6. What one open of Algorithm 1 costs, by my own counters (n = 8 coordinates in the label)
+      200 B plaintext, 272 B envelope, genuine: HKDF-Expand 128, HMAC 128, SHA-256 compressions 544, AES key schedules 64, AES-CTR whitening passes 32, GCM decryptions 32, AES blocks 1120, geodesic points 32; bytes through CTR+GCM / envelope = 62.12; junk identical counts: True; opened: True
+          the same envelope with the index known: HKDF-Expand 4, HMAC 4, AES key schedules 2, CTR passes 1, GCM decryptions 1, AES blocks 35
+     4096 B plaintext, 4368 B envelope, genuine: HKDF-Expand 128, HMAC 128, SHA-256 compressions 544, AES key schedules 64, AES-CTR whitening passes 32, GCM decryptions 32, AES blocks 17504, geodesic points 32; bytes through CTR+GCM / envelope = 63.88; junk identical counts: True; opened: True
+          the same envelope with the index known: HKDF-Expand 4, HMAC 4, AES key schedules 2, CTR passes 1, GCM decryptions 1, AES blocks 547
+    60000 B plaintext, 60176 B envelope, genuine: HKDF-Expand 128, HMAC 128, SHA-256 compressions 544, AES key schedules 64, AES-CTR whitening passes 32, GCM decryptions 32, AES blocks 240736, geodesic points 32; bytes through CTR+GCM / envelope = 63.99; junk identical counts: True; opened: True
+          the same envelope with the index known: HKDF-Expand 4, HMAC 4, AES key schedules 2, CTR passes 1, GCM decryptions 1, AES blocks 7523
+   one ratchet step with an n=2 label (29 B of info): 4 SHA-256 compressions; a sub-key Expand: 4
+   one ratchet step with an n=8 label (77 B of info): 5 SHA-256 compressions; a sub-key Expand: 4
+   one ratchet step with an n=64 label (525 B of info): 12 SHA-256 compressions; a sub-key Expand: 4
+   one ratchet step with an n=128 label (1037 B of info): 20 SHA-256 compressions; a sub-key Expand: 4
