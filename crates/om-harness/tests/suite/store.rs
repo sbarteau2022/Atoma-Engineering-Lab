@@ -4,8 +4,10 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
-use om_harness::{DeliverableStore, DirStore};
+use om_harness::{DeliverableStore, DirStore, GatedStore, ReplayStore};
 use om_ir::digest::Digest32;
+use om_ir::OmError;
+use std::cell::Cell;
 use std::fs;
 
 #[test]
@@ -113,4 +115,52 @@ fn a_store_keeps_many_digests_apart() {
         vec![hex(HELLO_SHA), hex(ONETWO_SHA), hex(THREE_SHA)]
     );
     assert_eq!(s.get(&digests[1]).unwrap(), Some(ONETWO.to_vec()));
+}
+
+#[test]
+fn a_replay_store_serves_what_is_held_and_writes_nothing() {
+    let dir = TempDir::new("store-replay");
+    let mut s = store(dir.path(), "a");
+    let held = s.put(HELLO).unwrap();
+    let mut replay = ReplayStore::over(&s);
+    // Bytes the store holds are accepted under their digest, and served.
+    assert_eq!(replay.put(HELLO).unwrap(), held);
+    assert_eq!(replay.get(&held).unwrap(), Some(HELLO.to_vec()));
+    assert_eq!(replay.get(&hex(THREE_SHA)).unwrap(), None);
+    // Bytes it does not hold are refused by name, and nothing is written.
+    let text = refusal(replay.put(THREE).unwrap_err());
+    assert_eq!(
+        text,
+        format!(
+            "harness.coord: replay would store bytes the store does not hold (digest={THREE_SHA}, len=6)"
+        )
+    );
+    assert_eq!(s.get(&hex(THREE_SHA)).unwrap(), None);
+    assert_eq!(fs::read_dir(dir.path().join("store-a")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_gated_store_writes_only_when_its_gate_lets_it() {
+    let dir = TempDir::new("store-gated");
+    // The gate lets one write through and refuses every one after it.
+    let left = Cell::new(1u32);
+    let gate = || {
+        if left.get() == 0 {
+            return Err(OmError::Refused("test: the gate is shut".into()));
+        }
+        left.set(left.get() - 1);
+        Ok(())
+    };
+    let mut s = GatedStore::new(store(dir.path(), "a"), gate);
+    let first = s.put(HELLO).unwrap();
+    assert_eq!(first, hex(HELLO_SHA));
+    // The refusal is the gate's own, and no byte of the write is stored:
+    // not even bytes the store already holds get past a shut gate.
+    assert_eq!(refusal(s.put(THREE).unwrap_err()), "test: the gate is shut");
+    assert_eq!(refusal(s.put(HELLO).unwrap_err()), "test: the gate is shut");
+    assert_eq!(s.get(&hex(THREE_SHA)).unwrap(), None);
+    // Reads are not gated, and the store behind the gate is the same one.
+    assert_eq!(s.get(&first).unwrap(), Some(HELLO.to_vec()));
+    assert_eq!(s.inner().get(&first).unwrap(), Some(HELLO.to_vec()));
+    assert_eq!(fs::read_dir(dir.path().join("store-a")).unwrap().count(), 1);
 }
