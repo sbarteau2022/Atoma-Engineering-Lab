@@ -237,6 +237,7 @@ fn with_no_option_the_plan_is_prefix_stable_and_the_requests_are_the_build_befor
             "--no-lane",
             "--pre-pipefail-shell",
             "--unjailed-shell",
+            "--pre-typed-calls",
         ],
     ));
     let (plan_before, log_before) = read_run(&before);
@@ -663,9 +664,9 @@ fn a_typed_mcp_tool_is_offered_checked_and_called_through_the_command() {
     assert!(text.contains("outcome: Finished"), "{text}");
     assert!(text.contains("replay: the same chain"), "{text}");
 
-    // The plan is version 13 and carries the types and the default.
+    // The plan carries the types and the default.
     let plan_bytes = std::fs::read(out.join("plan.bin")).unwrap();
-    assert_eq!(&plan_bytes[12..14], &[13, 0]);
+    assert_eq!(&plan_bytes[12..14], &[20, 0]);
     let (plan, log) = read_run(&out);
     let measure = plan
         .parts()
@@ -739,10 +740,10 @@ fn a_typed_mcp_tool_is_offered_checked_and_called_through_the_command() {
     }
     let third = String::from_utf8(peer.request_body(3)).unwrap();
     for shown in [
-        r#"field=\"scale\", why=outside its range"#,
-        r#"field=\"points[1]\", why=of the wrong type"#,
-        r#"field=\"box.h\", why=required and absent"#,
-        r#"field=\"points\", why=a list with fewer items than its least"#,
+        r#"\"scale\": outside its range; it must be a number from 0 to 10"#,
+        r#"\"points[1]\": of the wrong type; it must be a number"#,
+        r#"\"box.h\": required and absent; it must be a "#,
+        r#"\"points\": a list with fewer items than its least; it must be a list of 1 to 8 items"#,
     ] {
         assert!(third.contains(shown), "{shown}: {third}");
     }

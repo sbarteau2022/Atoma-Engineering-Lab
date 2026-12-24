@@ -59,19 +59,15 @@
 //! copy of it (files, directories and symbolic links, modes kept) whose
 //! tree digest must equal the start's before the run begins.
 
+use crate::tree::Tree;
 use om_harness::sha256;
 use om_ir::digest::Digest32;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The first line of a task set.
 pub const TASK_SET_HEADER: &[u8] = b"om-loop task set v1\n";
-
-/// Hashed first in a tree digest.
-pub const TREE_SCHEME: &str = "om-loop tree v1";
 
 /// The longest task text.
 pub const MAX_TASK_TEXT: u64 = 1 << 20;
@@ -288,77 +284,13 @@ pub fn read_pinned(base: &Path, rel: &Path, want: Digest32, what: &str) -> Resul
     Ok(bytes)
 }
 
-fn put(h: &mut Vec<u8>, b: &[u8]) {
-    h.extend_from_slice(&(b.len() as u32).to_le_bytes());
-    h.extend_from_slice(b);
-}
-
-/// Every entry under `root`, by relative path, ascending.
-fn walk(root: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let dir = root.join(rel);
-    let mut names: Vec<_> = fs::read_dir(&dir)
-        .map_err(|e| format!("cannot list {}: {e}", dir.display()))?
-        .map(|e| e.map(|e| e.file_name()))
-        .collect::<Result<_, _>>()
-        .map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
-    names.sort();
-    for n in names {
-        let r = rel.join(&n);
-        let meta = fs::symlink_metadata(root.join(&r))
-            .map_err(|e| format!("cannot read {}: {e}", root.join(&r).display()))?;
-        out.push(r.clone());
-        if meta.file_type().is_dir() {
-            walk(root, &r, out)?;
-        }
-    }
-    Ok(())
-}
-
-/// The entries of `root` in the digest's order: ascending bytes of the
-/// relative path joined by `/` (a directory's own walk order puts `a/b`
-/// before `a-c`, which bytes do not, so the list is sorted again).
-fn entries(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut out = Vec::new();
-    walk(root, Path::new(""), &mut out)?;
-    out.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
-    Ok(out)
-}
-
-/// The tree digest of `root` (the module text).
+/// The tree digest of `root` ([`crate::tree`]).
 pub fn tree_digest(root: &Path) -> Result<Digest32, String> {
-    let mut h: Vec<u8> = Vec::new();
-    h.extend_from_slice(TREE_SCHEME.as_bytes());
-    h.push(0);
-    for rel in entries(root)? {
-        let full = root.join(&rel);
-        let meta = fs::symlink_metadata(&full)
-            .map_err(|e| format!("cannot read {}: {e}", full.display()))?;
-        let path = rel.as_os_str().as_bytes();
-        let t = meta.file_type();
-        if t.is_dir() {
-            h.push(b'd');
-            put(&mut h, path);
-        } else if t.is_file() {
-            let bytes =
-                fs::read(&full).map_err(|e| format!("cannot read {}: {e}", full.display()))?;
-            h.push(b'f');
-            put(&mut h, path);
-            h.push(u8::from(meta.permissions().mode() & 0o111 != 0));
-            h.extend_from_slice(&sha256(&bytes).0);
-        } else if t.is_symlink() {
-            let target = fs::read_link(&full)
-                .map_err(|e| format!("cannot read the link {}: {e}", full.display()))?;
-            h.push(b'l');
-            put(&mut h, path);
-            put(&mut h, target.as_os_str().as_bytes());
-        } else {
-            return Err(format!(
-                "{} is neither a directory, a regular file nor a symbolic link",
-                full.display()
-            ));
-        }
-    }
-    Ok(sha256(&h))
+    Tree::read(root)?.digest().map_err(|odd| in_dir(root, &odd))
+}
+
+fn in_dir(root: &Path, odd: &str) -> String {
+    format!("{}/{odd}", root.display())
 }
 
 /// Copies the tree `from` to `to` (which must not exist), then proves the
@@ -368,28 +300,11 @@ pub fn copy_tree(from: &Path, to: &Path, want: Digest32) -> Result<(), String> {
         return Err(format!("{} already exists", to.display()));
     }
     fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
-    for rel in entries(from)? {
-        let (src, dst) = (from.join(&rel), to.join(&rel));
-        let meta = fs::symlink_metadata(&src)
-            .map_err(|e| format!("cannot read {}: {e}", src.display()))?;
-        let t = meta.file_type();
-        if t.is_dir() {
-            fs::create_dir_all(&dst)
-                .map_err(|e| format!("cannot create {}: {e}", dst.display()))?;
-        } else if t.is_file() {
-            fs::copy(&src, &dst).map_err(|e| format!("cannot copy {}: {e}", src.display()))?;
-        } else if t.is_symlink() {
-            let target = fs::read_link(&src)
-                .map_err(|e| format!("cannot read the link {}: {e}", src.display()))?;
-            std::os::unix::fs::symlink(&target, &dst)
-                .map_err(|e| format!("cannot make the link {}: {e}", dst.display()))?;
-        } else {
-            return Err(format!(
-                "{} is neither a directory, a regular file nor a symbolic link",
-                src.display()
-            ));
-        }
+    let tree = Tree::read(from)?;
+    if let Some(odd) = tree.odd() {
+        return Err(in_dir(from, &odd));
     }
+    tree.copy(from, to)?;
     let got = tree_digest(to)?;
     if got != want {
         return Err(format!(
@@ -508,6 +423,7 @@ pub fn materialize(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     const A: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
