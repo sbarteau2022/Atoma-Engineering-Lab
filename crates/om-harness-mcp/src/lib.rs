@@ -76,7 +76,9 @@
 //!   file is hashed (SHA-256) before it is spawned and a mismatch is a
 //!   refusal, the child gets a cleared environment plus exactly the pairs
 //!   configured, three pipes for stdin, stdout and stderr, and the
-//!   executor identity digest covers all of that plus the server's reported
+//!   executor identity digest covers all of that (of a variable given by
+//!   name, [`stdio::EnvFrom`], the names and not the value) plus the
+//!   server's reported
 //!   name and version, the protocol revision it chose and the digest of its
 //!   `tools/list` results (scheme `om-harness-mcp-stdio-v1`, see
 //!   [`stdio::IDENTITY_SCHEME`]).
@@ -165,7 +167,7 @@ pub use engineering::{
 pub use offer::{arg_value, tool_offer};
 pub(crate) use om_json as json;
 pub use stdio::{
-    file_sha256, mcp_tool_id, ListedTool, McpConfig, McpStdio, CLIENT_NAME, IDENTITY_SCHEME,
-    PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,
+    file_sha256, mcp_tool_id, EnvFrom, ListedTool, McpConfig, McpStdio, CLIENT_NAME,
+    IDENTITY_SCHEME, PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,
 };
 pub use turns::{split, McpShared, McpTurnPort, TURNS_END, TURN_HEADER, TURN_PORT_SCHEME};

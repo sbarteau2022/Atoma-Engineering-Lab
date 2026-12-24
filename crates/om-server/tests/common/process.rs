@@ -22,6 +22,32 @@ pub fn run(args: &[&str]) -> (i32, String, String) {
     )
 }
 
+/// As [`run`], with these variables set, for a start that must be refused: one
+/// that serves instead is stopped after 20 s and has no exit code of its own.
+pub fn run_env(args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    let mut child = Command::new(BIN)
+        .args(args)
+        .envs(env.iter().copied())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..2000 {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 /// A running server process: its stderr lines arrive on a channel.
 pub struct Server {
     pub child: Child,
