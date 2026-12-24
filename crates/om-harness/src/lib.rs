@@ -98,7 +98,6 @@
 compile_error!("om-harness hands raw byte paths to the operating system and builds only on unix");
 
 pub mod agent;
-pub mod coord;
 pub mod digest;
 pub mod engine;
 pub mod engineering;
@@ -142,7 +141,7 @@ pub use replay::{
     re_execute, replay, ChainDifference, ChainMismatch, Difference, Mismatch, ReExecution,
     ReExecutionReport, ReplayReport,
 };
-pub use store::{DeliverableStore, DirStore};
+pub use store::{DeliverableStore, DirStore, GatedStore, ReplayStore};
 pub use tool::{
     args_digest, tool_id, ToolExecutor, ToolTransport, TransportReply, TOOL_EXECUTOR_SCHEME,
     TOOL_NAME_SCHEME, TOOL_SCHEMA_SCHEME,

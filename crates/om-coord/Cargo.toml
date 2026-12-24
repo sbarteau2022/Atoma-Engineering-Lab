@@ -1,0 +1,22 @@
+[package]
+name = "om-coord"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The brigade coordinator of the harness: its sealed chain and journal, the monitor, the answerers, and the buses between agents (in process and by spool)."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-harness = { path = "../om-harness" }
+
+[dev-dependencies]
+# The loop's test kit (om-harness/tests/suite/common) hashes with it.
+sha2 = "0.10.9"
+
+[[test]]
+name = "suite"
+path = "tests/suite/main.rs"

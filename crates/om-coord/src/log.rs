@@ -2,7 +2,7 @@
 //!
 //! Provenance: written in this repository 2026-12-22, packet COORD-2, from
 //! evidence/review/coord-r22.txt (section 3.4). It mirrors the loop log of
-//! `crate::agent::log` (whose framing helpers are private to that module);
+//! `om_harness::agent::log` (whose framing helpers are private to that module);
 //! no source file is carried.
 //!
 //! A [`CoordReceipt`] is a [`CoordEntryBody`] and the SHA-256 of its
@@ -43,8 +43,8 @@
 //! what the loop log detects: an edit, a truncation or a reordering relative
 //! to a head the caller holds.
 
-use crate::digest::sha256;
-use crate::ir::harness_loop::bus::{CoordEntryBody, CoordKind, COORD_ENTRY_MAGIC};
+use om_harness::digest::sha256;
+use om_harness::ir::harness_loop::bus::{CoordEntryBody, CoordKind, COORD_ENTRY_MAGIC};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;

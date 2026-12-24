@@ -129,3 +129,70 @@ impl DeliverableStore for DirStore {
         Ok(Some(bytes))
     }
 }
+
+/// A store for replay over another store: it serves what that store holds
+/// and accepts a write only of bytes that store already holds under their
+/// digest. It writes nothing, so a replay cannot add to a run's store.
+pub struct ReplayStore<'a, S: DeliverableStore + ?Sized> {
+    inner: &'a S,
+}
+
+impl<'a, S: DeliverableStore + ?Sized> ReplayStore<'a, S> {
+    pub fn over(inner: &'a S) -> ReplayStore<'a, S> {
+        ReplayStore { inner }
+    }
+}
+
+impl<S: DeliverableStore + ?Sized> Sealed for ReplayStore<'_, S> {}
+
+impl<S: DeliverableStore + ?Sized> DeliverableStore for ReplayStore<'_, S> {
+    fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
+        let digest = sha256(bytes);
+        match self.inner.get(&digest)? {
+            Some(held) if held == bytes => Ok(digest),
+            // The sentence of the coordinator's replay, this store's first
+            // user, kept as it was when the store lived there.
+            _ => Err(OmError::Refused(format!(
+                "harness.coord: replay would store bytes the store does not hold (digest={digest}, len={})",
+                bytes.len()
+            ))),
+        }
+    }
+
+    fn get(&self, digest: &Digest32) -> Result<Option<Vec<u8>>, OmError> {
+        self.inner.get(digest)
+    }
+}
+
+/// A store behind a gate: every `put` asks the gate first, and a gate that
+/// refuses stops the write before a byte is stored; `get` is the inner
+/// store's. The seam for crash tests of code built on a store (a process
+/// that dies at a write): the trait is sealed, so the wrapper is here.
+pub struct GatedStore<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> {
+    inner: S,
+    gate: G,
+}
+
+impl<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> GatedStore<S, G> {
+    pub fn new(inner: S, gate: G) -> GatedStore<S, G> {
+        GatedStore { inner, gate }
+    }
+
+    /// The store behind the gate.
+    pub fn inner(&self) -> &S {
+        &self.inner
+    }
+}
+
+impl<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> Sealed for GatedStore<S, G> {}
+
+impl<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> DeliverableStore for GatedStore<S, G> {
+    fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
+        (self.gate)()?;
+        self.inner.put(bytes)
+    }
+
+    fn get(&self, digest: &Digest32) -> Result<Option<Vec<u8>>, OmError> {
+        self.inner.get(digest)
+    }
+}

@@ -3536,6 +3536,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-coord"
+version = "0.1.0"
+dependencies = [
+ "om-harness",
+ "om-ir",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-core"
 version = "0.1.0"
 dependencies = [
@@ -3653,6 +3662,7 @@ name = "om-harness-model"
 version = "0.1.0"
 dependencies = [
  "om-code",
+ "om-coord",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",

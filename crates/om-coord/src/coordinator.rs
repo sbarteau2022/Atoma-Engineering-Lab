@@ -105,15 +105,15 @@ use super::answer::{
 };
 use super::log::{read_journal, CoordLog, Journal};
 use super::monitor::{fired, nudge_text, read_chain, Grace, Planned};
-use crate::agent::LoopLog;
-use crate::agent::LoopReceipt;
-use crate::digest::sha256;
-use crate::ir::harness_loop::bus::{
+use om_harness::agent::LoopLog;
+use om_harness::agent::LoopReceipt;
+use om_harness::digest::sha256;
+use om_harness::ir::harness_loop::bus::{
     AnswererPolicy, BusBody, BusMessage, CoordKind, CoordinatorPolicy, Verdict, MAX_AGENTS,
     MAX_EPOCH_MEMBERS,
 };
-use crate::ir::harness_loop::{EntryKind, LoopEntryBody, ModelReply, ENTRY_MAGIC};
-use crate::store::DeliverableStore;
+use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody, ModelReply, ENTRY_MAGIC};
+use om_harness::store::{DeliverableStore, ReplayStore};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::{BTreeMap, VecDeque};
@@ -1080,7 +1080,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             }
             (_, Some(rec)) => {
                 let sampling = match self.store.get(&rec.request)? {
-                    Some(bytes) => crate::ir::harness_loop::ModelRequest::decode(&bytes)?.sampling,
+                    Some(bytes) => {
+                        om_harness::ir::harness_loop::ModelRequest::decode(&bytes)?.sampling
+                    }
                     None => {
                         return Err(refuse(
                             "the store does not hold a recorded model request",
@@ -1244,31 +1246,6 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     }
 }
 
-/// A store for replay: it serves what the store holds and accepts a write
-/// only of bytes the store already holds under that digest.
-struct ReplayStore<'a, S: DeliverableStore + ?Sized> {
-    inner: &'a S,
-}
-
-impl<S: DeliverableStore + ?Sized> crate::sealed::Sealed for ReplayStore<'_, S> {}
-
-impl<S: DeliverableStore + ?Sized> DeliverableStore for ReplayStore<'_, S> {
-    fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
-        let digest = sha256(bytes);
-        match self.inner.get(&digest)? {
-            Some(held) if held == bytes => Ok(digest),
-            _ => Err(refuse(
-                "replay would store bytes the store does not hold",
-                format!("digest={digest}, len={}", bytes.len()),
-            )),
-        }
-    }
-
-    fn get(&self, digest: &Digest32) -> Result<Option<Vec<u8>>, OmError> {
-        self.inner.get(digest)
-    }
-}
-
 /// What a replay rebuilt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Replayed {
@@ -1311,7 +1288,7 @@ pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
         AnswererPolicy::Model { .. } => Answers::Replay,
     };
     let mut coord: Coordinator<'_, ReplayStore<'_, S>> =
-        Coordinator::start(*policy, agents, ReplayStore { inner: store }, answers, None)
+        Coordinator::start(*policy, agents, ReplayStore::over(store), answers, None)
             .map_err(|cause| refuse("entry 0 does not open again", format!("cause=\"{cause}\"")))?;
     coord.recorded = recorded_asks(log);
     compare(log, &coord.log, 0, false)?;
@@ -1499,13 +1476,14 @@ mod tests {
     use super::super::membus::MemBus;
     use super::super::monitor::tests::{open, start, turn, C};
     use super::*;
-    use crate::agent::ports::{BusPort, ModelError};
-    use crate::agent::ModelPort;
-    use crate::ir::harness_loop::bus::{Proposal, Signal, Trigger};
-    use crate::ir::harness_loop::{
+    use om_harness::agent::ports::{BusPort, ModelError};
+    use om_harness::agent::ModelPort;
+    use om_harness::agent::{LOOP_LOG_MAGIC, LOOP_LOG_VERSION};
+    use om_harness::ir::harness_loop::bus::{Proposal, Signal, Trigger};
+    use om_harness::ir::harness_loop::{
         Message, ModelFailureKind, ModelRequest, Sampling, StopReason, Usage,
     };
-    use crate::store::DirStore;
+    use om_harness::store::{DirStore, GatedStore};
     use std::collections::VecDeque;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1536,12 +1514,36 @@ mod tests {
         vec![b"a".to_vec(), b"b".to_vec()]
     }
 
-    fn loop_log(kinds: Vec<EntryKind>) -> LoopLog {
-        let mut log = LoopLog::empty();
-        for k in kinds {
-            log.mint(k);
+    /// The tap frame and the digest of an entry written by hand: its body
+    /// names `prev` and `seq`, as the loop's own entries do.
+    fn frame_of(prev: Digest32, seq: u64, kind: EntryKind) -> (Vec<u8>, Digest32) {
+        let body = LoopEntryBody { prev, seq, kind }.encode();
+        let digest = sha256(&body);
+        let mut frame = (body.len() as u32).to_le_bytes().to_vec();
+        frame.extend_from_slice(&body);
+        frame.extend_from_slice(&digest.0);
+        (frame, digest)
+    }
+
+    /// `log` and then `kinds`, read back through the door every log from
+    /// outside the loop takes (`LoopLog::decode_verified`): the tests' chains
+    /// are written by hand, not minted, and they are in the order of a run.
+    fn grown(log: &LoopLog, kinds: Vec<EntryKind>) -> LoopLog {
+        let mut bytes = log.encode();
+        let mut head = log.head();
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let (frame, digest) = frame_of(head, (log.len() + i) as u64, kind);
+            bytes.extend_from_slice(&frame);
+            head = digest;
         }
-        log
+        LoopLog::decode_verified(&bytes, head).unwrap()
+    }
+
+    fn loop_log(kinds: Vec<EntryKind>) -> LoopLog {
+        let mut header = LOOP_LOG_MAGIC.to_vec();
+        header.extend_from_slice(&LOOP_LOG_VERSION.to_le_bytes());
+        let empty = LoopLog::decode_verified(&header, Digest32::ZERO).unwrap();
+        grown(&empty, kinds)
     }
 
     fn frames(
@@ -1588,7 +1590,7 @@ mod tests {
         assert_eq!(sent.len(), 1);
         let got = a.poll().unwrap();
         assert_eq!(got.len(), 1);
-        assert_eq!(crate::digest::sha256(&got[0]), sent[0]);
+        assert_eq!(om_harness::digest::sha256(&got[0]), sent[0]);
         let m = decode_down(&got[0]);
         assert_eq!((m.agent.as_slice(), m.seq), (b"a".as_slice(), 1));
         assert_eq!(m.run, log_a.entries()[0].digest());
@@ -1778,7 +1780,7 @@ mod tests {
             1,
             BusBody::Proposal(Box::new(proposal(9, 1, "approach X"))),
         );
-        let d1 = crate::digest::sha256(&p1);
+        let d1 = om_harness::digest::sha256(&p1);
         assert!(c.take(&mut bus, b"a", &p1).unwrap().is_some());
         assert_eq!(verdict_of(&ea.poll().unwrap()[0], d1), Verdict::Approve);
 
@@ -1791,7 +1793,7 @@ mod tests {
         );
         c.take(&mut bus, b"b", &q1).unwrap();
         assert_eq!(
-            verdict_of(&eb.poll().unwrap()[0], crate::digest::sha256(&q1)),
+            verdict_of(&eb.poll().unwrap()[0], om_harness::digest::sha256(&q1)),
             Verdict::Approve
         );
 
@@ -1803,7 +1805,7 @@ mod tests {
             2,
             BusBody::Proposal(Box::new(proposal(9, 2, "approach Y"))),
         );
-        let d2 = crate::digest::sha256(&p2);
+        let d2 = om_harness::digest::sha256(&p2);
         c.take(&mut bus, b"a", &p2).unwrap();
         assert_eq!(verdict_of(&ea.poll().unwrap()[0], d2), Verdict::Approve);
         let q2 = up(
@@ -1814,7 +1816,8 @@ mod tests {
         );
         c.take(&mut bus, b"b", &q2).unwrap();
         // That was the fourth redesign of the brigade, past the bound of 3.
-        let Verdict::Stop(text) = verdict_of(&eb.poll().unwrap()[0], crate::digest::sha256(&q2))
+        let Verdict::Stop(text) =
+            verdict_of(&eb.poll().unwrap()[0], om_harness::digest::sha256(&q2))
         else {
             panic!("not a stop")
         };
@@ -1891,7 +1894,7 @@ mod tests {
         ef.poll().unwrap();
         let got = ek.poll().unwrap();
         assert_eq!(got.len(), 1);
-        let verdict = verdict_of(&got[0], crate::digest::sha256(&q1));
+        let verdict = verdict_of(&got[0], om_harness::digest::sha256(&q1));
         let closed = c.close().unwrap();
         let epochs = closed
             .log
@@ -2054,18 +2057,19 @@ mod tests {
             BusBody::Proposal(Box::new(proposal(9, 1, "approach X"))),
         );
         c.take(&mut bus, b"b", &q).unwrap();
-        let Verdict::Amend(text) = verdict_of(&eb.poll().unwrap()[0], crate::digest::sha256(&q))
+        let Verdict::Amend(text) =
+            verdict_of(&eb.poll().unwrap()[0], om_harness::digest::sha256(&q))
         else {
             panic!("not an amend")
         };
         let text = String::from_utf8(text).unwrap();
         assert!(text.contains("agent a"), "{text}");
         assert!(
-            text.contains(&crate::digest::sha256(&p1).to_string()),
+            text.contains(&om_harness::digest::sha256(&p1).to_string()),
             "{text}"
         );
         assert!(
-            text.contains(&crate::digest::sha256(&p2).to_string()),
+            text.contains(&om_harness::digest::sha256(&p2).to_string()),
             "{text}"
         );
     }
@@ -2271,7 +2275,7 @@ mod tests {
             let got = ea.poll().unwrap();
             assert_eq!(got.len(), 1);
             assert_eq!(
-                verdict_of(&got[0], crate::digest::sha256(&p1)),
+                verdict_of(&got[0], om_harness::digest::sha256(&p1)),
                 Verdict::Amend(b"Check the empty input first.".to_vec())
             );
             c.close().unwrap()
@@ -2345,7 +2349,7 @@ mod tests {
             start(1),
             turn(1, &[C(1, 1, false), C(1, 1, false), C(1, 1, false)], 10),
             EntryKind::Close {
-                outcome: crate::ir::harness_loop::LoopOutcome::Stalled,
+                outcome: om_harness::ir::harness_loop::LoopOutcome::Stalled,
                 turns: 1,
                 tool_calls: 3,
                 tokens: 10,
@@ -2356,13 +2360,10 @@ mod tests {
             .step(&mut bus, b"a", &frames(&log, 0..))
             .unwrap()
             .is_empty());
-        // A chain that goes on after its close is refused.
-        let mut longer = log.clone();
-        longer.mint(start(2));
-        let e = c
-            .step(&mut bus, b"a", &frames(&longer, 4..))
-            .unwrap_err()
-            .to_string();
+        // A chain that goes on after its close is refused. No log holds
+        // such an entry, so the frame is written by hand.
+        let after = frame_of(log.head(), 4, start(2)).0;
+        let e = c.step(&mut bus, b"a", &[after]).unwrap_err().to_string();
         assert!(e.contains("after its close"), "{e}");
         // An agent that sent done is read and never nudged.
         let lb = repeats();
@@ -2434,25 +2435,9 @@ mod tests {
         OmError::Refused("test: the coordinator process died here".into())
     }
 
-    struct CrashStore {
-        inner: DirStore,
-        crash: Crash,
-    }
-
-    impl crate::sealed::Sealed for CrashStore {}
-
-    impl DeliverableStore for CrashStore {
-        fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
-            if self.crash.dies() {
-                return Err(died());
-            }
-            self.inner.put(bytes)
-        }
-
-        fn get(&self, digest: &Digest32) -> Result<Option<Vec<u8>>, OmError> {
-            self.inner.get(digest)
-        }
-    }
+    /// The directory store behind a gate that dies with the crash: the
+    /// store is sealed, so the gate is `om-harness`'s.
+    type CrashStore = GatedStore<DirStore, Box<dyn FnMut() -> Result<(), OmError>>>;
 
     struct CrashBus {
         inner: SpoolCoordinator,
@@ -2470,7 +2455,7 @@ mod tests {
                 if self.crash.torn {
                     let name = super::super::spool::file_name(
                         u64::from(seq),
-                        &crate::digest::sha256(message),
+                        &om_harness::digest::sha256(message),
                     );
                     let dir = self
                         .inner
@@ -2586,9 +2571,12 @@ mod tests {
         let journal = dir.0.join("coord.log");
         let policy = CoordinatorPolicy::with_defaults(8);
         let mut brigade = Brigade::new(&root);
-        let store_at = |crash: &Crash| CrashStore {
-            inner: DirStore::open(dir.0.join("store")).unwrap(),
-            crash: crash.clone(),
+        let store_at = |crash: &Crash| -> CrashStore {
+            let crash = crash.clone();
+            GatedStore::new(
+                DirStore::open(dir.0.join("store")).unwrap(),
+                Box::new(move || if crash.dies() { Err(died()) } else { Ok(()) }),
+            )
         };
         let bus = SpoolCoordinator::open(&root, &agents()).unwrap();
         let mut bus = CrashBus {
@@ -2658,7 +2646,7 @@ mod tests {
         // The journal is the chain's log file, as it is.
         let on_disk = std::fs::read(&journal).unwrap();
         assert_eq!(on_disk, closed.log.encode(), "{tag}");
-        let inner = &closed.store.inner;
+        let inner = closed.store.inner();
         replay_coordinator(
             &CoordLog::decode_verified(&on_disk, closed.log.head()).unwrap(),
             &policy,
@@ -2805,8 +2793,7 @@ mod tests {
             } => *message,
             other => panic!("{other:?}"),
         };
-        let mut la = brigade.la.clone();
-        la.mint(taken(nudge, 1));
+        let la = grown(&brigade.la, vec![taken(nudge, 1)]);
         let b_down = root.join("b/down");
         for e in std::fs::read_dir(&b_down).unwrap() {
             std::fs::remove_file(e.unwrap().path()).unwrap();
