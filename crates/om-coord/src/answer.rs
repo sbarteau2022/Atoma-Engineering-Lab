@@ -37,9 +37,9 @@
 //! sends nothing (the agent's silence rule applies) and the words are kept
 //! in the coordinator's faults.
 
-use crate::agent::ModelPort;
-use crate::ir::harness_loop::bus::{Proposal, Trigger, Verdict, MAX_BUS_TEXT_BYTES};
-use crate::ir::harness_loop::{LoopOutcome, Message, ModelReply, ModelRequest, Sampling};
+use om_harness::agent::ModelPort;
+use om_harness::ir::harness_loop::bus::{Proposal, Trigger, Verdict, MAX_BUS_TEXT_BYTES};
+use om_harness::ir::harness_loop::{LoopOutcome, Message, ModelReply, ModelRequest, Sampling};
 use om_ir::digest::Digest32;
 use std::collections::BTreeMap;
 
@@ -292,7 +292,7 @@ impl<'m> ModelAnswerer<'m> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::harness_loop::bus::{Ask, AskKind, CallAt};
+    use om_harness::ir::harness_loop::bus::{Ask, AskKind, CallAt};
 
     fn d(n: u8) -> Digest32 {
         Digest32([n; 32])
