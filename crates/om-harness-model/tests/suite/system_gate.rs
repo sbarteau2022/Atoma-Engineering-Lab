@@ -60,6 +60,12 @@ fn system_gate_server_child() {
     .unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let cfg = ReferenceConfig {
+        // 8,192 tokens, the context window the loop below is told. The
+        // default 256 pages hold half of it, and the prompt (the tools'
+        // descriptions at a token a byte) with 2,048 tokens of answer was
+        // within a page of that: one sentence more in a description and the
+        // engine refused the first request.
+        pages: 512,
         regulator: RegulatorChoice::Shadow,
         ..ReferenceConfig::default()
     };
@@ -101,6 +107,15 @@ struct ServerProc {
     child: Child,
     port: u16,
     stop: PathBuf,
+}
+
+/// A test that fails leaves no server behind: it would hold the test's
+/// output open, and a caller that reads to its end would wait for ever.
+impl Drop for ServerProc {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 fn start_server(model: &Path, run_dir: &Path, port: u16, tag: &Path) -> ServerProc {

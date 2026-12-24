@@ -54,8 +54,11 @@ fn connect() -> HttpModelPort {
     let (url, model, window) = endpoint();
     let mut config = HttpConfig::new(&url, &model);
     config.context_window = window;
-    if let Ok(key) = std::env::var("OM_MODEL_API_KEY") {
-        config.bearer = Some(key);
+    if std::env::var_os("OM_MODEL_API_KEY").is_some() {
+        config.bearer = Some(
+            om_hosted::endpoint::Secret::from_env("OM_MODEL_API_KEY")
+                .unwrap_or_else(|e| panic!("OM_MODEL_API_KEY: {e}")),
+        );
     }
     HttpModelPort::connect(config)
         .unwrap_or_else(|e| panic!("cannot reach the endpoint named by OM_MODEL_ENDPOINT: {e}"))

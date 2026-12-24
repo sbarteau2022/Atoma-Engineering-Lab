@@ -32,6 +32,9 @@ om-drive = { path = "../om-drive" }
 om-sched = { path = "../om-sched" }
 om-torus = { path = "../om-torus" }
 om-regulator = { path = "../om-regulator" }
+# The one rule, shared with the harness, for a directory or file that no
+# other account of the machine reaches.
+om-private = { path = "../om-private" }
 bytes = "1"
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["http1", "http2", "server", "client"] }

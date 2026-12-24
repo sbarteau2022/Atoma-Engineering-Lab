@@ -314,9 +314,13 @@ fn export(m: &crate::Mind, out: &std::path::Path) -> Result<Vec<String>, String>
         .map(|(id, a)| (*id, *a))
         .collect();
     atoms.sort_by_key(|x| x.0 .0);
-    std::fs::create_dir_all(out.parent().unwrap_or(std::path::Path::new(".")))
-        .and_then(|()| crate::own_dir(false).create(out))
-        .map_err(|e| format!("--out must be a new directory: {e} (dir={})", out.display()))?;
+    om_private::keep_empty(out).map_err(|e| match e {
+        om_private::NotKept::Holds => format!(
+            "--out must be a new or empty directory (dir={})",
+            out.display()
+        ),
+        om_private::NotKept::Refused(why) => format!("--out: {why}"),
+    })?;
     let mut manifest = String::new();
     for (id, a) in &atoms {
         let bytes = m.payload(a).map_err(|e| e.to_string())?;

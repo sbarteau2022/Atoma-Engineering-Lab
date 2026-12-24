@@ -53,17 +53,6 @@ pub mod withdraw;
 #[cfg(not(feature = "surreal"))]
 mod absent;
 
-/// Makes a directory only this account can enter (0700): the mind and its
-/// export hold what past runs said. A directory that is already there keeps
-/// the mode it has.
-#[cfg(feature = "surreal")]
-fn own_dir(recursive: bool) -> std::fs::DirBuilder {
-    use std::os::unix::fs::DirBuilderExt;
-    let mut b = std::fs::DirBuilder::new();
-    b.recursive(recursive).mode(0o700);
-    b
-}
-
 pub use canon::sha256;
 pub use record::{
     Address, Atom, AtomClass, BetaCounts, HyperPoint, Link, LinkKind, Record, Table, Trajectory,

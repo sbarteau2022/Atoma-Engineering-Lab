@@ -58,6 +58,14 @@
 //! run's absolute path. A jailed executor's identity never equals an
 //! unjailed one's.
 //!
+//! # Identity, scheme `om-harness-process-executor-jail-v2` (the second jail)
+//!
+//! A jail that closes more than paths (`Jail::second`: device nodes,
+//! capabilities and, when closed, the network) takes this scheme's text in
+//! place of the one above, with the same fields, then the names of what it
+//! closes (`Jail::closes`) as a `u32` count and each name as
+//! `u32 length + bytes`. The first jail keeps the identity it always had.
+//!
 //! # Identity, scheme `om-harness-process-executor-tree-v1` (a supervised tree)
 //!
 //! [`ProcessExecutor::supervised`] ends every process a command started when
@@ -111,6 +119,9 @@ pub const PROCESS_EXECUTOR_LABEL_SCHEME: &str = "om-harness-process-executor-v2"
 /// Hashed first in the identity of a process executor made with
 /// [`ProcessExecutor::jailed`].
 pub const PROCESS_EXECUTOR_JAIL_SCHEME: &str = "om-harness-process-executor-jail-v1";
+
+/// Hashed first in place of it when the jail is the second jail.
+pub const PROCESS_EXECUTOR_JAIL_V2_SCHEME: &str = "om-harness-process-executor-jail-v2";
 
 /// Hashed first in the identity of a process executor made with
 /// [`ProcessExecutor::supervised`].
@@ -390,7 +401,12 @@ fn bound_path(path: &Path, working_dir: &Path) -> Vec<u8> {
 
 fn jailed_identity_of(base: Digest32, jail: &Jail, working_dir: &Path) -> Digest32 {
     let mut hasher = Sha256::new();
-    hasher.update(PROCESS_EXECUTOR_JAIL_SCHEME.as_bytes());
+    let closes = jail.closes();
+    let scheme = [
+        PROCESS_EXECUTOR_JAIL_SCHEME,
+        PROCESS_EXECUTOR_JAIL_V2_SCHEME,
+    ];
+    hasher.update(scheme[usize::from(!closes.is_empty())].as_bytes());
     hasher.update([0u8]);
     hasher.update(base.0);
     hasher.update(jail.handled().to_le_bytes());
@@ -400,6 +416,12 @@ fn jailed_identity_of(base: Digest32, jail: &Jail, working_dir: &Path) -> Digest
         for path in paths {
             put_field(&mut hasher, &bound_path(path, working_dir));
         }
+    }
+    if !closes.is_empty() {
+        hasher.update((closes.len() as u32).to_le_bytes());
+        closes
+            .iter()
+            .for_each(|name| put_field(&mut hasher, name.as_bytes()));
     }
     Digest32(hasher.finalize().into())
 }

@@ -592,6 +592,183 @@ fn a_jailed_executor_confines_its_commands_and_its_identity_binds_the_jail() {
     assert!(twice.contains("already jailed"), "{twice}");
 }
 
+/// HARDEN-1 finding H-7: the second jail has its own scheme, which binds
+/// the names of what it closes after the first jail's fields, so the first
+/// jail keeps its identity and the three jails have three. With the network
+/// closed a command reaches no listener, and under every second jail it
+/// holds no capability; the first jail is the control for both.
+#[test]
+fn the_second_jail_has_its_own_identity_and_closes_what_its_names_say() {
+    use om_harness::jail::Network;
+    use om_harness::{Jail, PROCESS_EXECUTOR_JAIL_SCHEME, PROCESS_EXECUTOR_JAIL_V2_SCHEME};
+    let dir = TempDir::new("jail-second");
+    let work = dir.path().join("work");
+    let tmp = dir.path().join("shell-tmp");
+    for d in [&work, &tmp] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let jail = || {
+        Jail::new(vec![], vec![])
+            .unwrap()
+            .with_tmp(tmp.clone())
+            .unwrap()
+    };
+    let over = |j: Jail| {
+        ProcessExecutor::new(config(&work))
+            .unwrap()
+            .jailed(j)
+            .unwrap()
+    };
+    let plain = ProcessExecutor::new(config(&work)).unwrap();
+    let first = over(jail());
+    let open = over(jail().second(Network::Internet).unwrap());
+    let closed = over(jail().second(Network::Closed).unwrap());
+
+    // The identity: the scheme, then the first jail's fields, then for the
+    // second jail the count of names and each name.
+    let identity = |scheme: &str, names: &[&str]| {
+        let mut h = Sha256::new();
+        h.update(scheme.as_bytes());
+        h.update([0u8]);
+        h.update(plain.identity().0);
+        h.update(first.jail().unwrap().handled().to_le_bytes());
+        h.update(0u32.to_le_bytes());
+        h.update(0u32.to_le_bytes());
+        h.update(1u32.to_le_bytes());
+        h.update(12u32.to_le_bytes());
+        h.update(b"../shell-tmp");
+        if !names.is_empty() {
+            h.update((names.len() as u32).to_le_bytes());
+            for name in names {
+                h.update((name.len() as u32).to_le_bytes());
+                h.update(name.as_bytes());
+            }
+        }
+        Digest32(h.finalize().into())
+    };
+    // The names are written out here, not taken from the jail's constants: a
+    // name that changes changes the identity of every run under it, and this
+    // is where that shows. Signals and abstract sockets are bound only on a
+    // kernel whose Landlock scopes them (version 6), so the name is in the
+    // identity exactly where the jail sets the scopes.
+    let mut always = vec![
+        "om-jail-devices-closed-v1",
+        "om-jail-capabilities-dropped-v1",
+        "om-jail-descriptors-closed-v1",
+        "om-jail-user-namespaces-closed-v1",
+        "om-jail-keyrings-closed-v1",
+    ];
+    let scopes = open.jail().unwrap().scoped() != 0;
+    assert_eq!(scopes, open.jail().unwrap().abi() >= 6);
+    if scopes {
+        always.push("om-jail-signals-and-abstract-sockets-scoped-v1");
+    }
+    // On a kernel before those scopes the name is in neither list below, so
+    // it is held to the jail's own constant here (second review, TS-9).
+    assert_eq!(
+        om_harness::jail::SCOPED,
+        "om-jail-signals-and-abstract-sockets-scoped-v1"
+    );
+    let mut without_network = always.clone();
+    without_network.push("om-jail-network-closed-v2");
+    always.push("om-jail-other-than-internet-sockets-closed-v1");
+    assert_eq!(open.jail().unwrap().closes(), always);
+    assert_eq!(closed.jail().unwrap().closes(), without_network);
+    assert_eq!(
+        first.identity(),
+        identity(PROCESS_EXECUTOR_JAIL_SCHEME, &[])
+    );
+    assert_eq!(
+        open.identity(),
+        identity(PROCESS_EXECUTOR_JAIL_V2_SCHEME, &always)
+    );
+    assert_eq!(
+        closed.identity(),
+        identity(PROCESS_EXECUTOR_JAIL_V2_SCHEME, &without_network)
+    );
+    assert_ne!(open.identity(), closed.identity());
+    assert_ne!(first.identity(), open.identity());
+
+    // The network: a listener on this machine, reached with the network
+    // open under either jail and not reached with it closed.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // bash, not sh: `/dev/tcp` is bash's own way to open a connection.
+    let script = format!("echo hi > /dev/tcp/127.0.0.1/{port} && echo sent");
+    let connect = program("/bin/bash", &["-c", &script]);
+    let arrived = |wait: Duration| {
+        let until = Instant::now() + wait;
+        loop {
+            match listener.accept() {
+                Ok(_) => return true,
+                Err(_) if Instant::now() >= until => return false,
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    };
+    for reaching in [&first, &open] {
+        assert_eq!(
+            run(reaching, &connect),
+            (Ended::Exited(0), b"sent\n".to_vec())
+        );
+        assert!(arrived(Duration::from_secs(5)));
+    }
+    let (ended, out) = run(&closed, &connect);
+    assert_ne!(ended, Ended::Exited(0));
+    assert!(out.is_empty());
+    assert!(!arrived(Duration::from_millis(300)));
+
+    // The work of a run, and the temporary directory, are as in the first.
+    let ok =
+        sh("echo a > a && cat a && f=$(mktemp) && echo t > $f && cat $f && echo x > /dev/null");
+    for exec in [&first, &open, &closed] {
+        assert_eq!(run(exec, &ok), (Ended::Exited(0), b"a\nt\n".to_vec()));
+    }
+    // No capability in effect under the second jail.
+    let effective = sh("grep CapEff /proc/self/status");
+    let none = b"CapEff:\t0000000000000000\n".to_vec();
+    for exec in [&open, &closed] {
+        assert_eq!(run(exec, &effective), (Ended::Exited(0), none.clone()));
+    }
+    // The control (second review, TS-9): as root the first jail's command
+    // keeps what root holds. An ordinary user holds no capability with or
+    // without a jail, so there the lines above cannot fail, and the test
+    // says that it showed nothing.
+    let (ended, held) = run(&first, &effective);
+    assert_eq!(ended, Ended::Exited(0));
+    // What this process holds decides whether there is a control: uid 0 in
+    // a container started with every capability dropped holds none either.
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    // `Uid:` names the real user, then the one the process acts as.
+    let acts_as_root = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .is_some_and(|ids| ids.split_whitespace().nth(1) == Some("0"));
+    let own = status
+        .lines()
+        .find(|line| line.starts_with("CapEff:"))
+        .map(|line| format!("{line}\n").into_bytes());
+    if own.as_ref().is_some_and(|own| *own != none) {
+        assert_ne!(
+            held, none,
+            "the first jail's command holds no capability, and this process holds some"
+        );
+    } else if acts_as_root {
+        eprintln!(
+            "NOT CHECKED (machine): the first jail's command keeps capabilities, the control \
+             of the second jail's empty set. This process is uid 0 and holds no capability (a \
+             container started with every capability dropped), so there is none to keep."
+        );
+    } else {
+        eprintln!(
+            "NOT CHECKED (not root): the first jail's command keeps capabilities, the control \
+             of the second jail's empty set. Run this test as root to check it \
+             (scripts/ci/root_tests.sh)."
+        );
+    }
+}
+
 /// Finding H-04: a supervised call ends what the command left running.
 /// Unsupervised, a background writer that let go of stdout outlives the call
 /// and writes into the workspace after the call's result is out; supervised,

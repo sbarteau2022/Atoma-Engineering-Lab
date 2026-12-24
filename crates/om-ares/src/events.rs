@@ -39,17 +39,18 @@
 //! source logs, and comes with what fills this log. A crash after the torn
 //! frame is removed and before its `cut` event is on disk loses the trace.
 //!
-//! Files are created 0600 and opened only when they are a regular file, not
-//! a link. When PR 220 merges this moves to `om_private::append_own`, which
-//! holds that rule for every log of the repository.
+//! The file is opened by `om_private::append_own`: made 0600, and refused
+//! when it is a link, not a regular file, another account's or has a second
+//! name. The folder it stands in is the caller's to keep (`om_private::keep`).
 //!
 //! Provenance: written in this repository (packet EDGE-3, 2026-12-24). No
 //! source file is carried.
 
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use om_private::Kept;
 use sha2::{Digest as _, Sha256};
 
 use crate::view::{from_json, to_json, Digest, EventBody, EventSource, RunEvent};
@@ -300,16 +301,8 @@ pub struct EventsLog {
     shut: Option<&'static str>,
 }
 
-fn regular(path: &Path) -> Result<(), EventsError> {
-    let meta = std::fs::symlink_metadata(path).map_err(|e| io(path, "cannot stat", e))?;
-    if !meta.file_type().is_file() {
-        return Err(refused(
-            None,
-            0,
-            format!("{} is not a regular file", path.display()),
-        ));
-    }
-    Ok(())
+fn own(path: &Path) -> Result<(File, Kept), EventsError> {
+    om_private::append_own(path).map_err(|e| refused(None, 0, e))
 }
 
 fn sync_dir(path: &Path) -> Result<(), EventsError> {
@@ -322,11 +315,21 @@ fn sync_dir(path: &Path) -> Result<(), EventsError> {
 impl EventsLog {
     /// A new, empty log at `path`; refuses a file that is there.
     pub fn create(path: &Path) -> Result<EventsLog, EventsError> {
-        let mut opts = OpenOptions::new();
-        opts.write(true).read(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        let mut file = opts.open(path).map_err(|e| io(path, "cannot create", e))?;
+        if std::fs::symlink_metadata(path).is_ok() {
+            return Err(refused(
+                None,
+                0,
+                format!("something stands at {} already", path.display()),
+            ));
+        }
+        let (mut file, kept) = own(path)?;
+        if kept != Kept::Made {
+            return Err(refused(
+                None,
+                0,
+                format!("{} was made by something else meanwhile", path.display()),
+            ));
+        }
         let mut header = EVENTS_MAGIC.to_vec();
         header.extend_from_slice(&EVENTS_VERSION.to_le_bytes());
         file.write_all(&header)
@@ -346,22 +349,14 @@ impl EventsLog {
     /// a `cut` event appended in its place; any other fault refuses the open.
     /// What is returned holds that event, with `torn` the bytes removed.
     pub fn open(path: &Path) -> Result<(EventsLog, Verified), EventsError> {
-        regular(path)?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .map_err(|e| io(path, "cannot open", e))?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(|e| io(path, "cannot read", e))?;
+        // `append_own` makes what is missing, and a missing log is refused.
+        let bytes = std::fs::read(path).map_err(|e| io(path, "cannot read", e))?;
+        let (file, _) = own(path)?;
         let mut v = verify(&bytes)?;
         if v.torn > 0 {
             file.set_len(v.whole)
                 .map_err(|e| io(path, "cannot cut the torn frame of", e))?;
         }
-        file.seek(SeekFrom::Start(v.whole))
-            .map_err(|e| io(path, "cannot seek", e))?;
         let mut log = EventsLog {
             path: path.to_path_buf(),
             file,
@@ -382,8 +377,9 @@ impl EventsLog {
             v.head = log.head;
             v.whole = log
                 .file
-                .stream_position()
-                .map_err(|e| io(path, "cannot read the place in", e))?;
+                .metadata()
+                .map_err(|e| io(path, "cannot read the length of", e))?
+                .len();
         }
         Ok((log, v))
     }
@@ -668,5 +664,11 @@ mod tests {
         std::os::unix::fs::symlink(&p, &l).unwrap();
         let e = EventsLog::open(&l).err().unwrap();
         assert!(e.what.contains("not a regular file"), "{e}");
+        assert!(EventsLog::create(&l).is_err(), "create through a link");
+        assert!(EventsLog::open(&d.join("none.log")).is_err());
+        assert!(!d.join("none.log").exists(), "a refused open made a file");
+        std::fs::hard_link(&p, d.join("second.log")).unwrap();
+        let e = EventsLog::open(&p).err().unwrap();
+        assert!(e.what.contains("second name"), "{e}");
     }
 }
