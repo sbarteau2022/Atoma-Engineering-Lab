@@ -6769,6 +6769,61 @@ read_by       Claude (cloud session), 2026-12-15
 
 Four things hold across the twenty. (1) The servers that lead on throughput do not make the host faster; they remove it from the step: the next step's tokens stay on the device and the host's inputs are replayed or patched rather than rebuilt. On Apple no one has done this yet. (2) Hybrid recurrent models force one rule on every cache: a prefix is usable only where every recurrent group holds a checkpoint, so where checkpoints come from (block-keyed slabs, forced chunk cuts, strides, agent divergence points) decides reuse. (3) The hardware key has converged on the platform's own architecture string, and the newest kernel selectors attach a contract to each kernel and refuse with reasons. (4) Bit identity between decode and verify is achievable inside one kernel family on one machine (oMLX, MAX); nobody claims it across machines, and nobody chains step receipts. Decisions drawn from this are in ONE_MIND §3.4.4 and §8.4.9, not here.
 
+### A-SERVE.5 Addendum (2026-12-23): transport security and packet numbers (for ONE_MIND §3.4.2.1, packet XPORT)
+
+Search record: opened on 2026-12-23 by an R22 research agent of the cloud session; the three entries below are the ones §3.4.2.1's position rests on. The card (`evidence/review/xport-r22.txt`, part 4.4) lists all thirty-two sources and what was named and not opened. The session that wrote this section reopened the first two and read again only what is claimed here.
+
+```text
+id            LIT-A-SERVE-21
+aspect        A-SERVE
+title         RFC 10024: Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3
+authors       K. Kwiatkowski, P. Kampanakis, B. E. Westerbaan, D. Stebila
+venue         IETF, Standards Track
+date          2026-08
+links         https://www.rfc-editor.org/rfc/rfc10024.html
+evidence      standard; read through a summarising fetch
+claims        Defines X25519MLKEM768 and two hybrids on NIST curves for TLS 1.3. In X25519MLKEM768 the ML-KEM part comes first. The analysis leans on the TLS 1.3 transcript, so the same construction may not be taken to be secure in another protocol.
+value_to_us   The hybrid the Atlas paper asks for exists as a standard, and the rustls in Cargo.lock implements it. The warning is why the paper's own handshake needs its own proof.
+disposition   the transport security to build (XPORT-3)
+repro         not reproduced by us; no handshake was run
+conflicts     none found
+read_by       R22 research agent of the cloud session for Stewart, 2026-12-23; reopened by the building session the same day (summarising fetch)
+```
+
+```text
+id            LIT-A-SERVE-22
+aspect        A-SERVE
+title         RFC 9001: Using TLS to Secure QUIC (section 5.4, header protection)
+authors       M. Thomson, S. Turner (eds.)
+venue         IETF, Standards Track
+date          2021-05
+links         https://www.rfc-editor.org/rfc/rfc9001.html
+evidence      standard; sections 5.3, 5.4 and 6.6 read through a summarising fetch
+claims        The packet number is masked with one block of the cipher under a key of its own, taken over a 16-byte sample of the ciphertext. The receiver unmasks it and opens with one attempt.
+value_to_us   Shows that an index can travel without being readable, which is the premise the Atlas forward window rests on being false. The redesign in evidence/xport/atlas takes this shape.
+disposition   design input
+repro         the shape is used in our test bench; no interoperability was tried
+conflicts     Remark 5 of the Atlas paper
+read_by       R22 research agent of the cloud session for Stewart, 2026-12-23; reopened by the building session the same day (summarising fetch)
+```
+
+```text
+id            LIT-A-SERVE-23
+aspect        A-SERVE
+title         RFC 9180: Hybrid Public Key Encryption
+authors       R. Barnes, K. Bhargavan, B. Lipp, C. Wood
+venue         IRTF, Informational
+date          2022-02
+links         https://www.rfc-editor.org/rfc/rfc9180.html
+evidence      specification with a published analysis; sections 4.1, 5 and 9 read by the agent
+claims        Seals messages to a recipient's public key. States that it gives no forward secrecy against theft of the recipient's key and leaves replay to the application.
+value_to_us   What Definitions 9 and 10 of the Atlas paper amount to once the ratchet is set aside, and the thing a redesigned envelope has to beat before it earns a place.
+disposition   baseline for XPORT-5
+repro         not reproduced by us
+conflicts     none found
+read_by       R22 research agent of the cloud session for Stewart, 2026-12-23
+```
+
 ### A-SERVE.4 Gaps
 
 Listed in `evidence/intake/server-frontier/AUDIT.md` §7. No measurement of ours; every number in the notes is EXTERNAL. Shallow clones only; released wheels at older versions may behave differently.

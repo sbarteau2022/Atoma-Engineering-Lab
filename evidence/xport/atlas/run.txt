@@ -1,0 +1,59 @@
+0. It works at all: 200 envelopes in order, sizes 0 to 60,000
+   A as written: 200/200
+   B redesign: 200/200
+   T implicit number, one key: 200/200
+1. What one open costs: AES passes over the envelope (bytes through AES or GHASH / envelope bytes), HMAC calls
+      200 B  A: genuine  62.12 passes   128 HMAC       2860 us;  junk  62.12 passes   128 HMAC
+      200 B  B: genuine   0.97 passes     0 HMAC         10 us;  junk   0.06 passes     0 HMAC
+      200 B  T: genuine   0.94 passes     0 HMAC        673 us;  junk   0.94 passes     0 HMAC
+     4096 B  A: genuine  63.88 passes   128 HMAC       1980 us;  junk  63.88 passes   128 HMAC
+     4096 B  B: genuine   1.00 passes     0 HMAC         11 us;  junk   0.00 passes     0 HMAC
+     4096 B  T: genuine   1.00 passes     0 HMAC          4 us;  junk   1.00 passes     0 HMAC
+    60000 B  A: genuine  63.99 passes   128 HMAC       3656 us;  junk  63.99 passes   128 HMAC
+    60000 B  B: genuine   1.00 passes     0 HMAC        235 us;  junk   0.00 passes     0 HMAC
+    60000 B  T: genuine   1.00 passes     0 HMAC         13 us;  junk   1.00 passes     0 HMAC
+   B, a genuine envelope with one index bit turned, worst of 64: 18 HMAC; the genuine one then opens: True
+2. Loss: g envelopes lost in a row, does the next one open, and the 100 after it
+   g=1: A opens then 100/100;  B opens then 100/100;  T lost  then 0/100
+   g=31: A opens then 100/100;  B opens then 100/100;  T lost  then 0/100
+   g=32: A lost  then 0/100;  B opens then 100/100;  T lost  then 0/100
+   g=33: A lost  then 0/100;  B opens then 100/100;  T lost  then 0/100
+   g=5000: A as at 33;  B opens then 100/100;  T lost  then 0/100
+   g=60000: A as at 33;  B opens then 100/100;  T lost  then 0/100
+   A over a link that loses in bursts (mean length b, one burst starts every 1,000 envelopes): envelopes until it is dead for good
+   b=4: a burst reaches 32 with chance 1.34e-04: 7.47e+06 envelopes on average
+   b=8: a burst reaches 32 with chance 1.59e-02: 6.28e+04 envelopes on average
+   b=16: a burst reaches 32 with chance 1.35e-01: 7.39e+03 envelopes on average
+3. Reordering: 1,000 envelopes, each neighbouring pair swapped with chance 0.1
+   A: 70 swaps, 70 envelopes lost for good
+   B: 92 swaps, 0 envelopes lost for good
+4. Replay: each of 300 envelopes delivered twice
+   A: opened 300, opened again 0
+   B: opened 300, opened again 0
+5. Replies under the same K. The paper derives one key and names no direction.
+   A, both ends seal their first envelope: someone who knows the question reads the answer: b'the server answers: 1,234.56 EUR'
+   B, the same: the same sum gives the answer: False
+6. The geodesic label in the key. Two ends with the same K and the same u0, v0, delta, one computing tanh by
+   another correct route: envelopes until the chain forks (300 sessions, up to 20,000 steps)
+   n= 2 (e^x-e^-x)/(e^x+e^-x)     : forked 3/300, first at 6274, median None
+   n= 2 expm1(2x)/(expm1(2x)+2)   : forked 0/300
+   n= 2 the same tanh             : forked 0/300
+   n=64 (e^x-e^-x)/(e^x+e^-x)     : forked 0/60
+   n=64 expm1(2x)/(expm1(2x)+2)   : forked 0/60
+   n=64 the same tanh             : forked 0/60
+   n= 2 walked step by step       : forked 20/60, first at 877, median 2840
+   n=64 walked step by step       : forked 57/60, first at 960, median 2446
+   n= 2 integers on the 2^-32 grid: forked 60/60, first at 1, median 1
+   n=64 integers on the 2^-32 grid: forked 60/60, first at 1, median 1
+   the label stops changing: delta 0.1, last new label at step 259 (t = 25.9); 218 labels in 1,000 steps
+7. The two ends disagree about the phase (one unit in the last place of one coordinate, or of the phase word)
+   A: 0/200 open; what the receiver learns: nothing, the same as for junk
+   B: refused by name 200/200; after the receiver sets its phase right, the next opens: True
+8. What a watcher sees: the index field of B over 4,096 envelopes, chi-square of each byte against uniform (255 df)
+   255 254 258 252 252 232 259 238  (mean of one that is uniform: 255, sd 22.6); equal fields: 0
+   In both schemes a watcher counts the envelopes themselves; neither hides that.
+9. The handshake of Definition 9, with real ML-KEM-768 and X25519
+   the two ends agree: True; another context gives another key: True; halves of two exchanges mixed give neither key: True
+   a stranger who has only the public keys is accepted: b'pay the stranger'
+   a recorded first flight sent again is accepted by a fresh receiver: [b'transfer 100', b'transfer 100']
+   the recipient's two private keys, stolen a year later, open the recording: b'transfer 100'

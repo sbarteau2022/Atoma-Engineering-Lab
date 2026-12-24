@@ -1,0 +1,292 @@
+XPORT-1: first build packet of the xport cycle, in the format of ONE_MIND section 8.2.
+
+Written 2026-12-23 against main c826747 by the research subagent of the xport cycle.
+DESIGNED: nothing here is built. The card is xport-r22.txt, the draft preregistration is
+xport-1-prereg-draft.txt, both beside this file. One packet, one crate, one Accept command.
+
+Grounding (R22, the three things a change records):
+  Relational context. The record lands in crates/om-server, the process edge (ONE_MIND
+    3.4.2). Its callers: main.rs builds ServerConfig with `..ServerConfig::default()`
+    (main.rs:2452-2458) and names none of the fields this packet moves; tests/common/
+    serve.rs passes a ServerConfig through; tests/transport.rs sets only max_body_bytes
+    and drain_timeout, which stay. The two crates that depend on om-server (om-reuse,
+    om-harness-model) name none of the moved fields (grep at c826747). The engine seam
+    (EngineHandle, Submission, Event) is not touched.
+  Frontier. Every HTTP/2 fix in h2 since 2023 counts an abusable event per connection
+    and closes at a stated limit; the edge states three of those limits and leaves the
+    rest to defaults that two official pages describe differently (card 2.2, 4.1).
+  Hypothesis. With every limit stated, each attack shape of PR-XPORT-1 leaves memory
+    under a constant fixed before the run and the control request answered (card 5.2).
+
+```text
+ID          XPORT-1
+Goal        Every transport limit of the om-server listener is one typed, checked record
+            that the binary enforces and reports; a connection cap, a body deadline and
+            a body budget are added; attack shapes driven at the real binary prove it.
+Tier        T-CPU (Linux x86-64). The memory probes read /proc and are Linux-only; the
+            rest of the tests also run on macOS. No T-M1 claim.
+Reads       ONE_MIND 3.4.2 (the edge), 0.4 (no stubs), 3.3 (crate-graph rules 1 to 4);
+            crates/om-server/src/http.rs, engine.rs, lib.rs;
+            crates/om-server/tests/common/process.rs (Server, http, free_port,
+            listen_addr), tests/common/mod.rs (checkpoint, Dir);
+            xport-r22.txt parts 2 and 5; xport-1-prereg-draft.txt; RFC 9113 sections 3.4,
+            4.1, 6.1 to 6.10
+            and RFC 7541 section 6.2.2 for the frames the driver writes (section
+            numbers given from memory, not opened for the card: check on reading).
+Writes      crates/om-server/src/limits.rs                 new
+            crates/om-server/src/http.rs                   ServerConfig, serve, read_body,
+                                                           engine_info
+            crates/om-server/src/lib.rs                    `pub mod limits;` and the
+                                                           re-export
+            crates/om-server/tests/common/h2raw.rs         new: HTTP/2 frames by hand
+            crates/om-server/tests/common/mod.rs           one line: `pub mod h2raw;`
+            crates/om-server/tests/limits_attack.rs        new
+            adjustment-log/2026-12-23-xport-1.row          its section 11 row
+            ONE_MIND.md                                    its own section 8.4 row only
+            Nothing else may change. No Cargo.toml changes: no dependency is added.
+Contract    below
+Accept      cargo test -p om-server --lib --test transport --test binary
+              --test limits_attack
+            and these stay green: cargo clippy -p om-server --all-targets -- -D warnings;
+            cargo fmt --check; om-freeze check boundary; om-freeze check holes;
+            scripts/checks/check_crate_limits.py; the tests of om-reuse and
+            om-harness-model (direct dependents, rule 4). Where cargo-audit is
+            installed, `cargo audit` is run and its output kept with the review; where
+            it is not, the review says so (card 2.3: the full run is owed).
+Size        about 600 changed lines: limits.rs 230, http.rs 70, lib.rs 3, h2raw.rs 130,
+            limits_attack.rs 170. Above the house target of 400 because the record and
+            the tests that can falsify it must land together; if it passes 650, stop
+            and ask for a split, do not trim tests.
+Depends     none. Blocks XPORT-2 (stall deadline, requests in flight, relay cap),
+            XPORT-3 (inbound TLS), XPORT-4 (bind guard, Host and Origin checks).
+Not allowed stubs, canned returns; any new dependency, dev-dependencies included (no
+            h2, no tokio-test: the driver is std::net::TcpStream and byte arithmetic);
+            a command-line flag; a change to any route, status code or body of an
+            existing answer other than the `limits` object of GET /v1/engine; a change
+            to max_body_bytes, max_prompt_tokens, max_new_tokens or event_buffer;
+            `#[ignore]` on a new test; a sleep in place of an assertion; a test that
+            passes when the server is absent or the driver's honest request fails;
+            edits to ONE_MIND.md beyond its own row.
+```
+
+Contract: types and signatures
+
+```rust
+// crates/om-server/src/limits.rs
+use std::time::Duration;
+
+/// Every transport limit of the listener. No field has a library default behind it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeLimits {
+    pub max_connections: u32,
+    pub h1_header_read_timeout: Duration,
+    pub h1_max_headers: u32,
+    pub h1_max_buf_bytes: u32,
+    pub h2_max_concurrent_streams: u32,
+    pub h2_max_header_list_bytes: u32,
+    pub h2_max_frame_bytes: u32,
+    pub h2_stream_window_bytes: u32,
+    pub h2_connection_window_bytes: u32,
+    pub h2_max_send_buf_bytes: u32,
+    pub h2_max_pending_accept_resets: u32,
+    pub h2_max_local_error_resets: u32,
+    pub h2_keep_alive_interval: Duration,
+    pub h2_keep_alive_timeout: Duration,
+    pub body_read_timeout: Duration,
+    pub body_budget_bytes: u64,
+}
+
+/// One field of the record, by the name GET /v1/engine reports it under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitField {
+    MaxConnections, H1HeaderReadTimeout, H1MaxHeaders, H1MaxBufBytes,
+    H2MaxConcurrentStreams, H2MaxHeaderListBytes, H2MaxFrameBytes,
+    H2StreamWindowBytes, H2ConnectionWindowBytes, H2MaxSendBufBytes,
+    H2MaxPendingAcceptResets, H2MaxLocalErrorResets, H2KeepAliveInterval,
+    H2KeepAliveTimeout, BodyReadTimeout, BodyBudgetBytes,
+}
+
+impl LimitField {
+    pub const ALL: [LimitField; 16];
+    /// The wire name: the field's name in snake case; a duration's ends in `_ms`.
+    pub const fn name(self) -> &'static str;
+}
+
+/// Why a record is refused. Display has the house shape:
+/// `server.limits: <what is wrong> (<key>=<value>, ...)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitRefusal {
+    Zero { field: LimitField },
+    Below { field: LimitField, least: u64, got: u64 },
+    Above { field: LimitField, most: u64, got: u64 },
+    BudgetBelowBody { budget_bytes: u64, max_body_bytes: u64 },
+}
+impl std::fmt::Display for LimitRefusal { /* one line, no prose */ }
+
+impl EdgeLimits {
+    /// The values of card 5.1.
+    pub const STATED: EdgeLimits = EdgeLimits {
+        max_connections: 256,
+        h1_header_read_timeout: Duration::from_secs(10),
+        h1_max_headers: 100,
+        h1_max_buf_bytes: 65_536,
+        h2_max_concurrent_streams: 64,
+        h2_max_header_list_bytes: 16_384,
+        h2_max_frame_bytes: 16_384,
+        h2_stream_window_bytes: 1_048_576,
+        h2_connection_window_bytes: 1_048_576,
+        h2_max_send_buf_bytes: 409_600,
+        h2_max_pending_accept_resets: 20,
+        h2_max_local_error_resets: 128,
+        h2_keep_alive_interval: Duration::from_secs(20),
+        h2_keep_alive_timeout: Duration::from_secs(20),
+        body_read_timeout: Duration::from_secs(30),
+        body_budget_bytes: 64 * 1024 * 1024,
+    };
+
+    /// Refuses a record the protocol or the libraries cannot honour.
+    pub fn check(&self, max_body_bytes: usize) -> Result<(), LimitRefusal>;
+
+    /// The field's value as a number: bytes, counts, or milliseconds.
+    pub fn get(&self, field: LimitField) -> u64;
+
+    /// streams x header list: the most header bytes one connection can make the
+    /// edge hold.
+    pub const fn header_bytes_per_connection(&self) -> u64;
+
+    /// Sets every option of both protocol builders from this record.
+    pub(crate) fn apply(
+        &self,
+        builder: &mut hyper_util::server::conn::auto::Builder<
+            hyper_util::rt::TokioExecutor,
+        >,
+    );
+}
+
+// crates/om-server/src/http.rs
+pub struct ServerConfig {
+    pub max_body_bytes: usize,
+    pub max_prompt_tokens: usize,
+    pub max_new_tokens: u32,
+    pub event_buffer: usize,
+    /// Replaces header_read_timeout, h2_max_concurrent_streams,
+    /// h2_keep_alive_interval and h2_keep_alive_timeout.
+    pub limits: crate::limits::EdgeLimits,
+    pub drain_timeout: Duration,
+    pub machine: Option<Substrate>,
+    pub accelerator: Option<crate::intel::AcceleratorAnswer>,
+    pub text: Option<Arc<TextEdge>>,
+    pub relay: Option<Arc<crate::relay::Relay>>,
+}
+
+/// Signature unchanged.
+pub async fn serve(
+    listener: TcpListener,
+    engine: EngineHandle,
+    cfg: ServerConfig,
+    shutdown: impl Future<Output = ()>,
+) -> io::Result<()>;
+
+/// Held while a request's body bytes are alive; dropping it returns the budget.
+struct BodyHold(tokio::sync::OwnedSemaphorePermit);
+
+async fn read_body(
+    state: &State,
+    req: Request<Incoming>,
+) -> Result<(Bytes, BodyHold), Response<Body>>;
+
+// crates/om-server/tests/common/h2raw.rs  (test code; frames by hand, RFC 9113)
+pub struct H2 { pub sock: std::net::TcpStream }
+pub struct Frame { pub kind: u8, pub flags: u8, pub stream: u32, pub payload: Vec<u8> }
+impl H2 {
+    /// Connects, writes the preface and a SETTINGS frame with these pairs.
+    pub fn open(addr: std::net::SocketAddr, settings: &[(u16, u32)]) -> H2;
+    pub fn frame(&mut self, kind: u8, flags: u8, stream: u32, payload: &[u8])
+        -> std::io::Result<()>;
+    /// The next frame, or None when the server closed or `wait` passed.
+    pub fn read(&mut self, wait: std::time::Duration) -> Option<Frame>;
+}
+/// A header block of literal fields without indexing (RFC 7541, 6.2.2).
+pub fn block(method: &str, path: &str, authority: &str, extra: &[(&str, &str)])
+    -> Vec<u8>;
+```
+
+Contract: rules the code must satisfy
+
+  L1  serve() calls `cfg.limits.check(cfg.max_body_bytes)` before it accepts anything.
+      A refusal is returned as io::ErrorKind::InvalidInput carrying the refusal's text.
+  L2  check() refuses: any zero field (Zero); h1_max_buf_bytes below 8,192 (hyper
+      panics below it [E3]); h2_max_frame_bytes outside 16,384 to 16,777,215; a window
+      above 2,147,483,647 (the protocol's ranges, RFC 9113 sections 6.5.2 and 6.9.1,
+      from memory: check on reading); body_budget_bytes below max_body_bytes
+      (BudgetBelowBody). EdgeLimits::STATED passes with the default max_body_bytes.
+  L3  apply() sets, from the record and from nothing else: on the HTTP/1 builder the
+      timer, header_read_timeout, max_headers, max_buf_size; on the HTTP/2 builder
+      the timer, max_concurrent_streams, max_header_list_size, max_frame_size,
+      initial_stream_window_size, initial_connection_window_size,
+      adaptive_window(false), max_send_buf_size, max_pending_accept_reset_streams,
+      max_local_error_reset_streams, keep_alive_interval, keep_alive_timeout. Each of
+      these methods is on hyper-util 0.1.22's builders [E2][E3]. No option of either
+      builder that bounds a resource is left unset.
+  L4  Connection cap. A tokio Semaphore with max_connections permits. A permit is
+      acquired before `listener.accept()` and moved into the connection's task, so it
+      is returned when the connection ends and at no other time. While none is free
+      the listener does not accept; the shutdown future still ends the loop.
+  L5  Body deadline. read_body gives the whole body body_read_timeout; on expiry the
+      answer is 408 with error code `body_timeout`, built beside too_large().
+  L6  Body budget. One process-wide Semaphore of body_budget_bytes / 4,096 permits in
+      State. read_body takes ceil(n / 4,096) permits with try_acquire_many_owned, where
+      n is the declared Content-Length, or max_body_bytes when none is declared. None
+      free: the answer is the existing 429 `busy` with retry-after, at once, before
+      any body byte is read. The permits live in BodyHold, which each handler keeps
+      until it has finished with the body's bytes.
+  L7  GET /v1/engine: the `limits` object keeps its three members of today and gains
+      one member per LimitField, named by LimitField::name, valued by get().
+      `h2_max_concurrent_streams` keeps its name.
+  L8  ServerConfig::default() uses EdgeLimits::STATED. The record is in om-server and
+      nowhere else (rule 1 of 3.3: a type one side reads lives in that side's crate);
+      no crate gains a dependent and none gains a dependency (rule 3).
+
+Contract: tests (tests/limits_attack.rs)
+
+  Each starts the real binary through common::process::Server with
+  `--listen 127.0.0.1:0 --engine reference --model <checkpoint("xport", 260)>
+  --run-dir <Dir>` and ends it with terminate(), expecting exit code 0.
+  t1  the_engine_route_reports_every_stated_limit: all 16 names, STATED values.
+  t2  the_raw_driver_gets_an_honest_answer: GET /healthz over h2raw answers 200. Every
+      test below calls this first on its own connection (card 7.1 R3).
+  t3  rapid_reset_leaves_memory_bounded_and_the_control_request_answered: 20,000
+      HEADERS-then-RST pairs; VmHWM growth at most 32 MiB; GET /healthz on a
+      connection opened before answers within 1 s throughout. (Linux only.)
+  t4  a_continuation_flood_is_ended_by_the_server: the connection is closed before
+      10,000 CONTINUATION frames are written.
+  t5  frames_that_force_resets_end_the_connection_within_192: WINDOW_UPDATE with
+      increment 0 on fresh streams; closed within 192; the test gives up, and fails,
+      at 2,000.
+  t6  a_one_mebibyte_header_list_is_refused: no 200 comes back for it.
+  t7  a_connection_beyond_the_cap_waits_and_is_served_when_one_ends: 256 connections
+      that have each received the server's SETTINGS; the 257th receives none within
+      1 s; one of the 256 is closed; the 257th receives SETTINGS within 2 s.
+  t8  a_body_that_stalls_is_answered_408_by_the_deadline: an HTTP/1.1 POST declares
+      1,024 bytes, sends 10 and waits; 408 `body_timeout` arrives within 32 s.
+  t9  declared_bodies_beyond_the_budget_are_refused_at_once: 8 streams declare 8 MiB
+      each and send nothing; the 9th is answered 429 within 1 s.
+  t10 an_upgrade_to_h2c_is_answered_as_http1: status line HTTP/1.1 200, never 101.
+  Unit tests in limits.rs: STATED passes check; each rule of L2 refuses by field name;
+  Display has the house shape; LimitField::ALL has 16 distinct names.
+
+Planted faults the tests must catch (the reviewer plants each alone, sees the named
+test go red, and removes it; R15):
+  F1  In apply(), pass 16 * 1024 * 1024 to max_header_list_size in place of the
+      field: the value hyper-util's page states as the default. t6 must fail.
+  F2  In serve(), acquire the connection permit and drop it before the connection's
+      task is spawned. t7 must fail: the 257th connection is served at once.
+  F3  In apply(), pass None to max_local_error_reset_streams. t5 must fail: the
+      connection is still open at 2,000 frames.
+  A fourth, if the reviewer wants one: remove the timeout in read_body; t8 must fail.
+
+Out of scope, each with its packet: a stall deadline and a cap on requests in flight
+(XPORT-2); inbound TLS and the hybrid group order (XPORT-3); the bind guard and the
+Host, Origin and Content-Type checks (XPORT-4); authentication (security-layer cycle);
+anything from the Atlas paper (card 6.2 to 6.4: a revised specification with vectors
+comes before any code, and only on the owner's ruling).

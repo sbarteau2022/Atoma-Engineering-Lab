@@ -1,0 +1,851 @@
+xport-r22: the HTTP/2 contract of om-server audited, and the cryptography of the Atlas
+paper (section 5) reviewed as a candidate transport. R22 card.
+
+Date: 2026-12-23. Read at main c826747 (read-only clone; nothing built, nothing run).
+Author: a research subagent of the coordinator session. Under R15 the author does not
+certify this; it waits for review.
+
+Asked by the owner, 2026-12-23, in his words: "curious about testing the custom
+cryptography in the Atlas phase-locked mixed curvature paper. It would essentially take
+the place of the HTTP2. So we either need to audit and harden and run the R22 on the HTTP2
+contract itself, and or the custom cryptography in the Atlas paper." Both are done here.
+
+Labels: INHERITED = read in this repository at c826747, or in the paper's text
+(/home/claude/staging/atlas/atlas.txt, "Revision 1.0", lines 1557 to 2040), not run.
+EXTERNAL = opened outside the repository on 2026-12-23, cited as [En] (list in 4.4), not
+re-measured. DESIGNED = specified here, not built. OPEN = unknown or contested. "By
+arithmetic" marks a number computed from INHERITED or EXTERNAL figures. Nothing in this
+card is MEASURED. Where a claim could not be opened at its source it says "not verified".
+
+Research spend: 16 searches and 51 page fetches. The brief said about 20 fetches; the rule
+"cite only what you opened" and thirteen advisory pages took the rest.
+
+
+1. THE DIRECTIVE AND THE SHORT ANSWER
+
+1.1 The Atlas scheme cannot take the place of HTTP/2, because the two do different jobs.
+    HTTP/2 is framing: streams, multiplexing, flow control, header compression, request
+    semantics [E1]. It gives no secrecy and no authentication; TLS under it does. Section
+    5 of the paper is key establishment plus a record layer. Its place in a stack is the
+    place of TLS, under HTTP/2, not instead of it.
+
+1.2 As a transport security layer the scheme is not ready, and part of it is wrong as
+    written. It has no peer authentication, no forward secrecy against theft of the
+    recipient's keys, no defined reply direction, an undefined salt and an undefined
+    whitening IV. The proof of Theorem 9 does not establish the bound it states. The
+    ratchet costs 32 full decryptions for every envelope, genuine or junk, dies for good
+    on a gap of 32, and turns reordering into loss. The geodesic term in the key label
+    adds no security and adds a way to lose sync. Several parts are sound: the primitives,
+    the transcript binding, the padding bound, the forgery bound, and the proof that the
+    whitening does no harm.
+
+1.3 What exists today already covers the goal. Hybrid post-quantum key exchange for TLS
+    1.3 (X25519MLKEM768) became RFC 10024 in August 2026 [E15], and the rustls 0.23.49 and
+    aws-lc-rs 1.20.0 in this repository's Cargo.lock implement it [E16][E17]. The server
+    has no inbound TLS at all today; that, not a new protocol, is the gap.
+
+1.4 The HTTP/2 edge as built is careful about its own queueing and cancellation, and the
+    locked h2 0.4.21 carries every published fix. It is not hardened: no authentication,
+    no TLS, no cap on connections, no deadline or budget on request bodies, and every
+    HTTP/2 protocol limit except three rests on a library default the code does not state.
+    Sixteen findings are in 2.5; four are HIGH.
+
+1.5 Position (part 6): keep HTTP/1.1 and HTTP/2, state every limit as a typed record and
+    prove it against the real binary under the named attack shapes, put TLS 1.3 with the
+    hybrid group under it, and keep the Atlas scheme, revised, as an experimental sealing
+    layer for messages inside TLS or records at rest, never as the only protection.
+
+
+2. THE HTTP/2 CONTRACT AS BUILT
+
+2.1 What the code sets (INHERITED, crates/om-server at c826747)
+
+  setting                              value            where
+  listen address, default              127.0.0.1:4800   main.rs:644, 1242 (loopback)
+  listen address, flag                 any ADDR:PORT    main.rs:716-718; no guard, no warning
+  protocols                            HTTP/1.1, h2c    http.rs:136-146, 170: auto builder,
+                                       (prior knowledge) serve_connection without upgrades
+  inbound TLS                          none             plain TcpStream, http.rs:155, 170
+  authentication                       none             http.rs:205-257: route() checks path
+                                                        and method only
+  h1 header read timeout               10 s, timer set  http.rs:108, 138-140
+  h2 max concurrent streams            256              http.rs:109, 144
+  h2 keep-alive PING interval, timeout 20 s, 20 s       http.rs:110-111, 145-146
+  request body, largest                8 MiB (413)      http.rs:104, 375-391
+  prompt tokens, new tokens, largest   262,144; 65,536  http.rs:105-106
+  event buffer per request             256 events       http.rs:107; engine.rs:351
+  engine queue                         bounded, try_send engine.rs:341-352 (429 when full)
+  drain at shutdown                    30 s             http.rs:112, 190-202
+  TCP                                  nodelay only     http.rs:165
+  command-line flags for any limit     none             main.rs:2452-2458 takes the defaults
+  outbound TLS (relay upstream only)   rustls, aws-lc-rs relay.rs:967-994; feature upstream-tls,
+                                       default provider off by default (Cargo.toml:20)
+
+2.2 What is left to a library default (the code does not name it)
+
+  limit                           default as documented              source
+  h2 header list size             16 KiB in hyper 1.8.1's source;    [E5] against [E2]
+                                  "about 16 MB" on hyper-util
+                                  0.1.22's doc page. They disagree.
+  h2 frame size                   16 KiB                             [E5]
+  h2 stream and connection window 1 MiB each                         [E5]
+  h2 send buffer per stream       about 400 KiB                      [E2][E5]
+  h2 resets pending accept        20 (h2's own default)              [E2]
+  h2 local-error resets           1,024                              [E2][E5]
+  h1 header count                 100, then 431                      [E3]
+  h1 read buffer                  about 400 KiB                      [E3]
+  body read time                  no limit exists                    http.rs:384
+  connections open at once        no limit exists                    http.rs:151-176
+  idle h2 connection lifetime     no limit while PINGs are answered  http.rs:145-146
+  stream lifetime, write stall    no limit exists                    sse.rs:106-146
+  The hyper source read is 1.8.1; the lock has 1.13.1, whose source was not opened. Two
+  official pages disagreeing by a factor of 1,000 is reason enough to state the value.
+  hyper 1.2.0 passed the wrong option into h2 as the local-error reset limit, leaving it
+  unlimited for callers who set nothing; fixed by a pull request merged 2024-11-15 [E9].
+  A default that was wired wrong once is a default to pin and to test here.
+
+2.3 Locked versions (Cargo.lock) against RustSec, opened 2026-12-23
+
+  crate            locked    advisories opened                      state
+  h2               0.4.21    RUSTSEC-2026-0258 empty DATA frames,   patched (0.4.21 is later)
+                             patched 0.4.16 [E11]; -2024-0332
+                             CONTINUATION, patched 0.4.4 [E7];
+                             -2024-0003 and -2023-0034 listed [E12]
+  hyper            1.13.1    none later than 2022 [E12]             clear
+  hyper-util       0.1.22    package page not opened                not verified
+  tokio            1.54.2    -2026-0384 Interval race, affects      patched
+                             1.54.0 only, patched 1.54.1; -0386
+                             AsyncFd unsound, informational,
+                             patched 1.53.3 [E13]
+  rustls           0.23.49   -2026-0349 patched 0.23.46; -0285      patched for the two
+                             patched 0.23.45 [E13]; -0346, -0347,   opened; three not verified
+                             -0348 of the same day listed, not
+                             opened [E12]
+  rustls-webpki    0.103.17  -2026-0382 patched 0.103.16 [E13];     patched for the one
+                             four earlier 2026 entries listed       opened; rest not verified
+  aws-lc-sys       0.48.0    -2026-0046 patched 0.38.0 [E13]; four  patched for the one
+                             more of 2026-03-20 listed [E12]        opened; rest not verified
+  aws-lc-rs        1.20.0    package page not opened                not verified
+  tokio-rustls     0.26.6    package page not opened                not verified
+  No opened advisory affects a locked version. rustls 0.23.49 is the version docs.rs
+  serves as latest today [E16]. A full `cargo audit` run is owed (packet, Accept line).
+
+2.4 Attack class by class
+
+  Rapid Reset (CVE-2023-44487; CVE record not opened). h2 caps streams reset before
+  the server accepts them (20) and hyper drops the handler's future when the peer resets
+  [E2][E5][E6]. Here a dropped handler drops the event receiver, which is the engine's
+  cancel (http.rs:697-704, backend.rs:734-775), and transport.rs:505 tests a client that
+  leaves. What is left: every request that got in costs a body read, a JSON parse, a
+  submit and a cancel, and the bounded queue answers 429 to others during a flood. That
+  is degradation, not growth. On a relay it is worse: see X-07.
+
+  CONTINUATION flood (2024). Fixed in h2 0.4.4 by a cap on CONTINUATION frames derived
+  from header-list size over frame size; the effect was CPU, not memory [E7]. Locked
+  0.4.21. The cap scales with the header-list limit, which this code does not state.
+
+  MadeYouReset (CVE-2025-8671). h2 already counted resets the server is made to send;
+  one path (a bad WINDOW_UPDATE) was missed and fixed in 0.4.11 [E8]. Locked 0.4.21.
+  The maintainer's own conclusion is the one that applies to us: crashes came from
+  handlers with unbounded queues that ignore cancellation [E8]. Our queues are bounded
+  and cancel; the relay's exchange task is the one place that keeps working after a
+  reset (http.rs:486-493).
+
+  HPACK bomb and header-list size. Bounded by the header-list limit: 16 KiB if hyper's
+  source is right, 16 MB if hyper-util's page is right (2.2). RFC 9113 calls the setting
+  advisory and lets a server answer 431 [E1]. With 256 streams the two readings are
+  4 MiB or about 4 GiB of header memory per connection, by arithmetic.
+
+  SETTINGS and PING floods, small-frame floods. RFC 9113 section 10.5 lists them and
+  says an endpoint should track and limit them [E1]. Empty DATA frames were unbounded in
+  h2 until 0.4.16 [E11]. How h2 0.4.21 bounds SETTINGS and PING replies when the peer
+  does not read was not verified at a primary source: OPEN, cell S5 of the prereg.
+
+  Slowloris. Headers: covered. The 10 s header timeout has its timer, covers the first
+  bytes in auto mode [E3][E4], and since a 2025 hyper change also runs while a kept-alive
+  connection idles [E10] (the release that carried it was not verified). Bodies: not
+  covered. read_body collects with a size limit and no clock (http.rs:384).
+
+  Slow read. A client that opens streams and never reads parks the follower on a full
+  event channel (backend.rs:751); the engine still generates the whole reply into the
+  stream's unbounded token queue (om-drive front.rs:362), up to 65,536 tokens, and h2
+  buffers up to its send-buffer default per stream. No deadline ends it.
+
+  Request smuggling over h2c upgrade or downgrade. The server uses serve_connection,
+  not the upgrade-capable entry point, and HTTP/2 is reached only by its preface [E4];
+  RFC 9113 deprecates the Upgrade route [E1]. Nothing in the process translates between
+  versions; the relay sends only the body, with headers it writes itself
+  (relay.rs:1043-1057). No finding. The risk returns the day a proxy is put in front.
+
+  Long-lived SSE streams. Bounded only by the scheduler's running and waiting limits
+  while the engine works; a finished reply that the client does not read is bounded by
+  nothing but streams per connection times connections, and connections are unbounded.
+
+2.5 Findings (INHERITED for the code; severity is this card's judgement, DESIGNED)
+
+  Severity is for a server reachable by an untrusted client. On the loopback default,
+  read every HIGH as MEDIUM except X-04, which is about loopback itself. Each record
+  gives: id, severity, file:line; what; the test that would catch it; the fix. S1 to
+  S11 are the attack shapes of xport-1-prereg-draft.txt.
+
+  X-01  HIGH  main.rs:716-718, 2360; http.rs:205-257
+        what  No authentication and no inbound TLS; --listen takes any address with no
+              guard and no warning.
+        test  Start the binary with a non-loopback --listen and expect a refusal that
+              names the missing TLS and auth settings.
+        fix   Refuse a non-loopback bind without TLS and an auth setting (XPORT-4);
+              inbound TLS (XPORT-3); authentication (security-layer cycle).
+
+  X-02  HIGH  http.rs:375-391
+        what  The body read has no deadline and no budget. 256 streams x 8 MiB = 2 GiB
+              buffered per connection, by arithmetic, and connections are unlimited.
+        test  S8: every stream declares 8 MiB and sends one byte a second; expect 408
+              by the deadline and memory under the budget.
+        fix   A deadline for the whole body; a process-wide budget of buffered body
+              bytes (XPORT-1).
+
+  X-03  HIGH  http.rs:151-176
+        what  No cap on open connections: one task per accept, without limit. An idle
+              HTTP/2 peer that answers PING is never closed.
+        test  S10: open 600 idle HTTP/2 connections; expect 256 served and the rest
+              left waiting in the kernel's queue.
+        fix   A semaphore taken before accept (XPORT-1); an idle limit (XPORT-2).
+
+  X-04  HIGH  http.rs:205-257, 375-391
+        what  No Host, Origin or Content-Type check. A web page can POST to
+              127.0.0.1:4800 and, with DNS rebinding, read the answer; on a relay that
+              spends the upstream key and writes records. (Browser rules: not opened.)
+        test  POST with another site's Origin and text/plain, and with a foreign Host;
+              expect 403, 415 and 421.
+        fix   Require application/json; Host must be the bound name; refuse a foreign
+              Origin (XPORT-4).
+
+  X-05  MEDIUM  sse.rs:106-146; backend.rs:734-775; http.rs:568, 701
+        what  No write-stall deadline. An unread stream keeps its tokens, its send
+              buffer and its engine work until the client leaves.
+        test  S9: open 64 streams with a zero window and never read; expect each ended
+              within the deadline.
+        fix   A stall deadline that cancels; a stated send buffer; a cap on requests in
+              flight (XPORT-2).
+
+  X-06  MEDIUM  http.rs:141-146
+        what  Header-list size, frame size, both windows, the send buffer and both
+              reset limits are library defaults the code does not state; two official
+              pages disagree on one of them by a factor of 1,000 (2.2).
+        test  S2, S3 and S4, with the planted faults of xport-1-packet.txt.
+        fix   EdgeLimits: every value explicit, checked at start, reported at
+              GET /v1/engine (XPORT-1).
+
+  X-07  MEDIUM  http.rs:486-493; relay.rs:382-430, 806-860
+        what  Relay: no cap on exchanges in flight. Each opens an upstream connection
+              with the bearer token and writes up to 16 MiB of request files, also
+              when the client has reset.
+        test  1,000 POST-then-RST pairs at a relay in replay mode; expect exchanges in
+              flight under the cap and the record under its quota.
+        fix   A cap in flight and a quota on the record (XPORT-2); not exposed before
+              X-01 is closed.
+
+  X-08  LOW  http.rs:165
+        what  An HTTP/1.1 stream learns that its peer is dead only from TCP; HTTP/2 has
+              PING.
+        test  Covered by the stall test of X-05.
+        fix   The same deadline as X-05.
+
+  X-09  LOW  http.rs:630-680
+        what  Rapid Reset residue: bounded work per reset request, and 429 to other
+              clients while a flood lasts.
+        test  S1: 100,000 HEADERS-then-RST pairs; memory and the control request hold.
+        fix   None in the edge; a per-principal rate limit once X-01 gives principals.
+
+  X-10  INFO  h2 0.4.21
+        what  CONTINUATION flood: patched; the cap follows the header-list size.
+        test  S2.
+        fix   X-06 states the size.
+
+  X-11  INFO  h2 0.4.21
+        what  MadeYouReset: patched; the limit is 1,024 by default.
+        test  S3.
+        fix   X-06 states 128.
+
+  X-12  INFO  h2 0.4.21
+        what  Empty DATA frames: patched.
+        test  S6.
+        fix   None.
+
+  X-13  OPEN  h2 0.4.21
+        what  SETTINGS and PING floods: h2's bound was not verified at a source.
+        test  S5.
+        fix   If it fails, report upstream and close the connection in the edge.
+
+  X-14  INFO  http.rs:170
+        what  The h2c Upgrade is not offered; nothing in the process translates between
+              HTTP versions.
+        test  S11: a request with Upgrade: h2c gets a plain HTTP/1.1 answer, no 101.
+        fix   None; revisit when a proxy is put in front.
+
+  X-15  INFO  http.rs:138-140
+        what  Header slowloris and silent connections: covered at 10 s.
+        test  S7.
+        fix   None.
+
+  X-16  LOW  relay.rs:982-987; om-server/Cargo.toml:43
+        what  Outbound TLS offers the hybrid group but not first: the repository turns
+              rustls defaults off and tokio-rustls forwards no prefer-post-quantum
+              (3.8).
+        test  A handshake against a local rustls server that records which key-share
+              group was offered first.
+        fix   Put X25519MLKEM768 first in the provider's group list, in code (XPORT-3).
+
+
+3. THE ATLAS CRYPTOGRAPHY, ITEM BY ITEM
+
+Marks: SOUND, WRONG, UNDERSPECIFIED, UNNECESSARY. The paper's statements are INHERITED;
+the judgements are this card's and are argued from the sources named.
+
+3.1 The hybrid KEM and Theorem 9 (paper lines 1561-1681)
+
+  a. The primitives. ML-KEM-768 with X25519, HKDF-SHA-256, 32-byte fixed-length secrets,
+     ML-KEM's secret first. SOUND. This is the same pair and the same order as the TLS
+     group X25519MLKEM768, where ML-KEM goes first so that the FIPS-approved secret leads
+     the KDF input [E15].
+
+  b. The transcript T = ctP || ekP || pke || pkC || ctx inside the KDF input. SOUND, and
+     for X25519 it is needed, not optional. X-Wing hashes the X25519 ciphertext and
+     public key for the same reason and can leave ML-KEM's out only because of how
+     ML-KEM is built [E18]. NIST's advice is the same list: both secrets, both
+     ciphertexts, both encapsulation keys, a domain separator [E19]. Hashing ctP and ekP
+     again is harmless and costs 2,272 bytes of SHA-256 per handshake, by arithmetic.
+
+  c. The assumption does not match the construction. The theorem models HKDF-Extract as
+     "a dual-PRF ... keyed by either argument". HKDF-Extract's two arguments are the
+     salt and the IKM. Both secrets sit in the IKM. What the construction needs is that
+     the map (ssP, ssC) -> Extract(salt, ssP || ssC || T) stays pseudorandom when either
+     half is secret and the other half and T are chosen by the attacker. That is a
+     split-key PRF, the core condition of Giacon, Heuer and Poettering [E20][E21]. RFC
+     9954 says the TLS concatenation corresponds to the dual-PRF combiner of Bindel and
+     others, for fixed-length secrets [E14]: a statement about the two secrets, not
+     about salt and IKM. Read that way the assumption is the right one, and it is a
+     stronger claim about HMAC-SHA-256 than "HMAC is a dual PRF". It holds when the hash
+     is modelled as a random oracle, which is how GHP's practical constructions and
+     X-Wing are proved [E20][E18]. UNDERSPECIFIED: the theorem must say which it means.
+
+  d. The min{} bound is not what the proof proves. WRONG as written. The proof makes
+     two hops in a row, replacing ssP at cost Adv(ML-KEM) and then ssC at cost
+     Adv(X25519). Two hops in a row give a sum, which is security only if both hold: the
+     opposite of a hybrid. A minimum needs two separate proofs, each with one hop, each
+     answering the decapsulation queries without the other component's secrecy. The hard
+     query is the mix-and-match one: the challenge's ctP with a new pke. The reduction
+     to ML-KEM cannot send ctP to its oracle; it must answer from the split-key PRF
+     keyed by the unknown ssP. The proof says such queries are "answered with the real"
+     decapsulation, which a reduction does not have. The statement is likely true: with
+     both ciphertexts in T, the GHP theorem gives CCA security if either component is
+     CCA secure and the core is a split-key PRF [E20][E21]. The paper cites GHP as [10]
+     and does not use it. The repair is to invoke that theorem and name its assumption.
+
+  e. X25519 as a KEM. WRONG as written. "Strong Diffie-Hellman" is a computational
+     assumption; a secret cannot be swapped for a uniform string in a standard-model
+     hop on a computational assumption. Either the KDF is a random oracle and the
+     assumption is gap or strong DH, which is X-Wing's route [E18] (HPKE's DH-based
+     KEM likewise feeds the ephemeral and the recipient key into its derivation
+     [E22]), or the model stays standard and the assumption is a decisional one about
+     DH inside a PRF, as the TLS 1.3 analyses use (that literature was not opened; RFC
+     9954 says DH read as a KEM is not formally IND-CCA2 and is still safe for
+     ephemeral use in TLS [E14]). The paper mixes the two models.
+
+  f. The salt of Extract is never defined. UNDERSPECIFIED. Two implementations will
+     choose differently and derive different keys.
+
+  g. Lifting the TLS construction out of TLS. RFC 10024 warns that its analysis leans on
+     the TLS 1.3 transcript and that the same hybridisation must not be assumed secure
+     elsewhere [E15]; the X-Wing draft says the TLS-only hybrid must not be used outside
+     TLS [E18]. The paper's T answers this in spirit. It still needs its own proof.
+
+3.2 What a transport needs and the scheme does not have
+
+  The scheme is a KEM plus a record layer. It is not an authenticated key exchange.
+  UNDERSPECIFIED throughout; each line below is absent from the text.
+  a. Peer authentication and identity. Nobody signs anything. How the sender learns
+     that (ekP, pkC) belong to the server is not said. NIST: a bare KEM exchange lacks
+     properties most uses need, and authentication is required in most [E19].
+  b. Forward secrecy. The recipient's keys read as static. Whoever records the traffic
+     and later takes dkP and skC recomputes K and every K_j. The hash ratchet protects
+     past chain keys inside a session only. It gives no recovery after a break-in
+     either: its inputs are constant, which is why Signal adds a DH ratchet [E23].
+     HPKE has the same shape and says so: no forward secrecy against recipient
+     compromise [E22].
+  c. Freshness from the recipient. None. A recorded first flight replays in full; HPKE
+     leaves replay to the application for the same reason [E22].
+  d. The reply direction. K is one key. Nothing separates the two directions; "role"
+     sits in ctx, which both sides must hash identically. If an implementer sends
+     replies under the same chain, two envelopes share a key and a nonce, which breaks
+     GCM (uniqueness rule of NIST SP 800-38D; not opened). TLS derives a key per
+     direction [E24].
+  e. Key confirmation. None; TLS has Finished [E24], and NIST says it should be used
+     [E19].
+  f. Negotiation and downgrade. One suite, version in ctx. Acceptable while there is
+     one version; nothing says what a peer does with another.
+  g. Authenticated close. None. A cut stream is indistinguishable from a finished one;
+     TLS has close_notify against truncation [E24].
+  h. Handshake flood. Anyone can make the recipient run ML-KEM decapsulation and
+     X25519. WireGuard answers this with a MAC under the server's public key and a
+     cookie under load [E25]. Nothing here.
+  i. Rekey limits. Not needed for GCM here: every envelope has its own key. SOUND.
+
+3.3 The COROS envelope and Theorem 10 (lines 1683-1795)
+
+  a. Which key? Definition 10 derives ka, kw and n0 "from K". Algorithm 1 line 6
+     derives them from K_j. The two give different bytes on the wire. UNDERSPECIFIED.
+     If K_j is meant, n0 xor LE96(j) is redundant: a key used once needs no nonce
+     schedule.
+  b. IV_j of the whitening is used three times and defined nowhere. UNDERSPECIFIED.
+  c. Theorem 10 is correct, and it says less than its title. SOUND. A reduction that
+     picks kw itself can whiten and un-whiten, so the whitened scheme is no weaker
+     than AES-GCM, with no PRF term at all (the stated term is slack). The premise
+     that kw is independent of ka costs a PRF step on HKDF-Expand that the bound
+     leaves out. The theorem proves the whitening does no harm. It proves no benefit.
+  d. The whitening adds no security property. UNNECESSARY. Confidentiality and
+     integrity are GCM's. With no counter and no header on the wire, the envelope is
+     already ciphertext and tag only, and GCM's output is already taken to look
+     random (the standard privacy notion for GCM; not opened). It does not make GCM
+     key-committing, the one
+     property a design that tries one ciphertext under many keys could want (the
+     tag equation stays linear under a known pad; this card's argument).
+  e. What it costs. One more AES-256 key schedule and one more AES-CTR pass over the
+     whole envelope per seal and per trial open: AES work doubles. It also blocks the
+     plain use of a validated AEAD interface, which matters for 3.7.
+  f. Padding to 256-byte blocks and Proposition 5. SOUND and standard; TLS 1.3 has
+     record padding too [E24]. The 2-byte length caps a plaintext at 65,535 bytes.
+
+3.4 Algorithm 1 and Theorem 11 (lines 1797-1990)
+
+  a. Cost per envelope. Theorem 11(b) says "at most" 32 KDF evaluations. By count from
+     Algorithm 1 it is 32 ratchet steps plus 96 sub-key derivations (128 HMAC calls),
+     64 AES-256 key schedules, 32 GHASH keys, and, because line 10 selects a plaintext
+     in constant time, 32 whitening passes plus 32 full GCM decryptions over the whole
+     envelope. The count in (b) is WRONG. Against one AEAD pass per record in TLS this
+     is about 64 AES passes per byte received, for genuine in-order traffic as much as
+     for junk. Caching the window's keys removes the 128 HMAC calls and none of the
+     passes.
+  b. Denial of service. A sender who knows no key makes the receiver do all of it,
+     per packet, forever; nothing closes or rate-limits. TLS ends the connection on
+     the first bad record [E24]. QUIC and DTLS 1.3 drop a bad packet after one AEAD
+     attempt and count failures toward a stated limit [E26][E27].
+  c. The constant-time scan protects nothing. UNNECESSARY. j* is the count of
+     envelopes sent, which anyone watching the wire has, and the attacker who dropped
+     g packets knows g. Trying i+1 first and scanning only on failure costs one pass
+     in the normal case and leaks nothing the wire does not.
+  d. Reordering. Theorem 11(a) holds as stated: the next envelope inside the window
+     opens. SOUND, narrowly. After the commit at line 13 the skipped keys are gone, so
+     an earlier envelope that arrives late can never be opened. The scheme survives
+     loss and converts every reordering into loss. Signal keeps skipped message keys,
+     bounded, for exactly this [E23]; WireGuard and DTLS keep one key and a sliding
+     window of counters [E25][E27].
+  e. Forced skip. Thirty-two envelopes lost in a row and the receiver never finds the
+     sender again; no resynchronisation is defined. An attacker on the path does it by
+     dropping 32 packets, and ordinary burst loss can do it unaided (how often: OPEN).
+     With an explicit packet number a receiver jumps any gap [E25][E26][E27].
+  f. "Counter-free" is what TLS 1.3 already does over TCP, at no trial cost: each side
+     keeps a 64-bit sequence number that is never sent and is XORed into the nonce
+     [E24]. Over datagrams the frontier answer is to send the number encrypted: QUIC
+     and DTLS 1.3 mask it with one cipher block keyed separately and sampled from the
+     ciphertext [E26][E27]. Remark 5's claim that a transmitted index creates "a
+     replay/skip primitive" is WRONG: an index bound into the nonce is authenticated by
+     the tag, and replay is what the sliding window is for.
+  g. The forgery bound q * 32 * (l+1) / 2^128. SOUND as a union bound over 32
+     independent single-use keys, up to the PRF terms it omits. "At least 123 bits"
+     drops (l+1): a 64 KiB envelope is 4,096 blocks, 12 more bits, by arithmetic.
+
+3.5 The geodesic binding (Definition 11, Remark 5)
+
+  a. Security added: none. UNNECESSARY. (u0, v0, delta) are shared context, so
+     Q(gamma(j*delta)) is a public function of j: a long encoding of the integer j.
+     The chain needs no index at all; LE64(j) would give the same separation. If the
+     three were secret they would add nothing to a 256-bit K. Binding both ends to the
+     same manifold parameters is done once and exactly by hashing their bytes into ctx,
+     which Definition 9 already does.
+  b. Remark 5 describes a failure mode as a feature. "A receiver whose hyperbolic
+     anchor has diverged cannot derive valid keys" means one unit in the last place of
+     one coordinate, at one step, ends the session for good: every later key differs
+     and the window cannot help, because the chain itself has forked.
+  c. Two implementations will round differently. If two ends agree to within eps before
+     rounding to a grid of 2^-32, a coordinate disagrees with probability about
+     2*eps/2^-32 per step. Two double-precision math libraries (eps near 1e-15) give
+     about 1e-5 per coordinate per step: with 64 coordinates, a fork is expected within
+     a few thousand envelopes. An order-of-magnitude estimate, not measured. A float
+     implementation against the fixed-point one disagrees almost at once.
+  d. The quantised geodesic stops moving. By arithmetic from Definition 1: from the
+     origin |gamma(t)| = tanh(t/2), so 1 - |gamma(t)| = 2/(e^t + 1), which falls below
+     2^-32 at t = 33 ln 2 = 22.9. Past about j = 23/delta every label is the same
+     point, or a point of norm 1 that is not in the ball. The same place is where one
+     rounding step is a whole unit of hyperbolic distance (lambda * 2^-32 = 1).
+  e. What an exact specification would need. One integer algorithm, normative, the
+     same on both ends: the word (the paper says 2^-32; om-fixed is Q32.31, 2^-31,
+     and they must agree); tanh as sinh over cosh from the CORDIC with its tables and
+     iteration count (om-fixed cordic.rs:176); the rounding of every product and
+     quotient (om-fixed mul floors, div truncates toward zero: cordic.rs:151-167);
+     Mobius addition written out in those operations (no such code exists in the
+     repository); saturation at the boundary; whether gamma(j*delta) is computed
+     closed-form or step by step; coordinate order and byte order; known answers for
+     j = 1 to past the saturation point; and a second implementation that reproduces
+     them bit for bit on x86-64 and on the M1. UNDERSPECIFIED today.
+  f. Recommendation: put LE64(j) in the label and the canonical bytes of the manifold
+     parameters in ctx. The phase lock stays stated in the handshake, the ratchet
+     loses nothing, and the fork risk is gone.
+
+3.6 Layering: can it take the place of HTTP/2?
+
+  No. WRONG as a category. What each provides:
+    HTTP/2 [E1]: streams on one connection, multiplexing, per-stream and connection
+      flow control, header compression, the request and response semantics of HTTP,
+      orderly shutdown. No secrecy, no integrity, no authentication.
+    Atlas section 5: a shared key from a KEM, and sealed records with padding.
+      No streams, no flow control, no requests, no methods or status codes.
+  Where it would sit:
+      application: JSON and server-sent events (text.rs, sse.rs)
+      HTTP semantics over HTTP/1.1 or HTTP/2 framing (http.rs)
+      [ record protection and key exchange: TLS 1.3; absent in om-server today ]
+      TCP
+  The scheme competes with the bracketed line. Below HTTP/2 it would have to carry a
+  reliable ordered byte stream, where its window never fires (TCP does not lose or
+  reorder) and only its cost remains. Its other honest places are above HTTP, sealing a
+  message body end to end through a relay as HPKE does [E22], or beside it, sealing
+  records at rest.
+
+3.7 Compliance
+
+  a. The primitives are standard; the protocol is not. FIPS 140-3 validates modules,
+     and a validated module says nothing about a protocol built on it. NIST permits a
+     hybrid whose other component is not approved when one is and the combiner is an
+     approved key-derivation method [E19], which is how X25519 is admitted beside
+     ML-KEM in TLS [E15]. Whether public transcript bytes may sit in the Extract input
+     beside the secrets under SP 800-56C, and whether the envelope's nonce rule meets
+     the GCM IV rules: not verified (neither document was opened).
+  b. SP 800-52 Rev. 2 is about TLS and only TLS: TLS 1.2 with FIPS-based suites, TLS
+     1.3 supported by 2024-01-01, a FIPS 140-validated module, certificates [E28].
+     A custom transport is outside it; a federal assessor has no profile to test to.
+  c. FedRAMP (policy of 2025-01-16): modules are listed and validated or on an update
+     stream; the phrase "FIPS compliant" is not accepted; unvalidated modules need a
+     plan and draw scrutiny [E29]. Primitives from aws-lc can meet the module rule
+     (rustls has a fips feature that selects the FIPS build [E17]; whether that
+     module's certificate covers ML-KEM: not verified). The protocol gets no credit.
+  d. PCI DSS 4.0.1, requirement 4.2.1: only trusted keys and certificates accepted,
+     certificates valid, only secure protocol versions, strength to match; its further
+     reading is NIST SP 800-52 and 800-57 [E30]. A scheme with no notion of a trusted
+     key or a certificate cannot meet the first line.
+  e. What a custom protocol needs before an assessor accepts it (DESIGNED): a complete
+     specification with wire format and state machine; known-answer vectors; two
+     independent implementations that interoperate; a symbolic model (ProVerif or
+     Tamarin) of secrecy, authentication, replay and downgrade; a repaired
+     computational proof; fuzzing of every parser; a side-channel review if
+     constant-time claims are kept; primitives from a validated module; and a written
+     review by an outside cryptographer. That is the path WireGuard and TLS 1.3 took
+     (their formal analyses were not opened for this card). By this card's estimate
+     it is a year-scale effort that ends, at best, level with what RFC 10024 gives
+     today.
+
+3.8 The frontier alternative, so nothing is redone (EXTERNAL)
+
+  a. Status on 2026-12-23. RFC 9954, "Hybrid Key Exchange in TLS 1.3", Informational,
+     July 2026 [E14]. RFC 10024, Standards Track, August 2026, defines X25519MLKEM768
+     and two NIST-curve hybrids [E15]. X-Wing, the general-purpose KEM of the same
+     pair, is still an individual Internet-Draft (version 11, 2026-09-23) [E18].
+  b. In this repository. rustls 0.23.49 with the aws-lc-rs provider implements
+     X25519MLKEM768. A rustls feature, prefer-post-quantum, makes it the first choice;
+     without it the group is offered but is not first [E16]. That feature is in rustls's
+     default set [E17]. Both manifests here turn the defaults off
+     (om-server/Cargo.toml:43, om-hosted/Cargo.toml:34), and tokio-rustls 0.26.6
+     depends on rustls with defaults off and forwards no such feature [E31]. So, unless
+     another crate in the same build turns rustls defaults on: supported, by a setting,
+     not by default (X-16). Check with
+     `cargo tree -e features -i rustls -p om-server --features upstream-tls`.
+  c. The setting. State the provider's group list in code with X25519MLKEM768 first
+     (relay.rs:982), so the choice is in the source and under test, not in a feature.
+  d. A lesson from the frontier's own bug list: a rustls client could be steered to
+     classical-only key shares by one unauthenticated ServerHello, fixed in 0.23.46
+     [E13]. Downgrade resistance is hard in a reviewed, standard protocol. The Atlas
+     scheme has no negotiation yet and no analysis of it.
+
+
+4. FRONTIER AUDIT
+
+4.1 Nearest neighbours of the edge, and where the last wins came from (EXTERNAL)
+    Every HTTP/2 fix in h2 since 2023 has one form: count the abusable event per
+    connection and close at a stated limit. Resets before accept (2023) [E6]; resets
+    the server is made to send (2024-01) [E9][E12]; CONTINUATION frames (2024-04) [E7]; the
+    missed WINDOW_UPDATE path (2025) [E8]; empty DATA frames (2026-08) [E11]. RFC 9113
+    asks for exactly this [E1]. The second lesson is the maintainer's: what still
+    falls over is application code with unbounded queues that ignores cancellation
+    [E8]. The edge here took the second lesson when it was written and has not taken
+    the first for anything h2 does not count: connections, body time, body bytes,
+    stall time.
+
+4.2 Nearest neighbours of the Atlas scheme (EXTERNAL)
+    Combiner: X-Wing, one fixed hash over both secrets and the X25519 transcript,
+    proved with random oracles from ML-KEM's IND-CCA and gap-CDH [E18]; the GHP
+    split-key theorem [E20][E21]; a 2026 result that extends it to reused ingredient
+    keys and gives a standard-model split-key PRF [E32]. Handshake: TLS 1.3 with RFC
+    10024. KEM plus AEAD to a static key: HPKE [E22], which is what Definitions 9 and
+    10 amount to once the ratchet is set aside. Record numbering: implicit in TLS
+    [E24], encrypted in QUIC and DTLS [E26][E27], clear with a window in WireGuard
+    [E25], per-message keys with stored skips in Signal [E23]. The wins came from
+    fixed, named combiners with a proof under a named model, and from encrypting the
+    packet number instead of guessing it.
+
+4.3 Prediction of the next steps the wins point to (DESIGNED)
+    1. State every edge limit in one typed record and prove each against the binary.
+    2. Budgets across connections: buffered body bytes, requests in flight, stall time.
+    3. Inbound TLS 1.3 from the crates already locked, hybrid group first, ALPN for
+       h2 and http/1.1. Browsers can then reach HTTP/2, which they cannot today.
+    4. Authentication and per-principal quotas (the security-layer cycle's work); a
+       connection cap without identity only turns exhaustion into lock-out.
+    5. If the Atlas envelope is kept: X-Wing as its KEM, an integer index, a defined
+       direction label, known answers, then a symbolic model. HTTP/3 is not on the
+       list: nothing here needs it yet.
+
+4.4 Sources opened on 2026-12-23
+  [E1]  RFC 9113, HTTP/2. M. Thomson, C. Benfield (eds.), IETF, 2022. Sections 3, 8.1.1,
+        8.2.2, 10.3, 10.5. https://www.rfc-editor.org/rfc/rfc9113.html
+  [E2]  hyper-util 0.1.22 documentation, auto::Http2Builder. hyperium, 2026.
+        https://docs.rs/hyper-util/latest/hyper_util/server/conn/auto/struct.Http2Builder.html
+  [E3]  hyper-util 0.1.22 documentation, auto::Http1Builder. hyperium, 2026.
+        https://docs.rs/hyper-util/latest/hyper_util/server/conn/auto/struct.Http1Builder.html
+  [E4]  hyper-util 0.1.22 source, server/conn/auto/mod.rs. hyperium, 2026.
+        https://docs.rs/hyper-util/latest/src/hyper_util/server/conn/auto/mod.rs.html
+  [E5]  hyper 1.8.1 source, src/proto/h2/server.rs. hyperium, 2025.
+        https://docs.rs/crate/hyper/1.8.1/source/src/proto/h2/server.rs
+  [E6]  S. McArthur, "hyper HTTP/2 Rapid Reset Attack: Unaffected", 2023.
+        https://seanmonstar.com/blog/hyper-http2-rapid-reset-unaffected/
+  [E7]  S. McArthur, "hyper HTTP/2 Continuation Flood", 2024.
+        https://seanmonstar.com/blog/hyper-http2-continuation-flood/
+  [E8]  S. McArthur, "hyper HTTP/2 (Didn't) MadeYouReset", 2025.
+        https://seanmonstar.com/blog/hyper-http2-didnt-madeyoureset/
+  [E9]  hyper pull request 3782, reset-limit option passed wrongly since 1.2.0, merged
+        2024-11-15. https://github.com/hyperium/hyper/pull/3782
+  [E10] hyper pull request 3828, HTTP/1 header read timeout while a connection idles,
+        2025. https://github.com/hyperium/hyper/pull/3828
+  [E11] RustSec, RUSTSEC-2026-0258, "h2 unbounded empty DATA frames", 2026.
+        https://rustsec.org/advisories/RUSTSEC-2026-0258
+  [E12] RustSec package pages, 2026: https://rustsec.org/packages/h2.html
+        https://rustsec.org/packages/hyper.html https://rustsec.org/packages/tokio.html
+        https://rustsec.org/packages/rustls.html
+        https://rustsec.org/packages/rustls-webpki.html
+        https://rustsec.org/packages/aws-lc-sys.html
+  [E13] RustSec advisories, 2026: https://rustsec.org/advisories/RUSTSEC-2026-0384
+        https://rustsec.org/advisories/RUSTSEC-2026-0386
+        https://rustsec.org/advisories/RUSTSEC-2026-0349
+        https://rustsec.org/advisories/RUSTSEC-2026-0285
+        https://rustsec.org/advisories/RUSTSEC-2026-0382
+        https://rustsec.org/advisories/RUSTSEC-2026-0046
+  [E14] RFC 9954, Hybrid Key Exchange in TLS 1.3. D. Stebila, S. Fluhrer, S. Gueron,
+        IETF, July 2026. https://www.rfc-editor.org/rfc/rfc9954.html
+  [E15] RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for
+        TLS 1.3. K. Kwiatkowski, P. Kampanakis, B. Westerbaan, D. Stebila, IETF, August
+        2026. https://www.rfc-editor.org/rfc/rfc10024.pdf
+  [E16] rustls 0.23.49 manual, defaults (post-quantum key exchange). rustls project,
+        2026. https://docs.rs/crate/rustls/latest/source/src/manual/defaults.rs
+  [E17] rustls 0.23.49 feature flags. docs.rs, 2026.
+        https://docs.rs/crate/rustls/0.23.49/features
+  [E18] X-Wing: general-purpose hybrid post-quantum KEM, draft-connolly-cfrg-xwing-kem-11.
+        D. Connolly, P. Schwabe, B. Westerbaan, Internet-Draft, 2026-09-23.
+        https://www.ietf.org/archive/id/draft-connolly-cfrg-xwing-kem-11.html
+  [E19] NIST SP 800-227, Recommendations for Key-Encapsulation Mechanisms. G. Alagic,
+        E. Barker, L. Chen, D. Moody, A. Robinson, H. Silberg, N. Waller, September
+        2025. Sections 4.1 to 4.6 (first 100,000 characters read).
+        https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-227.pdf
+  [E20] F. Giacon, F. Heuer, B. Poettering, "KEM Combiners", PKC 2018, IACR ePrint
+        2018/024 (abstract page). https://eprint.iacr.org/2018/024
+  [E21] L. Millerjord, C. Steckel, "Split-key PRFs and a new notion for hybrid KEM
+        security", NIST Workshop on Guidance for KEMs, 2025 (abstract page; it states
+        the GHP theorem). https://csrc.nist.gov/presentations/2025/split-key-prfs
+  [E22] RFC 9180, Hybrid Public Key Encryption. R. Barnes, K. Bhargavan, B. Lipp,
+        C. Wood, IRTF, 2022. Sections 4.1, 5, 9. https://www.rfc-editor.org/rfc/rfc9180.html
+  [E23] T. Perrin (ed.), M. Marlinspike, R. Schmidt, "The Double Ratchet Algorithm",
+        revision 4, Signal, 2025. https://signal.org/docs/specifications/doubleratchet/
+  [E24] RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3. E. Rescorla,
+        IETF, 2018. Sections 4.4.4, 4.6.3, 5.2 to 5.5, 6.1.
+        https://www.rfc-editor.org/rfc/rfc8446.html
+  [E25] J. Donenfeld, "Protocol & Cryptography", WireGuard, read 2026.
+        https://www.wireguard.com/protocol/
+  [E26] RFC 9001, Using TLS to Secure QUIC. M. Thomson, S. Turner (eds.), IETF, 2021.
+        Sections 5.3, 5.4, 6.6. https://www.rfc-editor.org/rfc/rfc9001.html
+  [E27] RFC 9147, The Datagram Transport Layer Security (DTLS) Protocol Version 1.3.
+        E. Rescorla, H. Tschofenig, N. Modadugu, IETF, 2022. Sections 4.2.3, 4.5.
+        https://www.rfc-editor.org/rfc/rfc9147.html
+  [E28] NIST SP 800-52 Rev. 2, Guidelines for the Selection, Configuration, and Use of
+        TLS Implementations. K. McKay, D. Cooper, 2019. Sections 1.2, 3.1 to 3.3.
+        https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-52r2.pdf
+  [E29] FedRAMP Policy for Cryptographic Module Selection and Use, version 1.1,
+        FedRAMP Board, 2025-01-16. https://www.fedramp.gov/assets/resources/documents/
+        FedRAMP_Policy_for_Cryptographic_Module_Selection_v1.1.0.pdf
+  [E30] PCI DSS: Requirements and Testing Procedures, version 4.0.1, PCI Security
+        Standards Council, June 2024; requirement 4.2.1, read in a copy hosted by
+        Middlebury College (the Council's own library sits behind a licence page).
+        https://www.middlebury.edu/sites/default/files/2025-01/PCI-DSS-v4_0_1.pdf
+  [E31] tokio-rustls 0.26.6, Cargo.toml. rustls project, 2026.
+        https://docs.rs/crate/tokio-rustls/0.26.6/source/Cargo.toml
+  [E32] L. Millerjord, D. Stebila, C. Steckel, "Split-key PRFs and extended hybrid
+        security for KEM combiners", IACR Communications in Cryptology 2(4), 2026
+        (abstract page). https://www.douglas.stebila.ca/research/papers/CIC-MilSteSte26
+  Named and not opened: the CVE records for CVE-2023-44487 and CVE-2025-8671, CERT
+  VU#421644 and VU#767506, NIST SP 800-38D, SP 800-56C Rev. 2, the FIPS 140-3
+  implementation guidance, the Fetch standard, the hyper changelog (the site refused
+  the fetch), and the formal analyses of WireGuard and TLS 1.3.
+
+
+5. HYPOTHESIS, BOUND AND FALSIFIER FOR THE HARDENING WORK (R14; DESIGNED)
+
+5.1 The record. One typed value, EdgeLimits, holds every transport limit of the
+    listener. No limit of the edge is a library default. Stated values:
+
+      connections open at once                  256     new
+      HTTP/1 header read timeout                10 s    as today
+      HTTP/1 header count                       100     hyper's documented value, pinned
+      HTTP/1 read buffer                        65,536 B  lowered from about 400 KiB
+      HTTP/2 concurrent streams per connection  64      lowered from 256 (owner: 7.2 Q1)
+      HTTP/2 header list                        16,384 B  pinned (two pages disagree)
+      HTTP/2 frame                              16,384 B  pinned
+      HTTP/2 stream window, connection window   1 MiB, 1 MiB  pinned
+      HTTP/2 send buffer per stream             409,600 B  pinned at hyper's value
+      HTTP/2 resets pending accept              20      pinned
+      HTTP/2 resets made by local error         128     lowered from 1,024
+      HTTP/2 PING interval, timeout             20 s, 20 s  as today
+      body read deadline, whole body            30 s    new
+      buffered body bytes, whole process        64 MiB  new
+      request body, largest                     8 MiB   as today (ServerConfig)
+
+5.2 Hypothesis. With these values, under each named attack shape driven at the real
+    server process by one client, with no authentication:
+    H-mem   resident memory grows by no more than a constant fixed before the run:
+            32 MiB for a one-connection shape, 96 MiB for the body shape (the 64 MiB
+            budget plus 32), 64 MiB for the connection shapes.
+    H-live  a control request on a connection opened before the attack is answered
+            within 1 s at every probe.
+    H-end   where h2 or the edge has a limit for the shape, the server ends the
+            connection or the request within the stated count or time: 192 frames
+            that each force a reset (limit 128), 30 s of body, 10 s of header, 256
+            connections.
+    H-cpu   the server's CPU time is at most 8 times the driver's while the shape runs,
+            or the server has ended the connection within 5 s.
+    By arithmetic the record bounds header memory at 64 x 16 KiB = 1 MiB per
+    connection and buffered bodies at 64 MiB in all. It does not bound a client that
+    never reads (64 x 400 KiB = 25 MiB of send buffer per connection, plus tokens);
+    that waits for the stall deadline and is measured, not gated, in the first run.
+
+5.3 Falsifier. Any cell of the preregistration (xport-1-prereg-draft.txt) in which a bound is
+    passed, the control request goes unanswered, or the process exits. And for the
+    record itself: any transport limit found in force that the record does not state,
+    or a stated value the binary does not enforce. Each planted fault of the packet
+    (xport-1-packet.txt) must turn one named test red, or the test is not a test.
+
+5.4 What would change the plan. S5 failing on both arms is a finding against h2 and
+    goes upstream. S4 passing a 1 MiB header list on arm O settles the disagreement of
+    2.2 against hyper's source, and raises X-06 to HIGH.
+
+
+6. RECOMMENDED POSITION AND BUILD ORDER (DESIGNED)
+
+6.1 Transport security now. TLS 1.3 from rustls on aws-lc-rs, which is already locked,
+    with X25519MLKEM768 first in the group list, on the inbound edge as well as the
+    relay's outbound call. HTTP/1.1 and HTTP/2 stay above it and are hardened. This is
+    the standard, reviewed, post-quantum-hybrid answer, and an assessor can test to it.
+
+6.2 The Atlas scheme. Not a transport, and never the only protection of anything. It
+    can be kept as an experiment in one of two places: sealing a message body inside
+    TLS, end to end through a relay; or sealing records at rest (relay exchanges, run
+    folders). Both are one-directional, which is what a KEM to a static key gives, and
+    neither needs the window. Behind a cargo feature that is off by default, in its own
+    crate, labelled experimental in every record it writes.
+
+6.3 Revisions the scheme needs before any code (each from part 3):
+    1. Use X-Wing as the KEM, or keep Definition 9 and restate Theorem 9 through the
+       GHP theorem with its assumption named and the salt defined (3.1 c to f).
+    2. Put LE64(j) in the ratchet label; put the manifold parameters' canonical bytes
+       in ctx (3.5 f).
+    3. Say whether sub-keys come from K or from K_j; define IV_j or drop the whitening;
+       add a direction label (3.3 a, b; 3.2 d).
+    4. Open by trying i+1 first; state a failure limit; keep skipped keys, bounded, or
+       state that reordering is loss (3.4 c, d, e).
+    5. Say in the paper what the scheme is not: not authenticated, not forward secret
+       against recipient key theft, not replay-proof on the first flight (3.2).
+
+6.4 The test plan that has to pass before the envelope seals anything real:
+    a. Known-answer vectors for the KEM combiner, the key schedule, seal and open,
+       written from the revised text by one implementation and reproduced by a second,
+       independent one in another language.
+    b. If the geodesic stays anywhere: bit-exact agreement of Q(gamma(j*delta)) between
+       two implementations on x86-64 and on the M1, for j from 1 to past saturation.
+    c. Negative vectors: each byte flipped, wrong index, replay, reorder, gaps of 31,
+       32 and 33, truncated and oversized envelopes.
+    d. Fuzzing of open and of the handshake parser with no crash and no accept.
+    e. A symbolic model in ProVerif or Tamarin that states what holds (secrecy against
+       an outsider) and what does not (authentication, forward secrecy).
+    f. A real cost measurement on the M1: open in the common case against one AES-GCM
+       pass. A measurement of the real implementation, not a simulation.
+    g. A written review by an outside cryptographer.
+
+6.5 Build order.
+    XPORT-1  EdgeLimits record, connection cap, body deadline and budget, and the
+             attack shapes against the binary (xport-1-packet.txt; xport-1-prereg-draft.txt).
+    XPORT-2  Stall deadline that cancels; cap on requests in flight; idle limit for
+             HTTP/2 connections; relay cap and record quota (X-05, X-07, X-08).
+    XPORT-3  Inbound TLS 1.3 behind a feature: rustls acceptor, hybrid group first in
+             code, ALPN; the same group order on the relay's client (X-01, X-16).
+    XPORT-4  Refuse a non-loopback bind without TLS and an auth setting; Host, Origin
+             and Content-Type checks (X-01, X-04). Authentication itself belongs to
+             the security-layer cycle and is a dependency, not designed here.
+    XPORT-5  Only on the owner's ruling: the revised Atlas envelope as a specification
+             with vectors first, code second.
+
+
+7. RISKS AND OPEN QUESTIONS FOR THE OWNER
+
+7.1 Risks
+    R1. The thresholds of 5.2 are designed, not measured. A threshold set too tight
+        fails honest code; too loose proves nothing. They are fixed in the draft so the
+        first run cannot move them; the owner may change them before the freeze only.
+    R2. Timing bounds on shared CI machines are noisy. The tests gate on counts and
+        closures first and on wall-clock only with wide margins.
+    R3. The attack driver writes HTTP/2 frames by hand, so it adds no dependency. It is
+        test code that must track RFC 9113; a wrong frame tests nothing. Each shape
+        first checks that the same driver gets a 200 for an honest request.
+    R4. A connection cap without identity lets one client hold all 256 slots. That is
+        lock-out in place of exhaustion, and it is the reason authentication is next.
+    R5. Lowering streams per connection from 256 to 64 changes behaviour for a client
+        that multiplexes more than 64 requests. The harness client is HTTP/1.1 and is
+        not affected.
+    R6. hyper 1.13.1's own source was not opened; the defaults in 2.2 are from 1.8.1
+        and from hyper-util 0.1.22's pages. The packet removes the dependence on them.
+    R7. This card reads the paper's Revision 1.0 as text extracted from a PDF.
+        Formulas were reconstructed from broken lines; a misreading is possible and
+        the paper's author should check 3.1 d and 3.4 a against his source.
+
+7.2 Questions
+    Q1. May HTTP/2 streams per connection drop from 256 to 64?
+    Q2. Will om-server ever listen beyond loopback? If so, is TLS ended in the process
+        (rustls) or by a proxy in front? A proxy brings back the smuggling question.
+    Q3. Which compliance regime comes first? FedRAMP and SP 800-52 mean the FIPS build
+        of aws-lc and TLS only. That decides XPORT-3's feature set.
+    Q4. Is the geodesic ratchet a security claim or an identity of the product? As a
+        security claim it does not hold (3.5). As an identity it can live in ctx.
+    Q5. Should the paper carry an errata note for Theorem 9's proof, Theorem 11(b)'s
+        count and Remark 5 before anything cites its gates G7 and G8? Those two gates
+        are conditional theorems, not inequalities over measured quantities, and have
+        no falsifier that can be run (R14).
+    Q6. Does the Atlas envelope get built at all (XPORT-5), and if so for which of the
+        two places in 6.2?
+
+
+ADDED 2026-12-23 BY THE COORDINATOR, after part 3 was run (evidence/xport/atlas/RUN.txt)
+
+  3.4 a  Confirmed by count: 128 HMAC calls and 62 to 64 passes for each open.
+  3.4 e  Confirmed: the session ends at 32 lost in a row.
+  3.2 b, c, and the missing authentication: confirmed with real ML-KEM-768 and X25519.
+  3.2 d  Confirmed: with one key for both directions the first answer can be read.
+  3.5 c  Partly wrong. The estimate said two math libraries fork "within a few thousand
+         envelopes" at 64 coordinates. Two routes to tanh forked in 3 of 300 sessions of
+         20,000 steps at 2 coordinates and in none of 120 sessions of 4,000 at 64. What does fork
+         within a few thousand is an end that walks the curve against one that jumps to it
+         (median 2,446 at 64 coordinates). Integers against doubles: the first envelope, as
+         the card says.
+  1.1    Stands, and was read as an end when it is a direction: 6.2 is taken further in
+         ONE_MIND 3.4.2.1, with the two bound reports.

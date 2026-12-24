@@ -1,0 +1,31 @@
+bound atlas-counter-free-window
+kind derived
+goal sealed envelopes that survive loss and show no index to a watcher
+claim an open costs up to 32 trial decryptions, and 32 envelopes lost in a row end the session for good
+assume held the receiver has no other way to learn the index than to try keys
+assume held a chain key is gone once the ratchet has passed it
+assume broken an index on the wire can be read by whoever watches it (Remark 5 of the paper)
+cause assumption
+why the window exists to keep the index off the wire, and it is kept off because a sent index was taken to be a readable one; masked with a block sampled from the ciphertext it is sent and not readable, so nothing has to be searched for
+evidence 701033db35ea77da3a7cf2cf57c0ea496baafb054b78c6c8c3d33553210ec913 evidence/xport/atlas/run.txt
+evidence 2dffc7e50c4cacdf30ec14ec73b10d9202622eb0bf43ff58192cb738f72182d1 evidence/review/xport-r22.txt
+applies om-harness::coord::spool
+there a reader finds the next message by its number in the file name and never by trying; a transport that hid the number would have to search in the same way
+applies om-server HTTP/2 prior knowledge
+there a connection's protocol is found by looking at its first bytes, which costs one look because the bytes say it; what a peer may say outright need not be guessed
+redesign assumption
+approach send the index, masked with one AES block keyed apart and sampled from the ciphertext, with a replay window of 1,024 and one key for each direction
+predicts one pass an open, any gap to 60,000 crossed, no envelope lost to a swap, a masked field that cannot be told from uniform bytes
+fails-if a swap or a gap under the stated limit loses an envelope, or the masked field repeats or leans
+found-on the reading of Algorithm 1 against RFC 9001 and RFC 9147
+judged-on the seeded battery of evidence/xport/atlas/run.py.txt, written by the same author
+state kept evidence/xport/atlas/run.txt
+redesign question
+approach seal messages inside TLS 1.3, or records at rest, where the order is known and no index is needed at all
+predicts the relay's client can seal a body end to end that the relay cannot read, at one pass and 40 bytes or less a message
+fails-if HPKE does the same at no greater cost, which would leave the scheme no place of its own
+found-on the layering of the card, part 3.6
+judged-on a relay exchange with a second implementation reading the vectors, neither of which exists yet
+state proposed
+ends iterate 2
+end
