@@ -1,0 +1,8 @@
+crates/om-engine-ir/src/kernel.rs:348:17: replace | with ^ in Band::id
+crates/om-engine-ir/src/kernel.rs:347:17: replace | with ^ in Band::id
+crates/om-engine-ir/src/kernel.rs:346:17: replace | with ^ in Band::id
+crates/om-engine-ir/src/model.rs:461:44: replace < with <= in ModelFacts::validate
+crates/om-engine-ir/src/substrate.rs:355:66: replace | with ^ in AcceleratorArch::from_masks
+crates/om-engine-ir/src/substrate.rs:356:70: replace | with ^ in AcceleratorArch::from_masks
+crates/om-engine-ir/src/model/description.rs:268:9: replace Convention::name -> &'static str with ""
+crates/om-engine-ir/src/model/description.rs:268:9: replace Convention::name -> &'static str with "xyzzy"
