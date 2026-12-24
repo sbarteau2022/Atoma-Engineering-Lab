@@ -480,19 +480,25 @@ mod tests {
             "{e}"
         );
 
-        let mut huge = model();
-        huge.layers[1] = LayerDescription {
+        let huge = LayerDescription {
             mixer: Mixer::Mamba2 {
                 state_elems: u64::MAX / 2,
             },
             ffn: FfnKind::None,
         };
+        // A layer on its own has not passed the model's bound.
         assert_eq!(
-            RawModel::new(&huge, Dtype::F32, None, [0; 32])
-                .unwrap_err()
-                .to_string(),
+            layer_desc(1, &huge).unwrap_err().to_string(),
             "raw.layers[1].state_bytes: the state size in bytes does not fit 64 bits \
              (state_elems=9223372036854775807, bytes_per_element=4)"
+        );
+        let mut bad = model();
+        bad.layers[1] = huge;
+        let e = RawModel::new(&bad, Dtype::F32, None, [0; 32]).unwrap_err();
+        assert!(
+            e.to_string()
+                .starts_with("model.layers: state elements per sequence"),
+            "{e}"
         );
     }
 
