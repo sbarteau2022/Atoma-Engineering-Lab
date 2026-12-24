@@ -1,0 +1,231 @@
+Result 9 of ONE_MIND §3.3.1: the code graph's records and their links from om-harness to om-code. Parity and measurements.
+Taken 2026-12-24 on a cloud container (Linux x86-64, 4 cores, rustc 1.97.0, debug builds). "Before" is main 645bcd96,
+"after" the commit of the cut on top of it. Nothing here is a speed result.
+
+1. The same tree read by the om-code binary of each commit
+
+   The tree is main 645bcd96, 5,363 tracked files. Each output folder holds the facts file of every unit, the printed
+   lines of `index` and `link`, the graph, and the answers of `seams`. The script (parity.sh; the binaries are built with
+   `cargo build --locked -p om-code`, once without and once with `--features c-family`):
+
+   | set -e
+   | T=/tmp/claude-0/r9/base-tree; O=/tmp/claude-0/r9/par-cf; rm -rf $O; mkdir -p $O; cd $T
+   | git ls-files > $O/list.txt; C=$(git rev-parse HEAD)
+   | for v in base new; do ( B=/tmp/claude-0/r9/om-code-$v-cf; mkdir -p $O/$v/idx
+   |  $B index . --list $O/list.txt --out $O/$v/idx --commit $C > $O/$v/index.txt 2>&1; echo "index rc=$?" >> $O/$v/index.txt
+   |  $B link . --list $O/list.txt --out $O/$v/graph.bin --commit $C > $O/$v/link.txt 2>&1; echo "link rc=$?" >> $O/$v/link.txt
+   |  for q in "--enum om-harness::ir::code_graph::SymbolKind" "--symbol om-code::render::sha256" "--enum om-harness::ir::code_link::Reason"; do echo "$q"; $B seams $O/$v/graph.bin $q 2>&1 || true; done > $O/$v/seams.txt ) & done; wait
+   | (cd $O/base && find . -type f | sort | xargs sha256sum) > $O/base.sums; (cd $O/new && find . -type f | sort | xargs sha256sum) > $O/new.sums
+   | wc -l $O/base.sums; diff $O/base.sums $O/new.sums && echo IDENTICAL; wc -l $O/new/seams.txt; cat $O/new/index.txt; tail -n 3 $O/new/link.txt; head -5 $O/new/seams.txt
+
+   The run without the feature is the same script with `--rust-only` added to `index` and `link` and without the seams.
+
+   without the feature: 1024 output files before, 1024 after; every sha256 is equal
+     sha256 of the sorted list of sums: e53a526d66a432434d66afe6f19b9317b341489dabcf9c2f7f3727f0f31a34fa
+     graph.bin: 21654060 bytes, sha256 03400c5e0d8c135200cea9faa06cf2204f65f9c7cec1de06f9f53283c448f4ef
+     files: 1019 rust, 1019 parsed, 0 refused, 4160 other paths skipped
+     c family: 0 files, 0 parsed to symbols, 0 at file level, 0 refused; 184 paths left out (--rust-only)
+     symbols: 28762
+     references: 564406
+     matches: 5040 (2719 with no catch-all arm)
+     holes: 3396 (11994 claimed references)
+     abi names: 134
+     index_digest: 205d53fc09c6b0f33b806f898079307d73ccacf9c4c64adc12442bd912e7f42d
+     index rc=0
+     graph_digest: d352fc38e37c6dadaa8c778d5154e6a2bba843532305fe0ee09eeaf4602a2b69
+     link rc=0
+
+   with c-family: 1207 output files before, 1207 after; every sha256 is equal
+     sha256 of the sorted list of sums: 03677d4744193be3f90a33e7111ff476841139725cb3b50fcc653ada369e0e7a
+     graph.bin: 22332686 bytes, sha256 2a425cd4049c6a9710e21bde4506ac069fb79d2fc7d2a6a41ec04313dc774712
+     files: 1019 rust, 1019 parsed, 0 refused, 4160 other paths skipped
+     c family: 184 files, 108 parsed to symbols, 76 at file level, 0 refused; 0 paths left out (--rust-only)
+     symbols: 31099
+     references: 565166
+     matches: 5040 (2719 with no catch-all arm)
+     holes: 3480 (40994 claimed references)
+     abi names: 473
+     index_digest: 12f71ba53e5ff8dc974129847305058b8bac0a9f621055190161f85de85217eb
+     index rc=0
+     graph_digest: 234abace9a69f1e45cea582134e0285f768a939b9d576c5dae593d5ff5e48863
+     link rc=0
+
+2. Tests of the three crates that name the graph, `cargo test --locked -p <crate>`
+
+   om-harness        before  passed 681, failed 0, ignored 0   by binary: 208 438 22 13
+   om-harness        after   passed 657, failed 0, ignored 0   by binary: 184 438 22 13
+   om-code           before  passed 97, failed 0, ignored 1   by binary: 7 0 90 0
+   om-code           after   passed 121, failed 0, ignored 1   by binary: 31 0 90 0
+   om-harness-model  before  passed 283, failed 0, ignored 2   by binary: 62 0 221 0
+   om-harness-model  after   passed 283, failed 0, ignored 2   by binary: 62 0 221 0
+   om-code --features c-family, after:  passed 167, failed 0, ignored 1
+
+   Test names that differ, before (<) and after (>):
+   om-harness: 26
+     > test agent::code::tests::kind_tags_are_distinct_and_round_trip ... ok
+     < test ir::code_graph::tests::a_linkage_guard_is_two_holes_and_every_other_shape_is_refused ... ok
+     < test ir::code_graph::tests::c_family_rules_are_refused_by_name ... ok
+     < test ir::code_graph::tests::c_family_tags_on_the_wire_are_checked ... ok
+     < test ir::code_graph::tests::c_family_units_round_trip_and_every_truncation_is_refused ... ok
+     < test ir::code_graph::tests::decoder_applies_the_same_rules_as_the_encoder ... ok
+     < test ir::code_graph::tests::floor_reason_and_role_tags_are_distinct_and_round_trip ... ok
+     < test ir::code_graph::tests::h_parse_2_decoder_refuses_a_count_past_the_element_bound ... ok
+     < test ir::code_graph::tests::h_parse_2_decoder_refuses_every_truncation_and_trailing_bytes ... ok
+     < test ir::code_graph::tests::h_parse_2_decoder_refuses_unknown_and_reserved_tags ... ok
+     < test ir::code_graph::tests::h_parse_2_round_trip_is_exact ... ok
+     < test ir::code_graph::tests::h_parse_2_unsorted_and_broken_input_is_refused ... ok
+     < test ir::code_graph::tests::in_file_path_joins_names_from_the_outside ... ok
+     < test ir::code_graph::tests::kind_tags_are_distinct_and_round_trip ... ok
+     < test ir::code_graph::tests::module_declarations_round_trip_and_are_checked ... ok
+     < test ir::code_graph::tests::symbol_id_preimage_is_the_stated_bytes ... ok
+     < test ir::code_graph::tests::versions_one_and_two_are_refused_by_number ... ok
+     < test ir::code_link::tests::a_mixed_language_graph_round_trips_and_every_cut_is_refused ... ok
+     < test ir::code_link::tests::c_family_link_rules_are_refused_by_name ... ok
+     < test ir::code_link::tests::crate_roots_are_the_stated_bytes ... ok
+     < test ir::code_link::tests::decoder_applies_the_order_rule_on_the_wire ... ok
+     < test ir::code_link::tests::out_of_order_and_broken_graphs_are_refused ... ok
+     < test ir::code_link::tests::round_trip_is_exact_and_every_cut_and_extra_byte_is_refused ... ok
+     < test ir::code_link::tests::tags_are_distinct_and_round_trip ... ok
+     < test ir::code_link::tests::unknown_and_reserved_tags_are_refused ... ok
+     < test ir::code_link::tests::version_one_is_refused_by_number ... ok
+   om-code: 24
+     > test code_graph::tests::a_linkage_guard_is_two_holes_and_every_other_shape_is_refused ... ok
+     > test code_graph::tests::c_family_rules_are_refused_by_name ... ok
+     > test code_graph::tests::c_family_tags_on_the_wire_are_checked ... ok
+     > test code_graph::tests::c_family_units_round_trip_and_every_truncation_is_refused ... ok
+     > test code_graph::tests::decoder_applies_the_same_rules_as_the_encoder ... ok
+     > test code_graph::tests::floor_reason_and_role_tags_are_distinct_and_round_trip ... ok
+     > test code_graph::tests::h_parse_2_decoder_refuses_a_count_past_the_element_bound ... ok
+     > test code_graph::tests::h_parse_2_decoder_refuses_every_truncation_and_trailing_bytes ... ok
+     > test code_graph::tests::h_parse_2_decoder_refuses_unknown_and_reserved_tags ... ok
+     > test code_graph::tests::h_parse_2_round_trip_is_exact ... ok
+     > test code_graph::tests::h_parse_2_unsorted_and_broken_input_is_refused ... ok
+     > test code_graph::tests::in_file_path_joins_names_from_the_outside ... ok
+     > test code_graph::tests::module_declarations_round_trip_and_are_checked ... ok
+     > test code_graph::tests::symbol_id_preimage_is_the_stated_bytes ... ok
+     > test code_graph::tests::versions_one_and_two_are_refused_by_number ... ok
+     > test code_link::tests::a_mixed_language_graph_round_trips_and_every_cut_is_refused ... ok
+     > test code_link::tests::c_family_link_rules_are_refused_by_name ... ok
+     > test code_link::tests::crate_roots_are_the_stated_bytes ... ok
+     > test code_link::tests::decoder_applies_the_order_rule_on_the_wire ... ok
+     > test code_link::tests::out_of_order_and_broken_graphs_are_refused ... ok
+     > test code_link::tests::round_trip_is_exact_and_every_cut_and_extra_byte_is_refused ... ok
+     > test code_link::tests::tags_are_distinct_and_round_trip ... ok
+     > test code_link::tests::unknown_and_reserved_tags_are_refused ... ok
+     > test code_link::tests::version_one_is_refused_by_number ... ok
+   om-harness-model: 0
+
+3. The two files, comment lines taken out, before (<) and after (>)
+
+   --- code_graph
+   < use crate::ir::harness::{put_bytes, put_u32, refuse, Digest32, Reader};
+   > use om_harness::ir::harness::{put_bytes, put_u32, refuse, Reader};
+   > use om_ir::digest::Digest32;
+   > pub use om_harness::agent::code::SymbolKind;
+   >
+   < pub enum SymbolKind {
+   <     Module,
+   <     Function,
+   <     Struct,
+   <     Enum,
+   <     Variant,
+   <     Trait,
+   <     Impl,
+   <     Const,
+   <     Static,
+   <     TypeAlias,
+   <     MacroDef,
+   <     ExternFn,
+   < }
+   <
+   < const SYMBOL_KINDS: [SymbolKind; 12] = [
+   <     SymbolKind::Module,
+   <     SymbolKind::Function,
+   <     SymbolKind::Struct,
+   <     SymbolKind::Enum,
+   <     SymbolKind::Variant,
+   <     SymbolKind::Trait,
+   <     SymbolKind::Impl,
+   <     SymbolKind::Const,
+   <     SymbolKind::Static,
+   <     SymbolKind::TypeAlias,
+   <     SymbolKind::MacroDef,
+   <     SymbolKind::ExternFn,
+   < ];
+   <
+   < impl SymbolKind {
+   <     pub fn tag(self) -> u8 {
+   <         match self {
+   <             SymbolKind::Module => 0x01,
+   <             SymbolKind::Function => 0x02,
+   <             SymbolKind::Struct => 0x03,
+   <             SymbolKind::Enum => 0x04,
+   <             SymbolKind::Variant => 0x05,
+   <             SymbolKind::Trait => 0x06,
+   <             SymbolKind::Impl => 0x07,
+   <             SymbolKind::Const => 0x08,
+   <             SymbolKind::Static => 0x09,
+   <             SymbolKind::TypeAlias => 0x0a,
+   <             SymbolKind::MacroDef => 0x0b,
+   <             SymbolKind::ExternFn => 0x0c,
+   <         }
+   <     }
+   <
+   <     pub fn from_tag(tag: u8) -> Option<SymbolKind> {
+   <         SYMBOL_KINDS.iter().copied().find(|k| k.tag() == tag)
+   <     }
+   <
+   <     pub fn name(self) -> &'static str {
+   <         match self {
+   <             SymbolKind::Module => "module",
+   <             SymbolKind::Function => "function",
+   <             SymbolKind::Struct => "struct",
+   <             SymbolKind::Enum => "enum",
+   <             SymbolKind::Variant => "variant",
+   <             SymbolKind::Trait => "trait",
+   <             SymbolKind::Impl => "impl",
+   <             SymbolKind::Const => "const",
+   <             SymbolKind::Static => "static",
+   <             SymbolKind::TypeAlias => "type_alias",
+   <             SymbolKind::MacroDef => "macro_def",
+   <             SymbolKind::ExternFn => "extern_fn",
+   <         }
+   <     }
+   < }
+   <
+   < #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+   <     }
+   <
+   <     #[test]
+   <     fn kind_tags_are_distinct_and_round_trip() {
+   <         for (i, k) in SYMBOL_KINDS.iter().enumerate() {
+   <             assert_eq!(k.tag() as usize, i + 1);
+   <             assert_eq!(SymbolKind::from_tag(k.tag()), Some(*k));
+   <         }
+   <         assert_eq!(SymbolKind::from_tag(0), None);
+   <         assert_eq!(SymbolKind::from_tag(13), None);
+   --- code_link
+   < use crate::ir::code_graph::{
+   > use crate::code_graph::{
+   < use crate::ir::harness::{put_bytes, put_u32, refuse, Digest32, Reader};
+   > use om_harness::ir::harness::{put_bytes, put_u32, refuse, Reader};
+   > use om_ir::digest::Digest32;
+   <     crate::ir::code_graph::text(r, field, min, max)
+   >     crate::code_graph::text(r, field, min, max)
+
+   The type SymbolKind with its doc comments, its table and its methods is byte for byte the same text in agent/code.rs.
+
+4. Source lines (every line of src/**/*.rs)
+
+   om-harness 57,422 before, 52,612 after. om-code 9,329 before, 14,140 after.
+
+5. What scripts/ci/scope.py selects for a one-line edit of code_link.rs alone, a throwaway commit on each side
+
+   before  crates=["om-code", "om-coord", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-telemetry"]
+   after   crates=["om-code", "om-harness-model"]
+
+6. `git merge-tree` of each open pull request that names these files or a limit, with main and with the cut: files in conflict
+
+   213 (submit/why-1-bound-contract), 229 on it   main: none   cut: crates/om-code/src/lib.rs, crates/om-code/src/port.rs
+   228 (claude/project-thread-0r1na3)             main: none   cut: scripts/checks/crate_limits.toml (both change om-harness's limit)
+   220, 231                                       main: none   cut: none
