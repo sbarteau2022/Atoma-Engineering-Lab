@@ -326,7 +326,7 @@ impl Tree {
     /// The first entry a tree cannot carry, named.
     pub fn odd(&self) -> Option<String> {
         self.0.iter().find_map(|(path, node)| match node {
-            Node::Odd(why) => Some(format!("{} is {why}", String::from_utf8_lossy(path))),
+            Node::Odd(why) => Some(format!("{} is {why}", one_line(path))),
             _ => None,
         })
     }
@@ -379,7 +379,6 @@ impl Tree {
         after: &Tree,
         carry: &dyn Fn(&[u8]) -> bool,
     ) -> Result<(Tree, Vec<Vec<u8>>), String> {
-        let name = |path: &[u8]| String::from_utf8_lossy(path).into_owned();
         let mut to = self.clone();
         let mut left = Vec::new();
         for path in self.differs(after) {
@@ -407,7 +406,7 @@ impl Tree {
         for path in to.0.keys() {
             let up = above(path).last();
             if up.is_some_and(|d| !matches!(to.0.get(d), Some(Node::Dir { .. }))) {
-                let (path, up) = (name(path), name(up.unwrap_or_default()));
+                let (path, up) = (one_line(path), one_line(up.unwrap_or_default()));
                 return Err(format!(
                     "{path} needs the directory {up}, which is not one when only what is in \
                      scope is carried over"
@@ -554,6 +553,19 @@ pub fn remove(dir: &Path) -> Result<(), Fault> {
     }
     unlock(dir);
     fs::remove_dir_all(dir).map_err(|e| fault("remove", dir, e))
+}
+
+/// A path as one line can hold it: a file's name may have line
+/// ends in it.
+pub fn one_line(path: &[u8]) -> String {
+    let mut line = String::new();
+    for c in String::from_utf8_lossy(path).chars() {
+        match c.is_control() {
+            true => line.extend(c.escape_default()),
+            false => line.push(c),
+        }
+    }
+    line
 }
 
 #[cfg(test)]

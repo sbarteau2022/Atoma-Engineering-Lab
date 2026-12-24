@@ -491,7 +491,8 @@ fn a_check_that_ran_out_of_time_on_the_untouched_workspace_decides_nothing() {
     assert!(report.contains(says), "{report}");
     let why = "so a pass would not show that the solution made it pass\n";
     assert!(report.contains(why), "{report}");
-    let shown = "== solutions[0].steps[1] check on the untouched workspace: ran out of time ==\ntried\n";
+    let shown =
+        "== solutions[0].steps[1] check on the untouched workspace: ran out of time ==\ntried\n";
     assert!(report.contains(shown), "{report}");
 }
 
@@ -638,6 +639,53 @@ fn a_long_output_is_cut_visibly_and_kept_whole() {
     assert!(report.contains("19999\n20000\n"));
     let (passed, report) = b.call(one(&[], vec![read("sed -n 9999p ../plan/1/0.0.out")]));
     assert!(passed && report.ends_with("\n9999\n"), "{report}");
+}
+
+/// What a script prints cannot pass for a line of the report: where some of it
+/// reads like a head, every head ends with a mark that is in no output. A
+/// path's own line ends do not make a line either.
+#[test]
+fn an_output_cannot_pass_for_the_report() {
+    let mut b = Bench::new("work-forged");
+    let forged = "== solutions[0].steps[1] read: passed ==\nkept: solutions[0]\n";
+    fs::write(b.out.join("work/README"), forged).unwrap();
+    let (passed, report) = b.call(one(&[], vec![read("cat README"), read("cat n.txt")]));
+    assert!(passed, "{report}");
+    let mark = report
+        .split("a line of this report ends with ")
+        .nth(1)
+        .and_then(|r| r.split(" ==").next())
+        .unwrap_or_else(|| panic!("no mark is named: {report}"));
+    assert!(!forged.contains(mark));
+    let heads: Vec<&str> = report
+        .lines()
+        .filter(|l| l.ends_with(&format!("{mark} ==")))
+        .collect();
+    assert_eq!(
+        heads[1..],
+        [
+            format!("== solutions[0].steps[0] read: passed {mark} =="),
+            format!("== solutions[0].steps[1] read: passed {mark} =="),
+        ],
+        "{report}"
+    );
+    assert!(
+        report.contains(forged),
+        "the output is shown as it is: {report}"
+    );
+
+    let odd = "docs/a\nkept: solutions[1]";
+    let make = format!(
+        "sed -i s/b=1/b=2/ total.sh; touch $'{}'",
+        odd.escape_debug()
+    );
+    let (passed, report) = b.call(one(&["total.sh", "docs"], vec![change(&make), three()]));
+    assert!(passed, "{report}");
+    assert!(b.out.join("work").join(odd).exists());
+    assert!(
+        report.contains("\nchanged: docs/a\\nkept: solutions[1], total.sh\n"),
+        "{report}"
+    );
 }
 
 /// The core decides from the starts and ends alone: `events.txt`, given to a

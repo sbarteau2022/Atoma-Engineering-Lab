@@ -228,8 +228,10 @@ impl WorkCore {
             return Some(Fate::ProvesNothing);
         }
         let check = on.at;
-        (on.stopped == Some(End::TimedOut))
-            .then_some(Fate::Stopped(StepId::Untouched { list, check }, End::TimedOut))
+        (on.stopped == Some(End::TimedOut)).then_some(Fate::Stopped(
+            StepId::Untouched { list, check },
+            End::TimedOut,
+        ))
     }
 
     /// Takes the end of a step that [`WorkCore::start`] gave. Refuses any

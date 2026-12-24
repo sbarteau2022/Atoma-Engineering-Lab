@@ -339,8 +339,8 @@ fn underneath(fault: Fault) -> Fault {
     Fault::Io(format!("the workspace: {fault}"))
 }
 
-fn lossy(path: &[u8]) -> String {
-    String::from_utf8_lossy(path).into_owned()
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 impl Call<'_> {
@@ -803,8 +803,8 @@ impl Call<'_> {
             }
             let (tree, changed) = self.after(&part)?;
             let why = changed.iter().find_map(|p| match tree.0.get(p) {
-                Some(Node::Link(_)) => Some(format!("{} is now a link", lossy(p))),
-                Some(Node::Odd(why)) => Some(format!("{} is now {why}", lossy(p))),
+                Some(Node::Link(_)) => Some(format!("{} is now a link", tree::one_line(p))),
+                Some(Node::Odd(why)) => Some(format!("{} is now {why}", tree::one_line(p))),
                 _ => None,
             });
             let other = part.tree.differs(&tree);
@@ -1135,11 +1135,20 @@ impl Call<'_> {
             })
             .map(|(id, did)| (*id, did, lossy(&did.output)))
             .collect();
+        let outputs: Vec<&str> = shown.iter().map(|(_, _, text)| text.as_str()).collect();
+        let mark = mark(&outputs).map_or(String::new(), |mark| {
+            let _ = writeln!(
+                report,
+                "\nSome output below reads like this report. Only a line of this report ends \
+                 with {mark} =="
+            );
+            format!(" {mark}")
+        });
         let head = |id, did: &Did| {
             let from = did.from.as_ref();
             let from = from.map(|f| format!(" ({NOT_RUN}{f}, on the same files)"));
             let (name, end) = (self.name(id), word(did.end));
-            format!("\n== {name}: {end}{} ==\n", from.unwrap_or_default())
+            format!("\n== {name}: {end}{}{mark} ==\n", from.unwrap_or_default())
         };
         let heads: usize = shown.iter().map(|(id, did, _)| head(*id, did).len()).sum();
         let sizes: Vec<usize> = shown.iter().map(|(_, _, text)| text.len()).collect();
@@ -1170,6 +1179,29 @@ impl Call<'_> {
             }
         }
         report
+    }
+}
+
+/// A mark for the heads of a report, where a line of some output reads like
+/// one or like what is above them: it is in no output, and the same outputs
+/// give the same mark.
+fn mark(outputs: &[&str]) -> Option<String> {
+    let like = |line: &str| {
+        let line = line.trim_start_matches(|c: char| c == '=' || c.is_whitespace());
+        ["solutions[", "kept:", "nothing kept:"]
+            .iter()
+            .any(|own| line.starts_with(own))
+    };
+    if !outputs.iter().any(|o| o.split(char::is_control).any(like)) {
+        return None;
+    }
+    let mut digest = sha256(outputs.concat().as_bytes());
+    loop {
+        let mark = digest.to_string()[..8].to_string();
+        if !outputs.iter().any(|o| o.contains(&mark)) {
+            return Some(mark);
+        }
+        digest = sha256(&digest.0);
     }
 }
 
@@ -1221,7 +1253,11 @@ fn paths(all: &[&[u8]]) -> String {
             named.push(path);
         }
     }
-    let shown: Vec<String> = named.iter().take(MAX_PATHS).map(|p| lossy(p)).collect();
+    let shown: Vec<String> = named
+        .iter()
+        .take(MAX_PATHS)
+        .map(|p| tree::one_line(p))
+        .collect();
     match named.len().saturating_sub(MAX_PATHS) {
         0 => shown.join(", "),
         n => format!("{} and {n} more", shown.join(", ")),
