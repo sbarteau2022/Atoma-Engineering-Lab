@@ -138,14 +138,6 @@ pub enum RopeKind {
 impl RopeKind {
     pub const ALL: &'static [RopeKind] =
         &[RopeKind::Default, RopeKind::MRope, RopeKind::Proportional];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            RopeKind::Default => "default",
-            RopeKind::MRope => "mrope",
-            RopeKind::Proportional => "proportional",
-        }
-    }
 }
 
 /// The rotary scheme of one attention layer, as a record states it.
@@ -308,6 +300,9 @@ mod tests {
         assert!(F32Bits::from_bits(0x8000_0000).check().is_err());
         assert!(F32Bits::from_bits(f32::NAN.to_bits()).check().is_err());
         assert!(F32Bits::from_bits(1.0f32.to_bits()).check().is_ok());
+        // A refusal shows the value and the bits.
+        let half = F32Bits::from_bits(0x3f00_0000);
+        assert_eq!(half.to_string(), "0.5 (bits 0x3f000000)");
     }
 
     #[test]
