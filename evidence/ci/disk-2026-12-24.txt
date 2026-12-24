@@ -1,0 +1,110 @@
+The runner's disk in the feature jobs, read for ONE_MIND §3.3.1, Result 10. Read and measured on 2026-12-24. Times are
+UTC. A megabyte in section 2 is what `du -sm` prints (2^20 bytes).
+
+1. The logs (`gh api repos/<owner>/<repository>/actions/jobs/<job id>/logs`; the Cargo commands, the first line of each
+   build of qdrant-edge and surrealdb-core, and the lines of the failure; GitHub keeps a log for a limited time)
+  om-memory with the edge feature, job 159675484489 of run 51656468819 (main at 579b412f)
+    2026-12-24T19:54:13.2128927Z No cache found.
+    2026-12-24T19:54:18.3275079Z ##[group]Run cargo clippy -p om-memory --features edge --all-targets -- -D warnings
+    2026-12-24T19:55:25.7585794Z    Compiling qdrant-edge v0.9.0
+    2026-12-24T19:55:58.7093413Z     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 40s
+    2026-12-24T19:55:58.7411097Z ##[group]Run cargo test -p om-memory --features edge
+    2026-12-24T19:57:22.0467676Z    Compiling qdrant-edge v0.9.0
+    2026-12-24T19:59:22.8632622Z     Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 24s
+    2026-12-24T20:00:05.3026840Z ##[group]Run cargo clippy -p om-harness-model --features edge --all-targets -- -D warnings
+    2026-12-24T20:01:15.1028509Z     Checking qdrant-edge v0.9.0
+    2026-12-24T20:02:04.0177923Z     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 58s
+    2026-12-24T20:02:04.4691401Z ##[group]Run cargo test -p om-harness-model --features edge
+    2026-12-24T20:03:19.0234879Z    Compiling qdrant-edge v0.9.0
+    2026-12-24T20:06:04.4908150Z           collect2: fatal error: ld terminated with signal 7 [Bus error], core dumped
+    2026-12-24T20:06:04.4910562Z error: could not compile `om-harness-model` (lib test) due to 1 previous error
+    2026-12-24T20:06:04.5296819Z ##[error]Process completed with exit code 101.
+
+  om-mind with the surreal feature, job 159675484497 of the same run
+    2026-12-24T19:54:22.3342764Z Cache Size: ~1531 MB (1605048726 B)
+    2026-12-24T19:55:51.1194439Z Cache restored successfully
+    2026-12-24T19:55:54.7356739Z ##[group]Run cargo clippy -p om-mind -p om-harness-model --features om-mind/surreal,om-harness-model/mind --all-targets -- -D warnings
+    2026-12-24T19:56:58.0772386Z     Checking surrealdb-core v4.1.2
+    2026-12-24T20:00:04.8399378Z     Finished `dev` profile [unoptimized + debuginfo] target(s) in 4m 10s
+    2026-12-24T20:00:04.8953197Z ##[group]Run cargo test -p om-mind --features surreal
+    2026-12-24T20:00:48.9506802Z     Finished `test` profile [unoptimized + debuginfo] target(s) in 44.02s
+    2026-12-24T20:02:29.2274614Z ##[group]Run cargo test -p om-harness-model --features mind --test suite -- enrols_its_atoms circuit::
+    2026-12-24T20:05:21.3984527Z    Compiling surrealdb-core v4.1.2
+    2026-12-24T20:08:38.4791344Z ##[warning]You are running out of disk space. The runner will stop working when the machine runs out of disk space. Free space left: 97 MB
+    2026-12-24T20:10:07.9428893Z rustc-LLVM ERROR: IO failure on output stream: No space left on device
+    2026-12-24T20:10:08.1181901Z error: could not compile `surrealdb-engine-local` (lib)
+    2026-12-24T20:10:09.5704288Z rustc-LLVM ERROR: IO failure on output stream: No space left on device
+    2026-12-24T20:10:10.2956485Z error: could not compile `surrealdb-core` (lib)
+    2026-12-24T20:10:11.7219093Z ##[error]Process completed with exit code 101.
+
+  om-memory with the edge feature, job 159676651284 (pull request 218, before its own setting)
+    2026-12-24T19:56:39.6077888Z No cache found.
+    2026-12-24T19:56:48.6688009Z ##[group]Run cargo clippy -p om-memory --features edge --all-targets -- -D warnings
+    2026-12-24T19:57:44.2452518Z    Compiling qdrant-edge v0.9.0
+    2026-12-24T19:58:11.8008179Z     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 23s
+    2026-12-24T19:58:11.8382054Z ##[group]Run cargo test -p om-memory --features edge
+    2026-12-24T19:59:19.0702992Z    Compiling qdrant-edge v0.9.0
+    2026-12-24T20:01:27.8224993Z     Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 15s
+    2026-12-24T20:02:03.0139124Z ##[group]Run cargo clippy -p om-harness-model --features edge --all-targets -- -D warnings
+    2026-12-24T20:02:57.6342168Z     Checking qdrant-edge v0.9.0
+    2026-12-24T20:03:38.1299739Z     Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 35s
+    2026-12-24T20:03:38.1754219Z ##[group]Run cargo test -p om-harness-model --features edge
+    2026-12-24T20:04:34.8812371Z    Compiling qdrant-edge v0.9.0
+    2026-12-24T20:07:05.2870326Z ##[warning]You are running out of disk space. The runner will stop working when the machine runs out of disk space. Free space left: 91 MB
+    2026-12-24T20:07:07.5943906Z           collect2: fatal error: ld terminated with signal 7 [Bus error], core dumped
+    2026-12-24T20:07:07.5944824Z error: could not compile `om-harness-model` (lib test) due to 1 previous error
+    2026-12-24T20:07:07.6032162Z ##[error]Process completed with exit code 101.
+
+  The same two jobs 35 minutes earlier, on pull request 228 at ed031016 (run 51652110278, 19:23 to 19:39Z, both green):
+    om-memory, job 159660953684: `Cache Size: ~1041 MB (1091505909 B)`, restored; the four commands took 0.75 s (clippy
+      om-memory), 5.56 s (test build), 20.19 s (clippy om-harness-model), 41.04 s (test build)
+    om-mind, job 159660953553: `Cache Size: ~1531 MB (1605152648 B)`, restored; surrealdb-core checked by the clippy
+      command and compiled by the first circuit's command, as on main, and every step to the last passed
+  Cargo's own time (`Finished`) of the om-mind job's commands in the two runs:
+                                              228 at ed031016      main at 579b412f
+    clippy, both crates                       2m 49s               4m 10s
+    test build, om-mind                       6.02s                44.02s
+    test build, first circuit                 6m 00s               stopped, disk full
+  Both runs: image ubuntu-26.04. The repository's setting changed between them: `gh api repos/<owner>/<repository>`
+  answers private, updated_at 2026-12-24T19:50:54Z, and main's run was created at 19:52:40Z.
+  GitHub's documentation ("GitHub-hosted runners reference", read through a web search because the page itself is not
+  reachable from here) lists ubuntu-latest with 4 CPU, 16 GB of memory and 14 GB of disk for public repositories and
+  2 CPU, 8 GB and 14 GB for private ones. Neither log says how large its machine was.
+
+  Packages each command checked or compiled (lines `Checking` and `Compiling` between two commands; the last command
+  of each job stopped at the failure):
+    om-memory job 159675484489 (no cache): 309 clippy om-memory, 263 test om-memory, 149 clippy om-harness-model, 144 test om-harness-model
+    om-mind job 159675484497 (cache restored by the restore key): 72 clippy both, 2 test om-mind, 210 test om-harness-model
+
+2. The size of the target directory with one command for each kind (cloud Linux, 4 cores, rustc 1.97.0,
+   CARGO_INCREMENTAL=0, main at 108a3a5b, both crates' edge feature, starting from an empty directory; the tests are
+   built and not run)
+    setting                       after clippy        after the test build
+    no debug information          523 MB, 75 s      2597 MB, 126 s
+    the dev profile's (full)      928 MB, 73 s      10175 MB, 142 s
+  The script:
+    #!/bin/bash
+    # one command for clippy, one for the tests; $1 = debug setting (2 or 0), $2 = target dir
+    cd /tmp/claude-0/r10/tree
+    export CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=$2 CARGO_PROFILE_DEV_DEBUG=$1
+    s=$(date +%s)
+    F="-p om-memory -p om-harness-model --features om-memory/edge,om-harness-model/edge"
+    cargo clippy --locked --offline $F --all-targets -- -D warnings > $2.clippy.log 2>&1; echo "clippy rc $? $(( $(date +%s)-s )) s $(du -sm $2 | cut -f1) MB"
+    s=$(date +%s); cargo test --locked --offline $F --no-run > $2.test.log 2>&1; echo "test build rc $? $(( $(date +%s)-s )) s $(du -sm $2 | cut -f1) MB"
+
+3. The features the commands resolve to (`cargo tree --locked --offline <selection> -e normal,build,dev --prefix none
+   -f '{p} [{f}]'`, duplicate marks taken off, sorted and made unique; main at f1c5c267)
+  Lines of `-p om-memory --features om-memory/edge` that `-p om-harness-model --features om-harness-model/edge` lacks:
+    futures-channel v0.3.34 [alloc,futures-sink,sink,std]
+    futures-core v0.3.34 [alloc,std]
+    futures-sink v0.3.34 [alloc,std]
+    serde_json v1.0.157 [alloc,default,indexmap,preserve_order,std]
+    smallvec v1.16.6 [const_generics,union,write]
+  Lines in which the two crates named together differ from om-harness-model alone: 0
+  Lines of `-p om-mind --features om-mind/surreal` that both crates named together (`--features
+  om-mind/surreal,om-harness-model/mind`) lack:
+    hyper v1.13.1 [client,default,http1,http2]
+    hyper-util v0.1.22 [client,client-legacy,client-proxy,default,http1,http2,tokio]
+    serde_json v1.0.157 [default,std]
+    tokio v1.54.2 [bytes,default,fs,io-std,io-util,libc,macros,mio,net,rt,rt-multi-thread,socket2,sync,time,tokio-macros]
+  Lines in which the two crates named together differ from om-harness-model alone with `mind`: 0
