@@ -192,5 +192,47 @@ ol = orbit(0.0, 60000); spread_l = max(abs(wrap(f - 2*s)) for f, s in ol[200:])
 ou = orbit(1.5*K, 60000); cov = len({int(8*((f-2*s) % (2*math.pi))/(2*math.pi)) for f, s in ou[200:]})
 check("P3", spread_l < 1e-9 and cov == 8, f"locked, no lift: every state on the one closed curve (largest psi {spread_l:.1e}); unlocked: psi visits all {cov} of 8 sectors")
 
+
+# ---- Direction on the sheet (owner 2026-12-24: golden angle; MATH-INVARIANTS.md: homogeneity, isotropic
+#      suppression, forward iteration). One rule at every step = a constant turn a per step. ----
+def gaps(turn, n):
+    pts = sorted((k*turn) % 1.0 for k in range(n))
+    g = [pts[i+1]-pts[i] for i in range(n-1)] + [1.0 - pts[-1] + pts[0]]
+    return min(g), max(g)
+GA = 2 - PHI                                     # golden turn as a fraction of a circle (137.507... degrees)
+def worst_ratio(turn, upto=3000):
+    w = 0.0
+    for n in range(2, upto+1, 7):
+        lo, hi = gaps(turn, n)
+        w = max(w, hi/lo if lo > 1e-12 else float("inf"))
+    return w
+# G1. A rational turn p/q visits q directions only and then repeats: a preferred set and a closed loop.
+dirs = {round((k*3/8) % 1.0, 9) for k in range(5000)}
+check("G1", len(dirs) == 8, f"turn 3/8: {len(dirs)} directions ever used in 5,000 steps (repeats after 8)")
+# G2. The golden turn never repeats and stays even at every count: largest gap / smallest gap <= phi^2.
+wg = worst_ratio(GA)
+check("G2", wg <= PHI**2 + 1e-6, f"golden turn: largest/smallest gap at most {wg:.4f} at every count to 3,000 (phi^2 = {PHI**2:.4f})")
+# G3. Other irrational turns are not as even (so 'irrational' alone does not pick golden; evenness does).
+others = {"sqrt2-1": math.sqrt(2)-1, "pi-3": math.pi-3, "e-2": math.e-2}
+wo = {k: worst_ratio(v) for k, v in others.items()}
+check("G3", all(v > wg + 1e-6 for v in wo.values()), "worst gap ratio: " + ", ".join(f"{k} {v:.2f}" for k, v in wo.items()) + f"; golden {wg:.2f}")
+# G4. What it does to neighbours: two consecutive positions at the same radius u are a golden angle apart.
+a = 2*math.pi*GA
+dn = {u: dH(sheet(u, 0.0), sheet(u, a)) for u in (0.5, 1.0, 3.0, 5.0)}
+check("G4", all(abs(dn[u] - (2*u + 2*math.log(math.sin(a/2)))) < 0.02 for u in (3.0, 5.0)),
+      "sheet distance between consecutive positions: " + ", ".join(f"u={u} {d:.3f}" for u, d in dn.items()) + " (tends to 2u - 0.141)")
+# G5. One angle fills a circle, not a sphere: on the H3 sheet a direction needs two numbers. With the golden
+#     turn for the azimuth and equal-area height z = 1 - 2 frac(n*t2), check which second turn spreads evenly.
+def sphere_min_sep(t2, n=600):
+    P = []
+    for k in range(n):
+        z = 1 - 2*((k*t2) % 1.0) if t2 else 0.0
+        r = math.sqrt(max(0.0, 1-z*z)); th = 2*math.pi*((k*GA) % 1.0)
+        P.append((r*math.cos(th), r*math.sin(th), z))
+    return min(math.dist(P[i], P[j]) for i in range(n) for j in range(i))
+ideal = math.sqrt(4*math.pi/600)
+s0, s1 = sphere_min_sep(0.0), sphere_min_sep(1/600)
+check("G5", s0 < 0.2*ideal and s1 > 0.5*ideal, f"600 directions on the sphere, least separation / even spacing: one angle only {s0/ideal:.3f}; with height stepped 1/N {s1/ideal:.3f}")
+
 print(f"\n{len(fails)} failed" if fails else "\nall checks pass")
 sys.exit(1 if fails else 0)
