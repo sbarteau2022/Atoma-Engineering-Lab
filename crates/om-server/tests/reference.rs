@@ -772,13 +772,16 @@ async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_det
         om_drive::run::FILE_FORWARD,
         om_drive::run::FILE_MANIFEST,
         om_drive::run::FILE_ACTIVATION,
+        // Packet SEAL: the record's id and the edge's admission log.
+        om_server::edge_log::FILE_RECORD_ID,
+        om_server::edge_log::FILE_EDGE_LOG,
     ] {
         assert!(rec.dir.join(f).is_file(), "{f}");
     }
     // Packet WAL-1: the server journals its record as it goes; a closed run
     // keeps the logs and no journal (revision 2).
     assert!(!rec.dir.join(om_drive::journal::FILE_CHECKPOINTS).exists());
-    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 7);
+    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 9);
     assert_eq!(rec.manifest.regulator_mode, Mode::Shadow);
     assert!(rec.manifest.counts.regulator_receipts > 0);
     let (_, core) = read_logs(&rec);
@@ -1170,6 +1173,7 @@ fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end(
                         stop_tokens: Vec::new(),
                         spans: None,
                         lane: om_ir::lane::Lane::interactive(),
+                        forced: None,
                     },
                     1,
                 )
@@ -1295,6 +1299,7 @@ fn pump_live_load_measure() {
                         stop_tokens: Vec::new(),
                         spans: None,
                         lane: om_ir::lane::Lane::interactive(),
+                        forced: None,
                     },
                     256,
                 )
@@ -1352,4 +1357,64 @@ fn restore_points_on_a_model_without_recurrent_layers_are_refused_at_start() {
             "{e}"
         );
     });
+}
+
+// ------------------------------------------------------------ the run seal
+
+/// Packet SEAL (task SEAL-3): every reply of an admitted request names the
+/// record and the driver ticket that served it, and the edge's admission log
+/// in the run directory joins the edge's number to that ticket, the body the
+/// edge read and the tokens it submitted. The ticket is the record's own
+/// request id: its core requests are `(attempt << 48) | ticket`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_admitted_reply_names_its_record_and_ticket_and_the_edge_log_joins_them() {
+    use om_server::edge_log::{body_digest, prompt_digest, read_edge_log, RecordId};
+    let srv = start("seal", Options::default()).await;
+    let mut seen = Vec::new();
+    for (k, v) in BOTH.iter().enumerate() {
+        let p = prompt(5 + k as u32, 24);
+        let body = generate_body(&p, 4, false);
+        let a = post_json(*v, srv.addr, "/v1/generate", &body).await;
+        assert_eq!(a.status, StatusCode::OK, "{v:?}");
+        let edge: u64 = a.header("x-om-request-id").parse().unwrap();
+        let ticket: u64 = a.header("x-om-ticket").parse().unwrap();
+        let record = a.header("x-om-record").to_string();
+        seen.push((
+            edge,
+            ticket,
+            record,
+            body_digest(body.as_bytes()),
+            prompt_digest(&p),
+        ));
+    }
+    let info = send(Version::HTTP_11, get(srv.addr, "/v1/engine"))
+        .await
+        .json();
+    let (end, dir, spec) = srv.shutdown().await;
+    let rec = end.record.unwrap();
+    verify(&dir.0, rec.digest, &spec).unwrap();
+    let id = RecordId::read(&dir.0).unwrap();
+    assert_eq!(info["engine"]["record"], id.record.to_string());
+    let log = read_edge_log(&dir.0).unwrap();
+    assert_eq!(log.record, id.record);
+    assert_eq!(log.torn, 0);
+    assert_eq!(log.frames.len(), seen.len());
+    let (_, core) = read_logs(&rec);
+    let closed_ids: Vec<u64> = closed(&core)
+        .iter()
+        .map(|c| c.0 & ((1 << 48) - 1))
+        .collect();
+    for (edge, ticket, record, body, prompt) in seen {
+        assert_eq!(record, id.record.to_string());
+        let f = log
+            .by_edge_id(edge)
+            .expect("an admitted request has a frame");
+        assert_eq!(f.ticket, ticket);
+        assert_eq!(f.body, body);
+        assert_eq!(f.prompt, prompt);
+        assert!(
+            closed_ids.contains(&ticket),
+            "ticket {ticket} closed in the core log"
+        );
+    }
 }

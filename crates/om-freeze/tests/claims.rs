@@ -185,3 +185,83 @@ fn check_claims_on_the_real_workspace_passes_today() {
             .join("\n")
     );
 }
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// Packet EDGE-8 (R-4): the facts sheet carries each passing claim with its
+/// row, tier and the digest of the row as it stands.
+#[test]
+fn the_facts_sheet_lists_each_passing_claim_with_its_row() {
+    let sheet = om_freeze::facts_sheet(CLEAN_DOC, COMMIT).unwrap();
+    assert!(sheet.contains(&format!("at commit `{COMMIT}`")), "{sheet}");
+    let row = CLEAN_DOC
+        .lines()
+        .find(|l| l.starts_with("| R-001 "))
+        .unwrap();
+    let digest = om_freeze::sha256_hex(row.as_bytes());
+    assert!(
+        sheet.contains(&format!(
+            "| We measured a real claim on the cloud. | R-001 | T-CPU | {digest} |"
+        )),
+        "{sheet}"
+    );
+    assert_eq!(om_freeze::facts_sheet(CLEAN_DOC, COMMIT).unwrap(), sheet);
+}
+
+/// Regenerating after a change to a cited ledger row changes the page (R-4's
+/// done-when), and a change to a row nobody cites does not.
+#[test]
+fn a_changed_cited_row_changes_the_sheet() {
+    let sheet = om_freeze::facts_sheet(CLEAN_DOC, COMMIT).unwrap();
+    let cited = CLEAN_DOC.replace("ev/r-001", "ev/r-001b");
+    assert_ne!(om_freeze::facts_sheet(&cited, COMMIT).unwrap(), sheet);
+    let other = CLEAN_DOC.replace("ev/r-003", "ev/r-003b");
+    assert_eq!(om_freeze::facts_sheet(&other, COMMIT).unwrap(), sheet);
+}
+
+#[test]
+fn no_sheet_is_written_when_g_claim_fails_or_the_commit_is_not_one() {
+    let bad = CLEAN_DOC.replace("R-001 | T-CPU", "R-003 | T-M1");
+    let e = om_freeze::facts_sheet(&bad, COMMIT).unwrap_err();
+    assert!(
+        e.contains("G-CLAIM does not pass") && e.contains("R-003"),
+        "{e}"
+    );
+    for c in [
+        "",
+        "HEAD",
+        "0123456789ABCDEF0123456789ABCDEF01234567",
+        "abc",
+    ] {
+        assert!(om_freeze::facts_sheet(CLEAN_DOC, c).is_err(), "{c:?} taken");
+    }
+}
+
+#[test]
+fn an_empty_claims_table_gives_a_sheet_that_says_so() {
+    let start = CLEAN_DOC.find("| We measured").unwrap();
+    let end = CLEAN_DOC[start..].find('\n').unwrap() + start + 1;
+    let doc = format!("{}{}", &CLEAN_DOC[..start], &CLEAN_DOC[end..]);
+    let sheet = om_freeze::facts_sheet(&doc, COMMIT).unwrap();
+    assert!(sheet.contains("nothing measured to say"), "{sheet}");
+    assert!(!sheet.contains("| Claim |"), "{sheet}");
+}
+
+/// The line a row or claim names is its own line (1-based). They were one
+/// past it until packet EDGE-8 hashed the line a row names.
+#[test]
+fn a_row_and_a_claim_name_their_own_line() {
+    let lines: Vec<&str> = CLEAN_DOC.lines().collect();
+    for row in extract_ledger(CLEAN_DOC).unwrap() {
+        assert!(
+            lines[row.line - 1].starts_with(&format!("| {} ", row.id)),
+            "{row:?}"
+        );
+    }
+    for claim in extract_claims(CLEAN_DOC).unwrap() {
+        assert!(
+            lines[claim.line - 1].starts_with(&format!("| {} ", claim.text)),
+            "{claim:?}"
+        );
+    }
+}

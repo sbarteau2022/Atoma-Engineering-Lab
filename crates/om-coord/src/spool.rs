@@ -459,6 +459,16 @@ struct AgentQueues {
 pub struct SpoolCoordinator {
     root: PathBuf,
     agents: BTreeMap<Vec<u8>, AgentQueues>,
+    /// Packet EDGE-4: the seat queue `ROOT/.seat/in/`, when the seat is on.
+    seat: Option<Queue>,
+}
+
+/// The directory of the seat queue under a spool's root. Its name cannot be
+/// an agent's (an agent's has no `.`).
+pub const SEAT_DIR: &str = ".seat";
+
+fn seat_queue_dir(root: &Path) -> PathBuf {
+    root.join(SEAT_DIR).join("in")
 }
 
 impl SpoolCoordinator {
@@ -484,7 +494,34 @@ impl SpoolCoordinator {
         Ok(SpoolCoordinator {
             root: root.to_path_buf(),
             agents: map,
+            seat: None,
         })
+    }
+
+    /// Packet EDGE-4: opens the seat queue `ROOT/.seat/in/`, which must
+    /// hold no file. Only for a coordinator whose policy has the seat on;
+    /// the edge's [`SeatWriter`] refuses a spool without it.
+    pub fn with_seat(mut self) -> Result<SpoolCoordinator, OmError> {
+        self.seat = Some(Queue::open_empty(seat_queue_dir(&self.root), "seat")?);
+        Ok(self)
+    }
+
+    /// Packet EDGE-4: the seat queue of a spool whose coordinator died,
+    /// read from the act after the `taken` ones its chain's `Seat` entries
+    /// name. The queue must exist.
+    pub fn reopen_seat(mut self, taken: u32) -> Result<SpoolCoordinator, OmError> {
+        let dir = seat_queue_dir(&self.root);
+        if !dir.is_dir() {
+            return Err(refuse(
+                "a spool reopened after a crash lacks its seat queue",
+                format!("dir={}", dir.display()),
+            ));
+        }
+        self.seat = Some(Queue {
+            dir,
+            next: u64::from(taken) + 1,
+        });
+        Ok(self)
     }
 
     /// The coordinator's side of a spool whose coordinator died, opened
@@ -538,6 +575,7 @@ impl SpoolCoordinator {
             SpoolCoordinator {
                 root: root.to_path_buf(),
                 agents: map,
+                seat: None,
             },
             removed,
         ))
@@ -568,6 +606,76 @@ impl CoordinatorBus for SpoolCoordinator {
 
     fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
         self.queues(agent)?.tap.read_new()
+    }
+
+    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        match &mut self.seat {
+            Some(q) => q.read_new(),
+            None => Err(refuse(
+                "the coordinator's policy has the seat on and its spool has no seat queue; \
+                 open the spool with_seat",
+                format!("root={}", self.root.display()),
+            )),
+        }
+    }
+}
+
+/// The edge's end of a spool's seat queue (packet EDGE-4): the queue's one
+/// writer. It writes each act at the place its `seq` names, so an act
+/// written again after a crash is [`Delivery::AlreadyThere`] and never a
+/// second act.
+pub struct SeatWriter {
+    queue: Queue,
+}
+
+impl SeatWriter {
+    /// Opens the seat queue of the spool at `root`, which the coordinator
+    /// made ([`SpoolCoordinator::with_seat`]); refused when there is none
+    /// (that run has no seat). The next place is the one after the whole
+    /// acts already there, each checked as the reader checks it.
+    pub fn open(root: &Path) -> Result<SeatWriter, OmError> {
+        let dir = seat_queue_dir(root);
+        if !dir.is_dir() {
+            return Err(refuse(
+                "this spool has no seat queue: the run's coordinator has the seat off",
+                format!("dir={}", dir.display()),
+            ));
+        }
+        let held = Queue::reader(dir.clone()).read_new()?;
+        for (i, bytes) in held.iter().enumerate() {
+            let act = super::seat::SeatAct::decode(bytes)?;
+            if act.seq as usize != i + 1 {
+                return Err(refuse(
+                    "a seat act is not at the place its sequence number names",
+                    format!("place={}, seq={}", i + 1, act.seq),
+                ));
+            }
+        }
+        Ok(SeatWriter {
+            queue: Queue {
+                dir,
+                next: held.len() as u64 + 1,
+            },
+        })
+    }
+
+    /// The sequence number the next act must carry.
+    pub fn next_seq(&self) -> u32 {
+        u32::try_from(self.queue.next).unwrap_or(u32::MAX)
+    }
+
+    /// Writes `act`, which must be the next, at its place.
+    pub fn write(&mut self, act: &super::seat::SeatAct) -> Result<Digest32, OmError> {
+        if u64::from(act.seq) != self.queue.next {
+            return Err(refuse(
+                "a seat act is not the queue's next",
+                format!("seq={}, next={}", act.seq, self.queue.next),
+            ));
+        }
+        let bytes = act.encode()?;
+        self.queue.write_at(u64::from(act.seq), &bytes)?;
+        self.queue.next += 1;
+        Ok(sha256(&bytes))
     }
 }
 
@@ -627,6 +735,82 @@ mod tests {
 
     fn agents() -> Vec<Vec<u8>> {
         vec![b"a".to_vec(), b"b".to_vec()]
+    }
+
+    fn act(seq: u32) -> super::super::seat::SeatAct {
+        super::super::seat::SeatAct {
+            principal: Digest32([7; 32]),
+            seq,
+            agent: b"a".to_vec(),
+            kind: super::super::seat::SeatKind::Cancel,
+        }
+    }
+
+    #[test]
+    fn the_seat_queue_has_one_writer_and_is_read_once_and_after_a_crash() {
+        let root = dir("seat");
+        // A spool without a seat refuses the writer, and its coordinator
+        // refuses to take from a seat it does not have.
+        let mut plain = SpoolCoordinator::open(&root.0, &agents()).unwrap();
+        let e = SeatWriter::open(&root.0).err().unwrap().to_string();
+        assert!(e.contains("no seat queue"), "{e}");
+        let e = plain.take_seat().unwrap_err().to_string();
+        assert!(e.contains("open the spool with_seat"), "{e}");
+        let mut c = plain.with_seat().unwrap();
+        let mut w = SeatWriter::open(&root.0).unwrap();
+        assert_eq!(w.next_seq(), 1);
+        let e = w.write(&act(2)).unwrap_err().to_string();
+        assert!(e.contains("not the queue's next"), "{e}");
+        w.write(&act(1)).unwrap();
+        w.write(&act(2)).unwrap();
+        let got = c.take_seat().unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(
+            super::super::seat::SeatAct::decode(&got[1]).unwrap(),
+            act(2)
+        );
+        assert!(c.take_seat().unwrap().is_empty());
+        // A writer opened again continues after the acts there.
+        let mut w = SeatWriter::open(&root.0).unwrap();
+        assert_eq!(w.next_seq(), 3);
+        w.write(&act(3)).unwrap();
+        // A coordinator reopened after a crash that took one act reads the
+        // rest.
+        let positions: Vec<_> = agents()
+            .into_iter()
+            .map(|agent| super::super::coordinator::BusPosition {
+                agent,
+                tap_read: 0,
+                up_taken: 0,
+            })
+            .collect();
+        let (re, _) = SpoolCoordinator::reopen(&root.0, &positions).unwrap();
+        let mut re = re.reopen_seat(1).unwrap();
+        let got = re.take_seat().unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(super::super::seat::SeatAct::decode(&got[0]).unwrap().seq, 2);
+        // An act whose place disagrees with its number is refused by the
+        // writer that opens over it.
+        let file = fs::read_dir(root.0.join(SEAT_DIR).join("in"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().contains("0000000003-"))
+            .unwrap();
+        fs::remove_file(&file).unwrap();
+        let bytes = act(4).encode().unwrap();
+        fs::write(
+            root.0
+                .join(SEAT_DIR)
+                .join("in")
+                .join(file_name(3, &sha256(&bytes))),
+            &bytes,
+        )
+        .unwrap();
+        let e = SeatWriter::open(&root.0).err().unwrap().to_string();
+        assert!(
+            e.contains("not at the place its sequence number names"),
+            "{e}"
+        );
     }
 
     #[test]
