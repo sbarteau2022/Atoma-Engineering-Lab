@@ -16,6 +16,9 @@ nine jobs that ran from 07:38Z to 07:56Z and one that ran again at 08:37Z, 3649 
 last end). A carried job is one GitHub created after it started. The run's line then has `-` for the seconds and
 `attempts mixed` where the conclusion goes, and the lines of its jobs and steps are as they were measured.
 
+A run that is still going has no span either: the jobs that have ended are not the run (run 51575126945 read with
+three jobs going gave 648 s, and one of the three alone then ran 1315 s). Its line has `-` and `in progress`.
+
 Why (2026-12-24, ONE_MIND §3.3.1 Result 8): a cut or a CI rule is judged by what a pull request builds or reruns,
 and the place that is written down is the run itself. The step times of that Result were read with this script; its
 output for those runs is evidence/ci/step-times-2026-12-24.txt.
@@ -37,8 +40,9 @@ def seconds(start, end):
 
 def rows(run_id, answer):
     """The lines for one run, from the `jobs` listing GitHub gives for it."""
-    out, starts, ends, carried = [], [], [], False
+    out, starts, ends, carried, going = [], [], [], False, False
     for job in answer["jobs"]:
+        going |= job.get("status", "completed") != "completed"
         took = seconds(job.get("started_at"), job.get("completed_at"))
         if job.get("conclusion") == "skipped" or took is None:
             continue
@@ -53,7 +57,7 @@ def rows(run_id, answer):
             out.append((str(run_id), job["name"], step["name"], took, step.get("conclusion") or ""))
     if not out:
         return []
-    span = ("-", "attempts mixed") if carried else (seconds(min(starts), max(ends)), "")
+    span = ("-", "in progress") if going else ("-", "attempts mixed") if carried else (seconds(min(starts), max(ends)), "")
     return [(str(run_id), "-", "-", *span)] + out
 
 

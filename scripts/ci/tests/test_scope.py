@@ -474,6 +474,46 @@ opt-level = 1
         r, out = self.run_script("--base", "HEAD^1")
         self.assertEqual((r.returncode, out["spec_s1_mutants"], out["full"]), (0, "true", "false"), r.stderr)
 
+    def test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_own(self):
+        """The lock, the workspace manifest, a patched package, the parity runner, the adjustment log and the sandbox
+        each have their own rule in the script. None of them takes the mutants away, and each still selects what it
+        selects alone. The lock and the manifest here are ones the script can read: an empty lock selects everything,
+        and everything runs the mutants whatever the rule says."""
+        reader = "scripts/bench/spec_s1_read.py"
+        self.put(reader, "")
+        self.put("Cargo.lock", self.LOCK)
+        self.put("Cargo.toml", self.MANIFEST)
+        self.put("third_party/surrealdb-2.0.0/Cargo.toml", '[package]\nname = "surrealdb"\n')
+        self.commit()
+        bench = self.MANIFEST.replace(*self.ADD_BENCH, 1)
+        for n, (path, text, crates, again, alone, native) in enumerate((
+                ("Cargo.lock", self.LOCK.replace('"bb"', '"b2"'), ["om-server"], self.LOCK.replace('"bb"', '"b3"'), ["om-server"], "false"),
+                ("Cargo.toml", bench, ["om-bench"], bench + "# the same values\n", [], "false"),
+                ("third_party/surrealdb-2.0.0/src/lib.rs", "x\n", ["om-mind"], "y\n", ["om-mind"], "false"),
+                ("sandbox/mlx-executor/parity/src/main.rs", "x\n", [], "y\n", [], "true"),
+                ("adjustment-log/2026-12-24-a.row", "x\n", [], "y\n", [], "false"),
+                ("sandbox/notes/a.txt", "x\n", [], "y\n", [], "false"))):
+            # With the reader, then the same file changed again alone: the mutants follow the reader, not the file.
+            for with_reader, text, want in ((True, text, crates), (False, again, alone)):
+                self.put(path, text)
+                if with_reader:
+                    self.put(reader, f"{n}\n")
+                self.commit()
+                r, out = self.run_script("--base", "HEAD^1")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                got = (out["spec_s1_mutants"], out["full"], json.loads(out["crates"]), out["native"])
+                self.assertEqual(got, ("true" if with_reader else "false", "false", want, native), (path, with_reader))
+        # And beside all of them but the manifest at once, so that the number of files in a change is no rule either.
+        for path, text in (("Cargo.lock", self.LOCK.replace('"bb"', '"b4"')), (reader, "all\n"),
+                           ("third_party/surrealdb-2.0.0/src/lib.rs", "z\n"), ("sandbox/mlx-executor/parity/src/main.rs", "z\n"),
+                           ("adjustment-log/2026-12-24-a.row", "z\n"), ("sandbox/notes/a.txt", "z\n")):
+            self.put(path, text)
+        self.commit()
+        r, out = self.run_script("--base", "HEAD^1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((out["spec_s1_mutants"], out["full"], json.loads(out["crates"]), out["native"]),
+                         ("true", "false", ["om-mind", "om-server"], "true"))
+
     def test_full_is_everything_and_a_missing_base_fails(self):
         _, out = self.run_script("--full")
         self.assertEqual((json.loads(out["crates"]), out["full"]), (sorted(CRATES), "true"))
