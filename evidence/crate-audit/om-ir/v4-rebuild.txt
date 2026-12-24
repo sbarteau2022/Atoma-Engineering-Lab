@@ -1,0 +1,18 @@
+== stable rustc 1.97.0 (2d8144b78 2026-07-07)
+first check: 28 crates
+nothing changed: 0 crates
+edited fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { on its own line
+  checked again: 27 crates
+  and back: 27 crates
+edited fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { and moved the lines below
+  checked again: 27 crates
+  and back: 27 crates
+== nightly rustc 1.103.0-nightly (9431e4e32 2026-12-23)
+first check: 28 crates
+nothing changed: 0 crates
+edited fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { on its own line
+  checked again: 27 crates
+  and back: 27 crates
+edited fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { and moved the lines below
+  checked again: 27 crates
+  and back: 27 crates

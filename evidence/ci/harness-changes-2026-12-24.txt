@@ -1,0 +1,77 @@
+The changes to om-harness merged to main, read for ONE_MIND §3.3.1, Result 8. Read on 2026-12-24 at main ea82fe51.
+
+Which changes: `git log --first-parent --merges --since=2026-12-10 ea82fe51 -- crates/om-harness`, 21 merges,
+each read as `git diff <merge>^1 <merge>`, file by file and item by item (an item is a function, type,
+constant, trait or impl; an edit that touches only a test or only a comment is not an edit of the item).
+Two commits made on main directly in that time also name a path of the crate; they are listed at the end and
+are not among the 21.
+
+1. The 21 changes
+  Columns: date; pull request, `-` for a merge without one; the merge commit; the files of `ir` it edits; whether
+  it edits om-harness-model; whether it edits the root manifest or the lock; a path that selects everything
+  under scripts/ci/scope.py, or `-`; then one column for each of om-code, om-hosted, om-harness-mcp,
+  om-frontier and om-telemetry:
+    absent   the crate did not depend on om-harness at that merge
+    leaves   a crate that held only what this dependent names would have taken it out of the change
+    item     an item the dependent names was edited (section 2 lists what each names)
+    all      the change edits the root manifest, the lock, or a path that selects everything
+    self     the dependent itself was edited
+    dep      another crate the dependent depends on was edited
+
+2026-12-13	-	2b432f3d	1	no	yes	-	absent	absent	absent	absent	absent
+2026-12-13	-	3a56c27a	1	no	yes	-	absent	absent	item+all+self	absent	absent
+2026-12-13	-	26b9881c	2	yes	yes	-	absent	absent	item+all+dep	absent	absent
+2026-12-14	-	b762e4f1	1	no	yes	-	absent	absent	all+dep	absent	absent
+2026-12-15	-	c93cbdb8	1	yes	no	-	absent	absent	self+dep	absent	absent
+2026-12-15	-	066fc3e3	1	no	no	-	absent	absent	leaves	absent	absent
+2026-12-15	-	5d8788bb	0	yes	yes	-	absent	absent	all+self	absent	absent
+2026-12-15	-	3f7951ac	1	no	no	-	absent	absent	leaves	absent	absent
+2026-12-15	-	71466bf8	2	yes	no	-	absent	absent	leaves	absent	absent
+2026-12-15	48	e7b3da5e	1	yes	no	.github/workflows/gate.yml	absent	absent	item+all+self	absent	absent
+2026-12-16	73	9e403de8	0	yes	no	.github/workflows/gate.yml	absent	absent	all	all	absent
+2026-12-19	138	5af69fde	3	yes	yes	.github/workflows/gate.yml	item+all+self+dep	absent	item+all+self+dep	item+all+self+dep	item+all+self+dep
+2026-12-21	156	d4ba5ae2	2	yes	yes	.github/workflows/gate.yml	all+dep	item+all+self+dep	item+all+self+dep	item+all+dep	item+all+self+dep
+2026-12-22	179	e1d3f3fd	2	yes	no	-	leaves	dep	leaves	item+self	item+self
+2026-12-22	163	0a2bee18	2	yes	no	-	item+self+dep	dep	item+dep	self+dep	dep
+2026-12-22	186	d46c4cc7	0	yes	yes	-	all	all	all	item+all	all
+2026-12-23	199	c8427396	8	yes	yes	.github/workflows/gate.yml,scripts/ci/scope.py,scripts/ci/tests/test_scope.py	item+all+self+dep	all+self+dep	item+all+self+dep	all+self+dep	item+all+self+dep
+2026-12-23	200	4d86b8ba	2	yes	no	-	leaves	leaves	leaves	item	leaves
+2026-12-23	206	8e096daf	4	yes	yes	.github/workflows/gate.yml,bindings/WorkPlan.ts	all	all+dep	item+all+self	item+all	item+all+self
+2026-12-23	217	41e66b45	3	yes	yes	.github/workflows/gate.yml,scripts/ci/rustdoc-codes	all+dep	all+self+dep	all+self+dep	all+self+dep	all+dep
+2026-12-24	221	c1e7a21e	2	yes	no	-	leaves	dep	leaves	leaves	item+self
+
+  What it shows. 18 of the 21 edit a file of `ir`; the three that do not are 5d8788bb and pull request 73,
+  both older than om-code and om-hosted as dependents, and pull request 186. 16 of the 21 edit
+  om-harness-model. With one narrow interface for each dependent:
+  om-code: leaves 3 of the 10 changes it was a dependent in (pull request 179, pull request 200, pull request 221)
+  om-hosted: leaves 1 of the 9 changes it was a dependent in (pull request 200)
+  om-harness-mcp: leaves 6 of the 20 changes it was a dependent in (066fc3e3, 3f7951ac, 71466bf8, pull request 179, pull request 200, pull request 221)
+  om-frontier: leaves 1 of the 11 changes it was a dependent in (pull request 221)
+  om-telemetry: leaves 1 of the 10 changes it was a dependent in (pull request 200)
+  `all` here counts every edit of the root manifest or the lock. Since pull request 222 the scope script reads
+  the manifest at both ends, and a change that only adds a member selects the new crate and its dependents
+  and not everything. Read that way pull request 186 (it adds om-jail) leaves the column of each dependent
+  that shows `all` alone for it: om-code 4 of 10, om-hosted 2 of 9, om-harness-mcp 7 of 20, om-telemetry 2 of
+  10.
+
+2. What each dependent names of om-harness (the items an edit is judged against)
+  om-code: ir::code_graph::*; ir::code_link::*; agent::code::{CodePort, CodeRefusal, CodeSeam, FileFact,
+    FileLevel, SeamClass, SymbolFact, method_names, outside_digest_of}; agent::workspace::{check_path, file_key}
+  om-hosted: ir::harness_loop::{LibraryAnswer, LibraryFault, LibraryItem}; agent::ports::{LibraryPort,
+    LibraryError}; digest::{sha256}
+  om-harness-mcp: agent::ports::{TurnAnswer, TurnPort, VerifierPort, VerifyAnswer}; engineering::*;
+    executor::{CallLimits}; ir::harness::{MAX_TOOL_ARGUMENT_BYTES, ToolId}; ir::harness_loop::{ArgValue,
+    MAX_ARRAY_ITEMS, MAX_ENUM_VALUES, MAX_ENUM_VALUE_BYTES, MAX_PARAM_NESTING, ParamDecl, ParamType, ToolOffer};
+    ir::tool_args::*; tool::{ToolTransport, TransportReply, tool_id}
+  om-frontier: agent::log::{LoopLog}; executor::{Executor, ProcessConfig, ProcessExecutor};
+    ir::harness::{Budget, Command, Ended}; ir::harness_loop::{Disposition, EntryKind, LoopOutcome, NoticeRole}
+  om-telemetry: agent::log::{LoopLog, LoopReceipt}; ir::harness::{Dispatch, Ended, RefusalKind};
+    ir::harness_loop::{ArgFault, AttemptFault, CallRecord, CallRefusal, CodeFault, Disposition, EntryKind,
+    GateResult, GraphFault, InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind, NoticeRole,
+    PathFault, ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody, TurnFrom, TurnShape,
+    YieldNext}; ir::harness_loop::bus::{Trigger}
+
+3. The two commits made on main directly
+  2026-12-16	0897d348	om-harness: make the wall-budget kill test independent of machine load	crates/om-harness/tests/suite/agent_loop.rs
+  2026-12-16	3aa76185	V4-3: om-frontier (PH-3), skills pinned by digest and the frontier loop	crates/om-harness/src/lib.rs
+  Neither edits a file of `ir`, and both are older than om-code and om-hosted as dependents.

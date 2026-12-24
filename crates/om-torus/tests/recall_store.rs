@@ -37,12 +37,17 @@ fn malformed_bytes_are_refused_by_name() {
         Store::decode(&bad).unwrap_err(),
         Refuse::Format("magic".into())
     );
+    let mut v4 = bytes.clone();
+    v4[8] = 4;
+    assert_eq!(
+        Store::decode(&v4).unwrap_err(),
+        Refuse::Format("version 4".into())
+    );
+    // Version 3 (packet CIRC-3) promises a byte table and then the stream
+    // names: without them, refused.
     let mut v3 = bytes.clone();
     v3[8] = 3;
-    assert_eq!(
-        Store::decode(&v3).unwrap_err(),
-        Refuse::Format("version 3".into())
-    );
+    assert!(matches!(Store::decode(&v3), Err(Refuse::Format(s)) if s.starts_with("truncated")));
     // Version 2 promises a byte table after the streams: without one, refused.
     let mut v2 = bytes.clone();
     v2[8] = 2;
@@ -422,4 +427,76 @@ fn a_context_that_differs_before_its_last_fed_token_restarts_the_cursor() {
 fn a_stream_id_outside_the_byte_table_is_refused_by_number() {
     let e = Store::build_with_pieces(CARD_PARAMS, &[vec![1, 2, 99, 3]], pieces()).unwrap_err();
     assert!(e.to_string().contains("token id 99"), "{e}");
+}
+
+/// Packet CIRC-3: a named store carries one name per stream (the atom each
+/// stream was read from); the names round-trip and are bound into the
+/// digest; a read that recalls names the stream it recalled from, and that
+/// name is bound into the read's receipt; a wrong count of names is refused.
+#[test]
+fn a_named_store_names_the_atom_each_recalled_draft_came_from() {
+    let streams: Vec<Vec<u32>> = vec![vec![7, 3, 1, 9, 2], vec![8, 4, 3, 5, 6]];
+    let names = vec![[0xa1u8; 32], [0xb2u8; 32]];
+    let named = Store::build_named(CARD_PARAMS, &streams, pieces(), names.clone()).unwrap();
+    let unnamed = Store::build_with_pieces(CARD_PARAMS, &streams, pieces()).unwrap();
+    assert_ne!(named.digest(), unnamed.digest());
+    assert_eq!(unnamed.names(), None);
+    let back = Store::decode(&named.encode()).unwrap();
+    assert_eq!(back.digest(), named.digest());
+    assert_eq!(back.names(), Some(names.as_slice()));
+    let other = Store::build_named(
+        CARD_PARAMS,
+        &streams,
+        pieces(),
+        vec![[0xa1; 32], [0xb3; 32]],
+    )
+    .unwrap();
+    assert_ne!(other.digest(), named.digest());
+
+    // The second stream holds 4 3 5 6: the context 8 4 3 recalls 5 6 from it.
+    let ctx = [8, 4, 3];
+    let v = named.read(&ctx, Rule::Recent, None);
+    let Verdict::Recall { tokens, from } = &v else {
+        panic!("no recall: {v:?}");
+    };
+    assert_eq!(tokens, &[5, 6]);
+    assert_eq!(named.name_of(*from), Some(names[1]));
+    assert_eq!(unnamed.name_of(*from), None);
+    // The receipt binds the name: recomputed by hand, with the name last.
+    let mut c = Chain::default();
+    let got = c.record(&named, Rule::Recent, &ctx, &v);
+    let by_hand = |name: Option<[u8; 32]>| {
+        let mut h = Sha256::new();
+        h.update(b"om-torus-recall-store 1");
+        h.update([0u8; 32]);
+        h.update(0u64.to_le_bytes());
+        h.update(named.digest());
+        h.update([Rule::Recent.tag(), v.tag()]);
+        h.update((ctx.len() as u64).to_le_bytes());
+        for t in ctx {
+            h.update(t.to_le_bytes());
+        }
+        h.update(from.to_le_bytes());
+        h.update((tokens.len() as u32).to_le_bytes());
+        for t in tokens {
+            h.update(t.to_le_bytes());
+        }
+        if let Some(n) = name {
+            h.update(n);
+        }
+        let d: [u8; 32] = h.finalize().into();
+        d
+    };
+    assert_eq!(got, by_hand(Some(names[1])));
+    assert_ne!(got, by_hand(None));
+
+    let e = Store::build_named(CARD_PARAMS, &streams, pieces(), vec![[1; 32]]).unwrap_err();
+    assert!(
+        matches!(e, Refuse::Format(ref m) if m.contains("1 names for 2 streams")),
+        "{e:?}"
+    );
+    // A decoded file whose name list is cut short is refused.
+    let mut bytes = named.encode();
+    bytes.truncate(bytes.len() - 1);
+    assert!(Store::decode(&bytes).is_err());
 }

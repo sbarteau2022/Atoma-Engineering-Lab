@@ -1,0 +1,43 @@
+# The five open edges of the system (audit "Atoma architecture audit and five signature implementations",
+# main c826747) and what closes each. Packet SYS, task SYS-8 (ONE_MIND.md §8.4.50): the README's edge table is
+# generated from this file by scripts/docs/edge_table.py and checked by scripts/docs/check_readme.py. A receipt
+# names a test as "path::function"; the checker refuses one whose function is not in the file. "not run" rows
+# give the reason. Provenance: written in this repository (2026-12-24).
+
+[[edge]]
+n = 1
+connects = "Loop log and the server's run logs"
+closed_by = "Run seal"
+state = "Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. Signing and the step-timing projection (SEAL-5) are owed."
+receipts = ["crates/om-harness-model/tests/suite/seal_e2e.rs::a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name"]
+
+[[edge]]
+n = 2
+connects = "Agent loop to step loop"
+closed_by = "System gate"
+state = "Built on the reference oracle (proves the path, not a model): recorded sessions served by our engine with replies forced; `om-loop --seal` against a server process killed mid-request, restarted, every log replayed, four planted faults refused. Nightly in CI. Not run: two-slice `dispatch --coord`; the M1 leg (held, no-Mac order)."
+receipts = [
+    "crates/om-server/tests/relay_load.rs::the_committed_sessions_are_served_with_their_replies_forced_and_replay",
+    "crates/om-harness-model/tests/suite/system_gate.rs::the_system_gate_survives_a_server_kill_and_every_log_verifies",
+]
+
+[[edge]]
+n = 3
+connects = "Regulator to agent loop"
+closed_by = "One governor"
+state = "Not built: the trace's regulator slot is always empty."
+receipts = []
+
+[[edge]]
+n = 4
+connects = "Finished run to mind to a later step"
+closed_by = "First circuit"
+state = "Not built: each part exists; hand steps sit between them."
+receipts = []
+
+[[edge]]
+n = 5
+connects = "App and site to the agent loop"
+closed_by = "Typed edge"
+state = "Not built: no route and no generated type."
+receipts = []

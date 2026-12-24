@@ -784,6 +784,7 @@ fn stopped(why: &'static str) -> BackendInfo {
         identity: String::new(),
         activation: String::new(),
         run_dir: String::new(),
+        record: None,
         pages: 1,
         page_tokens: 16,
         max_running: 1,
