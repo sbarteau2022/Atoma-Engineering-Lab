@@ -31,7 +31,7 @@
 
 use om_harness::sha256;
 use om_ir::digest::Digest32;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, Metadata, Permissions};
@@ -329,6 +329,32 @@ impl Tree {
             Node::Odd(why) => Some(format!("{} is {why}", String::from_utf8_lossy(path))),
             _ => None,
         })
+    }
+
+    /// The paths of this tree that are not at `root` as they are here,
+    /// ascending. Every file that is there is read; what is there beside them
+    /// is not looked at.
+    pub fn changed_at(&self, root: &Path) -> Result<Vec<Vec<u8>>, Fault> {
+        let mut changed: BTreeSet<&[u8]> = BTreeSet::new();
+        for (path, was) in &self.0 {
+            // What was in a directory that is one no more went with it.
+            if above(path).any(|d| changed.contains(d)) {
+                changed.insert(path);
+                continue;
+            }
+            let full = at(root, path);
+            let same = match fs::symlink_metadata(&full) {
+                Ok(meta) => was.same(&node_of(&full, &meta, None)?),
+                Err(e) => match e.kind() {
+                    ErrorKind::NotFound | ErrorKind::PermissionDenied => false,
+                    _ => return Err(fault("read", &full, e)),
+                },
+            };
+            if !same {
+                changed.insert(path);
+            }
+        }
+        Ok(changed.into_iter().map(<[u8]>::to_vec).collect())
     }
 
     /// The paths at which `after` is not the same as this tree, ascending.

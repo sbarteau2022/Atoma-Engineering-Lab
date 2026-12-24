@@ -45,4 +45,5 @@ mod turn_options;
 mod typed_schema;
 mod wire_form;
 mod work_plans;
+mod work_recall;
 mod work_run;

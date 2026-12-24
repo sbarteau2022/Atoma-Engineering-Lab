@@ -1,5 +1,8 @@
 //! The runner of work plans (packet KIT-3, ONE_MIND.md §8.4.43), run as the
 //! harness runs it: every script under bash in its jail. Criteria W3 to W6.
+//!
+//! Provenance: written in this repository (2026-12-24). No source file is
+//! carried.
 
 use super::common::*;
 use om_harness::ir::harness::ToolId;
@@ -15,26 +18,26 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
 
-struct Bench {
+pub struct Bench {
     _dir: TempDir,
-    out: PathBuf,
-    shared: PathBuf,
+    pub out: PathBuf,
+    pub shared: PathBuf,
     runner: WorkRunner,
     calls: usize,
 }
 
-fn work_tool() -> ToolId {
+pub fn work_tool() -> ToolId {
     om_harness::tool::tool_id(b"work", TYPES.as_bytes())
 }
 
 impl Bench {
     /// A run directory whose workspace holds `n.txt` ("one\ntwo\n"), a
     /// script `total.sh` that prints 2 and is wrong, and `docs/a.md`.
-    fn new(name: &str) -> Bench {
+    pub fn new(name: &str) -> Bench {
         Bench::with(name, |_| {})
     }
 
-    fn with(name: &str, more: impl Fn(&mut WorkConfig)) -> Bench {
+    pub fn with(name: &str, more: impl Fn(&mut WorkConfig)) -> Bench {
         let dir = TempDir::new(name);
         let out = fs::canonicalize(dir.path()).unwrap().join("out");
         let shared = out.with_file_name("shared");
@@ -55,6 +58,7 @@ impl Bench {
             read: Vec::new(),
             write: vec![shared.clone()],
             kit: false,
+            recall: true,
             tools: vec![(work_tool(), None)],
         };
         more(&mut config);
@@ -67,12 +71,16 @@ impl Bench {
         }
     }
 
-    fn call_within(&mut self, wall_millis: u64, plan: &Value) -> Result<(bool, String), String> {
+    pub fn call_within(
+        &mut self,
+        wall_millis: u64,
+        plan: &Value,
+    ) -> Result<(bool, String), String> {
         let plan = typecheck(plan.to_string().as_bytes()).unwrap();
         self.send(work_tool(), &plan.encode(), wall_millis)
     }
 
-    fn send(&mut self, tool: ToolId, args: &[u8], wall: u64) -> Result<(bool, String), String> {
+    pub fn send(&mut self, tool: ToolId, args: &[u8], wall: u64) -> Result<(bool, String), String> {
         self.calls += 1;
         let limits = CallLimits {
             wall_millis: wall,
@@ -93,45 +101,45 @@ impl Bench {
         Ok((passed, String::from_utf8(report).unwrap()))
     }
 
-    fn call(&mut self, plan: Value) -> (bool, String) {
+    pub fn call(&mut self, plan: Value) -> (bool, String) {
         self.call_within(60_000, &plan).unwrap()
     }
 
-    fn tree(&self) -> String {
+    pub fn tree(&self) -> String {
         tree_digest(&self.out.join("work")).unwrap().to_string()
     }
 
-    fn text(&self, path: &str) -> String {
+    pub fn text(&self, path: &str) -> String {
         fs::read_to_string(self.out.join("work").join(path)).unwrap()
     }
 }
 
-fn edit(path: &str, find: &str, put: &str) -> Value {
+pub fn edit(path: &str, find: &str, put: &str) -> Value {
     json!({"kind": "edit", "path": path, "find": find, "put": put})
 }
 
-fn change(run: &str) -> Value {
+pub fn change(run: &str) -> Value {
     json!({"kind": "change", "run": run})
 }
 
-fn check(run: &str, expect: &[&str]) -> Value {
+pub fn check(run: &str, expect: &[&str]) -> Value {
     json!({"kind": "check", "run": run, "expect": expect})
 }
 
-fn read(run: &str) -> Value {
+pub fn read(run: &str) -> Value {
     json!({"kind": "read", "run": run})
 }
 
-fn plan(order: &str, scope: &[&str], solutions: Vec<Vec<Value>>) -> Value {
+pub fn plan(order: &str, scope: &[&str], solutions: Vec<Vec<Value>>) -> Value {
     json!({"order": order, "scope": scope, "solutions": solutions})
 }
 
-fn one(scope: &[&str], steps: Vec<Value>) -> Value {
+pub fn one(scope: &[&str], steps: Vec<Value>) -> Value {
     plan("one_at_a_time", scope, vec![steps])
 }
 
 /// The check that `total.sh` prints 3.
-fn three() -> Value {
+pub fn three() -> Value {
     check("bash total.sh", &["3"])
 }
 
@@ -155,7 +163,7 @@ fn a_plan_that_meets_every_gate_is_kept() {
     assert!(passed, "{report}");
     let after = b.tree();
     let start = format!(
-        "kept: solutions[0]\ntree: {before} to {after}\nchanged: new, total.sh\n\
+        "plan 1\nkept: solutions[0]\ntree: {before} to {after}\nchanged: new, total.sh\n\
          solutions[0]: passed, and is in the workspace now\n\n\
          == solutions[0][2] check: passed ==\nmade\n\n\
          == solutions[0][3] change: passed ==\ndone\n\n\
@@ -381,7 +389,10 @@ fn a_check_that_needs_the_others_running_is_run_again_alone() {
     ];
     let (passed, report) = b.call(plan("parallel", &["n.txt"], solutions));
     assert!(passed, "{report}");
-    assert!(report.starts_with("kept: solutions[1]\n"), "{report}");
+    assert!(
+        report.starts_with("plan 1\nkept: solutions[1]\n"),
+        "{report}"
+    );
     let says = "solutions[0]: did not pass: solutions[0][1] check run again alone \
                 exited with code 7";
     assert!(report.contains(says), "{report}");
@@ -404,9 +415,9 @@ fn a_look_runs_every_solution_and_shows_each() {
         assert!(!passed);
         reports.push(report);
     }
-    assert_eq!(reports[0], reports[1]);
+    assert_eq!(reports[0], reports[1].replacen("plan 2\n", "plan 1\n", 1));
     let r = &reports[0];
-    assert!(r.starts_with("did not pass: not every read passed\nsolutions[0]: did not pass: solutions[0][1] read exited with code 2\nsolutions[1]: passed\n"), "{r}");
+    assert!(r.starts_with("plan 1\ndid not pass: not every solution passed\nsolutions[0]: did not pass: solutions[0][1] read exited with code 2\nsolutions[1]: passed\n"), "{r}");
     assert!(
         r.contains("== solutions[0][0] read: passed ==\none\ntwo\n"),
         "{r}"
@@ -502,9 +513,9 @@ fn a_workspace_too_large_to_copy_is_refused_by_its_size() {
     big.set_len(MAX_COPY).unwrap();
     let (passed, report) = b.call(one(&["n.txt"], vec![change("echo 3 > n.txt"), three()]));
     assert!(!passed);
-    assert!(report.starts_with("not started: a plan that changes files works on copies"));
+    assert!(report.starts_with("plan 1\nnot started: an edit, a change and a check work on copies"));
     assert!(
-        report.contains("A plan that only reads still runs"),
+        report.contains("A plan with only reads still runs"),
         "{report}"
     );
     let (passed, report) = b.call(one(&[], vec![read("wc -c < big")]));
@@ -579,6 +590,7 @@ fn the_events_of_a_call_give_its_outcome_again() {
     let plan = WorkPlan::decode(&fs::read(dir.join("plan.bin")).unwrap()).unwrap();
     let (_, of) = check_lists(&plan);
     let id = |name: &str| {
+        let name = name.split(", not run: ").next().unwrap();
         let n: Vec<usize> = name
             .split(['[', ']'])
             .filter_map(|n| n.parse().ok())

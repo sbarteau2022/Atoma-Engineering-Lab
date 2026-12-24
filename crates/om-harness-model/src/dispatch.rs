@@ -409,6 +409,7 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--pre-pipefail-shell",
     "--unjailed-shell",
     "--work-plans",
+    "--rerun-checks",
     "--code",
 ];
 

@@ -74,6 +74,7 @@ pub mod tree;
 pub mod turns_file;
 pub mod wire;
 pub mod work_core;
+pub mod work_recall;
 pub mod work_run;
 pub mod work_tool;
 pub mod workspace;

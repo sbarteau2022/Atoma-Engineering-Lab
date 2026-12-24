@@ -7,7 +7,7 @@ export type WorkPlan = {
 order: Order, 
 /**
  * The files and directories a plan with edits or changes may touch,
- * relative to the workspace. Empty in a plan that only reads.
+ * relative to the workspace. Empty in a plan that only looks.
  */
 scope: Array<string>, 
 /**

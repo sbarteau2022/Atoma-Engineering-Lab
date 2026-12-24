@@ -715,6 +715,8 @@ struct Args {
     work_plans: bool,
     /// `--work-seconds`: the wall of one call of `work` or of a kit tool.
     work_seconds: u64,
+    /// `--rerun-checks`: a check runs each time, whatever ran before.
+    rerun_checks: bool,
     endpoint: String,
     model: String,
     out: PathBuf,
@@ -956,7 +958,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--unsupervised-shell] [--work-plans] [--kit KIT] [--work-seconds N] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--unsupervised-shell] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
@@ -979,6 +981,7 @@ fn usage(why: &str) -> ExitCode {
          --kit KIT                  offer the agent's own skills and tools (om-loop kit), run in the jail, and a draft of them it may change for review (refused beside --unjailed-shell)\n  \
          --work-plans               offer the tool work, whose calls are typed plans with a gate for each step, in the place of the shell (needs typed calls and the run's own workspace, OUT/work)\n  \
          --work-seconds N           one call of work or of a kit tool ends within N seconds (default 300, at most the run's wall)\n  \
+         --rerun-checks             run a plan's check each time; without it a check that ran before on the same files is answered with that result, labelled (needs --work-plans or --kit)\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
          --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does, and the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)\n  \
          --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
@@ -1048,6 +1051,7 @@ fn parse_args() -> Result<Args, String> {
     let mut kit: Option<PathBuf> = None;
     let mut work_plans = false;
     let mut work_seconds: Option<u64> = None;
+    let mut rerun_checks = false;
     let mut stall_limit = None;
     let mut memory_dir: Option<PathBuf> = None;
     let mut recall_k: Option<u32> = None;
@@ -1215,6 +1219,7 @@ fn parse_args() -> Result<Args, String> {
                 }
                 work_seconds = Some(n);
             }
+            "--rerun-checks" => rerun_checks = true,
             "--build-tool" => {
                 let name = value("--build-tool")?;
                 if build_tools.contains(&name) {
@@ -1654,6 +1659,7 @@ fn parse_args() -> Result<Args, String> {
         kit: kit.is_some(),
         work_plans,
         work_seconds: work_seconds.is_some(),
+        rerun_checks,
         typed_calls,
         no_executor,
         no_builtin_tools,
@@ -1669,6 +1675,7 @@ fn parse_args() -> Result<Args, String> {
         kit,
         work_plans,
         work_seconds: work_seconds.unwrap_or(work_tool::DEFAULT_WORK_SECONDS),
+        rerun_checks,
         endpoint: endpoint.ok_or("--endpoint is required")?,
         model: model.ok_or("--model is required")?,
         out: out.ok_or("--out is required")?,
@@ -1744,6 +1751,7 @@ struct WorkFlags {
     kit: bool,
     work_plans: bool,
     work_seconds: bool,
+    rerun_checks: bool,
     typed_calls: bool,
     no_executor: bool,
     no_builtin_tools: bool,
@@ -1755,10 +1763,17 @@ struct WorkFlags {
 /// A work plan runs typed, in the jail, with its processes ended; whatever
 /// asks for less is refused by both names.
 fn work_refusal(f: &WorkFlags) -> Result<(), String> {
-    if f.work_seconds && !f.work_plans && !f.kit {
-        return Err(
-            "--work-seconds needs --work-plans or --kit: no other tool runs work plans".to_string(),
-        );
+    let about = [
+        ("--work-seconds", f.work_seconds),
+        ("--rerun-checks", f.rerun_checks),
+    ];
+    if let Some((flag, _)) = about
+        .iter()
+        .find(|(_, given)| *given && !f.work_plans && !f.kit)
+    {
+        return Err(format!(
+            "{flag} needs --work-plans or --kit: no other tool runs work plans"
+        ));
     }
     let both = [
         (!f.typed_calls, "an option for an older plan (--pre-typed-calls, --legacy-history, --pre-live-plan or --pre-wall-read-plan)", "a work plan is a typed call"),
@@ -2736,15 +2751,23 @@ fn executor_lines(args: &Args) -> String {
     out
 }
 
-/// Packet KIT-3: the `run.txt` line of a run whose tools run work plans.
-fn work_line(args: &Args) -> String {
+/// Packet KIT-3: the `run.txt` lines of a run whose tools run work plans,
+/// with how many of its checks ran.
+fn work_lines(args: &Args) -> String {
     if !args.work_plans && args.kit.is_none() {
         return String::new();
     }
+    let (ran, not_run) = om_harness_model::work_recall::checks_of(&args.out);
     format!(
-        "work_plans: work={} call_seconds={} confinement=landlock-jail process-tree=ended-with-each-step records=plan/\n",
+        "work_plans: work={} call_seconds={} confinement=landlock-jail process-tree=ended-with-each-step records=plan/\n\
+         work_checks: ran={ran} not_run={not_run} ({})\n",
         if args.work_plans { "offered (no shell)" } else { "not offered (the kit's tools only)" },
         args.work_seconds.min(args.wall_seconds),
+        if args.rerun_checks {
+            "--rerun-checks: each check runs"
+        } else {
+            "the result of a check that ran before on the same files is used again, labelled"
+        },
     )
 }
 
@@ -2776,6 +2799,7 @@ fn work_tools(args: &Args, out: &Path) -> Result<Option<Offered>, String> {
         read: args.shell_read.clone(),
         write: args.shell_write.clone(),
         kit: args.kit.is_some(),
+        recall: !args.rerun_checks,
         tools: Vec::new(),
     };
     work_tool::offer(&tools, on, args.max_tool_calls, wall_millis).map(Some)
@@ -3357,7 +3381,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
             text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
-            text.push_str(&work_line(&args));
+            text.push_str(&work_lines(&args));
             text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
             text.push_str(&coord_lines(&args));
             text.push_str(&builtin_lines(&args, &plan, &engine));
@@ -3425,7 +3449,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
     text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
-    text.push_str(&work_line(&args));
+    text.push_str(&work_lines(&args));
     text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
     text.push_str(&coord_lines(&args));
     text.push_str(&builtin_lines(&args, &plan, &engine));

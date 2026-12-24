@@ -118,12 +118,12 @@ fn a_run_works_by_typed_plans_and_replays() {
         .collect();
     let refused = "\"user\": Not run: a call did not typecheck.\n- ";
     let says = [
-        ("\"tool\": passed: every read passed\n", "== solutions[0][0] read: passed ==\none\n"),
+        ("\"tool\": plan 1\npassed: every step passed\n", "== solutions[0][0] read: passed ==\none\n"),
         (refused, "\"solutions[0][0].kind\": must be \"read\", \"edit\", \"change\" or \"check\", not \"peek\"\n"),
         (refused, "\"scope\": is missing"),
-        ("\"tool\": error: the tool reported an error\nnothing kept", "did not print \"two\""),
+        ("\"tool\": error: the tool reported an error\nplan 2\nnothing kept", "did not print \"two\""),
         (refused, "\"shell\" is not a tool you have"),
-        ("\"tool\": kept: solutions[0]\n", "changed: n.txt\n"),
+        ("\"tool\": plan 3\nkept: solutions[0]\n", "changed: n.txt\n"),
     ];
     assert_eq!(results.len(), says.len(), "{results:?}");
     for (result, (opens, says)) in results.iter().zip(says) {
@@ -133,7 +133,7 @@ fn a_run_works_by_typed_plans_and_replays() {
     assert_eq!(std::fs::read_to_string(work.join("n.txt")).unwrap(), "1\n");
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
     for line in [
-        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail process-tree=ended-with-each-step records=plan/\n",
+        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
         "replay: the same chain\n",
         "tool_calls: 3\nuntyped_calls: 3 (",
     ] {
@@ -172,6 +172,7 @@ fn what_it_cannot_stand_beside_is_refused() {
             "--pre-pipefail-shell",
         ),
         (&["--work-seconds", "5"], "--work-plans or --kit"),
+        (&["--rerun-checks"], "--rerun-checks needs --work-plans"),
         (&["--work-plans", "--work-seconds", "0"], "--work-seconds"),
         (
             &[
@@ -229,27 +230,30 @@ fn the_children_of_a_dispatch_take_it() {
     om_harness_model::dispatch::verify(&out).unwrap();
 }
 
-/// The trial of typed plans: `om-loop arms --cells W0-off,C0-off` runs the
-/// shell's cell and the plans' cell, no other, on the same task, start and
-/// gate, and counts what ran and what did not pass its type.
+/// The trial of typed plans: `om-loop arms --cells W1-off,W0-off,C0-off` runs
+/// the shell's cell and the plans' cells, no other, on the same task, start
+/// and gate, and counts what ran and what did not pass its type. The plans'
+/// cells differ in whether a check that ran on the same files runs again.
 #[test]
-fn the_trial_against_the_shell_runs_the_two_cells_it_names() {
+fn the_trial_against_the_shell_runs_the_cells_it_names() {
     let start = "pub fn a() -> u32 {\n    1\n}\n";
     let edit = json!({"order": "one_at_a_time", "scope": ["src"], "solutions": [[
         {"kind": "edit", "path": "src/a.rs", "find": "    1\n", "put": "    10\n"},
         {"kind": "check", "run": "grep 10 src/a.rs", "expect": ["10"]},
     ]]});
     let shell = json!({"script": "sed -i s/1/10/ src/a.rs"});
-    let peer = d::RoutedPeer::start(&[(
-        d::ALPHA,
-        vec![
-            format!("call\tc1\tshell\t{shell}"),
-            attempt("f0", 0),
-            work("c1", json!({"solutions": edit["solutions"]})),
-            work("c2", edit),
-            attempt("f0", 0),
-        ],
-    )]);
+    let again = json!({"order": "one_at_a_time", "scope": [], "solutions": [[
+        {"kind": "check", "run": "grep 10 src/a.rs", "expect": []},
+    ]]});
+    let plans = [
+        work("c1", json!({"solutions": edit["solutions"]})),
+        work("c2", edit),
+        work("c3", again),
+        attempt("f0", 0),
+    ];
+    let shell = [format!("call\tc1\tshell\t{shell}"), attempt("f0", 0)];
+    let replies = [&shell[..], &plans, &plans].concat();
+    let peer = d::RoutedPeer::start(&[(d::ALPHA, replies)]);
     let dir = TempDir::new("work-arms");
     let at = dir.path();
     let gate = gate_text("10", "src/a.rs");
@@ -279,7 +283,7 @@ fn the_trial_against_the_shell_runs_the_two_cells_it_names() {
         "--task-set",
         &set,
         "--cells",
-        "W0-off,C0-off",
+        "W1-off,W0-off,C0-off",
         "--out",
         d::s(&out),
     ]);
@@ -288,12 +292,13 @@ fn the_trial_against_the_shell_runs_the_two_cells_it_names() {
     let cells: Vec<&str> = text.lines().skip(3).map(|l| &l[..6]).collect();
     assert_eq!(
         cells,
-        ["C0-off", "W0-off", "run C0", "run W0", "start "],
+        ["C0-off", "W0-off", "W1-off", "run C0", "run W0", "run W1", "start "],
         "{text}"
     );
     for (cell, counts) in [
-        ("C0-off", "calls=1 untyped=0"),
-        ("W0-off", "calls=1 untyped=1"),
+        ("C0-off", "calls=1 untyped=0 checks=0 checks_not_run=0"),
+        ("W0-off", "calls=2 untyped=1 checks=2 checks_not_run=1"),
+        ("W1-off", "calls=2 untyped=1 checks=3 checks_not_run=0"),
     ] {
         let line = text
             .lines()

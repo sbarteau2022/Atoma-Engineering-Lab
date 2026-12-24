@@ -15,8 +15,12 @@
 //! - An `edit` is made by the harness, and a `change` runs, in the solution's
 //!   own copy of the workspace.
 //! - A `check` runs in a clean copy: the workspace as the call found it with
-//!   what the solution has changed in scope, and nothing else. Checks that
-//!   follow each other share one.
+//!   what the solution has changed in scope, and nothing else. The checks
+//!   between two edits or changes share one.
+//!
+//! A check that ran before on the same files is not run: the result of that
+//! run is used, and named ([`crate::work_recall`]). The checks of one copy are
+//! used again together, up to the first that does not pass, or none is.
 //!
 //! The copies of a call are under `OUT/plan/N/`, are granted to no other
 //! step's jail and are removed when they are no longer needed. The draft of
@@ -28,9 +32,8 @@
 //! `OUT/plan/N/plan.bin` is written before anything runs (and `args.bin`, for
 //! a kit tool); `report.txt` is the call's result; `events.txt` is every start
 //! and end in the order they came, which is all the core decided from; and
-//! `S.T*.out` is the whole output of a step the report had to cut. The report
-//! holds no time and no path outside the run, so the same ends give the same
-//! report.
+//! `S.T*.out` is the whole output of a step. The report holds no time and no
+//! path outside the run, so the same ends give the same report.
 //!
 //! # Faults
 //!
@@ -44,26 +47,27 @@
 
 use crate::tree::{self, at, Fault, Node, Tree};
 use crate::work_core::{check_lists, last_checks, End, Fate, StepId, WorkCore};
+use crate::work_recall::{Named, Ran, Results, NOT_RUN};
 use om_harness::ir::harness::{Budget, Command, Ended, ToolId};
-use om_harness::ir::work_plan::{decode_args, Class, KitTool, Step, WorkPlan, DRAFT};
+use om_harness::ir::work_plan::{decode_args, Class, KitTool, Order, Step, WorkPlan, DRAFT};
 use om_harness::{
     sha256, CallLimits, Executor, Jail, ProcessConfig, ProcessExecutor, ToolTransport,
     TransportReply,
 };
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 /// Hashed first in the runner's identity.
-pub const RUNNER_SCHEME: &str = "om-loop work runner v1";
+pub const RUNNER_SCHEME: &str = "om-loop work runner v2";
 /// The largest workspace a change plan copies, in bytes of its files.
 pub const MAX_COPY: u64 = 512 << 20;
 /// Most bytes a script may write to its output.
@@ -89,6 +93,8 @@ pub struct WorkConfig {
     pub write: Vec<PathBuf>,
     /// Whether the run has a kit: `OUT/kit` and `OUT/kit-draft`.
     pub kit: bool,
+    /// Whether a check that ran on the same files is not run again.
+    pub recall: bool,
     /// The tools: the one whose calls are plans (no `KitTool`), and the
     /// kit's.
     pub tools: Vec<(ToolId, Option<KitTool>)>,
@@ -98,6 +104,7 @@ pub struct WorkRunner {
     on: WorkConfig,
     identity: Digest32,
     calls: usize,
+    results: Mutex<Results>,
 }
 
 impl WorkRunner {
@@ -110,6 +117,7 @@ impl WorkRunner {
             on,
             identity,
             calls: 0,
+            results: Mutex::default(),
         })
     }
 }
@@ -137,6 +145,7 @@ fn identity(on: &WorkConfig) -> Result<Digest32, String> {
         }
     }
     put(if on.kit { b"kit" } else { b"no kit" });
+    put(if on.recall { b"recall" } else { b"rerun" });
     let jail = Jail::new(Vec::new(), Vec::new())?;
     for n in [jail.handled(), MAX_COPY, MAX_OUTPUT, MAX_REPORT as u64] {
         put(&n.to_le_bytes());
@@ -190,6 +199,7 @@ impl ToolTransport for WorkRunner {
             plan: &plan,
             class,
             args: &args,
+            results: &self.results,
             lists,
             of,
             share: Duration::from_millis(limits.wall_millis / parts as u64),
@@ -212,6 +222,7 @@ struct Call<'a> {
     plan: &'a WorkPlan,
     class: Class,
     args: &'a [(String, String)],
+    results: &'a Mutex<Results>,
     /// The distinct lists of last checks, and the one of each solution.
     lists: Vec<&'a [Step]>,
     of: Vec<usize>,
@@ -224,8 +235,8 @@ struct Lane {
     left: Duration,
     /// The solution's own copy, and its tree after the last step.
     own: Option<Part>,
-    /// The clean copy the last check ran in.
-    clean: Option<Part>,
+    /// The checks since its last edit or change.
+    checks: Option<Checks>,
     /// The workspace with what the solution changed in scope, and what it
     /// changed elsewhere.
     result: Option<(Tree, Vec<Vec<u8>>)>,
@@ -233,8 +244,25 @@ struct Lane {
 
 impl Lane {
     fn discard(self) {
-        self.own.into_iter().chain(self.clean).for_each(discard);
+        let clean = self.checks.and_then(|c| c.clean);
+        self.own.into_iter().chain(clean).for_each(discard);
     }
+
+    /// Ends the checks that share a clean copy.
+    fn end_checks(&mut self) {
+        let clean = self.checks.take().and_then(|c| c.clean);
+        clean.into_iter().for_each(discard);
+    }
+}
+
+/// Checks that share a clean copy.
+struct Checks {
+    /// The copy's start and the scripts asked for in it so far.
+    named: Named,
+    /// What came of the checks from here on when they ran before.
+    before: VecDeque<Did>,
+    /// The copy, once one of them has run.
+    clean: Option<Part>,
 }
 
 struct Part {
@@ -253,14 +281,31 @@ struct Did {
     end: End,
     why: String,
     output: Vec<u8>,
+    /// The code of a script that ended by itself.
+    exit: Option<i32>,
+    /// The file under `OUT/plan` that holds the output, if there is any.
+    file: Option<String>,
+    /// The check this is the result of, when this one did not run.
+    from: Option<String>,
 }
 
 impl Did {
+    fn passed() -> Did {
+        Did {
+            end: End::Passed,
+            why: String::new(),
+            output: Vec::new(),
+            exit: None,
+            file: None,
+            from: None,
+        }
+    }
+
     fn not(why: impl Into<String>) -> Did {
         Did {
             end: End::Failed,
             why: why.into(),
-            output: Vec::new(),
+            ..Did::passed()
         }
     }
 }
@@ -293,23 +338,33 @@ impl Call<'_> {
             write(&self.dir.join("args.bin"), sent)?;
         }
         let (passed, report) = match self.class {
-            Class::Look => {
-                let (fates, dids, lanes) = self.drive(&Tree::default())?;
-                lanes.into_iter().for_each(Lane::discard);
-                let passed = fates.iter().all(|f| *f == Fate::Passed);
-                let first = match passed {
-                    true => "passed: every read passed\n",
-                    false => "did not pass: not every read passed\n",
-                };
-                (passed, self.report(first.to_string(), &fates, &dids)?)
+            Class::Look if !self.has(|s| matches!(s, Step::Check { .. })) => {
+                self.look_plan(&Tree::default())?
             }
-            Class::Change => match self.start()? {
-                Err(why) => (false, format!("not started: {why}\n")),
-                Ok(start) => self.change(&start)?,
+            _ => match (self.start()?, self.class) {
+                (Err(why), _) => (false, format!("not started: {why}\n")),
+                (Ok(start), Class::Look) => self.look_plan(&start)?,
+                (Ok(start), Class::Change) => self.change(&start)?,
             },
         };
+        let report = format!("plan {}\n{report}", self.number);
         write(&self.dir.join("report.txt"), report.as_bytes())?;
         Ok((passed, report.into_bytes()))
+    }
+
+    fn has(&self, kind: impl Fn(&Step) -> bool) -> bool {
+        self.plan.solutions.iter().flatten().any(kind)
+    }
+
+    fn look_plan(&self, start: &Tree) -> Result<(bool, String), Fault> {
+        let (fates, dids, lanes) = self.drive(start)?;
+        lanes.into_iter().for_each(Lane::discard);
+        let passed = fates.iter().all(|f| *f == Fate::Passed);
+        let first = match passed {
+            true => "passed: every step passed\n",
+            false => "did not pass: not every solution passed\n",
+        };
+        Ok((passed, self.report(first, &fates, &dids)))
     }
 
     /// The workspace and the kit's draft, or why they cannot be copied.
@@ -320,8 +375,8 @@ impl Call<'_> {
         }
         if bytes > MAX_COPY {
             return Ok(Err(format!(
-                "a plan that changes files works on copies of the workspace, which holds {bytes} \
-                 bytes; the most is {MAX_COPY}. A plan that only reads still runs"
+                "an edit, a change and a check work on copies of the workspace, which holds {bytes} \
+                 bytes; the most is {MAX_COPY}. A plan with only reads still runs"
             )));
         }
         let start = self.read(&self.work, &|_| None).map_err(underneath)?;
@@ -366,7 +421,7 @@ impl Call<'_> {
             }
         }
         lanes.into_iter().for_each(Lane::discard);
-        Ok((kept.is_some(), self.report(first, &fates, &dids)?))
+        Ok((kept.is_some(), self.report(&first, &fates, &dids)))
     }
 
     /// Refuses a tree that is not the one it must be, naming where.
@@ -398,6 +453,9 @@ impl Call<'_> {
 
     /// Runs the core to its outcome.
     fn drive(&self, start: &Tree) -> Result<(Vec<Fate>, Dids, Vec<Lane>), Fault> {
+        if self.changes_beside() {
+            self.forget();
+        }
         let mut core = WorkCore::new(self.plan, self.class);
         let mut dids = Dids::new();
         let mut events = String::new();
@@ -407,7 +465,7 @@ impl Call<'_> {
                 Some(Lane {
                     left: self.share,
                     own: None,
-                    clean: None,
+                    checks: None,
                     result: None,
                 })
             })
@@ -440,7 +498,11 @@ impl Call<'_> {
                 }
                 let (id, lane, ran) = rx.recv().map_err(|e| Fault::Io(e.to_string()))?;
                 let did = ran?;
-                let _ = writeln!(events, "{} {}", word(did.end), self.name(id));
+                let _ = write!(events, "{} {}", word(did.end), self.name(id));
+                let _ = match &did.from {
+                    Some(from) => writeln!(events, ", {NOT_RUN}{from}"),
+                    None => writeln!(events),
+                };
                 if let StepId::Again { .. } = id {
                     end_left = lane.left;
                 }
@@ -492,36 +554,27 @@ impl Call<'_> {
     /// Runs one step. An `Err` is a fault of the harness.
     fn step(&self, id: StepId, lane: &mut Lane, start: &Tree) -> Result<Did, Fault> {
         let (s, t) = self.place(id);
-        let step = &self.plan.solutions[s][t];
-        let did = match (id, step) {
-            (_, Step::Read { run }) => self.look(s, run, lane),
-            (StepId::Untouched { list, .. }, Step::Check { run, expect }) => {
-                let name = format!("untouched-{list}");
-                self.untouched(&name, start, lane)
-                    .and_then(|()| self.check(run, expect, lane))
-            }
-            (_, Step::Check { run, expect }) => {
-                let again = matches!(id, StepId::Again { .. });
-                let name = format!("solution-{s}-{}", if again { "again" } else { "clean" });
-                match self.clean(&name, start, lane) {
-                    Ok(Ok(())) => self.check(run, expect, lane),
-                    Ok(Err(why)) => Ok(Did::not(why)),
-                    Err(e) => Err(e),
-                }
-            }
-            (_, Step::Edit { path, find, put }) => self
+        let did = match &self.plan.solutions[s][t] {
+            Step::Read { run } => self.look(s, run, lane),
+            Step::Check { run, expect } => self.check(id, run, expect, lane, start),
+            Step::Edit { path, find, put } => self
                 .own(s, start, lane)
                 .and_then(|()| self.edit(path, find, put, lane)),
-            (_, Step::Change { run }) => self
+            Step::Change { run } => self
                 .own(s, start, lane)
                 .and_then(|()| self.change_step(run, lane)),
         };
-        let did = match did {
+        let mut did = match did {
             Err(Fault::Moved(what)) => Did::not(format!(
                 "something a script started is still changing the files: {what}"
             )),
             other => other?,
         };
+        if did.file.is_none() && !did.output.is_empty() {
+            let file = self.file(id);
+            write(&self.on.out.join("plan").join(&file), &did.output)?;
+            did.file = Some(file);
+        }
         // Copies nothing needs any more go now, not at the end of the call.
         let checks = match id {
             StepId::Untouched { list, .. } => self.lists[list].len(),
@@ -532,12 +585,23 @@ impl Call<'_> {
             StepId::Untouched { check, .. } | StepId::Again { check, .. } => check + 1 == checks,
         };
         if did.end != End::Passed || ended {
-            lane.clean.take().into_iter().for_each(discard);
+            lane.end_checks();
         }
         if did.end != End::Passed && matches!(id, StepId::Step { .. }) {
             lane.own.take().into_iter().for_each(discard);
         }
         Ok(did)
+    }
+
+    /// The file under `OUT/plan` for the output of a step.
+    fn file(&self, id: StepId) -> String {
+        let (s, t) = self.place(id);
+        let how = match id {
+            StepId::Step { .. } => "",
+            StepId::Untouched { .. } => ".untouched",
+            StepId::Again { .. } => ".again",
+        };
+        format!("{}/{s}.{t}{how}.out", self.number)
     }
 
     /// A copy of the workspace as the call found it, with what a part needs
@@ -561,20 +625,10 @@ impl Call<'_> {
         Ok(part)
     }
 
-    fn untouched(&self, name: &str, start: &Tree, lane: &mut Lane) -> Result<(), Fault> {
-        if lane.clean.is_none() {
-            let mut part = self.copy(name, start)?;
-            part.tree = self.read(&part.work(), &|p| start.0.get(p))?;
-            self.same(&part.tree, start)?;
-            lane.clean = Some(part);
-        }
-        Ok(())
-    }
-
     /// The solution's own copy, made at its first step. A step that changes
-    /// it ends the clean copy made before.
+    /// it ends the checks before it.
     fn own(&self, s: usize, start: &Tree, lane: &mut Lane) -> Result<(), Fault> {
-        lane.clean.take().into_iter().for_each(discard);
+        lane.end_checks();
         if lane.own.is_none() {
             let mut part = self.copy(&format!("solution-{s}"), start)?;
             part.tree = start.clone();
@@ -583,32 +637,26 @@ impl Call<'_> {
         Ok(())
     }
 
-    /// A clean copy with what the solution has changed in scope, unless the
-    /// check before this one left it. `Err` inside: why what it changed cannot
-    /// be carried over.
-    fn clean(
-        &self,
-        name: &str,
-        start: &Tree,
-        lane: &mut Lane,
-    ) -> Result<Result<(), String>, Fault> {
-        if lane.clean.is_some() {
-            return Ok(Ok(()));
-        }
-        let Some(own) = &lane.own else {
-            return Err(Fault::Io(format!("{name} has nothing to copy")));
+    /// A clean copy for the checks of a lane: the workspace, with what the
+    /// solution has changed in scope if there is any.
+    fn clean(&self, id: StepId, start: &Tree, lane: &Lane) -> Result<Part, Fault> {
+        let (s, _) = self.place(id);
+        let name = match id {
+            StepId::Untouched { list, .. } => format!("untouched-{list}"),
+            StepId::Step { .. } => format!("solution-{s}-clean"),
+            StepId::Again { .. } => format!("solution-{s}-again"),
         };
-        let (to, left) = match start.with_changes(&own.tree, &|p| self.in_scope(p)) {
-            Ok(made) => made,
-            Err(why) => return Ok(Err(why)),
+        let mut part = self.copy(&name, start)?;
+        let to = match (&lane.result, &lane.own) {
+            (Some((to, _)), Some(own)) => {
+                start.turn_into(to, &own.work(), &part.work())?;
+                to
+            }
+            _ => start,
         };
-        let mut part = self.copy(name, start)?;
-        start.turn_into(&to, &own.work(), &part.work())?;
         part.tree = self.read(&part.work(), &|p| start.0.get(p))?;
-        self.same(&part.tree, &to)?;
-        lane.clean = Some(part);
-        lane.result = Some((to, left));
-        Ok(Ok(()))
+        self.same(&part.tree, to)?;
+        Ok(part)
     }
 
     fn in_scope(&self, path: &[u8]) -> bool {
@@ -707,11 +755,7 @@ impl Call<'_> {
             (Some(_), false) => return Ok(Did::not(format!("{path} is not a file"))),
         }
         part.tree = self.after(part)?.0;
-        Ok(Did {
-            end: End::Passed,
-            why: String::new(),
-            output: Vec::new(),
-        })
+        Ok(Did::passed())
     }
 
     /// `change`: exits 0, changes something in scope, and leaves nothing in
@@ -721,6 +765,7 @@ impl Call<'_> {
             .own
             .take()
             .ok_or_else(|| Fault::Io("a change has no copy to work in".to_string()))?;
+        self.forget();
         let ran = self.copied(&part, run, lane);
         let gated = ran.and_then(|mut did| {
             if did.end != End::Passed {
@@ -752,36 +797,170 @@ impl Call<'_> {
         gated
     }
 
-    /// `check`: exits 0, prints every text of `expect`, and changes or
-    /// removes nothing in scope that was there.
-    fn check(&self, run: &str, expect: &[String], lane: &mut Lane) -> Result<Did, Fault> {
-        let mut part = lane
-            .clean
-            .take()
-            .ok_or_else(|| Fault::Io("a check has no copy to run in".to_string()))?;
-        let ran = self.copied(&part, run, lane);
-        let gated = ran.and_then(|mut did| {
-            if did.end != End::Passed {
-                return Ok(did);
+    /// `check`: runs in a clean copy, or not at all when it ran there before.
+    fn check(
+        &self,
+        id: StepId,
+        run: &str,
+        expect: &[String],
+        lane: &mut Lane,
+        start: &Tree,
+    ) -> Result<Did, Fault> {
+        if lane.checks.is_none() {
+            lane.result = match &lane.own {
+                Some(own) if self.class == Class::Change => {
+                    match start.with_changes(&own.tree, &|p| self.in_scope(p)) {
+                        Ok(made) => Some(made),
+                        Err(why) => return Ok(Did::not(why)),
+                    }
+                }
+                _ => None,
+            };
+            let tree = lane.result.as_ref().map_or(start, |(to, _)| to);
+            let named = Named::new(tree, self.args).map_err(Fault::Io)?;
+            lane.checks = Some(Checks {
+                named,
+                before: self.ran_before(id, named)?,
+                clean: None,
+            });
+        }
+        let Some(mut checks) = lane.checks.take() else {
+            return Err(Fault::Io("a check has no place to run in".to_string()));
+        };
+        checks.named = checks.named.then(run);
+        let did = match checks.before.pop_front() {
+            Some(did) => Ok(did),
+            None => self.run_check(id, run, expect, lane, start, &mut checks),
+        };
+        lane.checks = Some(checks);
+        did
+    }
+
+    /// The checks from `id` to the solution's next edit or change, as they
+    /// ran in a copy of the same start: up to the first that does not pass,
+    /// and none unless each of them did run.
+    fn ran_before(&self, id: StepId, mut named: Named) -> Result<VecDeque<Did>, Fault> {
+        let (s, t) = self.place(id);
+        let mut before = VecDeque::new();
+        let results = self.results();
+        for step in &self.plan.solutions[s][t..] {
+            let (run, expect) = match step {
+                Step::Check { run, expect } => (run, expect),
+                Step::Read { .. } => continue,
+                Step::Edit { .. } | Step::Change { .. } => break,
+            };
+            named = named.then(run);
+            let Some(ran) = results.get(named) else {
+                return Ok(VecDeque::new());
+            };
+            let output = ran.output(&self.on.out.join("plan")).map_err(Fault::Io)?;
+            let mut did = self.judge(ran.exit, output, &ran.changed, expect);
+            did.file = ran.file.clone();
+            did.from = Some(ran.name.clone());
+            let passed = did.end == End::Passed;
+            before.push_back(did);
+            if !passed {
+                break;
             }
-            let has = |text: &str| did.output.windows(text.len()).any(|w| w == text.as_bytes());
-            let missing = expect.iter().find(|t| !has(t));
-            let (tree, changed) = self.after(&part)?;
-            let was = |p: &&Vec<u8>| part.tree.0.contains_key(*p);
-            let changed: Vec<&[u8]> = changed.iter().filter(was).map(Vec::as_slice).collect();
-            if let Some(text) = missing {
-                did.why = format!("exited with code 0 and did not print {text:?}");
-            } else if !changed.is_empty() {
-                did.why = format!("changed {}, which is in scope", paths(&changed));
+        }
+        Ok(before)
+    }
+
+    fn run_check(
+        &self,
+        id: StepId,
+        run: &str,
+        expect: &[String],
+        lane: &mut Lane,
+        start: &Tree,
+        checks: &mut Checks,
+    ) -> Result<Did, Fault> {
+        if checks.clean.is_none() {
+            checks.clean = Some(self.clean(id, start, lane)?);
+        }
+        let Some(part) = &checks.clean else {
+            return Err(Fault::Io("a check has no copy to run in".to_string()));
+        };
+        let did = self.copied(part, run, lane)?;
+        let Some(exit) = did.exit else {
+            return Ok(did);
+        };
+        let changed = match exit {
+            0 => part.tree.changed_at(&part.work())?,
+            _ => Vec::new(),
+        };
+        if self.on.recall && self.alone(id) {
+            let ran = Ran {
+                exit,
+                changed: changed.clone(),
+                output: sha256(&did.output),
+                name: format!("{} in plan {}", self.name(id), self.number),
+                file: (!did.output.is_empty()).then(|| self.file(id)),
+            };
+            self.results().put(checks.named, ran);
+        }
+        Ok(self.judge(exit, did.output, &changed, expect))
+    }
+
+    /// The gate of a check: it exits 0, prints every text of `expect`, and
+    /// changes or removes nothing in scope that was there.
+    fn judge(&self, exit: i32, output: Vec<u8>, changed: &[Vec<u8>], expect: &[String]) -> Did {
+        let has = |text: &str| output.windows(text.len()).any(|w| w == text.as_bytes());
+        let missing = expect.iter().find(|t| !has(t));
+        let changed = changed.iter().map(Vec::as_slice);
+        let changed: Vec<&[u8]> = changed.filter(|p| self.in_scope(p)).collect();
+        let why = match (exit, missing) {
+            (0, Some(text)) => format!("exited with code 0 and did not print {text:?}"),
+            (0, None) if changed.is_empty() => String::new(),
+            (0, None) => format!("changed {}, which is in scope", paths(&changed)),
+            _ => format!("exited with code {exit}"),
+        };
+        Did {
+            end: match why.is_empty() {
+                true => End::Passed,
+                false => End::Failed,
+            },
+            why,
+            output,
+            exit: Some(exit),
+            ..Did::passed()
+        }
+    }
+
+    /// Whether solutions run beside each other in this call.
+    fn beside(&self) -> bool {
+        self.plan.order == Order::Parallel && self.plan.solutions.len() > 1
+    }
+
+    /// Whether a `change` runs beside other solutions and may write where they
+    /// all can. Which of them came first is then chance, so no result is used
+    /// until each has ended.
+    fn changes_beside(&self) -> bool {
+        self.beside() && !self.on.write.is_empty() && self.has(|s| matches!(s, Step::Change { .. }))
+    }
+
+    /// Whether nothing else of the call runs while this check does. A list
+    /// that every solution shares has them all waiting for it.
+    fn alone(&self, id: StepId) -> bool {
+        match id {
+            StepId::Again { .. } => true,
+            StepId::Untouched { .. } => {
+                !self.beside() || (self.lists.len() == 1 && !self.changes_beside())
             }
-            if !did.why.is_empty() {
-                did.end = End::Failed;
-            }
-            part.tree = tree;
-            Ok(did)
-        });
-        lane.clean = Some(part);
-        gated
+            StepId::Step { .. } => !self.beside(),
+        }
+    }
+
+    fn results(&self) -> MutexGuard<'_, Results> {
+        self.results.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A `change` script may write in the paths every script shares, which no
+    /// result is named by.
+    fn forget(&self) {
+        if !self.on.write.is_empty() {
+            self.results().forget();
+        }
     }
 
     /// Runs a script in a copy.
@@ -810,8 +989,7 @@ impl Call<'_> {
         if lane.left.as_millis() == 0 {
             return Ok(Did {
                 end: End::TimedOut,
-                why: out_of_time,
-                output: Vec::new(),
+                ..Did::not(out_of_time)
             });
         }
         read.extend(self.on.read.iter().cloned());
@@ -866,14 +1044,19 @@ impl Call<'_> {
             end,
             why,
             output: ran.output,
+            exit: match ran.ended {
+                Ended::Exited(code) => Some(code),
+                _ => None,
+            },
+            ..Did::passed()
         })
     }
 
     // ---------------------------------------------------------- the report
 
     /// `first`, what came of each solution, and what the scripts printed.
-    fn report(&self, first: String, fates: &[Fate], dids: &Dids) -> Result<String, Fault> {
-        let mut report = first;
+    fn report(&self, first: &str, fates: &[Fate], dids: &Dids) -> String {
+        let mut report = first.to_string();
         let kept = fates.iter().position(|f| *f == Fate::Kept);
         for (s, fate) in fates.iter().enumerate() {
             let what = match fate {
@@ -910,7 +1093,12 @@ impl Call<'_> {
             })
             .map(|(id, did)| (*id, did, lossy(&did.output)))
             .collect();
-        let head = |id, did: &Did| format!("\n== {}: {} ==\n", self.name(id), word(did.end));
+        let head = |id, did: &Did| {
+            let from = did.from.as_ref();
+            let from = from.map(|f| format!(" ({NOT_RUN}{f}, on the same files)"));
+            let (name, end) = (self.name(id), word(did.end));
+            format!("\n== {name}: {end}{} ==\n", from.unwrap_or_default())
+        };
         let heads: usize = shown.iter().map(|(id, did, _)| head(*id, did).len()).sum();
         let sizes: Vec<usize> = shown.iter().map(|(_, _, text)| text.len()).collect();
         // A cut output has a line that says so.
@@ -923,23 +1111,15 @@ impl Call<'_> {
             } else if text.len() <= most {
                 report += text;
             } else {
-                let (s, t) = self.place(*id);
-                let how = match id {
-                    StepId::Step { .. } => "",
-                    StepId::Untouched { .. } => ".untouched",
-                    StepId::Again { .. } => ".again",
-                };
-                let file = format!("{s}.{t}{how}.out");
-                write(&self.dir.join(&file), &did.output)?;
                 let (from, to) = middle(text, most);
                 let _ = write!(
                     report,
                     "{}\n[... {} of {} bytes are not shown here; all of them are in \
-                     ../plan/{}/{file} ...]\n{}",
+                     ../plan/{} ...]\n{}",
                     &text[..from],
                     to - from,
                     text.len(),
-                    self.number,
+                    did.file.as_deref().unwrap_or_default(),
                     &text[to..]
                 );
             }
@@ -947,7 +1127,7 @@ impl Call<'_> {
                 report.push('\n');
             }
         }
-        Ok(report)
+        report
     }
 }
 

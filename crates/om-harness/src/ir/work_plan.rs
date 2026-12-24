@@ -34,6 +34,7 @@
 
 use crate::ir::harness::{put_bytes, put_u32, Reader};
 use crate::ir::harness_loop::{ArgValue, ParamDecl, ParamType, SchemaWhy};
+use crate::ir::work_script::cut_by;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
@@ -78,7 +79,7 @@ pub struct WorkPlan {
     /// passes in the listed order is kept either way.
     pub order: Order,
     /// The files and directories a plan with edits or changes may touch,
-    /// relative to the workspace. Empty in a plan that only reads.
+    /// relative to the workspace. Empty in a plan that only looks.
     pub scope: Vec<String>,
     /// Each solution is its steps, run in order; the first step that does
     /// not pass ends it. Best first.
@@ -111,7 +112,8 @@ pub enum Step {
     /// A script that changes files in scope.
     Change { run: String },
     /// A script that decides: it passes when it exits 0 and prints every
-    /// text of `expect`.
+    /// text of `expect`. It does not cut its own output with `tail`, `head`
+    /// or `grep`: all of it is kept.
     Check { run: String, expect: Vec<String> },
 }
 
@@ -139,7 +141,7 @@ pub struct Param {
 /// What a plan does, by its steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
-    /// Only reads: nothing changes, and every solution runs.
+    /// Reads and checks: nothing changes, and every solution runs.
     Look,
     /// Edits, changes and checks: the first solution that passes is kept.
     Change,
@@ -551,15 +553,6 @@ impl WorkPlan {
     fn class(&self) -> Result<Class, Misfit> {
         let changes = |s: &Step| matches!(s, Step::Edit { .. } | Step::Change { .. });
         if !self.solutions.iter().flatten().any(changes) {
-            for (i, s) in self.solutions.iter().enumerate() {
-                if let Some(j) = s.iter().position(|t| matches!(t, Step::Check { .. })) {
-                    return Err(misfit(
-                        format!("solutions[{i}][{j}].kind"),
-                        SchemaWhy::NotListed,
-                        "is \"check\" in a plan with no edit and no change; use a read to look",
-                    ));
-                }
-            }
             return Ok(Class::Look);
         }
         for (i, s) in self.solutions.iter().enumerate() {
@@ -965,7 +958,18 @@ impl Step {
                 }
                 Ok(())
             }
-            Step::Check { expect, .. } => {
+            Step::Check { run, expect } => {
+                if let Some(by) = cut_by(run) {
+                    return Err(misfit(
+                        format!("{path}.run"),
+                        SchemaWhy::NotListed,
+                        format!(
+                            "cuts what the check prints with `| {by}`; leave that out and name \
+                             the text that decides in `expect`. All of the output is kept in a \
+                             file, and `grep -q` may ask of it"
+                        ),
+                    ));
+                }
                 if expect.len() > MAX_EXPECT {
                     return Err(misfit(
                         format!("{path}.expect"),
@@ -1156,7 +1160,7 @@ mod tests {
         WorkPlan {
             order: Order::Parallel,
             scope: vec![],
-            solutions: vec![vec![read("ls"), read("cat y")], vec![read("cat x")]],
+            solutions: vec![vec![read("ls"), check(vec![])], vec![read("cat x")]],
         }
     }
 
@@ -1226,9 +1230,11 @@ mod tests {
             ("solutions[0][0].kind", NotListed, |p| {
                 p.solutions[0][0] = read("ls")
             }),
-            ("solutions[1][0].kind", NotListed, |p| {
-                *p = look();
-                p.solutions[1][0] = check(vec![]);
+            ("solutions[0][1].run", NotListed, |p| {
+                p.solutions[0][1] = Step::Check {
+                    run: s("t 2>&1 | tail -3"),
+                    expect: vec![],
+                }
             }),
             ("scope", TooMany, |p| {
                 *p = look();

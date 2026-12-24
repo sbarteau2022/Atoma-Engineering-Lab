@@ -67,10 +67,12 @@
 //! - **W0** (packet KIT-3, run only when `--cells` names it): C0 with
 //!   `--work-plans`, so the agent works by typed plans and has no shell.
 //!   Against C0-off it is the trial of typed plans (ONE_MIND.md §8.4.43).
+//! - **W1** (likewise): W0 with `--rerun-checks`. W0-off against it is the
+//!   trial of using a check's result again.
 //!
 //! `--cells NAME,...` runs only the cells it names, in the table's order.
 //! Cells run one after another in the order C0-off, C1-off, C1-on, C2-off,
-//! C2-on, W0-off; within a cell at most `--parallel N` runs at once (default 1).
+//! C2-on, W0-off, W1-off; within a cell at most `--parallel N` runs at once (default 1).
 //! Each run is `om-loop` started from OUT with `--out CELL/NAME` and the
 //! task file `tasks/NAME.txt`, stopped at the template's wall.
 //!
@@ -95,9 +97,11 @@
 //!   add no tokens.
 //!
 //! A run's line also gives `calls` (tool calls that ran), `untyped` (calls
-//! that did not pass their type: none of them ran) and `millis` (from its
-//! start to its end by this process's clock; the one measure that a second
-//! run of the same replies need not repeat).
+//! that did not pass their type: none of them ran), `checks` and
+//! `checks_not_run` (the checks of its work plans that ran, and those answered
+//! with the result of one that had) and `millis` (from its start to its end by
+//! this process's clock; the one measure that a second run of the same replies
+//! need not repeat).
 //!
 //! One line per cell, then one line per run. Text, no JSON. Exit 0 when
 //! the table is written, 1 when refused before or a coordinator does not
@@ -107,6 +111,7 @@ use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
 use crate::dispatch::{parse_template, parse_template_settings, Template};
 use crate::gate::{parse_gate, TEST_COMMAND};
 use crate::task_set::{copy_tree, materialize, parse_task_set, read_pinned, TaskSet};
+use crate::work_recall::checks_of;
 use om_harness::coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan, OnSilence,
@@ -132,6 +137,7 @@ pub enum Arm {
     C1,
     C2,
     W0,
+    W1,
 }
 
 /// One cell of the table.
@@ -148,6 +154,7 @@ impl Cell {
             Arm::C1 => "C1",
             Arm::C2 => "C2",
             Arm::W0 => "W0",
+            Arm::W1 => "W1",
         };
         format!("{arm}-{}", if self.nudges { "on" } else { "off" })
     }
@@ -181,15 +188,22 @@ pub const CELLS: [Cell; 6] = [
     },
 ];
 
-/// The cell only `--cells` asks for: typed plans in the shell's place.
-pub const WORK_CELL: Cell = Cell {
-    arm: Arm::W0,
-    nudges: false,
-};
+/// The cells only `--cells` asks for: typed plans in the shell's place, and
+/// those with each check run each time.
+pub const WORK_CELLS: [Cell; 2] = [
+    Cell {
+        arm: Arm::W0,
+        nudges: false,
+    },
+    Cell {
+        arm: Arm::W1,
+        nudges: false,
+    },
+];
 
 /// The cells `--cells NAMES` names, in the table's order.
 pub fn cells_named(names: &str) -> Result<Vec<Cell>, String> {
-    let all: Vec<Cell> = CELLS.into_iter().chain([WORK_CELL]).collect();
+    let all: Vec<Cell> = CELLS.into_iter().chain(WORK_CELLS).collect();
     let names: Vec<&str> = names.split(',').collect();
     for (i, n) in names.iter().enumerate() {
         if !all.iter().any(|c| c.name() == *n) {
@@ -226,6 +240,7 @@ pub fn cell_args(cell: Cell, dc: &DispatchCoord, agent: &str) -> Vec<String> {
     match cell.arm {
         Arm::C0 => Vec::new(),
         Arm::W0 => vec!["--work-plans".to_string()],
+        Arm::W1 => vec!["--work-plans".to_string(), "--rerun-checks".to_string()],
         Arm::C1 => DispatchCoord {
             wait_ms: 0,
             on_silence: OnSilence::Own,
@@ -725,7 +740,7 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
         let agents: Vec<Vec<u8>> = names.iter().map(|n| n.as_bytes().to_vec()).collect();
         let (exits, coordinator) = match cell.arm {
             // C1's runs make their own queues on a spool no one reads.
-            Arm::C0 | Arm::C1 | Arm::W0 => (
+            Arm::C0 | Arm::C1 | Arm::W0 | Arm::W1 => (
                 run_cell(
                     &out,
                     &runs,
@@ -834,8 +849,9 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
                 ),
                 Err(why) => format!("no_record: {}", why.replace('\n', " ")),
             };
+            let (ran, not_run) = checks_of(&out.join(&cname).join(&r.task));
             details.push_str(&format!(
-                "run {cname} {} exit={exit} {what} millis={}\n",
+                "run {cname} {} exit={exit} {what} checks={ran} checks_not_run={not_run} millis={}\n",
                 r.task, exit.millis
             ));
         }
@@ -965,10 +981,13 @@ mod tests {
             names,
             ["C0-off", "C0-on", "C1-off", "C1-on", "C2-off", "C2-on"]
         );
-        let named = cells_named("W0-off,C0-off").unwrap();
-        assert_eq!(named, [CELLS[0], WORK_CELL]);
-        assert_eq!(cell_args(WORK_CELL, &dc, "t"), ["--work-plans"]);
-        assert!(cells_named("W0-on").unwrap_err().ends_with("C2-on, W0-off"));
+        let named = cells_named("W1-off,W0-off,C0-off").unwrap();
+        let [w0, w1] = WORK_CELLS;
+        assert_eq!(named, [CELLS[0], w0, w1]);
+        assert_eq!(cell_args(w0, &dc, "t"), ["--work-plans"]);
+        assert_eq!(cell_args(w1, &dc, "t"), ["--work-plans", "--rerun-checks"]);
+        let unknown = cells_named("W0-on").unwrap_err();
+        assert!(unknown.ends_with("C2-on, W0-off, W1-off"), "{unknown}");
         assert!(cells_named("C0-off,C0-off").unwrap_err().contains("twice"));
     }
 
