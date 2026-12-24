@@ -150,7 +150,7 @@
 //!             min_items:u32  max_items:u32 (1 ..= 4096, min_items <= max_items)
 //!           | 0x08 object count:u32 (<= 32) param13* (strictly ascending by name)
 //!           | 0x09 unchecked_object
-//!             (arrays and objects nest at most 4 deep below a parameter)
+//!             (arrays and objects nest at most 5 deep below a parameter)
 //! value     = the five above
 //!           | 0x06 number text:bytes (1 ..= 1 MiB, JSON number grammar; the edge writes an i64 as 0x02)
 //!           | 0x07 list count:u32 value*  | 0x08 map count:u32 (name:bytes value)* (strictly ascending)
@@ -451,7 +451,7 @@ pub const MAX_ARRAY_ITEMS: u32 = 4096;
 /// Most arrays and objects on the way from a parameter to a value it
 /// declares (packet HAR-OFFER): `points` of type array of object of number
 /// nests 2. An unchecked object counts as one.
-pub const MAX_PARAM_NESTING: usize = 4;
+pub const MAX_PARAM_NESTING: usize = 5;
 /// Deepest nesting of a list or map argument value a reply or a default may
 /// carry: the edge's JSON reader's own bound (`om_harness_mcp::json`).
 pub const MAX_VALUE_DEPTH: usize = 64;
@@ -3533,7 +3533,7 @@ fn check_type(tool: usize, ty: &ParamType, path: &[u8], nesting: usize) -> Resul
 fn nested(tool: usize, path: &[u8], nesting: usize) -> Result<(), Broken> {
     if nesting >= MAX_PARAM_NESTING {
         return Err(broken(
-            "parameters nest arrays and objects deeper than 4",
+            "parameters nest arrays and objects deeper than 5",
             format!("tool={tool}, path={}", shown(path)),
         ));
     }
@@ -5183,7 +5183,7 @@ fn read_type(r: &mut Reader<'_>, typed: bool, nesting: usize) -> Result<ParamTyp
     if (0x07..=0x09).contains(&tag) && nesting >= MAX_PARAM_NESTING {
         return Err(r.refuse_at(
             at,
-            "parameters nest arrays and objects deeper than 4",
+            "parameters nest arrays and objects deeper than 5",
             format!("nesting={nesting}"),
         ));
     }
@@ -13703,9 +13703,9 @@ mod tests {
                     *items_description = vec![0xc3];
                 }
             }),
-            ("nest arrays and objects deeper than 4", |ps| {
+            ("nest arrays and objects deeper than 5", |ps| {
                 let mut ty = ParamType::UncheckedObject;
-                for _ in 0..4 {
+                for _ in 0..MAX_PARAM_NESTING {
                     ty = ParamType::Array {
                         items: Box::new(ty),
                         items_description: Vec::new(),

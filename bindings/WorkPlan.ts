@@ -11,11 +11,15 @@ order: Order,
  */
 scope: Array<string>, 
 /**
- * Each solution is its steps, run in order; the first step that does
- * not pass ends it. Best first.
+ * Best first.
  */
-solutions: Array<Array<Step>>, };
+solutions: Array<Solution>, };
 export type Order = "one_at_a_time" | "parallel";
+export type Solution = { 
+/**
+ * Run in order; the first that does not pass ends the solution.
+ */
+steps: Array<Step>, };
 export type Step = { "kind": "read", run: string, } | { "kind": "edit", path: string, find: string, put: string, } | { "kind": "change", run: string, } | { "kind": "check", run: string, expect: Array<string>, };
 export type KitTool = { params: Array<Param>, plan: WorkPlan, };
 export type Param = { name: string, 

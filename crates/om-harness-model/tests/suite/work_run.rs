@@ -131,6 +131,10 @@ pub fn read(run: &str) -> Value {
 }
 
 pub fn plan(order: &str, scope: &[&str], solutions: Vec<Vec<Value>>) -> Value {
+    let solutions: Vec<Value> = solutions
+        .into_iter()
+        .map(|steps| json!({ "steps": steps }))
+        .collect();
     json!({"order": order, "scope": scope, "solutions": solutions})
 }
 
@@ -165,9 +169,9 @@ fn a_plan_that_meets_every_gate_is_kept() {
     let start = format!(
         "plan 1\nkept: solutions[0]\ntree: {before} to {after}\nchanged: new, total.sh\n\
          solutions[0]: passed, and is in the workspace now\n\n\
-         == solutions[0][2] check: passed ==\nmade\n\n\
-         == solutions[0][3] change: passed ==\ndone\n\n\
-         == solutions[0][4] check: passed ==\n3\n"
+         == solutions[0].steps[2] check: passed ==\nmade\n\n\
+         == solutions[0].steps[3] change: passed ==\ndone\n\n\
+         == solutions[0].steps[4] check: passed ==\n3\n"
     );
     assert!(report.starts_with(&start), "{report}");
     assert_eq!(b.text("total.sh"), "a=1\nb=2\necho $((a + b))\n");
@@ -321,11 +325,11 @@ fn a_script_sees_its_own_copy_only() {
     ));
     assert!(!passed);
     assert!(
-        report.contains("solutions[0][0] change exited with code 6"),
+        report.contains("solutions[0].steps[0] change exited with code 6"),
         "{report}"
     );
     assert!(
-        report.contains("solutions[1][0] change exited with code 5"),
+        report.contains("solutions[1].steps[0] change exited with code 5"),
         "{report}"
     );
     assert!(b.shared.join("seen").exists());
@@ -393,7 +397,7 @@ fn a_check_that_needs_the_others_running_is_run_again_alone() {
         report.starts_with("plan 1\nkept: solutions[1]\n"),
         "{report}"
     );
-    let says = "solutions[0]: did not pass: solutions[0][1] check run again alone \
+    let says = "solutions[0]: did not pass: solutions[0].steps[1] check run again alone \
                 exited with code 7";
     assert!(report.contains(says), "{report}");
     assert_eq!(b.text("n.txt"), "2\n");
@@ -417,17 +421,17 @@ fn a_look_runs_every_solution_and_shows_each() {
     }
     assert_eq!(reports[0], reports[1].replacen("plan 2\n", "plan 1\n", 1));
     let r = &reports[0];
-    assert!(r.starts_with("plan 1\ndid not pass: not every solution passed\nsolutions[0]: did not pass: solutions[0][1] read exited with code 2\nsolutions[1]: passed\n"), "{r}");
+    assert!(r.starts_with("plan 1\ndid not pass: not every solution passed\nsolutions[0]: did not pass: solutions[0].steps[1] read exited with code 2\nsolutions[1]: passed\n"), "{r}");
     assert!(
-        r.contains("== solutions[0][0] read: passed ==\none\ntwo\n"),
+        r.contains("== solutions[0].steps[0] read: passed ==\none\ntwo\n"),
         "{r}"
     );
     assert!(
-        r.contains("== solutions[0][1] read: did not pass ==\nls: cannot"),
+        r.contains("== solutions[0].steps[1] read: did not pass ==\nls: cannot"),
         "{r}"
     );
     assert!(
-        r.ends_with("== solutions[1][0] read: passed ==\naaa\n1\n"),
+        r.ends_with("== solutions[1].steps[0] read: passed ==\naaa\n1\n"),
         "{r}"
     );
 }
@@ -448,10 +452,10 @@ fn the_time_is_shared_and_running_out_is_named() {
         let of = |solutions| plan(order, &["n.txt", "total.sh"], solutions);
         let (passed, report) = b.call_within(5_000, &of(vec![slow.clone(), good])).unwrap();
         assert!(passed, "{report}");
-        let says = "solutions[0]: did not pass: solutions[0][1] check ran out of time: \
+        let says = "solutions[0]: did not pass: solutions[0].steps[1] check ran out of time: \
                     its share of the call is 1.0 seconds";
         assert!(report.contains(says), "{report}");
-        assert!(report.contains("== solutions[0][1] check: ran out of time ==\n1\n"));
+        assert!(report.contains("== solutions[0].steps[1] check: ran out of time ==\n1\n"));
         assert_ne!(b.tree(), before);
     }
 }
@@ -559,7 +563,7 @@ fn a_long_output_is_cut_visibly_and_kept_whole() {
     assert!(passed, "{report}");
     assert!(report.len() <= MAX_REPORT, "{}", report.len());
     assert!(report.len() > MAX_REPORT - 1000, "{}", report.len());
-    assert!(report.contains("== solutions[0][1] read: passed ==\nshort\n"));
+    assert!(report.contains("== solutions[0].steps[1] read: passed ==\nshort\n"));
     assert!(
         report.contains("of 108894 bytes are not shown here; all of them are in ../plan/1/0.0.out")
     );
@@ -596,7 +600,7 @@ fn the_events_of_a_call_give_its_outcome_again() {
             .filter_map(|n| n.parse().ok())
             .collect();
         let (solution, step) = (n[0], n[1]);
-        let check = step.wrapping_sub(last_checks(&plan.solutions[solution]));
+        let check = step.wrapping_sub(last_checks(&plan.solutions[solution].steps));
         if name.ends_with("untouched workspace") {
             let list = of[solution];
             StepId::Untouched { list, check }

@@ -52,8 +52,8 @@ fn a_check_that_ran_on_the_same_files_is_not_run_again() {
     assert!(passed, "{report}");
     assert_eq!(ran(&b), 2, "{report}");
     let events = fs::read_to_string(b.out.join("plan/2/events.txt")).unwrap();
-    let untouched = "did not pass solutions[0][1] check on the untouched workspace, \
-                     not run: the result of solutions[0][0] check in plan 1\n";
+    let untouched = "did not pass solutions[0].steps[1] check on the untouched workspace, \
+                     not run: the result of solutions[0].steps[0] check in plan 1\n";
     assert!(events.contains(untouched), "{events}");
     // After a plan that was kept, neither does the next one.
     let (passed, report) = b.call(fix("b=2", "b=3", "4"));
@@ -63,7 +63,7 @@ fn a_check_that_ran_on_the_same_files_is_not_run_again() {
     for (expect, passes) in [("4", true), ("5", false)] {
         let (passed, report) = b.call(look(vec![check(&total, &[expect])]));
         assert_eq!(passed, passes, "{report}");
-        let says = label("solutions[0][1] check in plan 3");
+        let says = label("solutions[0].steps[1] check in plan 3");
         assert!(report.contains(&format!("{says}\n4\n")), "{report}");
         assert_eq!(report.contains("did not print \"5\""), !passes, "{report}");
     }
@@ -226,7 +226,7 @@ fn a_result_is_held_to_the_plan_that_uses_it() {
     let (passed, report) = b.call(of(&["total.sh"], "3"));
     assert!(passed, "{report}");
     assert!(
-        report.contains(&label("solutions[0][1] check in plan 1")),
+        report.contains(&label("solutions[0].steps[1] check in plan 1")),
         "{report}"
     );
     assert_eq!(ran(&b), 2);
@@ -293,7 +293,7 @@ fn a_look_with_checks_keeps_nothing_and_shows_everything() {
     let refused = typecheck(cut.to_string().as_bytes())
         .unwrap_err()
         .to_string();
-    assert!(refused.contains("solutions[0][0].run"), "{refused}");
+    assert!(refused.contains("solutions[0].steps[0].run"), "{refused}");
     assert!(refused.contains("tail"), "{refused}");
     let test = look(vec![check("test \"$(seq 1 9 | tail -1)\" = 9", &[])]);
     assert!(b.call(test).0);

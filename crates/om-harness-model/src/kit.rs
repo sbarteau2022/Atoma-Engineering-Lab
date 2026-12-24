@@ -104,7 +104,7 @@ use crate::govern::{
 use crate::wire::parse_arguments_typed;
 use crate::work_tool::{class, types, WorkTool, RULES};
 use om_harness::ir::harness_loop::{check_offer, CallArgs};
-use om_harness::ir::work_plan::{Class, KitTool, Order, Param, Step, WorkPlan};
+use om_harness::ir::work_plan::{Class, KitTool, Order, Param, Solution, Step, WorkPlan};
 use om_harness::sha256;
 use om_ir::digest::Digest32;
 use std::fs;
@@ -1526,9 +1526,11 @@ fn skill_tool(names: Vec<String>) -> KitTool {
         plan: WorkPlan {
             order: Order::OneAtATime,
             scope: Vec::new(),
-            solutions: vec![vec![Step::Read {
-                run: run.to_string(),
-            }]],
+            solutions: vec![Solution {
+                steps: vec![Step::Read {
+                    run: run.to_string(),
+                }],
+            }],
         },
     }
 }
@@ -1624,7 +1626,7 @@ mod tests {
         );
         let greet = |text: &str| {
             format!(
-                r#"{{"params":[{{"name":"who","about":"Whom to greet.","one_of":[]}}],"plan":{{"order":"one_at_a_time","scope":[],"solutions":[[{{"kind":"read","run":"echo {text} $ARG_who"}}]]}}}}"#
+                r#"{{"params":[{{"name":"who","about":"Whom to greet.","one_of":[]}}],"plan":{{"order":"one_at_a_time","scope":[],"solutions":[{{"steps":[{{"kind":"read","run":"echo {text} $ARG_who"}}]}}]}}}}"#
             )
         };
         w(&d, "tools/greet/plan.json", &greet("hello"));
@@ -1653,7 +1655,7 @@ mod tests {
             &greet("hi").replace("run", "ran"),
         );
         let e = read_tree(&d, false).unwrap_err();
-        let at = "the kit file tools/greet/plan.json: plan.solutions[0][0].";
+        let at = "the kit file tools/greet/plan.json: plan.solutions[0].steps[0].";
         assert!(e.starts_with(at), "{e}");
         w(&d, "tools/greet/plan.json", "{");
         let e = read_tree(&d, false).unwrap_err();

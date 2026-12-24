@@ -370,7 +370,7 @@ fn work_call(id: &str, last: ArgValue) -> NativeCall {
         (b"scope".to_vec(), ArgValue::List(vec![s("a.txt")])),
         (
             b"solutions".to_vec(),
-            ArgValue::List(vec![ArgValue::List(vec![edit, last])]),
+            ArgValue::List(vec![step(&[("steps", ArgValue::List(vec![edit, last]))])]),
         ),
     ];
     let raw = json(&ArgValue::Map(values.clone())).into_bytes();
@@ -437,7 +437,7 @@ fn a_work_tool_hands_its_executor_a_typed_plan_or_nothing() {
     .unwrap();
     let notice = notice_of(&model.requests[1].messages);
     assert!(
-        notice.contains("\"work\": \"solutions[0][1].expect\": "),
+        notice.contains("\"work\": \"solutions[0].steps[1].expect\": "),
         "{notice}"
     );
     assert_eq!(tools.calls.len(), 1);

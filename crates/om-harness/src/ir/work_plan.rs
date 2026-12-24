@@ -33,7 +33,7 @@
 //! and refuses everything else, a plan that breaks a rule included.
 
 use crate::ir::harness::{put_bytes, put_u32, Reader};
-use crate::ir::harness_loop::{ArgValue, ParamDecl, ParamType, SchemaWhy};
+use crate::ir::harness_loop::{ArgValue, OtherKind, ParamDecl, ParamType, SchemaWhy};
 use crate::ir::work_script::cut_by;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -81,9 +81,16 @@ pub struct WorkPlan {
     /// The files and directories a plan with edits or changes may touch,
     /// relative to the workspace. Empty in a plan that only looks.
     pub scope: Vec<String>,
-    /// Each solution is its steps, run in order; the first step that does
-    /// not pass ends it. Best first.
-    pub solutions: Vec<Vec<Step>>,
+    /// Best first.
+    pub solutions: Vec<Solution>,
+}
+
+/// One way to do the task.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Solution {
+    /// Run in order; the first that does not pass ends the solution.
+    pub steps: Vec<Step>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,7 +244,7 @@ pub fn decode_args(bytes: &[u8]) -> Result<Vec<(String, String)>, OmError> {
 /// was expected and found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Misfit {
-    /// The member's path, e.g. `solutions[1][0].expect`.
+    /// The member's path, e.g. `solutions[1].steps[0].expect`.
     pub path: String,
     pub why: SchemaWhy,
     pub says: String,
@@ -296,10 +303,10 @@ struct Members<'a> {
 }
 
 impl<'a> Members<'a> {
-    fn of(path: &str, value: &'a ArgValue) -> Result<Members<'a>, Misfit> {
+    fn of(path: &str, value: &'a ArgValue, what: &str) -> Result<Members<'a>, Misfit> {
         match value {
             ArgValue::Map(m) => Ok(Members::new(path, m)),
-            _ => Err(misfit(path, SchemaWhy::WrongType, "must be an object")),
+            _ => Err(wrong_type(path, value, what)),
         }
     }
 
@@ -336,11 +343,7 @@ impl<'a> Members<'a> {
     fn list(&mut self, name: &str, what: &str) -> Result<&'a [ArgValue], Misfit> {
         match self.take(name, what)? {
             ArgValue::List(l) => Ok(l),
-            _ => Err(misfit(
-                self.at(name),
-                SchemaWhy::WrongType,
-                format!("must be {what}"),
-            )),
+            other => Err(wrong_type(self.at(name), other, what)),
         }
     }
 
@@ -370,12 +373,24 @@ fn text(path: &str, value: &ArgValue, what: &str) -> Result<String, Misfit> {
     match value {
         ArgValue::Str(s) => String::from_utf8(s.clone())
             .map_err(|_| misfit(path, SchemaWhy::NotText, "is not UTF-8")),
-        _ => Err(misfit(
-            path,
-            SchemaWhy::WrongType,
-            format!("must be {what}"),
-        )),
+        _ => Err(wrong_type(path, value, what)),
     }
+}
+
+/// Says what was sent beside what is wanted: the call itself is not kept, so
+/// the model that sent it cannot look (probe 1 of the card: three calls in a
+/// row that all sent the same wrong shape).
+fn wrong_type(path: impl Into<String>, value: &ArgValue, what: &str) -> Misfit {
+    let sent = match value {
+        ArgValue::Str(_) => "a string",
+        ArgValue::List(_) | ArgValue::Other(OtherKind::Array) => "a list",
+        ArgValue::Map(_) | ArgValue::Other(OtherKind::Object) => "an object",
+        ArgValue::Int(_) | ArgValue::Num(_) | ArgValue::Other(OtherKind::Number) => "a number",
+        ArgValue::Bool(_) => "true or false",
+        ArgValue::Null => "null",
+    };
+    let says = format!("must be {what}, and {sent} was sent");
+    misfit(path, SchemaWhy::WrongType, says)
 }
 
 fn one_of<T: Copy>(
@@ -458,15 +473,16 @@ impl WorkPlan {
             .iter()
             .enumerate()
             .map(|(i, v)| {
-                let at = format!("solutions[{i}]");
-                match v {
-                    ArgValue::List(steps) => steps
-                        .iter()
-                        .enumerate()
-                        .map(|(j, s)| Step::from_arg(&format!("{at}[{j}]"), s))
-                        .collect(),
-                    _ => Err(misfit(at, SchemaWhy::WrongType, "must be a list of steps")),
-                }
+                let mut m = Members::of(&format!("solutions[{i}]"), v, "{ steps: Array<Step> }")?;
+                let at = m.at("steps");
+                let steps = m
+                    .list("steps", "a list of steps")?
+                    .iter()
+                    .enumerate()
+                    .map(|(j, s)| Step::from_arg(&format!("{at}[{j}]"), s))
+                    .collect::<Result<_, _>>()?;
+                m.end("a solution has steps")?;
+                Ok(Solution { steps })
             })
             .collect::<Result<Vec<_>, _>>()?;
         m.end("a plan has order, scope and solutions")?;
@@ -493,7 +509,10 @@ impl WorkPlan {
                 ArgValue::List(
                     self.solutions
                         .iter()
-                        .map(|s| ArgValue::List(s.iter().map(Step::to_arg).collect()))
+                        .map(|s| {
+                            let steps = s.steps.iter().map(Step::to_arg).collect();
+                            ArgValue::Map(vec![(b"steps".to_vec(), ArgValue::List(steps))])
+                        })
                         .collect(),
                 ),
             ),
@@ -515,23 +534,24 @@ impl WorkPlan {
             ));
         }
         for (i, s) in self.solutions.iter().enumerate() {
-            let at = format!("solutions[{i}]");
-            if s.is_empty() {
+            let at = format!("solutions[{i}].steps");
+            let n = s.steps.len();
+            if n == 0 {
                 return Err(misfit(at, SchemaWhy::TooFew, "has no step"));
             }
-            if s.len() > MAX_STEPS {
+            if n > MAX_STEPS {
                 return Err(misfit(
                     at,
                     SchemaWhy::TooMany,
-                    format!("has {} steps; the most is {MAX_STEPS}", s.len()),
+                    format!("has {n} steps; the most is {MAX_STEPS}"),
                 ));
             }
-            for (j, step) in s.iter().enumerate() {
+            for (j, step) in s.steps.iter().enumerate() {
                 step.check(&format!("{at}[{j}]"))?;
             }
             if let Some(j) = self.solutions[..i].iter().position(|p| p == s) {
                 return Err(misfit(
-                    at,
+                    format!("solutions[{i}]"),
                     SchemaWhy::NotListed,
                     format!("is the same as solutions[{j}]; a second solution must differ"),
                 ));
@@ -550,15 +570,20 @@ impl WorkPlan {
         Ok(class)
     }
 
+    /// Every step of every solution.
+    pub fn steps(&self) -> impl Iterator<Item = &Step> {
+        self.solutions.iter().flat_map(|s| &s.steps)
+    }
+
     fn class(&self) -> Result<Class, Misfit> {
         let changes = |s: &Step| matches!(s, Step::Edit { .. } | Step::Change { .. });
-        if !self.solutions.iter().flatten().any(changes) {
+        if !self.steps().any(changes) {
             return Ok(Class::Look);
         }
-        for (i, s) in self.solutions.iter().enumerate() {
+        for (i, Solution { steps: s }) in self.solutions.iter().enumerate() {
             if let Some(j) = s.iter().position(|t| matches!(t, Step::Read { .. })) {
                 return Err(misfit(
-                    format!("solutions[{i}][{j}].kind"),
+                    format!("solutions[{i}].steps[{j}].kind"),
                     SchemaWhy::NotListed,
                     "is \"read\" in a plan that changes files; read in a plan of its own first, because these edits are already fixed",
                 ));
@@ -566,7 +591,7 @@ impl WorkPlan {
             let last = s.len() - 1;
             if !matches!(s[last], Step::Check { .. }) {
                 return Err(misfit(
-                    format!("solutions[{i}][{last}].kind"),
+                    format!("solutions[{i}].steps[{last}].kind"),
                     SchemaWhy::NotListed,
                     "must be \"check\": a solution that changes files ends with the check that decides it",
                 ));
@@ -619,11 +644,11 @@ impl WorkPlan {
             }
         }
         for (i, s) in self.solutions.iter().enumerate() {
-            for (j, step) in s.iter().enumerate() {
+            for (j, step) in s.steps.iter().enumerate() {
                 if let Step::Edit { path, .. } = step {
                     if !self.in_scope(path) {
                         return Err(misfit(
-                            format!("solutions[{i}][{j}].path"),
+                            format!("solutions[{i}].steps[{j}].path"),
                             SchemaWhy::NotListed,
                             format!("{path:?} is not in scope"),
                         ));
@@ -650,8 +675,8 @@ impl WorkPlan {
         put_texts(&mut out, &self.scope);
         put_u32(&mut out, self.solutions.len());
         for s in &self.solutions {
-            put_u32(&mut out, s.len());
-            for step in s {
+            put_u32(&mut out, s.steps.len());
+            for step in &s.steps {
                 put_step(&mut out, step);
             }
         }
@@ -673,7 +698,9 @@ impl WorkPlan {
         for _ in 0..n {
             let k = count(&mut r, "steps", MAX_STEPS)?;
             let steps = (0..k).map(|_| read_step(&mut r));
-            solutions.push(steps.collect::<Result<_, _>>()?);
+            solutions.push(Solution {
+                steps: steps.collect::<Result<_, _>>()?,
+            });
         }
         r.finish("work plan")?;
         let plan = WorkPlan {
@@ -728,7 +755,10 @@ impl WorkPlan {
                 false,
             ),
         ];
-        let solution = array(ParamType::Object { props: step }, "one step", 1, MAX_STEPS);
+        let steps = array(ParamType::Object { props: step }, "one step", 1, MAX_STEPS);
+        let solution = ParamType::Object {
+            props: vec![param("steps", steps, "run in this order", true)],
+        };
         vec![
             param(
                 "order",
@@ -744,12 +774,7 @@ impl WorkPlan {
             ),
             param(
                 "solutions",
-                array(
-                    solution,
-                    "one solution: its steps, run in this order",
-                    1,
-                    MAX_SOLUTIONS,
-                ),
+                array(solution, "one solution", 1, MAX_SOLUTIONS),
                 "best first; the first that passes is kept",
                 true,
             ),
@@ -766,7 +791,7 @@ impl KitTool {
             .iter()
             .enumerate()
             .map(|(i, v)| {
-                let mut m = Members::of(&format!("params[{i}]"), v)?;
+                let mut m = Members::of(&format!("params[{i}]"), v, "a Param")?;
                 let p = Param {
                     name: m.text("name", "a string")?,
                     about: m.text("about", "a string")?,
@@ -779,13 +804,7 @@ impl KitTool {
         let plan = match m.take("plan", "a work plan")? {
             ArgValue::Map(plan) => WorkPlan::from_args(plan)
                 .map_err(|e| misfit(format!("plan.{}", e.path), e.why, e.says))?,
-            _ => {
-                return Err(misfit(
-                    "plan",
-                    SchemaWhy::WrongType,
-                    "must be a work plan, as an object",
-                ))
-            }
+            other => return Err(wrong_type("plan", other, "a WorkPlan")),
         };
         m.end("a tool has params and plan")?;
         let tool = KitTool { params, plan };
@@ -856,7 +875,7 @@ impl KitTool {
 
 impl Step {
     fn from_arg(path: &str, value: &ArgValue) -> Result<Step, Misfit> {
-        let mut m = Members::of(path, value)?;
+        let mut m = Members::of(path, value, "a Step")?;
         let kinds = KINDS.map(|(k, _)| (k, k));
         let kind = one_of(
             &mut m,
@@ -1156,11 +1175,15 @@ mod tests {
         }
     }
 
+    fn of(steps: Vec<Step>) -> Solution {
+        Solution { steps }
+    }
+
     fn look() -> WorkPlan {
         WorkPlan {
             order: Order::Parallel,
             scope: vec![],
-            solutions: vec![vec![read("ls"), check(vec![])], vec![read("cat x")]],
+            solutions: vec![of(vec![read("ls"), check(vec![])]), of(vec![read("cat x")])],
         }
     }
 
@@ -1171,8 +1194,8 @@ mod tests {
             order: Order::OneAtATime,
             scope: vec![s("src"), s("README.md"), s("../kit-draft/skills")],
             solutions: vec![
-                vec![edit("src/a.rs", "1", "2"), ok()],
-                vec![change("sed -i s/1/2/ src/a.rs"), ok()],
+                of(vec![edit("src/a.rs", "1", "2"), ok()]),
+                of(vec![change("sed -i s/1/2/ src/a.rs"), ok()]),
             ],
         }
     }
@@ -1217,21 +1240,23 @@ mod tests {
             ("solutions[1]", NotListed, |p| {
                 p.solutions[1] = p.solutions[0].clone()
             }),
-            ("solutions[0]", TooFew, |p| p.solutions[0].clear()),
-            ("solutions[0]", TooMany, |p| {
-                p.solutions[0] = vec![check(vec![]); MAX_STEPS + 1]
+            ("solutions[0].steps", TooFew, |p| {
+                p.solutions[0].steps.clear()
             }),
-            ("solutions[0][1].kind", NotListed, |p| {
-                p.solutions[0][1] = change("x")
+            ("solutions[0].steps", TooMany, |p| {
+                p.solutions[0].steps = vec![check(vec![]); MAX_STEPS + 1]
+            }),
+            ("solutions[0].steps[1].kind", NotListed, |p| {
+                p.solutions[0].steps[1] = change("x")
             }),
             ("solutions[0]", TooFew, |p| {
-                p.solutions[0] = vec![check(vec![])]
+                p.solutions[0].steps = vec![check(vec![])]
             }),
-            ("solutions[0][0].kind", NotListed, |p| {
-                p.solutions[0][0] = read("ls")
+            ("solutions[0].steps[0].kind", NotListed, |p| {
+                p.solutions[0].steps[0] = read("ls")
             }),
-            ("solutions[0][1].run", NotListed, |p| {
-                p.solutions[0][1] = Step::Check {
+            ("solutions[0].steps[1].run", NotListed, |p| {
+                p.solutions[0].steps[1] = Step::Check {
                     run: s("t 2>&1 | tail -3"),
                     expect: vec![],
                 }
@@ -1240,29 +1265,29 @@ mod tests {
                 *p = look();
                 p.scope.push(s("src"));
             }),
-            ("solutions[0][0].run", Empty, |p| {
-                p.solutions[0][0] = change(" \n")
+            ("solutions[0].steps[0].run", Empty, |p| {
+                p.solutions[0].steps[0] = change(" \n")
             }),
-            ("solutions[0][0].run", NotText, |p| {
-                p.solutions[0][0] = change("a\0")
+            ("solutions[0].steps[0].run", NotText, |p| {
+                p.solutions[0].steps[0] = change("a\0")
             }),
-            ("solutions[0][0].run", TooLong, |p| {
-                p.solutions[0][0] = change(&"a".repeat(MAX_TEXT + 1))
+            ("solutions[0].steps[0].run", TooLong, |p| {
+                p.solutions[0].steps[0] = change(&"a".repeat(MAX_TEXT + 1))
             }),
-            ("solutions[0][0].path", NotListed, |p| {
-                p.solutions[0][0] = edit("srcs/a.rs", "1", "2")
+            ("solutions[0].steps[0].path", NotListed, |p| {
+                p.solutions[0].steps[0] = edit("srcs/a.rs", "1", "2")
             }),
-            ("solutions[0][0].put", NotListed, |p| {
-                p.solutions[0][0] = edit("src/a.rs", "1", "1")
+            ("solutions[0].steps[0].put", NotListed, |p| {
+                p.solutions[0].steps[0] = edit("src/a.rs", "1", "1")
             }),
-            ("solutions[0][1].expect[0]", Empty, |p| {
-                p.solutions[0][1] = check(vec![s(" ")])
+            ("solutions[0].steps[1].expect[0]", Empty, |p| {
+                p.solutions[0].steps[1] = check(vec![s(" ")])
             }),
-            ("solutions[0][1].expect", TooMany, |p| {
-                p.solutions[0][1] = check(vec![s("x"); MAX_EXPECT + 1])
+            ("solutions[0].steps[1].expect", TooMany, |p| {
+                p.solutions[0].steps[1] = check(vec![s("x"); MAX_EXPECT + 1])
             }),
-            ("solutions[0][1].expect[0]", TooLong, |p| {
-                p.solutions[0][1] = check(vec!["x".repeat(MAX_EXPECT_BYTES + 1)])
+            ("solutions[0].steps[1].expect[0]", TooLong, |p| {
+                p.solutions[0].steps[1] = check(vec!["x".repeat(MAX_EXPECT_BYTES + 1)])
             }),
             ("scope", TooFew, |p| p.scope.clear()),
             ("scope", TooMany, |p| {
@@ -1285,7 +1310,7 @@ mod tests {
             ("scope[0]", NotListed, |p| p.scope[0] = s(".git/hooks")),
             ("scope[0]", NotListed, |p| p.scope[0] = s("a\nb")),
             ("solutions", TooLong, |p| {
-                p.solutions[0] = (0..5)
+                p.solutions[0].steps = (0..5)
                     .map(|i| change(&format!("{i}{}", "a".repeat(MAX_TEXT - 1))))
                     .chain([check(vec![])])
                     .collect();
@@ -1311,7 +1336,10 @@ mod tests {
         }
         let told = |f: &dyn Fn(&mut Members)| {
             let mut args = work().to_args();
-            let ArgValue::Map(check) = &mut list(&mut list(&mut args[2].1)[0])[1] else {
+            let ArgValue::Map(solution) = &mut list(&mut args[2].1)[0] else {
+                panic!("not an object")
+            };
+            let ArgValue::Map(check) = &mut list(&mut solution[0].1)[1] else {
                 panic!("not an object")
             };
             f(check);
@@ -1322,19 +1350,33 @@ mod tests {
         };
         assert_eq!(
             told(&|m| m.retain(|(k, _)| k != b"expect")),
-            "solutions[0][1].expect: is missing; it must be a list of texts the script must print (it may be empty)"
+            "solutions[0].steps[1].expect: is missing; it must be a list of texts the script must print (it may be empty)"
         );
         assert_eq!(
             told(&|m| m.push((b"path".to_vec(), arg("x")))),
-            "solutions[0][1].path: is not a member here; the members of check are kind, run, expect"
+            "solutions[0].steps[1].path: is not a member here; the members of check are kind, run, expect"
         );
         assert_eq!(
             told(&|m| set(m, b"kind", arg("test"))),
-            "solutions[0][1].kind: must be \"read\", \"edit\", \"change\" or \"check\", not \"test\""
+            "solutions[0].steps[1].kind: must be \"read\", \"edit\", \"change\" or \"check\", not \"test\""
         );
         assert_eq!(
             told(&|m| set(m, b"run", ArgValue::Int(1))),
-            "solutions[0][1].run: must be a bash script, as a string"
+            "solutions[0].steps[1].run: must be a bash script, as a string, and a number was sent"
+        );
+        // The two shapes a real model sent in the first probe.
+        let sent = |v: ArgValue| {
+            let mut args = work().to_args();
+            args[2].1 = v;
+            WorkPlan::from_args(&args).unwrap_err().to_string()
+        };
+        assert_eq!(
+            sent(ArgValue::List(vec![ArgValue::List(vec![])])),
+            "solutions[0]: must be { steps: Array<Step> }, and a list was sent"
+        );
+        assert_eq!(
+            sent(arg("[]")),
+            "solutions: must be a list of solutions, and a string was sent"
         );
     }
 
@@ -1349,6 +1391,7 @@ mod tests {
         for decl in [
             WorkPlan::decl(&cfg),
             Order::decl(&cfg),
+            Solution::decl(&cfg),
             Step::decl(&cfg),
             KitTool::decl(&cfg),
             Param::decl(&cfg),

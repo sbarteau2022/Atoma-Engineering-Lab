@@ -122,7 +122,7 @@ pub fn last_checks(solution: &[Step]) -> usize {
 pub fn check_lists(plan: &WorkPlan) -> (Vec<&[Step]>, Vec<usize>) {
     let mut lists: Vec<&[Step]> = Vec::new();
     let of = plan.solutions.iter().map(|s| {
-        let last = &s[last_checks(s)..];
+        let last = &s.steps[last_checks(&s.steps)..];
         lists.iter().position(|l| *l == last).unwrap_or_else(|| {
             lists.push(last);
             lists.len() - 1
@@ -148,7 +148,7 @@ impl WorkCore {
                     let list = of.get(i).copied();
                     Solution {
                         list,
-                        steps: Seq::of(s.len()),
+                        steps: Seq::of(s.steps.len()),
                         again: Seq::of(list.map_or(0, |l| lists[l].len())),
                     }
                 })
@@ -289,7 +289,10 @@ mod tests {
         WorkPlan {
             order,
             scope: vec!["src".into()],
-            solutions: solutions.iter().map(|s| s.to_vec()).collect(),
+            solutions: solutions
+                .iter()
+                .map(|s| om_harness::ir::work_plan::Solution { steps: s.to_vec() })
+                .collect(),
         }
     }
 

@@ -27,10 +27,10 @@ fn greet_plan(word: &str) -> String {
         "plan": {
             "order": "one_at_a_time",
             "scope": ["greeted"],
-            "solutions": [[
+            "solutions": [{"steps": [
                 {"kind": "change", "run": format!("echo \"{word} $ARG_who\" > greeted")},
                 {"kind": "check", "run": "cat greeted", "expect": [word]},
-            ]],
+            ]}],
         },
     })
     .to_string()

@@ -28,16 +28,16 @@ fn work(id: &str, args: Value) -> String {
 }
 
 fn change(find: &str, put: &str, expect: &str) -> Value {
-    json!({"order": "one_at_a_time", "scope": ["n.txt"], "solutions": [[
+    json!({"order": "one_at_a_time", "scope": ["n.txt"], "solutions": [{"steps": [
         {"kind": "edit", "path": "n.txt", "find": find, "put": put},
         {"kind": "check", "run": "cat n.txt", "expect": [expect]},
-    ]]})
+    ]}]})
 }
 
 fn look() -> Value {
     json!({"order": "parallel", "scope": [], "solutions": [
-        [{"kind": "read", "run": "cat n.txt"}],
-        [{"kind": "read", "run": "ls"}],
+        {"steps": [{"kind": "read", "run": "cat n.txt"}]},
+        {"steps": [{"kind": "read", "run": "ls"}]},
     ]})
 }
 
@@ -48,11 +48,11 @@ fn a_run_works_by_typed_plans_and_replays() {
         &work("c1", look()),
         &work(
             "c2",
-            json!({"order": "parallel", "scope": [], "solutions": [[{"kind": "peek", "run": "touch ran-anyway"}]]}),
+            json!({"order": "parallel", "scope": [], "solutions": [{"steps": [{"kind": "peek", "run": "touch ran-anyway"}]}]}),
         ),
         &work(
             "c3",
-            json!({"order": "parallel", "solutions": [[{"kind": "read", "run": "touch ran-anyway"}]]}),
+            json!({"order": "parallel", "solutions": [{"steps": [{"kind": "read", "run": "touch ran-anyway"}]}]}),
         ),
         &work("c4", change("one", "1", "two")),
         "call\tc5\tshell\t{\"script\":\"touch ran-anyway\"}",
@@ -118,8 +118,8 @@ fn a_run_works_by_typed_plans_and_replays() {
         .collect();
     let refused = "\"user\": Not run: a call did not typecheck.\n- ";
     let says = [
-        ("\"tool\": plan 1\npassed: every step passed\n", "== solutions[0][0] read: passed ==\none\n"),
-        (refused, "\"solutions[0][0].kind\": must be \"read\", \"edit\", \"change\" or \"check\", not \"peek\"\n"),
+        ("\"tool\": plan 1\npassed: every step passed\n", "== solutions[0].steps[0] read: passed ==\none\n"),
+        (refused, "\"solutions[0].steps[0].kind\": must be \"read\", \"edit\", \"change\" or \"check\", not \"peek\"\n"),
         (refused, "\"scope\": is missing"),
         ("\"tool\": error: the tool reported an error\nplan 2\nnothing kept", "did not print \"two\""),
         (refused, "\"shell\" is not a tool you have"),
@@ -202,10 +202,10 @@ fn the_children_of_a_dispatch_take_it() {
     let root = d::repo(dir.path());
     let decomp = d::decomposition(dir.path(), &root, d::SLICES);
     let plan = |file: &str, from: &str, to: &str| {
-        json!({"order": "one_at_a_time", "scope": [file], "solutions": [[
+        json!({"order": "one_at_a_time", "scope": [file], "solutions": [{"steps": [
             {"kind": "edit", "path": file, "find": from, "put": to},
             {"kind": "check", "run": format!("cat {file}"), "expect": [to]},
-        ]]})
+        ]}]})
     };
     let child = |plan: Value| vec![work("c1", plan), "finish-call".to_string()];
     let peer = d::RoutedPeer::start(&[
@@ -237,14 +237,14 @@ fn the_children_of_a_dispatch_take_it() {
 #[test]
 fn the_trial_against_the_shell_runs_the_cells_it_names() {
     let start = "pub fn a() -> u32 {\n    1\n}\n";
-    let edit = json!({"order": "one_at_a_time", "scope": ["src"], "solutions": [[
+    let edit = json!({"order": "one_at_a_time", "scope": ["src"], "solutions": [{"steps": [
         {"kind": "edit", "path": "src/a.rs", "find": "    1\n", "put": "    10\n"},
         {"kind": "check", "run": "grep 10 src/a.rs", "expect": ["10"]},
-    ]]});
+    ]}]});
     let shell = json!({"script": "sed -i s/1/10/ src/a.rs"});
-    let again = json!({"order": "one_at_a_time", "scope": [], "solutions": [[
+    let again = json!({"order": "one_at_a_time", "scope": [], "solutions": [{"steps": [
         {"kind": "check", "run": "grep 10 src/a.rs", "expect": []},
-    ]]});
+    ]}]});
     let plans = [
         work("c1", json!({"solutions": edit["solutions"]})),
         work("c2", edit),

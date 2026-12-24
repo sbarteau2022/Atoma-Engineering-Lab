@@ -353,7 +353,7 @@ impl Call<'_> {
     }
 
     fn has(&self, kind: impl Fn(&Step) -> bool) -> bool {
-        self.plan.solutions.iter().flatten().any(kind)
+        self.plan.steps().any(kind)
     }
 
     fn look_plan(&self, start: &Tree) -> Result<(bool, String), Fault> {
@@ -527,7 +527,7 @@ impl Call<'_> {
     /// The solution and step an id is about. A list of last checks is that of
     /// the first solution that has it.
     fn place(&self, id: StepId) -> (usize, usize) {
-        let last = |s: usize, check| (s, last_checks(&self.plan.solutions[s]) + check);
+        let last = |s: usize, check| (s, last_checks(&self.plan.solutions[s].steps) + check);
         match id {
             StepId::Step { solution, step } => (solution, step),
             StepId::Again { solution, check } => last(solution, check),
@@ -545,8 +545,8 @@ impl Call<'_> {
             StepId::Untouched { .. } => " on the untouched workspace",
             StepId::Again { .. } => " run again alone",
         };
-        let kind = self.plan.solutions[s][t].kind();
-        format!("solutions[{s}][{t}] {kind}{how}")
+        let kind = self.plan.solutions[s].steps[t].kind();
+        format!("solutions[{s}].steps[{t}] {kind}{how}")
     }
 
     // ------------------------------------------------------------- a step
@@ -554,7 +554,7 @@ impl Call<'_> {
     /// Runs one step. An `Err` is a fault of the harness.
     fn step(&self, id: StepId, lane: &mut Lane, start: &Tree) -> Result<Did, Fault> {
         let (s, t) = self.place(id);
-        let did = match &self.plan.solutions[s][t] {
+        let did = match &self.plan.solutions[s].steps[t] {
             Step::Read { run } => self.look(s, run, lane),
             Step::Check { run, expect } => self.check(id, run, expect, lane, start),
             Step::Edit { path, find, put } => self
@@ -578,10 +578,13 @@ impl Call<'_> {
         // Copies nothing needs any more go now, not at the end of the call.
         let checks = match id {
             StepId::Untouched { list, .. } => self.lists[list].len(),
-            _ => self.plan.solutions[s].len() - last_checks(&self.plan.solutions[s]),
+            _ => {
+                let steps = &self.plan.solutions[s].steps;
+                steps.len() - last_checks(steps)
+            }
         };
         let ended = match id {
-            StepId::Step { step, .. } => step + 1 == self.plan.solutions[s].len(),
+            StepId::Step { step, .. } => step + 1 == self.plan.solutions[s].steps.len(),
             StepId::Untouched { check, .. } | StepId::Again { check, .. } => check + 1 == checks,
         };
         if did.end != End::Passed || ended {
@@ -843,7 +846,7 @@ impl Call<'_> {
         let (s, t) = self.place(id);
         let mut before = VecDeque::new();
         let results = self.results();
-        for step in &self.plan.solutions[s][t..] {
+        for step in &self.plan.solutions[s].steps[t..] {
             let (run, expect) = match step {
                 Step::Check { run, expect } => (run, expect),
                 Step::Read { .. } => continue,
@@ -1082,9 +1085,9 @@ impl Call<'_> {
         let shown: Vec<(StepId, &Did, String)> = dids
             .iter()
             .filter(|(id, did)| match id {
-                StepId::Step { solution, step } => {
-                    self.plan.solutions[*solution][*step].script().is_some()
-                }
+                StepId::Step { solution, step } => self.plan.solutions[*solution].steps[*step]
+                    .script()
+                    .is_some(),
                 StepId::Again { .. } => did.end != End::Passed,
                 StepId::Untouched { list, .. } => {
                     let has = |s: usize| self.of[s] == *list && fates[s] == Fate::ProvesNothing;
