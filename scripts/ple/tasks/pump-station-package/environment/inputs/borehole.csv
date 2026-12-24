@@ -1,0 +1,6 @@
+top_m,bottom_m,soil,unit_weight_kN_m3,cu_kPa,e0,Cc,Cr,OCR
+0,1.2,made ground,18.0,,,,,
+1.2,3.1,firm clay,18.8,62,0.86,0.24,0.045,3.0
+3.1,4.7,soft to firm clay,17.9,41,1.05,0.34,0.06,1.6
+4.7,8.3,stiff clay,19.4,95,0.71,0.18,0.03,4.0
+8.3,12.4,very stiff clay,20.1,150,0.58,0.13,0.02,6.0

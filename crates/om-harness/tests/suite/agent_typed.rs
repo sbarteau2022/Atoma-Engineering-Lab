@@ -17,7 +17,9 @@ use om_harness::ir::harness_loop::{
     LoopPlan, LoopPlanParts, Message, NativeCall, NoticeRole, SchemaWhy, StopReason, ToolDecl,
     ToolTarget,
 };
-use om_harness::ir::work_plan::{decode_args, Class, WorkForm, WorkPlan};
+use om_harness::ir::work_plan::{
+    decode_args, Class, Order, Solution, Step, WorkForm, WorkPlan, DRAFT, MAX_PATH,
+};
 use om_harness::{run_loop, LoopLog, LoopRun};
 
 fn typed_parts(prefix_stable: bool) -> LoopPlanParts {
@@ -89,6 +91,27 @@ fn a_call_that_misses_its_type_is_never_run_counted_or_kept() {
             broken("bad", "shell", r#"["touch ran"]"#, ArgFault::NotObject),
             CallRefusal::ArgsMalformed(ArgFault::NotObject),
             "\"shell\": the arguments are JSON but not an object",
+        ),
+        (
+            broken(
+                "bad",
+                "shell",
+                "<function=shell>touch ran",
+                ArgFault::NotInForm,
+            ),
+            CallRefusal::ArgsMalformed(ArgFault::NotInForm),
+            "- a tool call was opened and does not keep to its form",
+        ),
+        // Its name may not have been read either.
+        (
+            broken(
+                "bad",
+                "<tool_call>",
+                "<tool_call>touch ran",
+                ArgFault::NotInForm,
+            ),
+            CallRefusal::ArgsMalformed(ArgFault::NotInForm),
+            "- a tool call was opened and does not keep to its form",
         ),
         (
             native("bad", "nosuch", &[("script", s("touch ran"))]),
@@ -543,4 +566,34 @@ fn a_work_tool_needs_typed_calls_and_its_own_parameters() {
         let back = LoopPlan::decode(&bytes).unwrap();
         assert_eq!((back.encode(), &back), (bytes, &plan));
     }
+}
+
+/// What the gate passes the executor can read: a path of a kit's draft is
+/// measured without the draft's name, so its bytes are longer than a path's
+/// limit.
+#[test]
+fn a_plan_the_gate_passes_is_read_back_at_the_longest_draft_path() {
+    let long = |n: usize| format!("{DRAFT}/{}", "a".repeat(n));
+    let plan = |path: String| WorkPlan {
+        order: Order::OneAtATime,
+        scope: vec![path.clone()],
+        solutions: vec![Solution {
+            steps: vec![
+                Step::Edit {
+                    path,
+                    find: String::new(),
+                    put: "new".to_string(),
+                },
+                Step::Check {
+                    run: "test -s x".to_string(),
+                    expect: Vec::new(),
+                },
+            ],
+        }],
+    };
+    let longest = plan(long(MAX_PATH));
+    assert_eq!(longest.check(), Ok(Class::Change));
+    assert_eq!(WorkPlan::decode(&longest.encode()).unwrap(), longest);
+    let e = plan(long(MAX_PATH + 1)).check().unwrap_err();
+    assert_eq!(e.why, SchemaWhy::TooLong);
 }

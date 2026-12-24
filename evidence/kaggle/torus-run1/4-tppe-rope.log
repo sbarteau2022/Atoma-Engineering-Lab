@@ -1,0 +1,4 @@
+Device(gpu, 0)
+{"arm": "rope", "text": "ONE_MIND.md", "layers": 6, "tokens": 1023, "loss": 2.443140813022169, "first": 3.2455746958009986, "second": 0.09190586671028399}
+{"arm": "rope", "text": "harness_loop.rs", "layers": 6, "tokens": 1023, "loss": 3.395901979788196, "first": 4.159267873697686, "second": 0.031192987985600464}
+{"arm": "rope", "text": "raw.jsonl", "layers": 6, "tokens": 1023, "loss": 0.5778529218642633, "first": 0.8329603864317267, "second": 0.01718679392015664}

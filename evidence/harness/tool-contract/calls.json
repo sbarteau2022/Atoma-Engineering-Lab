@@ -1,0 +1,519 @@
+[
+ {
+  "exchange": "000005",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la && ls crates/om-freeze/tests 2>/dev/null; ls crates/om-freeze/src 2>/dev/null"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "find . -maxdepth 3 -type d | head -50"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000006",
+  "args": {
+   "order": "one_at_a_time",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la && find . -maxdepth 2 -type d | head -50"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000007",
+  "args": {
+   "order": "one_at_a_time",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la"
+      },
+      {
+       "kind": "read",
+       "run": "find . -maxdepth 2 -type d | head -50"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000008",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la && git log --oneline -5 2>/dev/null | head -20"
+      },
+      {
+       "kind": "read",
+       "run": "find . -maxdepth 2 -type d | head -50"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000009",
+  "args": {
+   "order": "one_at_a_time",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la && ls -la crates/om-regulator/tests/ 2>/dev/null || echo 'no tests dir'"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000031",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "grep -rn \"chunk_ends\" --include=*.rs . | head -50"
+      },
+      {
+       "kind": "read",
+       "run": "grep -rn \"pub fn check_tiling\" --include=*.rs ."
+      },
+      {
+       "kind": "read",
+       "run": "ls crates/om-dag/src/"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cargo test -p om-dag chunk:: 2>&1 | tail -30"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cargo test -p om-dag chunk:: 2>&1 | tail -30"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000034",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la && ls crates/om-freeze/tests 2>/dev/null"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "find . -maxdepth 2 -type d | head -50"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls crates/om-freeze/src 2>/dev/null"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cat crates/om-freeze/tests/claims.rs 2>/dev/null"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cat crates/om-freeze/tests/doc.rs 2>/dev/null"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000036",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la"
+      },
+      {
+       "kind": "read",
+       "run": "find . -type f -name '*.rs' | head -50"
+      },
+      {
+       "kind": "read",
+       "run": "cat crates/om-freeze/tests/claims.rs"
+      },
+      {
+       "kind": "read",
+       "run": "cat crates/om-freeze/tests/doc.rs"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000048",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la",
+       "path": "."
+      },
+      {
+       "kind": "read",
+       "run": "ls -la crates/om-regulator/tests/",
+       "path": "."
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000049",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "ls -la"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "find . -name '*.rs' | head -50"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000050",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cat crates/om-regulator/tests/retired.rs"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000051",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "find crates/om-regulator -type f | head -50"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cat crates/om-regulator/Cargo.toml"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000052",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cat crates/om-regulator/src/observe.rs"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cat crates/om-regulator/src/regulator.rs"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000053",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '1,200p' crates/om-regulator/src/regulator.rs"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '200,400p' crates/om-regulator/src/regulator.rs"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000054",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "cat crates/om-regulator/src/retired.rs"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000055",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "grep -rn 'NoSurprise' crates/om-ir/src/ | head -30"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "grep -rn 'Surprise' crates/om-ir/src/regulator.rs | head -40"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000056",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '1300,1340p' crates/om-ir/src/regulator.rs"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '1700,1750p' crates/om-ir/src/regulator.rs"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '1550,1580p' crates/om-ir/src/regulator.rs"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '2290,2380p' crates/om-ir/src/regulator.rs"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000059",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "grep -rn 'from_regulator' crates/om-torus/src/ | head -20"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "grep -rn 'NoSurprise' crates/om-torus/src/ | head -20"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '1540,1580p' crates/om-ir/src/regulator.rs"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '1720,1740p' crates/om-ir/src/regulator.rs"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "exchange": "000060",
+  "args": {
+   "order": "parallel",
+   "scope": [],
+   "solutions": [
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '320,380p' crates/om-torus/src/ledger.rs"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '1,60p' crates/om-torus/src/ledger.rs"
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "kind": "read",
+       "run": "sed -n '750,780p' crates/om-torus/src/ledger.rs"
+      }
+     ]
+    }
+   ]
+  }
+ }
+]

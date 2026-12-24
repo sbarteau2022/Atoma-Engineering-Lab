@@ -1,0 +1,182 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "finish",
+   "description": "End the task. Call it alone, after you have seen the results you need. Each call is an attempt at the check; if the check finds faults you are shown them and the task goes on. A later attempt names the attempt it answers, what caused that one to fail and what it changes; the same approach twice is refused.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "answers": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000,
+      "description": "The number of the attempt this one answers, from 1; 0 for the first attempt."
+     },
+     "cause": {
+      "type": "string",
+      "maxLength": 4096,
+      "description": "What made the answered attempt fail, and where. Anything for the first attempt."
+     },
+     "changes": {
+      "type": "string",
+      "maxLength": 4096,
+      "description": "What this attempt does differently from the one it answers. Anything for the first attempt."
+     },
+     "summary": {
+      "type": "string",
+      "maxLength": 8192,
+      "description": "What you changed and why the test command should now pass. It is not what is checked: the test command is."
+     }
+    },
+    "required": [
+     "answers",
+     "cause",
+     "changes"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "file_read",
+   "description": "Read a file of the workspace, by its path relative to the workspace root. Give first and last to read only those lines, from 1. The result names the file's key; the same path at the same commit with the same bytes has the same key.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "first": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576,
+      "description": "The first line to show, from 1. Leave it out to start at the first line."
+     },
+     "last": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576,
+      "description": "The last line to show. Leave it out to end at the last line."
+     },
+     "path": {
+      "type": "string",
+      "maxLength": 4096,
+      "description": "The path relative to the workspace root, components separated by /."
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "additionalProperties": false
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "work",
+   "description": "Run a typed work plan. The arguments are one WorkPlan, whose type and gates the system message gives; a call that is not one does not run. A call has 600 seconds, shared evenly by its solutions and the runs of their checks before and after.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "order": {
+      "type": "string",
+      "enum": [
+       "one_at_a_time",
+       "parallel"
+      ],
+      "description": "one after another until one is kept, or all at once"
+     },
+     "scope": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "maxLength": 256
+      },
+      "minItems": 0,
+      "maxItems": 32,
+      "description": "files and directories the plan may change; empty when it changes none"
+     },
+     "solutions": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "steps": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "expect": {
+            "type": "array",
+            "items": {
+             "type": "string",
+             "maxLength": 256
+            },
+            "minItems": 0,
+            "maxItems": 8,
+            "description": "check only: texts it must print; may be empty"
+           },
+           "find": {
+            "type": "string",
+            "maxLength": 16384,
+            "description": "edit only: text that occurs once in the file; empty to make a new file"
+           },
+           "kind": {
+            "type": "string",
+            "enum": [
+             "read",
+             "edit",
+             "change",
+             "check"
+            ],
+            "description": "read, edit, change or check"
+           },
+           "path": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "edit only: the file"
+           },
+           "put": {
+            "type": "string",
+            "maxLength": 16384,
+            "description": "edit only: what replaces it"
+           },
+           "run": {
+            "type": "string",
+            "maxLength": 16384,
+            "description": "every kind but edit: a bash script"
+           }
+          },
+          "required": [
+           "kind"
+          ],
+          "additionalProperties": false,
+          "description": "one step"
+         },
+         "minItems": 1,
+         "maxItems": 8,
+         "description": "run in this order"
+        }
+       },
+       "required": [
+        "steps"
+       ],
+       "additionalProperties": false,
+       "description": "one solution"
+      },
+      "minItems": 1,
+      "maxItems": 4,
+      "description": "best first; the first that passes is kept"
+     }
+    },
+    "required": [
+     "order",
+     "scope",
+     "solutions"
+    ],
+    "additionalProperties": false
+   }
+  }
+ }
+]
