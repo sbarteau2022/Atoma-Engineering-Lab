@@ -22,6 +22,19 @@ E2. Killed. 99th percentile of the first token, 2 GB, 8 sessions at once: 5.095 
     Seen on the way: with nothing kept on disk the same number is 26.5 s. The restore points om-drive has (opt-in) are
     worth 5.2 times at 2 GB in this replay, and nothing at 4 GB, where all fits. That is a replay with a stated disk speed, not a
     measurement of the server; it is a reason to settle what keeps them opt-in.
+E3. Killed at 8 rows, holds to 4 (e3-fixed-conv-t4.txt; Kaggle T4, 100 steps, stock mlx-lm model).
+      rows   rows that differ from the row alone   step time, ms        fixed over
+             stock        fixed                    stock      fixed     stock
+        1    0 of 1       0 of 1                    17.2       18.0      1.05
+        2    1 of 2       0 of 2                    25.2       24.8      0.98
+        4    1 of 4       0 of 4                    44.8       43.4      0.97
+        8    8 of 8       8 of 8                   628.7      625.5      1.00
+    To 4 rows one convolution with a fixed sum order is all it takes, and it costs nothing. At 8 rows every row of every
+    step differs in both arms, so a second operation depends on the batch there, and the same step takes 14 times the
+    4-row one. rowops-run1 stopped at 4 rows and could not see it. A quantized product that moves to another kernel at 8
+    rows would explain both; that is a guess, nothing here names the operation.
+    What follows: no change in this crate. Row equality on this chip may be claimed to 4 rows, not further, and
+    a T4 should not be given passes of 8 rows on MLX's own kernels. Both belong to om-engine-sys, whose audit is next.
 E4. Killed as written: 284 of 302 fields equal, and all were asked (e4-derive.txt). The one field that misses, on each of the 18
     recurrent layers, is the size of the state: 286,720 derived, 262,144 + 18,432 = 280,576 ours. The reference keeps the
     last 4 inputs of its convolution where 3 are ever read, so watching what a model stores gives what it stores, not what it
