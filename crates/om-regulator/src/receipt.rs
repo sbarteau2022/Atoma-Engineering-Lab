@@ -221,15 +221,32 @@ impl RegulatorLog {
         Ok(())
     }
 
-    /// The log file bytes (see the module documentation).
+    /// The log file bytes (see the module documentation): the header, then
+    /// every frame. Equal to `encode_header()` followed by `encode_frames(0)`.
     pub fn encode(&self) -> Vec<u8> {
+        let mut out = self.encode_header();
+        out.extend_from_slice(&self.encode_frames(0));
+        out
+    }
+
+    /// The file's header alone (magic, version, policy): what a log written
+    /// as it grows starts with.
+    pub fn encode_header(&self) -> Vec<u8> {
         let policy = self.policy.encode();
         let mut out = Vec::new();
         out.extend_from_slice(LOG_MAGIC);
         out.extend_from_slice(&LOG_VERSION.to_le_bytes());
         out.extend_from_slice(&(policy.len() as u16).to_le_bytes());
         out.extend_from_slice(&policy);
-        for receipt in &self.receipts {
+        out
+    }
+
+    /// The frames of receipts `from..`, as they stand in the file; empty
+    /// when `from` is at or past the end. Appended after the frames a file
+    /// already holds, they make it the file [`RegulatorLog::encode`] writes.
+    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for receipt in self.receipts.iter().skip(from) {
             let body = receipt.body.encode();
             out.extend_from_slice(&(body.len() as u32).to_le_bytes());
             out.extend_from_slice(&body);

@@ -45,9 +45,9 @@
 //! option the plan this recorder builds is fixed and small: the tool
 //! `finish` and one tool, `shell`, which runs
 //! `/bin/bash -o pipefail -c <script>` (`om_harness_model::shell` says why) with an empty environment but
-//! `PATH` in a scratch directory (`DIR/work`). `shell` is declared
-//! **unconfined** (contract C102 a): it is a real shell, not a sandbox, so run
-//! the recorder only where a model with a shell is acceptable. The token
+//! `PATH` in a scratch directory (`DIR/work`). It is confined in two layers
+//! (finding H-05; `executor_lines` says each, and `run.txt` states both), so
+//! run the recorder only where a model with such a shell is acceptable. The token
 //! ceiling must be stated, a number or explicitly unlimited (C50 b). The
 //! endpoint's context window comes from `--context-window` or from the
 //! endpoint's `/v1/models`, where `om-server` reports it; the run does not
@@ -776,6 +776,9 @@ struct Args {
     /// `--unjailed-shell` (finding F-C1): the shell runs unconfined, with the
     /// system message and tool description of before.
     unjailed_shell: bool,
+    /// `--unsupervised-shell` (finding H-04): a call ends only the shell's
+    /// own process, as before; what it started may outlive the call.
+    unsupervised_shell: bool,
     /// `--shell-read PATH`: read, list and execute under PATH in the jail.
     shell_read: Vec<PathBuf>,
     /// `--shell-write PATH`: every right under PATH in the jail.
@@ -956,7 +959,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--unsupervised-shell] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
@@ -973,6 +976,7 @@ fn usage(why: &str) -> ExitCode {
          --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte but for the shell tool\n  \
          --pre-pipefail-shell       the shell tool of before, /bin/sh -c: a check piped into another command reads as a pass\n  \
          --unjailed-shell           the shell of before 2026-12-23: not confined to the run's workspace, with the system message and description of before\n  \
+         --unsupervised-shell       a shell call ends only the shell's own process, as before 2026-12-23: what the script started may outlive the call\n  \
          --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
          --shell-write PATH         the jailed shell may also change files under PATH (absolute; repeatable)\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
@@ -1035,6 +1039,7 @@ fn parse_args() -> Result<Args, String> {
     let mut pre_live_plan = false;
     let mut pre_pipefail_shell = false;
     let mut unjailed_shell = false;
+    let mut unsupervised_shell = false;
     let mut shell_read: Vec<PathBuf> = Vec::new();
     let mut shell_write: Vec<PathBuf> = Vec::new();
     let mut summary_grace_seconds: Option<u64> = None;
@@ -1187,6 +1192,7 @@ fn parse_args() -> Result<Args, String> {
             "--pre-live-plan" => pre_live_plan = true,
             "--pre-pipefail-shell" => pre_pipefail_shell = true,
             "--unjailed-shell" => unjailed_shell = true,
+            "--unsupervised-shell" => unsupervised_shell = true,
             "--shell-read" => shell_read.push(PathBuf::from(value("--shell-read")?)),
             "--shell-write" => shell_write.push(PathBuf::from(value("--shell-write")?)),
             "--summary-grace-seconds" => {
@@ -1537,7 +1543,10 @@ fn parse_args() -> Result<Args, String> {
             legacy_history,
             pre_live_plan,
             pre_pipefail_shell,
-            shell_jail_flags: unjailed_shell || !shell_read.is_empty() || !shell_write.is_empty(),
+            shell_jail_flags: unjailed_shell
+                || unsupervised_shell
+                || !shell_read.is_empty()
+                || !shell_write.is_empty(),
         })?;
     }
     if unjailed_shell && !(shell_read.is_empty() && shell_write.is_empty()) {
@@ -1666,6 +1675,7 @@ fn parse_args() -> Result<Args, String> {
         no_builtin_tools,
         pre_pipefail_shell,
         unjailed_shell,
+        unsupervised_shell,
         shell_read,
         shell_write,
         read_before_end,
@@ -1706,7 +1716,8 @@ struct NoBuiltinFlags {
     legacy_history: bool,
     pre_live_plan: bool,
     pre_pipefail_shell: bool,
-    /// `--unjailed-shell`, `--shell-read` or `--shell-write`.
+    /// `--unjailed-shell`, `--unsupervised-shell`, `--shell-read` or
+    /// `--shell-write`.
     shell_jail_flags: bool,
 }
 
@@ -1751,7 +1762,7 @@ fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
     }
     if f.shell_jail_flags {
         return Err(
-            "--no-builtin-tools and --unjailed-shell/--shell-read/--shell-write: the options confine the shell, and the plan would offer none"
+            "--no-builtin-tools and --unjailed-shell/--unsupervised-shell/--shell-read/--shell-write: the options confine the shell, and the plan would offer none"
                 .to_string(),
         );
     }
@@ -2554,16 +2565,51 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
 }
 
 /// Packet DISPATCH-ID: the `run.txt` line of a shell executor whose identity
-/// binds a label. Empty without `--executor-label`, so such a run's
-/// `run.txt` is the build before's.
+/// binds a label (empty without `--executor-label`); and finding H-05: the
+/// `shell-confinement:` line, both layers of the shell's confinement, for
+/// every run whose engine holds the shell executor.
+///
+/// The two layers (audit finding H-05, 2026-12-23):
+/// - **The plan's argument layer** (`ProcessTool::confinement`, contract
+///   C102 a) is `Unconfined`: the plan filters no argument of the script.
+///   This is a statement about the plan only; it says nothing about the
+///   operating system.
+/// - **The executor's operating-system layer** is a Landlock jail by default
+///   (`om_harness_model::shell`, `om-jail`): the script can change files only
+///   in `DIR/work` and `DIR/shell-tmp`, read the system directories, and
+///   nothing else. `--unjailed-shell` runs it with no jail, as before
+///   2026-12-23. Each command's process tree (the group it leads and every
+///   descendant seen) is ended and checked gone when its call ends
+///   (`om_jail::tree`, finding H-04); `--unsupervised-shell` ends only the
+///   shell's own process, as before. The executor's identity binds both
+///   choices (schemes `om-harness-process-executor-jail-v1` and `-tree-v1`).
+///
+/// The jail limits files, not the network or signals (`om-jail` says what
+/// Landlock does not govern).
 fn executor_lines(args: &Args) -> String {
-    match &args.executor_label {
+    let mut out = match &args.executor_label {
         None => String::new(),
         Some(label) => format!(
             "executor: scheme={} label={label} (the identity binds the label, not the scratch directory's path)\n",
             om_harness::PROCESS_EXECUTOR_LABEL_SCHEME
         ),
+    };
+    if !args.no_executor && !args.no_builtin_tools {
+        out.push_str(&format!(
+            "shell-confinement: plan-arguments=unconfined os={} process-tree={}\n",
+            if args.unjailed_shell {
+                "none (--unjailed-shell)"
+            } else {
+                "landlock-jail"
+            },
+            if args.unsupervised_shell {
+                "unsupervised (--unsupervised-shell)"
+            } else {
+                "ended-with-each-call"
+            },
+        ));
     }
+    out
 }
 
 /// Packet HAR-SUITE-TOOLS: the `run.txt` line of a run under
@@ -2974,6 +3020,12 @@ fn run(args: Args) -> Result<(), String> {
                 args.shell_write.len(),
             );
             executor.jailed(jail).map_err(|e| e.to_string())?
+        };
+        // Finding H-04: each call's process tree ends with the call.
+        let executor = if args.unsupervised_shell {
+            executor
+        } else {
+            executor.supervised().map_err(|e| e.to_string())?
         };
         let engine = Engine::with_executor(executor);
         match mcp_executor {

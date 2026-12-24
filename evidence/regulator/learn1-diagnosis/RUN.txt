@@ -1,0 +1,16 @@
+Diagnosis of R-053 (PR-REG-LEARN-1 stage 1): why the regulator arms keep drafting where drafting loses.
+EXPLORATORY. Run 2026-12-23 ~22:10Z, after the TEST replies had been read for R-053. Not a preregistered result, not a ledger row.
+Commit: branch claude/project-thread-7psh64 on main c8267477. Machine: cloud container, Linux x86_64, 4 cores, rustc 1.97.0. A count; nothing timed.
+Command: scripts/bench/update_rule_diag.sh evidence/regulator/learn1-diagnosis/diag.out   (full git history; about 14 minutes)
+Arms printed on DIAG lines: W, H0, H are the frozen arms (their steps per token equal R-053's, line for line).
+  Wc, H0c, Hc: the same beliefs, choosing by cost alone (information term ignored).
+  Wv, H0v, Hv: information credited at K * dV(L) * tokens per step at the belief in force, K = 50. H0k: K = 1/leak of the acting candidate.
+Counters: decisions (positions with a proposal), length chosen, drafts that cost alone would refuse ("explore") and the rest
+("exploit") with their excess steps per TEST token (T(L) - (1 + accepted)), belief mean at a draft, share of drafts whose first
+token was accepted, and drafts by their index in the stream (8 = eighth or later).
+The variant arms choose in f64 outside regulator.decide; observe, release and replay are the regulator's.
+Second run from the committed script: byte-identical output.
+
+voi-lines.out (2026-12-23 ~22:45Z, same branch, before PR-REG-VOI-1 was frozen): the same command with OM_VOI_PREREG=1 in the
+environment, on the SAME already-read replies. It adds the "J12" lines that PR-REG-VOI-1's reader takes (V = H0k, V0 = H0v).
+With those lines removed the file is byte-identical to diag.out. Exploratory, disclosed in the block; not its workload.

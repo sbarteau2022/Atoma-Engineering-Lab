@@ -1,0 +1,69 @@
+om-loop arms results v1
+cell nudges coordinator tasks passed tokens passed_per_mtok tokens_per_task redesigns redesign_then_pass own_stop_failing no_record
+task-set sha256=070c213a7e9617d5ca8e95d9adb8b2260a44d687d4abc761e7923002f60a3cf2 tasks=10
+C0-off off none 10 5 7692113 0.650 769211 0 0 0 0
+C0-on on - not run: the card asks for nudges with no redesign, and this build's coordinated plan (version 19) turns an order and its own stall limit into redesigns; no plan has nudges alone
+C1-off off none 10 5 7621850 0.656 762185 0 0 0 0
+C1-on on none 10 6 8436909 0.711 843690 0 0 0 0
+C2-off off rule(head=9fbd23be1830fe746c4bc0ae64abc14f159c461d942db444a18a8c860110d781,sent=2,took=10) 10 5 10272545 0.486 1027254 0 0 0 0
+C2-on on rule(head=edbf649437073dedfce8edde6006beb5b02a850cc73ea709310a30d77b6adddd,sent=5,took=10) 10 4 7715367 0.518 771536 2 0 0 0
+run C0-off dag-chunk-page-edges exit=0 passed=yes tokens=104687 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off freeze-claims-table exit=0 passed=no tokens=165975 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off freeze-wiring-fixed-point exit=0 passed=no tokens=124832 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off harness-wall-cut-clock exit=0 passed=no tokens=2181675 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off intel-attention-facts exit=0 passed=yes tokens=936004 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off regulator-negative-terms exit=0 passed=yes tokens=1813258 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off regulator-out-of-plan-sizes exit=0 passed=yes tokens=606077 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off regulator-surprise-out-of-range exit=0 passed=yes tokens=666940 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off sched-admit-after-preempt exit=0 passed=no tokens=846520 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C0-off torus-hold-q32-range exit=0 passed=no tokens=246145 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off dag-chunk-page-edges exit=0 passed=yes tokens=48954 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off freeze-claims-table exit=0 passed=no tokens=107375 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off freeze-wiring-fixed-point exit=0 passed=no tokens=152569 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off harness-wall-cut-clock exit=0 passed=yes tokens=706644 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off intel-attention-facts exit=0 passed=yes tokens=481710 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off regulator-negative-terms exit=0 passed=no tokens=3240832 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off regulator-out-of-plan-sizes exit=0 passed=yes tokens=929505 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off regulator-surprise-out-of-range exit=0 passed=yes tokens=1031842 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off sched-admit-after-preempt exit=0 passed=no tokens=665450 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-off torus-hold-q32-range exit=0 passed=no tokens=256969 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on dag-chunk-page-edges exit=0 passed=yes tokens=119696 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on freeze-claims-table exit=0 passed=no tokens=190432 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on freeze-wiring-fixed-point exit=0 passed=no tokens=130083 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on harness-wall-cut-clock exit=0 passed=no tokens=1973209 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on intel-attention-facts exit=0 passed=yes tokens=315510 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on regulator-negative-terms exit=0 passed=yes tokens=833256 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on regulator-out-of-plan-sizes exit=0 passed=yes tokens=1683189 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on regulator-surprise-out-of-range exit=0 passed=yes tokens=1527980 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on sched-admit-after-preempt exit=0 passed=no tokens=1313368 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C1-on torus-hold-q32-range exit=0 passed=yes tokens=350186 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off dag-chunk-page-edges exit=0 passed=yes tokens=121382 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off freeze-claims-table exit=0 passed=no tokens=199548 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off freeze-wiring-fixed-point exit=0 passed=no tokens=708912 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off harness-wall-cut-clock exit=0 passed=yes tokens=994848 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off intel-attention-facts exit=0 passed=yes tokens=533320 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off regulator-negative-terms exit=0 passed=no tokens=3250046 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off regulator-out-of-plan-sizes exit=0 passed=yes tokens=1200311 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off regulator-surprise-out-of-range exit=0 passed=yes tokens=1249612 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off sched-admit-after-preempt exit=0 passed=no tokens=1634855 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-off torus-hold-q32-range exit=0 passed=no tokens=379711 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-on dag-chunk-page-edges exit=0 passed=yes tokens=139269 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-on freeze-claims-table exit=0 passed=no tokens=257700 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-on freeze-wiring-fixed-point exit=0 passed=no tokens=168167 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-on harness-wall-cut-clock exit=0 passed=no tokens=1409824 redesigns=1 redesign_then_pass=0 own_stop_failing=no
+run C2-on intel-attention-facts exit=0 passed=yes tokens=720988 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-on regulator-negative-terms exit=0 passed=yes tokens=1342742 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-on regulator-out-of-plan-sizes exit=0 passed=no tokens=1289732 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-on regulator-surprise-out-of-range exit=0 passed=yes tokens=1261822 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+run C2-on sched-admit-after-preempt exit=0 passed=no tokens=735892 redesigns=1 redesign_then_pass=0 own_stop_failing=no
+run C2-on torus-hold-q32-range exit=0 passed=no tokens=389231 redesigns=0 redesign_then_pass=0 own_stop_failing=no
+start dag-chunk-page-edges tree=f65fbb9566e8236554175b3d5311b9bd8a2b5429a427550f3d199d9010e320bb gate=95d3e0ffd7500cd2be9f4309a3e7285619d500ce2c8406060c8876e6a3fc9ac6
+start freeze-claims-table tree=db07e69256c5f214fe0cc4096b30edce95dcb2ba34c1406887352c329863c92b gate=435be44e38895e33975a490403227e42f89b568737407317ea82ea9ee507e2c6
+start freeze-wiring-fixed-point tree=e0ab8e8cba1acb64567c9bdd1e9b1b82e6e3fb0b70334fd0a5b0cd5c8f90f866 gate=090169d0c514a5ec85f413448ddd98efb8a61dbee3aee88635903fc2f34a9e5c
+start harness-wall-cut-clock tree=bc46473cc4d5dbd3ce38e819394f01080f93a6cea35998ec4cc51e0b6c7fb912 gate=d889b8343b15b6bfa8fb087b914ef192d9edd5ce8060bf3572083aa2b1bfc41f
+start intel-attention-facts tree=369b7f785b1393df2c045f1dc03500459e4d8d4d5b24f12107425adf1135a54a gate=9332d32e3dc9b924f20469f7b2c738267edc7c7b7109866a55b552eb00ce65b8
+start regulator-negative-terms tree=01eb43cf663d2ba72cf7a21e2e02d2cf26a1ab30efcf54bf0469dff7c95943ed gate=d1ecbd58233353c93a4337c0940fe6a4ef8c2554106e34420ccdc4aea1214a80
+start regulator-out-of-plan-sizes tree=b4da9cca1f33359a402dea9de65ae9cb5eb74ebf610bd9d9cb0fa04cd73b5907 gate=104910210b8a91be6946bff33d0694297e04c4373b1308a7e82a7cfafaadaa9f
+start regulator-surprise-out-of-range tree=60b7201f15a593fa8389f52d0578963bc89cf34307b025fef2e9b328073bd91a gate=df1dde0bf68d2eaf31dbc03941e2ca624b253849893e3821b83ee8fa21e11303
+start sched-admit-after-preempt tree=cce499bd4644f19ef53862d0f7bc58abd120666efa88b113d5c5af5795dddc82 gate=8b92e6167cd548f92b516dd1c7e31d98e2e6ae4dca40d38e607e34204db7baf0
+start torus-hold-q32-range tree=a76538bd0d0ec97a01fb7ccdd7e9851a7e3401e207978c8804110039f819ced2 gate=0d6345a26f926c41bb2cddc507f5cbc3ec1fc880697252f82c7116d850ded64e

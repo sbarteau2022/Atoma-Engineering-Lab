@@ -46,6 +46,10 @@ use std::collections::BTreeMap;
 /// A proposal the coordinator took, in the order taken.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposalSeen {
+    /// Its arrival rank (finding H-02): the proposals of one epoch of
+    /// concurrent arrivals share a rank, and a later epoch has a larger
+    /// one. A proposal taken outside any epoch has a rank of its own.
+    pub rank: u64,
     pub agent: Vec<u8>,
     /// The digest of the message that carried it.
     pub message: Digest32,
@@ -82,8 +86,14 @@ pub struct Precedent {
     pub failed: FailedWith,
 }
 
-/// The first earlier proposal by another agent of `approach` for `goal`
-/// that then failed, in the order taken.
+/// The precedent for a proposal of `agent` with this goal and approach:
+/// a proposal of another agent in `history` with the same goal and
+/// approach whose failure `history` or `closes` shows (the agent proposed
+/// again after it, or its run closed other than finished). `history` is
+/// what the decision may read: under epochs (finding H-02) only the
+/// proposals of earlier epochs. Of several, the one of the earliest rank,
+/// then the smallest message digest, so the order within an epoch never
+/// chooses it.
 pub fn precedent(
     history: &[ProposalSeen],
     closes: &BTreeMap<Vec<u8>, ClosedRun>,
@@ -91,27 +101,31 @@ pub fn precedent(
     goal: Digest32,
     approach: Digest32,
 ) -> Option<Precedent> {
-    history.iter().enumerate().find_map(|(i, q)| {
-        if q.agent == agent || q.goal != goal || q.approach != approach {
-            return None;
-        }
-        let failed = history[i + 1..]
-            .iter()
-            .find(|r| r.agent == q.agent)
-            .map(|r| FailedWith::RedesignedAgain {
-                proposal: r.message,
+    history
+        .iter()
+        .enumerate()
+        .filter_map(|(i, q)| {
+            if q.agent == agent || q.goal != goal || q.approach != approach {
+                return None;
+            }
+            let failed = history[i + 1..]
+                .iter()
+                .find(|r| r.agent == q.agent)
+                .map(|r| FailedWith::RedesignedAgain {
+                    proposal: r.message,
+                })
+                .or_else(|| {
+                    closes
+                        .get(&q.agent)
+                        .filter(|c| c.outcome != LoopOutcome::Finished)
+                        .map(|c| FailedWith::Closed(*c))
+                })?;
+            Some(Precedent {
+                earlier: q.clone(),
+                failed,
             })
-            .or_else(|| {
-                closes
-                    .get(&q.agent)
-                    .filter(|c| c.outcome != LoopOutcome::Finished)
-                    .map(|c| FailedWith::Closed(*c))
-            })?;
-        Some(Precedent {
-            earlier: q.clone(),
-            failed,
         })
-    })
+        .min_by_key(|p| (p.earlier.rank, p.earlier.message))
 }
 
 /// The amend text naming a precedent.
@@ -286,6 +300,7 @@ mod tests {
 
     fn seen(agent: &str, message: u8, goal: u8, approach: u8, number: u32) -> ProposalSeen {
         ProposalSeen {
+            rank: u64::from(message),
             agent: agent.as_bytes().to_vec(),
             message: d(message),
             goal: d(goal),

@@ -1,0 +1,36 @@
+    Finished `release` profile [optimized] target(s) in 0.19s
+     Running tests/mlx_residency.rs (/tmp/k0/target/release/build/om-drive/107a61d8bf12822d/out/mlx_residency-107a61d8bf12822d)
+
+running 1 test
+test step_rate ... OM_MLX_MODEL_8BIT sha256 of 1 states of 20201472 bytes, a thread each: 104.25 ms
+OM_MLX_MODEL_8BIT sha256 of 4 states of 20201472 bytes, a thread each: 206.62 ms
+OM_MLX_MODEL_8BIT streams=4 overlap=false residency=false median_ms=260.25 mean_ms=260.88 engine_ms=180.12
+OM_MLX_MODEL_8BIT streams=4 overlap=false residency=true median_ms=241.00 mean_ms=239.04 engine_ms=89.02
+OM_MLX_MODEL_8BIT streams=4 overlap=true residency=true median_ms=237.00 mean_ms=240.40 engine_ms=93.38
+OM_MLX_MODEL_8BIT streams=4 overlap=true residency=true median_ms=241.97 mean_ms=240.25 engine_ms=92.71
+OM_MLX_MODEL_8BIT streams=4 overlap=false residency=true median_ms=236.71 mean_ms=237.27 engine_ms=90.37
+OM_MLX_MODEL_8BIT streams=4 overlap=false residency=false median_ms=261.59 mean_ms=259.48 engine_ms=183.32
+OM_MLX_MODEL_8BIT streams=1 overlap=false residency=false median_ms=68.37 mean_ms=67.39 engine_ms=57.71
+OM_MLX_MODEL_8BIT streams=1 overlap=false residency=true median_ms=39.25 mean_ms=61.87 engine_ms=32.01
+OM_MLX_MODEL_8BIT streams=1 overlap=true residency=true median_ms=44.96 mean_ms=63.38 engine_ms=35.11
+OM_MLX_MODEL_8BIT streams=1 overlap=true residency=true median_ms=46.25 mean_ms=62.09 engine_ms=35.77
+OM_MLX_MODEL_8BIT streams=1 overlap=false residency=true median_ms=55.14 mean_ms=62.39 engine_ms=31.85
+OM_MLX_MODEL_8BIT streams=1 overlap=false residency=false median_ms=68.56 mean_ms=69.41 engine_ms=57.64
+OM_MLX_MODEL_4BIT sha256 of 1 states of 20201472 bytes, a thread each: 104.05 ms
+OM_MLX_MODEL_4BIT sha256 of 4 states of 20201472 bytes, a thread each: 206.14 ms
+OM_MLX_MODEL_4BIT streams=4 overlap=false residency=false median_ms=259.46 mean_ms=260.86 engine_ms=200.55
+OM_MLX_MODEL_4BIT streams=4 overlap=false residency=true median_ms=235.73 mean_ms=236.52 engine_ms=93.37
+OM_MLX_MODEL_4BIT streams=4 overlap=true residency=true median_ms=234.91 mean_ms=238.23 engine_ms=95.26
+OM_MLX_MODEL_4BIT streams=4 overlap=true residency=true median_ms=235.44 mean_ms=238.00 engine_ms=95.39
+OM_MLX_MODEL_4BIT streams=4 overlap=false residency=true median_ms=236.90 mean_ms=237.84 engine_ms=94.59
+OM_MLX_MODEL_4BIT streams=4 overlap=false residency=false median_ms=259.56 mean_ms=260.74 engine_ms=200.52
+OM_MLX_MODEL_4BIT streams=1 overlap=false residency=false median_ms=66.96 mean_ms=68.47 engine_ms=59.34
+OM_MLX_MODEL_4BIT streams=1 overlap=false residency=true median_ms=49.00 mean_ms=62.54 engine_ms=34.03
+OM_MLX_MODEL_4BIT streams=1 overlap=true residency=true median_ms=47.55 mean_ms=62.85 engine_ms=34.43
+OM_MLX_MODEL_4BIT streams=1 overlap=true residency=true median_ms=47.92 mean_ms=62.41 engine_ms=34.94
+OM_MLX_MODEL_4BIT streams=1 overlap=false residency=true median_ms=49.64 mean_ms=61.72 engine_ms=34.47
+OM_MLX_MODEL_4BIT streams=1 overlap=false residency=false median_ms=67.55 mean_ms=67.84 engine_ms=59.62
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 461.04s
+

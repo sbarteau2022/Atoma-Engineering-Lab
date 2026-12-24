@@ -40,7 +40,19 @@
 //!
 //! An agent's spool must be empty when its endpoint opens: files already
 //! there belong to another run. The coordinator's side creates the agents'
-//! directories and requires them empty too.
+//! directories and requires them empty too, except when it is reopened
+//! after a coordinator that died ([`SpoolCoordinator::reopen`]).
+//!
+//! # Delivery down is by place (finding H-01, 2026-12-23)
+//!
+//! The coordinator writes down message `seq` at place `seq`, the place its
+//! chain's `Sent` entry names. A write of a place that already holds a file
+//! of the same bytes is a delivery done before ([`Delivery::AlreadyThere`]),
+//! not a second message; a place held by other bytes, or a place past the
+//! next, is refused. A `.tmp-` file of the place, left by a coordinator that
+//! died writing it, is removed first. So sending a recorded message again
+//! after a crash can neither duplicate it nor put another in its place.
+//! Each new name is made durable by syncing the directory after the link.
 //!
 //! # The wait
 //!
@@ -49,7 +61,7 @@
 //! [`WAIT_STEP_MILLIS`]. The loop never sleeps itself; its port may, and
 //! this one does: the coordinator is another process.
 
-use super::coordinator::{tap_frame, CoordinatorBus};
+use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
 use crate::agent::ports::BusPort;
 use crate::agent::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION};
 use crate::digest::sha256;
@@ -148,8 +160,83 @@ impl Queue {
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
+        let digest = self.write_file(self.next, bytes)?;
+        self.next += 1;
+        Ok(digest)
+    }
+
+    /// Writes `bytes` at place `seq` (module text, "Delivery down is by
+    /// place"). The queue's own reading place is not moved.
+    fn write_at(&mut self, seq: u64, bytes: &[u8]) -> Result<Delivery, OmError> {
         let digest = sha256(bytes);
-        let final_name = file_name(self.next, &digest);
+        let mut held_before = seq == 1;
+        let listing = fs::read_dir(&self.dir).map_err(|e| {
+            refuse(
+                "cannot list a spool queue",
+                format!("{}: {e}", self.dir.display()),
+            )
+        })?;
+        for entry in listing {
+            let entry = entry.map_err(|e| {
+                refuse(
+                    "cannot list a spool queue",
+                    format!("{}: {e}", self.dir.display()),
+                )
+            })?;
+            let file = entry.file_name();
+            let Some((place, held)) = file.to_str().and_then(parse_name) else {
+                continue;
+            };
+            if place + 1 == seq {
+                held_before = true;
+            }
+            if place != seq {
+                continue;
+            }
+            if held != digest {
+                return Err(refuse(
+                    "another message holds this place of the queue",
+                    format!("file={}, seq={seq}", entry.path().display()),
+                ));
+            }
+            let bytes_held = fs::read(entry.path()).map_err(|e| {
+                refuse(
+                    "cannot read a spool file",
+                    format!("file={}, cause={e}", entry.path().display()),
+                )
+            })?;
+            if sha256(&bytes_held) != digest {
+                return Err(refuse(
+                    "a spool file's bytes are not the digest its name holds",
+                    format!("file={}", entry.path().display()),
+                ));
+            }
+            return Ok(Delivery::AlreadyThere);
+        }
+        if !held_before {
+            return Err(refuse(
+                "a message for a place past the next of its queue",
+                format!("dir={}, seq={seq}", self.dir.display()),
+            ));
+        }
+        let tmp = self.dir.join(format!("{TMP}{}", file_name(seq, &digest)));
+        match fs::remove_file(&tmp) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(refuse(
+                    "cannot remove a temporary spool file a dead writer left",
+                    format!("file={}, cause={e}", tmp.display()),
+                ))
+            }
+        }
+        self.write_file(seq, bytes)?;
+        Ok(Delivery::Written)
+    }
+
+    fn write_file(&mut self, seq: u64, bytes: &[u8]) -> Result<Digest32, OmError> {
+        let digest = sha256(bytes);
+        let final_name = file_name(seq, &digest);
         let target = self.dir.join(&final_name);
         let tmp = self.dir.join(format!("{TMP}{final_name}"));
         let fault = |what: &str, e: std::io::Error| {
@@ -176,8 +263,33 @@ impl Queue {
         })?;
         fs::remove_file(&tmp)
             .map_err(|e| fault("cannot remove a spool file's temporary name", e))?;
-        self.next += 1;
+        fs::File::open(&self.dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| fault("cannot sync a spool queue's directory", e))?;
         Ok(digest)
+    }
+
+    /// Removes the `.tmp-` files of this queue (its writer died).
+    fn remove_stale(&self) -> Result<u32, OmError> {
+        let mut n = 0;
+        let listing = fs::read_dir(&self.dir).map_err(|e| {
+            refuse(
+                "cannot list a spool queue",
+                format!("{}: {e}", self.dir.display()),
+            )
+        })?;
+        for entry in listing.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(TMP) {
+                fs::remove_file(entry.path()).map_err(|e| {
+                    refuse(
+                        "cannot remove a temporary spool file a dead writer left",
+                        format!("file={}, cause={e}", entry.path().display()),
+                    )
+                })?;
+                n += 1;
+            }
+        }
+        Ok(n)
     }
 
     /// Every whole file from the next place on, in order, each checked.
@@ -382,6 +494,62 @@ impl SpoolCoordinator {
         })
     }
 
+    /// The coordinator's side of a spool whose coordinator died, opened
+    /// again: each agent's tap is read from the entry after the `tap_read`
+    /// entries its chain says were read, its up queue from the message
+    /// after the `up_taken` ones, and the `.tmp-` files the dead coordinator
+    /// left in the down queues are removed (it is their only writer). Every
+    /// queue must exist. Returns the side and the count of files removed.
+    pub fn reopen(
+        root: &Path,
+        positions: &[super::coordinator::BusPosition],
+    ) -> Result<(SpoolCoordinator, u32), OmError> {
+        if positions.is_empty() {
+            return Err(refuse("a spool with no agent", "agents=0"));
+        }
+        let mut map = BTreeMap::new();
+        let mut removed = 0;
+        for p in positions {
+            let dir = agent_dir(root, &p.agent)?;
+            for q in ["up", "down", "tap"] {
+                if !dir.join(q).is_dir() {
+                    return Err(refuse(
+                        "a spool reopened after a crash lacks a queue",
+                        format!("agent={}, dir={}", name(&p.agent), dir.join(q).display()),
+                    ));
+                }
+            }
+            let q = AgentQueues {
+                up: Queue {
+                    dir: dir.join("up"),
+                    next: u64::from(p.up_taken) + 1,
+                },
+                down: Queue {
+                    dir: dir.join("down"),
+                    next: 1,
+                },
+                tap: Queue {
+                    dir: dir.join("tap"),
+                    next: p.tap_read + 1,
+                },
+            };
+            removed += q.down.remove_stale()?;
+            if map.insert(p.agent.clone(), q).is_some() {
+                return Err(refuse(
+                    "a spool names an agent twice",
+                    format!("agent={}", name(&p.agent)),
+                ));
+            }
+        }
+        Ok((
+            SpoolCoordinator {
+                root: root.to_path_buf(),
+                agents: map,
+            },
+            removed,
+        ))
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -397,8 +565,8 @@ impl SpoolCoordinator {
 }
 
 impl CoordinatorBus for SpoolCoordinator {
-    fn send_down(&mut self, agent: &[u8], message: &[u8]) -> Result<(), OmError> {
-        self.queues(agent)?.down.write(message).map(|_| ())
+    fn send_down(&mut self, agent: &[u8], seq: u32, message: &[u8]) -> Result<Delivery, OmError> {
+        self.queues(agent)?.down.write_at(u64::from(seq), message)
     }
 
     fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
@@ -493,9 +661,9 @@ mod tests {
         let mut c = SpoolCoordinator::open(&root.0, &agents()).unwrap();
         let mut a = SpoolEndpoint::open(&root.0, b"a").unwrap();
         let mut b = SpoolEndpoint::open(&root.0, b"b").unwrap();
-        c.send_down(b"a", b"one").unwrap();
-        c.send_down(b"a", b"two").unwrap();
-        c.send_down(b"b", b"three").unwrap();
+        c.send_down(b"a", 1, b"one").unwrap();
+        c.send_down(b"a", 2, b"two").unwrap();
+        c.send_down(b"b", 1, b"three").unwrap();
         assert_eq!(a.poll().unwrap(), vec![b"one".to_vec(), b"two".to_vec()]);
         assert!(a.poll().unwrap().is_empty());
         assert_eq!(b.wait(0).unwrap(), vec![b"three".to_vec()]);
@@ -525,7 +693,7 @@ mod tests {
         assert!(t.elapsed() >= Duration::from_millis(40));
         let writer = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
-            c.send_down(b"a", b"late").unwrap();
+            c.send_down(b"a", 1, b"late").unwrap();
         });
         let t = Instant::now();
         assert_eq!(a.wait(10_000).unwrap(), vec![b"late".to_vec()]);
@@ -576,13 +744,54 @@ mod tests {
         assert!(a.poll().unwrap_err().to_string().contains("SEQ-DIGEST"));
         fs::remove_file(&zero).unwrap();
         // Clean again: the coordinator's write is taken.
-        c.send_down(b"a", b"ok").unwrap();
+        // The dead writer's temporary file of place 1 is removed first.
+        assert_eq!(c.send_down(b"a", 1, b"ok").unwrap(), Delivery::Written);
         assert_eq!(a.poll().unwrap(), vec![b"ok".to_vec()]);
-        // A writer refuses a place another writer holds.
+        // The same place with the same bytes again was delivered before:
+        // no second file, nothing new to read.
+        assert_eq!(c.send_down(b"a", 1, b"ok").unwrap(), Delivery::AlreadyThere);
+        assert!(a.poll().unwrap().is_empty());
+        // A place another message holds, and a place past the next, are
+        // refused.
         let taken = down.join(file_name(2, &sha256(b"again")));
         fs::write(&taken, b"again").unwrap();
-        let e = c.send_down(b"a", b"again").unwrap_err().to_string();
-        assert!(e.contains("another writer"), "{e}");
+        let e = c.send_down(b"a", 2, b"other").unwrap_err().to_string();
+        assert!(e.contains("another message holds"), "{e}");
+        let e = c.send_down(b"a", 9, b"far").unwrap_err().to_string();
+        assert!(e.contains("past the next"), "{e}");
+    }
+
+    #[test]
+    fn a_reopened_coordinator_side_reads_on_from_its_positions_and_clears_tmp_files() {
+        use super::super::coordinator::BusPosition;
+        let root = dir("reopen");
+        let mut c = SpoolCoordinator::open(&root.0, &agents()).unwrap();
+        let mut a = SpoolEndpoint::open(&root.0, b"a").unwrap();
+        a.send(b"u1").unwrap();
+        a.send(b"u2").unwrap();
+        assert_eq!(c.take_up(b"a").unwrap().len(), 2);
+        c.send_down(b"a", 1, b"d1").unwrap();
+        let stale = root
+            .0
+            .join("a/down")
+            .join(format!("{TMP}{}", file_name(2, &sha256(b"d2"))));
+        fs::write(&stale, b"d").unwrap();
+        drop(c);
+        // The chain says one up message was taken: the second is read again.
+        let pos = |agent: &[u8], up_taken| BusPosition {
+            agent: agent.to_vec(),
+            tap_read: 0,
+            up_taken,
+        };
+        let (mut c, removed) =
+            SpoolCoordinator::reopen(&root.0, &[pos(b"a", 1), pos(b"b", 0)]).unwrap();
+        assert_eq!(removed, 1);
+        assert!(!stale.exists());
+        assert_eq!(c.take_up(b"a").unwrap(), vec![b"u2".to_vec()]);
+        assert_eq!(c.send_down(b"a", 1, b"d1").unwrap(), Delivery::AlreadyThere);
+        assert_eq!(c.send_down(b"a", 2, b"d2").unwrap(), Delivery::Written);
+        assert_eq!(a.poll().unwrap(), vec![b"d1".to_vec(), b"d2".to_vec()]);
+        assert!(SpoolCoordinator::reopen(&root.0, &[pos(b"zz", 0)]).is_err());
     }
 
     #[test]

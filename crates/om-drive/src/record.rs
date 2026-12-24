@@ -63,7 +63,7 @@ use om_core::ir::{
     NotReportedReason, PageRef, Reported, RequestMeasured, RowOutput, SamplingRule, StepMeasured,
     StopReason,
 };
-use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
+use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StateScheme, StepDraft};
 use om_engine_ir::ids::Phase;
 use om_engine_ir::kernel::Band;
 use om_engine_sys::engine::{
@@ -347,7 +347,7 @@ impl Recorder {
             None => (None, None),
         };
         Ok(Recorder {
-            log: LogWriter::open(identity.clone(), binding)?,
+            log: LogWriter::open(identity.clone(), binding, StateScheme::default())?,
             rule,
             identity,
             page_tokens,
@@ -361,9 +361,40 @@ impl Recorder {
         })
     }
 
+    /// Digests states by `states` from the first step on, as the log a replay
+    /// is compared with did. Refused once a request has begun.
+    pub fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
+        let log = self.log.copy()?;
+        if !log.entries().is_empty() || !self.live.is_empty() {
+            return Err(refuse(
+                "drive.record",
+                "the state digest is chosen after the log began",
+                format!("entries={}, live={}", log.entries().len(), self.live.len()),
+            ));
+        }
+        if log.states() != states {
+            self.log = LogWriter::open(self.identity.clone(), log.kernels().cloned(), states)?;
+        }
+        Ok(())
+    }
+
     /// A copy of the log so far. Waits for the writer.
     pub fn log(&self) -> Result<CoreLog, OmError> {
         self.log.copy()
+    }
+
+    /// Packet WAL-1. Queues a checkpoint behind the steps sent so far.
+    pub(crate) fn checkpoint(
+        &self,
+        parts: crate::journal::CheckpointParts,
+        journal: std::sync::Arc<std::sync::Mutex<crate::journal::Journal>>,
+    ) -> Result<(), OmError> {
+        self.log.checkpoint(parts, journal)
+    }
+
+    /// Waits for the writer to finish what was sent so far.
+    pub fn sync(&self) -> Result<(), OmError> {
+        self.log.sync()
     }
 
     pub fn into_log(self) -> Result<CoreLog, OmError> {
@@ -1401,16 +1432,34 @@ impl ForwardLog {
 
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (FIXED_BODY_LEN + 32));
+        out.extend_from_slice(&self.encode_header());
+        out.extend_from_slice(&self.encode_frames(0));
+        out
+    }
+
+    /// The file's header alone (magic, version, mode).
+    pub fn encode_header(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER_LEN);
         out.extend_from_slice(FORWARD_MAGIC);
         out.extend_from_slice(&FORWARD_VERSION.to_le_bytes());
         out.push(mode_tag(self.mode));
-        let mut prev = Digest32::ZERO;
-        for (seq, link) in self.links.iter().enumerate() {
+        out
+    }
+
+    /// The frames of records `from..`, as they stand in the file; empty when
+    /// `from` is at or past the end.
+    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (seq, link) in self.links.iter().enumerate().skip(from) {
+            let prev = if seq == 0 {
+                Digest32::ZERO
+            } else {
+                self.links[seq - 1].digest
+            };
             let body = encode_body(seq as u64, prev, &link.record);
             debug_assert_eq!(sha256(&body), link.digest);
             out.extend_from_slice(&body);
             out.extend_from_slice(&link.digest.0);
-            prev = link.digest;
         }
         out
     }

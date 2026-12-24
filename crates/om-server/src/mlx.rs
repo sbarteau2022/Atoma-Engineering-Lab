@@ -478,6 +478,9 @@ pub struct MlxConfig {
     /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
     /// §3.4.5.6). Off (`None`) by default.
     pub restore_points: Option<PathBuf>,
+    /// Steps between run-journal checkpoints (packet WAL-1,
+    /// `--checkpoint-every`, default 1); see `BackendConfig`.
+    pub checkpoint_every: u32,
 }
 
 impl MlxConfig {
@@ -511,6 +514,7 @@ impl Default for MlxConfig {
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             width_costs: None,
             restore_points: None,
+            checkpoint_every: 1,
         }
     }
 }
@@ -1553,6 +1557,7 @@ pub fn start(
         attached: entries,
         planned: chosen,
         restore_points: cfg.restore_points.clone(),
+        checkpoint_every: cfg.checkpoint_every,
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),
