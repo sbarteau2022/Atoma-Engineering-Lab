@@ -101,14 +101,14 @@
 //!   the offer the agent loop shows a model, from the subset of JSON Schema
 //!   the loop's typed parameters state exactly; anything else is refused by
 //!   name.
-//! - **Request construction.** Requests are written by [`json::write_string`]
+//! - **Request construction.** Requests are written by [`om_json::write_string`]
 //!   and typed builders in [`rpc`]; tool arguments must already be one
 //!   canonical compact JSON object ([`rpc::check_arguments`]), so the bytes
 //!   sent are the bytes the plan holds and the receipt hashes.
 //!
 //! # JSON: hand-written, serde_json only to test it
 //!
-//! The reader and writer in [`json`] (the crate `om-json`) are hand-written
+//! The reader and writer in the crate [`om_json`] are hand-written
 //! because the harness needs the byte offsets and spans of values (to hash
 //! exactly the bytes received) and a stricter reader than a general
 //! deserializer (duplicate member names, trailing bytes). `serde_json` is a
@@ -163,8 +163,7 @@ pub use engineering::{
     TOOL_NAME,
 };
 pub use offer::{arg_value, tool_offer};
-/// The JSON reader and writer, a crate of its own since 2026-12-24.
-pub use om_json as json;
+pub(crate) use om_json as json;
 pub use stdio::{
     file_sha256, mcp_tool_id, ListedTool, McpConfig, McpStdio, CLIENT_NAME, IDENTITY_SCHEME,
     PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,

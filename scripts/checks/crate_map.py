@@ -15,8 +15,8 @@ Everything comes from the files in git: `cargo metadata --no-deps` for the crate
 the unit edges. Paths are read from code with comments and strings stripped, through use trees, renames,
 modules brought in by `use`, `self::`, `super::` (counted from the enclosing inline module) and `pub use` in
 any module file, also one that re-exports another workspace crate; where two `cfg` arms re-export one name,
-both targets count. Not read: bare names a glob brought in (`use super::*` in a test file), method calls, and
-paths a macro builds. This is a reading of the code, not a compiler: where it is wrong the fix is here.
+both targets count. Not read: bare names a glob brought in (`use super::*` in a test file), method calls,
+paths a macro builds, and a source file of another crate compiled in with `#[path]` or `include!`. This is a reading of the code, not a compiler: where it is wrong the fix is here.
 
 A split candidate is only a place to look. It says nothing about `pub(crate)` items, sealed traits or tests
 that reach into the parent; those decide whether the cut compiles (ONE_MIND.md §3.3.1 has a case).
@@ -31,7 +31,9 @@ JSON as the run's `crate-map` artifact, so each main run carries the map of its 
 Which part a crate is in and what its shipped code may use is read from crate_domains.toml; a crate in
 no part or two, or a normal or build dependency its part may not have, exits 2. So does a package in Cargo.lock
 that is no workspace crate and depends on one, however many steps away: such an edge would cross the parts
-unseen. The gate builds with `--locked`, so a lock that does not match the manifests fails there.
+unseen. The gate builds with `--locked`, so a lock that does not match the manifests fails there. And so does a
+crate that names another's items only through the re-export of a third: scope.py tests direct dependents, so it
+must be one.
 
 Provenance: written in this repository (2026-12-24). Consumer: the scope job of the CI gate.
 """
@@ -353,7 +355,7 @@ class Modules:
 def load_crates() -> dict:
     meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
                                      cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout)
-    ws = {p["name"] for p in meta["packages"]}
+    ws = {p["name"]: p["version"] for p in meta["packages"]}
     bad = outside_edges(tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8")), ws)
     if bad:
         die("\n  ".join(["the crate graph has an edge the parts cannot see:"] + bad))
@@ -372,13 +374,30 @@ def load_crates() -> dict:
     return crates
 
 
-def outside_edges(lock: dict, members: set[str]) -> list[str]:
+def outside_edges(lock: dict, members: dict[str, str]) -> list[str]:
     """Packages of the lock that are no workspace crate and depend on one: an edge the manifests here do not show.
 
-    The lock holds every step of such a chain, whatever made it: a path crate, a patch, a cargo config."""
-    return [f"{p['name']} is outside the workspace and depends on {d}: no part can be checked through it"
-            for p in lock.get("package", []) if p["name"] not in members
-            for d in sorted({x.split()[0] for x in p.get("dependencies", [])} & members)]
+    The lock holds every step of such a chain, whatever made it: a path crate, a patch, a cargo config. A crate is
+    its name and version (`members`): a lock may hold a second package of one name, and says the version where it does."""
+    out = []
+    for p in lock.get("package", []):
+        if "source" not in p and members.get(p["name"]) == p.get("version"):
+            continue
+        for x in sorted(p.get("dependencies", [])):
+            name, *rest = x.split()
+            if name in members and (not rest or rest == [members[name]]):
+                out.append(f"{p['name']} is outside the workspace and depends on {name}: no part can be checked through it")
+    return out
+
+
+def hidden_edges(crates: dict, named: dict[tuple[str, str], set[str]]) -> list[str]:
+    """Crates that name another crate's items only through the re-export of a third: `named` holds, for a pair
+    (crate, crate that defines the item), the crates whose paths it is named by.
+
+    CI tests a changed crate and its direct dependents, so an edit there would not test the crate that uses it."""
+    return [f"{c} names items of {home} through {', '.join(sorted(via))} and does not depend on {home}: "
+            f"an edit to {home} would not test {c}"
+            for (c, home), via in sorted(named.items()) if home not in [c] + crates[c]["deps"] + crates[c]["dev"]]
 
 
 def check_domains(crates: dict, domains: dict) -> dict[str, str]:
@@ -530,6 +549,17 @@ def main() -> None:
                         inbound[home][t].add(c)
                     elif t not in (u, "(root)") and not (u.split("::")[0] == t.split("::")[0] and "::" not in t and "::" in u):
                         intra[c][u].add(t)
+
+    named = defaultdict(set)  # (crate, crate that defines the item) -> the crates it is named by, tests included
+    for c in crates:
+        for rel, code in src[c].items():
+            for other, p in read_paths(c, rel, code, reexports=True):
+                if other in crates[c]["deps"] + crates[c]["dev"]:
+                    for home, _, _ in modules.homes(other, p):
+                        named[(c, home)].add(other)
+    bad = hidden_edges(crates, named)
+    if bad:
+        die("\n  ".join(["a crate is used through another's re-export:"] + bad))
 
     # What a crate names of each dependency in shipped code: the weight of the edge. One entry an item, by the
     # module that defines it, however often and by whatever path it is named; a module only where nothing in it is.

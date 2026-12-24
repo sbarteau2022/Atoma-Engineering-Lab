@@ -62,8 +62,8 @@
 //! `rpc-error`, `bad-result`, `bad-is-error`, `unknown-member`,
 //! `result-is-array`, `empty-line`.
 
-use om_harness_mcp::json::{self, Node};
 use om_ir::digest::hex;
+use om_json::{self as json, Node};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufRead, Write};

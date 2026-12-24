@@ -227,6 +227,8 @@ jobs:
         if: needs.scope.outputs.packages != ''
         env:
           PACKAGES: ${{ needs.scope.outputs.packages }}
+          # Stable rustdoc passes a compile_fail example on any error; this one checks the code it names.
+          RUSTDOC: ${{ github.workspace }}/scripts/ci/rustdoc-codes
         run: cargo test $PACKAGES
 
       - name: om-freeze verify

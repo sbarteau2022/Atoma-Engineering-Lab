@@ -1370,15 +1370,14 @@ struct Running {
     child: Child,
     /// Finding H-04: the child leads its own process group; everything it
     /// starts is recorded here and ended with it.
-    tree: om_harness::jail::tree::Tree,
+    tree: om_jail::tree::Tree,
     deadline: Instant,
 }
 
 impl Running {
-    /// Ends the child's whole tree and checks it gone (`om_harness::jail::tree`).
-    fn end(&mut self) -> Result<om_harness::jail::tree::Ended, String> {
-        self.tree
-            .end(&mut self.child, om_harness::jail::tree::END_BOUND)
+    /// Ends the child's whole tree and checks it gone (`om_jail::tree`).
+    fn end(&mut self) -> Result<om_jail::tree::Ended, String> {
+        self.tree.end(&mut self.child, om_jail::tree::END_BOUND)
     }
 }
 
@@ -1398,7 +1397,7 @@ fn run_children(
     // Finding H-04: orphans a child leaves become this process's children,
     // so the sweep below finds what left a child's group unobserved.
     // Off Linux there is no subreaper; the groups are still ended.
-    let subreaper = om_harness::jail::tree::become_subreaper().is_ok();
+    let subreaper = om_jail::tree::become_subreaper().is_ok();
     let mut pending: VecDeque<usize> = (0..slices.len())
         .filter(|i| slices[*i].fate.is_none())
         .collect();
@@ -1429,7 +1428,7 @@ fn run_children(
                     .stdin(Stdio::null())
                     .stdout(stdout)
                     .stderr(stderr);
-                om_harness::jail::tree::prepare(&mut command);
+                om_jail::tree::prepare(&mut command);
                 command
                     .spawn()
                     .map_err(|e| format!("cannot start the child: {e}"))
@@ -1437,7 +1436,7 @@ fn run_children(
             match started {
                 Ok(child) => running.push(Running {
                     index: i,
-                    tree: om_harness::jail::tree::Tree::of(&child),
+                    tree: om_jail::tree::Tree::of(&child),
                     child,
                     deadline: Instant::now() + Duration::from_secs(wall),
                 }),
@@ -1558,7 +1557,7 @@ fn run_children(
     if subreaper {
         // Every child is reaped here: any child of this process left is an
         // orphan of a slice. None may outlive the dispatch's judgement.
-        om_harness::jail::tree::sweep_orphans(&[], om_harness::jail::tree::END_BOUND)
+        om_jail::tree::sweep_orphans(&[], om_jail::tree::END_BOUND)
             .map_err(|why| format!("the slices left processes that cannot be ended: {why}"))?;
     }
     Ok(())

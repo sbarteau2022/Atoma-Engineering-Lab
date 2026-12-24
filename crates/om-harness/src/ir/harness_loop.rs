@@ -428,7 +428,7 @@ pub const MAX_ARRAY_ITEMS: u32 = 4096;
 /// nests 2. An unchecked object counts as one.
 pub const MAX_PARAM_NESTING: usize = 4;
 /// Deepest nesting of a list or map argument value a reply or a default may
-/// carry: the edge's JSON reader's own bound (`om_harness_mcp::json`).
+/// carry: the edge's JSON reader's own bound (`om_json`).
 pub const MAX_VALUE_DEPTH: usize = 64;
 /// The one turn end byte a version 12 plan carries: a reply with no tool
 /// call, not cut by the output limit, yields the user turn.

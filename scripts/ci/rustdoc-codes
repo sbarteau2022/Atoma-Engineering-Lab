@@ -1,0 +1,13 @@
+#!/bin/sh
+# rustdoc for the gate's doc tests, with the error codes of `compile_fail` examples checked.
+#
+# An example marked `compile_fail,E0624` proves that something is refused for that reason. Stable rustdoc reads
+# only `compile_fail`: the example passes on any error, a wrong import included, and then proves nothing. Ten
+# examples in om-harness were like that (ONE_MIND.md 3.3.1, 2026-12-24). rustdoc compares the code only where
+# unstable features are allowed, so this allows them for rustdoc and the examples it builds, and for nothing else:
+# as an environment variable of the whole build it would also make build scripts choose nightly code.
+#
+#   RUSTDOC="$PWD/scripts/ci/rustdoc-codes" cargo test --doc -p om-harness
+#
+# Provenance: written in this repository (2026-12-24). Consumer: the test step of the CI gate.
+RUSTC_BOOTSTRAP=1 exec rustdoc "$@"

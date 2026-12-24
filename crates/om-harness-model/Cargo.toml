@@ -14,9 +14,12 @@ om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
 # The command says whether a closed run may open a frontier goal.
 om-frontier = { path = "../om-frontier" }
-# The strict JSON reader and writer of the other edge crate, reused so the
-# workspace has one JSON implementation at its edges.
+# The harness's one strict JSON reader and writer.
+om-json = { path = "../om-json" }
+# The MCP edge: tools served by a program over stdio.
 om-harness-mcp = { path = "../om-harness-mcp" }
+# The process tree of a child and the shell's jail (`om-loop dispatch`).
+om-jail = { path = "../om-jail" }
 # `om-loop index`: the projection of run folders into a SQLite file (OBS-1).
 om-telemetry = { path = "../om-telemetry" }
 # The memory port (packet LOOP-2): the embedded short-term memory. Its store is

@@ -10,7 +10,8 @@
 //! the repository's checks to do so (ONE_MIND.md §3.3.1).
 //!
 //! Provenance: moved from `om-freeze`'s `freeze.rs` on 2026-12-24, written in
-//! this repository (packet P7-04, ONE_MIND.md §8.4.3); the code is unchanged.
+//! this repository (packet P7-04, ONE_MIND.md §8.4.3); the code is unchanged but
+//! for three checks that `om-freeze` calls and are now public.
 
 #![forbid(unsafe_code)]
 

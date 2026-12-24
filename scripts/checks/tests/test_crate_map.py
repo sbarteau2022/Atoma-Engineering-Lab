@@ -57,18 +57,36 @@ class Parts(unittest.TestCase):
 
     def test_a_package_outside_the_workspace_that_depends_on_a_crate_is_refused_however_far(self):
         def lock(**deps):
-            return {"package": [{"name": n, "dependencies": d} for n, d in deps.items()]}
-        ws = {"eng", "har"}
+            return {"package": [{"name": n, "version": "0.1.0", "dependencies": d} for n, d in deps.items()]}
+        ws = {"eng": "0.1.0", "har": "0.1.0"}
         self.assertEqual(cm.outside_edges(lock(eng=["geo"], har=["eng"], geo=["num 1.0.0"], num=[]), ws), [])
-        self.assertEqual(cm.outside_edges({"package": [{"name": "num"}]}, ws), [])
+        self.assertEqual(cm.outside_edges({"package": [{"name": "num", "version": "0.1.0"}]}, ws), [])
         # har -> bridge -> inner -> eng: the manifests of the workspace show only `bridge`.
         two = cm.outside_edges(lock(har=["bridge"], bridge=["inner"], inner=["eng"], eng=[]), ws)
         self.assertEqual(two, ["inner is outside the workspace and depends on eng: no part can be checked through it"])
         self.assertEqual(len(cm.outside_edges(lock(bridge=["eng 0.1.0"]), ws)), 1)
 
+    def test_a_package_that_borrows_a_crates_name_is_still_outside(self):
+        ws = {"eng": "0.1.0", "har": "0.1.0"}
+        path = {"name": "har", "version": "0.9.0", "dependencies": ["eng"]}
+        self.assertEqual(len(cm.outside_edges({"package": [path]}, ws)), 1)
+        registry = {"name": "har", "version": "0.1.0", "source": "registry+https://example.invalid", "dependencies": ["eng"]}
+        self.assertEqual(len(cm.outside_edges({"package": [registry]}, ws)), 1)
+        # The other way round: naming the borrowed package is no edge to the crate.
+        self.assertEqual(cm.outside_edges({"package": [{"name": "num", "version": "1.0.0", "dependencies": ["eng 0.9.0"]}]}, ws), [])
+
+    def test_a_crate_named_only_through_anothers_reexport_is_refused(self):
+        def c(deps=(), dev=()):
+            return {"deps": list(deps), "dev": list(dev)}
+        hidden = {"model": c(["mcp"]), "mcp": c(["json"]), "json": c()}
+        self.assertEqual(cm.hidden_edges(hidden, {("model", "json"): {"mcp"}, ("model", "mcp"): {"mcp"}, ("json", "json"): {"mcp"}}),
+                         ["model names items of json through mcp and does not depend on json: an edit to json would not test model"])
+        for direct in (c(["mcp", "json"]), c(["mcp"], ["json"])):
+            self.assertEqual(cm.hidden_edges({**hidden, "model": direct}, {("model", "json"): {"mcp"}}), [])
+
     def test_build_dependencies_count_and_dev_ones_do_not(self):
         meta = '{"packages": [%s]}' % ", ".join(
-            '{"name": "%s", "manifest_path": "%s/crates/%s/Cargo.toml", "targets": [], "features": {}, "dependencies": [%s]}'
+            '{"name": "%s", "version": "0.1.0", "manifest_path": "%s/crates/%s/Cargo.toml", "targets": [], "features": {}, "dependencies": [%s]}'
             % (n, cm.ROOT, n, ", ".join('{"name": "%s", "kind": %s}' % d for d in deps))
             for n, deps in (("a", [("b", '"build"'), ("c", '"dev"'), ("d", "null"), ("cc", '"build"')]), ("b", []), ("c", []), ("d", [])))
         real = subprocess.run

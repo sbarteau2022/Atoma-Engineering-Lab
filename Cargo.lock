@@ -3657,6 +3657,8 @@ dependencies = [
  "om-harness-mcp",
  "om-hosted",
  "om-ir",
+ "om-jail",
+ "om-json",
  "om-memory",
  "om-mind",
  "om-prereg",
