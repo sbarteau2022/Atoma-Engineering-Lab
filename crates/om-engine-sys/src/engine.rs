@@ -51,14 +51,21 @@ use std::time::{Duration, Instant};
 
 /// How long [`Engine::run`] waits for a step before it refuses. The reference
 /// executor takes microseconds per step; this bounds a hung engine.
-#[cfg(not(om_mlx_cpu))]
+#[cfg(not(any(om_mlx_cpu, om_mlx_cuda)))]
 pub const COLLECT_DEADLINE: Duration = Duration::from_secs(60);
 /// On MLX's CPU backend (`OM_MLX_DEVICE=cpu`, packet PORT-0) the bound is 30
 /// minutes. That backend's matmul is scalar and single-threaded on x86, so one
 /// 256-token prefill step of Qwen3.5-0.8B takes over 60 s in the cloud
 /// container (measured 2026-12-22, case p1-256 of PR-MLX-3). The bound still
 /// catches a hung engine; it is not a speed claim.
-#[cfg(om_mlx_cpu)]
+///
+/// The CUDA build (`OM_MLX_DEVICE=cuda`) takes the same bound. Under
+/// `--math fixed` (packet FX-5a) a prefill is one engine step that feeds the
+/// prompt one token at a time through the integer kernels, and the first step
+/// also compiles every FX kernel with NVRTC. On the Kaggle T4 that first step
+/// of a 14-token prompt passed 60 s (fixed-run1, 2026-12-23, commit 216c3ada;
+/// the T4's FX step time is not measured yet), so 60 s refused a working run.
+#[cfg(any(om_mlx_cpu, om_mlx_cuda))]
 pub const COLLECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
 
 /// Whether this build holds the paged decode kernel (`AttnRead::PagedDecode`).
