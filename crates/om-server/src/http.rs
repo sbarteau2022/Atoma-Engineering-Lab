@@ -23,7 +23,9 @@
 //! With a gate ([`ServerConfig::auth`]) every request is decided on and
 //! recorded before anything else happens to it: a refused one is answered 401
 //! with its body unread, one that could not be recorded 503, and every answer
-//! names its frame in `x-om-auth-seq` ([`crate::auth`], packet SEC-1).
+//! to a recorded request names its frame in `x-om-auth-seq` ([`crate::auth`],
+//! packet SEC-1). What the HTTP parser itself refuses (400, 431) reaches no
+//! gate and has no frame.
 //!
 //! Status codes: 400 invalid input, 401 no or wrong credential (only with a
 //! gate), 404 unknown path, 405 wrong method,

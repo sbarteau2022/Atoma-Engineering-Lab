@@ -101,11 +101,16 @@ impl CredentialDigest {
     }
 
     /// Reads the variable `name` once, checks the value, digests it and
-    /// overwrites the copy it read. A refusal names the variable and the
-    /// rule, never the value or its length.
+    /// overwrites the copy it read. A refusal names the rule, never the value
+    /// or its length; and the variable only where one of that name is set: a
+    /// token given in the name's place can be a legal name.
     pub fn from_env(name: &str) -> Result<CredentialDigest, OmError> {
-        let value = std::env::var_os(name)
-            .ok_or_else(|| refused(format_args!("{name}: the variable is not set")))?;
+        let value = std::env::var_os(name).ok_or_else(|| {
+            refused(
+                "no variable of the name given is set; the name is not printed, since a key given \
+                 in its place would be",
+            )
+        })?;
         let mut token = value.into_encoded_bytes();
         let fits = (MIN_TOKEN_BYTES..=MAX_TOKEN_BYTES).contains(&token.len());
         let ok = fits && token.iter().all(printable);
@@ -484,8 +489,9 @@ pub struct Admitted<R> {
 }
 
 impl<R> Admitted<R> {
-    /// The server has no gate: every request passes, none is recorded.
-    pub fn ungated(request: R) -> Admitted<R> {
+    /// The server has no gate: every request passes, none is recorded. For the
+    /// one place that reads [`crate::ServerConfig::auth`].
+    pub(crate) fn ungated(request: R) -> Admitted<R> {
         Admitted { request, seq: None }
     }
 
@@ -513,6 +519,24 @@ struct Log {
     /// back, so the file may end inside a frame; or the head is written.
     shut: Option<&'static str>,
 }
+
+impl Log {
+    /// Whether the file is still what this gate wrote: named somewhere, and as
+    /// long as its frames. A log that was removed or cut under the server
+    /// takes writes without an error.
+    fn stands(&self) -> bool {
+        let Ok(there) = self.file.metadata() else {
+            return false;
+        };
+        #[cfg(unix)]
+        let named = std::os::unix::fs::MetadataExt::nlink(&there) > 0;
+        #[cfg(not(unix))]
+        let named = true;
+        !there.is_file() || (named && there.len() == self.len)
+    }
+}
+
+const NOT_OURS: &str = "the log was removed, cut or written to by another";
 
 /// The policy and its log.
 pub struct Gate {
@@ -628,6 +652,10 @@ impl Gate {
         if let Some(why) = log.shut {
             return Err(refused(format_args!("{why}; nothing is admitted")));
         }
+        if !log.stands() {
+            log.shut = Some(NOT_OURS);
+            return Err(refused(format_args!("{NOT_OURS}; nothing is admitted")));
+        }
         let seq = log.frames;
         let next = seq
             .checked_add(1)
@@ -671,11 +699,21 @@ impl Gate {
 
     /// Shuts the gate, syncs the log and writes its head, in hex, beside it.
     /// A request that still arrives is refused, so the head stays the last
-    /// decision's.
+    /// decision's. A log that is no longer this gate's, or no longer stands
+    /// under its name (a rotation moves it), gets no head and is an error.
     pub fn finish(&self) -> Result<(u64, Digest32), OmError> {
         let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         log.shut = Some("the server is stopping and the log is closed");
         let path = head_path(&self.path);
+        if !log.stands() || !same_file(&log.file, &self.path) {
+            return Err(refused(format_args!(
+                "{}: {NOT_OURS}, or moved; no head is written for it. It had {} decisions and \
+                 ended at {}",
+                self.path.display(),
+                log.frames,
+                log.head
+            )));
+        }
         let written = log.file.sync_all().and_then(|()| {
             let mut f = OpenOptions::new()
                 .write(true)
@@ -689,12 +727,40 @@ impl Gate {
     }
 }
 
-/// Checks a whole log and returns its frame count: the header; every frame's
-/// digest; the chain; `policy` named by every frame; every verdict decided
-/// again from its own frame and found equal; nothing read on a public route;
-/// and the last digest equal to `head`. A refusal names the frame and the
-/// byte.
+/// Whether `path` names the open file.
+fn same_file(file: &File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+        let there = std::fs::metadata(path).map(id).ok();
+        there.is_some() && there == file.metadata().map(id).ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        path.exists()
+    }
+}
+
+/// Checks a whole log and returns its frame count: every frame
+/// ([`verify_frames`]), and the last digest equal to `head`.
 pub fn verify_log(bytes: &[u8], policy: &EdgePolicy, head: &Digest32) -> Result<u64, OmError> {
+    let (seq, last) = verify_frames(bytes, policy)?;
+    if last != *head {
+        return Err(refused(format_args!(
+            "the log ends at {last} after {seq} frames, not at the head given"
+        )));
+    }
+    Ok(seq)
+}
+
+/// Checks the frames of a log and returns their count and the last digest: the
+/// header; every frame's digest; the chain; `policy` named by every frame;
+/// every verdict decided again from its own frame and found equal; nothing
+/// read on a public route. A refusal names the frame and the byte. A log cut
+/// at the end of a frame passes: only a head from elsewhere shows that.
+pub fn verify_frames(bytes: &[u8], policy: &EdgePolicy) -> Result<(u64, Digest32), OmError> {
     let mut r = Reader::new(bytes, 0);
     r.magic(LOG_MAGIC, "log")?;
     r.version(LOG_VERSION, "log")?;
@@ -729,12 +795,7 @@ pub fn verify_log(bytes: &[u8], policy: &EdgePolicy, head: &Digest32) -> Result<
         prev = named;
         seq += 1;
     }
-    if prev != *head {
-        return Err(refused(format_args!(
-            "the log ends at {prev} after {seq} frames, not at the head given"
-        )));
-    }
-    Ok(seq)
+    Ok((seq, prev))
 }
 
 /// Reads fields in order. `base` is where `bytes` starts in its file, so a
@@ -1152,6 +1213,84 @@ mod tests {
         );
     }
 
+    /// R15, finding 3: one frame in the middle changed and its own digest made
+    /// right again. Only the link of the next frame shows it.
+    #[test]
+    fn auth_log_a_frame_rewritten_whole_breaks_the_chain() {
+        let dir = Dir::new("link");
+        let path = dir.0.join("auth.log");
+        let gate = Gate::open(EdgePolicy::open(), &path).unwrap();
+        for route in [
+            RouteClass::Generate,
+            RouteClass::Health,
+            RouteClass::Generate,
+        ] {
+            gate.check(route, Shown::Absent).unwrap();
+        }
+        let (_, head) = gate.finish().unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        let mut at = log_header().len();
+        let mut spans = Vec::new();
+        while at < bytes.len() {
+            let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            spans.push(at + 4..at + 4 + len);
+            at += 4 + len + 32;
+        }
+        assert_eq!(spans.len(), 3);
+        let own = |b: &mut Vec<u8>, n: usize, route: RouteClass| {
+            let body = &b[spans[n].clone()];
+            let mut d = DecisionBody::decode_at(body, 0).unwrap();
+            d.route = route;
+            let body = d.encode();
+            assert_eq!(body.len(), spans[n].len());
+            let end = spans[n].end;
+            b[spans[n].clone()].copy_from_slice(&body);
+            b[end..end + 32].copy_from_slice(&sha256(&body).0);
+        };
+        own(&mut bytes, 0, RouteClass::Generate);
+        assert_eq!(verify_log(&bytes, &EdgePolicy::open(), &head), Ok(3));
+        own(&mut bytes, 0, RouteClass::Describe);
+        let e = verify_log(&bytes, &EdgePolicy::open(), &head).unwrap_err();
+        let e = e.to_string();
+        assert!(e.contains("frame 1: it does not follow"), "{e}");
+    }
+
+    /// R15, finding 7: a log that is removed, cut, added to or moved while the
+    /// server runs.
+    #[cfg(unix)]
+    #[test]
+    fn auth_a_log_taken_from_under_the_gate_is_noticed() {
+        type Take = fn(&Path);
+        let cases: [(&str, Take); 4] = [
+            ("removed", |p| std::fs::remove_file(p).unwrap()),
+            ("cut", |p| {
+                let f = OpenOptions::new().write(true).open(p).unwrap();
+                f.set_len(0).unwrap();
+            }),
+            ("added", |p| {
+                let mut f = OpenOptions::new().append(true).open(p).unwrap();
+                f.write_all(b"x").unwrap();
+            }),
+            ("moved", |p| {
+                std::fs::rename(p, p.with_extension("1")).unwrap();
+                std::fs::write(p, b"").unwrap();
+            }),
+        ];
+        for (name, take) in cases {
+            let dir = Dir::new(name);
+            let path = dir.0.join("auth.log");
+            let gate = Gate::open(EdgePolicy::open(), &path).unwrap();
+            let ask = || gate.check(RouteClass::Generate, Shown::Absent);
+            ask().unwrap();
+            take(&path);
+            // A moved log is still written to; the stop says that it moved.
+            assert_eq!(ask().is_ok(), name == "moved", "{name}");
+            let e = gate.finish().unwrap_err().to_string();
+            assert!(e.contains("no head is written"), "{name}: {e}");
+            assert!(!head_path(&path).exists(), "{name}");
+        }
+    }
+
     /// A log whose every digest and link is right, but whose third verdict
     /// admits what the policy denies, or whose frames are swapped: what a
     /// writer with the file could make. It is refused by the rule, not by a
@@ -1396,7 +1535,9 @@ mod tests {
                 "ok" => assert_eq!(got, Ok(CredentialDigest::of(TOKEN))),
                 _ => {
                     let text = got.unwrap_err().to_string();
-                    assert!(text.contains("OM_AUTH_TEST_TOKEN"), "{text}");
+                    // R15, finding 2: a name nothing is set under may be a key.
+                    let named = text.contains("OM_AUTH_TEST_TOKEN");
+                    assert_eq!(named, case != "unset", "{text}");
                     let value = std::env::var("OM_AUTH_TEST_TOKEN").unwrap_or_default();
                     assert!(value.is_empty() || !text.contains(value.trim()), "{text}");
                 }
