@@ -1,0 +1,34 @@
+RESPONSE to sec-1-xport-1-R15.txt, the SEC-1 half (1378b330). 2026-12-24, by the orchestrator of
+the packet. The verdict on SEC-1 was ACCEPT WITH FINDINGS. The mends have been read by nobody but
+their author. XPORT-1's half is answered on its own branch.
+
+2   MENDED. The name of a variable that is not set is not printed (it may be the token), by serve,
+    relay and auth-verify; auth-verify repeats neither a second FILE, nor the value after `=`, nor
+    the value of --head. The same leak was in --api-key-env, for the upstream's key: mended too.
+    A name that is set is still printed. Tests in auth.rs and main.rs.
+3   MENDED. auth_log_a_frame_rewritten_whole_breaks_the_chain: one frame changed and its own
+    digest made right is refused at the next frame.
+7   MENDED. Before each frame the gate asks the open file whether it still has a name and the
+    length it wrote; if not, nothing is admitted from there on (503). At the stop it also asks
+    whether the path still names that file; if not, no head is written and the exit is 1. One
+    fstat a request. Not noticed while serving: a log that was *renamed*: it is written to under
+    its new name until the stop, which says so.
+8   MENDED. `auth-verify FILE --without-head` checks the frames, says "head: not checked, so
+    frames may be missing at the end" and ends with PASS, FRAMES ONLY. The usage text says that a
+    supervisor gives a restarted server a new FILE.
+9   MENDED. Admitted::ungated is private to the crate, and the sentence claims that much.
+10  MENDED for the frame number and the status codes. The missing card is on XPORT-0's branch.
+
+FAULTS planted by the author in these mends, one at a time (library and binary tests, "auth"):
+  G1  the link between two frames is not compared (the review's 17)   caught
+  G2  a log cut or added to is not noticed                           caught
+  G3  a removed log is not noticed                                   caught
+  G4  a moved log gets a head                                        caught
+  G5  the stop does not look at the log                              caught
+  G6  a decision does not look at the log                            caught
+  G7  the unset name is printed                                      caught
+  G8  a second FILE is printed                                       caught
+  G9  the value after `=` is printed                                 caught
+  G10 the value of --head is printed                                 caught
+LEFT of the review's survivors: 18 (no head after a drain that timed out) and 23 (no sync at the
+stop) have no test.

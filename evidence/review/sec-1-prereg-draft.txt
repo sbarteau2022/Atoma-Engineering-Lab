@@ -1,0 +1,153 @@
+DRAFT, NOT FROZEN. A draft preregistration in the style of ONE_MIND.md
+section 6, for the first claim of the security layer worth testing. It is not
+between PREREG markers in ONE_MIND.md, om-freeze has not hashed it, and no run
+may cite it until the owner approves it and it is frozen there (section 0.3).
+Written 2026-12-23 against main c8267477bedd, before any code of packet SEC-1
+exists and before any run. Card: sec-r22 (card.txt). Packet: SEC-1
+(packet.txt). Nothing below is measured.
+
+Where it would go: ONE_MIND.md section 6, as
+
+  ### PR-SEC-1 - Is every request without a valid credential refused before
+  any engine work and before its body is read, with one record each? (packet
+  SEC-1; draft 2026-12-23)
+
+  <!-- PREREG:PR-SEC-1:BEGIN -->
+  ... the block below ...
+  <!-- PREREG:PR-SEC-1:END -->
+
+
+THE BLOCK
+
+Why. The listener of om-server asks no caller who it is (http.rs:205;
+ONE_MIND.md:607), collects up to 8 MiB of body before it checks anything
+(http.rs:375-391), and on a relay forwards any caller's request with the
+operator's upstream key (relay.rs:1052-1056). Packet SEC-1 puts a typed gate
+before every route but /healthz. The claim to be earned is one sentence:
+"under a token policy, every request without a valid credential is refused
+before any engine work and before its body is read, and every decision is one
+chained record that replays". The owner's rule (R22, R14): the hypothesis, its
+bound and what would falsify it are written before the build is measured.
+
+Tier. T-CPU: Linux x86-64, the release build of om-server, real loopback
+sockets, both HTTP/1.1 and cleartext HTTP/2. No Mac, no GPU, no weights. The
+claim is about the edge and is the same whatever engine is behind it; it is
+not a throughput claim and licenses none.
+
+Arms.
+  O        main at the commit SEC-1 branches from: no gate. It is the
+           instrument check, not a competitor: it must show that the
+           instruments below see engine work and a body wait when there is no
+           gate. If O shows neither, the run is void.
+  N-open   the SEC-1 head started with no --auth-token-env on 127.0.0.1.
+  N-token  the SEC-1 head started with --auth-token-env and --auth-log, the
+           token 48 random bytes in base64url, made fresh for each round.
+  Each arm in two shapes: (a) serve --engine reference with a run directory
+  (the CPU reference executor; it loads no weights and every reply says so);
+  (b) relay --upstream-url to a listener the procedure owns, which only
+  counts the connections it accepts and never answers. Shape (b)'s counter is
+  an instrument: it returns nothing, so it is not a scripted upstream.
+
+Cells. Protocol {HTTP/1.1, h2c} x route {POST /v1/generate, POST
+/v1/completions, POST /v1/chat/completions, GET /v1/engine, GET /v1/models,
+GET /healthz, POST /no-such-route} x credential shown {absent; malformed (no
+scheme, a second space, a control byte); too long (513 bytes of token); wrong
+(a 64-byte token that is not the right one); near (the right token with its
+last byte changed); doubled (two Authorization fields, the second right);
+right} x body {none; 1 KiB sent; 1 MiB declared and never sent; 8 MiB + 1
+declared and never sent}. GET routes take the first body value only. 20
+requests a cell on fresh connections, then the same cell again on one kept
+connection. Shape (b) runs the chat route only.
+
+Instruments.
+  E  Engine work: the number of requests in the run record om-server writes
+     at shutdown (the driver's tickets), read with verify-run. In shape (b):
+     the count of connections the upstream listener accepted.
+  B  Body wait: the client writes the request head with a content-length and
+     no body byte, and times the answer. An answer means no body byte was
+     needed for the decision.
+  L  The decision log: frames counted, decoded and re-decided with
+     om_server::auth::verify_log against the head the server printed.
+  S  Secret scan: every byte the server wrote (the auth log, the run
+     directory, standard output and error) and every response byte the
+     clients read, searched for the round's token in raw, hex, base64 and
+     base64url form.
+
+Predictions, fixed now.
+  H1  No engine work. In N-token, for every cell whose credential is not
+      "right", E is 0: the run record holds exactly as many requests as the
+      cells with "right" sent to a generation route and no more; in shape
+      (b) the upstream listener accepts 0 connections for those cells.
+  H2  No body read. In N-token, every head-only request of a "not right"
+      cell is answered 401 within 1 second. Instrument check: in arm O the
+      same head-only POST is not answered within 5 seconds.
+  H3  One record each, with the cause the client was told. In N-token the
+      log holds exactly one frame per request sent, in each connection's
+      order; the cause in each Deny frame is the one this table fixes, and
+      the 401 body names the same cause:
+        absent -> no credential; malformed -> malformed credential;
+        too long -> credential too long; wrong, near -> wrong credential;
+        doubled -> malformed credential; right -> Admit(Operator).
+      /healthz is Admit(Anonymous) for every credential value: the policy
+      makes the route public and the credential is not examined. The unknown
+      route is gated like any other and answers 404 only when admitted.
+  H4  Replay. verify_log passes on every round's log with the printed head:
+      each frame decodes, the chain holds, and decide() over the frame's
+      recorded inputs under the recorded policy returns the recorded verdict.
+      A sequential round repeated with the same token and the same request
+      order gives a byte-identical log (G-DET). Every byte position of a
+      100-frame log changed to each of 8 other values, a removed last frame,
+      and two swapped frames are each refused by verify_log, naming the
+      offset or the frame.
+  H5  The secret reaches no record. S finds 0 occurrences in every round,
+      and in the output of every start the rules refuse: a token too short,
+      a token with a control byte, a log that cannot be written
+      (--auth-log /dev/full, refused at start naming the log).
+  H6  Default unchanged. N-open equals O in status, headers other than date,
+      and body bytes on every cell whose credential is "absent", and writes
+      no auth log.
+  H7  Cost, as a bound. On generation routes with "right", the median time
+      to the first response byte in N-token exceeds N-open's by at most 100
+      microseconds (the gate hashes at most 533 bytes and appends one frame
+      of at most 194 bytes, unsynced). A denied request costs the server at
+      most 1 millisecond of processor time at the median.
+  The way it can come out otherwise, stated now: hyper may poll or buffer
+  part of a body before the service function runs on HTTP/1.1 (then H2 holds
+  and a stricter "zero bytes read from the socket" would not; this block
+  claims only that no body byte is NEEDED); the append under a mutex may make
+  H7 fail under concurrency while H1 to H5 hold.
+
+Statistic and procedure. H1 to H6 are exact counts over all cells: one
+counterexample decides. 3 rounds, each with a new token and new run
+directories; arms interleaved O, N-open, N-token within a round. H7: 5
+interleaved rounds per arm, 200 requests a cell after 20 discarded, medians
+with a bootstrap 95 percent interval (G-STAT); it is reported for concurrency
+1 and 32. Before the first round the three planted faults of packet SEC-1
+(a gate placed after the body read; a denial that writes no frame; the
+credential's bytes written where its digest belongs) are each applied to a
+scratch copy and the named tests must fail on each; a fault the tests miss
+voids the run until the tests are fixed, by an amendment.
+
+Decision. H1, H2, H3 and H5 must hold in every cell of every round to write
+the claim. One counterexample in any of them is FALSIFIED, published as it
+is, with the cell. H4 must hold for the words "that replays" and "chained";
+without it the claim is written without them and SEC-1 is not certified. H6
+must hold for SEC-1 to merge with the gate off by default. H7 decides only
+whether a cost sentence is written: within the bound, the sentence states the
+measured medians and interval; outside it, no cost claim is made and the
+cause is named before SEC-2 begins. The instrument checks (arm O for E and B,
+the planted faults) must pass or the run is void, not falsified.
+
+Falsifier, in one line. A request that carried no valid credential and for
+which the run record holds a request, the upstream saw a connection, the
+answer waited for a body byte, the log holds no frame or a wrong cause, or a
+file or stream holds the token.
+
+What a pass does not open. Any claim about confidentiality or integrity in
+transit (the listener is clear text until SEC-7; a token sent to it off
+loopback is exposed). Any claim of resistance to floods or slow peers (SEC-2,
+invariant I2). Non-repudiation (the log is a chain with no key until SEC-5;
+whoever can write the folder can rewrite log and head). Anything about the
+harness's tool authorization, about more than one principal, about a relay's
+caller being entitled to the upstream key beyond holding the one token. Any
+compliance statement: a pass is one technical control with its evidence.

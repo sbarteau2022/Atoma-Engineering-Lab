@@ -1,0 +1,29 @@
+layer 0, places the next token never reads: {('conv_states', 0): [0]}
+MISS layer 0 state_elems: derived 286720, om-discover 280576
+MISS layer 1 state_elems: derived 286720, om-discover 280576
+MISS layer 2 state_elems: derived 286720, om-discover 280576
+layer 3: rotation rates within 4.1e-07 of the power law
+MISS layer 4 state_elems: derived 286720, om-discover 280576
+MISS layer 5 state_elems: derived 286720, om-discover 280576
+MISS layer 6 state_elems: derived 286720, om-discover 280576
+layer 7: rotation rates within 8.7e-07 of the power law
+MISS layer 8 state_elems: derived 286720, om-discover 280576
+MISS layer 9 state_elems: derived 286720, om-discover 280576
+MISS layer 10 state_elems: derived 286720, om-discover 280576
+layer 11: rotation rates within 6.9e-07 of the power law
+MISS layer 12 state_elems: derived 286720, om-discover 280576
+MISS layer 13 state_elems: derived 286720, om-discover 280576
+MISS layer 14 state_elems: derived 286720, om-discover 280576
+layer 15: rotation rates within 5.4e-07 of the power law
+MISS layer 16 state_elems: derived 286720, om-discover 280576
+MISS layer 17 state_elems: derived 286720, om-discover 280576
+MISS layer 18 state_elems: derived 286720, om-discover 280576
+layer 19: rotation rates within 3.2e-07 of the power law
+MISS layer 20 state_elems: derived 286720, om-discover 280576
+MISS layer 21 state_elems: derived 286720, om-discover 280576
+MISS layer 22 state_elems: derived 286720, om-discover 280576
+layer 23: rotation rates within 4.8e-07 of the power law
+layer 0 derived: {'ffn': 'Dense', 'kv_source': 'None', 'experts': 'NotApplicable', 'state_elems': 286720, 'kind': 'GatedDelta', 'kv_heads': 0, 'head_dim': 0, 'window': 0, 'q_heads': 'NotApplicable', 'attn_scale': 'NotApplicable', 'position': 'NotApplicable'}
+layer 3 derived: {'ffn': 'Dense', 'kv_source': 'None', 'experts': 'NotApplicable', 'state_elems': 0, 'kind': 'FullAttention', 'kv_heads': 2, 'head_dim': 256, 'window': 0, 'q_heads': 8, 'attn_scale': 1031798784, 'rope.dims': 64, 'rope.freq_dims': 64, 'rope.partner_offset': 32, 'rope.theta': 1259902592, 'rope.fraction': 1048576000, 'rope.kind': 'Default'}
+model derived: {'vocab_size': 248320, 'dtype': 'Bf16', 'hidden_size': 1024, 'norm_eps': 897988541, 'logit_softcap': 'Absent', 'tied_embeddings': 'true', 'rope_scaling': 'None', 'weights': 'Dense(Bf16)'}
+284 of 302 fields equal over 24 layers and the model

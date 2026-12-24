@@ -275,7 +275,7 @@ arithmetic on those; EXTERNAL is a published claim not reproduced here; DESIGN i
       merge decision and is the owner's.
   9.2 PRs 209 to 214. READ at their heads 2026-12-24: none of them uses `block` anywhere (0 matches in each
       diff against 208). They are stacked on 208 by branch, not by code, and can be rebased onto main today.
-  9.3 Predicted next steps, in order (each a packet in ONE_MIND 8.4.47):
+  9.3 Predicted next steps, in order (each a packet in ONE_MIND 8.4.54):
       TAK-1  fold: the pair accumulator becomes the b = 1 case; re-pin the vectors and the digest (7.3);
              Metal entry refuses (7.4). Gate: PR-TAK-1 (ONE_MIND section 6), cloud, no model.
       TAK-2  rename (part 8), no behaviour change.

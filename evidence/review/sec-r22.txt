@@ -1,0 +1,1125 @@
+sec-r22: the security and compliance layer of the server (om-server) and the
+harness (om-loop), as typed protocols and contracts. R22 card.
+
+Date: 2026-12-23. Read at: main c8267477bedd (merge of pull request 207), a
+read-only clone. Author: a research subagent of the thread that received the
+owner's directive. Under R15 the author certifies nothing here; this card, the
+draft preregistration (prereg.txt) and the first packet (packet.txt) wait for
+the orchestrator and a reviewer that did not write them. Intended home, if
+accepted: evidence/review/sec-r22.txt (the packet cites it by that path).
+
+Labels: READ = read in this repository at the commit named, with file and
+line. EXTERNAL = a published standard, law or specification opened on the web
+on 2026-12-23 and not reproduced here; each is a numbered source in part 3.
+INFERRED = reasoning from READ or EXTERNAL facts, not tested. DESIGNED =
+specified here, not built. OPEN = unknown or the owner's to decide. NOTHING IN
+THIS CARD IS MEASURED: no command was run against the code, nothing was built.
+"Not verified" marks a statement whose source was not opened.
+
+
+1. THE DIRECTIVE, AND WHAT THIS LAYER IS NOT
+
+Asked by the owner, 2026-12-23, in his words: "We need to have a security and
+compliance layer to the harness and the server as first principles
+engineering. And it needs to be hardened with explicit type protocols and
+contracts. It needs to be grounded in the necessary compliance structures for
+enterprise grade rollouts."
+
+The reading this card takes: security is added the way the repository adds
+everything else. A decision (who is this, may it do that, may this byte leave)
+is a pure function over typed records with one canonical encoding each; the
+record of the decision is chained into the run's receipts; a refusal names its
+cause; the policy in force has a digest and every receipt names it; a gate
+that om-freeze or a test suite checks keeps code and claim in step.
+
+What this layer is not.
+  - Not a certification. SOC 2 and ISO/IEC 27001 are audits of an organisation
+    and its operation over time. Code can supply the technical controls and
+    the evidence; it cannot supply the policies, the people or the auditor.
+  - Not a second system beside the receipts. No separate "security log" in
+    another format: the decisions ride the chains that exist.
+  - Not a filter that guesses at prompt injection. The model is treated as an
+    untrusted principal whose output can only ask; grants decide.
+  - Not custom cryptography. Every primitive proposed here is a published one
+    (SHA-256, an approved signature, TLS 1.3). The review of a custom transport
+    is another stream's; part 3.4 says what the frameworks would require of it.
+  - Not a wrapper that hides the present defaults. A default that changes is
+    named, and the old behaviour keeps a flag that says what it is, as
+    --unjailed-shell does for finding F-C1.
+
+
+2. THREAT MODEL FROM THE CODE AS IT IS (READ at c8267477bedd unless marked)
+
+2.1 Assets.
+  A1  Prompts, completions and tool outputs: in flight on every wire, and at
+      rest in run folders (relay exchanges/NNNNNN.request.json and
+      .response.body, om-server relay.rs:14-21; om-loop transcript/ and store/,
+      om-harness-model main.rs:643-649), in the memory shard, the mind and the
+      telemetry file.
+  A2  Credentials: the relay's upstream bearer token (om-server main.rs:
+      1404-1417), om-loop's endpoint token (om-harness-model main.rs:
+      2905-2910), the hosted library key (om-hosted endpoint.rs:205-275), and
+      whatever an MCP server needs in its environment.
+  A3  The evidence: receipt chains and their heads. The product's claims rest
+      on them (G-HAR-2, G-SHIP part 1).
+  A4  The plan: capability grants, tool declarations, confinement flags.
+  A5  The host: files outside the workspace, the network position (LAN, cloud
+      metadata address), processor and memory.
+  A6  Weights and checkpoints (pinned by digest; local files).
+  A7  The memory, the mind and the hosted library (what later runs believe).
+  A8  The build: 752 packages in Cargo.lock, the CI workflows, third_party/.
+
+2.2 Who can reach what.
+  P1  Any process on the same machine: every route of the listener. Default
+      bind is 127.0.0.1:4800 (main.rs:644) and no route asks who is calling
+      (http.rs:205-253).
+  P2  Any host on the network, when the operator gives --listen with another
+      address: accepted with no rule and no warning (main.rs:716-718; a test
+      parses 0.0.0.0:9000, main.rs:2631).
+  P3  The model. Whatever a web page, a file or a tool result puts in its
+      context becomes its words; its tool calls reach the shell and the MCP
+      tools the plan grants.
+  P4  A tool server (MCP child) and the commands the shell starts.
+  P5  A hosted endpoint (model API, Qdrant, OTLP collector) and anything on
+      the path to it.
+  P6  Whoever can write the run folder (the same user, a backup, a sync).
+  P7  A dependency or a CI action.
+
+2.3 Boundaries, by STRIDE. (S spoofing, T tampering, R repudiation,
+I information disclosure, D denial of service, E elevation of privilege.)
+
+B1  Client to the om-server listener (HTTP/1.1 and cleartext HTTP/2).
+  S  No authentication of any kind (http.rs:205; ONE_MIND.md:607 states it).
+     A request's lane (priority class 0 to 7, agent and workflow ids) is what
+     the body says (text.rs:284-290): any caller may claim class 0.
+  T  No TLS on the listener: "protocols": ["http/1.1", "h2c"] (http.rs:281).
+     Bodies and streamed tokens can be read and changed on any path that is
+     not loopback.
+  R  The engine's run record chains what was served, not who asked. Nothing
+     ties a request to a principal.
+  I  GET /v1/engine answers anyone with the machine record, the run
+     directory's path, the identity and the activation digest
+     (http.rs:277-345, run_dir at 333).
+  D  Bounded: body 8 MiB, prompt and new-token caps, a bounded queue with 429,
+     a 10 s head timeout on HTTP/1.1 (http.rs:104-109). Not bounded: the
+     number of connections (accept loop, http.rs:153-175); 256 streams a
+     connection (http.rs:109, 144), each of which may have 8 MiB collected
+     (read_body, http.rs:375-391) before anything is checked, so one
+     unauthenticated HTTP/2 connection may hold about 2 GiB (INFERRED, not
+     tested); no HTTP/2 header-list bound and no idle timeout are set in this
+     file (hyper's defaults apply; their values not verified).
+  E  On a relay the caller spends the operator's upstream key: POST
+     /v1/chat/completions is forwarded with the operator's bearer token
+     (relay.rs:1052-1056) for whoever connects. A confused deputy by
+     construction once the listener is reachable by anyone but the operator.
+
+B2  Relay to the upstream API.
+  S,T,I  Strong: a bearer token is refused over plain http to a host that is
+     not a loopback literal (relay.rs:660-668); https needs the feature
+     upstream-tls (rustls 0.23, aws-lc-rs, platform roots; Cargo.toml of
+     om-server); the URL may hold no user info, query or fragment.
+  I  The token is a plain String inside types that derive Debug: Mode
+     (relay.rs:145-151), RelayConfig (160), Relay (578-580), and so
+     ServerConfig (http.rs:65). No call site prints them today (grep); one
+     {:?} away from a leak. No zeroing on drop.
+  I  Every client body and upstream reply is written in clear under the run
+     directory (relay.rs:14-21) with the process's default file mode.
+
+B3  om-loop to the model endpoint.
+  T,I  The client is plain http only (om-harness-model http.rs:42-47, 67) and
+     sends Authorization: Bearer when --api-key-env is given (port.rs:
+     420-424). There is no loopback rule here: the relay's and om-hosted's
+     rule is absent, so a token goes in clear to any host named (INFERRED from
+     the code path main.rs:2905-2910 to port.rs:320; grep finds no check).
+  I  HttpConfig derives Debug over bearer: Option<String> (port.rs:74-81).
+  I  transcript/ holds the endpoint's words whole; the file's own header warns
+     that a server which echoes a credential puts it there (main.rs:674-680).
+
+B4  The model's output to the loop. (The model is P3.)
+  E  Strong: a tool call is dispatched only under a Capability the plan holds
+     for that tool and executor, with bounds on calls, wall time and output
+     (om-harness ir/harness.rs:280-297); a refusal is one of five closed kinds
+     and is receipted (328-340); with no executor no Pass can be minted
+     (G-HAR-1); a finish beside another call is refused (G-HAR-3).
+  E  Gap: a grant names a tool, not a principal, a resource or an argument
+     shape. The shell tool's argument is a free script. Text from a tool
+     result or a web page carries no label that separates it from an
+     instruction, so the only wall between an injected instruction and an
+     action is the jail and the grant's counts.
+  R  Strong: every call and refusal is in the chained loop log and replays.
+
+B5  The loop to the shell.
+  E  Strong: Landlock confines the command to DIR/work, DIR/shell-tmp and
+     named paths; no-new-privileges is set; a machine without Landlock is
+     refused, never run unconfined (om-jail lib.rs:9-36, 380-392); the child's
+     environment is cleared to PATH (om-harness executor.rs:527; main.rs:
+     2992-2996); the process tree ends with the call (finding H-04).
+  I,E  Gap: the ruleset handles filesystem rights only (lib.rs:272-274,
+     310-312). The crate says so: no limit on the network, on signals, on
+     Unix sockets (lib.rs:24-30). A confined script can open any TCP
+     connection: to the unauthenticated listener of B1, to a LAN host, to a
+     cloud metadata address, or out, with the workspace's contents.
+  I  /etc, /proc and /sys are readable in every jail (SYSTEM_READ,
+     lib.rs:54-56). Landlock's own ptrace rule should keep a jailed process
+     from another process's /proc/PID/environ (EXTERNAL, source 15); under
+     --unjailed-shell nothing does, and om-loop's environment holds the
+     endpoint token (INFERRED, not tested; invariant I7 tests both).
+  D  No rlimit on memory, processes or file size; wall time and output bytes
+     are bounded.
+  E  --unjailed-shell and --unsupervised-shell (main.rs:776-781, 1194-1195)
+     turn both protections off from the command line. The plan's digest binds
+     the choice; no policy says who may make it.
+
+B6  The loop to an MCP server (stdio child).
+  S,T  Strong: absolute path, not a symlink, SHA-256 checked before the spawn,
+     cleared environment, the tool list's digest and each tool's schema digest
+     in the executor identity (om-harness-mcp lib.rs:75-82); strict JSON-RPC
+     reading with refusals by offset; a tool is callable only if listed.
+  T  Stated by the crate: hash then spawn is not atomic (lib.rs:123-125).
+  E  The child is not jailed (no use of om-jail in the crate), and a killed
+     child's descendants live on (lib.rs:126-129).
+  I  A server's secret can only be given as --mcp-env KEY=VALUE: on the
+     command line, in the plan's executor identity, and written as a line of
+     run.txt (om-harness-model main.rs:363-372).
+  --  The client speaks MCP 2025-11-25 (stdio.rs:32-36); the current revision
+     is 2026-07-28 (EXTERNAL, source 6).
+
+B7  The harness to hosted stores (om-hosted).
+  Strong: https for every host that is not loopback, or refused at parse
+     (endpoint.rs:9-16); a Secret type with no Display, a Debug that prints
+     the variable's name, and scrub on every error (205-275); the OTLP export
+     writes only keys of one allow-list and reads no text column
+     (otlp.rs:81); a point read back is checked against its digests.
+  S  Stated holes: the writer's role is what --role declares (queue.rs:21;
+     ONE_MIND.md:5856); the text screen for keys is a floor.
+
+B8  The process to its disk, and to whoever else can write it.
+  T,R  Every chain is a hash chain with no key (om-harness receipt.rs:50-56,
+     lib.rs:29-33; om-core lib.rs:91-94). The texts say the head must be kept
+     where the log's writer cannot reach; om-loop writes loop.head beside
+     loop.log (main.rs:650, 3162). ONE_MIND.md:788 defers a signature "until a
+     threat that needs a key is named". Enterprise audit names it: the
+     operator is the party an auditor must not have to trust.
+  I  Nothing at rest is encrypted; no file is created with a stated mode.
+  --  Erasure: a withdrawal removes the mind's rows of one run in one
+     transaction (om-mind withdraw.rs:20-49), and the memory withdraws by
+     receipt. The mind's payload files have open, path, put and get and no
+     removal (blob.rs:35-76), so the bytes of a withdrawn atom stay on disk
+     (INFERRED from the API; not tested). Transcripts and relay exchanges
+     have no retention rule at all.
+
+B9  The repository and CI to the binary.
+  Strong: gate.yml runs with contents: read (31-32) and cargo fetch --locked
+     (326); provenance headers and intake records are gated (G-PROV,
+     G-INTAKE); the workspace forbids unsafe (Cargo.toml:42) with two named
+     exceptions; hosted test servers are pinned by SHA-256.
+  T  Actions are pinned by tag, not commit (actions/checkout@v7,
+     dtolnay/rust-toolchain@stable, Swatinem/rust-cache@v2: gate.yml:52, 144,
+     149); the toolchain floats on stable; no advisory or licence check runs
+     over the lock file; no SBOM, no build provenance, no signed release.
+
+B10 Orchestrator and child agents (dispatch, the coordination bus).
+  S  A child's role and identity are flags. Nothing a child presents is
+     checked against what the orchestrator issued.
+
+2.4 What is strong already, plainly. Holes that fail closed and are gated
+(G-HOLE). Receipts that replay (G-HAR-2). A Receipt type no public code can
+build, proven by compile_fail tests. Canonical encodings that refuse malformed
+input at its offset. No JSON inside the model boundary (G-BND-1). Tools pinned
+by file hash and schema digest; skills pinned by digest. A jail that refuses
+rather than degrades. Children with a cleared environment. Keys named by
+variable, never on a command line (except --mcp-env above). An export that
+cannot carry text. A loopback default. These are most of what a control
+framework asks for under integrity and change management; what is missing is
+identity, confidentiality, non-repudiation and the map from one to the other.
+
+2.5 The eight worst gaps, in order.
+  1  No authentication and no TLS at the listener; on a relay any caller
+     spends the operator's key (B1 S, T, E).
+  2  om-loop sends its bearer token over plain http to any host (B3).
+  3  Chains are unsigned and the head lies beside the log (B8 T, R).
+  4  The jailed shell has the whole network; the MCP child has no jail (B5,
+     B6).
+  5  Unauthenticated cost is unbounded in connections and about 2 GiB a
+     connection in buffered bodies (B1 D).
+  6  Secrets: three handling styles, two of them plain Strings under Debug;
+     --mcp-env puts a secret in argv and run.txt (B2, B3, B6).
+  7  Content at rest is in clear, with no retention rule, and a withdrawal
+     leaves payload bytes behind (B8).
+  8  Supply chain: tag-pinned actions, no advisory check on 752 packages, no
+     SBOM or provenance (B9).
+
+
+3. FRONTIER AND STANDARDS AUDIT (EXTERNAL; opened 2026-12-23)
+
+3.1 What the repository already holds. FRONTIER.md and ONE_MIND.md were
+searched for SOC 2, ISO/IEC 27001, 800-53, SSDF, AI RMF, 42001, AI Act, OWASP,
+SLSA, SBOM, FIPS, STRIDE and "threat model": no hit on any framework name
+(one unrelated "threat model" at FRONTIER.md:544). The plan holds three
+relevant decisions: no authentication and no TLS at the edge (ONE_MIND.md:
+607), a chain rather than a signature until a threat is named (788), and the
+audit export E-3 with gate G-HAR-4 planned in om-telemetry (4910). This card
+is the first compliance grounding in the repository.
+
+3.2 Sources, current versions and what each asks of a system like this.
+
+[1] NIST, "NIST Releases Revision to SP 800-53 Controls", CSRC news,
+    2025-08-27. https://csrc.nist.gov/news/2025/
+    nist-releases-revision-to-sp-800-53-controls
+    SP 800-53 Rev. 5 is current at Release 5.2.0. The release adds guidance on
+    software updates and patches: resiliency by design, developer testing,
+    deployment and management of updates, integrity and validation. Baselines
+    (SP 800-53B) did not change. Control identifiers used in part 4 are from
+    the Rev. 5 catalog; the text of each control was not re-opened.
+[2] NIST CSRC, SSDF project publications page. https://csrc.nist.gov/
+    Projects/ssdf/publications
+    SP 800-218, SSDF version 1.1, final 2022-02-03, is the version in force.
+    SP 800-218 Rev. 1 (SSDF 1.2) is a draft of 2025-12-17. SP 800-218A, the
+    profile for generative AI and dual-use foundation models, is final,
+    2024-07-26.
+[3] NIST, AI Risk Management Framework page. https://www.nist.gov/itl/
+    ai-risk-management-framework
+    AI RMF 1.0 (2023) is the published version. The page as fetched says a
+    draft that revises it was released 2026-12-09 with comments due
+    2027-02-08. The fetched copy's naming of that draft looked altered; its
+    title and content are NOT VERIFIED and nothing here depends on them. The
+    generative AI profile is NIST AI 600-1 (2024-07-26: date from the search
+    listing of the same page, the fetched copy gave none).
+[4] OWASP GenAI Security Project, "OWASP Top 10 for Agentic Applications
+    2026". https://genai.owasp.org/top-10-for-agentic-applications-2026/
+    ASI01 Agent Goal Hijack; ASI02 Tool Misuse and Exploitation; ASI03
+    Identity and Privilege Abuse; ASI04 Agentic Supply Chain Vulnerabilities;
+    ASI05 Unexpected Code Execution; ASI06 Memory and Context Poisoning; ASI07
+    Insecure Inter-Agent Communication; ASI08 Cascading Failures; ASI09
+    Human-Agent Trust Exploitation; ASI10 Rogue Agents.
+[5] OWASP GenAI Security Project, LLM Top 10. The 2025 list:
+    https://genai.owasp.org/llm-top-10/ . The current list is the 2026 one,
+    published 2026-08-04 (project README: https://raw.githubusercontent.com/
+    GenAI-Security-Project/GenAI-LLM-Top10/main/README.md): LLM01 Prompt
+    Injection; LLM02 Sensitive Information Disclosure; LLM03 Excessive Agency;
+    LLM04 Supply Chain; LLM05 Data and Model Poisoning; LLM06 Unbounded
+    Consumption; LLM07 Misinformation; LLM08 Hidden Context Exposure; LLM09
+    Vector and Embedding Weaknesses; LLM10 Improper Output Handling. Part 4
+    uses the 2026 numbers.
+[6] Model Context Protocol, specification 2026-07-28, "Authorization".
+    https://modelcontextprotocol.io/specification/2026-07-28/basic/
+    authorization
+    Authorization is optional. Over HTTP a server is an OAuth 2.1 resource
+    server: it must publish protected resource metadata (RFC 9728), accept
+    only tokens issued for itself, and never pass a token on; a client must
+    send the resource parameter (RFC 8707), send the token in the
+    Authorization header on every request and never in a URL, and check the
+    issuer of an authorization response (RFC 9207). A stdio server should not
+    use this flow: it takes its credentials from its environment.
+[7] Model Context Protocol, "Security Best Practices" (2026-07-28 documents).
+    https://modelcontextprotocol.io/specification/2026-07-28/basic/
+    security_best_practices
+    Names the confused deputy, token passthrough, SSRF during discovery, state
+    handle hijacking and local server compromise. For a local server: show
+    the exact command before running it, run it sandboxed with minimal file
+    and network access, and prefer stdio so only the client can reach it.
+[8] SLSA, specification v1.2, "Build: Track Basics". https://slsa.dev/spec/
+    v1.2/build-track-basics
+    Version 1.2 is current and adds a Source track. Build L1: provenance
+    exists. L2: signed provenance from a hosted build platform. L3: a hardened
+    platform that resists tampering during the build.
+[9] NIST CSRC, Cryptographic Module Validation Program. https://csrc.nist.gov/
+    projects/cryptographic-module-validation-program
+    Where a federal agency requires cryptographic protection the module must
+    be validated; cryptography that is not validated is treated as giving no
+    protection. FIPS 140-2 modules were accepted through 2026-09-21 and then
+    move to the Historical list, usable in existing systems only. New
+    validations are FIPS 140-3.
+[10] Regulation (EU) 2024/1689 (the AI Act), EUR-Lex. https://eur-lex.
+    europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202401689
+    Read: Article 12 (a high-risk system logs events automatically over its
+    lifetime, so that risky situations and substantial modifications can be
+    traced and its operation monitored); Article 13 (instructions that let a
+    deployer interpret and use the output); Article 19 and Article 26(6)
+    (providers and deployers keep the logs under their control at least six
+    months, unless other law sets another period); Article 50(1) and (2) (a
+    person is told when they deal with an AI system; synthetic output is
+    marked in a machine-readable way). Article 15 was not read.
+[11] Regulation (EU) 2026/1744 (Digital Omnibus on AI), of 2026-07-08, OJ
+    2026-07-24, EUR-Lex. https://eur-lex.europa.eu/legal-content/EN/TXT/
+    HTML/?uri=OJ:L_202601744
+    Recitals only were read: high-risk obligations move to 2027-12-02 for
+    Annex III systems and 2028-08-02 for Annex I systems; a four-month
+    transition for marking under Article 50(2) for systems already on the
+    market before 2026-08-02. The operative articles were not reached, so
+    whether Articles 12, 19 or 26(6) changed in text is NOT VERIFIED (the
+    recitals read do not say so).
+[12] ISO, ISO/IEC 42001:2023, edition 1, published 2023-12-18.
+    https://www.iso.org/standard/42001
+    Requirements for an AI management system; no amendment listed. Annex
+    control numbers are not on the page and are not cited here.
+[13] ISO, ISO/IEC 27001:2022, edition 3, with Amd 1:2024 (climate action
+    changes). https://www.iso.org/standard/27001
+    The page lists no Annex A control. Numbers in part 4 are the 2022
+    edition's as generally published; the standard's text was not opened
+    (NOT VERIFIED at the level of a control's wording).
+[14] AICPA and CIMA, "2017 Trust Services Criteria (With Revised Points of
+    Focus - 2022)", landing page. https://www.aicpa-cima.com/resources/
+    download/2017-trust-services-criteria-with-revised-points-of-focus-2022
+    The current criteria are the 2017 set with the 2022 points of focus. The
+    criteria document itself was not opened; CC6, CC7 and CC8 in part 4 are
+    by series (NOT VERIFIED at the level of a criterion's wording).
+[15] The Linux kernel documentation, "Landlock: unprivileged access control".
+    https://docs.kernel.org/userspace-api/landlock.html
+    ABI 4 adds rules for binding and connecting TCP sockets by port. ABI 6
+    adds scopes for abstract Unix sockets and for signals. A sandboxed process
+    may ptrace only a target inside its own domain or a nested one. chdir,
+    stat, chmod and some others are not restricted; files reached through
+    /proc/PID/fd are limited only indirectly, by the ptrace rule.
+[16] rustls, manual chapter "FIPS". https://docs.rs/rustls/latest/rustls/
+    manual/_06_fips/index.html
+    rustls 0.23 has a feature fips: a provider built on the FIPS build of
+    aws-lc-rs, installed as the process default, and a fips() method on a
+    client or server configuration that reports whether it is compliant. The
+    manual names FIPS 140-3 certificate 4816 and says it covers only the
+    environments in its security policy.
+[17] NIST, SP 800-52 Rev. 2, "Guidelines for the Selection, Configuration, and
+    Use of TLS Implementations", 2019-08. https://csrc.nist.gov/pubs/sp/800/
+    52/r2/final
+    Government servers and clients support TLS 1.2 with FIPS-based cipher
+    suites, and TLS 1.3 by 2024-01-01. A planning note of 2026-11-19 says the
+    document will be revised (a Rev. 3 draft to come: TLS 1.2 becomes
+    optional, AEAD modes required, post-quantum algorithms added).
+[18] CISA with NSA, FBI and 15 partner agencies, "2026 Minimum Elements for a
+    Software Bill of Materials (SBOM)", as published by Australia's ASD ACSC,
+    a co-author. https://www.cyber.gov.au/business-government/
+    supplier-cyber-risk-management/managing-cyber-supply-chains/
+    2026-minimum-elements-for-a-software-bill-of-materials
+    Replaces the 2021 NTIA document. Fields now include the SBOM author's
+    signature, the tool and its version, the generation context, and for each
+    component a hash with its algorithm, a licence, identifiers and its
+    dependency relationship.
+
+Named and not opened (NOT VERIFIED; pointers for a later reading): FIPS 186-5
+(signatures, EdDSA), FIPS 203/204 (post-quantum), RFC 9162 (transparency
+logs), RFC 9421 (HTTP message signatures), the IETF SCITT work, Sigstore and
+in-toto, NIST's control overlays for AI systems (COSAiS) and the draft Cyber
+AI Profile (IR 8596), OWASP's Agent Control Standard, the Codex CLI sandbox
+that om-jail's header cites, GDPR, HIPAA and PCI DSS.
+
+3.3 Nearest neighbours, and where the last engineering wins came from.
+  N1  Agent sandboxes moved from container-per-run to kernel rules the process
+      applies to itself. Landlock grew from files (ABI 1 to 3) to TCP ports
+      (ABI 4) and to signal and socket scopes (ABI 6) [15]. om-jail stops at
+      ABI 3's rights. The win to copy is already published: network rules in
+      the same ruleset.
+  N2  MCP moved from "authorization optional, sessions" to a stateless core in
+      which every request carries its own authorization, tokens are bound to
+      one server and may not be passed on [6][7]. The lesson for B1 and B10:
+      identity travels with each request and is bound to an audience; a
+      deputy never forwards the caller's credential or lends its own.
+  N3  Supply-chain practice moved from "pin and hash" to signed statements
+      about a build that a consumer verifies [8], and the SBOM baseline now
+      carries a signature and hashes [18]. The repository's hash pins are the
+      first half. The second half is a signature over a head: the same thing
+      B8 needs for receipts.
+  N4  The agentic risk lists [4][5] put identity and privilege (ASI03),
+      tool misuse (ASI02), memory poisoning (ASI06) and inter-agent messages
+      (ASI07) beside prompt injection. They rank the injection as a given:
+      the 2026 LLM list moved Excessive Agency to third. The repository's
+      answer to that (grants and receipts, not filters) is the direction the
+      lists point; what it lacks is the principal the grant is given to.
+  N5  NIST's last two changes to its catalogs are about software updates and
+      integrity [1] and an SSDF draft that names agents in the build [2]:
+      the audit question is moving from "do you log" to "can you prove what
+      ran". Receipts that replay are ahead of that; unsigned, they are not yet
+      proof to a third party.
+
+3.4 Which frameworks need what cryptography (for the transport stream).
+  - US federal use (FISMA, FedRAMP; SP 800-53 SC-8, SC-13, SC-28, IA-7): the
+    algorithms must be NIST-approved AND the implementation a module with an
+    active validation; anything else counts as no protection [9]. Since
+    2026-09-21 that means FIPS 140-3 for a new system. TLS follows SP 800-52
+    Rev. 2 today (TLS 1.3 supported, FIPS-based suites) and a Rev. 3 is
+    announced [17].
+    Consequence, INFERRED: a custom cipher, key exchange or signature cannot
+    carry confidentiality or integrity for such a customer, whatever its
+    merit. It could ride inside an approved channel as a second layer and be
+    studied there; it could not replace the channel.
+  - What the code can do today: rustls 0.23 with aws-lc-rs is already locked
+    (om-server upstream-tls, om-hosted tls). A fips feature exists upstream
+    and a configuration can report fips() [16]; the build cost of the FIPS
+    provider on macOS and Linux is NOT VERIFIED. TLS 1.2 is enabled in both
+    crates' features ("tls12"); a stated profile (1.3 only, or 1.2 with named
+    suites) is not written anywhere.
+  - SOC 2 and ISO/IEC 27001: no algorithm is mandated. The auditor tests the
+    organisation's own cryptography and key-management rules and whether
+    data in transit and at rest is protected as those rules say (criterion
+    and control text NOT VERIFIED, [13][14]). A custom scheme is not
+    forbidden; it would have to be justified to the auditor, and to every
+    customer's security review after that.
+  - EU AI Act: logging and transparency duties [10]; no algorithm named in
+    what was read.
+  - MCP over HTTP: OAuth 2.1 and therefore HTTPS for authorization endpoints,
+    a bearer token in a header on every request [6].
+  - At rest, federal: SC-28 with a validated module; elsewhere a matter of
+    the organisation's rules. Nothing in the repository encrypts at rest.
+  - Signatures for receipts: an approved signature (ECDSA P-256 or EdDSA)
+    from the provider that is already locked keeps the FIPS path open
+    (INFERRED; FIPS 186-5 not opened). The record carries an algorithm id so
+    a post-quantum signature can be added without a new record kind.
+
+3.5 Prediction: the next two to five steps the frontier points at.
+  F1  Per-request identity bound to an audience becomes the norm for agent
+      and tool traffic (N2). A receipt without a principal will read as
+      incomplete.
+  F2  Signed, verifiable run records become a procurement question, as signed
+      SBOMs just did (N3, [18]). E-3 with a signature is the product's
+      strongest enterprise sentence.
+  F3  Network confinement of agent tools by default, with an allow-list that
+      is part of the plan (N1, [7]).
+  F4  TLS profiles tighten to 1.3 with AEAD and a post-quantum key exchange
+      [17]; a transport record that names its profile and provider will be
+      asked for.
+  F5  AI-specific control overlays for SP 800-53 and the high-risk logging
+      duties of the AI Act (now 2027-12-02, [11]) turn "replayable receipts
+      kept six months" into a checkable requirement.
+  Not predicted: that any framework will accept unreviewed cryptography.
+
+
+4. CONTROL MAP
+
+Rows are control families an enterprise assessment walks. REFERENCES name the
+framework entries by series or identifier (see the caveats at [1], [13], [14]:
+identifiers are not quotations). HAVE is READ. GAP is READ or INFERRED.
+CLOSES names the DESIGNED type and gate of part 5.
+
+FAMILY          REFERENCES             HAVE (READ)           GAP                   CLOSES
+--------------  ---------------------  --------------------  --------------------  -----------------
+1 Identity,     SOC 2 CC6.1, CC6.2.    None at the listener  No principal          Principal,
+authentication  ISO 27001 A.5.15 to    (http.rs:205).        anywhere. Lane and    EdgePolicy,
+                A.5.17, A.8.5. 800-53  om-loop can send a    role are              decide (5.2).
+                IA-2, IA-5, IA-8,      bearer token          self-declared         SEC-1. G-SEC-1.
+                IA-9. ASI03. MCP [6].  (port.rs:420).        (text.rs:284,
+                                                             queue.rs:21).
+--------------  ---------------------  --------------------  --------------------  -----------------
+2               SOC 2 CC6.1, CC6.3.    Capability per tool   A grant names no      Grant, Scope,
+Authorization,  ISO 27001 A.5.15,      and executor with     principal, resource   AuthzVerdict
+least           A.5.18, A.8.2, A.8.3.  bounds; five refusal  or argument shape.    (5.3). SEC-4. I9.
+privilege       800-53 AC-3, AC-6.     kinds, receipted      The relay lends the
+                LLM03, ASI02, ASI03.   (harness.rs:280).     operator's key to
+                                       G-HAR-1.              any caller.
+--------------  ---------------------  --------------------  --------------------  -----------------
+3 Audit and     SOC 2 CC7.2, CC7.3.    Chained receipts and  No who in any         Decision frames
+accountability  ISO 27001 A.8.15,      replay (om-core,      record. No time an    (5.2),
+                A.8.16. 800-53 AU-2,   om-harness);          auditor can use. No   AuditBundle
+                AU-3, AU-9, AU-12. AI  relay.log; SQLite     one-file export (E-3  (5.10). SEC-1,
+                Act Art. 12 [10]. ISO  projection; OTLP      open, G-HAR-4).       SEC-6.
+                42001.                 allow-list.
+--------------  ---------------------  --------------------  --------------------  -----------------
+4 Signed        800-53 AU-9, AU-10,    SHA-256 chains;       No key                SignedHead,
+evidence, log   SI-7. ISO 27001        decode refuses a bad  (receipt.rs:50-56).   KeyRecord (5.7).
+integrity       A.8.15. SLSA Build L2  byte by offset;       loop.head beside      SEC-5. G-SEC-4.
+                [8]. SBOM signature    sealed Receipt type.  loop.log              I6.
+                [18].                                        (main.rs:3162).
+--------------  ---------------------  --------------------  --------------------  -----------------
+5 Data in       SOC 2 CC6.7. ISO       rustls 0.23 with      Listener is clear     TransportProfile,
+transit         27001 A.5.14, A.8.20,  aws-lc-rs for         text only (om-server  may_send (5.8).
+                A.8.24. 800-53 SC-8,   outbound calls        http.rs:281).         SEC-3, SEC-7.
+                SC-13, SC-23. FIPS     behind features;      om-loop's client is   G-SEC-3.
+                140-3 [9]. SP 800-52   clear text only to    plain http to any
+                [17].                  loopback in relay     host (its
+                                       and om-hosted.        http.rs:67). No
+                                                             stated TLS profile,
+                                                             no FIPS mode.
+--------------  ---------------------  --------------------  --------------------  -----------------
+6 Data at rest  SOC 2 CC6.1, C1.1.     Content-addressed     Nothing encrypted;    Sealed<T> (5.11),
+                ISO 27001 A.8.24,      stores checked on     no stated file        file modes at
+                A.5.33. 800-53 SC-28,  read (integrity).     modes; prompts and    create. Deferred
+                SC-12, MP-6.                                 replies in clear in   after SEC-9.
+                                                             run folders
+                                                             (relay.rs:14-21).
+--------------  ---------------------  --------------------  --------------------  -----------------
+7 Secrets       SOC 2 CC6.1. ISO       Keys named by         Plain Strings under   Secret,
+                27001 A.5.17. 800-53   variable; Secret      Debug (relay.rs:145,  SecretSink (5.5).
+                IA-5(7), SC-12.        type in om-hosted     port.rs:74). No rule  SEC-3. G-SEC-5.
+                LLM02. MCP stdio rule  (endpoint.rs:205);    in om-loop.           I5.
+                [6].                   relay refuses a       --mcp-env puts a
+                                       token over plain      value in argv and
+                                       http off loopback.    run.txt.
+--------------  ---------------------  --------------------  --------------------  -----------------
+8 Boundary and  SOC 2 CC6.6, A1.1.     Body, prompt and      No connection cap;    EdgeLimits (5.9).
+denial of       ISO 27001 A.8.20 to    token caps; bounded   256 streams by 8 MiB  SEC-1 start rule,
+service         A.8.22. 800-53 SC-5,   queue with 429; head  before any check;     SEC-2. I2.
+                SC-7, SC-7(5). LLM06.  timeout; loopback     --listen takes any
+                ASI08.                 default               address silently.
+                                       (http.rs:104-109,
+                                       main.rs:644).
+--------------  ---------------------  --------------------  --------------------  -----------------
+9 Tool and      SOC 2 CC6.8. ISO       Landlock file jail    No network or signal  Confinement v2
+agent           27001 A.8.18, A.8.19.  that refuses to       rule (lib.rs:24-30);  (5.4). SEC-8.
+containment     800-53 AC-6, CM-7,     degrade; cleared      /etc, /proc, /sys     G-SEC-8. I7.
+                SC-39. ASI05, ASI02.   environment; tree     readable; MCP child
+                MCP [7].               ends with the call;   unjailed; two flags
+                                       MCP program pinned    switch it off.
+                                       by hash.
+--------------  ---------------------  --------------------  --------------------  -----------------
+10 Supply       SOC 2 CC8.1. ISO       CI gate with          Actions by tag        SEC-10. G-SEC-9.
+chain, secure   27001 A.8.25 to        read-only token and   (gate.yml:52, 144,
+development     A.8.28, A.5.19 to      a locked fetch;       149); floating
+                A.5.21. 800-53 SA-10,  provenance and        toolchain; no
+                SA-11, SA-15, SR-3,    intake gates; unsafe  advisory check on
+                SR-4, SR-11, SI-7.     forbidden; review     752 packages; no
+                SSDF [2]. SLSA [8].    trailer (G-REV).      SBOM, provenance or
+                ASI04, LLM04.                                signed release.
+--------------  ---------------------  --------------------  --------------------  -----------------
+11              SOC 2 CC8.1. ISO       Plan and              Security-relevant     SecurityPolicy,
+Configuration   27001 A.8.9, A.8.32.   scheduler-policy      flags are not one     Waiver (5.4).
+and change      800-53 CM-2, CM-3,     digests in receipts;  record; no digest     SEC-4. G-SEC-2.
+                CM-5, CM-6.            frozen                says which
+                                       preregistrations      protections were on.
+                                       (G-DOC-2); replay
+                                       refuses another
+                                       policy.
+--------------  ---------------------  --------------------  --------------------  -----------------
+12 Data         SOC 2 C1.1, CC6.7.     Typed spans; OTLP     No class or origin    Class,
+classes,        ISO 27001 A.5.12 to    export from one       on a span; the relay  Provenance,
+privacy,        A.5.14, A.5.34,        allow-list with no    forwards any body to  EgressRule (5.6).
+egress          A.8.11, A.8.12.        text column           a third party; tool   SEC-9a. G-SEC-6.
+                800-53 AC-4, SC-7.     (otlp.rs:81);         output is not marked
+                LLM02, LLM08. AI       library submit        as such.
+                600-1 [3].             screen.
+--------------  ---------------------  --------------------  --------------------  -----------------
+13 Retention    SOC 2 C1.2. ISO 27001  Withdrawal by         Payload files have    RetentionRule,
+and erasure     A.8.10, A.5.33.        provenance in the     no removal            Erasure,
+                800-53 AU-11, SI-12,   mind and by receipt   (blob.rs:35-76); no   Tombstone (5.10).
+                MP-6. AI Act Art. 19,  in the memory.        rule for transcripts  SEC-9b. I8.
+                26(6): six months                            or relay exchanges;
+                [10].                                        no floor.
+--------------  ---------------------  --------------------  --------------------  -----------------
+14 AI           AI RMF 1.0 and AI      Reference executor    No machine-readable   Provenance (5.6),
+governance and  600-1 [3]. ISO 42001   labelled in every     AI disclosure for     evidence view
+transparency    [12]. AI Act Art. 13,  reply; model calls,   the app; no origin    (5.10). SEC-6,
+                50 [10]. SP 800-218A   prompts and tool      label that keeps      SEC-9a. G-SEC-10.
+                [2]. LLM01, LLM07,     texts bound by        tool text from
+                ASI01, ASI06, ASI09.   digest; owner         reading as
+                                       approval stages.      instruction; no
+                                                             evidence view.
+--------------  ---------------------  --------------------  --------------------  -----------------
+15 Monitoring   SOC 2 CC7.3 to CC7.5.  Fault counters and    No security event     Decision and
+and incident    ISO 27001 A.5.24 to    health in GET         kind; a denial or a   egress frames as
+response        A.5.28. 800-53 IR-4,   /v1/engine; the       refused egress is     OTLP keys. SEC-6.
+                IR-5, SI-4.            coordinator's         not exported.
+                                       monitor over the
+                                       chain.
+--------------  ---------------------  --------------------  --------------------  -----------------
+
+Reading the map. Integrity, replay and change control are largely there.
+Identity, confidentiality in transit and at rest, non-repudiation, network
+confinement, retention and the supply-chain statements are not. Nothing in
+the map is satisfied by a document alone: every CLOSES entry is a type and a
+gate.
+
+
+5. DESIGN: TYPES, CONTRACTS, GATES (DESIGNED)
+
+5.0 Principles, each from a rule the repository already keeps.
+  D1  A decision is a pure function. decide(policy, request facts) reads no
+      clock, no environment and no file (as G-AI-1 asks of om-intel), so a
+      recorded decision can be made again from its record.
+  D2  Deny by default, refuse by name. No grant, no action; the refusal is a
+      closed enum with the house text shape site: what (key=value, ...).
+  D3  The policy is one record with one digest, and every receipt names it.
+      A flag that weakens a protection is a field of that record, not a side
+      door.
+  D4  A secret is a type, not a String. It has no Debug, Display or Clone and
+      no way out but the one function that writes it to its wire.
+  D5  Bytes leave the process only through an egress decision, and the
+      decision is receipted.
+  D6  Time never enters a replayable body (the receipt rule). What an auditor
+      needs of time rides beside it, signed, as timings.log rides beside
+      relay.log.
+  D7  Chain, then sign the head. The chain stays as it is; a signature over
+      (run, head, count, policy) makes it evidence to a third party.
+  D8  No new dependency inside the boundary; cryptography from the one
+      provider already locked, behind a feature, in a leaf crate.
+
+5.1 Where the types live (crate-graph rules of ONE_MIND 3.3).
+  - First packet: a module of om-server (crate::auth). One side reads it, so
+    it lives in that side's crate (rule 1). No new edge.
+  - When the harness needs the same records (SEC-3 on), they move without
+    changing a byte to a new types crate, om-sec: encodings and pure
+    functions only, dependencies om-ir and sha2. Its readers will be
+    om-server, om-harness-model, om-hosted, om-telemetry and later the
+    stores, so it is a base crate from its third dependent: it gets an entry
+    in scripts/checks/crate_limits.toml in the pull request that adds that
+    dependent, and it stays small and quiet (rule 1; a target under 1,500
+    lines).
+  - om-harness does not depend on om-sec. Its receipts carry two digests
+    (policy, principal) and one verdict tag, defined in om-harness::ir, the
+    owner's module (rule 2). The meaning of the digests is om-sec's.
+  - Signing lives in a leaf crate, om-seal, behind a feature, read by entry
+    crates only, so no base crate links a cryptography provider.
+  - The audit export and the evidence view live in om-telemetry, where E-3
+    is already planned.
+
+5.2 Principal and authentication at the server edge (om-sec::principal;
+first built as om-server::auth, packet SEC-1).
+
+  pub struct CredentialDigest(Digest32);  // SHA-256("om-edge-credential-v1"
+                                          //          || token bytes)
+  pub enum Principal {
+      Anonymous,              // the policy makes this route public
+      Operator { credential: CredentialDigest },
+      // later, each a new tag: Agent { run: Digest32, slice: u32 },
+      // Tenant { id: Digest32 }, Certificate { spki: Digest32 }
+  }
+  pub enum RouteClass { Health, Describe, Generate, Unknown }
+  pub enum Presented { None, Malformed, TooLong, Bearer(CredentialDigest) }
+  pub enum DenyCause { NoCredential, MalformedCredential, CredentialTooLong,
+                       WrongCredential }
+  pub enum Verdict { Admit(Principal), Deny(DenyCause) }
+  pub struct EdgePolicy { public: RouteMask,
+                          credential: Option<CredentialDigest> }
+  pub fn decide(policy: &EdgePolicy, route: RouteClass, shown: &Presented)
+      -> Verdict;                              // pure (D1)
+
+  Contract. The gate runs before the body is read and before any engine,
+  tokenizer or relay call. The presented credential is reduced to a digest at
+  once; its bytes go nowhere else. Every verdict is one chained frame before
+  the answer is written; if the frame cannot be written the answer is 503 and
+  nothing is admitted. An open policy (every route public) is taken only on
+  a loopback listener or under a named waiver. No principal, no lane: a request's lane is honoured
+  only as far as its principal's grant allows (SEC-4).
+
+5.3 Capability grants and deny-by-default authorization (om-harness::ir, a
+new plan and receipt version; om-sec::grant for the edge).
+
+  pub struct Scope { kind: ScopeKind, digest: Digest32 }  // what a grant
+      // covers beyond the tool: a path set, a host set, an argument schema
+  pub struct Grant {
+      principal: Digest32,        // digest of a Principal's encoding
+      capability: Capability,     // the existing record, unchanged
+      scope: Scope,
+  }
+  pub enum AuthzVerdict { Allowed { grant: u32, ordinal: u32 },
+                          Denied(RefusalKind) }   // RefusalKind gains
+      // OutOfScope and PrincipalNotGranted; the five kinds keep their tags
+
+  Contract. dispatch(principal, tool, args) finds exactly one grant or
+  refuses. Allowed and Denied are both in the receipt (today the grant and
+  the refusal are; the principal and the scope are not). A model's text never
+  creates, widens or transfers a grant: grants come from the plan, the plan
+  from the operator, and the plan's digest is in the first log entry.
+  Text that entered through a tool or the web is a span whose provenance says
+  so (5.6); nothing in the loop reads a grant out of such a span.
+
+5.4 The policy record (om-sec::policy).
+
+  pub struct SecurityPolicy {
+      version: u16,
+      edge: EdgePolicy,             // mode, public routes, limits (5.9)
+      transport: TransportProfile,  // listener and client rules (5.8)
+      confinement: Confinement,     // jail rights incl. network, or Unjailed
+      egress: Vec<EgressRule>,      // 5.6, ordered, first match, default deny
+      retention: Vec<RetentionRule>,// 5.10
+      signing: Option<KeyId>,       // 5.7
+      waivers: Vec<Waiver>,         // a weakened protection, named, with the
+                                    // gate it waives
+  }
+  impl SecurityPolicy { pub fn encode(&self) -> Vec<u8>;
+      pub fn decode(b: &[u8]) -> Result<Self, OmError>;
+      pub fn digest(&self) -> Digest32; }
+
+  Contract. One canonical encoding, magic "om-sec-policy", refusing malformed
+  input at its offset. Its digest is in: every edge decision frame, the run
+  manifest of om-drive, the first entry of the loop log, the relay log's
+  first line, every signed head. --unjailed-shell, --unsupervised-shell,
+  --unauthenticated-listen and a cleartext exception become Waiver entries,
+  so a receipt shows them. A replay under another policy digest is refused,
+  naming both (as verify-run refuses another scheduler policy today).
+
+5.5 Secrets (om-sec::secret; om-hosted's Secret is the starting point).
+
+  pub struct Secret { name: SecretName, bytes: Box<[u8]> }
+      // no Clone, no Display, no Serialize; Debug prints the name only;
+      // Drop overwrites the bytes
+  impl Secret {
+      pub fn from_env(name: &str) -> Result<Secret, OmError>;
+      pub fn expose_to(&self, wire: &mut dyn SecretSink);  // the one way out
+      pub fn scrub(&self, text: &str) -> String;
+      pub fn digest(&self, tag: &[u8]) -> Digest32; }
+  pub trait SecretSink { fn write_secret(&mut self, bytes: &[u8]); }
+      // implemented only by the header writers of the edge crates
+
+  Contract. relay::Mode::Live.bearer and port::HttpConfig.bearer become
+  Secret. A secret for an MCP server is --mcp-env-from KEY=VARNAME: the name
+  is in argv, run.txt and the identity; the value never is. Every error text
+  built while a secret is in play passes scrub. One rule for clear text,
+  om_sec::transport::may_send(secret_present, tls, host), used by the relay,
+  om-loop and om-hosted alike.
+
+5.6 Data classification on typed spans, and egress rules (om-sec::class).
+
+  pub enum Class { Public, Internal, Confidential, Secret, Regulated(u8) }
+  pub enum Provenance { Operator, User, ModelOutput, ToolResult, Retrieved,
+                        Web }
+  pub struct Labelled<T> { class: Class, origin: Provenance, value: T }
+  pub enum Destination { Loopback, Upstream(Digest32), Library(Digest32),
+                         Telemetry(Digest32), McpServer(Digest32), Disk }
+  pub struct EgressRule { to: Destination, admits: Class /* at most */,
+                          transport: TransportFloor }
+  pub fn may_leave(policy: &SecurityPolicy, class: Class, to: &Destination)
+      -> EgressVerdict;      // pure; Refused names the rule that was missing
+
+  Contract. A span's class is the highest class of what it was built from; a
+  summary inherits it. The relay asks may_leave before it forwards a body;
+  om-hosted before a submit or an export; the loop before a tool call's
+  arguments go to an MCP server. Each verdict is receipted with the digest of
+  what left, never the bytes. The OTLP allow-list stays as it is and becomes
+  the Telemetry rule's proof.
+
+5.7 Signed receipts (om-seal; records in om-sec::sign).
+
+  pub enum SigAlg { EcdsaP256Sha256 = 1, Ed25519 = 2 }  // tags; more later
+  pub struct KeyId(Digest32);             // SHA-256 of the public key's bytes
+  pub struct KeyRecord { id: KeyId, alg: SigAlg, public: Vec<u8>,
+                         prev: Option<KeyId>, endorsed_by: Option<Signature> }
+  pub struct SignedHead {
+      run: Digest32, chain: ChainKind, head: Digest32, count: u64,
+      policy: Digest32, key: KeyId, alg: SigAlg, signature: Vec<u8> }
+  pub trait HeadSigner { fn key(&self) -> &KeyRecord;
+      fn sign(&self, message: &[u8]) -> Result<Vec<u8>, OmError>; }
+  pub fn verify_head(key: &KeyRecord, head: &SignedHead)
+      -> Result<(), OmError>;             // public check, no secret
+
+  Key management, stated. The private key never lies in a run folder and is
+  never read by a tool process (the jail does not grant its directory). Local
+  single user: a key file under the operator's configuration directory with
+  mode 0600, or the platform keystore where one exists (P-256 there, hence
+  two algorithm tags). Hosted: a KMS or HSM behind HeadSigner. Rotation: a
+  new KeyRecord whose prev names the old key and which the old key endorses;
+  a verifier walks the endorsements from a key it already trusts. Checkpoints:
+  a head is signed at close and every N entries (the WAL-1 pattern), so a run
+  that dies keeps signed evidence up to its last checkpoint. What a signature
+  adds over the chain: the writer of the folder can no longer rewrite both log
+  and head; a head cannot be moved to another run (run and policy are signed).
+  What it does not add: proof against the key holder. That needs a witness
+  (a second signer or a transparency log) and is named in part 8.
+
+5.8 Transport profile (om-sec::transport).
+
+  pub enum TlsFloor { Tls13, Tls12Named(Digest32 /* suite list */) }
+  pub struct TransportProfile { listener: ListenerMode, floor: TlsFloor,
+      provider: ProviderId, fips: bool, client_auth: ClientAuth }
+  pub enum ListenerMode { LoopbackClear, Tls { cert: KeyId },
+                          ClearByWaiver }
+
+  Contract. A listener on an address that is not loopback is Tls or the
+  policy holds a waiver. With fips true the process asserts the
+  configuration's fips() at start and refuses otherwise; the profile's digest
+  is in the engine identity that GET /v1/engine reports and the run manifest
+  binds. This record is where a custom transport would be named if the owner
+  takes one: as a layer with its own tag inside a Tls listener, never instead
+  of it, for any customer of 3.4's first kind.
+
+5.9 Edge limits (part of EdgePolicy).
+
+  pub struct EdgeLimits { max_connections: u32, max_head_bytes: u32,
+      max_streams: u32, max_unauthenticated_body_bytes: u32 /* 0 */,
+      idle_millis: u32, denials_per_connection: u32 }
+
+  Contract. Every constant that bounds what an unauthenticated peer can make
+  the process read or hold is in this record and therefore in the policy
+  digest. Past denials_per_connection the connection is closed. Past
+  max_connections the accept is refused and counted in one Shed frame per
+  interval, so a flood costs a bounded number of frames.
+
+5.10 Audit export, retention and erasure, evidence view.
+
+  Audit export (om-telemetry::export, packet E-3, gate G-HAR-4):
+    pub struct AuditBundle { runs: Vec<RunEvidence>, keys: Vec<KeyRecord>,
+                             policy: Vec<u8>, bundle_digest: Digest32 }
+    pub fn export(folders: &[&Path], out: &Path) -> Result<Digest32, OmError>;
+    pub fn verify(bundle: &Path, trusted: &[KeyRecord])
+        -> Result<Verified, OmError>;      // offline, public data only
+  One file: every chain's frames, the signed heads, the key records, the
+  policy bytes, the timing sidecar. One altered byte fails by name. Content
+  (prompts, outputs) is included by digest unless the caller asks for it and
+  the egress rule for Disk admits its class.
+
+  Retention and erasure (om-sec::retention; enforcement in each store):
+    pub struct RetentionRule { class: Class, kind: RecordKind,
+                               min_days: u32, max_days: Option<u32> }
+    pub struct Erasure { run: Digest32, receipt: Digest32, reason: u8 }
+    pub struct Tombstone { content: Digest32, len: u64, erasure: Digest32 }
+  Chains hold digests and survive an erasure; content is what is erased. An
+  erasure removes the bytes of every content address that only the withdrawn
+  run referenced (a reference count per blob; the mind's Blobs gains remove),
+  the run's transcript and store files, and its memory entries, and writes a
+  Tombstone per address so a later verify reads "erased by receipt R", not
+  "missing". An erasure before min_days is refused naming the rule: the
+  six-month floor of [10] is a RetentionRule on receipts and decision frames,
+  which hold no content. Where content must go at once and the medium cannot
+  be trusted to forget, a per-run content key that is destroyed is the
+  erasure (needs 5.11's sealing; later).
+
+  Evidence view (om-telemetry::evidence):
+    pub struct ControlRow { family: FamilyId, references: &'static [Ref],
+        proof: Proof }
+    pub enum Proof { Receipts { query: QueryId, digest: Digest32, count: u64 },
+                     Gate { id: GateId, run: Digest32 }, NotMet(&'static str) }
+    pub fn evidence(store: &Path, map: &ControlMap) -> Result<Vec<u8>, OmError>;
+  Generated, never written by hand: each row of part 4 points at a typed
+  query over the telemetry projection (how many denials, how many signed
+  heads verified, which policy digests were in force) or at a gate's run.
+  Two generations over the same store give the same bytes (G-DET). A row with
+  no proof says NotMet and why.
+
+5.11 Deferred, named so it is not forgotten: sealing content at rest
+(Sealed<T> with a KeyId, an AEAD from the locked provider); a witness for
+signed heads; agent credentials minted by the orchestrator for B10.
+
+5.12 Gates (each DESIGNED; pass condition in one sentence).
+  G-SEC-1  Authenticate first. Under a token policy no body byte is read and
+           no engine, tokenizer or relay call is made for a request without an
+           Admit frame before it; a planted late gate turns the suite red.
+  G-SEC-2  Policy bound. Every chain's first entry and every signed head name
+           the digest of the SecurityPolicy in force, every waiver is a field
+           of it, and a replay under another digest is refused naming both.
+  G-SEC-3  Transport. No credential, prompt or completion is written to a
+           socket whose peer is not loopback unless the connection is TLS at
+           the profile's floor, in every crate, through one function; a
+           listener off loopback is TLS or waived by name.
+  G-SEC-4  Signed heads. Every closed run has a signed head; verify with
+           public data alone refuses any one-byte change, a truncated tail, a
+           reordering and a head moved from another run; no private key byte
+           is under any run folder.
+  G-SEC-5  Secrets. No type that holds secret bytes derives or implements
+           Debug, Display, Clone or a serializer (a source check in om-freeze),
+           and a canary secret given to each entry appears in no file, stream,
+           receipt, export or error of a full run.
+  G-SEC-6  Egress. Every byte range that leaves the process has an egress
+           verdict frame naming its class, destination and digest; with an
+           empty rule list nothing leaves.
+  G-SEC-7  Retention and erasure. After an erasure of run R no content byte
+           of R remains under its stores and every chain still verifies, with
+           tombstones; an erasure before a rule's floor is refused by name.
+  G-SEC-8  Confinement. A jailed tool process cannot connect a TCP socket to
+           a port the plan does not grant, cannot read its parent's
+           environment and cannot signal outside its domain; an MCP child
+           runs under the same rules; a kernel that cannot enforce a handled
+           right is refused, naming the waiver.
+  G-SEC-9  Supply chain. Every workflow action is pinned by commit; the
+           toolchain is pinned; an advisory and licence check of the lock
+           file is green or waived by name with an end date; a release
+           carries an SBOM with the fields of [18] and a signed provenance
+           statement.
+  G-SEC-10 Evidence. The evidence view is generated from receipts and gate
+           runs only, regenerates to the same bytes, and has no row whose
+           proof is prose.
+
+
+6. HYPOTHESIS, INVARIANTS AND FALSIFIERS (R14)
+
+Hypothesis. A security layer built as pure decision functions over typed
+records adds every access decision to the run's replayable evidence at a
+bounded cost: for the edge, one SHA-256 over at most 533 bytes (a 21-byte tag
+and a token of at most 512) and one append of a frame of at most 194 bytes (a
+158-byte body, its length and its digest) per request, and for an unauthenticated peer a number of
+bytes read and held that is a stated constant of the policy. The bound is the
+invariant set below; each is a property with the test that would falsify it.
+The measured cost is the preregistration's H7 and is not claimed here.
+
+  I1  No engine work before authentication. Under a token policy, a request
+      with no valid credential causes no submission at the engine seam, no
+      tokenizer call and no upstream connection.
+      Falsifier: one such request for which the test's engine receiver, the
+      run record's request count or a counting upstream listener shows work.
+  I2  Bounded unauthenticated cost. For a peer that never presents a valid
+      credential the process reads at most max_head_bytes per request and no
+      body byte, holds at most a stated number of bytes per connection, and
+      keeps at most max_connections such connections.
+      Falsifier: a head-only request with a declared body that is not
+      answered until the body arrives; a counting allocator or a byte counter
+      on the accepted socket above the constants in any of: many slow
+      connections, one HTTP/2 connection with 256 streams, oversized headers.
+  I3  Every decision has exactly one frame. Admitted plus denied requests the
+      clients saw equals frames in the log, in each connection's order, each
+      denial with the cause the client was told; a frame that cannot be
+      written admits nothing.
+      Falsifier: any count mismatch; any admitted request during a period in
+      which the log is unwritable (/dev/full as the log).
+  I4  Decisions replay. Re-deciding each frame from its recorded inputs under
+      the recorded policy gives the recorded verdict; the same request
+      sequence gives the same log bytes; in the harness, replay reproduces
+      every Allowed and Denied (G-HAR-2 extended to the new fields).
+      Falsifier: one frame whose verdict differs on re-decision; two runs of
+      one sequential script with different log digests.
+  I5  A secret reaches no record. The bytes of a credential, in raw, hex,
+      base64 and base64url form, occur in no log, receipt, transcript line
+      the process itself wrote, response, error text, Debug output, standard
+      stream or export.
+      Falsifier: one occurrence of a planted canary in a byte scan of every
+      artifact of a full run (server and harness), including failure paths.
+  I6  Non-repudiation against the folder's writer. With the public key and
+      the export alone, a verifier refuses every single-byte change
+      (exhaustively, on a 100-frame log), a truncated tail, a swap of two
+      frames and a head taken from another run.
+      Falsifier: one mutation the verifier accepts.
+  I7  Confinement. A script in the jail cannot connect to a listener the test
+      opens on loopback or on another address, cannot read
+      /proc/<parent>/environ, and cannot signal the parent.
+      Falsifier: any of the three succeeds on a kernel the jail accepted.
+  I8  Erasure is complete and leaves the evidence whole. After the erasure of
+      run R, a byte search of every store directory for each content address
+      of R finds nothing, and verify of every chain passes with tombstones.
+      Falsifier: a content file of R still present; a chain that no longer
+      verifies.
+  I9  Deny by default. Under a policy with no grant and no public route,
+      every route but health is denied and every tool call is refused before
+      an executor is asked.
+      Falsifier: any action taken under the empty policy.
+  I1, I3, I4, I5 are tested by SEC-1 at the edge; I2 by SEC-2; I5 across the
+  harness by SEC-3; I6 by SEC-5; I7 by SEC-8; I8 by SEC-9.
+
+
+7. BUILD ORDER (packets; the first three in detail)
+
+SEC-1  The edge authentication gate and its decision log. packet.txt is this
+       packet in full. om-server only, no new dependency, Linux x86-64.
+       Delivers Principal, EdgePolicy, decide, the chained decision log and
+       its verifier, --auth-token-env, --auth-log, and the start rule that a
+       listener off loopback needs a token or the flag
+       --unauthenticated-listen. Proves I1, I3, I4 and I5 at the edge.
+       Preregistration: PR-SEC-1 (prereg.txt, a draft).
+
+SEC-2  Edge limits as stated constants. om-server only.
+       Writes: crates/om-server/src/auth.rs (EdgeLimits in EdgePolicy, a new
+       policy version), http.rs (a connection semaphore at accept; the
+       HTTP/1.1 buffer and header-count bounds and the HTTP/2 header-list
+       bound set explicitly from the record; an idle timeout; a connection
+       closed after denials_per_connection; the Shed frame), main.rs (flags
+       for the limits, printed at start), tests/auth_limits.rs.
+       Contract: every bound an unauthenticated peer meets is a field of
+       EdgeLimits and so of the policy digest; under a token policy a body is
+       not polled before Admit (max_unauthenticated_body_bytes is 0 and is
+       not configurable upward); GET /v1/engine reports the limits only to an
+       admitted principal.
+       Accept: cargo test -p om-server auth_limits
+       Planted faults: the semaphore released before the connection ends; the
+       header bound left at the library default; a Shed frame per refused
+       accept instead of per interval.
+       Proves I2. Depends: SEC-1. Size: about 450 lines.
+
+SEC-3  One Secret type and one clear-text rule. New crate om-sec (secret,
+       transport::may_send), read by om-server, om-harness-model and
+       om-hosted; the pull request adds its crate_limits.toml entry (three
+       dependents) and its row in ONE_MIND 3.3 and 8.7.
+       Writes: crates/om-sec/{Cargo.toml,src/lib.rs,src/secret.rs,
+       src/transport.rs}; om-hosted/src/endpoint.rs (Secret re-exported from
+       om-sec, same behaviour, its tests kept); om-server/src/relay.rs (Mode
+       holds a Secret); om-harness-model/src/port.rs and main.rs (HttpConfig
+       holds a Secret; a bearer token over plain http to a host that is not
+       loopback is refused naming the rule, as relay.rs:660 does;
+       --mcp-env-from KEY=VARNAME; a value given to --mcp-env that the text
+       screen takes for a key is refused naming --mcp-env-from);
+       om-freeze (a source check: no field named bearer, token, key, secret
+       or password of type String or Option<String> in a type that derives
+       Debug, outside tests).
+       Contract: 5.5 as written. No behaviour changes for a loopback
+       endpoint.
+       Accept: cargo test -p om-sec && cargo test -p om-harness-model secret
+               && cargo run -p om-freeze -- check secrets
+       Planted faults: a derive(Debug) put back on a type that holds a
+       Secret; an error path that formats the request's headers; the
+       loopback test done on the name "localhost" without resolving it.
+       Proves I5 across both entries; closes gaps 2 and 6 of part 2.5.
+       Depends: SEC-1 (for the canary suite's server half). Size: about 600
+       lines, split by entry crate if larger.
+
+SEC-4  SecurityPolicy and its digest in every chain: the record (om-sec::
+       policy), the waivers for the four weakening flags, the digest in the
+       run manifest, the loop log's first entry, the relay log and the edge
+       log; replay refuses another digest. G-SEC-2.
+SEC-5  Signed heads: om-seal behind a feature, KeyRecord and SignedHead,
+       signing at close and at checkpoints, verify with public data. G-SEC-4,
+       I6.
+SEC-6  The audit export E-3 and the evidence view in om-telemetry, both
+       verified offline; closes G-HAR-4 and gives G-SEC-10.
+SEC-7  TLS at the listener (rustls server side, ALPN for HTTP/2 and 1.1,
+       feature edge-tls; optional client certificates as a Principal), the
+       TransportProfile record, the fips feature and its start assertion.
+       G-SEC-3. The transport stream's findings land here.
+SEC-8  Confinement, second version: Landlock TCP rules and scopes where the
+       kernel has them, /proc narrowed, the MCP child under the jail, rlimits.
+       G-SEC-8, I7.
+SEC-9  Classification and egress on spans (a), retention, erasure and
+       tombstones with blob removal (b). G-SEC-6, G-SEC-7, I8.
+SEC-10 Supply chain: actions pinned by commit, a pinned toolchain, an
+       advisory and licence check, an SBOM with the 2026 fields, a signed
+       provenance statement for release binaries. G-SEC-9.
+
+Order of value against part 2.5: SEC-1 and SEC-3 close the two gaps in which
+a credential or the operator's spend is exposed today; SEC-5 and SEC-6 make
+the receipts the enterprise artifact; SEC-7 is the precondition of any use
+off loopback.
+
+
+8. RISKS AND OPEN QUESTIONS FOR THE OWNER
+
+Questions only the owner can answer.
+  Q1  Which frameworks must actually be met, and by when? SOC 2 (which
+      categories beyond security), ISO/IEC 27001, ISO/IEC 42001, a US federal
+      customer (then FIPS 140-3 validated cryptography is not negotiable,
+      3.4), the EU AI Act (as provider or deployer; almost certainly not a
+      high-risk system, but Article 50 applies to a product that talks to
+      people). The map of part 4 is the union; the build order would change
+      with the answer.
+  Q2  Single-tenant and local-first, or hosted and multi-tenant? The first
+      needs one operator credential and a local key file; the second needs
+      tenants as principals, an identity provider (OAuth 2.1 resource server,
+      as MCP does), per-tenant stores and keys, and a KMS. SEC-1's Principal
+      has room for both; nothing else should be built for the second until it
+      is decided.
+  Q3  The custom transport: for which customers is it meant? For any that
+      audits cryptography it can only be a layer inside TLS. Is that
+      acceptable, or is the transport a research line kept apart from the
+      enterprise build?
+  Q4  Is a default that changes acceptable? SEC-1 refuses --listen on an
+      address that is not loopback without a token, unless
+      --unauthenticated-listen is given. The M1 serving a harness on another
+      machine would need one of the two.
+  Q5  Where does the signing key live on the owner's Mac, and who else may
+      hold a verifying copy? A platform keystore fixes the algorithm to
+      P-256.
+  Q6  Time. Receipts hold no clock by rule; audit frameworks expect a time on
+      every event. The proposal is a signed timing sidecar bound to sequence
+      numbers (D6). Is a time that does not replay acceptable as evidence
+      beside one that does?
+  Q7  Retention against erasure: how long are transcripts kept by default,
+      and does a withdrawal erase the run folder too, or only the stores?
+  Q8  MCP: stay on 2025-11-25 for stdio, or move to 2026-07-28? The newer
+      revision changes the handshake the harness brief asked for.
+  Q9  May an enterprise policy forbid --unjailed-shell outright, so that the
+      flag is refused under it rather than waived?
+
+Risks.
+  R1  Every decision frame is a write. A flood of denials is a flood of
+      writes until SEC-2 bounds it; the prereg does not claim flood
+      resistance.
+  R2  om-sec will be read by many crates. If it grows it becomes the next
+      om-ir. It must hold records and pure functions only.
+  R3  New receipt and plan versions in om-harness (62,700 lines, six
+      dependents) touch replay of recorded runs. Old versions must keep
+      decoding; a recorded run never changes its bytes.
+  R4  A signature proves nothing against the key's holder, and a single-user
+      product's operator holds the key. Stating that limit is part of the
+      claim (5.7).
+  R5  The FIPS provider is a different build of the cryptography library with
+      its own toolchain needs; whether it builds on the owner's machines is
+      unknown (3.4).
+  R6  Classification of spans can become theatre if every span is labelled
+      Internal by default. The default must be the strictest class the rule
+      list admits nowhere, so an unlabelled span cannot leave.
+  R7  Several statements about frameworks rest on a series or identifier
+      whose text was not opened ([13], [14], control wording in [1]). Before
+      an auditor reads this map, each row's references need the texts.
+  R8  This card read the code; it ran nothing. Three of its findings are
+      inferences marked as such (the 2 GiB figure, the bearer over plain
+      http, the payload files after withdrawal). Each has a named test.

@@ -5,7 +5,7 @@ Each case under `Reading` was a wrong edge, a missed edge or a wrong count found
 
   python3 -I -B scripts/checks/tests/test_crate_map.py
 
-Provenance: written in this repository (2026-12-24). Consumer: the scope job of the CI gate.
+Provenance: written in this repository (2026-12-24). Consumer: the gate job of the CI gate.
 """
 
 import contextlib

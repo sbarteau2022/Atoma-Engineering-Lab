@@ -1997,7 +1997,7 @@ Found by the same searches, abstract only, no record: Squeezed Attention (arXiv 
 
 ### A-ATTN.7 Addendum (2026-12-24): the arithmetic of a running attention state
 
-Read for the owner's request of 2026-12-24 to research and formalise the toroidal attention accumulator (ONE_MIND §3.7.12, §8.4.47, `evidence/review/toroidal-accumulator-r22.txt` part 3). Search: web search, 2026-12-24, for truncation in fixed-point leaky integrators, decay of streaming aggregates, reproducible summation, integer-only attention and the recall capacity of fixed-size attention states. arxiv.org does not resolve from the session and the paper index was out of credits, so the record marked "search summary only" was not read.
+Read for the owner's request of 2026-12-24 to research and formalise the toroidal attention accumulator (ONE_MIND §3.7.12, §8.4.54, `evidence/review/toroidal-accumulator-r22.txt` part 3). Search: web search, 2026-12-24, for truncation in fixed-point leaky integrators, decay of streaming aggregates, reproducible summation, integer-only attention and the recall capacity of fixed-size attention states. arxiv.org does not resolve from the session and the paper index was out of credits, so the record marked "search summary only" was not read.
 
 ```text
 id            LIT-A-ATTN-43
