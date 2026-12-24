@@ -2190,7 +2190,7 @@ One answer a context node: `uses`, `meets` (it speaks against the work) or `sets
 - a report that does not say where else its reason applies, or `none-found` and where that was looked for. That relation is what is kept: the text of the report is the payload of a class X atom (`om-loop mind mint`), and `applies` are its links.
 What a report leaves open is printed beside it.
 
-**What it does not prove.** That a reason is right: a program that opens the files can fetch every line, and it is the reviewer (R15) who reads the reason, now next to its line. From the contract alone, the second review's guesser gets 1 of SEC-1's 127 places and none of BLOCK-1c's 13 (version 2: 10 and 1; version 1, by the first review's: 54 and 7; `evidence/why/contract/forge.txt`). That a redesign is meant: "some other way" fills the form, and a reader sees that it does. That every place is there: the graph is Rust, so a document, a script, a manifest or a C-family file (in a build without their parser) has no place, and neither has a test or a script that runs the program as a process, which SEC-1's builder had to find by hand; a name inside a macro nobody looked into makes no link; a caller through a trait of another workspace, or through one imported under another name, is not looked for; nothing a macro makes can be touched by name, and a packet that only adds files has no contract to ask for; an indentation that changes inside a string of several lines is not said; a reason in a script without spaces is refused, since words are counted by them; a file several test binaries share is placed in one of them. The numbers in the judge (10%, 50%, 20 worlds, two redesigns, three words) are choices.
+**What it does not prove.** That a reason is right: a program that opens the files can fetch every line, and it is the reviewer (R15) who reads the reason, now next to its line. From the contract alone, the second review's guesser gets 1 of SEC-1's 127 places and none of BLOCK-1c's 13 (version 2: 10 and 1; version 1, by the first review's: 54 and 7; `evidence/why/contract/forge.txt`). That a redesign is meant: "some other way" fills the form, and a reader sees that it does. That every place is there: the graph is Rust, so a document, a script, a manifest or a C-family file (in a build without their parser) has no place, and neither has a test or a script that runs the program as a process, which SEC-1's builder had to find by hand; a name inside a macro nobody looked into makes no link; a caller through a trait of another workspace, or through one imported under another name, is not looked for; nothing a macro makes can be touched by name, and a packet that only adds files names nothing to change (since GOVERN-2 a contract may say so, §8.4.49); an indentation that changes inside a string of several lines is not said; a reason in a script without spaces is refused, since words are counted by them; a file several test binaries share is placed in one of them. The numbers in the judge (10%, 50%, 20 worlds, two redesigns, three words) are choices.
 
 **The first worked case: why the step phase read nothing.** §3.5.5 has it, with what the review corrected. The reason carries past the lookup: *a phase can be an operator on relations and not only an address*. It is why a place of a contract carries its side.
 
@@ -6224,6 +6224,7 @@ Scoped: `om-harness-model` lib tests and the dispatch and govern suites pass; cl
 **What this does not show.**
 - Identities are declared names. The record refuses a declared self-approval and makes every approval visible; it cannot stop an author who reviews under another name. Keys per role (the reviewer signs its entry) are the next step if it matters.
 - Evidence is bound, not judged: the harness proves the files exist and have not changed, not that they show what the review says.
+- What the work touches. Since 2026-12-24 every slice also hands back an answer for it, and `integrate` needs those answers and a ruling on what they leave open (GOVERN-2, §8.4.49).
 - `integrate` is the harness's path into a workspace. Work merged into the repository by a pull request is governed by the repository's own process (the nightly independent review and the janitor's CERTIFIED line), not by this command.
 - No preregistration on main is of the governed shape yet; the first governed run needs its block written and frozen. Priority 3 (controlled evaluation) is not part of this packet.
 
@@ -6599,6 +6600,60 @@ These are bounds, not results. One finding decides the design: of the 137 repeat
 - H9. A governed record made before this packet, which binds no contract, is refused by name with what to do.
 
 **The layers, each to be tested with the ones before it switched off.** The jail and the slice's interior bound what a child can write. (1) The run's checker sends a wrong handback back to its author. (2) The dispatcher's check fails the slice. (3) The accept has to rule on every point. (4) The integration checks everything again before a byte is written. Layers 1, 2 and 4 call one checker, so a fault in that checker passes all three; layer 3 is the one that does not depend on it, and the record says so.
+
+**Design, as built.** `crates/om-harness-model/src/handback.rs` (new), on the runtime path of `om-loop`; the check itself is `om_code::contract` and `om_harness::coord::contract`, shared with `om-code contract check`.
+
+- *Down.* `om-loop dispatch --prereg` issues each slice's contract before it writes anything: the symbols the slice names, every place tied to them, and as context the predictions of the frozen block. The claim gains one `contract NAME DIGEST` line a slice, and its record is `om-govern record v2`. Each child is started with `--verifier handback --contract FILE --contract-base DIR --contract-brief FILE`; the brief (what to open, what to quote, what was predicted, how to finish) goes behind its task.
+- *Up.* The summary of the child's `finish` is its handback (up to 256 KiB), so it is sealed in the child's own log. The checker answers with the points that are wrong; under `--stall-limit` each is an attempt, as at any gate.
+- *The contract follows the change.* A handback answers the contract over what was to change *and what did* (`issue_over`). The rule needs only the two trees, so the dispatcher and a later `govern verify` reach the same contract without asking the child. A contract may now name nothing to change.
+- *Again, by who takes it.* `handback::take` reads the handback out of the sealed log and both trees through their manifests (a file that changed since is no file). The dispatcher calls it when a child ends; `govern review`, `integrate` and `verify` call it for every slice and require the dispatched entry they get to be the one on file.
+- *Points.* `SLICE:unread|untouched|bound|crossing:N`, `prediction:ID` (every slice set that prediction aside) and `graph:1` (below). A review gains `point ID settled|open EVIDENCE WHY` lines; `om-loop govern show OUT` prints what each slice said and the points to rule on. A crossing is found three ways: a place that is another in the merge than in the slice's own tree, a caller that is in the merge and not in that tree, and a sibling's file that names a symbol this change took away.
+- *A tree the code graph does not read is not turned away.* Found by the first test: the graph's reader refused every root without a `[workspace]` table, so a governed run would have refused single packages and everything that is not Rust, which is most of what other people will bring. A package at the root is now a member, as Cargo has it. Any other tree is held file by file: no place can be named, every file that differs is named by the handback, and the missing graph is the point `graph:1`, which somebody rules on.
+
+**Results (cloud Linux, 2 cores, the `om-loop` binary against the protocol peer; no model was run).**
+
+| Criterion | Test | Result |
+|---|---|---|
+| H1 | `a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point` | The claim holds the digest of the contract each child was started with, equal to one computed apart from the dispatcher; nothing is written before all are issued |
+| H2 | same | Four finishes: a sentence, an answer to the first contract after an unnamed symbol changed, a guessed line, and the honest one. Each reply is served only when the request holds the finding before it, so the model was shown it; the run ends on the fourth |
+| H3 | same, and L1 below | `take` refuses the same sealed run for another tree and for another contract; with the child's checker passing everything, the slice fails at `handback` |
+| H4 | same | A record re-chained without a point or without a handback, a changed stored contract and a changed claim each land nothing; the workspace is unchanged |
+| H5 | same; unit `an_accept_rules_on_every_point_and_on_nothing_else`; `om-code` `what_a_sibling_changes_under_an_answer_is_a_crossing`, `a_whole_file_and_a_dependency_cross_too` | Two slices that lean on each other give two crossings; the import line neither changed gives none. An accept that is silent on one, or leaves it open, is refused |
+| H6 | `named_symbols_a_symbol_left_alone_and_a_bound_that_goes_on` | The bound's digest and its next redesign are in the integrated entry and printed; an entry without them does not verify |
+| H7 | `a_slice_whose_subagent_never_answers_does_not_merge_and_runs_again_with_its_record` | The second attempt answers for the first (its goal, its last gate row, the finish that was not accepted); the carried slice is checked again; a slice from an attempt that was not governed is refused before anything is written |
+| H8 | the dispatch, kit and gate suites, unchanged | Pass. One thing did change for every dispatch: OUT is closed to other accounts (mode 0700), since it holds the whole workspace |
+| H9 | `a_record_without_contracts_is_refused_by_name` | Refused, saying to dispatch again. None is on file |
+| Reach | same as H1 | A child whose shell writes and removes the base copy, its contract, its brief and the governed record changes none of them: the jail holds. A governed template with `--unjailed-shell` or a checker of its own is refused |
+
+`om-harness`, `om-code` and `om-harness-model`: 1,153 passed, 0 failed before the last two tests were widened; clippy (1.100) with warnings denied and fmt clean.
+
+**The layers, one switched off at a time** (`evidence/review/govern-2-audit.txt`). With the child's checker passing everything (L1) the dispatcher fails the slice. With the dispatcher taking everything as well (L2) the governed record refuses to close, and there is nothing to review. With only the dispatcher's check off (D1) no test fails, which is what a layer with another before it looks like; it is listed as not caught.
+
+**What it does not show.**
+
+- *Whether a model can do it.* The replies are scripted. How many finishes a real model needs, and what share of slices it gets through, is not measured; a place count too large for one child is refused only by the child's budgets. This is the first thing owed.
+- That a reason is right (§3.6.5). The points put the ones that matter in front of a second party.
+- Who the second party is. Reviewers are declared names, as in GOVERN-1, until keys exist (SEC-5).
+- What uses a file where there is no graph. The reviewer is told that nobody looked. The reader still does not take workspace members given by a glob or dependencies inherited from the workspace, which are common; such a tree is held file by file until it does.
+- *Cost.* One graph of this repository takes 7.5 to 8.7 seconds (5,421 listed files, a release build, the machine busy). A governed dispatch of two slices builds 11 graphs more than an ungoverned one, and each `govern` command 4. Keeping a graph by its tree's digest would remove most of them.
+
+**Many tenants (the owner's answer to the second question of §8.4.47: hosted, many tenants, consumers).** The rule taken from it: every layer has to hold with the one before it gone, and each says whose data it holds. Where the path of a subagent's work stands:
+
+| Layer | Holds now | Owed before a second tenant |
+|---|---|---|
+| Who asks | One token, one operator (SEC-1, not merged) | A tenant taken from the credential and never from the request; it goes into every claim, contract and record, and lane and client ids stop being self-declared |
+| Where it runs | The jail: files; no network, devices or capabilities with HARDEN-1 (not merged) | One jail, one account and one budget a tenant; memory, processor and disk caps |
+| What it may change | The slice's interior, proven on both trees | Nothing more here |
+| What it must answer | This packet | The live measurement above |
+| Who agrees | A second party by declared name | A key a role, held by the tenant for its own work |
+| What is on record | Chained records, whoever can write the folder can write them all | Heads signed outside the folder (SEC-5) |
+| Where it stays | OUT, closed to other accounts | A store and a key a tenant. A handback quotes the tenant's source line by line, and so does the brief, so both are the tenant's content: they never enter a shared store, and deleting the tenant deletes them |
+
+The tenant comes first in that order: six of the seven rows need to know whose it is. That is packet SEC-2T, to be written by the thread that holds the security layer (§8.4.48, HARDEN-1); this packet builds none of it.
+
+**Size.** About 1,900 changed lines outside tests, over §8.2's 400: `handback.rs` 760 before its tests, `govern.rs` 330, `dispatch.rs` 240, `om-code` 230, `om-loop`'s options 90. The split, if the reviewer wants one: the shared check and the root package first (`om-code`, `om-harness`), the run option second, the dispatcher and the record third.
+
+**Review.** None yet. R15: the builder wrote the audit, and somebody else reads this before it lands.
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
