@@ -122,19 +122,26 @@ pub struct WorkRunner {
 }
 
 impl WorkRunner {
-    /// Refuses a run directory that holds `plan` already.
+    /// Refuses a run directory that holds `plan` already, and a workspace that
+    /// is a link or a mount of its own. A refusal leaves nothing behind.
     pub fn open(on: WorkConfig) -> Result<WorkRunner, String> {
-        let plans = on.out.join("plan");
-        fs::create_dir(&plans).map_err(|e| format!("cannot create {}: {e}", plans.display()))?;
         let work = on.out.join("work");
-        if work.exists() && !tree::on_one_mount(&plans, &work).map_err(|e| e.to_string())? {
+        if work.exists() && !tree::on_one_mount(&on.out, &work).map_err(|e| e.to_string())? {
             return Err(format!(
                 "{} is a mount of its own: a kept solution is renamed into it from {}, which must \
                  be on one mount with it",
                 work.display(),
-                plans.display()
+                on.out.display()
             ));
         }
+        if work.is_symlink() {
+            let work = work.display();
+            return Err(format!(
+                "{work} is a link: the workspace must be that directory itself"
+            ));
+        }
+        let plans = on.out.join("plan");
+        fs::create_dir(&plans).map_err(|e| format!("cannot create {}: {e}", plans.display()))?;
         let identity = identity(&on)?;
         Ok(WorkRunner {
             on,
@@ -756,6 +763,10 @@ impl Call<'_> {
                 return Ok(Did::not(format!("{d} is a link; an edit follows none")));
             }
         }
+        if path.split('/').any(|name| name.len() > tree::MAX_NAME) {
+            let why = format!("{path} has a name longer than {} bytes", tree::MAX_NAME);
+            return Ok(Did::not(why));
+        }
         for d in &above {
             if !matches!(node(d), None | Some(Node::Dir { .. })) {
                 return Ok(Did::not(format!("{d} is not a directory")));
@@ -1197,7 +1208,12 @@ impl Call<'_> {
 /// give the same mark. The words count anywhere in a line, because the report
 /// cuts a long output, and what follows the cut starts a line.
 fn mark(outputs: &[&str]) -> Option<String> {
-    let own = ["solutions[", "kept:", "bytes are not shown here"];
+    let own = [
+        "solutions[",
+        "kept:",
+        "bytes are not shown here",
+        "of this report holds",
+    ];
     if !outputs.iter().any(|o| own.iter().any(|w| o.contains(w))) {
         return None;
     }

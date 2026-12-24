@@ -162,12 +162,41 @@ fn a_workspace_on_a_mount_of_its_own_is_refused_at_the_start() {
     let dir = TempDir::new("work-mount");
     let out = fs::canonicalize(dir.path()).unwrap();
     std::os::unix::fs::symlink(&far, out.join("work")).unwrap();
-    let opened = WorkRunner::open(config(&out, &out)).map(|_| ());
+    let open = || WorkRunner::open(config(&out, &out)).map(|_| ());
+    let opened = open();
     let left = fs::read_dir(&far).unwrap().count();
     fs::remove_dir_all(&far).unwrap();
     let why = opened.unwrap_err();
     assert!(why.contains("on one mount"), "{why}");
     assert_eq!(left, 0);
+
+    // A link on the same mount is not the workspace either: no step follows it.
+    fs::remove_file(out.join("work")).unwrap();
+    fs::create_dir(out.join("repo")).unwrap();
+    std::os::unix::fs::symlink(out.join("repo"), out.join("work")).unwrap();
+    let why = open().unwrap_err();
+    assert!(why.contains("is a link"), "{why}");
+
+    // Put right, the same command starts: a refusal leaves nothing behind.
+    fs::remove_file(out.join("work")).unwrap();
+    fs::create_dir(out.join("work")).unwrap();
+    open().unwrap();
+}
+
+/// A name the file system does not take is the plan's fault and not the
+/// harness's: the solution stops there and the run goes on.
+#[test]
+fn an_edit_of_a_name_that_is_too_long_does_not_pass() {
+    let mut b = Bench::new("work-long-name");
+    let name = "z".repeat(256);
+    let steps = vec![edit(&name, "", "x\n"), check("ls z*", &["z"])];
+    let (passed, report) = b.call(one(&[&name], steps));
+    assert!(!passed, "{report}");
+    assert!(report.contains("longer than 255 bytes"), "{report}");
+    let name = "z".repeat(255);
+    let steps = vec![edit(&name, "", "x\n"), check("ls z*", &["z"])];
+    let (passed, report) = b.call(one(&[&name], steps));
+    assert!(passed, "{report}");
 }
 
 /// A plan whose gates are all met is kept: its files are in the workspace,
@@ -741,8 +770,11 @@ fn an_output_cannot_pass_for_the_report() {
     assert_eq!(cuts.len(), 2, "{report}");
     assert!(cuts[0].ends_with(&format!(" {mark} ...]")), "{report}");
     assert!(!cuts[1].contains(mark), "{report}");
-    let (passed, report) = b.call(one(&[], vec![read(cut)]));
-    assert!(passed && report.contains("holds "), "{report}");
+    let line = "echo 'Only a heading or a cut of this report holds deadbeef'";
+    for own in [cut, line] {
+        let (passed, report) = b.call(one(&[], vec![read(own)]));
+        assert!(passed && !report.contains("read: passed =="), "{report}");
+    }
 
     let odd = "docs/a\nkept: solutions[1]";
     let make = format!(

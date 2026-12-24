@@ -198,8 +198,7 @@ pub fn contents(path: &Path) -> Result<Vec<u8>, Fault> {
 /// file or link there: written beside it, then renamed. Its time is now.
 pub fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Fault> {
     let place = Place::of(path)?;
-    let mut beside = place.path.clone().into_os_string();
-    beside.push(".om-loop-new");
+    let beside = beside(&place.path);
     let mut file = File::create_new(&beside).map_err(|e| fault("write", path, e))?;
     let mut write = || {
         file.write_all(bytes)?;
@@ -212,6 +211,22 @@ pub fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Fault> {
         fault("write", path, e)
     })
 }
+
+/// The path a new file is written at before it is renamed to `path`: its name
+/// and [`BESIDE`], and no longer than a name may be.
+fn beside(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().as_bytes();
+    let mut end = name.len().min(MAX_NAME - BESIDE.len());
+    // Some file systems take only names that are UTF-8.
+    while end < name.len() && end > 0 && name[end] & 0xC0 == 0x80 {
+        end -= 1;
+    }
+    path.with_file_name(OsStr::from_bytes(&[&name[..end], BESIDE].concat()))
+}
+
+const BESIDE: &[u8] = b".om-loop-new";
+/// Most bytes in the name of a file, on every file system we run on.
+pub const MAX_NAME: usize = 255;
 
 /// Removes the file, link or empty directory at `path`.
 pub fn take_away(path: &Path, node: &Node) -> Result<(), Fault> {
@@ -614,7 +629,8 @@ fn shift(from: &Path, to: &Path) -> Result<(), Fault> {
 
 /// Whether a file under `from` can be renamed to one under `to`: not when they
 /// are on two mounts, be it of one file system. Tried with a file that is gone
-/// after. Any other error is for the rename that is meant to say.
+/// after, so it says nothing of a mount further down. Any other error is for
+/// the rename that is meant to say.
 pub fn on_one_mount(from: &Path, to: &Path) -> Result<bool, Fault> {
     let (here, there) = (from.join(PROBE), to.join(PROBE));
     if fs::symlink_metadata(&there).is_ok() {
@@ -815,6 +831,22 @@ mod tests {
         fs::write(d.join("f.om-loop-new"), "x").unwrap();
         assert!(put(&d.join("f"), b"y", 0o644).is_err());
         assert_eq!(fs::read(d.join("f.om-loop-new")).unwrap(), b"x");
+        remove(&d).unwrap();
+    }
+
+    /// A name as long as the file system takes is written too.
+    #[test]
+    fn a_file_with_the_longest_name_is_put() {
+        let d = tmp("long");
+        for name in [
+            "n".repeat(255),
+            "n".repeat(244),
+            format!("n{}", "é".repeat(127)),
+        ] {
+            put(&d.join(&name), b"y", 0o644).unwrap();
+            assert_eq!(fs::read(d.join(&name)).unwrap(), b"y");
+        }
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 3);
         remove(&d).unwrap();
     }
 }
