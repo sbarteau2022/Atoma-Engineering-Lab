@@ -64,6 +64,8 @@ two. MEASURED = run for this card or the packet.
      rule the run seal now follows (seal-r22, section 3).
   d. A seat act that arrives after its question was withdrawn must be recorded
      and must not act (ACP).
+  Since then (2026-12-24): a and b are built in om_ares::events; c and d stay
+  open.
   Corrected with this card: ONE_MIND 3.4.2.1 used A2A's older name for the
   reattach call.
 
