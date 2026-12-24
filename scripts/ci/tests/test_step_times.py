@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks of scripts/ci/step_times.py on a jobs listing written here by hand, in the shape GitHub gives.
 
-Provenance: written in this repository (2026-12-24). Consumer: the scope job of the CI gate (.github/workflows/gate.yml).
+Provenance: written in this repository (2026-12-24). Consumer: the gate job of the CI gate (.github/workflows/gate.yml).
 Usage: python3 -I -B scripts/ci/tests/test_step_times.py
 """
 import json, pathlib, subprocess, sys, tempfile, unittest
