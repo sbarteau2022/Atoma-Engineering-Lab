@@ -82,7 +82,35 @@ It holds, with these changes:
 5. **Deleting a run must withdraw what was minted from it.** `om-mind` already withdraws by run. A lesson keeps its source hashes, so deleting a client's runs (retention, or their request) withdraws those lessons too, including from any shared mind.
 6. **Retention limits turn into L4 tombstones and must exempt pinned evidence** (ship-gate evidence runs, preregistered runs), or the replay evidence the ship gate needs ages out.
 
-**Offline, or no vault, at the cap.** In order, each only when the one before is used up: L0 (always on) -> L2 on the oldest deterministic runs -> L3 minting for runs not yet minted -> then only L4 is left, which loses replay of the oldest runs. What to do at that last point is a choice that changes what the system promises (see the decision card).
+**Offline, or no vault, at the cap.** In order, each only when the one before is used up: L0 (always on) -> L2 on the oldest deterministic runs -> L3 minting for runs not yet minted -> then only L4 is left, which loses replay of the oldest runs. Settled by the owner below (§6a).
+
+## 6a. The owner's order: condense, mint, then evict (decided 2026-12-24)
+
+Stewart, 2026-12-24 04:22Z, verbatim: "condenses telemetry into actionable engineering intelligence, mints into global mind hosted atoma store, then evicts to maintain active telemetry and replayability". This settles the open card as "evict oldest raw, keep lessons". The lifecycle of one run, in order:
+
+1. **Record** (L0 on write): the run's raw record, encoded losslessly, chained by content hash.
+2. **Condense** (L3): telemetry and outcomes become lessons (engineering intelligence: what was decided, what it cost, what failed and why). Each lesson names its source runs by hash. Nothing raw is changed.
+3. **Mint**: lessons go to the client's own store first, then, where allowed (below), to the hosted global Atoma store. **A mint counts only when the store returns the lesson's id and digest and the device recomputes them.** A device that is offline keeps its lessons in an append-only outbox, itself chained and counted against the budget (lessons are small: om-mind measured about 1.2 kB an atom), and sends it when it reaches the store. Outbox order is the chain order, so a resend is idempotent by lesson id.
+4. **Vault** (L1, where the client has one): the raw record is copied to the client's vault; the vault returns each object's hash and the chain head; the device checks them.
+5. **Evict**: the oldest raw run is removed from the device only when (a) its lessons are confirmed minted (step 3) and (b) it is not pinned (ship-gate evidence, preregistered runs, runs inside the active window). A signed tombstone in the chain records what left and where it went.
+   - **Vaulted run:** still replayable bit-exact, after a fetch. Chain unchanged.
+   - **Run with no vault copy:** the chain still verifies (hashes stay), but the run is no longer replayable; only its lessons remain. The tombstone says so, and a replay request for it fails loud naming the tombstone.
+   - **Lessons not yet confirmed (offline):** the run is not evicted. If the device is also at its cap, L2 and lesson minting into the outbox go first; if still full, the device keeps working and records new runs, and refuses only to evict unconfirmed runs; it reports the overrun loudly. (Measured scale: with L0 + L2 a consumer reaches 20 GB after about 850 days, so this is an edge, not a routine state.)
+
+"Active telemetry" is the window kept raw on the device: the newest runs plus every pinned run. "Replayability" is then: every run in the window, and every evicted run whose raw sits in a vault.
+
+## 6b. What may cross into the store shared by all clients
+
+The hosted global store is read by every client. A lesson that carries one client's data leaks it to all. Proposed rule (to be reviewed by the security thread, cmsg_019PkkHXg24P2ejpuPJTnTo2KTNhTJXfe5owZfmBT88bmp):
+
+- **Two stores, two rules.** The client's own store (on device and in their vault) holds everything, including lessons built from their code, prompts and files. The shared store receives only lessons that pass the crossing rule; nothing goes there by default.
+- **What may cross, by class:**
+  - *System lessons* (no client content): measured kernel and step costs per hardware and model, scheduler and regulator decisions with their outcomes, draft acceptance statistics, failure kinds with their gate readings. Numbers, enum values and our own code's identifiers only.
+  - *Content lessons* (derived from the client's code, prompts, files or model outputs): never cross without that client's explicit opt-in for that class, and are then stripped of paths, identifiers, literals and free text.
+- **Never crosses:** prompt or response text, file contents, file paths, repository names, secrets, user or machine identifiers, and raw content hashes. A plain SHA-256 of a client's file lets anyone who holds a guess of that file confirm the client had it. Source-run references on a shared lesson are therefore keyed digests (HMAC under the client's key): the client can prove provenance and withdraw; nobody else can test membership.
+- **Admission:** a shared lesson must be supported by evidence from at least k distinct clients before it is readable by others (k unset; the security thread to set it), so no single client's behaviour is readable from the store.
+- **Permission:** the client (the enterprise admin, or the consumer) grants crossing per class, opt-in, and can revoke. Training on their history (the distillation path) uses the same grant. Revocation and deletion withdraw their contributions; a shared lesson whose support then falls below k is withdrawn too (om-mind already withdraws by run).
+- **Hashing does not anonymise.** The keyed digests protect the reference, not the lesson body; the body must be clean on its own.
 
 ## 7. What was not measured
 
@@ -92,10 +120,11 @@ It holds, with these changes:
 - Failed-draft (miss) atoms: the regulator thread's simulation is still running. Bounded instead: at most one correction atom per miss, keyed by context, so with repeats driven to zero their count is bounded by distinct contexts, not by steps. om-mind measured 120.4 MiB for 100,000 atoms (MIND-G6), about 1.2 kB per atom.
 - The one store that can grow faster than linear: links. A cross-session link table among N nodes can reach N^2 (the "mycelium" joins of PR-MEM-2B). It needs a per-node degree bound to stay linear. Not measured; no link store is built.
 
-## 8. Packets proposed (not built; waiting for Stewart's word)
+## 8. Packets proposed (not built; waiting for Stewart's word to build, after the crate refactor)
 
 - **HIST-1** Content-addressed delta store for relay and loop records: one copy, prefix-delta per turn, xz/zstd, hashes unchanged; `verify` rebuilds and checks. Gate: every existing corpus re-encoded, all hashes match, chain verifies.
 - **HIST-2** Digest mode for derivable server logs in `verify_run` (fixed-math runs only), measured timings kept apart. Gate: `verify-run` passes on the compacted record for the same runs it passes on today.
-- **HIST-3** Storage budget and the ladder L0 -> L2 -> L3 -> (L4 per Stewart's choice), with tombstones in the chain and pinned evidence exempt.
+- **HIST-3** Storage budget and the §6a order (record, condense, mint with confirmation and an offline outbox, vault, evict with tombstone), pinned evidence exempt.
 - **HIST-4** Vault sync on the om-mind clone pattern: per-client, hash-confirmed before any local delete, withdrawal propagated to lessons.
+- **HIST-6** Crossing rule for the shared store (§6b): lesson classes, keyed source digests, k-client admission, per-class opt-in and withdrawal. Security review first.
 - **HIST-5** Degree bound on any link table before one is built.
