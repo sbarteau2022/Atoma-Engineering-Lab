@@ -75,7 +75,7 @@ Every source moves through: sandbox copy, audit and literature deepdive, refacto
 
 <!-- block:build -->
 ```sh
-cargo test -p <crate>                 # scoped to what changed; CI runs the whole workspace
+cargo test -p <crate>                 # scoped to what changed; CI runs the whole workspace at night
 cargo run -p om-server -- intel       # identify this machine and what is resolved for it
 cargo run -p om-server -- --listen 127.0.0.1:4800
 native/rt/tests/run_tests.sh          # native suites under ASan + UBSan

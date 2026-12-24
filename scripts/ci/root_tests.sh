@@ -46,8 +46,8 @@
 #
 # Usage: scripts/ci/root_tests.sh            every crate above
 #        CRATES='["om-jail"]' scripts/ci/root_tests.sh   only those named (the scope job's JSON list)
-#        PACKAGES='-p om-jail -p om-ir' scripts/ci/root_tests.sh   built with these packages named (the gate's list);
-#                                            without it, the crates in scope
+#        PACKAGES='-p om-jail -p om-ir' scripts/ci/root_tests.sh   built with these packages named (the gate's list)
+#                                            and each crate in scope they leave out; without it, the crates in scope
 # Exit: 0 passed (or nothing in scope). 1 a test failed, a case was skipped for not being root or for a reason this
 #       script does not know, a line says NOT CHECKED without a kind, a test was ignored, a filter
 #       named no test, a program held or ran no test, cargo built no test program, fewer programs ran than were
@@ -140,6 +140,10 @@ fi
 packages=()
 if [ -n "${PACKAGES:-}" ]; then
   read -r -a packages <<<"$PACKAGES"
+  # The gate's own steps changed and the crates did not: the list then leaves crates out that are run here.
+  for crate in $scope; do
+    case " $PACKAGES " in *" $crate "*) ;; *) packages+=(--package "$crate") ;; esac
+  done
 else
   for crate in $scope; do packages+=(--package "$crate"); done
 fi

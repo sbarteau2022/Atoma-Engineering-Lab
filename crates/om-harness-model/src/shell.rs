@@ -171,6 +171,9 @@ const PROXIES: [&str; 6] = [
     "ALL_PROXY",
 ];
 
+/// Variables of a command's environment: each a name and its value.
+pub type Variables = Vec<(Vec<u8>, Vec<u8>)>;
+
 /// `--shell-env VAR`, each once: the variables with their values, as
 /// `read` gives them. `credentials` are the variables the run names as its
 /// own keys. Refused, before anything is written: text that is no name (it
@@ -181,8 +184,8 @@ pub fn passed(
     names: &[String],
     credentials: &[&str],
     read: impl Fn(&str) -> Option<OsString>,
-) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
-    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+) -> Result<Variables, String> {
+    let mut out = Variables::new();
     for name in names {
         if name.is_empty() || name.contains(['=', '\0']) {
             return Err(

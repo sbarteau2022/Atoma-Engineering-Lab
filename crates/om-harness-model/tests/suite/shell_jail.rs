@@ -421,7 +421,10 @@ fn a_command_gets_the_variables_the_run_names_and_the_record_gets_no_value() {
     let script = "call\tc1\tshell\t{\"script\":\"env > env\"}";
     let proxy = ("https_proxy", "http://u:pass-4711@127.0.0.1:9");
     let held = [("OM_T_OTHER", "other-4712"), proxy];
-    let cases: [(&[(&str, &str)], &[&str], bool, bool); 5] = [
+    // The variables set, the options given, whether the command then has the
+    // proxy's, and whether the run says that it does not.
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str], bool, bool);
+    let cases: [Case; 5] = [
         (&held[..1], &[], false, false),
         (&held, &[], false, true),
         (&held, &["--shell-env", "https_proxy"], true, false),

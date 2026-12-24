@@ -241,10 +241,12 @@ class RootTests(unittest.TestCase):
         self.assertEqual(builds_and_runs(PACKAGES=named), ([head + named.split()], wanted))
         self.assertEqual(builds_and_runs(),
                          ([head + " ".join(f"--package {crate}" for crate in CRATES).split()], wanted))
-        # A crate in scope that the caller's list leaves out is not read as passed.
-        code, out, _ = self.go(PACKAGES="-p om-ir")
-        self.assertEqual(code, 1, out)
-        self.assertIn("cargo built no test program for: om-jail all", out)
+        # A crate in scope that the caller's list leaves out is built with it and run: the gate's list has none of
+        # them when only the gate's own steps changed.
+        for left in ((), CRATES[:1], CRATES[1:]):
+            named = " ".join(f"-p {crate}" for crate in ("om-ir", *left))
+            added = " ".join(f"--package {crate}" for crate in CRATES if crate not in left)
+            self.assertEqual(builds_and_runs(PACKAGES=named), ([head + f"{named} {added}".split()], wanted))
 
     def test_a_build_that_fails_ends_the_run_with_cargos_status_and_runs_nothing(self):
         (self.si / "test.rc").write_text("101")
