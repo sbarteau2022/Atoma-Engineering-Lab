@@ -222,7 +222,7 @@ bool same(const rt::FxAttnOut& o, const Want& w) {
 }
 
 RT_TEST(device_equals_the_twin_bit_for_bit) {
-    std::printf("  device: %s\n", mx::default_device() == mx::Device::gpu ? "gpu (Metal kernels)" : "cpu (twin node)");
+    std::printf("  device: %s\n", mx::default_device() == mx::Device::gpu ? "gpu (GPU kernels)" : "cpu (twin node)");
     std::mt19937_64 rng(300);
     size_t cases = 0, elems = 0;
     // RoPE: Qwen3.5's (1e7, 64) on D = 256, whole rotary at 64 and 128, interleaved, D = 512.
