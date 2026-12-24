@@ -471,9 +471,51 @@ impl Drop for TokenStream {
 pub struct ServiceHandle {
     tx: SyncSender<Msg>,
     next: Arc<AtomicU64>,
+    stopped: Stopped,
+}
+
+/// Why the driver thread ended, once it has (packet WAL-1, audit B1 item 5):
+/// the fault's text, `shut down`, or a panic. Readable from any handle
+/// without a message, so a health check can answer while the ingress is
+/// full or nobody reads it.
+#[derive(Clone, Default)]
+struct Stopped(Arc<Mutex<Option<String>>>);
+
+impl Stopped {
+    fn set(&self, why: String) {
+        let mut g = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        // The first cause stands: a later "the thread ended" adds nothing.
+        if g.is_none() {
+            *g = Some(why);
+        }
+    }
+
+    fn get(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+}
+
+/// Marks the thread ended when it unwinds or returns without saying why.
+struct EndGuard(Stopped);
+
+impl Drop for EndGuard {
+    fn drop(&mut self) {
+        let why = if std::thread::panicking() {
+            "the driver thread panicked"
+        } else {
+            "the driver thread ended"
+        };
+        self.0.set(why.to_string());
+    }
 }
 
 impl ServiceHandle {
+    /// `None` while the driver thread runs; once it has ended, why: the
+    /// fault that stopped it, `shut down`, or a panic.
+    pub fn stopped_why(&self) -> Option<String> {
+        self.stopped.get()
+    }
+
     fn request(&self, spec: SubmitSpec) -> (Request, Option<Vec<Span>>) {
         let req = Request {
             id: self.next.fetch_add(1, Ordering::SeqCst),
@@ -640,6 +682,18 @@ pub struct ShutdownEnd {
     pub restore: Option<(crate::restore::RestoreStats, Vec<crate::restore::IoTime>)>,
 }
 
+/// What [`Service::spawn_with`] attaches to the driver after it opens.
+#[derive(Clone, Debug, Default)]
+pub struct SpawnOptions {
+    /// The restore-point store (stage OFF), as in
+    /// [`Service::spawn_with_restore`].
+    pub restore: Option<PathBuf>,
+    /// The run journal (packet WAL-1): the directory the run record is
+    /// written into as the run goes, and the steps between checkpoints. A
+    /// shutdown that writes the run must then name this same directory.
+    pub journal: Option<(PathBuf, u32)>,
+}
+
 /// A driver thread and its ingress.
 pub struct Service {
     handle: ServiceHandle,
@@ -675,9 +729,12 @@ fn answer(ack: Ack, r: Result<(), DriveError>) {
     ack.send(r);
 }
 
-fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
+fn run(mut driver: Driver, rx: Receiver<Msg>, stopped: &Stopped) -> Result<ShutdownEnd, OmError> {
     let mut sinks: BTreeMap<u64, Sink> = BTreeMap::new();
     let mut shutdown: Option<(ShutdownMode, Option<PathBuf>)> = None;
+    // The error that stopped the driver, kept (audit B1 item 2: it was
+    // dropped, and the shutdown then failed with "could not settle").
+    let mut fault: Option<String> = None;
     'serve: loop {
         // Take what is waiting, in order, then one step.
         let mut taken = 0;
@@ -722,6 +779,9 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
                         Err(e) => {
                             let fatal =
                                 matches!(e, DriveError::Fault { .. } | DriveError::Stopped { .. });
+                            if fatal {
+                                fault = Some(e.to_string());
+                            }
                             answer(ack, Err(e));
                             if fatal {
                                 deliver(&mut driver, &mut sinks);
@@ -733,6 +793,9 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
                 Msg::Cancel { request, ack } => {
                     let r = driver.cancel(request);
                     let fatal = !matches!(r, Ok(()) | Err(DriveError::Refused(_)));
+                    if let (true, Err(e)) = (fatal, &r) {
+                        fault = Some(e.to_string());
+                    }
                     if let Some(ack) = ack {
                         answer(ack, r);
                     }
@@ -747,6 +810,9 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
                         r,
                         Err(DriveError::Fault { .. } | DriveError::Stopped { .. })
                     );
+                    if let (true, Err(e)) = (fatal, &r) {
+                        fault = Some(e.to_string());
+                    }
                     answer(ack, r);
                     if fatal {
                         deliver(&mut driver, &mut sinks);
@@ -766,12 +832,31 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
             }
         }
         if !driver.core().is_idle() {
-            if driver.step().is_err() {
+            if let Err(e) = driver.step() {
+                fault = Some(e.to_string());
                 deliver(&mut driver, &mut sinks);
                 break 'serve;
             }
             deliver(&mut driver, &mut sinks);
         }
+    }
+    if let Some(why) = fault {
+        // A faulted driver settles nothing and closes no run. Every live
+        // request already has its end (DriverStopped, carrying `why`). With
+        // a journal the record up to the last checkpoint is on disk, marked
+        // with the fault; `verify_unclosed` checks it.
+        deliver(&mut driver, &mut sinks);
+        drop(sinks);
+        stopped.set(why.clone());
+        let record = match driver.journal_dir() {
+            Some(d) => format!("unclosed run record in {}", d.display()),
+            None => "no run record: no journal was attached".to_string(),
+        };
+        return Err(refuse(
+            "drive.service",
+            "the driver stopped on a fault",
+            format!("why=\"{why}\", record=\"{record}\""),
+        ));
     }
     // Settle what is live, then write the run if a directory was given.
     let (mode, dir) = shutdown.unwrap_or((ShutdownMode::Cancel, None));
@@ -797,6 +882,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         Some(d) => Some(driver.finish(&d)?),
         None => None,
     };
+    stopped.set("shut down".to_string());
     Ok(ShutdownEnd {
         record,
         stats,
@@ -831,6 +917,28 @@ impl Service {
         ingress: usize,
         restore: Option<std::path::PathBuf>,
     ) -> Result<Service, OmError> {
+        Service::spawn_with(
+            cfg,
+            spec,
+            identity,
+            ingress,
+            SpawnOptions {
+                restore,
+                journal: None,
+            },
+        )
+    }
+
+    /// [`Service::spawn`] with the options of [`SpawnOptions`], each
+    /// attached right after the driver opens, before anything is submitted.
+    pub fn spawn_with(
+        cfg: DriveConfig,
+        spec: EngineSpec,
+        identity: Identity,
+        ingress: usize,
+        opts: SpawnOptions,
+    ) -> Result<Service, OmError> {
+        let SpawnOptions { restore, journal } = opts;
         if ingress == 0 {
             return Err(refuse(
                 "drive.service",
@@ -840,12 +948,18 @@ impl Service {
         }
         let (tx, rx) = sync_channel::<Msg>(ingress);
         let (ready_tx, ready_rx) = sync_channel::<Result<(), OmError>>(1);
+        let stopped = Stopped::default();
+        let thread_stopped = stopped.clone();
         let join = std::thread::Builder::new()
             .name("om-drive".to_string())
             .spawn(move || {
+                let _end = EndGuard(thread_stopped.clone());
                 let opened = Driver::open(cfg, &spec, identity).and_then(|mut d| {
                     if let Some(dir) = &restore {
                         d.attach_restore_points(dir)?;
+                    }
+                    if let Some((dir, every)) = &journal {
+                        d.attach_journal(dir, *every)?;
                     }
                     Ok(d)
                 });
@@ -859,7 +973,11 @@ impl Service {
                         return Err(e);
                     }
                 };
-                run(driver, rx)
+                let r = run(driver, rx, &thread_stopped);
+                if let Err(e) = &r {
+                    thread_stopped.set(e.to_string());
+                }
+                r
             })
             .map_err(|e| {
                 refuse(
@@ -873,6 +991,7 @@ impl Service {
                 handle: ServiceHandle {
                     tx,
                     next: Arc::new(AtomicU64::new(1)),
+                    stopped,
                 },
                 join: Some(join),
             }),
@@ -976,6 +1095,7 @@ mod tests {
             ServiceHandle {
                 tx,
                 next: Arc::new(AtomicU64::new(1)),
+                stopped: Stopped::default(),
             },
             rx,
         )

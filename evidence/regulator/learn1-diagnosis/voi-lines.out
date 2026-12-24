@@ -1,0 +1,393 @@
+table 8bit P=512 (hundredths of a step): {0: 100, 1: 163, 3: 216, 7: 1443, 15: 2839}  beta 0.148  bootstrap 10000 seed 0x5eed0c01
+MIXED reply=32 fit=6627 test=13256 test_tokens=424192
+  W   steps/token 1.0470
+  H0  steps/token 1.0436
+  H   steps/token 1.0468
+  C   steps/token 1.0000
+  B   steps/token 1.0354
+  DIAG W   s/t 1.0470 decisions 113681 chosen {0: 10915, 1: 47248, 3: 55518} drafts 102766 explore 75732 (first-of-stream 13220) excess/tok +0.0365 exploit 27034 excess/tok +0.0055 belief-mean@draft 0.497 first-token-accept 0.488
+       by draft index in stream (count, excess/tok): 1:13220,+0.0080 2:13106,+0.0060 3:12850,+0.0054 4:12420,+0.0054 5:11735,+0.0045 6:10046,+0.0036 7:8756,+0.0029 8:20633,+0.0064
+  DIAG H0  s/t 1.0436 decisions 116629 chosen {0: 22187, 1: 38469, 3: 55973} drafts 94442 explore 74566 (first-of-stream 12446) excess/tok +0.0391 exploit 19876 excess/tok -0.0001 belief-mean@draft 0.522 first-token-accept 0.488
+       by draft index in stream (count, excess/tok): 1:13146,+0.0074 2:12871,+0.0070 3:12245,+0.0054 4:11491,+0.0049 5:10495,+0.0038 6:9021,+0.0028 7:7609,+0.0024 8:17564,+0.0055
+  DIAG H   s/t 1.0468 decisions 114030 chosen {0: 14622, 1: 41076, 3: 58332} drafts 99408 explore 78317 (first-of-stream 12650) excess/tok +0.0414 exploit 21091 excess/tok +0.0005 belief-mean@draft 0.517 first-token-accept 0.488
+       by draft index in stream (count, excess/tok): 1:13220,+0.0078 2:13046,+0.0073 3:12645,+0.0057 4:12063,+0.0052 5:11169,+0.0040 6:9655,+0.0032 7:8211,+0.0026 8:19399,+0.0061
+  DIAG Wc  s/t 1.0000 decisions 179755 chosen {0: 179755} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG H0c s/t 1.0000 decisions 179755 chosen {0: 179755} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Hc  s/t 1.0000 decisions 179755 chosen {0: 179755} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Wv  s/t 1.0169 decisions 148619 chosen {0: 111299, 1: 6103, 3: 31217} drafts 37320 explore 19801 (first-of-stream 13195) excess/tok +0.0149 exploit 17519 excess/tok +0.0006 belief-mean@draft 0.608 first-token-accept 0.491
+       by draft index in stream (count, excess/tok): 1:13195,+0.0099 2:5651,+0.0016 3:4192,+0.0013 4:3479,+0.0010 5:3042,+0.0007 6:2381,+0.0003 7:1923,+0.0002 8:3457,+0.0006
+  DIAG H0v s/t 1.0071 decisions 162668 chosen {0: 142570, 1: 4519, 3: 15579} drafts 20098 explore 9756 (first-of-stream 5527) excess/tok +0.0075 exploit 10342 excess/tok -0.0010 belief-mean@draft 0.598 first-token-accept 0.502
+       by draft index in stream (count, excess/tok): 1:6607,+0.0045 2:3575,+0.0013 3:2315,+0.0004 4:1890,+0.0003 5:1558,+0.0000 6:1261,-0.0000 7:991,-0.0000 8:1901,-0.0001
+  DIAG Hv  s/t 1.0085 decisions 161068 chosen {0: 138734, 1: 5021, 3: 17313} drafts 22334 explore 11055 (first-of-stream 6335) excess/tok +0.0085 exploit 11279 excess/tok -0.0007 belief-mean@draft 0.596 first-token-accept 0.502
+       by draft index in stream (count, excess/tok): 1:7426,+0.0051 2:3924,+0.0016 3:2552,+0.0005 4:2074,+0.0004 5:1702,+0.0002 6:1390,-0.0000 7:1094,-0.0001 8:2172,+0.0001
+  DIAG H0k s/t 1.0015 decisions 170839 chosen {0: 160574, 1: 3477, 3: 6788} drafts 10265 explore 3106 (first-of-stream 1950) excess/tok +0.0019 exploit 7159 excess/tok -0.0008 belief-mean@draft 0.629 first-token-accept 0.537
+       by draft index in stream (count, excess/tok): 1:3262,+0.0017 2:1577,+0.0000 3:1175,-0.0001 4:990,+0.0000 5:824,-0.0001 6:699,-0.0001 7:573,-0.0002 8:1165,-0.0002
+  H vs W  -0.01% [-0.06%, +0.03%]
+  H0 vs W -0.32% [-0.37%, -0.27%]
+  H vs H0 +0.31% [+0.27%, +0.34%]
+  H vs C  +4.68% [+4.52%, +4.84%]
+  H vs B  +1.11% [+1.01%, +1.21%]
+  VOI Hv vs Wv  -0.82% [-0.89%, -0.74%]  replay true
+  VOI H0v vs Wv -0.96% [-1.03%, -0.88%]  replay true
+  VOI Hv vs H0v +0.14% [+0.09%, +0.18%]  replay true
+  VOI Hv vs C   +0.85% [+0.77%, +0.93%]  replay true
+  VOI Wv vs W   -2.88% [-2.97%, -2.78%]  replay true
+  VOI Hv vs H   -3.66% [-3.78%, -3.54%]  replay true
+  J12 steps/token W 1.0470 H0 1.0436 Wv 1.0169 V0 1.0071 V 1.0015 Hv 1.0085 C 1.0000
+  J12 V vs Wv  -1.51% [-1.60%, -1.43%]
+  J12 V vs W   -4.34% [-4.48%, -4.21%]
+  J12 V vs H0  -4.04% [-4.17%, -3.91%]
+  J12 V vs C   +0.15% [+0.09%, +0.21%]
+  J12 V vs V0  -0.56% [-0.63%, -0.49%]
+  J12 Wv vs W  -2.88% [-2.97%, -2.78%]
+  J12 Hv vs V0 +0.14% [+0.09%, +0.18%]
+  J12 replay W true H0 true Wv true V0 true V true Hv true
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0415  L=3: 1.0717  L=7: 3.2409  L=15: 5.5829
+  acting at the end: H0 (carry 16, leak 0.10)  H (carry 16, leak 0.10)  seed from FIT (carry 4, leak 0.10)
+  population after H: mean 0.4766 streams 19883  replay W true H0 true H true
+CODE reply=32 fit=4637 test=9274 test_tokens=296768
+  W   steps/token 1.0429
+  H0  steps/token 1.0276
+  H   steps/token 1.0282
+  C   steps/token 1.0000
+  B   steps/token 1.0334
+  DIAG W   s/t 1.0429 decisions 81623 chosen {0: 7125, 1: 33421, 3: 41077} drafts 74498 explore 54134 (first-of-stream 9266) excess/tok +0.0318 exploit 20364 excess/tok +0.0057 belief-mean@draft 0.504 first-token-accept 0.512
+       by draft index in stream (count, excess/tok): 1:9266,+0.0065 2:9214,+0.0050 3:9094,+0.0047 4:8846,+0.0050 5:8415,+0.0042 6:7370,+0.0032 7:6487,+0.0027 8:15806,+0.0063
+  DIAG H0  s/t 1.0276 decisions 92515 chosen {0: 39310, 1: 18957, 3: 34248} drafts 53205 explore 41209 (first-of-stream 7390) excess/tok +0.0251 exploit 11996 excess/tok -0.0011 belief-mean@draft 0.553 first-token-accept 0.523
+       by draft index in stream (count, excess/tok): 1:8290,+0.0048 2:7852,+0.0046 3:7207,+0.0036 4:6458,+0.0032 5:5704,+0.0023 6:4882,+0.0014 7:4063,+0.0013 8:8749,+0.0028
+  DIAG H   s/t 1.0282 decisions 91450 chosen {0: 37023, 1: 19064, 3: 35363} drafts 54427 explore 41977 (first-of-stream 7583) excess/tok +0.0257 exploit 12450 excess/tok -0.0012 belief-mean@draft 0.555 first-token-accept 0.522
+       by draft index in stream (count, excess/tok): 1:8519,+0.0050 2:8069,+0.0048 3:7423,+0.0038 4:6641,+0.0032 5:5840,+0.0023 6:4992,+0.0014 7:4151,+0.0013 8:8792,+0.0028
+  DIAG Wc  s/t 1.0000 decisions 131322 chosen {0: 131322} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG H0c s/t 1.0000 decisions 131322 chosen {0: 131322} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Hc  s/t 1.0000 decisions 131322 chosen {0: 131322} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Wv  s/t 1.0159 decisions 108139 chosen {0: 80747, 1: 4695, 3: 22697} drafts 27392 explore 14271 (first-of-stream 9247) excess/tok +0.0136 exploit 13121 excess/tok +0.0008 belief-mean@draft 0.608 first-token-accept 0.510
+       by draft index in stream (count, excess/tok): 1:9247,+0.0088 2:4193,+0.0018 3:3134,+0.0013 4:2612,+0.0009 5:2261,+0.0007 6:1787,+0.0002 7:1444,+0.0001 8:2714,+0.0006
+  DIAG H0v s/t 1.0028 decisions 124564 chosen {0: 116873, 1: 1894, 3: 5797} drafts 7691 explore 2802 (first-of-stream 1337) excess/tok +0.0027 exploit 4889 excess/tok -0.0005 belief-mean@draft 0.615 first-token-accept 0.529
+       by draft index in stream (count, excess/tok): 1:2007,+0.0016 2:1259,+0.0004 3:945,+0.0002 4:793,+0.0001 5:677,-0.0000 6:574,+0.0000 7:466,-0.0001 8:970,+0.0000
+  DIAG Hv  s/t 1.0035 decisions 123997 chosen {0: 115491, 1: 2141, 3: 6365} drafts 8506 explore 3633 (first-of-stream 1788) excess/tok +0.0029 exploit 4873 excess/tok +0.0002 belief-mean@draft 0.603 first-token-accept 0.526
+       by draft index in stream (count, excess/tok): 1:2384,+0.0019 2:1481,+0.0006 3:1030,+0.0004 4:860,-0.0000 5:731,-0.0001 6:613,+0.0002 7:481,-0.0000 8:926,+0.0003
+  DIAG H0k s/t 1.0009 decisions 128483 chosen {0: 125343, 1: 703, 3: 2437} drafts 3140 explore 777 (first-of-stream 443) excess/tok +0.0006 exploit 2363 excess/tok +0.0001 belief-mean@draft 0.631 first-token-accept 0.540
+       by draft index in stream (count, excess/tok): 1:852,+0.0005 2:485,+0.0001 3:392,+0.0001 4:334,-0.0000 5:290,+0.0000 6:239,+0.0001 7:183,-0.0000 8:365,+0.0000
+  H vs W  -1.41% [-1.51%, -1.32%]
+  H0 vs W -1.47% [-1.57%, -1.37%]
+  H vs H0 +0.06% [+0.03%, +0.09%]
+  H vs C  +2.82% [+2.65%, +2.99%]
+  H vs B  -0.50% [-0.63%, -0.37%]
+  VOI Hv vs Wv  -1.23% [-1.34%, -1.12%]  replay true
+  VOI H0v vs Wv -1.30% [-1.41%, -1.19%]  replay true
+  VOI Hv vs H0v +0.07% [-0.02%, +0.16%]  replay true
+  VOI Hv vs C   +0.35% [+0.28%, +0.41%]  replay true
+  VOI Wv vs W   -2.59% [-2.70%, -2.47%]  replay true
+  VOI Hv vs H   -2.41% [-2.55%, -2.26%]  replay true
+  J12 steps/token W 1.0429 H0 1.0276 Wv 1.0159 V0 1.0028 V 1.0009 Hv 1.0035 C 1.0000
+  J12 V vs Wv  -1.48% [-1.60%, -1.37%]
+  J12 V vs W   -4.03% [-4.20%, -3.87%]
+  J12 V vs H0  -2.60% [-2.75%, -2.45%]
+  J12 V vs C   +0.09% [+0.04%, +0.13%]
+  J12 V vs V0  -0.19% [-0.26%, -0.11%]
+  J12 Wv vs W  -2.59% [-2.70%, -2.47%]
+  J12 Hv vs V0 +0.07% [-0.02%, +0.16%]
+  J12 replay W true H0 true Wv true V0 true V true Hv true
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0367  L=3: 1.0636  L=7: 3.2409  L=15: 5.5896
+  acting at the end: H0 (carry 16, leak 0.10)  H (carry 16, leak 0.10)  seed from FIT (carry 16, leak 0.10)
+  population after H: mean 0.3784 streams 13911  replay W true H0 true H true
+PROSE reply=32 fit=1955 test=3912 test_tokens=125184
+  W   steps/token 1.0574
+  H0  steps/token 1.0301
+  H   steps/token 1.0507
+  C   steps/token 1.0000
+  B   steps/token 1.0374
+  DIAG W   s/t 1.0574 decisions 22711 chosen {0: 1856, 1: 10363, 3: 10492} drafts 20855 explore 16955 (first-of-stream 3793) excess/tok +0.0460 exploit 3900 excess/tok +0.0086 belief-mean@draft 0.459 first-token-accept 0.377
+       by draft index in stream (count, excess/tok): 1:3793,+0.0152 2:3554,+0.0098 3:3194,+0.0081 4:2791,+0.0063 5:2315,+0.0049 6:1687,+0.0034 7:1314,+0.0026 8:2207,+0.0042
+  DIAG H0  s/t 1.0301 decisions 26025 chosen {0: 13005, 1: 6548, 3: 6472} drafts 13020 explore 11221 (first-of-stream 2255) excess/tok +0.0260 exploit 1799 excess/tok +0.0022 belief-mean@draft 0.478 first-token-accept 0.410
+       by draft index in stream (count, excess/tok): 1:2263,+0.0072 2:2026,+0.0050 3:1839,+0.0037 4:1685,+0.0028 5:1441,+0.0025 6:1159,+0.0024 7:903,+0.0014 8:1704,+0.0033
+  DIAG H   s/t 1.0507 decisions 23207 chosen {0: 3090, 1: 11320, 3: 8797} drafts 20117 explore 17857 (first-of-stream 3793) excess/tok +0.0455 exploit 2260 excess/tok +0.0025 belief-mean@draft 0.456 first-token-accept 0.383
+       by draft index in stream (count, excess/tok): 1:3793,+0.0126 2:3561,+0.0096 3:3139,+0.0075 4:2658,+0.0053 5:2063,+0.0040 6:1589,+0.0032 7:1187,+0.0019 8:2127,+0.0039
+  DIAG Wc  s/t 1.0000 decisions 33077 chosen {0: 33077} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG H0c s/t 1.0000 decisions 33077 chosen {0: 33077} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Hc  s/t 1.0000 decisions 33077 chosen {0: 33077} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Wv  s/t 1.0247 decisions 28014 chosen {0: 20373, 1: 911, 3: 6730} drafts 7641 explore 4983 (first-of-stream 3774) excess/tok +0.0209 exploit 2658 excess/tok +0.0031 belief-mean@draft 0.581 first-token-accept 0.371
+       by draft index in stream (count, excess/tok): 1:3774,+0.0162 2:1163,+0.0017 3:764,+0.0018 4:599,+0.0017 5:477,+0.0009 6:335,+0.0007 7:236,+0.0004 8:293,+0.0005
+  DIAG H0v s/t 1.0016 decisions 32770 chosen {0: 32288, 1: 75, 3: 407} drafts 482 explore 301 (first-of-stream 224) excess/tok +0.0013 exploit 181 excess/tok +0.0002 belief-mean@draft 0.551 first-token-accept 0.376
+       by draft index in stream (count, excess/tok): 1:253,+0.0010 2:80,+0.0002 3:47,+0.0001 4:34,+0.0001 5:25,+0.0001 6:19,+0.0000 7:13,+0.0000 8:11,+0.0000
+  DIAG Hv  s/t 1.0018 decisions 32750 chosen {0: 32221, 1: 87, 3: 442} drafts 529 explore 341 (first-of-stream 244) excess/tok +0.0015 exploit 188 excess/tok +0.0003 belief-mean@draft 0.549 first-token-accept 0.371
+       by draft index in stream (count, excess/tok): 1:272,+0.0013 2:81,+0.0001 3:53,+0.0002 4:39,+0.0001 5:29,+0.0001 6:19,+0.0001 7:12,-0.0000 8:24,+0.0000
+  DIAG H0k s/t 1.0008 decisions 32845 chosen {0: 32513, 1: 78, 3: 254} drafts 332 explore 166 (first-of-stream 132) excess/tok +0.0007 exploit 166 excess/tok +0.0001 belief-mean@draft 0.589 first-token-accept 0.410
+       by draft index in stream (count, excess/tok): 1:166,+0.0006 2:50,+0.0001 3:34,+0.0001 4:25,+0.0000 5:21,-0.0000 6:16,+0.0001 7:10,+0.0000 8:10,+0.0000
+  H vs W  -0.63% [-0.69%, -0.57%]
+  H0 vs W -2.58% [-2.72%, -2.45%]
+  H vs H0 +2.00% [+1.89%, +2.12%]
+  H vs C  +5.07% [+4.88%, +5.26%]
+  H vs B  +1.29% [+1.15%, +1.42%]
+  VOI Hv vs Wv  -2.23% [-2.34%, -2.12%]  replay true
+  VOI H0v vs Wv -2.25% [-2.36%, -2.14%]  replay true
+  VOI Hv vs H0v +0.02% [-0.03%, +0.07%]  replay true
+  VOI Hv vs C   +0.18% [+0.14%, +0.22%]  replay true
+  VOI Wv vs W   -3.09% [-3.22%, -2.97%]  replay true
+  VOI Hv vs H   -4.66% [-4.82%, -4.48%]  replay true
+  J12 steps/token W 1.0574 H0 1.0301 Wv 1.0247 V0 1.0016 V 1.0008 Hv 1.0018 C 1.0000
+  J12 V vs Wv  -2.33% [-2.44%, -2.21%]
+  J12 V vs W   -5.35% [-5.53%, -5.17%]
+  J12 V vs H0  -2.84% [-3.01%, -2.67%]
+  J12 V vs C   +0.08% [+0.05%, +0.11%]
+  J12 V vs V0  -0.08% [-0.12%, -0.03%]
+  J12 Wv vs W  -3.09% [-3.22%, -2.97%]
+  J12 Hv vs V0 +0.02% [-0.03%, +0.07%]
+  J12 replay W true H0 true Wv true V0 true V true Hv true
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0475  L=3: 1.0836  L=7: 2.7590  L=15: 4.5946
+  acting at the end: H0 (carry 4, leak 0.10)  H (carry 4, leak 0.10)  seed from FIT (carry 4, leak 0.10)
+  population after H: mean 0.4311 streams 5867  replay W true H0 true H true
+JSONL reply=32 fit=35 test=70 test_tokens=2240
+  W   steps/token 0.6641
+  H0  steps/token 0.6626
+  H   steps/token 0.6619
+  C   steps/token 0.6619
+  B   steps/token 0.7434
+  DIAG W   s/t 0.6641 decisions 546 chosen {1: 11, 3: 535} drafts 546 explore 92 (first-of-stream 70) excess/tok -0.0473 exploit 454 excess/tok -0.3002 belief-mean@draft 0.790 first-token-accept 0.952
+       by draft index in stream (count, excess/tok): 1:70,-0.0343 2:70,-0.0468 3:70,-0.0495 4:70,-0.0457 5:70,-0.0517 6:62,-0.0460 7:58,-0.0381 8:76,-0.0354
+  DIAG H0  s/t 0.6626 decisions 544 chosen {1: 9, 3: 535} drafts 544 explore 4 (first-of-stream 2) excess/tok -0.0013 exploit 540 excess/tok -0.3477 belief-mean@draft 0.919 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:70,-0.0343 2:70,-0.0482 3:70,-0.0495 4:70,-0.0457 5:70,-0.0517 6:62,-0.0456 7:58,-0.0394 8:74,-0.0347
+  DIAG H   s/t 0.6619 decisions 543 chosen {1: 8, 3: 535} drafts 543 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 543 excess/tok -0.3497 belief-mean@draft 0.916 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:70,-0.0343 2:70,-0.0488 3:70,-0.0495 4:70,-0.0457 5:70,-0.0517 6:62,-0.0465 7:58,-0.0394 8:73,-0.0339
+  DIAG Wc  s/t 1.0000 decisions 1922 chosen {0: 1922} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG H0c s/t 1.0000 decisions 1922 chosen {0: 1922} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Hc  s/t 0.6619 decisions 543 chosen {1: 8, 3: 535} drafts 543 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 543 excess/tok -0.3497 belief-mean@draft 0.916 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:70,-0.0343 2:70,-0.0488 3:70,-0.0495 4:70,-0.0457 5:70,-0.0517 6:62,-0.0465 7:58,-0.0394 8:73,-0.0339
+  DIAG Wv  s/t 0.6814 decisions 617 chosen {0: 91, 1: 30, 3: 496} drafts 526 explore 86 (first-of-stream 70) excess/tok -0.0470 exploit 440 excess/tok -0.2815 belief-mean@draft 0.788 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:70,-0.0370 2:67,-0.0391 3:67,-0.0442 4:67,-0.0418 5:67,-0.0497 6:65,-0.0467 7:56,-0.0364 8:67,-0.0336
+  DIAG H0v s/t 0.6671 decisions 564 chosen {0: 29, 1: 8, 3: 527} drafts 535 explore 4 (first-of-stream 4) excess/tok -0.0019 exploit 531 excess/tok -0.3421 belief-mean@draft 0.920 first-token-accept 0.953
+       by draft index in stream (count, excess/tok): 1:70,-0.0343 2:69,-0.0480 3:69,-0.0486 4:69,-0.0449 5:69,-0.0509 6:61,-0.0456 7:57,-0.0386 8:71,-0.0331
+  DIAG Hv  s/t 0.6619 decisions 543 chosen {1: 8, 3: 535} drafts 543 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 543 excess/tok -0.3497 belief-mean@draft 0.916 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:70,-0.0343 2:70,-0.0488 3:70,-0.0495 4:70,-0.0457 5:70,-0.0517 6:62,-0.0465 7:58,-0.0394 8:73,-0.0339
+  DIAG H0k s/t 0.6671 decisions 564 chosen {0: 29, 1: 8, 3: 527} drafts 535 explore 4 (first-of-stream 4) excess/tok -0.0019 exploit 531 excess/tok -0.3421 belief-mean@draft 0.920 first-token-accept 0.953
+       by draft index in stream (count, excess/tok): 1:70,-0.0343 2:69,-0.0480 3:69,-0.0486 4:69,-0.0449 5:69,-0.0509 6:61,-0.0456 7:57,-0.0386 8:71,-0.0331
+  H vs W  -0.33% [-0.75%, +0.00%]
+  H0 vs W -0.22% [-0.55%, +0.00%]
+  H vs H0 -0.11% [-0.34%, +0.00%]
+  H vs C  +0.00% [+0.00%, +0.00%]
+  H vs B  -10.96% [-12.45%, -9.51%]
+  VOI Hv vs Wv  -2.86% [-5.55%, -0.61%]  replay true
+  VOI H0v vs Wv -2.09% [-4.43%, -0.37%]  replay true
+  VOI Hv vs H0v -0.78% [-2.37%, +0.00%]  replay true
+  VOI Hv vs C   +0.00% [+0.00%, +0.00%]  replay true
+  VOI Wv vs W   +2.60% [+0.59%, +5.11%]  replay true
+  VOI Hv vs H   +0.00% [+0.00%, +0.00%]  replay true
+  J12 steps/token W 0.6641 H0 0.6626 Wv 0.6814 V0 0.6671 V 0.6671 Hv 0.6619 C 0.6619
+  J12 V vs Wv  -2.09% [-4.43%, -0.37%]
+  J12 V vs W   +0.46% [-0.45%, +2.00%]
+  J12 V vs H0  +0.68% [+0.00%, +2.09%]
+  J12 V vs C   +0.79% [+0.00%, +2.43%]
+  J12 V vs V0  +0.00% [+0.00%, +0.00%]
+  J12 Wv vs W  +2.60% [+0.59%, +5.11%]
+  J12 Hv vs V0 -0.78% [-2.37%, +0.00%]
+  J12 replay W true H0 true Wv true V0 true V true Hv true
+  fixed lengths (not arms): L=0: 1.0000  L=1: 0.8679  L=3: 0.6619  L=7: 2.0583  L=15: 2.5604
+  acting at the end: H0 (carry 64, leak 0.00)  H (carry 64, leak 0.00)  seed from FIT (carry 64, leak 0.00)
+  population after H: mean 0.9197 streams 105  replay W true H0 true H true
+MIXED reply=128 fit=1643 test=3286 test_tokens=420608
+  W   steps/token 1.0207
+  H0  steps/token 1.0213
+  H   steps/token 1.0260
+  C   steps/token 1.0000
+  B   steps/token 1.0293
+  DIAG W   s/t 1.0207 decisions 132908 chosen {0: 71410, 1: 23214, 3: 38284} drafts 61498 explore 36951 (first-of-stream 3286) excess/tok +0.0181 exploit 24547 excess/tok +0.0021 belief-mean@draft 0.552 first-token-accept 0.504
+       by draft index in stream (count, excess/tok): 1:3286,+0.0020 2:3286,+0.0016 3:3285,+0.0014 4:3285,+0.0014 5:3285,+0.0017 6:3029,+0.0014 7:2971,+0.0010 8:39071,+0.0097
+  DIAG H0  s/t 1.0213 decisions 131857 chosen {0: 69721, 1: 22002, 3: 40134} drafts 62136 explore 42236 (first-of-stream 2803) excess/tok +0.0213 exploit 19900 excess/tok -0.0006 belief-mean@draft 0.553 first-token-accept 0.506
+       by draft index in stream (count, excess/tok): 1:2998,+0.0018 2:2971,+0.0020 3:2961,+0.0014 4:2931,+0.0013 5:2893,+0.0014 6:2764,+0.0012 7:2656,+0.0008 8:41962,+0.0108
+  DIAG H   s/t 1.0260 decisions 126199 chosen {0: 54466, 1: 27092, 3: 44641} drafts 71733 explore 49452 (first-of-stream 3130) excess/tok +0.0253 exploit 22281 excess/tok +0.0000 belief-mean@draft 0.547 first-token-accept 0.502
+       by draft index in stream (count, excess/tok): 1:3286,+0.0020 2:3286,+0.0023 3:3285,+0.0017 4:3285,+0.0016 5:3284,+0.0016 6:3113,+0.0014 7:3004,+0.0010 8:49190,+0.0136
+  DIAG Wc  s/t 1.0000 decisions 178008 chosen {0: 178008} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG H0c s/t 1.0000 decisions 178008 chosen {0: 178008} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Hc  s/t 1.0000 decisions 178008 chosen {0: 178008} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Wv  s/t 1.0046 decisions 162833 chosen {0: 145795, 1: 3166, 3: 13872} drafts 17038 explore 5874 (first-of-stream 3286) excess/tok +0.0043 exploit 11164 excess/tok +0.0001 belief-mean@draft 0.641 first-token-accept 0.514
+       by draft index in stream (count, excess/tok): 1:3286,+0.0025 2:1430,+0.0005 3:1090,+0.0005 4:932,+0.0003 5:847,+0.0002 6:710,+0.0001 7:655,+0.0001 8:8088,+0.0003
+  DIAG H0v s/t 1.0006 decisions 175157 chosen {0: 171999, 1: 832, 3: 2326} drafts 3158 explore 972 (first-of-stream 348) excess/tok +0.0007 exploit 2186 excess/tok -0.0002 belief-mean@draft 0.622 first-token-accept 0.519
+       by draft index in stream (count, excess/tok): 1:549,+0.0004 2:367,+0.0002 3:232,+0.0001 4:178,+0.0000 5:155,+0.0001 6:139,+0.0000 7:131,-0.0000 8:1407,-0.0002
+  DIAG Hv  s/t 1.0014 decisions 173088 chosen {0: 167524, 1: 1274, 3: 4290} drafts 5564 explore 2160 (first-of-stream 1009) excess/tok +0.0017 exploit 3404 excess/tok -0.0003 belief-mean@draft 0.621 first-token-accept 0.506
+       by draft index in stream (count, excess/tok): 1:1181,+0.0008 2:673,+0.0003 3:450,+0.0002 4:364,+0.0001 5:302,+0.0001 6:266,+0.0000 7:234,-0.0000 8:2094,-0.0001
+  DIAG H0k s/t 1.0002 decisions 176002 chosen {0: 173818, 1: 627, 3: 1557} drafts 2184 explore 435 (first-of-stream 243) excess/tok +0.0003 exploit 1749 excess/tok -0.0001 belief-mean@draft 0.643 first-token-accept 0.520
+       by draft index in stream (count, excess/tok): 1:471,+0.0003 2:205,+0.0001 3:159,-0.0000 4:124,+0.0001 5:105,+0.0000 6:90,-0.0000 7:82,-0.0000 8:948,-0.0003
+  H vs W  +0.51% [+0.47%, +0.56%]
+  H0 vs W +0.05% [-0.01%, +0.12%]
+  H vs H0 +0.46% [+0.41%, +0.51%]
+  H vs C  +2.60% [+2.43%, +2.76%]
+  H vs B  -0.32% [-0.44%, -0.21%]
+  VOI Hv vs Wv  -0.31% [-0.39%, -0.23%]  replay true
+  VOI H0v vs Wv -0.40% [-0.48%, -0.31%]  replay true
+  VOI Hv vs H0v +0.09% [+0.02%, +0.15%]  replay true
+  VOI Hv vs C   +0.14% [+0.08%, +0.20%]  replay true
+  VOI Wv vs W   -1.58% [-1.68%, -1.48%]  replay true
+  VOI Hv vs H   -2.39% [-2.53%, -2.25%]  replay true
+  J12 steps/token W 1.0207 H0 1.0213 Wv 1.0046 V0 1.0006 V 1.0002 Hv 1.0014 C 1.0000
+  J12 V vs Wv  -0.44% [-0.52%, -0.35%]
+  J12 V vs W   -2.01% [-2.14%, -1.87%]
+  J12 V vs H0  -2.06% [-2.21%, -1.92%]
+  J12 V vs C   +0.02% [-0.02%, +0.05%]
+  J12 V vs V0  -0.04% [-0.06%, -0.01%]
+  J12 Wv vs W  -1.58% [-1.68%, -1.48%]
+  J12 Hv vs V0 +0.09% [+0.02%, +0.15%]
+  J12 replay W true H0 true Wv true V0 true V true Hv true
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0381  L=3: 1.0649  L=7: 3.1939  L=15: 5.4864
+  acting at the end: H0 (carry 16, leak 0.10)  H (carry 4, leak 0.10)  seed from FIT (carry 4, leak 0.10)
+  population after H: mean 0.5099 streams 4929  replay W true H0 true H true
+CODE reply=128 fit=1147 test=2295 test_tokens=293760
+  W   steps/token 1.0189
+  H0  steps/token 1.0144
+  H   steps/token 1.0151
+  C   steps/token 1.0000
+  B   steps/token 1.0272
+  DIAG W   s/t 1.0189 decisions 94805 chosen {0: 48374, 1: 16993, 3: 29438} drafts 46431 explore 27326 (first-of-stream 2295) excess/tok +0.0164 exploit 19105 excess/tok +0.0019 belief-mean@draft 0.559 first-token-accept 0.526
+       by draft index in stream (count, excess/tok): 1:2295,+0.0017 2:2295,+0.0012 3:2295,+0.0013 4:2295,+0.0014 5:2295,+0.0014 6:2183,+0.0013 7:2151,+0.0009 8:30622,+0.0092
+  DIAG H0  s/t 1.0144 decisions 101137 chosen {0: 65554, 1: 9493, 3: 26090} drafts 35583 explore 23212 (first-of-stream 1960) excess/tok +0.0155 exploit 12371 excess/tok -0.0015 belief-mean@draft 0.578 first-token-accept 0.531
+       by draft index in stream (count, excess/tok): 1:2200,+0.0015 2:2188,+0.0015 3:2138,+0.0015 4:2026,+0.0013 5:1886,+0.0012 6:1729,+0.0011 7:1610,+0.0006 8:21806,+0.0052
+  DIAG H   s/t 1.0151 decisions 99466 chosen {0: 62047, 1: 9617, 3: 27802} drafts 37419 explore 24075 (first-of-stream 1991) excess/tok +0.0163 exploit 13344 excess/tok -0.0017 belief-mean@draft 0.580 first-token-accept 0.530
+       by draft index in stream (count, excess/tok): 1:2295,+0.0016 2:2291,+0.0016 3:2243,+0.0016 4:2131,+0.0013 5:1990,+0.0013 6:1823,+0.0010 7:1702,+0.0007 8:22944,+0.0055
+  DIAG Wc  s/t 1.0000 decisions 129994 chosen {0: 129994} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG H0c s/t 1.0000 decisions 129994 chosen {0: 129994} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Hc  s/t 1.0001 decisions 128557 chosen {0: 127197, 1: 93, 3: 1267} drafts 1360 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 1360 excess/tok +0.0001 belief-mean@draft 0.645 first-token-accept 0.548
+       by draft index in stream (count, excess/tok): 1:278,+0.0002 2:151,+0.0000 3:100,-0.0000 4:89,+0.0000 5:76,+0.0000 6:67,-0.0000 7:53,-0.0000 8:546,-0.0002
+  DIAG Wv  s/t 1.0042 decisions 118332 chosen {0: 105422, 1: 2487, 3: 10423} drafts 12910 explore 4252 (first-of-stream 2295) excess/tok +0.0040 exploit 8658 excess/tok +0.0001 belief-mean@draft 0.642 first-token-accept 0.531
+       by draft index in stream (count, excess/tok): 1:2295,+0.0021 2:1064,+0.0005 3:815,+0.0005 4:703,+0.0003 5:633,+0.0002 6:530,+0.0001 7:496,+0.0001 8:6374,+0.0002
+  DIAG H0v s/t 1.0004 decisions 125107 chosen {0: 120050, 1: 1225, 3: 3832} drafts 5057 explore 1302 (first-of-stream 374) excess/tok +0.0011 exploit 3755 excess/tok -0.0008 belief-mean@draft 0.631 first-token-accept 0.546
+       by draft index in stream (count, excess/tok): 1:672,+0.0005 2:484,+0.0002 3:366,+0.0002 4:291,+0.0001 5:252,+0.0001 6:224,+0.0001 7:207,+0.0000 8:2561,-0.0009
+  DIAG Hv  s/t 1.0010 decisions 127554 chosen {0: 124798, 1: 653, 3: 2103} drafts 2756 explore 897 (first-of-stream 361) excess/tok +0.0010 exploit 1859 excess/tok -0.0001 belief-mean@draft 0.624 first-token-accept 0.520
+       by draft index in stream (count, excess/tok): 1:505,+0.0005 2:326,+0.0004 3:205,+0.0001 4:147,+0.0001 5:128,+0.0000 6:114,+0.0001 7:105,-0.0001 8:1226,-0.0001
+  DIAG H0k s/t 1.0005 decisions 127069 chosen {0: 124010, 1: 655, 3: 2404} drafts 3059 explore 648 (first-of-stream 261) excess/tok +0.0005 exploit 2411 excess/tok -0.0000 belief-mean@draft 0.635 first-token-accept 0.548
+       by draft index in stream (count, excess/tok): 1:563,+0.0003 2:304,+0.0001 3:238,+0.0002 4:187,+0.0001 5:157,+0.0000 6:138,+0.0001 7:119,-0.0000 8:1353,-0.0003
+  H vs W  -0.37% [-0.45%, -0.29%]
+  H0 vs W -0.44% [-0.53%, -0.35%]
+  H vs H0 +0.07% [+0.02%, +0.12%]
+  H vs C  +1.51% [+1.33%, +1.69%]
+  H vs B  -1.18% [-1.32%, -1.03%]
+  VOI Hv vs Wv  -0.32% [-0.42%, -0.21%]  replay true
+  VOI H0v vs Wv -0.38% [-0.48%, -0.27%]  replay true
+  VOI Hv vs H0v +0.06% [-0.01%, +0.13%]  replay true
+  VOI Hv vs C   +0.10% [+0.05%, +0.14%]  replay true
+  VOI Wv vs W   -1.44% [-1.57%, -1.31%]  replay true
+  VOI Hv vs H   -1.39% [-1.56%, -1.23%]  replay true
+  J12 steps/token W 1.0189 H0 1.0144 Wv 1.0042 V0 1.0004 V 1.0005 Hv 1.0010 C 1.0000
+  J12 V vs Wv  -0.37% [-0.46%, -0.27%]
+  J12 V vs W   -1.81% [-1.97%, -1.64%]
+  J12 V vs H0  -1.37% [-1.53%, -1.21%]
+  J12 V vs C   +0.05% [-0.02%, +0.10%]
+  J12 V vs V0  +0.01% [-0.08%, +0.10%]
+  J12 Wv vs W  -1.44% [-1.57%, -1.31%]
+  J12 Hv vs V0 +0.06% [-0.01%, +0.13%]
+  J12 replay W true H0 true Wv true V0 true V true Hv true
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0329  L=3: 1.0559  L=7: 3.1906  L=15: 5.4866
+  acting at the end: H0 (carry 16, leak 0.10)  H (carry 16, leak 0.10)  seed from FIT (carry 16, leak 0.10)
+  population after H: mean 0.5272 streams 3442  replay W true H0 true H true
+PROSE reply=128 fit=488 test=977 test_tokens=125056
+  W   steps/token 1.0306
+  H0  steps/token 1.0008
+  H   steps/token 1.0006
+  C   steps/token 1.0000
+  B   steps/token 1.0351
+  DIAG W   s/t 1.0306 decisions 26761 chosen {0: 14817, 1: 5684, 3: 6260} drafts 11944 explore 8986 (first-of-stream 977) excess/tok +0.0241 exploit 2958 excess/tok +0.0062 belief-mean@draft 0.488 first-token-accept 0.383
+       by draft index in stream (count, excess/tok): 1:977,+0.0041 2:976,+0.0029 3:976,+0.0022 4:976,+0.0023 5:972,+0.0024 6:793,+0.0021 7:771,+0.0018 8:5503,+0.0124
+  DIAG H0  s/t 1.0008 decisions 32726 chosen {0: 32244, 1: 200, 3: 282} drafts 482 explore 323 (first-of-stream 112) excess/tok +0.0006 exploit 159 excess/tok +0.0002 belief-mean@draft 0.526 first-token-accept 0.434
+       by draft index in stream (count, excess/tok): 1:117,+0.0003 2:46,+0.0000 3:31,+0.0000 4:31,+0.0001 5:29,+0.0000 6:23,+0.0000 7:17,+0.0000 8:188,+0.0003
+  DIAG H   s/t 1.0006 decisions 32972 chosen {0: 32754, 1: 200, 3: 18} drafts 218 explore 218 (first-of-stream 124) excess/tok +0.0006 exploit 0 excess/tok +0.0000 belief-mean@draft 0.416 first-token-accept 0.335
+       by draft index in stream (count, excess/tok): 1:124,+0.0003 2:39,+0.0001 3:17,+0.0000 4:16,+0.0000 5:10,+0.0000 6:6,+0.0000 7:4,+0.0000 8:2,+0.0000
+  DIAG Wc  s/t 1.0000 decisions 33043 chosen {0: 33043} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG H0c s/t 1.0000 decisions 33043 chosen {0: 33043} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Hc  s/t 1.0000 decisions 33043 chosen {0: 33043} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Wv  s/t 1.0088 decisions 31117 chosen {0: 28235, 1: 418, 3: 2464} drafts 2882 explore 1465 (first-of-stream 977) excess/tok +0.0065 exploit 1417 excess/tok +0.0022 belief-mean@draft 0.604 first-token-accept 0.379
+       by draft index in stream (count, excess/tok): 1:977,+0.0045 2:300,+0.0005 3:214,+0.0006 4:172,+0.0005 5:154,+0.0002 6:118,+0.0002 7:106,+0.0002 8:841,+0.0020
+  DIAG H0v s/t 1.0003 decisions 33013 chosen {0: 32958, 1: 3, 3: 52} drafts 55 explore 48 (first-of-stream 39) excess/tok +0.0002 exploit 7 excess/tok +0.0000 belief-mean@draft 0.491 first-token-accept 0.273
+       by draft index in stream (count, excess/tok): 1:39,+0.0002 2:8,+0.0000 3:5,+0.0000 4:1,+0.0000 5:1,+0.0000 6:1,+0.0000
+  DIAG Hv  s/t 1.0003 decisions 32950 chosen {0: 32819, 1: 28, 3: 103} drafts 131 explore 71 (first-of-stream 46) excess/tok +0.0003 exploit 60 excess/tok +0.0000 belief-mean@draft 0.572 first-token-accept 0.397
+       by draft index in stream (count, excess/tok): 1:51,+0.0002 2:20,+0.0000 3:11,+0.0000 4:8,+0.0000 5:7,+0.0000 6:4,+0.0000 7:2,-0.0000 8:28,+0.0000
+  DIAG H0k s/t 1.0002 decisions 32997 chosen {0: 32931, 1: 12, 3: 54} drafts 66 explore 31 (first-of-stream 27) excess/tok +0.0001 exploit 35 excess/tok +0.0001 belief-mean@draft 0.576 first-token-accept 0.424
+       by draft index in stream (count, excess/tok): 1:31,+0.0001 2:8,-0.0000 3:5,+0.0000 4:4,+0.0000 5:4,-0.0000 6:3,+0.0000 7:3,-0.0000 8:8,+0.0000
+  H vs W  -2.91% [-3.01%, -2.80%]
+  H0 vs W -2.89% [-2.99%, -2.78%]
+  H vs H0 -0.02% [-0.06%, +0.00%]
+  H vs C  +0.06% [+0.05%, +0.07%]
+  H vs B  -3.34% [-3.54%, -3.14%]
+  VOI Hv vs Wv  -0.84% [-0.88%, -0.79%]  replay true
+  VOI H0v vs Wv -0.84% [-0.89%, -0.79%]  replay true
+  VOI Hv vs H0v +0.01% [-0.01%, +0.03%]  replay true
+  VOI Hv vs C   +0.03% [+0.01%, +0.05%]  replay true
+  VOI Wv vs W   -2.11% [-2.20%, -2.02%]  replay true
+  VOI Hv vs H   -0.02% [-0.04%, -0.00%]  replay true
+  J12 steps/token W 1.0306 H0 1.0008 Wv 1.0088 V0 1.0003 V 1.0002 Hv 1.0003 C 1.0000
+  J12 V vs Wv  -0.85% [-0.90%, -0.80%]
+  J12 V vs W   -2.95% [-3.05%, -2.84%]
+  J12 V vs H0  -0.06% [-0.09%, -0.04%]
+  J12 V vs C   +0.02% [+0.01%, +0.03%]
+  J12 V vs V0  -0.01% [-0.02%, +0.00%]
+  J12 Wv vs W  -2.11% [-2.20%, -2.02%]
+  J12 Hv vs V0 +0.01% [-0.01%, +0.03%]
+  J12 replay W true H0 true Wv true V0 true V true Hv true
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0454  L=3: 1.0798  L=7: 2.7317  L=15: 4.5372
+  acting at the end: H0 (carry 64, leak 0.10)  H (carry 16, leak 0.10)  seed from FIT (carry 16, leak 0.10)
+  population after H: mean 0.1895 streams 1465  replay W true H0 true H true
+JSONL reply=128 fit=7 test=15 test_tokens=1920
+  W   steps/token 0.6554
+  H0  steps/token 0.6554
+  H   steps/token 0.6554
+  C   steps/token 0.6554
+  B   steps/token 0.7191
+  DIAG W   s/t 0.6554 decisions 454 chosen {1: 6, 3: 448} drafts 454 explore 25 (first-of-stream 15) excess/tok -0.0115 exploit 429 excess/tok -0.3373 belief-mean@draft 0.871 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:15,-0.0045 2:15,-0.0102 3:15,-0.0144 4:15,-0.0107 5:15,-0.0128 6:15,-0.0102 7:15,-0.0120 8:349,-0.2739
+  DIAG H0  s/t 0.6554 decisions 454 chosen {1: 6, 3: 448} drafts 454 explore 2 (first-of-stream 2) excess/tok -0.0019 exploit 452 excess/tok -0.3468 belief-mean@draft 0.913 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:15,-0.0045 2:15,-0.0102 3:15,-0.0144 4:15,-0.0107 5:15,-0.0128 6:15,-0.0102 7:15,-0.0120 8:349,-0.2739
+  DIAG H   s/t 0.6554 decisions 454 chosen {1: 6, 3: 448} drafts 454 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 454 excess/tok -0.3487 belief-mean@draft 0.925 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:15,-0.0045 2:15,-0.0102 3:15,-0.0144 4:15,-0.0107 5:15,-0.0128 6:15,-0.0102 7:15,-0.0120 8:349,-0.2739
+  DIAG Wc  s/t 1.0000 decisions 1636 chosen {0: 1636} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG H0c s/t 1.0000 decisions 1636 chosen {0: 1636} drafts 0 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 0 excess/tok +0.0000 belief-mean@draft 0.000 first-token-accept 0.000
+       by draft index in stream (count, excess/tok): 
+  DIAG Hc  s/t 0.6554 decisions 454 chosen {1: 6, 3: 448} drafts 454 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 454 excess/tok -0.3487 belief-mean@draft 0.925 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:15,-0.0045 2:15,-0.0102 3:15,-0.0144 4:15,-0.0107 5:15,-0.0128 6:15,-0.0102 7:15,-0.0120 8:349,-0.2739
+  DIAG Wv  s/t 0.6580 decisions 459 chosen {1: 17, 3: 442} drafts 459 explore 25 (first-of-stream 15) excess/tok -0.0115 exploit 434 excess/tok -0.3347 belief-mean@draft 0.867 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:15,-0.0045 2:15,-0.0105 3:15,-0.0105 4:15,-0.0069 5:15,-0.0128 6:15,-0.0102 7:15,-0.0120 8:354,-0.2787
+  DIAG H0v s/t 0.6554 decisions 454 chosen {1: 6, 3: 448} drafts 454 explore 2 (first-of-stream 2) excess/tok -0.0019 exploit 452 excess/tok -0.3468 belief-mean@draft 0.913 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:15,-0.0045 2:15,-0.0102 3:15,-0.0144 4:15,-0.0107 5:15,-0.0128 6:15,-0.0102 7:15,-0.0120 8:349,-0.2739
+  DIAG Hv  s/t 0.6554 decisions 454 chosen {1: 6, 3: 448} drafts 454 explore 0 (first-of-stream 0) excess/tok +0.0000 exploit 454 excess/tok -0.3487 belief-mean@draft 0.925 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:15,-0.0045 2:15,-0.0102 3:15,-0.0144 4:15,-0.0107 5:15,-0.0128 6:15,-0.0102 7:15,-0.0120 8:349,-0.2739
+  DIAG H0k s/t 0.6554 decisions 454 chosen {1: 6, 3: 448} drafts 454 explore 2 (first-of-stream 2) excess/tok -0.0019 exploit 452 excess/tok -0.3468 belief-mean@draft 0.913 first-token-accept 0.954
+       by draft index in stream (count, excess/tok): 1:15,-0.0045 2:15,-0.0102 3:15,-0.0144 4:15,-0.0107 5:15,-0.0128 6:15,-0.0102 7:15,-0.0120 8:349,-0.2739
+  H vs W  +0.00% [+0.00%, +0.00%]
+  H0 vs W +0.00% [+0.00%, +0.00%]
+  H vs H0 +0.00% [+0.00%, +0.00%]
+  H vs C  +0.00% [+0.00%, +0.00%]
+  H vs B  -8.85% [-10.32%, -7.53%]
+  VOI Hv vs Wv  -0.39% [-0.73%, -0.05%]  replay true
+  VOI H0v vs Wv -0.39% [-0.73%, -0.05%]  replay true
+  VOI Hv vs H0v +0.00% [+0.00%, +0.00%]  replay true
+  VOI Hv vs C   +0.00% [+0.00%, +0.00%]  replay true
+  VOI Wv vs W   +0.39% [+0.05%, +0.73%]  replay true
+  VOI Hv vs H   +0.00% [+0.00%, +0.00%]  replay true
+  J12 steps/token W 0.6554 H0 0.6554 Wv 0.6580 V0 0.6554 V 0.6554 Hv 0.6554 C 0.6554
+  J12 V vs Wv  -0.39% [-0.73%, -0.05%]
+  J12 V vs W   +0.00% [+0.00%, +0.00%]
+  J12 V vs H0  +0.00% [+0.00%, +0.00%]
+  J12 V vs C   +0.00% [+0.00%, +0.00%]
+  J12 V vs V0  +0.00% [+0.00%, +0.00%]
+  J12 Wv vs W  +0.39% [+0.05%, +0.73%]
+  J12 Hv vs V0 +0.00% [+0.00%, +0.00%]
+  J12 replay W true H0 true Wv true V0 true V true Hv true
+  fixed lengths (not arms): L=0: 1.0000  L=1: 0.8637  L=3: 0.6554  L=7: 1.9582  L=15: 2.3588
+  acting at the end: H0 (carry 64, leak 0.00)  H (carry 64, leak 0.10)  seed from FIT (carry 64, leak 0.10)
+  population after H: mean 0.9334 streams 22  replay W true H0 true H true

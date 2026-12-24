@@ -1,0 +1,5 @@
+relay record /opt/coord1/relay5/record
+mode=live upstream=https://integrate.api.nvidia.com:443/v1 model=nvidia/nemotron-3.5-super-vl-120b-a12b context_window=262144
+exchanges: 1301 (answered 1294, faults 7)
+head: b69458f98675c3b96518fafc811c6f1bd9c262061e24f5e7adedd560621e4ca1
+PASS

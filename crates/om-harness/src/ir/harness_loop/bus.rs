@@ -917,7 +917,24 @@ pub enum CoordKind {
         request: Digest32,
         reply: Option<Digest32>,
     },
+    /// Finding H-02 (2026-12-23): the coordinator accepted these up
+    /// messages, `(agent, message digest)` with agents in name order and
+    /// each agent's messages in sequence order, as one epoch of concurrent
+    /// arrivals. Every message is in the store before this entry is
+    /// minted, and the `Took` entries of the epoch follow it in the same
+    /// order. A decision on a message of epoch `epoch` reads only what
+    /// earlier epochs made, so the order within an epoch (by name) decides
+    /// nothing. A chain with no `Accept` entry (before 2026-12-23, or a
+    /// coordinator driven by `take` alone) treats each `Took` as its own
+    /// epoch, which is the rule it was made under.
+    Accept {
+        epoch: u64,
+        members: Vec<(Vec<u8>, Digest32)>,
+    },
 }
+
+/// Most messages one `Accept` entry may name.
+pub const MAX_EPOCH_MEMBERS: usize = 4096;
 
 /// One entry of the coordinator's chain, before it is sealed: `prev` is the
 /// digest of the entry before (zero for the first), `seq` its position.
@@ -1010,6 +1027,26 @@ impl CoordEntryBody {
                     ));
                 }
             }
+            CoordKind::Accept { epoch, members } => {
+                if *epoch == 0 || members.is_empty() || members.len() > MAX_EPOCH_MEMBERS {
+                    return Err(bad(
+                        "an accept entry names epoch 0, no message or too many",
+                        format!(
+                            "epoch={epoch}, count={}, max={MAX_EPOCH_MEMBERS}",
+                            members.len()
+                        ),
+                    ));
+                }
+                for (agent, message) in members {
+                    check_agent(agent)?;
+                    if zero(message) {
+                        return Err(bad("an accept entry names the zero message", ""));
+                    }
+                }
+                if members.windows(2).any(|w| w[0].0 > w[1].0) {
+                    return Err(bad("an accept entry's agents are not in name order", ""));
+                }
+            }
         }
         Ok(())
     }
@@ -1083,6 +1120,15 @@ impl CoordEntryBody {
                 put_digest(&mut out, proposal);
                 put_digest(&mut out, request);
                 put_opt_digest(&mut out, reply);
+            }
+            CoordKind::Accept { epoch, members } => {
+                put_u8(&mut out, 0x07);
+                out.extend_from_slice(&epoch.to_le_bytes());
+                out.extend_from_slice(&(members.len() as u32).to_le_bytes());
+                for (agent, message) in members {
+                    put_bytes(&mut out, agent);
+                    put_digest(&mut out, message);
+                }
             }
         }
         Ok(out)
@@ -1172,6 +1218,33 @@ impl CoordEntryBody {
                 request: read_nonzero(&mut r, "request")?,
                 reply: read_opt_digest(&mut r, "reply")?,
             },
+            0x07 => {
+                let at = r.at();
+                let epoch = r.u64("epoch")?;
+                let n = r.count("members", MAX_EPOCH_MEMBERS)?;
+                if epoch == 0 || n == 0 {
+                    return Err(r.refuse_at(
+                        at,
+                        "an accept entry names epoch 0 or no message",
+                        format!("epoch={epoch}, count={n}"),
+                    ));
+                }
+                let mut members: Vec<(Vec<u8>, Digest32)> = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let at = r.at();
+                    let agent = read_agent(&mut r)?;
+                    if members.last().is_some_and(|(p, _)| *p > agent) {
+                        return Err(r.refuse_at(
+                            at,
+                            "an accept entry's agents are not in name order",
+                            format!("agent={}", shown(&agent)),
+                        ));
+                    }
+                    let message = read_nonzero(&mut r, "message")?;
+                    members.push((agent, message));
+                }
+                CoordKind::Accept { epoch, members }
+            }
             other => return Err(r.unknown_tag("coordinator entry kind", tat, other)),
         };
         r.finish("coordinator entry")?;

@@ -162,6 +162,42 @@ pub struct BackendInfo {
     pub sched_policy: &'static str,
     pub ingress: usize,
     pub faults: Arc<Faults>,
+    /// Whether the driver thread still runs, and why it ended if not
+    /// (packet WAL-1, audit B1 item 5): what `/healthz` answers from.
+    pub liveness: Liveness,
+}
+
+/// Reads whether the engine behind a backend is alive. The default never
+/// reports an end (nothing is watched): only the backend that spawned the
+/// driver thread watches it.
+#[derive(Clone, Default)]
+pub struct Liveness(Option<Arc<dyn Fn() -> Option<String> + Send + Sync>>);
+
+impl Liveness {
+    /// Watches the driver thread behind `handle`.
+    pub fn watching(handle: om_drive::ServiceHandle) -> Self {
+        Self(Some(Arc::new(move || handle.stopped_why())))
+    }
+
+    /// Reads the engine's state from `read`: for an edge test that needs an
+    /// engine that has stopped without stopping one.
+    pub fn from_fn(read: impl Fn() -> Option<String> + Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(read)))
+    }
+
+    /// `None` while the engine runs; why it ended once it has.
+    pub fn stopped_why(&self) -> Option<String> {
+        self.0.as_ref().and_then(|read| read())
+    }
+}
+
+impl std::fmt::Debug for Liveness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.stopped_why() {
+            None => f.write_str("Liveness(alive)"),
+            Some(why) => write!(f, "Liveness(stopped: {why})"),
+        }
+    }
 }
 
 /// One generation request in token space. Text is a separate, unbuilt layer.

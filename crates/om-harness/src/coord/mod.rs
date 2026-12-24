@@ -12,10 +12,12 @@
 //!   message is known taken in from the chain's own `Inbox` entries
 //!   (packet COORD-3).
 //! - [`log`]: the coordinator's own sealed chain (`om-coord-log` v1) of
-//!   `crate::ir::harness_loop::bus::CoordEntryBody` entries.
+//!   `crate::ir::harness_loop::bus::CoordEntryBody` entries, and its journal:
+//!   the same file appended and synced entry by entry (findings H-01, H-03).
 //! - [`answer`]: the rule answerer (default) and the model answerer (opt-in).
-//! - [`coordinator`]: [`Coordinator`] (open, step, take, pump, close), the
-//!   [`CoordinatorBus`] it talks through, and [`replay_coordinator`].
+//! - [`coordinator`]: [`Coordinator`] (open, step, take, pump, close; and
+//!   open journaled, recover, reconcile, delivery), the [`CoordinatorBus`]
+//!   it talks through (delivery by place), and [`replay_coordinator`].
 //! - [`membus`]: [`MemBus`], the in-process bus: a [`MemEndpoint`] per
 //!   agent implements the loop's `BusPort`; the bus itself is the
 //!   coordinator's side.
@@ -42,8 +44,11 @@ pub mod spool;
 
 pub use answer::ModelAnswerer;
 pub use coordinator::{
-    replay_coordinator, tap_frame, Closed, Coordinator, CoordinatorBus, Pumped, Replayed,
+    replay_coordinator, tap_frame, BusPosition, Closed, Coordinator, CoordinatorBus, Delivery,
+    DeliveryState, MessageState, Pumped, Reconciled, Recovery, Replayed,
 };
-pub use log::{CoordLog, CoordReceipt, COORD_LOG_MAGIC, COORD_LOG_VERSION};
+pub use log::{
+    read_journal, CoordLog, CoordReceipt, Journal, JournalRead, COORD_LOG_MAGIC, COORD_LOG_VERSION,
+};
 pub use membus::{MemBus, MemEndpoint};
 pub use spool::{read_tap_chain, SpoolCoordinator, SpoolEndpoint};
