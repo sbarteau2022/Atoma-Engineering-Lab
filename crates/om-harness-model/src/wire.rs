@@ -341,6 +341,37 @@ fn put_value_json(out: &mut Vec<u8>, value: &ArgValue, at: usize) -> Result<(), 
     Ok(())
 }
 
+/// The `tools` array of a request that offers `tools`: one `function` entry
+/// each, with its parameters as JSON Schema. The one writer of an offer, for
+/// this edge and for `om-ple`'s streaming one.
+pub fn render_tools(out: &mut Vec<u8>, tools: &[ToolOffer]) -> Result<(), ModelError> {
+    out.push(b'[');
+    for (i, offer) in tools.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(b"{\"type\":\"function\",\"function\":{");
+        put_key(out, "name");
+        put_str(out, utf8(&offer.name, "a tool name", format!("tool={i}"))?);
+        out.push(b',');
+        put_key(out, "description");
+        put_str(
+            out,
+            utf8(
+                &offer.description,
+                "a tool description",
+                format!("tool={i}"),
+            )?,
+        );
+        out.push(b',');
+        put_key(out, "parameters");
+        put_param_schema(out, offer, i)?;
+        out.extend_from_slice(b"}}");
+    }
+    out.push(b']');
+    Ok(())
+}
+
 /// The request body for `model` and `request`, with the `lane` member when
 /// `lane` is given.
 pub fn render_request(
@@ -451,33 +482,7 @@ pub fn render_request(
     if !request.tools.is_empty() {
         out.push(b',');
         put_key(&mut out, "tools");
-        out.push(b'[');
-        for (i, offer) in request.tools.iter().enumerate() {
-            if i > 0 {
-                out.push(b',');
-            }
-            out.extend_from_slice(b"{\"type\":\"function\",\"function\":{");
-            put_key(&mut out, "name");
-            put_str(
-                &mut out,
-                utf8(&offer.name, "a tool name", format!("tool={i}"))?,
-            );
-            out.push(b',');
-            put_key(&mut out, "description");
-            put_str(
-                &mut out,
-                utf8(
-                    &offer.description,
-                    "a tool description",
-                    format!("tool={i}"),
-                )?,
-            );
-            out.push(b',');
-            put_key(&mut out, "parameters");
-            put_param_schema(&mut out, offer, i)?;
-            out.extend_from_slice(b"}}");
-        }
-        out.push(b']');
+        render_tools(&mut out, &request.tools)?;
     }
     let s = &request.sampling;
     out.extend_from_slice(
