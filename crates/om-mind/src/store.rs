@@ -53,20 +53,11 @@ fn hex(d: &Digest32) -> String {
 }
 
 fn unhex(s: &str) -> Result<Digest32, OmError> {
-    // ASCII first: the pairs below are byte ranges, and a range that ends
-    // inside a character panics.
-    if s.len() != 64 || !s.is_ascii() {
-        return Err(OmError::Refused(format!(
+    om_ir::digest::unhex(s).map(Digest32).ok_or_else(|| {
+        OmError::Refused(format!(
             "om-mind store: a stored key is not 64 hex characters (key={s})"
-        )));
-    }
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).map_err(|_| {
-            OmError::Refused(format!("om-mind store: a stored key is not hex (key={s})"))
-        })?;
-    }
-    Ok(Digest32(out))
+        ))
+    })
 }
 
 fn summary_key(table: Table, bucket: u8) -> String {
@@ -584,5 +575,10 @@ mod tests {
     fn a_key_of_64_bytes_that_is_not_ascii_is_refused_and_does_not_panic() {
         assert!(unhex(&format!("a\u{e9}{}", "0".repeat(61))).is_err());
         assert_eq!(unhex(&"0".repeat(64)).unwrap().0, [0; 32]);
+    }
+
+    #[test]
+    fn a_key_in_upper_case_is_refused() {
+        assert!(unhex(&"AB".repeat(32)).is_err());
     }
 }

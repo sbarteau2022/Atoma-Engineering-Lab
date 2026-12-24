@@ -32,6 +32,27 @@ pub fn hex(bytes: &[u8]) -> String {
     s
 }
 
+/// The bytes a text of [`hex`] names: exactly `2 * N` characters, `0-9` and
+/// lowercase `a-f` only, `None` for anything else. The shared hex reader, so
+/// a digest has one spelling.
+pub fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    fn digit(c: u8) -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        }
+    }
+    if text.len() != 2 * N {
+        return None;
+    }
+    let mut out = [0; N];
+    for (byte, pair) in out.iter_mut().zip(text.as_bytes().chunks_exact(2)) {
+        *byte = digit(pair[0])? * 16 + digit(pair[1])?;
+    }
+    Some(out)
+}
+
 impl fmt::Display for Digest32 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for b in self.0 {

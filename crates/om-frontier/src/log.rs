@@ -25,7 +25,7 @@
 
 use crate::codec::{hex, refuse, sha, Enc};
 use crate::types::Event;
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -60,17 +60,7 @@ pub struct FrontierLog {
 }
 
 fn parse_hex(s: &str) -> Option<Digest32> {
-    let s = s.trim();
-    // ASCII first: the pairs below are byte ranges, and a range that ends
-    // inside a character panics.
-    if s.len() != 64 || !s.is_ascii() {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(Digest32(out))
+    unhex(s.trim()).map(Digest32)
 }
 
 /// Decode a log's bytes, verifying every frame and the chain. Returns all
@@ -335,5 +325,14 @@ mod tests {
     fn a_digest_of_64_bytes_that_is_not_ascii_is_refused_and_does_not_panic() {
         assert!(parse_hex(&format!("a\u{e9}{}", "0".repeat(61))).is_none());
         assert_eq!(parse_hex(&"0".repeat(64)).map(|d| d.0), Some([0; 32]));
+    }
+
+    #[test]
+    fn a_head_in_upper_case_is_refused() {
+        assert_eq!(parse_hex(&"AB".repeat(32)), None);
+        assert_eq!(
+            parse_hex(&format!("{}\n", "ab".repeat(32))).map(|d| d.0),
+            Some([0xab; 32])
+        );
     }
 }

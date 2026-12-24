@@ -87,8 +87,8 @@ use om_intel::{
     certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
     DeviceBudget, Evidence, Note, Operator, Purpose, RuleId,
 };
-use om_ir::digest::hex;
 use om_ir::digest::Digest32;
+use om_ir::digest::{hex, unhex};
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
@@ -572,22 +572,13 @@ impl Proven {
 
     pub fn pinned_answer(&self) -> Result<[u8; 32], OmError> {
         let text = self.kernel_answer;
-        let mut out = [0u8; 32];
-        let parsed = text.len() == 64
-            && text.is_ascii()
-            && out.iter_mut().enumerate().all(|(i, b)| {
-                u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
-                    .map(|v| *b = v)
-                    .is_ok()
-            });
-        if !parsed || hex(&out) != text {
-            return Err(OmError::Refused(format!(
+        unhex(text).ok_or_else(|| {
+            OmError::Refused(format!(
                 "server.mlx: {}: the pinned known answer is not 64 hex digits (checkpoint={}, pinned={text})",
                 HoleId::KernelPin01.code(),
                 self.name
-            )));
-        }
-        Ok(out)
+            ))
+        })
     }
 }
 

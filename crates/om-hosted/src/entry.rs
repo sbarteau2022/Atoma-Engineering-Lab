@@ -37,7 +37,7 @@
 //! text no longer hash to its `entry` and its id (a changed summary).
 
 use om_harness::sha256;
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 
 /// The payload schema this build writes and reads.
@@ -95,16 +95,10 @@ impl PointId {
 
     /// Parses the hyphenated form (any case).
     pub fn parse(text: &str) -> Option<PointId> {
+        let text = text.to_ascii_lowercase();
         let hex: String = text.chars().filter(|c| *c != '-').collect();
-        if hex.len() != 32 || text.len() != 36 {
-            return None;
-        }
-        let mut b = [0u8; 16];
-        for (i, out) in b.iter_mut().enumerate() {
-            *out = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
-        }
-        let p = PointId(b);
-        (p.text() == text.to_ascii_lowercase()).then_some(p)
+        let p = PointId(unhex(&hex)?);
+        (p.text() == text).then_some(p)
     }
 }
 
@@ -113,16 +107,9 @@ pub fn hex(d: &Digest32) -> String {
     d.to_string()
 }
 
-/// Parses 64 hex characters.
+/// Parses 64 lowercase hex characters.
 pub fn parse_hex(text: &str) -> Option<Digest32> {
-    if text.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()?;
-    }
-    Some(Digest32(out))
+    unhex(text).map(Digest32)
 }
 
 /// The identity of a (source, text) pair.
@@ -539,6 +526,23 @@ mod tests {
         let p = e.point();
         assert_eq!(PointId::parse(&p.text()), Some(p));
         assert_eq!(p.text().as_bytes()[14], b'8');
+    }
+
+    #[test]
+    fn a_digest_in_upper_case_is_refused() {
+        assert_eq!(parse_hex(&"ab".repeat(32)), Some(Digest32([0xab; 32])));
+        assert_eq!(parse_hex(&"AB".repeat(32)), None);
+    }
+
+    #[test]
+    fn a_point_id_is_read_in_any_case_and_one_that_is_not_ascii_does_not_panic() {
+        let text = "abababab-abab-abab-abab-abababababab";
+        assert_eq!(PointId::parse(text), Some(PointId([0xab; 16])));
+        assert_eq!(
+            PointId::parse(&text.to_uppercase()),
+            Some(PointId([0xab; 16]))
+        );
+        assert_eq!(PointId::parse(&text.replacen("bab", "b\u{e9}", 1)), None);
     }
 
     #[test]
