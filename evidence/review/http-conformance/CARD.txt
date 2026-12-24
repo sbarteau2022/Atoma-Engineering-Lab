@@ -1,0 +1,231 @@
+The server's HTTP contract: a conformance pass, and what was fixed (2026-12-24)
+===============================================================================
+
+Packet HARDEN-1, ONE_MIND.md sections 3.4.2 and 8.4.48. Asked for by the owner on 2026-12-24
+("hard audit of the http1.1/2 contract and hardening"). This is the half of that audit which was
+done. The other half is named in part 2 and was not.
+
+1. Method
+---------
+
+Read and run at commit d820ed86 (hyper 1.13.1, hyper-util 0.1.22, h2 0.4.21), before any fix.
+Four parts: the locked libraries and their published advisories; the application's own contract;
+the relay; HTTP/1.1 message syntax. Each part had a reader and then a checker who was set to
+refute it. All were instances of one model, and none had written the code. The builder of the
+fixes wrote this card.
+
+Every measurement is one ordinary request and its answer, on loopback. HTTP/2 was spoken by curl
+alone. There was no loop, no load, no slow or held connection and no hand-made HTTP/2 frame.
+
+Rules of the RFCs are cited from the readers' knowledge. They were not checked against the
+published texts in this pass: the pages could not be read from this environment. Section numbers
+are for finding the rule, not quotations.
+
+2. Not covered
+--------------
+
+  - HTTP/2 at the level of frames.
+  - The limits on time, memory and connections under load.
+  The model provider's safeguards stopped both before they ran. They were not attempted another
+  way, and nothing below says anything about them. They need a reviewer, or a tool, that is not
+  this model. What exists for them is older: XPORT-0's reading (pull request 214) and XPORT-1's
+  limits with their tests (section 8.4.44).
+  - Clients other than curl and hyper, and proxies in front of the server. One exception: what
+  Java's own client does with a 401 that has no challenge.
+
+3. Result
+---------
+
+24 findings. By the readers: 3 medium, 11 low, 10 notes. After the check: 3 medium, 8 low, 13
+notes; 20 confirmed as written and 4 in part. None was refuted and none is high. 22 are fixed in
+code or text. TWO-2 is the library's and is stated in the server's text. P4-5 is kept on purpose
+and stated.
+
+"In part" means that what was observed holds, and that the rule it was held against does not say
+quite that.
+
+ID     SEVERITY  WHAT WAS SEEN                                         WHAT IS DONE
+-----  --------  ----------------------------------------------------  ---------------------------------
+TWO-1  medium    Over HTTP/2 the answer to HEAD had a body on every    The body is taken off in one
+                 server with no gate and, with one, on each refusal    place for every answer; the
+                 made before the gate. curl breaks the stream off      length a GET would have had is
+                 (RFC 9110, 9.3.2).                                    stated, as on HTTP/1.1.
+TWO-2  medium    Over HTTP/2 no 100 Continue is sent to a client that  Not fixed: hyper 1.13 sends none
+                 asks for one. It waits its own limit and then sends   there and offers no call for it.
+                 its body (RFC 9110, 10.1.1).                          Said in the module's text.
+REL-1  medium    The relay passed an upstream 401 on without a         Retry-After and Allow are
+                 challenge (RFC 9110, 15.5.2; Java's own client with   recorded and passed, so a replay
+                 an authenticator set throws instead of returning      gives them too. A 401 has the
+                 the answer), a 307 without its Location, a 429        relay's own challenge. A redirect
+                 without Retry-After.                                  is a recorded fault (502).
+P1-1   low       GET /v1/engine of a relay stated two token limits     A relay states no token limit.
+                 that the relay does not apply.
+TWO-4  low       Only event streams said no-store; nothing said        Both on every answer.
+                 nosniff.
+TWO-5  low       The gate's challenge was the bare word Bearer, the    A realm always; invalid_token when
+                 same for no token and a wrong one (RFC 6750, 3).      a token was shown.
+REL-2  low       An upstream's 101 was given to the client as a final  A 101 is a recorded fault (502).
+                 answer, and recorded as one.                          An older record that holds one is
+                                                                       replayed as 502. Interim answers
+                                                                       (100, 103) are read past.
+REL-3  low       A compressed upstream body was passed on without the  The relay asks for no coding; an
+                 field that says it is compressed.                     answer in one is a recorded fault.
+P4-1   low       An HTTP/1.1 request with no Host field was served     400, whatever the target's form.
+                 when its target named a host (RFC 9112, 3.2).
+P4-3   low       "Transfer-Encoding: gzip, chunked" was read as if it  501 and the connection ends, for
+                 said chunked alone (RFC 9112, 6.1).                   a list that ends in "chunked" and
+                                                                       holds more. One that does not end
+                                                                       in it is the parser's own 400.
+P4-4   low       The 400 for a body whose chunks cannot be read did    It says "connection: close".
+                 not say that the connection ends with it (RFC 9112,
+                 9.6).
+P1-2   note      Three of the server's own limits were not in          drain_timeout_ms, event_buffer
+                 GET /v1/engine, and three of the libraries' were not  and, on a relay that asks an
+                 named in the text.                                    upstream, max_reply_bytes are
+                                                                       reported; the rest is named.
+P1-3   note      The text said hyper has no option for two values      The text names hyper-util, which
+                 for which hyper has one.                              withholds them.
+P1-4   note      The clock on a request head is also the idle limit    Said in the field's text.
+                 of a kept connection.
+TWO-3  note      A body was read as JSON whatever its Content-Type     415, before the body is read. No
+(part)           said.                                                 Content-Type is taken as JSON. A
+                                                                       Content-Encoding but identity is
+                                                                       415 too (EX-3).
+TWO-6  note      HEAD was 405 on two routes that answer GET.           Answered.
+(part)
+TWO-7  note      The text said every answer of a generation route      The text says which do not.
+                 carries the engine object.
+TWO-8  note      A request refused for a full queue took an id and     The place is taken first, the id
+                 left a gap in them.                                   after.
+TWO-9  note      A JSON array was read as a request, its members by    400: the body must be an object,
+                 position.                                             on every route.
+REL-4  note      A URL path or a key that no request can carry was     Refused when the relay starts,
+(part)           found out at each exchange.                           before the record is made.
+REL-5  note      Only the literal true was refused as a request for a  Anything but false, null or
+(part)           stream; 1 and "true" went on.                         no stream member is refused.
+REL-6  note      The relay's request did not say that its connection   It says close. The text says why
+                 is used once, and has no Via.                         there is no Via.
+P4-2   note      An https target was served over clear HTTP/1.1        421 on HTTP/1.1. Taken on HTTP/2,
+                 (RFC 9110, 7.4).                                      where a front that ends TLS
+                                                                       passes the scheme on.
+P4-5   note      A target and a Host field that differ are refused,    Kept, and stated as stricter than
+                 where the RFC has the server ignore the field (RFC    the RFC. No client that follows it
+                 9112, 3.2.2).                                         sends two names.
+
+Done beside them: a --upstream-url that holds user info, a query or a fragment is refused without
+being printed, since it may hold a key. The key exchange groups the relay offers over TLS are
+stated in the source, X25519MLKEM768 first; that was the library's default already, and an
+upgrade can no longer take it away unseen.
+
+4. The locked libraries and published advisories
+------------------------------------------------
+
+Looked up on 2026-12-24 through search summaries of the RustSec and GitHub databases. Neither
+"cargo audit" nor the databases themselves could be run or read here, so this is a lookup and not
+a scan. "After" means that the locked version is newer than every fixed version that was named.
+
+  hyper 1.13.1               after; none named for 2025 or 2026
+  hyper-util 0.1.22          none published; a draft on a missing timeout names 0.1.22 as the fix
+  h2 0.4.21                  after RUSTSEC-2023-0034, 2024-0003, 2024-0332 and 2026-0258
+  http 1.6.0                 after
+  httparse 1.10.1, http-body 1.1.0, http-body-util 0.1.5    none named
+  tokio 1.54.2               after, RUSTSEC-2026-0384 (1.54.0 only) included; the function that
+                             RUSTSEC-2026-0386 names is still in it, and neither this server nor
+                             hyper, hyper-util or h2 calls it
+  tokio-rustls 0.26.6        after
+  rustls 0.23.49             after every one that was named; one fix of 0.23.47 had no id
+  rustls-native-certs 0.8.5  none named
+
+Owed: a check of the lock file against the advisory database in CI (supply chain, section 8.4.48).
+
+5. Tests and planted faults
+---------------------------
+
+New: crates/om-server/tests/contract.rs (11 tests, on both protocols where both apply), tests in
+tests/relay.rs (1 more with upstream-tls), src/relay.rs and src/origin.rs. Changed because the
+contract changed: tests/auth.rs (the challenge), tests/limits_attack.rs (the reported limits),
+tests/origin.rs (a target without a Host field), tests/text_routes.rs (Allow),
+tests/reference.rs (the label on a refused body), tests/relay.rs.
+
+Planted faults: 40 on the fixes of part 3 and 26 on those of part 6, one at a time, each caught
+by a test (evidence/review/harden-1-audit.txt, parts 7 and 9).
+
+Run on 2026-12-24 on x86-64, kernel 6.18, on this code merged with main at f1c5c267: om-server 337
+tests as root (3 of them documentation tests) and 334 as an ordinary user, 12 ignored in each (they
+need a model file or hours of the CPU executor); its relay tests built with upstream-tls 21. No
+test failed. scripts/bench/relay_replay_self.sh: 31 of 31 exchanges of the 13 committed records
+replay as recorded.
+
+A record made before this change verifies as it did, and replays as it did with two exceptions: a
+101 it holds is answered 502, and a request that this build does not forward (one whose stream is
+1 or "true") is refused before the record is looked at. No client of this repository sends such a
+request, and none of the 13 committed records holds either. The new fields of a line are written
+only when there is something to say: retry_after= and allow= when the upstream sent the header,
+upstream_status= and not_passed= when its answer was not passed on.
+
+Not shown: the 501 and the 400 of P4-3 and P4-4 behind a proxy; TWO-8 through the listener (the
+test fills the queue of the engine's handle directly); the key exchange that a real upstream
+picks (the test reads what is offered).
+
+6. The fixes, read independently
+--------------------------------
+
+On the same day two readers and two checkers, none of whom had written the fixes, read them: one
+pair the relay, one pair the server's edge. Ordinary single requests again, and planted faults in
+a copy. 25 points, each confirmed (R-9 in part): 4 low and 21 notes once checked. The R and E
+points are the readers', the RX and EX points the checkers' own.
+
+ID     SEVERITY  WHAT WAS SEEN                                         WHAT IS DONE
+-----  --------  ----------------------------------------------------  ---------------------------------
+R-1    low       A redirect, a 407, a 101 or a coded body became a     A fault of its own, not_passed
+                 502 like a broken connection. om-loop asks again on   (code upstream_not_passed, 502).
+                 those, up to six times, for what cannot change.       om-loop does not ask again on it.
+R-2    low       The record said only "protocol": not what the         The record holds the upstream's
+                 upstream had answered, nor why it was not passed.     status and the reason; a replay
+                                                                       and relay-verify say the same.
+E-1    low       An HTTP/1.1 answer made before the body was read      connection: close on every answer
+                 ends the connection; only two of them said so.        whose request body was not read to
+                                                                       its end.
+E-2    low       curl -d and Python's urllib label a JSON body as a    Said in the usage text, with what
+                 form, and get 415. The usage text did not say so.     to send.
+R-3    note      Only the first line of an Allow field was taken.      All lines, joined.
+R-4    note      A second Content-Encoding line, or a coding in        Every line and every member is
+                 Transfer-Encoding, passed coded bytes on unsaid.      read, both fields; an answer with
+                 An empty field, or one with no body, was refused.     no body is no fault.
+R-5    note      An older record's 101 was replayed as 502 with no     The answer has the error body; the
+                 error code.                                           text says what a replay gives.
+R-6    note      The texts said "below 200"; only 101 is.              Said.
+R-7    note      The usage text said "anything but false" of stream.   No stream and null are named.
+R-8    note      A URL with a password was printed when the flag       An argument with no flag, a bad
+                 before it was forgotten.                              host and a bad port are refused
+                                                                       without being repeated.
+R-9    note      The path check took letters that are not ASCII and    Refused at the start: what a URL's
+(part)           { } | " \ ^ [ ].                                      path cannot hold.
+R-10   note      A replay reported max_reply_bytes, which it applies   Only a relay that asks an upstream
+                 nowhere.                                              reports it.
+R-11   note      A new test stood between another test and its doc     Moved.
+                 comment.
+RX-1   note      The stricter rule on stream holds in a replay too.    Stated (part 5).
+RX-2   note      A tab in an upstream's Content-Type becomes a space;  Said: status and body as they
+                 the text said byte for byte.                          came, the fields as recorded.
+E-3    note      The 400 for a body that is no object had no engine    Labelled like the others.
+                 label on a reference server.
+E-4    note      Three rules could be broken with no test failing:     A test for each.
+                 the numbers of five limits, that a 415 comes before
+                 the body, that a 501 ends the connection.
+E-5    note      A relay judged /v1/generate by two token limits it    It answers its hole and judges by
+                 says it does not have.                                none.
+E-6    note      Basic credentials and a repeated field were told      The challenge has no error word
+                 invalid_token, though no bearer token was shown.      unless a bearer token was shown.
+E-7    note      "Every answer" has two exceptions: what the parser    Said.
+                 answers itself, and a body whose first byte alone is
+                 looked at before the JSON reader.
+E-8    note      Five texts were behind the code.                      Corrected.
+EX-1   note      The 501 is only for a list that ends in chunked.      Said, and tested on both sides.
+EX-2   note      The parser's 414 (a target over 65,534 bytes) was     Said.
+                 named nowhere.
+EX-3   note      A Content-Encoding on a request was not looked at.    415, before the body is read.
+EX-4   note      The auth log is not the record of everything: the     Said.
+                 framing and origin refusals come before the gate.
+
+What part 6 led to has been read by its builder alone.

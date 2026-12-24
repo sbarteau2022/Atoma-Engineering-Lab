@@ -1,0 +1,77 @@
+XPORT-1: the building thread's own audit. Not an independent review; that is owed.
+2026-12-24, cloud CPU, Linux x86-64, 2 cores shared with other builds. The packet as issued and
+the R22 card are evidence/review/xport-1-packet.txt and xport-r22.txt on the branch of XPORT-0.
+
+1. WHAT IS BUILT
+  crates/om-server/src/limits.rs       EdgeLimits, 16 fields, each with a wire name; check();
+                                       apply(), the one place that sets the protocol builders.
+  crates/om-server/src/http.rs         a connection cap (the place is taken before the accept),
+                                       a deadline for a whole body (408 body_timeout), a budget
+                                       of body bytes for the process (429, before a byte is
+                                       read); every field at GET /v1/engine.
+  crates/om-server/tests/common/h2raw.rs   HTTP/2 frames by hand
+  crates/om-server/tests/limits_attack.rs  9 tests at the real binary
+  crates/om-server/tests/limits.rs         5 tests under a record that is not the stated one
+  crates/om-server/tests/relay.rs          1 test
+  No dependency was added.
+
+2. DIFFERENCES FROM THE PACKET
+  a. Streams per connection stay at 256. The packet says 64; the card puts that to the owner
+     (question 1), and nobody has answered it.
+  b. The packet's frame for forced resets, WINDOW_UPDATE with an increment of 0, is a
+     connection error in h2 0.4.21 and ends the connection at the second frame, whatever the
+     limit. The test uses an increment that takes the window past 2^31 - 1, which resets the
+     stream and is counted.
+  c. The server is started without an engine. No limit here is the engine's, and a checkpoint
+     would add nothing.
+  d. A body's share of the budget is cut to what arrived, and is given back before a reply
+     begins. The packet held it to the end of the handler, so one long reply would have kept
+     8 MiB of a budget of 64.
+  e. A budget that is no whole number of 4,096 bytes rounds down.
+
+3. WHAT THE ATTACK SHAPES DID (one run each, as the tests print or assert)
+  Rapid Reset, 20,000 opened and reset        84 KiB more at the peak; 13 connections ended by
+                                              the server; another client answered within 1 s
+                                              at each of 11 probes
+  CONTINUATION without end                    ended by the server within 64 frames
+  Forced resets (MadeYouReset)                ended between 128 and 192, the limit is 128
+  A header list of 64 KiB, of 1 MiB           refused; 8 KiB is served
+  257 connections                             the last waits, those inside are served, and it
+                                              is served when one ends
+  A body that stalls                          408 between 30 and 35 s
+  Eight bodies of 8 MiB declared, a ninth     429 at once, with retry-after; the share comes
+                                              back when a client leaves
+  Upgrade: h2c                                answered as HTTP/1.1
+
+4. PLANTED FAULTS: 15, all caught
+  X1  header list 16 MiB, h2's own default    3 tests
+  X2  a place let go at once                  the connection test
+  X3  local-error resets unlimited            the forced-reset test
+  X4  no clock on the body                    2 tests
+  X5  no share is taken                       several
+  X6  a share is never given back             the reply test
+  X7  a stalled body keeps its share          the stall test in the test's own process
+  X8  what was set aside and not used is kept SURVIVED, then caught
+  X9  the record is not checked               the start test
+  X10 the route shows the constants           the route test
+  X11 a place is never given back             the connection test
+  X12 the HTTP/1 clock is off                 the stalled-head test
+  X13, X14  the body is held through a reply  the reply test
+  X15 frame size left to the library          the settings test
+  X8 survived because the test waited for a file that the relay writes only when an exchange
+  ends, so it watched one exchange at a time. It was written again.
+  In one round a test of mine failed on every fault for a reason of its own (a timer made
+  outside the runtime). X6, X8, X13, X14 and X15 were planted again after it was mended.
+
+5. FOUND ON THE WAY, NOT CHANGED
+  An HTTP/2 peer that answers no PING holds a shutdown to the end of the drain (30 s), and the
+  server then exits 1. Seen once, with this file's own client. It is bounded and it is as
+  documented; a peer that wants to can make every stop slow.
+
+6. NOT SHOWN
+  - PR-XPORT-1 was not run. These are tests with one run each and no comparison with main.
+  - SETTINGS and PING floods (finding X-13), and a client that never reads (X-05, XPORT-2).
+  - A cap on connections with no idea who a client is lets one client hold every place.
+  - macOS. A shell there allows 256 open files by default, which is under this cap: the
+    accept then fails first, as it did before.
+  - Any effect on throughput.

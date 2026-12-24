@@ -1,0 +1,205 @@
+R15 review of SEC-1 (1378b330) and XPORT-1 (54b96a61), om-server. I wrote none of it. 2026-12-24.
+
+VERDICT SEC-1: ACCEPT WITH FINDINGS
+I found no way past the gate. About 60 HTTP/2 request shapes written by hand against a live relay:
+nothing without the right token reached the upstream, and each request that reached the gate left
+one frame. What is wrong is beside the gate: a token given in the wrong place is printed, the
+chain link of the log is tested by nothing, and a log that is moved or cut under the server is
+not noticed.
+
+VERDICT XPORT-1: REJECT, for finding 1 alone; the rest is SHOULD FIX or NOTE
+The body budget counts the bytes of a body and not what the process holds for them. Over HTTP/1.1
+one body of 8 MiB made the process hold 316 MiB, and four connections took it past 1 GiB with half
+of the 64 MiB budget charged. The mend is a few lines, and I measured it. The connection cap, the
+clocks, the return of places and shares and the stop under a full cap all held.
+
+Machine: Linux x86-64, 2 shared cores, debug build unless said. Loopback only.
+[ran] = I ran it and saw it. [read] = from the source only.
+
+PART 1. FINDINGS
+
+1. BLOCKING (XPORT-1). The body budget does not bound the memory of bodies.
+   Where  crates/om-server/src/http.rs:511 (Limited::new(..).collect()); ONE_MIND.md 3.4.2 "64
+          MiB of request bodies in the process at once"; limits.rs, body_budget_bytes, "Bytes of
+          request bodies the process holds at once".
+   What   collect() keeps one slice for each chunk, and the slices keep the read buffers alive.
+          A client that sends one byte per chunk makes each byte cost about 40.
+   How    [ran] Release build, POST /v1/generate, chunked, 8 MiB less a byte, then held:
+            in one piece      1 connection    RSS   7 ->  16 MiB
+            in one piece      8 connections   RSS   7 ->  72 MiB
+            1-byte chunks     1 connection    RSS   7 -> 323 MiB
+            1-byte chunks     2 connections   RSS   7 -> 665 MiB
+            1-byte chunks     4 connections   peak 1063 MiB when the 30 s clock ended them
+          Eight fit the budget; at 316 MiB each that is about 2.5 GiB (computed, not run).
+          3.4.2 gives 2 GiB as the state before the packet.
+          Over HTTP/2 the server ended the same shape within 8,192 frames. I take that to be
+          h2's own limit (finding 5); I did not catch the GOAWAY that would name it.
+          On a gated server the sender needs the token; on an open one nobody does.
+   Fix    Read frames in a loop and copy each into one buffer. Tried in my clone: 1 MiB in
+          1-byte chunks held 1 MiB more, against 32 MiB in the tree. Add that as a test.
+
+2. SHOULD FIX (SEC-1). A token given in the wrong place is printed on stderr.
+   Where  auth.rs:108; main.rs:1519 and 1523.
+   What   env_name refuses what cannot be a variable's name and says "the value given is not
+          printed". A hex token that begins with a letter is a legal name (6 in 16 of those
+          "openssl rand -hex 32" makes), so it passes, and the next message prints it.
+          auth-verify also prints the whole of --auth-token-env=SECRET, which serve and relay
+          were taught not to do.
+   How    [ran] Printed whole by: --auth-token-env TOKEN --auth-log F; auth-verify F
+          --auth-token-env TOKEN; auth-verify F --auth-token-env=TOKEN; auth-verify F TOKEN.
+          Not printed by serve or relay with "=".
+   Fix    Say "the variable --auth-token-env names is not set" without the name; use flag_of in
+          parse_auth_verify and do not repeat a second log.
+
+3. SHOULD FIX (SEC-1). No test holds the link between two frames.
+   Where  auth.rs:717.
+   What   With "d.prev != prev" taken out, every suite I ran passes. The code is right; the
+          property the log is named for is unguarded.
+   How    [ran] Planted fault 17. I changed the route of frame 2 in a real log and hashed that
+          frame again: the tree refuses it at frame 3, the planted binary says PASS.
+   Fix    That case as a test: one middle frame changed, its own digest made right.
+
+4. SHOULD FIX (XPORT-1). Eight requests that send no body shut out every other body, honest
+   chunked clients are refused, and the refusal gives a false reason.
+   Where  http.rs:506 and 508; ONE_MIND.md 8.4.44.
+   What   A request with no Content-Length is charged a whole 8 MiB. One client with eight
+          open requests holds the budget for 30 s and can begin again. 8.4.44 says one client
+          can hold every place, of connections; it does not say it of the budget, nor that
+          honest chunked clients now meet 429. The 429 says "busy: the engine queue is full",
+          also on a server with no engine.
+   How    [ran] 8 chunked heads and no body: a 40-byte POST gets 429; the idle ones get 408 at
+          30 s. One HTTP/2 connection with 8 streams does the same. 40 honest chunked posts,
+          the body 100 ms after the head: 8 served, 32 got 429.
+   Fix    Take the share as bytes arrive, or say both facts in 8.4.44. Give the budget its own
+          message.
+
+5. SHOULD FIX (XPORT-1). "Every transport limit ... None has a library default behind it" is
+   false.
+   Where  limits.rs:27; ONE_MIND.md 3.4.2 "every transport limit is one typed record".
+   What   Still the libraries' own: h2's data_frame_budget (the likely end of my 1-byte
+          DATA flood), its count and time of remembered resets, the HPACK table size, and
+          hyper's 16 KiB limits on trailers and on chunk extensions.
+   How    [read] h2 0.4.21 counts.rs and server.rs, hyper 1.13.1 proto/h2/server.rs and
+          h1/decode.rs. [ran] the flood. hyper's Config has no field for data_frame_budget.
+   Fix    Name them in limits.rs as limits left to the libraries, and soften both sentences.
+
+6. SHOULD FIX (XPORT-1). check() accepts records that serve nobody or end the process.
+   Where  limits.rs:183-197, "Refuses a record the protocol or the libraries cannot honour".
+   How    [ran] Each passes check():
+            h1_header_read_timeout = Duration::MAX   hyper panics on every connection
+            h2_keep_alive_interval = Duration::MAX   hyper panics on every HTTP/2 connection
+            h1_max_headers = u32::MAX                "memory allocation of 137438953440 bytes
+                                                     failed": the process ends at a request
+          The binary runs only STATED, so this reaches programs that embed the library.
+   Fix    An upper bound for the times (a day) and for h1_max_headers (say 32,768).
+
+7. SHOULD FIX (SEC-1). A log that is removed or cut under the server is not noticed.
+   Where  auth.rs:675 (finish); 3.4.2 "A decision that cannot be recorded is answered 503".
+   How    [ran] Log deleted while serving: requests answered 200, exit 0, and FILE.head is
+          written beside no log of that server. A second server then started on that name, which I
+          had made again, empty.
+          Log truncated to 0: 200, exit 0, "4 decisions"; auth-verify later fails, "not a log".
+          Log rotation does exactly this.
+   Fix    In finish, compare the file's length and link count with what was written, and exit 1.
+
+8. NOTE (SEC-1). After a crash the log cannot be checked in a way that means anything.
+   Where  main.rs:1667.
+   How    [ran] kill -9 after 5 requests: no FILE.head, and the message says to give the head
+          "which the server printed when it stopped", which it did not. A wrong --head makes
+          the refusal print the log's real last digest.
+          The same command is then refused, as the audit says; the usage text does not say
+          that a supervisor cannot restart it.
+   Fix    A form of auth-verify that checks the frames and says "head not checked".
+
+9. NOTE (SEC-1). "a handler that reads a body before the gate was asked does not compile".
+   Where  ONE_MIND.md 3.4.2; auth.rs:488.
+   What   Admitted::ungated is public and wraps any request, and route() holds the bare
+          request. The builder's own PF-1 and my fault 26 compile. Tests catch both; the types
+          do not.
+   Fix    "a handler cannot take a request that was not wrapped", and make ungated pub(crate)
+          if nothing outside needs it.
+
+10. NOTE. Small things in the prose.
+   - http.rs:26 "every answer names its frame": a 503 auth_log and the parser's own 400 and 431
+     do not. http.rs:28 lists the status codes without 408, and 429 only as the engine's.
+   - 8.4.44 says nine attack shapes by hand-written HTTP/2 frames. It names eight; the ninth
+     test reads the limits at /v1/engine; the stall, the budget and the upgrade are HTTP/1.1.
+     README says nine as well.
+   - limits.rs and both limit tests cite evidence/review/xport-r22.txt, which is not in this
+     tree. The audit says so; the source files do not.
+
+PART 2. PLANTED FAULTS: 25, 12 caught, 13 survived
+Suites: library, binary, auth, limits, limits_attack, relay; for survivors also transport,
+text_routes, reference, binary.rs. Unplanted, all passed. The other test files were not run.
+
+  caught
+   1  a body under 4,096 bytes takes no share
+  13  check() rounds the body down against the budget
+  14  a failed write moves the frame count on
+  15  verify does not compare the policy of a frame
+  16  verify does not compare the frame number
+  19  every IPv6 address but :: counts as this machine
+  20  spaces round the token are trimmed
+  21  401 without WWW-Authenticate
+  22  the bound on the credential's length is one byte too long
+  24  OPTIONS on any path is public
+  25  the budget's 429 has no retry-after
+  26  HTTP/2 passes with no gate
+
+  SURVIVED, and shown by a probe of mine to change what the server does
+   2  a chunked body is charged one unit (a 9th open chunked request is let in)
+   3  the body clock starts again at every frame (a trickled body still open at 36 s; the tree
+      answers 408 at 30.0 s)
+   4  the relay gives the share back before the exchange (a 9th body of 8 MiB is let in)
+  17  verify does not compare prev (finding 3)
+
+  SURVIVED, no probe made
+   5  a failed accept keeps its place for ever
+   7  h1_max_headers is not applied
+   8  h1_max_buf_bytes is not applied
+   9  the HTTP/2 connection window is not applied
+  10  h2_max_send_buf_bytes is not applied
+  11  no HTTP/2 keep-alive PING
+  12  the PING's reply is waited for a day
+  18  after a drain that timed out, no head is written
+  23  the log is not synced at the stop
+  So six of the 16 fields (7 to 12) can be lost in apply() and no suite I ran notices. 2, 3, 4
+  and 17 are worth a test each.
+
+PART 3. CHECKED AND FOUND RIGHT
+All [ran] unless marked.
+  Gate, HTTP/2   no token; token in trailers; two Authorization fields; path spellings, "*", a
+                 query, a fragment; authority and host tricks; CONNECT with and without a path
+                 or :protocol; doubled, missing, late and unknown pseudo-headers; low and
+                 doubled content-length; HEAD; a second stream after an admitted one. No
+                 upstream call without the right token. 38 decisions, 38 frames, auth-verify
+                 PASS. Shapes the parser resets leave no frame, as the module says.
+  Token          not in the log or the relay's record. Compared over 32 bytes, no early exit
+                 [read]. The Debug text of the gate and the policy holds digests only [read].
+  Log            partial writes under a file size limit: 503, the part taken back, the log
+                 verifies, and the gate goes on when there is room. Frames dropped, swapped,
+                 doubled or added at the end, and two logs joined: refused. A drain that times
+                 out still writes the head. Two servers started together on one new file, 30
+                 times: never both.
+  Start rule     0.0.0.0, ::, mapped 127.0.0.1 and 0.0.0.0, fe80::1%1, ::127.0.0.1, 224.0.0.1,
+                 and relay on 0.0.0.0: exit 2. Names and short forms do not parse.
+  Order          20 refused requests declaring 8 MiB each take no share.
+  Places         after 3,000 connections broken off in five ways, 256 at once are served and
+                 the whole budget is there. Silent, trickled and idle HTTP/1.1 connections end
+                 at 10.0 s. 256 silent ones delay an honest client 9.7 s, as stated.
+  Stop           SIGTERM with the cap full and 40 waiting: exit 0 in 0.12 s.
+  Length fields  Content-Length with Transfer-Encoding does not buy a small share: hyper drops
+                 the length. "+5", "5, 5" and a 20-digit length are refused.
+
+PART 4. NOT CHECKED
+  - A listener on ::1: this container has no IPv6. macOS, the MLX build, an https upstream.
+  - A real engine behind the gate; I used the relay and a server with no engine.
+  - Timing of the comparison was read, not measured. No throughput or latency.
+  - A client that never reads its answer, SETTINGS and PING floods (XPORT-2, as stated).
+  - The gate's lock on a slow disk. Two servers racing on an empty log that already exists.
+  - The card's control map, PR-SEC-1, PR-XPORT-1, the contract and the handback.
+  - 8.4.43's counts (36 tests, 51 of 320 stops) were not counted again.
+  - The whole workspace, clippy and the freeze checks were not run.
+
+Clones, probes and raw results: /home/claude/scratch/r15-sec (py/, res/). The tree under review
+was not changed.

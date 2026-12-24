@@ -315,12 +315,30 @@ pub fn copy_tree(from: &Path, to: &Path, want: Digest32) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs a helper program (git, tar, patch) by its argument list and
-/// requires status 0, naming the command and its stderr otherwise.
-fn helper(program: &str, args: &[&std::ffi::OsStr], what: &str) -> Result<(), String> {
-    let out = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
+/// The command of a helper program (git, tar, patch), by its argument
+/// list. Second review, finding HV2-8: a helper was started with this
+/// process's whole environment, the variables that hold the runs'
+/// credentials among them, and it has no use for them. Each variable of
+/// `credentials` is taken out of the helper's environment by name. The rest
+/// stays: git needs the proxy and the home variables.
+fn helper_command(program: &str, args: &[&std::ffi::OsStr], credentials: &[String]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null());
+    for variable in credentials {
+        command.env_remove(variable);
+    }
+    command
+}
+
+/// Runs a helper program ([`helper_command`]) and requires status 0,
+/// naming the command and its stderr otherwise.
+fn helper(
+    program: &str,
+    args: &[&std::ffi::OsStr],
+    what: &str,
+    credentials: &[String],
+) -> Result<(), String> {
+    let out = helper_command(program, args, credentials)
         .output()
         .map_err(|e| format!("{what}: cannot start {program}: {e}"))?;
     if !out.status.success() {
@@ -335,12 +353,15 @@ fn helper(program: &str, args: &[&std::ffi::OsStr], what: &str) -> Result<(), St
 
 /// Makes task `t`'s start state at `dest` (which must not exist) and
 /// returns its tree digest. `base` is the set file's directory, `repo` the
-/// repository of commit sources.
+/// repository of commit sources. `credentials` are the variables the runs
+/// name as credentials (`--api-key-env`, `--key-env`): the helper programs
+/// are started without them.
 pub fn materialize(
     t: &SetTask,
     base: &Path,
     repo: Option<&Path>,
     dest: &Path,
+    credentials: &[String],
 ) -> Result<Digest32, String> {
     let what = format!("task {}", t.name);
     match &t.source {
@@ -384,6 +405,7 @@ pub fn materialize(
                     &os(commit),
                 ],
                 &format!("{what}: git archive of {commit}"),
+                credentials,
             )?;
             helper(
                 "tar",
@@ -395,6 +417,7 @@ pub fn materialize(
                     dest.as_os_str(),
                 ],
                 &format!("{what}: unpacking {commit}"),
+                credentials,
             )?;
             fs::remove_file(&tar).map_err(|e| format!("cannot remove {}: {e}", tar.display()))?;
             let patch_path = fs::canonicalize(base.join(patch))
@@ -414,6 +437,7 @@ pub fn materialize(
                     patch_path.as_os_str(),
                 ],
                 &format!("{what}: applying {}", patch.display()),
+                credentials,
             )?;
             tree_digest(dest)
         }
@@ -471,6 +495,23 @@ mod tests {
             let e = set(&body).unwrap_err();
             assert!(e.contains(why), "{body:?}: {e}");
         }
+    }
+
+    /// Second review, finding HV2-8: the helper's command drops the named
+    /// variables and no other, and keeps the rest of the environment.
+    #[test]
+    fn a_helper_s_command_drops_the_named_credentials_and_nothing_else() {
+        use std::ffi::OsStr;
+        let named = ["A_KEY".to_string(), "L_KEY".to_string()];
+        let command = helper_command("git", &[OsStr::new("--version")], &named);
+        let changed: Vec<_> = command.get_envs().collect();
+        assert_eq!(
+            changed,
+            [(OsStr::new("A_KEY"), None), (OsStr::new("L_KEY"), None)]
+        );
+        assert_eq!(command.get_program(), "git");
+        let plain = helper_command("git", &[OsStr::new("--version")], &[]);
+        assert_eq!(plain.get_envs().count(), 0);
     }
 
     #[test]

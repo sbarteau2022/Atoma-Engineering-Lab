@@ -562,8 +562,14 @@ fn http_statuses_map_to_the_closed_set_of_failures() {
     let text_only = br#"{"error":{"message":"maximum context length exceeded"}}"#;
     assert_eq!(status_failure(400, text_only).kind, BadRequest);
     assert_eq!(status_failure(400, b"not json").kind, BadRequest);
-    // A 5xx stays a server error whatever its body says.
+    // A 5xx stays a server error whatever its body says, but for the one code
+    // by which `om-server relay` says that asking again changes nothing.
     assert_eq!(status_failure(500, typed).kind, ServerError);
+    let kept = br#"{"error":{"code":"upstream_not_passed","message":"x"}}"#;
+    assert_eq!(status_failure(502, kept).kind, Unsupported);
+    assert!(!status_failure(502, kept).kind.retryable());
+    let other = br#"{"error":{"code":"upstream_protocol","message":"upstream_not_passed"}}"#;
+    assert_eq!(status_failure(502, other).kind, ServerError);
 }
 
 #[test]
