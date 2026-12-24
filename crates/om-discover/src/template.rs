@@ -30,6 +30,7 @@
 //!
 //! Provenance: ours. The layouts are the literal strings of that template.
 
+use om_ir::digest::hex;
 use std::path::Path;
 
 use om_ir::text::{SpanKind, Template, TemplateParts, ToolLayout, TurnLayout, TurnPiece};
@@ -57,10 +58,6 @@ const QWEN35_TOOLS_CLOSE: &str = "\
 - You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n\
 - If there is no function call available, answer the question like normal with your current knowledge and do not tell \
 the user about function calls\n</IMPORTANT>";
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
 
 /// SHA-256 of a chat template's text.
 pub fn template_digest(text: &[u8]) -> [u8; 32] {

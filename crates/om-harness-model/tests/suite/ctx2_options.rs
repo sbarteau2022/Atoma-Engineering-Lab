@@ -381,12 +381,14 @@ fn without_exclusions_or_a_slice_the_plan_keeps_its_ctx2_bytes() {
     ok(&om_loop(&peer, &out, &task_file(&dir), &native));
     let bytes = std::fs::read(out.join("plan.bin")).unwrap();
     assert_eq!(&bytes[12..14], &[7, 0]);
-    // And with no option of packets HAR-ARGS, HAR-NOTICE and HAR-LIVE,
-    // version 11: the same plan with the live policy (version 11) over the
+    // And with no option of packets HAR-ARGS, HAR-NOTICE and HAR-LIVE, but
+    // the calls of before packet KIT-3, version 11: the same plan with the live policy (version 11) over the
     // prefix-stable policy (version 9).
     let peer = Peer::start(&["finish-call"]);
     let out = dir.path().join("run9");
-    ok(&om_loop(&peer, &out, &task_file(&dir), &flags));
+    let mut held = flags.to_vec();
+    held.push("--pre-typed-calls");
+    ok(&om_loop(&peer, &out, &task_file(&dir), &held));
     let held = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
     assert_eq!(&held.encode()[12..14], &[11, 0]);
     let mut parts = held.parts().clone();

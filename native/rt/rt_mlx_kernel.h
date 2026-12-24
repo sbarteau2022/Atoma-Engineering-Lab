@@ -31,6 +31,12 @@
 #include <string>
 #include <vector>
 
+// RT_KERNEL_TEXT_CHECK belongs to the offline compile check alone (scripts/fx/cuda_text_check.py): it sends every op
+// down its kernel path on any stream. A build that is not a test build must not carry it.
+#if defined(RT_KERNEL_TEXT_CHECK) && !defined(RT_TESTING)
+#error "rt_mlx_kernel.h: RT_KERNEL_TEXT_CHECK is for scripts/fx/cuda_text_check.py only (it needs RT_TESTING)"
+#endif
+
 namespace rt {
 
 // Metal's kernel-body spellings, in CUDA. Function-like threadgroup_barrier
@@ -55,6 +61,12 @@ using ulong = unsigned long;
 // build that has them, false on a CPU stream (the caller runs the C++ twin),
 // refused by name on a GPU it has no kernel for.
 inline bool rt_gpu_math_on(const mlx::core::Stream& s) {
+#if defined(RT_KERNEL_TEXT_CHECK)
+    // The offline compile check (tests/cuda_text_dump.cpp, scripts/fx/cuda_text_check.py): every op takes its
+    // kernel path on any stream, so the stand-in cuda_kernel sees each kernel's text. Never set in a served build.
+    (void)s;
+    return true;
+#endif
 #if defined(RT_METAL_TEXT)
     (void)s;
     return true;

@@ -15,6 +15,7 @@
 #pragma once
 
 #include "rt_fx_kernels.h"
+#include "rt_mlx_kernel.h"
 #include "rt_pmath_mlx.h"
 
 #include <mlx/allocator.h>
@@ -41,8 +42,9 @@ struct FxArr {
 
 namespace fx_detail {
 
-inline std::string header() {
-    return std::string(rtfx_metal_header()) + rtfxq_metal_header() + "#define RTFX_BAD (-2147483647 - 1)\n";
+// The header for Metal, or for CUDA behind rt::kCudaMetalShim (only the FX-0 prelude differs).
+inline std::string header(bool cuda = false) {
+    return std::string(cuda ? rtfx_cuda_header() : rtfx_metal_header()) + rtfxq_metal_header() + "#define RTFX_BAD (-2147483647 - 1)\n";
 }
 
 inline const char* from_bf16_body() { return RTFXK_FROM_BF16(RTFX_EMIT_TEXT); }
@@ -133,7 +135,7 @@ public:
         }
     }
     void eval_gpu(const std::vector<mlx::core::array>&, std::vector<mlx::core::array>&) override {
-        throw std::logic_error("rt fx: FxCpu is built only on a CPU stream (a GPU stream takes the Metal kernels)");
+        throw std::logic_error("rt fx: FxCpu is built only on a CPU stream (a GPU stream takes the GPU kernels)");
     }
     const char* name() const override { return "RtFx"; }
     bool is_equivalent(const mlx::core::Primitive& other) const override {
@@ -183,8 +185,8 @@ inline FxArr fx_from_bf16(const mlx::core::array& x, const mlx::core::Stream& s)
     mx::array xb = pinned_detail::bits(mx::reshape(x, {m, k}, s), s);
     std::vector<mx::array> out;
     if (pinned_detail::on_gpu(s)) {
-        static const auto kernel = mx::fast::metal_kernel("rt_fx_from_bf16", {"x"}, {"m", "e"},
-                                                          fx_detail::from_bf16_body(), fx_detail::header());
+        static const auto kernel = rt::gpu_kernel("rt_fx_from_bf16", {"x"}, {"m", "e"},
+                                                          fx_detail::from_bf16_body(), fx_detail::header(), fx_detail::header(true));
         out = kernel({xb}, {mx::Shape{m, k}, mx::Shape{m}}, {mx::int32, mx::int32}, {256, m, 1}, {256, 1, 1},
                      {{"K", k}}, std::nullopt, false, s);
     } else {
@@ -222,8 +224,8 @@ inline mlx::core::array fx_qmv_rows(const FxArr& x, const mlx::core::array& w, c
     mx::array bb = pinned_detail::bits(biases, s);
     mx::array ec = mx::contiguous(emin, false, s);
     if (pinned_detail::on_gpu(s)) {
-        static const auto kernel = mx::fast::metal_kernel("rt_fx_qmv_rows", {"x", "w", "scales", "biases", "emin"},
-                                                          {"rows"}, fx_detail::rows_body(), fx_detail::header());
+        static const auto kernel = rt::gpu_kernel("rt_fx_qmv_rows", {"x", "w", "scales", "biases", "emin"},
+                                                          {"rows"}, fx_detail::rows_body(), fx_detail::header(), fx_detail::header(true));
         const RtfxkRowsLaunch l = rtfxk_rows_launch(k, out, m, rb);
         return kernel({xm, wc, sb, bb, ec}, {mx::Shape{m, out, 2}}, {mx::uint64}, {l.tg * l.nx, l.gy, 1},
                       {l.tg, 1, 1},
@@ -245,8 +247,8 @@ inline FxArr fx_requant(const mlx::core::array& rows, const mlx::core::array& em
     std::vector<mx::array> in = {mx::contiguous(rows, false, s), mx::contiguous(emin, false, s), ex};
     std::vector<mx::array> res;
     if (pinned_detail::on_gpu(s)) {
-        static const auto kernel = mx::fast::metal_kernel("rt_fx_requant", {"rows", "emin", "e_x"}, {"ym", "ye"},
-                                                          fx_detail::requant_body(), fx_detail::header());
+        static const auto kernel = rt::gpu_kernel("rt_fx_requant", {"rows", "emin", "e_x"}, {"ym", "ye"},
+                                                          fx_detail::requant_body(), fx_detail::header(), fx_detail::header(true));
         res = kernel(in, {mx::Shape{m, out}, mx::Shape{m}}, {mx::int32, mx::int32}, {256, m, 1}, {256, 1, 1},
                      {{"OUT", out}}, std::nullopt, false, s);
     } else {
@@ -267,8 +269,8 @@ inline mlx::core::array fx_argmax(const mlx::core::array& rows, const mlx::core:
     mx::array ex = fx_detail::flat_e(e_x, m, s);
     std::vector<mx::array> in = {mx::contiguous(rows, false, s), mx::contiguous(emin, false, s), ex};
     if (pinned_detail::on_gpu(s)) {
-        static const auto kernel = mx::fast::metal_kernel("rt_fx_argmax", {"rows", "emin", "e_x"}, {"idx"},
-                                                          fx_detail::argmax_body(), fx_detail::header());
+        static const auto kernel = rt::gpu_kernel("rt_fx_argmax", {"rows", "emin", "e_x"}, {"idx"},
+                                                          fx_detail::argmax_body(), fx_detail::header(), fx_detail::header(true));
         return kernel(in, {mx::Shape{m}}, {mx::uint32}, {256, m, 1}, {256, 1, 1}, {{"OUT", rows.shape(1)}},
                       std::nullopt, false, s)[0];
     }

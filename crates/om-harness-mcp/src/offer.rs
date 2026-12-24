@@ -57,7 +57,7 @@
 //!   name `required` lists, or `false` for one it does not, is refused) and
 //!   not carried.
 //!
-//! Arrays and objects nest at most 4 deep below a parameter
+//! Arrays and objects nest at most 5 deep below a parameter
 //! ([`om_harness::ir::harness_loop::MAX_PARAM_NESTING`]).
 //!
 //! # Refused, each naming the tool, the property path and the keyword
@@ -532,7 +532,7 @@ impl Read<'_> {
         let container = matches!(kind, "array" | "object");
         if container && nesting >= MAX_PARAM_NESTING {
             return Err(self.refuse(
-                "arrays and objects nest deeper than 4 below a parameter",
+                "arrays and objects nest deeper than 5 below a parameter",
                 format!("property={path:?}"),
             ));
         }
@@ -1039,20 +1039,20 @@ mod tests {
     }
 
     #[test]
-    fn nesting_is_bounded_at_four_arrays_and_objects() {
+    fn nesting_is_bounded_at_five_arrays_and_objects() {
         let mut deep = r#"{"type":"string"}"#.to_string();
-        for _ in 0..4 {
+        for _ in 0..MAX_PARAM_NESTING {
             deep = format!(r#"{{"type":"array","items":{deep}}}"#);
         }
         assert!(matches!(one(&deep).ty, ParamType::Array { .. }));
         let deeper = format!(r#"{{"type":"array","items":{deep}}}"#);
-        refused_x(&deeper, "property=\"x[][][][]\"");
-        refused_x(&deeper, "nest deeper than 4");
+        refused_x(&deeper, "property=\"x[][][][][]\"");
+        refused_x(&deeper, "nest deeper than 5");
         let mut objects = r#"{"type":"object"}"#.to_string();
-        for _ in 0..4 {
+        for _ in 0..MAX_PARAM_NESTING {
             objects = format!(r#"{{"type":"object","properties":{{"o":{objects}}}}}"#);
         }
-        refused_x(&objects, "property=\"x.o.o.o.o\"");
+        refused_x(&objects, "property=\"x.o.o.o.o.o\"");
     }
 
     #[test]

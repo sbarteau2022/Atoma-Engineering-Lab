@@ -1,0 +1,21 @@
+PR-FX-ACC-1 part B
+checkpoint_label 8bit
+fixed_sha256 5d6f3738d18340d1ee89c0da777f95a707356d0af2d8edbb5cbc7d56a82a38d0
+reference_sha256 6f16e260eb2144a03c88b319ab2480d149208e706525575092b9913ba9557d45
+rule PR-MLX-3 gate 3: ours' id among R32's candidates, m = 4 d
+case chat-b02 rows 33 not_R32_top1 0 gate3_fail 0
+case chat-b04 rows 33 not_R32_top1 0 gate3_fail 0
+case p1-64 rows 33 not_R32_top1 0 gate3_fail 0
+case p1-256 rows 33 not_R32_top1 0 gate3_fail 0
+case p1-1024 rows 33 not_R32_top1 0 gate3_fail 0
+case one rows 33 not_R32_top1 0 gate3_fail 0
+case new-a rows 33 not_R32_top1 0 gate3_fail 0
+case new-b rows 33 not_R32_top1 0 gate3_fail 0
+case new-c rows 33 not_R32_top1 0 gate3_fail 0
+case held-a rows 33 not_R32_top1 1 gate3_fail 0
+  row 12 ours 28476 R32 top1 381 gap 0.00914764 m 0.851562 decided no gate3 PASS
+case held-b rows 33 not_R32_top1 0 gate3_fail 0
+case held-c rows 33 not_R32_top1 0 gate3_fail 0
+case held-d rows 33 not_R32_top1 0 gate3_fail 0
+rows 429 ours_not_R32_top1 1 of_them_decided 0 gate3_fail 0
+verdict PASS

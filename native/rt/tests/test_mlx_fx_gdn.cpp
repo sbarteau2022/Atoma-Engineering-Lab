@@ -250,7 +250,7 @@ const Dims kDims[] = {{1, 1, 64, 64, 4}, {1, 2, 64, 128, 4}, {2, 4, 128, 64, 4},
                       {1, 4, 128, 128, 4}, {2, 2, 64, 64, 4}, {1, 2, 16, 24, 3}};
 
 RT_TEST(device_equals_the_twin_over_decode_prefill_and_chunks) {
-    std::printf("  device: %s\n", mx::default_device() == mx::Device::gpu ? "gpu (Metal chain)" : "cpu (twin node)");
+    std::printf("  device: %s\n", mx::default_device() == mx::Device::gpu ? "gpu (GPU kernel chain)" : "cpu (twin node)");
     size_t cases = 0, outs = 0, bads = 0;
     uint64_t seed = 700;
     for (const Dims& d : kDims)

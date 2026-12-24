@@ -262,27 +262,27 @@ pub fn parse_governed_block(block: &str) -> Result<Governed, String> {
 /// the files as they stand; the freeze commit and the history of the
 /// freeze file are `om-freeze verify`'s (the repository's gate).
 pub fn frozen_block(root: &Path, id: &str) -> Result<(String, Governed), String> {
-    let doc = fs::read_to_string(root.join(om_freeze::DOCUMENT)).map_err(|e| {
+    let doc = fs::read_to_string(root.join(om_prereg::DOCUMENT)).map_err(|e| {
         format!(
             "cannot read {}: {e}",
-            root.join(om_freeze::DOCUMENT).display()
+            root.join(om_prereg::DOCUMENT).display()
         )
     })?;
-    let freeze = fs::read_to_string(root.join(om_freeze::FREEZE_FILE)).map_err(|e| {
+    let freeze = fs::read_to_string(root.join(om_prereg::FREEZE_FILE)).map_err(|e| {
         format!(
             "cannot read {}: {e}",
-            root.join(om_freeze::FREEZE_FILE).display()
+            root.join(om_prereg::FREEZE_FILE).display()
         )
     })?;
-    let entries = om_freeze::parse_freeze(&freeze)?;
-    let block = om_freeze::block(&doc, id)?;
+    let entries = om_prereg::parse_freeze(&freeze)?;
+    let block = om_prereg::block(&doc, id)?;
     let Some(entry) = entries.iter().find(|e| e.id == id) else {
         return Err(format!(
             "the preregistration {id} is not frozen: {} has no line for it; freeze it before the run",
-            om_freeze::FREEZE_FILE
+            om_prereg::FREEZE_FILE
         ));
     };
-    let got = om_freeze::sha256_hex(block.as_bytes());
+    let got = sha256(block.as_bytes()).to_string();
     if got != entry.sha256 {
         return Err(format!(
             "the preregistration {id} changed after it was frozen: recorded {} now {got}",
@@ -303,7 +303,7 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@' | b':'))
 }
 
-fn check_name(what: &str, name: &str) -> Result<(), String> {
+pub(crate) fn check_name(what: &str, name: &str) -> Result<(), String> {
     if valid_name(name) {
         Ok(())
     } else {
@@ -318,20 +318,37 @@ fn check_name(what: &str, name: &str) -> Result<(), String> {
 /// The record's text and head from its bodies (public so a test can forge
 /// a record whole, which only the checks behind the chain can refuse).
 pub fn record_text(bodies: &[String]) -> (String, Digest32) {
-    let mut text = format!("{RECORD_HEADER}\n");
-    let mut prev = Digest32([0; 32]);
-    for (i, body) in bodies.iter().enumerate() {
-        let n = i as u32 + 1;
-        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
-        prev = entry_digest_in(ENTRY_DOMAIN, n, prev, body.as_bytes());
-    }
-    (text, prev)
+    record_text_in(RECORD_HEADER, ENTRY_DOMAIN, bodies)
 }
 
 /// Reads a governed record and proves its chain.
 pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
-    let fault = |what: &str, at: usize| format!("the governed record: {what} (offset={at})");
-    let header = format!("{RECORD_HEADER}\n");
+    parse_record_in(RECORD_HEADER, ENTRY_DOMAIN, "the governed record", text)
+}
+
+/// A record of this layout under its own header line and digest domain
+/// (`om-loop kit` keeps its ledger in it too).
+pub(crate) fn record_text_in(header: &str, domain: &[u8], bodies: &[String]) -> (String, Digest32) {
+    let mut text = format!("{header}\n");
+    let mut prev = Digest32([0; 32]);
+    for (i, body) in bodies.iter().enumerate() {
+        let n = i as u32 + 1;
+        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
+        prev = entry_digest_in(domain, n, prev, body.as_bytes());
+    }
+    (text, prev)
+}
+
+/// Reads a record of this layout and proves its chain; `what` names it in
+/// a refusal.
+pub(crate) fn parse_record_in(
+    header: &str,
+    domain: &[u8],
+    what: &str,
+    text: &[u8],
+) -> Result<(Vec<String>, Digest32), String> {
+    let fault = |why: &str, at: usize| format!("{what}: {why} (offset={at})");
+    let header = format!("{header}\n");
     if !text.starts_with(header.as_bytes()) {
         return Err(fault("it does not begin with its header line", 0));
     }
@@ -371,7 +388,7 @@ pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
         }
         let body = std::str::from_utf8(&text[start..end])
             .map_err(|_| fault(&format!("entry {n}'s body is not UTF-8"), start))?;
-        prev = entry_digest_in(ENTRY_DOMAIN, n, prev, body.as_bytes());
+        prev = entry_digest_in(domain, n, prev, body.as_bytes());
         bodies.push(body.to_string());
         at = end + 1;
     }
@@ -383,7 +400,7 @@ pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
 
 /// Writes `bytes` to `path` through a synced temporary file and a rename,
 /// then syncs the directory.
-fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path
         .parent()
         .ok_or_else(|| format!("{} has no directory", path.display()))?;
@@ -632,7 +649,7 @@ impl Outcome {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Outcome::Held => "held",
             Outcome::Failed => "failed",
@@ -879,7 +896,7 @@ fn judge(review: &Review, claim: &Claim, head: Digest32, merge: &str) -> Result<
     Ok(())
 }
 
-fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
     let meta =
         fs::symlink_metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     if !meta.is_file() {
@@ -927,7 +944,7 @@ fn review_body(review: &Review, file: Digest32, evidence: &[(String, Digest32)])
     b
 }
 
-fn evidence_paths(r: &Review) -> Vec<&str> {
+pub(crate) fn evidence_paths(r: &Review) -> Vec<&str> {
     let mut v: Vec<&str> = r
         .predictions
         .iter()

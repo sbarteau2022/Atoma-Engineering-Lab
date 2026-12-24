@@ -28,6 +28,7 @@
 //! then says `judged no`, and its atoms are test material, not for minting.
 
 use om_fixed::cordic::from_f64;
+use om_ir::digest::hex;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -37,10 +38,6 @@ pub const ENTROPY_LIMIT: i64 = 11 << 29;
 
 /// The first bytes of a payload.
 pub const MAGIC: &[u8; 12] = b"om-hidden 1\n";
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
