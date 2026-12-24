@@ -1165,6 +1165,26 @@ impl SchedulerCore {
                 return Err(r(RefusalKind::BadSampling, [0; 3]));
             }
         }
+        // Packet SYS-1: a forced reply is the whole generation, so it ends on
+        // its own length, never on a stop token met before its end.
+        if let Some(forced) = req.sampling.forced() {
+            let n = forced.len() as u64;
+            if n != u64::from(req.max_new_tokens) {
+                return Err(r(
+                    RefusalKind::ForcedReply,
+                    [n, u64::from(req.max_new_tokens), 0],
+                ));
+            }
+            let last = forced.len().saturating_sub(1);
+            for (i, &t) in forced.iter().enumerate() {
+                if t >= self.cfg.vocab_size || (i < last && req.stop_tokens.contains(&t)) {
+                    return Err(r(
+                        RefusalKind::ForcedReply,
+                        [n, u64::from(req.max_new_tokens), u64::from(t)],
+                    ));
+                }
+            }
+        }
         // Finding F2. The positions a request ever holds in the cache are its
         // prompt and every generated token but the last, which is never fed
         // back. Pages for that many positions must fit the pool, or the
@@ -2298,7 +2318,9 @@ impl SchedulerCore {
             .ok_or_else(|| inv(InvariantSite::RequestMaps, id, 2))?;
         let gen_idx = off + generated;
         Ok(match seq.req.sampling {
-            RequestSampling::Greedy => Sampling::Greedy,
+            // Packet SYS-1: the engine samples greedily; the core commits the
+            // forced token in its place when the result comes back.
+            RequestSampling::Greedy | RequestSampling::Forced(_) => Sampling::Greedy,
             RequestSampling::Seeded {
                 seed,
                 temperature,
@@ -2640,7 +2662,14 @@ impl SchedulerCore {
         } else {
             PlanLimit::Runnable
         };
-        let drafts = if self.policy.draft_rules().is_some() && chosen.len() == 1 {
+        // Packet SYS-1: a forced request takes no drafts; an accepted draft
+        // would be committed as the engine's token, not the forced one.
+        let forced_only = chosen.len() == 1
+            && self
+                .running
+                .iter()
+                .any(|s| s.req.id == chosen[0].0 && s.req.sampling.forced().is_some());
+        let drafts = if self.policy.draft_rules().is_some() && chosen.len() == 1 && !forced_only {
             self.ask_drafts(chosen[0].0, chosen[0].1)?
         } else {
             Vec::new()
@@ -2787,7 +2816,10 @@ impl SchedulerCore {
             let Some(e) = flight.entries.iter().find(|e| e.seq_id == id) else {
                 return Ok(None);
             };
+            // Packet SYS-1: a step ahead would feed the engine's own token
+            // back, where a forced request's next input is the forced one.
             if seq.doomed.is_some()
+                || seq.req.sampling.forced().is_some()
                 || !e.drafts.is_empty()
                 || seq.pending() != e.query_len
                 || seq.generated + 1 >= seq.req.max_new_tokens
@@ -3572,6 +3604,15 @@ impl SchedulerCore {
             }
             let seq = &mut self.running[idx];
             if seq.pending() == 0 {
+                // Packet SYS-1: under teacher forcing the committed token is
+                // the forced one at this index; the engine's stays in its
+                // step receipt.
+                let token = match seq.req.sampling.forced() {
+                    Some(f) => *f
+                        .get(seq.generated as usize)
+                        .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 15))?,
+                    None => token,
+                };
                 tokens_out += 1;
                 seq.tokens.push(token);
                 seq.generated += 1;
@@ -4058,6 +4099,8 @@ mod ahead_tests;
 mod defect_tests;
 #[cfg(test)]
 mod draft_tests;
+#[cfg(test)]
+mod forced_tests;
 #[cfg(test)]
 mod fuzz_tests;
 #[cfg(test)]

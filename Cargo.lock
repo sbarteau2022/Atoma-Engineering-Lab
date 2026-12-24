@@ -3515,6 +3515,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-ares"
+version = "0.1.0"
+dependencies = [
+ "om-json",
+ "sha2 0.10.9",
+ "ts-rs",
+]
+
+[[package]]
 name = "om-bench"
 version = "0.1.0"
 dependencies = [
@@ -3674,6 +3683,8 @@ dependencies = [
  "om-code",
  "om-contract",
  "om-coord",
+ "om-discover",
+ "om-drive",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
@@ -3684,10 +3695,15 @@ dependencies = [
  "om-memory",
  "om-mind",
  "om-prereg",
+ "om-regulator",
+ "om-seal",
  "om-server",
  "om-telemetry",
+ "om-torus",
+ "om-transduce",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]
@@ -3811,6 +3827,20 @@ version = "0.1.0"
 dependencies = [
  "om-dag",
  "om-ir",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "om-seal"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "om-core",
+ "om-drive",
+ "om-harness",
+ "om-ir",
+ "om-sched",
+ "om-server",
  "sha2 0.10.9",
 ]
 

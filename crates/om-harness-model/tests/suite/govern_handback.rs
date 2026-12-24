@@ -1,4 +1,4 @@
-//! Packet GOVERN-2 (ONE_MIND.md §8.4.49), driven as the program against the
+//! Packet GOVERN-2 (ONE_MIND.md §8.4.53), driven as the program against the
 //! protocol peer: a governed subagent is given a contract, finishes with a
 //! handback, and nothing of it lands before every point is ruled on. The
 //! criteria H1 to H9 are named where they are checked.
@@ -15,6 +15,7 @@ use super::handbacks::{finish, shown_first, tree, Work};
 use om_code::contract::Tree;
 use om_contract::{Answer, Bound, Handback, Side, Taken};
 use om_harness::agent::code::CodePort;
+use om_harness_model::enrol::enrol;
 use om_harness_model::govern::{
     claim_for, parse_governed_block, parse_record, record_dispatched, record_text, verify_governed,
     Prediction,
@@ -253,6 +254,12 @@ fn a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point() {
     assert_eq!(code(&o), 0, "{}", shown(&o));
     let reached = of_run(&out.join("slices/packet-b/run"));
     assert_eq!(reached.unwrap(), hb.render());
+    // An answered contract is not yet knowledge: the mind takes nothing from
+    // this run until a record from outside it says that the work passes.
+    let ran = out.join("slices/packet-b/run");
+    let e = enrol(&ran, None).unwrap_err();
+    assert!(e.contains("does not say the work is right"), "{e}");
+    assert!(enrol(&ran, Some(b"PASS cargo test\n")).is_ok());
     for (path, text) in [("base/src/a.rs", A), ("base/src/b.rs", B)] {
         assert_eq!(std::fs::read_to_string(out.join(path)).unwrap(), text);
     }

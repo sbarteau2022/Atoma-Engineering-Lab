@@ -273,8 +273,8 @@ use super::code::{self, CodePort, CodeRefusal};
 use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
-    BusPort, Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelPort, RunControl,
-    ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
+    BusPort, Dispatched, LibraryError, LibraryPort, LoopOption, LoopPorts, MemoryPort, ModelPort,
+    RegulatorPort, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 use super::shown;
 use super::sitrep::{self, SitrepFacts};
@@ -293,7 +293,7 @@ use crate::ir::harness_loop::{
     decode_span, encode_note, encode_span, note_fields, tool_dispatch, ArchivePolicy, ArgValue,
     AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, CodeFault, Confinement,
     CoordPolicy, Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint,
-    LibraryFault, LivePolicy, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp, Message,
+    LibraryFault, LivePolicy, LoopOutcome, LoopPlan, LoopPoint, MemoryAnswer, MemoryOp, Message,
     ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen,
     OnSilence, ParamType, PathFault, ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy,
     SkipCause, SummaryLabel, SummaryRecord, TextYieldBody, TokenCeiling, ToolDecl, ToolTarget,
@@ -497,6 +497,8 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// Present only when [`run_loop_verified`] was asked. A plan that names
     /// no verifier never reads it.
     verifier: Option<&'a mut dyn VerifierPort>,
+    /// Present only under a governed plan (packet GOV).
+    regulator: Option<&'a mut dyn RegulatorPort>,
     /// Present only when the plan names a memory (packet LOOP-2), with the
     /// identity it gave when the run opened.
     memory: Option<(&'a mut dyn MemoryPort, Digest32)>,
@@ -738,6 +740,7 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
         code: None,
         library: None,
         bus: None,
+        regulator: None,
     };
     open(plan, model, tools, control, store, ports)?.run()
 }
@@ -774,8 +777,21 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         code,
         library,
         bus,
+        regulator,
     } = ports;
     let parts = plan.parts();
+    // Packet GOV: a governed plan shows its loop points to a regulator; a
+    // port beside any other plan is ambiguous and the run does not open.
+    if parts.policy.governed != regulator.is_some() {
+        return Err(LoopAbort::unopened(refuse(
+            if parts.policy.governed {
+                "the plan is governed (version 22) and no regulator port was given"
+            } else {
+                "a regulator port was given and the plan is not governed (version 22)"
+            },
+            format!("governed={}", parts.policy.governed),
+        )));
+    }
     let turn_port = match parts.policy.turns.as_ref().map(|t| &t.source) {
         // A port beside a plan that takes no turns from one is ambiguous
         // (which source answers?), so the run does not open.
@@ -1048,6 +1064,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         pinned,
         archives: Vec::new(),
         verifier,
+        regulator,
         memory,
         research: Vec::new(),
         hypotheses: Vec::new(),
@@ -1222,10 +1239,24 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// The reading after model attempt `attempt` returned, and the server's
     /// request id for it when the port has one. Hooks only.
     fn after_model(&mut self, attempt: u32) {
+        let sealed = self.plan.parts().policy.sealed;
+        if self.hooks() {
+            self.read(InputPoint::AfterModel(attempt));
+        }
+        if sealed {
+            // Packet SEAL: every attempt, answered or not, says what served
+            // it, with or without hooks.
+            self.mint(EntryKind::Sealed {
+                turn: self.turn_number(),
+                attempt,
+                request_id: self.model.served_id(),
+                at: self.model.served_at(),
+            });
+            return;
+        }
         if !self.hooks() {
             return;
         }
-        self.read(InputPoint::AfterModel(attempt));
         if let Some(request_id) = self.model.served_id() {
             self.mint(EntryKind::Served {
                 turn: self.turn_number(),
@@ -1298,6 +1329,30 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
                 _ => false,
             };
+            if let Some(policy) = &plan.parts().policy.reset {
+                if self.reset_allowed() {
+                    // Packet GOV, decision point "reset or continue": the
+                    // next request as it stands, or a reset's report at its
+                    // token budget beside the same output allowance.
+                    let out = u64::from(plan.parts().sampling.max_output_tokens);
+                    let report = window * u64::from(policy.budget_permille) / 1000;
+                    let due = needed > window * u64::from(policy.trigger_permille) / 1000;
+                    self.govern(
+                        LoopPoint::Reset,
+                        u16::from(due),
+                        &[
+                            LoopOption {
+                                value: 0,
+                                tokens: needed,
+                            },
+                            LoopOption {
+                                value: 1,
+                                tokens: report + out,
+                            },
+                        ],
+                    )?;
+                }
+            }
             let reset = match &plan.parts().policy.reset {
                 Some(policy)
                     if needed > window * u64::from(policy.trigger_permille) / 1000
@@ -1421,6 +1476,46 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             pinned: self.pinned,
         });
         Ok(true)
+    }
+
+    /// Packet GOV: shows a loop point to the regulator of a governed plan
+    /// and records its shadow verdict. The default runs whatever the verdict
+    /// says; nothing of it joins a request. Not governed: nothing.
+    fn govern(
+        &mut self,
+        point: LoopPoint,
+        default: u16,
+        options: &[LoopOption],
+    ) -> Result<(), OmError> {
+        let turn = self.turn_number();
+        let Some(port) = self.regulator.as_mut() else {
+            return Ok(());
+        };
+        if !options.iter().any(|o| o.value == default) {
+            return Err(refuse(
+                "a loop point's default is not one of its options",
+                format!("turn={turn}, point={point:?}, default={default}"),
+            ));
+        }
+        let verdict = port.decide(point, turn, default, options)?;
+        if verdict.receipt == Digest32::ZERO || !options.iter().any(|o| o.value == verdict.proposed)
+        {
+            return Err(refuse(
+                "the regulator's verdict names no receipt or a value that is not an option",
+                format!(
+                    "turn={turn}, point={point:?}, proposed={}, receipt={}",
+                    verdict.proposed, verdict.receipt
+                ),
+            ));
+        }
+        self.mint(EntryKind::Governed {
+            turn,
+            point,
+            default,
+            proposed: verdict.proposed,
+            receipt: verdict.receipt,
+        });
+        Ok(())
     }
 
     /// True when a reset may be made now (packet CTX-1b): no readback is
@@ -3346,6 +3441,34 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     let bytes = answer.encode()?;
                     Ok((answer, bytes))
                 });
+                if let Ok((MemoryAnswer::Recalled { hits, .. }, _)) = &checked {
+                    // Packet GOV, decision point "recall count": keep the
+                    // first k hits, for each k up to all of them (at most
+                    // 16 options: the last is all), at the harness's bytes
+                    // per token.
+                    let n = hits.len();
+                    let Ok(all) = u16::try_from(n) else {
+                        return Err(refuse(
+                            "a recall answered more hits than a governed point can name",
+                            format!("turn={}, hits={n}", self.turn_number()),
+                        ));
+                    };
+                    let mut options = Vec::new();
+                    let mut bytes = 0u64;
+                    for (k, hit) in std::iter::once(None)
+                        .chain(hits.iter().map(Some))
+                        .enumerate()
+                    {
+                        bytes += hit.map_or(0, |h| h.text.len() as u64);
+                        if k < 15 || k == n {
+                            options.push(LoopOption {
+                                value: u16::try_from(k).unwrap_or(all),
+                                tokens: bytes.div_ceil(REPORT_BYTES_PER_TOKEN),
+                            });
+                        }
+                    }
+                    self.govern(LoopPoint::Recall, all, &options)?;
+                }
                 match checked {
                     Ok((answer, bytes)) => {
                         let digest = self.store.put(&bytes)?;

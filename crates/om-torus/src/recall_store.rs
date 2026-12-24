@@ -86,6 +86,12 @@ pub const VERSION: u32 = 1;
 /// The file version of a store that carries the tokenizer's byte table.
 pub const VERSION_PIECES: u32 = 2;
 
+/// The file version of a store that carries the byte table and a 32-byte
+/// name for each stream (packet CIRC-3: the digest of the atom the stream
+/// was read from). A read of a named store binds the name of the stream it
+/// recalled from into its receipt ([`Chain::record`]).
+pub const VERSION_NAMED: u32 = 3;
+
 /// Why a call was refused. The name is the cause.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refuse {
@@ -358,6 +364,8 @@ pub struct Store {
     /// Last token -> positions with a stored token after them, oldest first
     /// (empty without pieces).
     by_last: HashMap<u32, Vec<u32>>,
+    /// One name per stream (packet CIRC-3), when the store was built named.
+    names: Option<Vec<[u8; 32]>>,
 }
 
 /// A fixed 32-bit hash of `(seed, j, t)` (splitmix64's finaliser). Public so a
@@ -406,7 +414,7 @@ impl Store {
     /// Builds a store from streams of token ids, in the order given (later
     /// streams are more recent).
     pub fn build(params: Params, streams: &[Vec<u32>]) -> Result<Store, Refuse> {
-        Store::build_inner(params, streams, None)
+        Store::build_inner(params, streams, None, None)
     }
 
     /// [`Store::build`] with the tokenizer's byte table, which turns on the
@@ -417,15 +425,38 @@ impl Store {
         streams: &[Vec<u32>],
         pieces: Pieces,
     ) -> Result<Store, Refuse> {
-        Store::build_inner(params, streams, Some(pieces))
+        Store::build_inner(params, streams, Some(pieces), None)
+    }
+
+    /// [`Store::build_with_pieces`] with one 32-byte name per stream (packet
+    /// CIRC-3): the digest of the atom each stream was read from. The names
+    /// are part of the store's bytes and so of its digest, and a read that
+    /// recalls from a stream binds that stream's name into its receipt.
+    pub fn build_named(
+        params: Params,
+        streams: &[Vec<u32>],
+        pieces: Pieces,
+        names: Vec<[u8; 32]>,
+    ) -> Result<Store, Refuse> {
+        Store::build_inner(params, streams, Some(pieces), Some(names))
     }
 
     fn build_inner(
         params: Params,
         streams: &[Vec<u32>],
         pieces: Option<Pieces>,
+        names: Option<Vec<[u8; 32]>>,
     ) -> Result<Store, Refuse> {
         params.check()?;
+        if let Some(n) = &names {
+            if n.len() != streams.len() {
+                return Err(Refuse::Format(format!(
+                    "{} names for {} streams; a named store names every stream once",
+                    n.len(),
+                    streams.len()
+                )));
+            }
+        }
         let total: usize = streams.iter().map(Vec::len).sum();
         if total >= u32::MAX as usize || streams.len() >= u32::MAX as usize {
             return Err(Refuse::TooLarge);
@@ -481,7 +512,7 @@ impl Store {
                 }
             }
         }
-        let digest = digest_of(&params, streams, pieces.as_ref());
+        let digest = digest_of(&params, streams, pieces.as_ref(), names.as_deref());
         Ok(Store {
             table: kernel_table(params.degree),
             params,
@@ -494,7 +525,21 @@ impl Store {
             pieces,
             scope_addr,
             by_last,
+            names,
         })
+    }
+
+    /// The name of the stream position `pos` belongs to, in a named store
+    /// (packet CIRC-3). `None` in an unnamed store or past the end.
+    pub fn name_of(&self, pos: u32) -> Option<[u8; 32]> {
+        let names = self.names.as_ref()?;
+        let s = *self.stream.get(pos as usize)?;
+        names.get(s as usize).copied()
+    }
+
+    /// The stream names, in stream order, in a named store.
+    pub fn names(&self) -> Option<&[[u8; 32]]> {
+        self.names.as_deref()
     }
 
     pub fn params(&self) -> Params {
@@ -748,7 +793,12 @@ impl Store {
         let streams: Vec<Vec<u32>> = (0..self.streams())
             .map(|s| self.stream_tokens(s).to_vec())
             .collect();
-        encode(&self.params, &streams, self.pieces.as_ref())
+        encode(
+            &self.params,
+            &streams,
+            self.pieces.as_ref(),
+            self.names.as_deref(),
+        )
     }
 
     /// Reads [`Store::encode`]'s bytes. Anything else is refused by name.
@@ -758,7 +808,7 @@ impl Store {
             return Err(Refuse::Format("magic".into()));
         }
         let version = r.u32()?;
-        if version != VERSION && version != VERSION_PIECES {
+        if version != VERSION && version != VERSION_PIECES && version != VERSION_NAMED {
             return Err(Refuse::Format(format!("version {version}")));
         }
         let params = Params {
@@ -783,7 +833,7 @@ impl Store {
             );
         }
         let mut pieces = None;
-        if version == VERSION_PIECES {
+        if version == VERSION_PIECES || version == VERSION_NAMED {
             let count = r.u32()? as usize;
             let mut ends = Vec::with_capacity(count.min(1 << 22));
             let mut table = Vec::new();
@@ -797,23 +847,40 @@ impl Store {
             }
             pieces = Some(Pieces { ends, bytes: table });
         }
+        let mut names = None;
+        if version == VERSION_NAMED {
+            let count = r.u32()? as usize;
+            let mut list = Vec::with_capacity(count.min(1 << 20));
+            for _ in 0..count {
+                let mut n = [0u8; 32];
+                n.copy_from_slice(r.take(32)?);
+                list.push(n);
+            }
+            names = Some(list);
+        }
         if r.at != bytes.len() {
             return Err(Refuse::Format(format!(
                 "{} trailing bytes",
                 bytes.len() - r.at
             )));
         }
-        Store::build_inner(params, &streams, pieces)
+        Store::build_inner(params, &streams, pieces, names)
     }
 }
 
-fn encode(p: &Params, streams: &[Vec<u32>], pieces: Option<&Pieces>) -> Vec<u8> {
+fn encode(
+    p: &Params,
+    streams: &[Vec<u32>],
+    pieces: Option<&Pieces>,
+    names: Option<&[[u8; 32]]>,
+) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(MAGIC);
-    let version = if pieces.is_some() {
-        VERSION_PIECES
-    } else {
-        VERSION
+    // A named store always carries its byte table (build_named takes one).
+    let version = match (pieces.is_some(), names.is_some()) {
+        (_, true) => VERSION_NAMED,
+        (true, false) => VERSION_PIECES,
+        (false, false) => VERSION,
     };
     for w in [version, p.dims, p.window, p.degree, p.cap] {
         b.extend_from_slice(&w.to_le_bytes());
@@ -834,13 +901,24 @@ fn encode(p: &Params, streams: &[Vec<u32>], pieces: Option<&Pieces>) -> Vec<u8> 
             b.extend_from_slice(piece);
         }
     }
+    if let Some(names) = names {
+        b.extend_from_slice(&(names.len() as u32).to_le_bytes());
+        for n in names {
+            b.extend_from_slice(n);
+        }
+    }
     b
 }
 
 /// SHA-256 of the encoded store: the identity a lane and a replay bind.
-fn digest_of(p: &Params, streams: &[Vec<u32>], pieces: Option<&Pieces>) -> [u8; 32] {
+fn digest_of(
+    p: &Params,
+    streams: &[Vec<u32>],
+    pieces: Option<&Pieces>,
+    names: Option<&[[u8; 32]]>,
+) -> [u8; 32] {
     let mut out = [0u8; 32];
-    out.copy_from_slice(&Sha256::digest(encode(p, streams, pieces)));
+    out.copy_from_slice(&Sha256::digest(encode(p, streams, pieces, names)));
     out
 }
 
@@ -907,6 +985,11 @@ impl Chain {
             h.update((tokens.len() as u32).to_le_bytes());
             for t in tokens {
                 h.update(t.to_le_bytes());
+            }
+            // Packet CIRC-3: a named store's read names the atom it recalled
+            // from. An unnamed store's receipts keep their bytes.
+            if let Some(name) = store.name_of(*from) {
+                h.update(name);
             }
         }
         let mut out = [0u8; 32];

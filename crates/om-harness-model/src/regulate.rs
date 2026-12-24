@@ -1,0 +1,328 @@
+//! `om-loop --governed` (packet GOV-2, ONE_MIND.md §8.4.51): the regulator
+//! port of a governed plan (version 22), over om-regulator in Shadow mode.
+//!
+//! At each loop decision point the harness shows (reset or continue at the
+//! context trigger; how many recalled entries to keep) the port builds one
+//! om-regulator [`Decision`] of the point's options, decides it in Shadow
+//! (the default always runs) and appends the Decide receipt to
+//! `regulator.log` in the run folder before it answers. The loop records the
+//! verdict as a `Governed` entry naming that receipt, so the loop log and
+//! the regulator log bind each other: the last `Governed` receipt is the
+//! regulator log's head.
+//!
+//! Provenance: written in this repository (2026-12-24, packet GOV-2). No
+//! source file is carried; it drives om-regulator's own `decide` and `replay`.
+//!
+//! What the verdict is, said plainly: every option's cost is its tokens
+//! only, as the harness measured them (the request as it stands; a reset's
+//! report at its budget; recalled text at the harness's bytes per token),
+//! with predicted error zero and unit weight on tokens. So the shadow
+//! verdict is "least tokens" until a preregistered predicted-error term
+//! exists. Nothing is observed: om-regulator has no observation event for a
+//! loop point, and what counts as consumption and as a finished task belongs
+//! to the shadow-budget law (LESSON-1), which this port only reads once it
+//! exists. A stopped run and a "blocked" hand-back are therefore never fed
+//! to the regulator as gate failures: nothing is fed.
+//!
+//! Nothing here reaches the worker: the verdicts are in the regulator log and
+//! in `Governed` entries, which no request, reset report or recall renders.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use om_harness::agent::{LoopOption, LoopVerdict, RegulatorPort};
+use om_harness::ir::harness_loop::{EntryKind, LoopPoint};
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
+use om_ir::OmError;
+use om_regulator::ir::regulator::{
+    Bases, Calibration, Decision, DecisionPoint, EventBody, Mode, PlanAction, PlanCost, PlanOption,
+    Policy, PolicyVersion, Subject, ThrottleRule, Weights,
+};
+use om_regulator::receipt::RegulatorLog;
+use om_regulator::regulator::{replay, Regulator};
+
+/// The regulator log's file name in the run folder.
+pub const REGULATOR_LOG: &str = "regulator.log";
+
+fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("om-loop governed: {what} ({detail})"))
+}
+
+/// The policy of a governed run: Shadow, unit weight on tokens and none on
+/// the rest. Chosen, not calibrated; the regulator's types say so.
+pub fn shadow_policy() -> Result<Policy, OmError> {
+    Policy::new(
+        PolicyVersion(1),
+        Bases::new(1, 1)?,
+        Mode::Shadow,
+        ThrottleRule::StrainedBand,
+        1,
+        Calibration::Uncalibrated {
+            value: Q32_31::HALF,
+        },
+        Calibration::Uncalibrated {
+            value: Weights::new(Q32_31::ZERO, Q32_31::ONE, Q32_31::ZERO, Q32_31::ZERO)?,
+        },
+    )
+}
+
+/// The Shadow regulator of one governed run and its log file.
+pub struct ShadowRegulator {
+    reg: Regulator,
+    log: RegulatorLog,
+    path: PathBuf,
+}
+
+impl ShadowRegulator {
+    /// Opens the regulator of a new run in `run_dir`. Refuses a folder that
+    /// already holds a regulator log: a run's verdicts are never appended
+    /// to another's.
+    pub fn create(run_dir: &Path) -> Result<ShadowRegulator, OmError> {
+        let path = run_dir.join(REGULATOR_LOG);
+        if path.exists() {
+            return Err(refuse(
+                "the run folder already holds a regulator log",
+                path.display(),
+            ));
+        }
+        let policy = shadow_policy()?;
+        let me = ShadowRegulator {
+            reg: Regulator::new(policy),
+            log: RegulatorLog::new(policy),
+            path,
+        };
+        me.write()?;
+        Ok(me)
+    }
+
+    /// Packet GOV-5: the regulator of a coordinator being recovered. The
+    /// log a dead coordinator left is begun again: recovery asks the fresh
+    /// regulator at every nudge the journal holds, and each verdict must mint
+    /// the journal's own `Governed` entry (the coordinator refuses one that
+    /// differs), so the log it rebuilds is the one the chain names.
+    pub fn restart(run_dir: &Path) -> Result<ShadowRegulator, OmError> {
+        let path = run_dir.join(REGULATOR_LOG);
+        if path.exists() {
+            fs::remove_file(&path)
+                .map_err(|e| refuse("cannot remove", format!("{}: {e}", path.display())))?;
+        }
+        ShadowRegulator::create(run_dir)
+    }
+
+    fn write(&self) -> Result<(), OmError> {
+        let tmp = self.path.with_extension("log.tmp");
+        let io = |what: &str, e: std::io::Error| refuse(what, format!("{}: {e}", tmp.display()));
+        let mut f = fs::File::create(&tmp).map_err(|e| io("cannot create", e))?;
+        f.write_all(&self.log.encode())
+            .map_err(|e| io("cannot write", e))?;
+        f.sync_all().map_err(|e| io("cannot sync", e))?;
+        fs::rename(&tmp, &self.path).map_err(|e| io("cannot rename", e))
+    }
+}
+
+fn action(point: LoopPoint, value: u16) -> Result<PlanAction, OmError> {
+    Ok(match point {
+        LoopPoint::Reset => match value {
+            0 => PlanAction::Reset { reset: false },
+            1 => PlanAction::Reset { reset: true },
+            other => return Err(refuse("a reset option is not 0 or 1", other)),
+        },
+        LoopPoint::Recall => PlanAction::Recall { count: value },
+        LoopPoint::Nudge => match value {
+            0 => PlanAction::Nudge { nudge: false },
+            1 => PlanAction::Nudge { nudge: true },
+            other => return Err(refuse("a nudge option is not 0 or 1", other)),
+        },
+    })
+}
+
+impl RegulatorPort for ShadowRegulator {
+    fn decide(
+        &mut self,
+        point: LoopPoint,
+        turn: u32,
+        default: u16,
+        options: &[LoopOption],
+    ) -> Result<LoopVerdict, OmError> {
+        let dp = match point {
+            LoopPoint::Reset => DecisionPoint::ContextReset,
+            LoopPoint::Recall => DecisionPoint::RecallCount,
+            LoopPoint::Nudge => DecisionPoint::Nudge,
+        };
+        let mut plan = Vec::with_capacity(options.len());
+        for o in options {
+            plan.push(PlanOption::new(
+                action(point, o.value)?,
+                PlanCost {
+                    expected_tokens: o.tokens,
+                    expected_micros: 0,
+                    pages: 0,
+                    predicted_error: Q32_31::ZERO,
+                    info_gain: None,
+                    expected_accepted: None,
+                },
+            )?);
+        }
+        let index = options
+            .iter()
+            .position(|o| o.value == default)
+            .ok_or_else(|| refuse("the default is not an option", default))?;
+        let decision = Decision::new(dp, &plan, index)?;
+        let out = self.reg.decide(Subject::Engine, &decision)?;
+        if out.verdict.chosen() != index {
+            return Err(refuse(
+                "a shadow decision did not keep the default",
+                format!("turn={turn}, point={point:?}"),
+            ));
+        }
+        let proposed = out
+            .verdict
+            .proposed()
+            .and_then(|i| options.get(i))
+            .ok_or_else(|| {
+                refuse(
+                    "the regulator proposed no option",
+                    format!("turn={turn}, point={point:?}"),
+                )
+            })?
+            .value;
+        let receipt = out
+            .receipt
+            .ok_or_else(|| refuse("Shadow wrote no receipt", format!("turn={turn}")))?;
+        let digest = receipt.digest();
+        self.log.append(receipt)?;
+        self.write()?;
+        Ok(LoopVerdict {
+            proposed,
+            receipt: digest,
+        })
+    }
+}
+
+/// What [`verify_governed`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GovernedCheck {
+    pub verdicts: usize,
+    /// Verdicts whose proposal differs from the default that ran.
+    pub moved: usize,
+}
+
+fn value_of(action: &PlanAction) -> Option<u16> {
+    match action {
+        PlanAction::Reset { reset } => Some(u16::from(*reset)),
+        PlanAction::Recall { count } => Some(*count),
+        PlanAction::Nudge { nudge } => Some(u16::from(*nudge)),
+        _ => None,
+    }
+}
+
+/// Packet GOV-6: the regulator log of a governed run replays, and it holds
+/// exactly the run's `Governed` entries, in order: receipt for receipt, each
+/// a Decide of the entry's point whose default and proposal are the entry's
+/// values, and replaying the log gives a regulator whose head is the last
+/// entry's receipt. `entries` are the loop log's entry kinds, in order.
+pub fn verify_governed(run_dir: &Path, entries: &[&EntryKind]) -> Result<GovernedCheck, OmError> {
+    let governed: Vec<_> = entries
+        .iter()
+        .filter_map(|k| match k {
+            EntryKind::Governed {
+                turn,
+                point,
+                default,
+                proposed,
+                receipt,
+            } => Some((*turn, *point, *default, *proposed, *receipt)),
+            _ => None,
+        })
+        .collect();
+    verify_verdicts(run_dir, &governed)
+}
+
+/// Packet GOV-5: [`verify_governed`] for a coordinator's chain. Its
+/// `Governed` entries are nudge points whose default, the nudge that was
+/// sent, is 1; the turn shown is not in the chain and is not checked.
+pub fn verify_coord_governed(
+    dir: &Path,
+    entries: &[&om_harness::ir::harness_loop::bus::CoordKind],
+) -> Result<GovernedCheck, OmError> {
+    use om_harness::ir::harness_loop::bus::CoordKind;
+    let governed: Vec<_> = entries
+        .iter()
+        .filter_map(|k| match k {
+            CoordKind::Governed { nudge, receipt, .. } => {
+                Some((0, LoopPoint::Nudge, 1, u16::from(*nudge), *receipt))
+            }
+            _ => None,
+        })
+        .collect();
+    verify_verdicts(dir, &governed)
+}
+
+fn verify_verdicts(
+    run_dir: &Path,
+    governed: &[(u32, LoopPoint, u16, u16, Digest32)],
+) -> Result<GovernedCheck, OmError> {
+    let path = run_dir.join(REGULATOR_LOG);
+    let bytes =
+        fs::read(&path).map_err(|e| refuse("cannot read", format!("{}: {e}", path.display())))?;
+    let head = governed.last().map_or(Digest32::ZERO, |g| g.4);
+    let log = RegulatorLog::decode_verified(&bytes, head)?;
+    if log.receipts().len() != governed.len() {
+        return Err(refuse(
+            "the regulator log and the loop log do not hold the same verdicts",
+            format!(
+                "receipts={}, governed={}",
+                log.receipts().len(),
+                governed.len()
+            ),
+        ));
+    }
+    let mut moved = 0;
+    for (i, (r, (turn, point, default, proposed, digest))) in
+        log.receipts().iter().zip(governed).enumerate()
+    {
+        let place = |what: &str| refuse(what, format!("verdict={i}, turn={turn}, point={point:?}"));
+        if r.digest() != *digest {
+            return Err(place(
+                "a governed entry names another receipt than the regulator log's",
+            ));
+        }
+        let EventBody::Decide(d) = &r.body().event else {
+            return Err(place(
+                "a regulator receipt of a governed run is not a decision",
+            ));
+        };
+        let want = match point {
+            LoopPoint::Reset => DecisionPoint::ContextReset,
+            LoopPoint::Recall => DecisionPoint::RecallCount,
+            LoopPoint::Nudge => DecisionPoint::Nudge,
+        };
+        let opts = d.decision().options();
+        let at = |k: Option<usize>| {
+            k.and_then(|k| opts.get(k))
+                .and_then(|o| value_of(&o.action()))
+        };
+        if d.decision().point() != want
+            || at(Some(d.verdict().chosen())) != Some(*default)
+            || at(d.verdict().proposed()) != Some(*proposed)
+        {
+            return Err(place(
+                "a receipt's point, default or proposal is not the governed entry's",
+            ));
+        }
+        moved += usize::from(default != proposed);
+    }
+    let replayed = replay(&log)?;
+    if replayed.head() != head {
+        return Err(refuse(
+            "the replayed regulator's head is not the last governed receipt",
+            format!("replayed={}, governed={head}", replayed.head()),
+        ));
+    }
+    Ok(GovernedCheck {
+        verdicts: governed.len(),
+        moved,
+    })
+}

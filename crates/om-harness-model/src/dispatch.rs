@@ -303,6 +303,7 @@
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
 use crate::handback::{ask_for, before, brief, take, HeldTree, HANDBACK};
+use crate::regulate::{verify_coord_governed, ShadowRegulator};
 use crate::slice_command::{
     canonical_exclusions, check_tree, commit_hex, exclusion_flag, manifest_of, merge_trees,
     submit_tree, tree_graph, TreeSubmission, WORKSPACE_NAME,
@@ -363,6 +364,8 @@ const COORD_FILE: &str = "plan/coord.txt";
 const COORD_LOG: &str = "coord/coord.log";
 const COORD_HEAD: &str = "coord/coord.head";
 const COORD_STORE: &str = "coord/store";
+/// The coordinator's folder: its regulator log too, when governed.
+const COORD_DIR: &str = "coord";
 
 /// Run options that take a value and that a dispatched run may take.
 pub const VALUE_OPTIONS: &[&str] = &[
@@ -462,15 +465,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// A digest from 64 lowercase hex digits.
 pub fn digest_from_hex(text: &str) -> Option<Digest32> {
-    let b = text.as_bytes();
-    if b.len() != 64 || !b.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(Digest32(out))
+    om_ir::digest::unhex(text).map(Digest32)
 }
 
 fn valid_name(name: &[u8]) -> bool {
@@ -1929,7 +1924,18 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             let coord_err = |e: om_ir::OmError| format!("the coordinator: {e}");
             let mut side =
                 SpoolCoordinator::open(&out.join(DISPATCH_SPOOL), &agents).map_err(coord_err)?;
+            // Packet EDGE-4: the seat queue, for a policy with the seat on.
+            if dc.coordinator.seat {
+                side = side.with_seat().map_err(coord_err)?;
+            }
             let store = DirStore::open(out.join(COORD_STORE)).map_err(coord_err)?;
+            // Packet GOV-5: the Shadow regulator of a governed coordinator,
+            // its log beside the chain.
+            let mut regulator = if dc.governed {
+                Some(ShadowRegulator::create(&out.join(COORD_DIR)).map_err(coord_err)?)
+            } else {
+                None
+            };
             // Findings H-01/H-03: each entry is on disk before it is acted
             // on; `dispatch recover-coord OUT` finishes a coordinator that
             // died.
@@ -1941,6 +1947,9 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                 &out.join(COORD_LOG),
             )
             .map_err(coord_err)?;
+            if let Some(r) = regulator.as_mut() {
+                coordinator.govern(r).map_err(coord_err)?;
+            }
             {
                 let mut pump = || -> Result<(), String> {
                     coordinator.pump(&mut side).map(|_| ()).map_err(coord_err)
@@ -1976,6 +1985,16 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                 closed.took,
                 closed.faults.len()
             ));
+            if dc.governed {
+                let kinds: Vec<_> = closed
+                    .log
+                    .entries()
+                    .iter()
+                    .map(|e| &e.body().kind)
+                    .collect();
+                let g = verify_coord_governed(&out.join(COORD_DIR), &kinds).map_err(coord_err)?;
+                body.push_str(&format!("governed {} {}\n", g.verdicts, g.moved));
+            }
             Some((body, closed.faults))
         }
     };
@@ -2669,10 +2688,27 @@ fn verify_coordinator(
             )));
         }
     }
-    Ok(format!(
+    let mut said = format!(
         "replayed to {head}, entries {}, sent {}, took {}",
         replayed.entries, replayed.sent, replayed.took
-    ))
+    );
+    if dc.governed {
+        let kinds: Vec<_> = log.entries().iter().map(|e| &e.body().kind).collect();
+        let g = verify_coord_governed(&dir.join(COORD_DIR), &kinds)
+            .map_err(|e| at(format!("its regulator log: {e}")))?;
+        let recorded = entry.get("governed")?;
+        if recorded != format!("{} {}", g.verdicts, g.moved) {
+            return Err(at(format!(
+                "the regulator log holds {} verdicts, {} moved; the record says {recorded}",
+                g.verdicts, g.moved
+            )));
+        }
+        said.push_str(&format!(
+            ", governed {} verdicts, {} would have waited",
+            g.verdicts, g.moved
+        ));
+    }
+    Ok(said)
 }
 
 // ------------------------------------------------------------------ command
@@ -2816,11 +2852,34 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     }
     let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, l)| (a.as_slice(), l)).collect();
     let store = DirStore::open(out.join(COORD_STORE)).map_err(|e| at(e.to_string()))?;
-    let (mut c, found) =
-        Coordinator::recover(&journal, dc.coordinator, &agents, store, None, &chains)
-            .map_err(|e| at(e.to_string()))?;
+    // Packet GOV-5: a governed coordinator is recovered with a fresh
+    // regulator, which decides every nudge of the journal again; each
+    // verdict must mint the journal's own entry.
+    let mut regulator = if dc.governed {
+        Some(ShadowRegulator::restart(&out.join(COORD_DIR)).map_err(|e| at(e.to_string()))?)
+    } else {
+        None
+    };
+    let (mut c, found) = match regulator.as_mut() {
+        None => Coordinator::recover(&journal, dc.coordinator, &agents, store, None, &chains),
+        Some(r) => Coordinator::recover_governed(
+            &journal,
+            dc.coordinator,
+            &agents,
+            store,
+            None,
+            &chains,
+            r,
+        ),
+    }
+    .map_err(|e| at(e.to_string()))?;
     let (mut side, stale) =
         SpoolCoordinator::reopen(&spool, &c.positions()).map_err(|e| at(e.to_string()))?;
+    if dc.coordinator.seat {
+        side = side
+            .reopen_seat(c.seat_taken())
+            .map_err(|e| at(e.to_string()))?;
+    }
     let reconciled = c.reconcile(&mut side).map_err(|e| at(e.to_string()))?;
     let mut on_disk = |agent: &[u8], seq: u32, message: Digest32| -> Result<bool, om_ir::OmError> {
         Ok(spool

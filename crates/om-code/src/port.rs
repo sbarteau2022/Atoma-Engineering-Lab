@@ -30,6 +30,8 @@
 //! Provenance: written in this repository (packet CODE-4, 2026-12-19). No
 //! code from other repositories.
 
+use crate::code_graph::{ParseStatus, SymbolKind};
+use crate::code_link::{CodeGraph, LinkKind, Standing, UnitStanding};
 use crate::link::{graph_digest, line_starts, link, LinkUnit};
 use crate::manifest::read_workspace;
 use crate::seams::{enum_seams, method_floor, symbol_seams, Seam, SeamClass as GraphClass};
@@ -39,8 +41,6 @@ use om_harness::agent::code::{
     FileFact, FileLevel, SeamClass, SymbolFact,
 };
 use om_harness::agent::workspace::file_key;
-use om_harness::ir::code_graph::{ParseStatus, SymbolKind};
-use om_harness::ir::code_link::{CodeGraph, LinkKind, Standing, UnitStanding};
 use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, BTreeSet};
 

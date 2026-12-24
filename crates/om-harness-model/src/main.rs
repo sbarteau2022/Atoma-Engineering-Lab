@@ -23,7 +23,7 @@
 //!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
-//!                [--hooks] [--build-tool NAME...] [--stall-limit N]
+//!                [--hooks] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
@@ -153,6 +153,26 @@
 //!   after each tool returns (the readings give the latencies `om-loop index`
 //!   projects) and records `om-server`'s `x-om-request-id` when an answer
 //!   carries one.
+//! - `--seal` (packet SEAL): the plan is version 21 and every model attempt
+//!   records what served it: `x-om-request-id`, and om-server's
+//!   `x-om-record` and `x-om-ticket` when the driver admitted the request
+//!   (absent otherwise, and recorded as absent). `om-seal` joins these to
+//!   the server's run record. With `--hooks` the entry follows the reading
+//!   after the attempt; it replaces the request id `--hooks` alone records.
+//! - `--governed` (packet GOV): the plan is version 22 and, at each loop
+//!   decision point the plan has (reset or continue, under `--reset-*`; the
+//!   recall count, under a memory), the Shadow regulator of
+//!   `om_harness_model::regulate` decides and writes its receipt to
+//!   `regulator.log` in the run folder. The plan's default always runs; the
+//!   verdict is a `Governed` entry no request shows. run.txt says how many
+//!   verdicts the regulator log holds and replays (`governed:`).
+//! - `--enrol-mind DIR` (packet CIRC-1): after the run is written and its
+//!   replay check passed, the run folder is enrolled
+//!   ([`om_harness_model::enrol::enrol_at_close`]): when the run ended in an
+//!   accepted finish that its own verifier passed, its text atoms go to
+//!   `enrol/` in the run folder and are minted in the mind `DIR`, and
+//!   run.txt says how many (`enrol:`); any other run enrols nothing and
+//!   run.txt says why. The plan does not change.
 //! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
 //!   offers `note_research` (finding, question, source) and
 //!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
@@ -761,6 +781,11 @@ struct Args {
     judges: Vec<Judge>,
     campaign: Option<String>,
     hooks: bool,
+    seal: bool,
+    governed: bool,
+    /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
+    /// at close, when its own verifier passed.
+    enrol_mind: Option<PathBuf>,
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
@@ -943,18 +968,9 @@ fn turn_port_name_ok(name: &str) -> bool {
 const VERIFIERS: [&str; 3] = ["engineering_verify", TEST_COMMAND, HANDBACK];
 
 fn digest_hex(name: &str, text: &str) -> Result<Digest32, String> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 64 || !bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        return Err(format!(
-            "{name} needs 64 lowercase hex digits, got {text:?}"
-        ));
-    }
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
-            .map_err(|_| format!("{name} needs hex digits, got {text:?}"))?;
-    }
-    Ok(Digest32(out))
+    om_ir::digest::unhex(text)
+        .map(Digest32)
+        .ok_or_else(|| format!("{name} needs 64 lowercase hex digits, got {text:?}"))
 }
 
 fn usage(why: &str) -> ExitCode {
@@ -966,7 +982,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1055,6 +1071,9 @@ fn parse_args() -> Result<Args, String> {
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
+    let mut seal = false;
+    let mut governed = false;
+    let mut enrol_mind: Option<PathBuf> = None;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
     let mut pre_typed_calls = false;
@@ -1218,6 +1237,24 @@ fn parse_args() -> Result<Args, String> {
             }
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
+            "--seal" => seal = true,
+            "--governed" => governed = true,
+            "--enrol-mind" => {
+                // Refused before anything is written: without the engine
+                // the mind cannot be opened, and a run whose atoms cannot be
+                // minted is not asked for.
+                if cfg!(not(feature = "mind")) {
+                    return Err("--enrol-mind needs the mind's store, which this build \
+                         does not hold: build om-loop with `--features mind`"
+                        .to_string());
+                }
+                if enrol_mind
+                    .replace(PathBuf::from(value("--enrol-mind")?))
+                    .is_some()
+                {
+                    return Err("--enrol-mind is given twice".to_string());
+                }
+            }
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
             "--pre-typed-calls" => pre_typed_calls = true,
@@ -1749,6 +1786,9 @@ fn parse_args() -> Result<Args, String> {
         judges,
         campaign,
         hooks,
+        seal,
+        governed,
+        enrol_mind,
         build_tools,
         stall_limit,
         memory,
@@ -2491,6 +2531,8 @@ fn plan_for(
     }
     let policy = RunPolicy {
         typed_calls: args.typed_calls,
+        sealed: args.seal,
+        governed: args.governed,
         library,
         hooks: args.hooks,
         phases,
@@ -3377,7 +3419,13 @@ fn run(args: Args) -> Result<(), String> {
         (Some(g), None) => Box::new(TestCommandVerifier { gate: g.clone() }),
         (None, None) => Box::new(EngineeringVerifier),
     };
+    let mut regulator = if args.governed {
+        Some(om_harness_model::regulate::ShadowRegulator::create(&out).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
     let ran = if memory.is_some()
+        || regulator.is_some()
         || workspace.is_some()
         || turn_port.is_some()
         || library.is_some()
@@ -3395,6 +3443,7 @@ fn run(args: Args) -> Result<(), String> {
             turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
             library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
             bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
+            regulator: regulator.as_mut().map(|r| r as _),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
@@ -3522,6 +3571,19 @@ fn run(args: Args) -> Result<(), String> {
         text.push_str(&format!("lane: {}\n", lane_text(&lane)));
     }
     text.push_str(&format!("{replay_text}\n"));
+    if args.governed {
+        // Packet GOV-6: the regulator log against the loop log.
+        let kinds: Vec<_> = run.log.entries().iter().map(|e| &e.body().kind).collect();
+        text.push_str(
+            &match om_harness_model::regulate::verify_governed(&out, &kinds) {
+                Ok(c) => format!(
+                    "governed: {} verdicts, {} would have moved, regulator log replays\n",
+                    c.verdicts, c.moved
+                ),
+                Err(e) => format!("governed: refused: {e}\n"),
+            },
+        );
+    }
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
@@ -3601,6 +3663,19 @@ fn run(args: Args) -> Result<(), String> {
     println!("written under {}", out.display());
     if replay.is_err() || replay.is_ok_and(|r| r.log.head() != head) {
         return Err("the replay check failed (see run.txt)".to_string());
+    }
+    // Packet CIRC-1: enrolment at close, from the files just written and
+    // replayed, never from the run in memory.
+    if let Some(mind) = &args.enrol_mind {
+        let lines = om_harness_model::enrol::enrol_at_close(&out, mind)?;
+        let mut more = String::new();
+        for l in &lines {
+            more.push_str(l);
+            more.push('\n');
+        }
+        text.push_str(&more);
+        write(&out.join("run.txt"), text.as_bytes())?;
+        print!("{more}");
     }
     Ok(())
 }

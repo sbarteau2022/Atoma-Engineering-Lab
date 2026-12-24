@@ -1,5 +1,5 @@
 //! The handback of a governed subagent (packet GOVERN-2, ONE_MIND.md
-//! §8.4.49): what ties `om-loop dispatch --prereg` to the contract of packet
+//! §8.4.53): what ties `om-loop dispatch --prereg` to the contract of packet
 //! WHY-1 (§3.6.5; the records and the check are
 //! `om_contract`'s and `om_code::contract`'s).
 //!
