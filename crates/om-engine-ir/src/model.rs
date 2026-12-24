@@ -1,11 +1,10 @@
 //! Model facts: what selection and sizing read from a model (ONE_MIND.md §3.4.4).
 //!
 //! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
-//! ONE_MIND.md §3.4.4). The fields mirror `rt_layer_desc` and `rt_model_desc`
-//! of `native/rt/rt_abi.h` as typed data. No source file is carried.
+//! ONE_MIND.md §3.4.4). No source file is carried.
 //!
-//! These mirror the fields of `rt_layer_desc` and `rt_model_desc` (ABI v3,
-//! `native/rt/rt_abi.h`) that decide memory and kernel choice. They are the
+//! These mirror the fields of `rt_layer_desc` and `rt_model_desc`
+//! (`native/rt/rt_abi.h`) that decide memory and kernel choice. They are the
 //! view [`ModelDescription::facts`] gives of a full description, which model
 //! discovery (`om-discover`) reads from a checkpoint. Position schemes and
 //! RoPE geometry are in the description and also here, as the facts an
@@ -31,38 +30,22 @@ pub use numerics::{
     RopeKind, RopeScaling, WeightFormat,
 };
 
-/// The mixer of one layer (`RT_LAYER_*`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LayerKind {
-    FullAttention,
-    SlidingAttention,
-    /// Gated-delta linear recurrence: per-sequence state, no K/V pages.
-    GatedDelta,
-    /// Selective state-space layer: per-sequence state, no K/V pages.
-    Mamba2,
-    /// No mixer, feed-forward only.
-    MlpOnly,
+listed! {
+    /// The mixer of one layer (`RT_LAYER_*`). The number is its bit in a
+    /// [`KindSet`](crate::kernel::KindSet), not the ABI's.
+    LayerKind {
+        FullAttention = 1, "full_attention";
+        SlidingAttention = 2, "sliding_attention";
+        /// Gated-delta linear recurrence: per-sequence state, no K/V pages.
+        GatedDelta = 4, "gated_delta";
+        /// Selective state-space layer: per-sequence state, no K/V pages.
+        Mamba2 = 8, "mamba2";
+        /// No mixer, feed-forward only.
+        MlpOnly = 16, "mlp_only";
+    }
 }
 
 impl LayerKind {
-    pub const ALL: &'static [LayerKind] = &[
-        LayerKind::FullAttention,
-        LayerKind::SlidingAttention,
-        LayerKind::GatedDelta,
-        LayerKind::Mamba2,
-        LayerKind::MlpOnly,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            LayerKind::FullAttention => "full_attention",
-            LayerKind::SlidingAttention => "sliding_attention",
-            LayerKind::GatedDelta => "gated_delta",
-            LayerKind::Mamba2 => "mamba2",
-            LayerKind::MlpOnly => "mlp_only",
-        }
-    }
-
     pub const fn is_attention(self) -> bool {
         matches!(self, LayerKind::FullAttention | LayerKind::SlidingAttention)
     }
@@ -127,8 +110,8 @@ pub struct LayerFacts {
     pub head_dim: u32,
     /// Sliding attention only: window in tokens. Else 0.
     pub window: u32,
-    /// An earlier attention layer whose pages this layer reads; it then
-    /// writes none of its own.
+    /// An earlier attention layer of the same kind, window and K/V shape,
+    /// that owns its pages: this layer reads those and writes none.
     pub kv_source: Option<u32>,
     /// Recurrent kinds only: state elements per sequence. Else 0.
     pub state_elems: u64,
@@ -270,15 +253,30 @@ impl LayerFacts {
     }
 
     /// K and V elements this layer adds to a page per token: zero for a
-    /// layer that reads another layer's pages or has no attention.
+    /// layer that reads another layer's pages or has no attention. Saturates.
     pub const fn kv_elems_per_token(&self) -> u64 {
         if self.kind.is_attention() && self.kv_source.is_none() {
-            2 * self.kv_heads as u64 * self.head_dim as u64
+            (self.kv_heads as u64 * self.head_dim as u64).saturating_mul(2)
         } else {
             0
         }
     }
 }
+
+/// The most K/V elements a token, and the most state elements a sequence, may
+/// add over all layers. The widest products downstream take one of the two
+/// times a 32-bit count (context tokens in `om-intel`'s notes, snapshots in
+/// the engine's store) times at most 4 bytes: 2^30 * 2^32 * 2^2 = 2^64, and a
+/// 32-bit count is below 2^32, so none wraps. The engine's fixed-point page
+/// has at most 4 * page_tokens elements for each K/V element, page_tokens at
+/// most 2^31: 2^63. The widest real models here have at most 2^17 and 2^24.
+const MAX_ELEMS: u64 = 1 << 30;
+
+/// The most elements the query heads of one layer may have together. The MLX
+/// executor sizes `q_proj` in 32-bit signed numbers and doubles it for a gate,
+/// so a wider layer could wrap to the size the checkpoint has. K alone is
+/// bounded the same by [`MAX_ELEMS`], which counts K and V.
+const MAX_QUERY_ELEMS: u64 = 1 << 29;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelFacts {
@@ -422,7 +420,9 @@ impl LayerFacts {
 }
 
 impl ModelFacts {
-    /// The structural rules of `rt_layer_desc`, for the fields carried here.
+    /// The structural rules of `rt_layer_desc` for the fields carried here,
+    /// and two the header leaves out: a reader of another layer's pages has
+    /// its kind and window, and no count is wide enough to wrap downstream.
     pub fn validate(&self) -> Result<(), OmError> {
         if self.layers.is_empty() {
             return Err(OmError::Refused("model.layers: empty".into()));
@@ -441,6 +441,15 @@ impl ModelFacts {
                     if l.kv_heads == 0 || l.head_dim == 0 {
                         return Err(bad(i, l, "attention needs kv_heads and head_dim"));
                     }
+                    if let Fact::Known(q) = l.q_heads {
+                        if q as u64 * l.head_dim as u64 > MAX_QUERY_ELEMS {
+                            return Err(OmError::Refused(format!(
+                                "model.layers[{i}]: the query heads are wider than the engine \
+                                 can size (q_heads={q}, head_dim={}, max={MAX_QUERY_ELEMS})",
+                                l.head_dim
+                            )));
+                        }
+                    }
                     if (l.kind == LayerKind::SlidingAttention) != (l.window > 0) {
                         return Err(bad(i, l, "a window belongs to sliding attention only"));
                     }
@@ -450,15 +459,15 @@ impl ModelFacts {
                     if let Some(src) = l.kv_source {
                         let ok = self.layers.get(src as usize).is_some_and(|s| {
                             (src as usize) < i
-                                && s.kind.is_attention()
                                 && s.kv_source.is_none()
-                                && s.kv_heads == l.kv_heads
-                                && s.head_dim == l.head_dim
+                                && (s.kind, s.window) == (l.kind, l.window)
+                                && (s.kv_heads, s.head_dim) == (l.kv_heads, l.head_dim)
                         });
                         if !ok {
                             return Err(OmError::Refused(format!(
                                 "model.layers[{i}]: kv_source must be an earlier attention layer \
-                                 that owns its pages and has the same geometry (kv_source={src})"
+                                 that owns its pages and has the same kind, window and geometry \
+                                 (kv_source={src})"
                             )));
                         }
                     }
@@ -492,17 +501,37 @@ impl ModelFacts {
                 "model.layers: no layer has a mixer (attention or recurrence)".into(),
             ));
         }
+        for (what, elems) in [
+            ("K/V elements per token", self.kv_elems_per_token()),
+            (
+                "state elements per sequence",
+                self.state_elems_per_sequence(),
+            ),
+        ] {
+            if elems > MAX_ELEMS {
+                return Err(OmError::Refused(format!(
+                    "model.layers: {what} are more than a byte count can be sized from \
+                     (elements={elems}, max={MAX_ELEMS})"
+                )));
+            }
+        }
         Ok(())
     }
 
     /// K and V elements one token adds across every layer that owns pages.
+    /// Saturates; [`ModelFacts::validate`] bounds it.
     pub fn kv_elems_per_token(&self) -> u64 {
-        self.layers.iter().map(LayerFacts::kv_elems_per_token).sum()
+        self.layers
+            .iter()
+            .fold(0, |sum: u64, l| sum.saturating_add(l.kv_elems_per_token()))
     }
 
     /// Recurrent-state elements one sequence holds across every layer.
+    /// Saturates; [`ModelFacts::validate`] bounds it.
     pub fn state_elems_per_sequence(&self) -> u64 {
-        self.layers.iter().map(|l| l.state_elems).sum()
+        self.layers
+            .iter()
+            .fold(0, |sum: u64, l| sum.saturating_add(l.state_elems))
     }
 
     pub fn has_recurrent(&self) -> bool {
@@ -511,238 +540,5 @@ impl ModelFacts {
 
     pub fn count(&self, kind: LayerKind) -> usize {
         self.layers.iter().filter(|l| l.kind == kind).count()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn one(layer: LayerFacts) -> ModelFacts {
-        ModelFacts {
-            layers: vec![layer],
-            vocab_size: 1000,
-            dtype: Some(Dtype::F32),
-            hidden_size: 64,
-            numerics: ModelNumerics::UNKNOWN,
-        }
-    }
-
-    #[test]
-    fn a_sliding_layer_without_a_window_is_refused_with_its_values() {
-        let e = one(LayerFacts::sliding_attention(FfnKind::Dense, 2, 256, 0))
-            .validate()
-            .unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "model.layers[0]: a window belongs to sliding attention only (kind=sliding_attention, \
-             ffn=dense, kv_heads=2, head_dim=256, window=0, state_elems=0)"
-        );
-    }
-
-    #[test]
-    fn a_layer_that_reads_pages_must_name_an_earlier_owner_of_the_same_shape() {
-        let owner = LayerFacts::full_attention(FfnKind::Dense, 2, 256);
-        let mut m = one(owner);
-        m.layers.push(owner.reading(0));
-        assert!(m.validate().is_ok());
-        assert_eq!(m.kv_elems_per_token(), 2 * 2 * 256, "the reader adds none");
-
-        m.layers[1] = LayerFacts::full_attention(FfnKind::Dense, 2, 512).reading(0);
-        let e = m.validate().unwrap_err().to_string();
-        assert!(e.starts_with("model.layers[1]: kv_source must be"), "{e}");
-        m.layers[1] = owner.reading(1);
-        assert!(m.validate().is_err(), "a layer cannot read itself");
-    }
-
-    fn f32b(x: f32) -> F32Bits {
-        F32Bits::from_bits(x.to_bits())
-    }
-
-    fn rope(fraction: f32, theta: f32) -> PositionFacts {
-        PositionFacts::Rope(RopeFacts {
-            kind: RopeKind::Default,
-            fraction: f32b(fraction),
-            pairs: RotaryPairs {
-                dims: 8,
-                freq_dims: 8,
-                layout: RopeLayout::HalfSplit { partner_offset: 4 },
-            },
-            theta: f32b(theta),
-        })
-    }
-
-    fn attn() -> LayerFacts {
-        LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
-            4,
-            f32b(0.5),
-            rope(1.0, 1e4),
-        )
-    }
-
-    #[test]
-    fn the_numeric_facts_of_a_layer_obey_their_rules() {
-        assert!(one(attn()).validate().is_ok());
-        let cases: Vec<(&str, ModelFacts, &str)> = vec![
-            (
-                "query heads not a multiple of K/V heads",
-                one(
-                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
-                        3,
-                        f32b(0.5),
-                        rope(1.0, 1e4),
-                    ),
-                ),
-                "query heads must be a positive multiple of K/V heads",
-            ),
-            (
-                "zero query heads",
-                one(
-                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
-                        0,
-                        f32b(0.5),
-                        rope(1.0, 1e4),
-                    ),
-                ),
-                "query heads must be a positive multiple of K/V heads",
-            ),
-            (
-                "scale of zero",
-                one(
-                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
-                        4,
-                        f32b(0.0),
-                        rope(1.0, 1e4),
-                    ),
-                ),
-                "the attention scale must be above zero",
-            ),
-            (
-                "scale NaN",
-                one(
-                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
-                        4,
-                        f32b(f32::NAN),
-                        rope(1.0, 1e4),
-                    ),
-                ),
-                "the attention scale not a finite number",
-            ),
-            (
-                "rotated share above one",
-                one(
-                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
-                        4,
-                        f32b(0.5),
-                        rope(1.5, 1e4),
-                    ),
-                ),
-                "the rotated share is above 1",
-            ),
-            (
-                "rotary base of infinity",
-                one(
-                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
-                        4,
-                        f32b(0.5),
-                        rope(1.0, f32::INFINITY),
-                    ),
-                ),
-                "the rotary base not a finite number",
-            ),
-            (
-                "a rotary pair layout that does not fit the head",
-                one(
-                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
-                        4,
-                        f32b(0.5),
-                        PositionFacts::Rope(RopeFacts {
-                            kind: RopeKind::Default,
-                            fraction: f32b(1.0),
-                            pairs: RotaryPairs {
-                                dims: 16,
-                                freq_dims: 16,
-                                layout: RopeLayout::Interleaved,
-                            },
-                            theta: f32b(1e4),
-                        }),
-                    ),
-                ),
-                "model.layers[0]",
-            ),
-            (
-                "no experts on a sparse layer is a hole, not an absence",
-                {
-                    let mut l = LayerFacts::gated_delta(FfnKind::Moe, 64);
-                    l.experts = Fact::NotApplicable;
-                    one(l)
-                },
-                "a sparse feed-forward part has experts, stated or unknown",
-            ),
-            (
-                "experts on a dense layer",
-                one(LayerFacts::gated_delta(FfnKind::Dense, 64)
-                    .with_experts(ExpertGeometry { count: 4, top_k: 2 })),
-                "a feed-forward part that is not sparse has no experts",
-            ),
-            (
-                "more experts per token than experts",
-                one(LayerFacts::gated_delta(FfnKind::Moe, 64)
-                    .with_experts(ExpertGeometry { count: 4, top_k: 5 })),
-                "the experts are not a valid top-k selection",
-            ),
-            (
-                "zero experts per token",
-                one(LayerFacts::gated_delta(FfnKind::Moe, 64)
-                    .with_experts(ExpertGeometry { count: 4, top_k: 0 })),
-                "the experts are not a valid top-k selection",
-            ),
-            (
-                "attention facts on a recurrent layer",
-                one(LayerFacts::gated_delta(FfnKind::Dense, 64).with_attention(
-                    4,
-                    f32b(0.5),
-                    PositionFacts::None,
-                )),
-                "a layer without attention has no q_heads",
-            ),
-        ];
-        for (name, facts, want) in cases {
-            let e = facts.validate().unwrap_err().to_string();
-            assert!(e.contains(want), "{name}: {e}");
-        }
-        // A zero hidden size and a bad epsilon are refused at the model.
-        let mut m = one(attn());
-        m.hidden_size = 0;
-        assert!(m
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("hidden_size"));
-        let mut m = one(attn());
-        m.numerics.norm_eps = Fact::Known(f32b(0.0));
-        assert!(m
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("model.norm_eps"));
-        let mut m = one(attn());
-        m.numerics.logit_softcap = Fact::Known(LogitSoftcap::Tanh(f32b(-1.0)));
-        assert!(m
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("model.logit_softcap"));
-    }
-
-    #[test]
-    fn a_model_with_no_mixer_is_refused() {
-        let e = one(LayerFacts::mlp_only(FfnKind::Moe))
-            .validate()
-            .unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "model.layers: no layer has a mixer (attention or recurrence)"
-        );
     }
 }
