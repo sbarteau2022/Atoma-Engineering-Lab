@@ -1,0 +1,15 @@
+sessions 96
+model 6197 s (28.9%), tools 15219 s (71.1%)
+cargo checks: 713 calls, 14433 s
+run again on untouched files: 137 calls, 5172 s, 34.0% of tool time, in 80 sessions
+  of them next turn: 82 calls, 3857 s
+  of them same script: 1 calls, 2 s
+  of them same but its last filter: 59 calls, 1337 s
+calculated, had it been so in every session (whole corpus, median session):
+  no check run again on untouched files: 1.318x, 1.062x
+  model twice as fast: 1.169x, 1.333x
+  one step planned ahead, every guess right: 1.049x, 1.084x
+  any number planned ahead, every guess right: 1.291x, 1.597x
+  no check again, model twice as fast: 1.629x, 1.563x
+  no check again, one step ahead: 1.392x, 1.168x
+  no check again, model twice as fast, one ahead: 1.692x, 1.669x

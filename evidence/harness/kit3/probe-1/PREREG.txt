@@ -1,0 +1,22 @@
+KIT-3 probe 1: typed plans with a real model (2026-12-24, written before any model call)
+
+1. What it is for. The first runs of `om-loop --work-plans` with a model. It looks for holes and
+   takes a first reading of prediction 1 of ONE_MIND.md 8.4.43 (of the first calls to `work` a 120B
+   open model makes, fewer than half typecheck, and most of the rest do after one refusal). It
+   compares nothing with the shell: there is no other cell, and four runs show no gain or loss. If
+   a hole is found it is fixed and the probe is run again under a new number; nothing is pooled.
+2. Build: om-loop and om-server (upstream-tls) --release from commit b73294b3.
+3. Command: om-loop arms --template template.txt --coord coord.txt --task-set
+   ../../coord1/task-set-clean4.txt --cells W0-off --parallel 1 --repo REPO --out OUT.
+   coord.txt is COORD-1 run 4's and is not used by this cell. task-set-clean4.txt holds the four tasks
+   of coord1/task-set.txt that had no upstream error in any arm of COORD-1 run 5, byte for byte.
+4. Model: nvidia/nemotron-3.5-super-vl-120b-a12b at NVIDIA's hosted endpoint, through om-server relay
+   on 127.0.0.1:18080 with its record kept. The key is injected by the environment's proxy.
+5. Settings (template.txt): COORD-1 run 4's, with a run's own wall at 1800 s (it was 600 there) and
+   --work-seconds 600, because a check builds from nothing in a clean copy.
+6. Confinement: om-loop's jail, run by a user of its own whose only network is loopback without the
+   proxy's port.
+7. Read from the chains and OUT/plan: calls to work, how many typechecked (first call, the call after
+   a refusal, all), what the refusals named, plans by class and size, checks run and not run, steps
+   that ran out of time, what each plan came to, passed or not, tokens, wall.
+8. Void if the container restarts, or if the relay's upstream refuses with 401 or 403.
