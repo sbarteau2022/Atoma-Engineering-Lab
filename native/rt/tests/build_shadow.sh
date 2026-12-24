@@ -5,7 +5,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$1"
-rt="${2:-$here/../../../native/rt}"
+rt="${2:-$here/..}"
 shift; [ $# -gt 0 ] && shift
 src=(rt_engine rt_sha256 rt_plan_validator rt_page_pool rt_content_tag rt_snapshot_store
      rt_attention_reference rt_reference_executor rt_position)

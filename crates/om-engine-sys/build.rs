@@ -295,11 +295,32 @@ fn main() {
             .warnings(true)
             .extra_warnings(true)
             .warnings_into_errors(true);
-        // libstdc++ checks its containers' bounds by itself only at -O0 (GCC 15; never before),
-        // and the dev profile builds this crate at -O1 (Cargo.toml): ask for the checks by name,
-        // so an overrun aborts in the tests. The release engine never had them.
+        // The C++ library checks its containers' bounds by itself only at -O0 (libstdc++ of GCC 15) or
+        // never, and the dev profile builds this crate at -O1 (Cargo.toml): ask for the checks by name
+        // (libstdc++'s, then libc++'s), so an overrun aborts in the tests. Not in a release: they cost
+        // 4.3% of a reference step (fix ESY-9; sandbox/crate-audit/om-engine-sys/step_time.cpp).
         if std::env::var("PROFILE").as_deref() == Ok("debug") {
             build.define("_GLIBCXX_ASSERTIONS", None);
+            build.define("_LIBCPP_HARDENING_MODE", "_LIBCPP_HARDENING_MODE_FAST");
+        }
+        // Every profile: a smashed stack or an overrun of a C buffer aborts, and a local without a value
+        // is zero. Each costs under 1% of a reference step; -fno-delete-null-pointer-checks,
+        // -fno-strict-overflow and -fno-strict-aliasing did not stay under it. A compiler that lacks one
+        // leaves it out; `switch/compiler-args` states what was taken.
+        for flag in [
+            "-fstack-protector-strong",
+            "-fstack-clash-protection",
+            "-ftrivial-auto-var-init=zero",
+            "-fstrict-flex-arrays=3",
+        ] {
+            build.flag_if_supported(flag);
+        }
+        // glibc's checked C functions, which need optimization. Apple's headers have their own on. GCC
+        // before 12 has no level 3: glibc then takes 2 and says so in a warning, which is no error.
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu")
+            && std::env::var("OPT_LEVEL").as_deref() != Ok("0")
+        {
+            build.flag("-Wno-error=cpp").define("_FORTIFY_SOURCE", "3");
         }
         if mlx.is_some() {
             build.define("RT_HAVE_MLX_EXECUTOR", None);

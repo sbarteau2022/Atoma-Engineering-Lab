@@ -353,6 +353,12 @@ jobs:
         if: matrix.half == 'portable'
         run: OUT_DIR="$RUNNER_TEMP/rt-tests" native/rt/tests/run_tests.sh
 
+      # The engine's two threads (fix ESY-2 of the om-engine-sys crate audit): red on any ThreadSanitizer report.
+      - name: The engine's threads under ThreadSanitizer
+        if: matrix.half == 'portable'
+        timeout-minutes: 6
+        run: native/rt/tests/run_tsan.sh
+
       - name: MLX executor suites on MLX's CPU library
         if: matrix.half == 'MLX CPU'
         run: |
