@@ -228,6 +228,7 @@ use crate::ir::harness_loop::{
     slice_rule_fault, slice_rule_matches, slice_rules_overlap, Exclusion, SliceRef, SymbolRule,
     MAX_SLICE_SYMBOLS,
 };
+use om_ir::digest::hex;
 use om_ir::OmError;
 
 /// The first line of a manifest.
@@ -249,10 +250,6 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 
 fn shown(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Lowercase hex of exactly `n` bytes.

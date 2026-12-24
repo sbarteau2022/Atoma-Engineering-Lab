@@ -21,9 +21,9 @@ edge = ["om-memory/edge"]
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
-# The strict JSON reader and writer of the harness's edge crates, reused so the
-# workspace has one JSON implementation at its edges (ONE_MIND.md §3.2).
-om-harness-mcp = { path = "../om-harness-mcp" }
+# The strict JSON reader and writer of the harness's edge crates, shared so the
+# harness has one JSON implementation at its edges (ONE_MIND.md §3.2).
+om-json = { path = "../om-json" }
 # The export reads the store of record through its typed reader.
 om-telemetry = { path = "../om-telemetry" }
 # The read path hands what it pulled to the short-term memory's commit.

@@ -193,7 +193,7 @@ pub const READ_LIMIT: u64 = MAX_WORKSPACE_FILE_BYTES;
 /// the path, the commit, the key and the size, then the file. It names no
 /// reset, so the same file at two resets is the same message.
 pub fn pinned_text(path: &str, commit: &[u8], key: &Digest32, text: &str) -> Vec<u8> {
-    let commit_hex: String = commit.iter().map(|b| format!("{b:02x}")).collect();
+    let commit_hex = om_ir::digest::hex(commit);
     let mut out = format!(
         "== file {path} at commit {commit_hex} (key sha256={key}, {} bytes, {} lines), whole, as read in this run\n",
         text.len(),
@@ -230,7 +230,7 @@ pub fn symbol_pinned_text(
     text: &str,
     symbols: &[PinnedSymbol<'_>],
 ) -> Option<Vec<u8>> {
-    let commit_hex: String = commit.iter().map(|b| format!("{b:02x}")).collect();
+    let commit_hex = om_ir::digest::hex(commit);
     let mut out = format!(
         "== file {path} at commit {commit_hex} (key sha256={key}, {} bytes, {} lines), {} symbols as read in this run; the rest of the file is not shown\n",
         text.len(),

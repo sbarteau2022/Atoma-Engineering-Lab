@@ -45,9 +45,9 @@ use crate::http::{self, HttpError, Url};
 use crate::wire;
 use om_harness::ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
 use om_harness::{sha256, ModelError, ModelPort};
-use om_harness_mcp::json;
 use om_ir::digest::Digest32;
 use om_ir::lane::Lane;
+use om_json as json;
 use std::time::Duration;
 
 /// Hashed first in a port's identity.

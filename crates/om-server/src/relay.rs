@@ -47,6 +47,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
 use hyper::{Request, StatusCode};
 use hyper_util::rt::TokioIo;
+use om_ir::digest::hex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -280,14 +281,6 @@ impl Fault {
     pub fn status(&self) -> StatusCode {
         fault_status(self.word())
     }
-}
-
-fn hex(d: &[u8]) -> String {
-    let mut s = String::with_capacity(d.len() * 2);
-    for b in d {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
 }
 
 fn sha(bytes: &[u8]) -> [u8; 32] {

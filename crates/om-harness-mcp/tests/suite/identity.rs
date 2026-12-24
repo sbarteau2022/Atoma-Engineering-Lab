@@ -15,7 +15,7 @@ fn text_of(reply: TransportReply) -> String {
     let TransportReply::Returned(bytes) = reply else {
         panic!("{reply:?}");
     };
-    let node = om_harness_mcp::json::parse(&bytes).unwrap();
+    let node = om_json::parse(&bytes).unwrap();
     let content = node.get("content").unwrap().value.as_array().unwrap();
     content[0]
         .get("text")

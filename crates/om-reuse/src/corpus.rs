@@ -98,12 +98,7 @@ pub(crate) fn bad(detail: String) -> OmError {
 }
 
 fn sha_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+    om_ir::digest::hex(&Sha256::digest(bytes))
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>, OmError> {
