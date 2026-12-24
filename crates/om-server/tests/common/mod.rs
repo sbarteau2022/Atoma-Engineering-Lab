@@ -153,12 +153,17 @@ pub fn vocabulary() -> Vocabulary {
 /// added token `<x>`. (The real template's typed form needs the real
 /// tokenizer's added tokens; the ignored tests use that one.)
 pub fn template() -> Template {
+    Template::new(template_parts()).unwrap()
+}
+
+/// The parts of [`template`].
+pub fn template_parts() -> TemplateParts {
     let lit = |s: &str| TurnPiece::Literal(s.into());
     let turn = |kind, head: &str| TurnLayout {
         kind,
         pieces: vec![lit(head), TurnPiece::Content, lit(";")],
     };
-    Template::new(TemplateParts {
+    TemplateParts {
         source_digest: [1; 32],
         system: turn(SpanKind::System, "<x>s:"),
         user: turn(SpanKind::UserTurn, "<x>u:"),
@@ -182,8 +187,40 @@ pub fn template() -> Template {
         response_open: "{".into(),
         response_close: "}".into(),
         tools: None,
-    })
-    .unwrap()
+    }
+}
+
+/// [`template`] with a tool layout of short marks, so a request that offers
+/// tools renders (packet SYS-1: the recorded sessions are agentic). Every
+/// turn still starts at the added token `<x>`.
+pub fn tool_template() -> Template {
+    let mut parts = template_parts();
+    parts.source_digest = [2; 32];
+    // As the real template does, the reply after the last query opens with
+    // the generation prompt's own marks, so a conversation with its reply
+    // extends the prompt that asked for it.
+    parts.assistant_after_query.pieces[0] = TurnPiece::Literal("<x>a:".into());
+    parts.tools = Some(om_ir::text::ToolLayout {
+        schema_open: "<x>[t".into(),
+        schema_item: "|".into(),
+        schema_close: "t]".into(),
+        schema_system: "s".into(),
+        schema_end: ";".into(),
+        call_open: "<x>[c".into(),
+        call_name_end: ":".into(),
+        argument_open: "(".into(),
+        argument_name_end: "=".into(),
+        argument_close: ")".into(),
+        call_close: "c]".into(),
+        call_after_text: " ".into(),
+        call_between: ",".into(),
+        result_header: "<x>r".into(),
+        result_lead: ":".into(),
+        result_open: "<x>[r".into(),
+        result_close: "r]".into(),
+        result_end: ";".into(),
+    });
+    Template::new(parts).unwrap()
 }
 
 /// The text edge over the small vocabulary: ids of the prompt, the stop token.

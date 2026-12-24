@@ -115,6 +115,15 @@ pub fn decision(rng: &mut Rng, point: DecisionPoint) -> Decision {
                 draft_len: rng.below(17) as u8,
                 lanes: rng.below(5) as u8,
             },
+            DecisionPoint::ContextReset => PlanAction::Reset {
+                reset: rng.below(2) == 1,
+            },
+            DecisionPoint::RecallCount => PlanAction::Recall {
+                count: rng.below(64) as u16,
+            },
+            DecisionPoint::Nudge => PlanAction::Nudge {
+                nudge: rng.below(2) == 1,
+            },
         };
         if options.iter().any(|o| o.action() == action) {
             continue;

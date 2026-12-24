@@ -48,6 +48,19 @@ class Parts(unittest.TestCase):
         self.assertIn("eng (engine) depends on har (harness)", self.refused(crates(eng=["har"])))
         self.assertIn("ir (base) depends on eng (engine)", self.refused(crates(ir=["eng"])))
 
+    def test_a_named_crossing_admits_that_edge_alone_and_never_outlives_it(self):
+        cross = {**PARTS, "harness": {"may_use": ["base"], "crates": ["har"],
+                                      "crossings": [{"from": "har", "to": "eng", "why": "one governor"}]}}
+        self.assertEqual(cm.check_domains(crates(har=["eng"]), cross)["har"], "harness")
+        self.assertIn("eng (engine) depends on har (harness)", self.refused(crates(har=["eng"], eng=["har"]), cross))
+        self.assertIn("a crossing no dependency uses: har -> eng", self.refused(crates(), cross))
+        bare = {**PARTS, "harness": {"may_use": ["base"], "crates": ["har"],
+                                     "crossings": [{"from": "har", "to": "eng"}]}}
+        self.assertIn("a crossing gives no reason", self.refused(crates(har=["eng"]), bare))
+        elsewhere = {**PARTS, "harness": {"may_use": ["base"], "crates": ["har"],
+                                          "crossings": [{"from": "eng", "to": "har", "why": "x"}]}}
+        self.assertIn("a crossing's crate is not in this part: eng", self.refused(crates(eng=["har"]), elsewhere))
+
     def test_a_crate_in_no_part_in_two_or_gone_is_refused(self):
         self.assertIn("new is in no part", self.refused({**crates(), "new": {"deps": [], "dev": []}}))
         two = {**PARTS, "harness": {"may_use": ["base"], "crates": ["har", "eng"]}}

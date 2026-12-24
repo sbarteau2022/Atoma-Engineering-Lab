@@ -368,7 +368,14 @@ impl LoopLog {
                         ));
                     }
                 }
-                EntryKind::Served { turn, .. } => {
+                EntryKind::Governed { turn, .. } => {
+                    if *turn != turn_seen + 1 {
+                        return Err(place(
+                            "a governed point that does not belong to the turn in progress",
+                        ));
+                    }
+                }
+                EntryKind::Served { turn, .. } | EntryKind::Sealed { turn, .. } => {
                     if *turn != turn_seen + 1 {
                         return Err(place(
                             "a served request id that does not belong to the turn in progress",

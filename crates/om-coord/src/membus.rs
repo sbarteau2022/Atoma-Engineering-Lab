@@ -67,6 +67,8 @@ type Pump = Box<dyn FnMut() -> Result<(), OmError>>;
 pub struct MemBus {
     queues: Rc<RefCell<BTreeMap<Vec<u8>, Queues>>>,
     pump: Rc<RefCell<Option<Pump>>>,
+    /// Packet EDGE-4: the seat's acts not yet taken.
+    seat: Rc<RefCell<VecDeque<Vec<u8>>>>,
 }
 
 impl MemBus {
@@ -87,6 +89,7 @@ impl MemBus {
         Ok(MemBus {
             queues: Rc::new(RefCell::new(queues)),
             pump: Rc::new(RefCell::new(None)),
+            seat: Rc::new(RefCell::new(VecDeque::new())),
         })
     }
 
@@ -185,6 +188,18 @@ impl CoordinatorBus for MemBus {
 
     fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
         self.with(agent, |q| q.tap.drain(..).collect())
+    }
+
+    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        Ok(self.seat.borrow_mut().drain(..).collect())
+    }
+}
+
+impl MemBus {
+    /// Packet EDGE-4: puts one encoded seat act on the bus's seat queue, as
+    /// the edge would.
+    pub fn put_seat(&self, act: &[u8]) {
+        self.seat.borrow_mut().push_back(act.to_vec());
     }
 }
 
