@@ -7598,7 +7598,7 @@ Meta-Harness (arXiv:2603.28052), MESH-Harness (2610.05300), HarnessFlow (2611.06
 | Field | Value |
 |---|---|
 | Asked by | owner, 2026-12-24 11:27Z: research "failure as training, allowing ai to fail forward, giving the ai access to its own telemetry logs and previous attempt SITREPS as a learning and forward iteration ( reflect and adapt protocol)", and not AI in general. The design is ONE_MIND.md §8.4.44; the card is `evidence/review/lessons-r22.txt`. |
-| Searches | Firecrawl research index, 2026-12-24, nine queries of 15 to 20 results: verbal reflection on failed attempts; coding-agent memory from failed trajectories; agents reading their own traces and telemetry; negative results on reflection and memory; structured summary against raw trajectory for the next attempt; training on failed trajectories; failure attribution; handoff after a context reset; an agent querying its own history in a run. About 115 distinct papers; titles and abstracts read. |
+| Searches | Firecrawl research index, 2026-12-24, nine queries of 15 to 20 results: verbal reflection on failed attempts; coding-agent memory from failed trajectories; agents reading their own traces and telemetry; negative results on reflection and memory; structured summary against raw trajectory for the next attempt; training on failed trajectories; failure attribution; handoff after a context reset; an agent querying its own history in a run. 139 distinct papers; titles and abstracts returned by the index, those near the question read. |
 | How read | 35 to 50: passages read verbatim through the index, chosen by question, not whole papers. 51 to 61: abstract only, marked so. |
 | Not read | C-HAR.2.4. |
 

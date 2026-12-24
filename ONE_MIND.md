@@ -6439,7 +6439,7 @@ The owner's own example in this form: *situation* a proof needs a computed numbe
 
 The reasons for the shape, each from C-HAR.2: a why is right only when the failing step is put before the model by code (LIT-C-HAR-49); the procedure and its condition carry the gain, not the story (35, 40); most plausible lessons break something else (50); a failure transfers when it is paired with its answer (38, 42); a little at the right moment beats all of it always (48).
 
-**To build, in this order**, in `om-harness-model` (om-harness is near its line limit until the crate split lands, and that work comes first).
+**To build, in this order**, in `om-harness-model` (om-harness stood at 57,449 of its 58,000 lines on 2026-12-24, so nothing of this goes there).
 1. `enrol` takes a failed run as an **open failure**: details and the harness's facts, no claim, never offered as knowledge. A later accepted run of the same task closes it. It also marks an answer that adds a suppression for the kind it answers as *silenced*, which is no source of a lesson.
 2. The telemetry view, a pure function of the run folder with one encoding and one digest, and `om-loop --prior-run DIR`: a new run takes the earlier run's report and view as an input in its own chain, so it replays.
 3. The reflect record and its refusals, on the typed-record path of `research` and `hypothesis`; its why is R23's bound report where the failure is a limit (PR 213). The same-approach refusal reads the prior run's approaches.
