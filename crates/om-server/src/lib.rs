@@ -38,6 +38,7 @@ pub mod engine;
 pub mod http;
 pub mod ids;
 pub mod intel;
+pub mod limits;
 pub mod mlx;
 pub mod reference;
 pub mod relay;

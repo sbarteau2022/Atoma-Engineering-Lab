@@ -1472,3 +1472,39 @@ fn auth_on_a_relay_refuses_before_any_upstream_call_and_forwards_no_credential()
         assert!(!run.exists(), "refused before the record was opened");
     }
 }
+
+/// Packet XPORT-1: a body whose length nobody declared is set aside whole
+/// (8 MiB) and, once read, holds what it is. Eight of them would be the whole
+/// budget for as long as the upstream is silent.
+#[test]
+fn a_waiting_exchange_holds_its_body_s_bytes_and_no_more_of_the_budget() {
+    let ask = r#"{"messages":[{"role":"user","content":"nobody answers this"}]}"#;
+    let upstream = Upstream::start(vec![Reply::Stall(Duration::from_secs(20))]);
+    let run = Dir::new("relay-body-budget");
+    let (srv, addr) = live(&upstream, &run.0, &["--timeout-seconds", "30"]);
+    let mut waiting = Vec::new();
+    for _ in 0..9 {
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        write!(
+            client,
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{ask}\r\n0\r\n\r\n",
+            ask.len()
+        )
+        .unwrap();
+        waiting.push(client);
+        // Its body is read before the next one asks for a share.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // An answer now would be the refusal: the upstream has said nothing.
+    for client in &mut waiting {
+        client
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let mut buf = [0u8; 256];
+        if let Ok(n) = client.read(&mut buf) {
+            panic!("answered: {}", String::from_utf8_lossy(&buf[..n]));
+        }
+    }
+    drop(waiting);
+    assert_eq!(srv.terminate().0, 0);
+}

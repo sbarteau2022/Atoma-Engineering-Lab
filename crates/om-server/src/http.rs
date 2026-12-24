@@ -43,6 +43,7 @@ use crate::engine::{
     reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
     REFERENCE_HEADER,
 };
+use crate::limits::{EdgeLimits, BODY_UNIT};
 use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
 use crate::text::{Prepared, TextEdge, TextRoute};
@@ -56,7 +57,7 @@ use hyper::header::{
 };
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Version};
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
 use om_engine_ir::substrate::Substrate;
@@ -68,6 +69,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 type Body = BoxBody<Bytes, Infallible>;
 
@@ -82,14 +84,9 @@ pub struct ServerConfig {
     pub max_new_tokens: u32,
     /// Events the engine may buffer per request ahead of a slow client.
     pub event_buffer: usize,
-    /// HTTP/1.1: time allowed to receive the request head.
-    pub header_read_timeout: Duration,
-    /// HTTP/2: concurrent streams allowed per connection.
-    pub h2_max_concurrent_streams: u32,
-    /// HTTP/2: PING interval that detects dead peers during long generations.
-    pub h2_keep_alive_interval: Duration,
-    /// HTTP/2: time allowed for the PING reply before the connection closes.
-    pub h2_keep_alive_timeout: Duration,
+    /// Every transport limit ([`crate::limits`]): checked by [`serve`] before
+    /// it accepts, and the only source of what the protocol builders are set to.
+    pub limits: EdgeLimits,
     /// After shutdown is signalled, time in-flight responses get to finish.
     pub drain_timeout: Duration,
     /// The hardware record read at start (ONE_MIND.md §3.4.3), reported by
@@ -118,10 +115,7 @@ impl Default for ServerConfig {
             max_prompt_tokens: 262_144,
             max_new_tokens: 65_536,
             event_buffer: 256,
-            header_read_timeout: Duration::from_secs(10),
-            h2_max_concurrent_streams: 256,
-            h2_keep_alive_interval: Duration::from_secs(20),
-            h2_keep_alive_timeout: Duration::from_secs(20),
+            limits: EdgeLimits::STATED,
             drain_timeout: Duration::from_secs(30),
             machine: None,
             accelerator: None,
@@ -135,36 +129,65 @@ impl Default for ServerConfig {
 struct State {
     engine: EngineHandle,
     cfg: ServerConfig,
+    /// What is left of [`EdgeLimits::body_budget_bytes`], in [`BODY_UNIT`]s.
+    bodies: Arc<Semaphore>,
+}
+
+impl State {
+    fn new(engine: EngineHandle, cfg: ServerConfig) -> State {
+        let units = cfg.limits.body_budget_bytes / BODY_UNIT;
+        State {
+            engine,
+            cfg,
+            bodies: Arc::new(Semaphore::new(units as usize)),
+        }
+    }
+}
+
+/// A request's body, and its share of the budget for as long as it is held.
+struct HeldBody {
+    bytes: Bytes,
+    share: OwnedSemaphorePermit,
+}
+
+impl std::ops::Deref for HeldBody {
+    type Target = Bytes;
+    fn deref(&self) -> &Bytes {
+        &self.bytes
+    }
 }
 
 /// Accept connections until `shutdown` resolves, then stop accepting, let
 /// in-flight responses finish for up to `cfg.drain_timeout`, and return.
 /// Each connection speaks HTTP/1.1 or cleartext HTTP/2, detected from its
-/// first bytes.
+/// first bytes. While as many are open as `cfg.limits` allows, none is
+/// accepted; a record that [`EdgeLimits::check`] refuses is an
+/// `InvalidInput` error and nothing is accepted at all.
 pub async fn serve(
     listener: TcpListener,
     engine: EngineHandle,
     cfg: ServerConfig,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
+    cfg.limits
+        .check(cfg.max_body_bytes)
+        .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
     let mut builder = Builder::new(TokioExecutor::new());
-    builder
-        .http1()
-        .timer(TokioTimer::new())
-        .header_read_timeout(cfg.header_read_timeout);
-    builder
-        .http2()
-        .timer(TokioTimer::new())
-        .max_concurrent_streams(cfg.h2_max_concurrent_streams)
-        .keep_alive_interval(cfg.h2_keep_alive_interval)
-        .keep_alive_timeout(cfg.h2_keep_alive_timeout);
+    cfg.limits.apply(&mut builder);
+    let places = Arc::new(Semaphore::new(cfg.limits.max_connections as usize));
     let drain = cfg.drain_timeout;
-    let state = Arc::new(State { engine, cfg });
+    let state = Arc::new(State::new(engine, cfg));
     let graceful = GracefulShutdown::new();
     tokio::pin!(shutdown);
     loop {
+        // A place first, then a connection to put in it: one that has none
+        // waits in the kernel's queue and costs this process nothing.
+        let place = async {
+            let place = places.clone().acquire_owned().await;
+            (place.expect("never closed"), listener.accept().await)
+        };
         tokio::select! {
-            accepted = listener.accept() => {
+            (place, accepted) = place => {
                 let stream = match accepted {
                     Ok((stream, _peer)) => stream,
                     // Per-connection accept errors (reset before accept, fd
@@ -187,6 +210,7 @@ pub async fn serve(
                     // A connection error is the peer's problem (reset, bad
                     // preface); the listener carries on.
                     let _ = conn.await;
+                    drop(place);
                 });
             }
             () = &mut shutdown => break,
@@ -365,7 +389,6 @@ fn engine_info(state: &State) -> Response<Body> {
                 "max_body_bytes": c.max_body_bytes,
                 "max_prompt_tokens": c.max_prompt_tokens,
                 "max_new_tokens": c.max_new_tokens,
-                "h2_max_concurrent_streams": c.h2_max_concurrent_streams,
             },
             "holes": HoleId::ALL.iter().map(|h| h.code()).collect::<Vec<_>>(),
             "machine": c.machine.as_ref().map(crate::intel::machine_json),
@@ -374,6 +397,9 @@ fn engine_info(state: &State) -> Response<Body> {
                 crate::intel::kernel_sets_json(m, &om_engine_sys::describe_accelerator_arch())
             }),
     });
+    if let Some(shown) = info["limits"].as_object_mut() {
+        shown.extend(c.limits.json());
+    }
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
     }
@@ -461,9 +487,10 @@ struct GenerateBody {
 
 /// The request body, or the response that refuses it: too large, or unreadable.
 async fn read_body(
+    state: &State,
     req: Admitted<Request<Incoming>>,
-    limit: usize,
-) -> Result<Bytes, Response<Body>> {
+) -> Result<HeldBody, Response<Body>> {
+    let limit = state.cfg.max_body_bytes;
     let req = req.into_request();
     let declared = req
         .headers()
@@ -473,12 +500,33 @@ async fn read_body(
     if declared.is_some_and(|n| n > limit as u64) {
         return Err(too_large(limit));
     }
-    match Limited::new(req.into_body(), limit).collect().await {
-        Ok(b) => Ok(b.to_bytes()),
-        Err(e) if e.downcast_ref::<LengthLimitError>().is_some() => Err(too_large(limit)),
-        Err(e) => Err(error_response(&OmError::Invalid(format!(
+    // The share is taken before a byte is read: what the head declares, or a
+    // whole body where it declares nothing.
+    let units = |n: u64| n.div_ceil(BODY_UNIT) as u32;
+    let share = units(declared.unwrap_or(limit as u64));
+    let Ok(mut share) = state.bodies.clone().try_acquire_many_owned(share) else {
+        return Err(error_response(&OmError::Busy));
+    };
+    let wait = state.cfg.limits.body_read_timeout;
+    let body = Limited::new(req.into_body(), limit).collect();
+    match tokio::time::timeout(wait, body).await {
+        Ok(Ok(b)) => {
+            let bytes = b.to_bytes();
+            // What arrived can be less than what was set aside for it.
+            let over = share.num_permits() - units(bytes.len() as u64) as usize;
+            drop(share.split(over));
+            Ok(HeldBody { bytes, share })
+        }
+        Ok(Err(e)) if e.downcast_ref::<LengthLimitError>().is_some() => Err(too_large(limit)),
+        Ok(Err(e)) => Err(error_response(&OmError::Invalid(format!(
             "could not read the request body: {e}"
         )))),
+        Err(_) => Err(json(
+            StatusCode::REQUEST_TIMEOUT,
+            serde_json::json!({"error": {"code": "body_timeout",
+                "message": format!("the request body did not arrive in {} s", wait.as_secs())}})
+            .to_string(),
+        )),
     }
 }
 
@@ -530,7 +578,7 @@ async fn text_route(
     route: TextRoute,
 ) -> Response<Body> {
     let cfg = &state.cfg;
-    let bytes = match read_body(req, cfg.max_body_bytes).await {
+    let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
     };
@@ -541,6 +589,8 @@ async fn text_route(
         Ok(p) => p,
         Err(e) => return fail(state, &e),
     };
+    // The reply may stream for minutes; the body is done with.
+    drop(bytes);
     if state.engine.is_reference() {
         // The reference executor's tokens are answered as ids, with the
         // prompt's length and the statement that no text is made of them.
@@ -567,7 +617,7 @@ async fn relay_route(
     req: Admitted<Request<Incoming>>,
     relay: Arc<crate::relay::Relay>,
 ) -> Response<Body> {
-    let bytes = match read_body(req, state.cfg.max_body_bytes).await {
+    let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
     };
@@ -585,7 +635,10 @@ async fn relay_route(
             // Nothing is ever sent; the receiver ends when the sender drops.
             let _ = gone.await;
         };
-        relay.exchange(bytes, forwarded, client_gone).await
+        let HeldBody { bytes, share } = bytes;
+        let relayed = relay.exchange(bytes, forwarded, client_gone).await;
+        drop(share);
+        relayed
     });
     let relayed = match task.await {
         Ok(Ok(r)) => r,
@@ -725,7 +778,7 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
 
 async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
     let cfg = &state.cfg;
-    let bytes = match read_body(req, cfg.max_body_bytes).await {
+    let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
     };
@@ -738,6 +791,7 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
             )
         }
     };
+    drop(bytes);
     if body.prompt_tokens.is_empty() {
         return fail(state, &OmError::Invalid("prompt_tokens is empty".into()));
     }
@@ -1019,13 +1073,13 @@ mod tests {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
         let arch = om_engine_sys::describe_accelerator_arch();
         let listed = crate::intel::kernel_sets_json(&machine, &arch);
-        let state = State {
-            engine: EngineHandle::unlinked(),
-            cfg: ServerConfig {
+        let state = State::new(
+            EngineHandle::unlinked(),
+            ServerConfig {
                 machine: Some(machine),
                 ..ServerConfig::default()
             },
-        };
+        );
         let body = engine_info(&state).into_body().collect().await;
         let info: serde_json::Value = serde_json::from_slice(&body.unwrap().to_bytes()).unwrap();
         assert_eq!(info["kernel_sets"], listed);

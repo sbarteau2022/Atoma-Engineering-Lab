@@ -15,6 +15,7 @@
 //! 2026-12-13, "om-server: tests for the reference engine backend").
 #![allow(dead_code)]
 
+pub mod h2raw;
 pub mod process;
 pub mod serve;
 
