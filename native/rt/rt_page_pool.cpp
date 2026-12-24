@@ -1,7 +1,7 @@
 // Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_page_pool.cpp.
 // Intake IR-A-ENG-01 (ONE_MIND.md 4.6).
 // Generation-tagged KV page pool with host spill slots. PROPOSED.
-// Implements rt_page_pool.h. Not thread-safe; the engine mutex guards calls.
+// Implements rt_page_pool.h, which states what the engine mutex guards.
 #include "rt_page_pool.h"
 #ifdef RT_HAVE_MLX_EXECUTOR
 #include "rt_mlx_device.h"
@@ -566,10 +566,10 @@ void PagePool::set_content_check(bool on) {
     }
 }
 
-void PagePool::commit_open_digests() {
-    for (uint32_t i = 0; i < slots_.size(); ++i) {
-        Slot& s = slots_[i];
-        if (s.allocated && s.write_open) record_digest(s, i);
+void PagePool::commit_open_digests(const std::vector<rt_page_ref>& pinned) {
+    for (const rt_page_ref& p : pinned) {
+        Slot& s = slots_[p.index];
+        if (s.allocated && s.write_open) record_digest(s, p.index);
     }
 }
 

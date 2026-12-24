@@ -12,8 +12,11 @@
 //  - One worker thread pops tickets in FIFO order and runs the executor
 //    WITHOUT holding the mutex. That is safe because every page and snapshot
 //    the plan names is pinned for the duration (pinned slots cannot be freed,
-//    copied, spilled or restored over), and the Ticket object itself is only
-//    touched by the worker until `done` is set under the mutex.
+//    copied, spilled or restored over), and what the worker writes of the
+//    Ticket object without the mutex, no other thread reads until `done` is
+//    set under it. Outside the mutex the worker looks at no slot it has not
+//    pinned (rt_page_pool.h names the fields of a pinned slot that are its
+//    own).
 //  - The completion callback is never invoked while the mutex is held, so a
 //    callback that (illegally) re-entered the engine, or a caller collecting
 //    from another thread, cannot deadlock against it. Which thread invokes it
@@ -807,10 +810,12 @@ struct rt_engine {
         // Record the digest of every slot this step opened, in both modes,
         // so a later deterministic read checks the bytes that were written.
         // With content checking off this computes nothing (the pools mark
-        // the digests absent).
+        // the digests absent). A step opens only slots it pinned, and the
+        // pins are still held: no other thread touches those records, so the
+        // hashing runs without the mutex, and the unpin publishes the result.
         try {
-            pages.commit_open_digests();
-            snapshots.commit_open_digests();
+            pages.commit_open_digests(t.pinned_pages);
+            snapshots.commit_open_digests(t.pinned_snaps);
             // Packet RES: under the mutex, since it writes slots this step does not pin.
             std::lock_guard<std::mutex> lk(mu);
             snapshots.settle_unpinned();

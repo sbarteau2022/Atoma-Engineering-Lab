@@ -2,9 +2,12 @@
 // Intake IR-A-ENG-01 (ONE_MIND.md 4.6).
 // Generation-tagged KV page pool with host spill slots. PROPOSED.
 // Owner: implemented in rt_page_pool.cpp. Not thread-safe: the engine guards
-// every call with its mutex. Page *data* of a pinned page may be read/written
-// by the executor without the mutex, because pinned pages cannot be freed,
-// copied, spilled or restored over.
+// every call with its mutex, but for the step the worker runs. That step reads
+// and writes the pages it pinned without the mutex: their data, and of their
+// records write_open, digest_recorded, tag_write and content_tag. Pinned pages
+// cannot be freed, copied, spilled or restored over, and every call of another
+// thread looks at the pin count before it looks at those four fields. The pin
+// and the unpin, both under the mutex, order the step with the other threads.
 //
 // First draft: device pages are host memory (std::vector<float>). The MLX
 // executor replaces storage, not this bookkeeping.
@@ -20,6 +23,7 @@
 #ifdef RT_HAVE_MLX_EXECUTOR
 #include <mlx/mlx.h>
 #endif
+#include <atomic>
 #include <memory>
 #include <vector>
 
@@ -68,8 +72,10 @@ public:
 
     // Packet SV-7, ONE_MIND.md §8.4.9. Refresh the digest of every slot this
     // step wrote through a raw pointer. Checking stays off unless the caller
-    // turned it on (see digest_check_enabled).
-    void commit_open_digests();
+    // turned it on (see digest_check_enabled). `pinned`: the pages the step
+    // still holds pinned. No other slot is looked at, so this hashes without
+    // the engine mutex.
+    void commit_open_digests(const std::vector<rt_page_ref>& pinned);
     // Content checking (packet SV-7, ONE_MIND.md §8.4.9) is off until the
     // engine turns it on with rt_engine_set_content_check. Off: no digest is
     // computed or checked, and every slot's digest is marked absent. On: the
@@ -83,7 +89,7 @@ public:
     bool content_check() const { return content_check_; }
 #ifdef RT_TESTING
     // Digests computed since the pool was made. Test-only.
-    uint64_t debug_digests_computed() const { return digests_computed_; }
+    uint64_t debug_digests_computed() const { return digests_computed_.load(); }
 #endif
 
     uint64_t page_floats() const;
@@ -166,7 +172,7 @@ private:
     bool use_bf16_ = false;
     bool content_check_ = false;
     std::shared_ptr<const ContentKey> content_key_;
-    uint64_t digests_computed_ = 0;
+    std::atomic<uint64_t> digests_computed_{0};  // the worker and the caller both record digests
     std::vector<Slot> slots_;
     std::vector<HostSlot> host_;
 #ifdef RT_HAVE_MLX_EXECUTOR
