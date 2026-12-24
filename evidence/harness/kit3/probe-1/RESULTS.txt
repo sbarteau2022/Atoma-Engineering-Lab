@@ -1,0 +1,30 @@
+KIT-3 probe 1: results (2026-12-24, run 01:49Z to 02:03Z, settings in PREREG.txt)
+
+1. No plan ran and no gate passed. All four runs closed IdleLimit.
+
+   run                               turns  tokens  untyped  gate   run's time
+   dag-chunk-page-edges                  4   23503        1  failed   197 s
+   freeze-claims-table                   3    7455        3  failed     7 s
+   regulator-surprise-out-of-range       3    7281        3  failed     6 s
+   torus-hold-q32-range                 18  535555        2  failed   630 s
+
+2. Calls to `work`: 8, in all four runs. 0 typechecked: 0 of 4 first calls, 0 of 4 later ones. The
+   ninth untyped call named a tool `grep`, which the run does not have.
+3. What was wrong with them. All 8 wrote a solution as {"steps": [...]}. The type asked for a bare
+   list of steps. Of the 8, 3 (relay exchanges 2, 10 and 21) also sent `solutions` as a text holding
+   JSON, and 1 (exchange 2) asked for a script that only looks as a `change` with an empty scope. The
+   other 5 need nothing but the object form of a solution to typecheck.
+4. The refusal said "must be a list of steps" and did not say what was sent. The call is not kept in
+   the conversation, so the model could not compare. The next call had the same form every time.
+5. Replies cut by the output limit (4096 tokens, template.txt): 8 of the 28 replies that came, 2 in
+   the dag run and 6 in the torus run, each with all 4096 tokens in thinking and no call. Each counts
+   as an idle turn; three in a row close the run. The torus run ended on three of them, the dag run on
+   an untyped call and two of them, the other two runs on three untyped calls each.
+6. One upstream reply was lost (502, exchange 18) and answered on the next attempt.
+7. Prediction 1 of ONE_MIND.md 8.4.43. "Fewer than half of the first calls typecheck" holds (0 of 4).
+   "Most of the rest do after one refusal" does not hold (0 of 4).
+8. What was done: the hole was in the type, not in the model. A solution is now the object the model
+   writes, and a value of the wrong type is refused with what was sent beside what is wanted (commit
+   0f9d79e2). Probe 2 runs the same four tasks on that build. Nothing here is pooled with it.
+9. What it does not show: anything about typed plans against the shell. There is one cell and no
+   repeat.

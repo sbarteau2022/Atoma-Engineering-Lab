@@ -51,7 +51,7 @@ fn the_gate_gives_every_call_of_the_corpus_its_verdict() {
         .filter(|c| c["verdict"] == "typed")
         .map(text)
         .collect();
-    assert_eq!(typed.len(), 7);
+    assert_eq!(typed.len(), 8);
     assert_eq!(check(&typed).status.code(), Some(0));
     std::fs::remove_file(&file).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_om-loop"))
