@@ -14,7 +14,7 @@
 //! another account whose mode was already 0700 passed, and its owner read
 //! the record; a link at the name was followed; and a directory the server
 //! made stood open between being made and being closed. The rule now lives
-//! in one place for the server and the harness, [`om_jail::private`]: the
+//! in one place for the server and the harness, [`om_private`]: the
 //! directory is this process's user's own, it is a directory and not a
 //! link, it is not a shared (sticky) one, and one that is made is made
 //! closed. [`keep_empty`] is that rule for a record, which is written once
@@ -22,7 +22,7 @@
 //!
 //! The second review (2026-12-24) added three things. The rule now also
 //! holds the directories above the name (findings SP-1 and SP-2, in
-//! [`om_jail::private`]): each is this account's or root's and none is
+//! [`om_private`]): each is this account's or root's and none is
 //! writable by every account unless its sticky bit is set, so no other
 //! account can put a directory of its own at the name. The server says on
 //! standard error when it closed a directory that stood open (SP-11a): a
@@ -47,12 +47,12 @@
 //! no other account can write. On a system that is not Unix there are no
 //! owners or modes and the directory is only made.
 
-use om_jail::private::Kept;
+use om_private::Kept;
 use std::path::Path;
 
 /// The mode a record's directory has: its owner may list, enter and write,
 /// and nobody else may do anything.
-pub const OWNER_ONLY: u32 = om_jail::private::OWNER_ONLY;
+pub const OWNER_ONLY: u32 = om_private::OWNER_ONLY;
 
 /// What the server says when the rule answered `kept` for `dir` (second
 /// review, finding SP-11a): one line when the directory stood open to other
@@ -76,28 +76,28 @@ fn say_if_closed(dir: &Path, kept: Kept) {
 }
 
 /// Makes `dir` this account's own closed directory for a record, or says
-/// why it cannot be ([`om_jail::private::keep_empty`]): it is held to being
+/// why it cannot be ([`om_private::keep_empty`]): it is held to being
 /// empty before its mode is touched and again once it is closed, when no
 /// other account can put anything in it. A directory that stood open to
 /// other accounts is closed, and one line on standard error says so
 /// (second review, finding SP-11a); one that was made, or stood closed,
 /// is taken without a word.
 pub fn keep_empty(dir: &Path) -> Result<(), String> {
-    match om_jail::private::keep_empty(dir) {
+    match om_private::keep_empty(dir) {
         Ok(kept) => {
             say_if_closed(dir, kept);
             Ok(())
         }
-        Err(om_jail::private::NotKept::Holds) => Err(format!(
+        Err(om_private::NotKept::Holds) => Err(format!(
             "{}: not empty; a record is written to a new or empty directory",
             dir.display()
         )),
-        Err(om_jail::private::NotKept::Refused(why)) => Err(why),
+        Err(om_private::NotKept::Refused(why)) => Err(why),
     }
 }
 
 /// Makes `dir` this account's own closed directory, or says why it cannot
-/// be ([`om_jail::private::keep`]), for a folder that may hold what an
+/// be ([`om_private::keep`]), for a folder that may hold what an
 /// earlier run left there: the restore points of `--restore-points`
 /// (second review, finding SP-7). Unlike [`keep_empty`] it takes a
 /// directory that holds files. The files keep their modes: the directory
@@ -105,7 +105,7 @@ pub fn keep_empty(dir: &Path) -> Result<(), String> {
 /// closed and one line on standard error says so, as for a record. What the
 /// directory holds is not looked at here: that is [`entries_are_own`].
 pub fn keep(dir: &Path) -> Result<(), String> {
-    let kept = om_jail::private::keep(dir)?;
+    let kept = om_private::keep(dir)?;
     say_if_closed(dir, kept);
     Ok(())
 }
@@ -127,7 +127,7 @@ pub enum NotOwn {
 }
 
 /// Holds every entry of the kept folder `dir` to the rule for a name inside
-/// one ([`om_jail::private::own`]): a regular file or a directory of this
+/// one ([`om_private::own`]): a regular file or a directory of this
 /// account's own, no link, no file with a second name, no pipe, socket or
 /// device (third review, finding R3-3). [`keep`] takes a folder with what
 /// it holds, and another account may have put an entry there while the
@@ -164,7 +164,7 @@ pub fn entries_are_own(dir: &Path) -> Result<(), NotOwn> {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 Err(NotOwn::CannotEnter(e.to_string()))
             }
-            _ => om_jail::private::own(name).map_err(NotOwn::Entry),
+            _ => om_private::own(name).map_err(NotOwn::Entry),
         }
     })
 }

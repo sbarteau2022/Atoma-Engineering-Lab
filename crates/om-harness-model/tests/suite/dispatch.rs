@@ -1855,7 +1855,7 @@ fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_n
     let folder = lines_with(&txt, "run-folder");
     assert_eq!(folder.len(), 2, "{txt}");
     assert!(
-        folder[0].starts_with("run-folder of slices/packet-a/run: NOT closed to other accounts: ")
+        folder[0].starts_with("run-folder of slices/packet-a/run: closed to other accounts (mode 0700), but its name is not safe to use: ")
             && folder[0].contains("can be written by every account (mode 777, no sticky bit)"),
         "{txt}"
     );
@@ -1876,7 +1876,7 @@ fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_n
     assert!(
         lines_with(&first, "run-folder").len() == 1
             && lines_with(&first, "run-folder")[0]
-                .starts_with("run-folder: NOT closed to other accounts: "),
+                .starts_with("run-folder: closed to other accounts (mode 0700), but its name is not safe to use: "),
         "{first}"
     );
     // A slice failed, so the dispatch reports a failure and merges nothing.

@@ -1171,7 +1171,7 @@ fn auth_test_folders_are_closed_whatever_the_umask() {
 #[test]
 fn auth_binary_keeps_its_environment_from_the_other_processes_of_its_user() {
     use std::process::{Command, Stdio};
-    if om_jail::private::user() == Some(0) {
+    if om_private::user() == Some(0) {
         eprintln!(
             "NOT CHECKED (root): om-server's environment cannot be read by another process \
              of its user. Root reads every process whatever it sets; run this test as an \

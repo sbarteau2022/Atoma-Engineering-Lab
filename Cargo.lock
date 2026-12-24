@@ -3674,6 +3674,7 @@ dependencies = [
  "om-memory",
  "om-mind",
  "om-prereg",
+ "om-private",
  "om-server",
  "om-telemetry",
  "serde_json",
@@ -3769,6 +3770,13 @@ name = "om-prereg"
 version = "0.1.0"
 
 [[package]]
+name = "om-private"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "om-regulator"
 version = "0.1.0"
 dependencies = [
@@ -3820,7 +3828,7 @@ dependencies = [
  "om-fixed",
  "om-intel",
  "om-ir",
- "om-jail",
+ "om-private",
  "om-regulator",
  "om-sched",
  "om-torus",

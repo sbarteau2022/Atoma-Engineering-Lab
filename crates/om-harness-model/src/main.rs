@@ -952,7 +952,7 @@ fn refuse_used(out: &Path) -> Result<(), String> {
 }
 
 /// Holds every name standing in the run's folder to the folder's own rule
-/// ([`om_jail::private::own`]): it is not a link and it belongs to this
+/// ([`om_private::own`]): it is not a link and it belongs to this
 /// process's user. A run may be given a folder that holds its workspace, so
 /// the folder is not required to be empty; but `work`, `transcript`,
 /// `store`, `plan` and the rest are written through by name, and a link or
@@ -971,7 +971,7 @@ fn entries_are_own(out: &Path) -> Result<(), String> {
     };
     for entry in entries {
         let entry = entry.map_err(|e| format!("cannot list {}: {e}", out.display()))?;
-        om_jail::private::own(&entry.path()).map_err(|why| {
+        om_private::own(&entry.path()).map_err(|why| {
             format!("{why} (a run writes through every name in its folder, so each is this account's own and none is a link; the direct entries only are looked at, not what stands inside them)")
         })?;
     }
@@ -980,7 +980,7 @@ fn entries_are_own(out: &Path) -> Result<(), String> {
 
 /// Packet HARDEN-1, as the independent review of 2026-12-24 left it
 /// (findings HC-1 and HC-4). The run's folder: this account's own directory
-/// that no other account can enter ([`om_jail::private::keep`]), with
+/// that no other account can enter ([`om_private::keep`]), with
 /// nothing in it that is a link or another account's.
 ///
 /// The order is the rule. Every refusal that needs no change comes first.
@@ -997,7 +997,7 @@ fn entries_are_own(out: &Path) -> Result<(), String> {
 /// ([`record_lines::folder_at_the_end`]).
 ///
 /// Second review, finding HV2-5. The answer of the close is returned: a
-/// folder that stood open to other accounts ([`om_jail::private::Kept::Closed`])
+/// folder that stood open to other accounts ([`om_private::Kept::Closed`])
 /// is said so in the run's record, because an account that had it open then
 /// still holds it. After the close the folder is held again to the rule of
 /// an earlier run's files, and the directories that already stand directly
@@ -1007,17 +1007,23 @@ fn entries_are_own(out: &Path) -> Result<(), String> {
 /// taken only for a folder that stood open. A folder that stood closed, and
 /// this account's own, was reachable by no other account, so what stands in
 /// it is left as it is and is not looked at.
-fn run_folder(given: &Path) -> Result<(PathBuf, om_jail::private::Kept), String> {
+fn run_folder(given: &Path) -> Result<(om_private::Held, om_private::Kept), String> {
     refuse_used(given)?;
     entries_are_own(given)?;
-    let kept = om_jail::private::keep(given)?;
+    let kept = om_private::keep(given)?;
     let out = fs::canonicalize(given).map_err(|e| e.to_string())?;
+    // Held from here to the run's last way out (final review, J-12).
+    let (held, again) = om_private::hold(&out)?;
+    let kept = match again {
+        om_private::Kept::Closed => again,
+        _ => kept,
+    };
     refuse_used(&out)?;
     entries_are_own(&out)?;
-    if kept == om_jail::private::Kept::Closed {
+    if kept == om_private::Kept::Closed {
         close_directories_in(&out)?;
     }
-    Ok((out, kept))
+    Ok((held, kept))
 }
 
 /// Closes each directory that stands directly in `out`, a run's folder
@@ -1030,7 +1036,7 @@ fn run_folder(given: &Path) -> Result<(PathBuf, om_jail::private::Kept), String>
 /// them as the folder listed them and refused at the first that could not
 /// be closed, so a refused run had changed some of the others, and which
 /// ones followed the order of the listing. Now they are looked at first, in
-/// the order of their names ([`om_jail::private::would_keep`], which
+/// the order of their names ([`om_private::would_keep`], which
 /// changes nothing), and a refusal comes before any of them is changed.
 /// Only then is each closed. The folder itself was closed before, because
 /// only from then on can no other account add to it; the refusal says so
@@ -1052,10 +1058,10 @@ fn close_directories_in(out: &Path) -> Result<(), String> {
         )
     };
     for dir in &dirs {
-        om_jail::private::would_keep(dir).map_err(refused)?;
+        om_private::would_keep(dir).map_err(refused)?;
     }
     for dir in &dirs {
-        om_jail::private::keep(dir).map_err(refused)?;
+        om_private::keep(dir).map_err(refused)?;
     }
     Ok(())
 }
@@ -1064,7 +1070,7 @@ fn close_directories_in(out: &Path) -> Result<(), String> {
 /// holds. `--api-key-env` and `--key-env` name variables of this process's
 /// environment, and the token is in its memory for the whole run.
 ///
-/// The process is not dumpable ([`om_jail::private::hide_from_other_processes`],
+/// The process is not dumpable ([`om_private::hide_from_other_processes`],
 /// first thing in `main`), so no other process of the same user reads its
 /// environment or memory through `/proc`: not the gate's command, not the
 /// MCP server, not a shell run with `--unjailed-shell`. That is not a
@@ -1092,7 +1098,7 @@ fn credential_lines(args: &Args) -> (String, bool) {
     );
     record_lines::Reach {
         named,
-        root: om_jail::private::user() == Some(0),
+        root: om_private::user() == Some(0),
         hidden: record_lines::is_hidden(),
         shell: !args.no_executor && !args.no_builtin_tools && !args.work_plans,
         unjailed: args.unjailed_shell,
@@ -3508,13 +3514,14 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     if warn {
         eprint!("om-loop: warning: {reach}");
     }
-    let (out, kept) = run_folder(&args.out)?;
+    let (held, kept) = run_folder(&args.out)?;
+    let out = held.dir().to_path_buf();
     let end = end.insert(record_lines::FolderEnd {
-        out: out.clone(),
+        out: held,
         lines: format!("{}{reach}", grant_lines(&args)),
         before: match kept {
-            om_jail::private::Kept::Closed => record_lines::STOOD_OPEN,
-            om_jail::private::Kept::Made | om_jail::private::Kept::Stood => "",
+            om_private::Kept::Closed => record_lines::STOOD_OPEN,
+            om_private::Kept::Made | om_private::Kept::Stood => "",
         },
         checked: None,
         again: None,
@@ -3943,7 +3950,7 @@ fn main() -> ExitCode {
     // (`credential_lines`).
     // Second review, finding HV2-7: what the system answered is kept, so a
     // record says "hidden" only where the process is.
-    match om_jail::private::hide_from_other_processes() {
+    match om_private::hide_from_other_processes() {
         Ok(hidden) => record_lines::note_hidden(hidden),
         Err(why) => {
             eprintln!("om-loop: {why}");

@@ -1,7 +1,10 @@
 //! Directories and files only their owner's account can reach.
 //!
 //! Provenance: written in this repository (2026-12-24, packet HARDEN-1,
-//! ONE_MIND.md §8.4.48). No source file is carried.
+//! ONE_MIND.md §8.4.48), first as the module `private` of `om-jail`. No
+//! source file is carried. It is a crate of the base because the server's
+//! records and the harness's runs are held to it alike, and neither may use
+//! a crate of the other's part (ONE_MIND.md §3.3.1).
 //!
 //! A run's folder, a server's record and a sign-in log hold what clients
 //! sent, what the model answered and who was refused. HARDEN-1 finding H-6
@@ -35,7 +38,10 @@
 //! namespace is outside what this rule can see. [`keep_again`]
 //! is the rule for a directory this process kept and then used: a command it
 //! ran may have changed the mode, and the directory is closed again whatever
-//! the mode says.
+//! the mode says. It asks by name, and a command can take the name away from
+//! this process. So a process that runs commands holds the directory itself
+//! from the start ([`hold`]), and closes it through what it holds
+//! ([`Held::keep_again`]).
 //!
 //! What this does not do. It does not encrypt: the owner's account, root and
 //! a backup read the record as before. It does not set the modes of the
@@ -134,13 +140,82 @@ pub fn would_keep(dir: &Path) -> Result<Kept, String> {
 /// close, and nothing is made. Refused too, and never closed: the root
 /// directory. Two refusals leave the directory as it is, open if a command
 /// opened it, and the caller has to say so (final review, 2026-12-24). Its
-/// owner cannot enter a directory above it (`chmod 777 .; chmod 077 ..`):
-/// the name cannot be looked at. And its owner cannot open it where no
+/// owner cannot enter a directory above it, so the name cannot be looked at
+/// ([`Held::keep_again`] closes that one). And its owner cannot open it where no
 /// descriptor can be had without a right to read (a system that is not
 /// Linux, or no `/proc`) while another account can change a directory
 /// above it: there the mode would be set by name, and a name can be a link.
 pub fn keep_again(dir: &Path) -> Result<Kept, String> {
     imp::keep(&plain(dir), true, false)
+}
+
+/// A directory this process keeps, held by a descriptor from when it was
+/// taken ([`hold`]). The descriptor stays on the directory whatever a
+/// command does to its name, its mode or the directories above it, and no
+/// program this process starts inherits it.
+#[derive(Debug)]
+pub struct Held {
+    dir: PathBuf,
+    handle: imp::Handle,
+}
+
+/// What [`Held::keep_again`] has to refuse.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lost {
+    /// The directory itself is closed, and its name does not lead to it
+    /// safely any more: the name cannot be looked at, holds something else,
+    /// or stands under a directory another account can change.
+    Name {
+        /// The directory stood open to others when it was asked.
+        was_open: bool,
+        /// What is wrong with the name.
+        why: String,
+    },
+    /// The directory could not be closed.
+    Open(String),
+}
+
+/// [`keep`], and a hold on the directory it answered for. What is held is
+/// checked on the descriptor itself, so a directory put at the name in
+/// between is held to the same rules.
+pub fn hold(dir: &Path) -> Result<(Held, Kept), String> {
+    let dir = plain(dir);
+    let kept = imp::keep(&dir, false, false)?;
+    let (handle, found) = imp::hold(&dir)?;
+    let kept = match (kept, found) {
+        (Kept::Stood, Kept::Closed) => Kept::Closed,
+        (kept, _) => kept,
+    };
+    Ok((Held { dir, handle }, kept))
+}
+
+impl Held {
+    /// The name the directory was taken by.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// [`keep_again`] for a directory this process holds. The directory is
+    /// closed first, through the descriptor, whatever became of its name;
+    /// then the name is asked. A command that opens the directory and takes
+    /// its owner's right to enter the one above it kept the by-name rule
+    /// from looking, and the directory stayed open to other accounts (final
+    /// review, 2026-12-24, J-12). [`Kept::Made`] says that nothing stood at
+    /// the name and a new directory was made there; that one is held from
+    /// then on. A name that holds another directory than the one held is
+    /// refused ([`Lost::Name`]).
+    pub fn keep_again(&mut self) -> Result<Kept, Lost> {
+        let by_hand = imp::close_held(&self.dir, &self.handle).map_err(Lost::Open)?;
+        let was_open = by_hand == Kept::Closed;
+        let lost = |why| Lost::Name { was_open, why };
+        let by_name = imp::keep(&self.dir, true, false).map_err(lost)?;
+        if by_name == Kept::Made {
+            self.handle = imp::hold(&self.dir).map_err(lost)?.0;
+            return Ok(Kept::Made);
+        }
+        imp::same(&self.dir, &self.handle).map_err(lost)?;
+        Ok(if was_open { by_hand } else { by_name })
+    }
 }
 
 /// What stops [`keep_empty`].
@@ -447,12 +522,49 @@ mod imp {
             .open(dir)
     }
 
+    /// The descriptor of a held directory.
+    pub type Handle = File;
+
+    fn about(dir: &Path) -> impl Fn(&str, &dyn std::fmt::Display) -> String + '_ {
+        move |what, why| format!("{}: {what} ({why}); {WHY_DIR}", dir.display())
+    }
+
+    /// Opens a kept directory to hold it, and holds what was opened to the
+    /// rules of [`keep`].
+    pub fn hold(dir: &Path) -> Result<(Handle, Kept), String> {
+        let say = about(dir);
+        let handle = open_directory(dir).map_err(|e| say("cannot open the directory", &e))?;
+        let kept = on_descriptor(&handle, false, false, false, false, &say)?;
+        Ok((handle, kept))
+    }
+
+    /// Closes a held directory through its descriptor.
+    pub fn close_held(dir: &Path, handle: &Handle) -> Result<Kept, String> {
+        on_descriptor(handle, false, true, false, false, &about(dir))
+    }
+
+    /// Whether the name still holds the held directory.
+    pub fn same(dir: &Path, handle: &Handle) -> Result<(), String> {
+        let say = about(dir);
+        let held = handle
+            .metadata()
+            .map_err(|e| say("cannot read the held directory", &e))?;
+        let named =
+            std::fs::symlink_metadata(dir).map_err(|e| say("cannot look at the name", &e))?;
+        if (held.dev(), held.ino()) == (named.dev(), named.ino()) {
+            return Ok(());
+        }
+        Err(say(
+            "the name holds another directory than the one this process was given; the one it \
+             was given stands elsewhere or is gone",
+            &"something moved it",
+        ))
+    }
+
     /// `look` answers what would be done and does none of it (never with
     /// `again`).
     pub fn keep(dir: &Path, again: bool, look: bool) -> Result<Kept, String> {
-        let say = |what: &str, why: &dyn std::fmt::Display| {
-            format!("{}: {what} ({why}); {WHY_DIR}", dir.display())
-        };
+        let say = about(dir);
         if dir.as_os_str().is_empty() {
             return Err(say("no directory is named", &"an empty path"));
         }
@@ -896,6 +1008,21 @@ mod imp {
         std::fs::create_dir_all(dir)
             .map(|()| Kept::Made)
             .map_err(|e| format!("{}: cannot make the directory ({e})", dir.display()))
+    }
+
+    /// Nothing to hold: there is no mode to close.
+    pub type Handle = ();
+
+    pub fn hold(_dir: &Path) -> Result<(Handle, Kept), String> {
+        Ok(((), Kept::Stood))
+    }
+
+    pub fn close_held(_dir: &Path, (): &Handle) -> Result<Kept, String> {
+        Ok(Kept::Stood)
+    }
+
+    pub fn same(_dir: &Path, (): &Handle) -> Result<(), String> {
+        Ok(())
     }
 
     pub fn own(_path: &Path) -> Result<(), String> {

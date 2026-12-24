@@ -15,7 +15,7 @@ import os, pathlib, shutil, stat, subprocess, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/ci/root_tests.sh"
-CRATES = ("om-jail", "om-harness", "om-server", "om-harness-model")
+CRATES = ("om-jail", "om-private", "om-harness", "om-server", "om-harness-model")
 
 CARGO = r'''#!/usr/bin/env bash
 printf 'cargo' >>"$SI/cargo.log"; printf ' %q' "$@" >>"$SI/cargo.log"; printf '\n' >>"$SI/cargo.log"
@@ -129,8 +129,8 @@ class RootTests(unittest.TestCase):
     def test_a_run_where_every_program_passes_ends_well_and_leaves_no_file(self):
         code, out, err = self.go()
         self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("4 test programs with 12 tests passed as root", out)
-        self.assertEqual(len(self.log("ran.log").splitlines()), 4)
+        self.assertIn("5 test programs with 15 tests passed as root", out)
+        self.assertEqual(len(self.log("ran.log").splitlines()), len(CRATES))
         self.assertEqual(self.left(), [])
         self.assertEqual(self.log("sudo.log"), "", "already root: sudo is not called")
 
@@ -225,7 +225,7 @@ class RootTests(unittest.TestCase):
                                UNRELATED="x")
         self.assertEqual(code, 0, out)
         runs = [line for line in self.log("sudo.log").splitlines() if line.startswith("sudo -n env ")]
-        self.assertEqual(len(runs), 4, runs)
+        self.assertEqual(len(runs), len(CRATES), runs)
         for name in ("CARGO_NET_OFFLINE=true", "RUSTFLAGS=-Dwarnings", "OM_MLX_ROOT=/mlx",
                      f"CARGO_TARGET_DIR={self.si}/target"):
             self.assertIn(name, runs[0])

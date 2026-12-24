@@ -38,9 +38,9 @@
 
 #![cfg(unix)]
 
-use om_jail::private::{
-    append_own, hide_from_other_processes, keep, keep_again, keep_empty, own, user, would_keep,
-    Kept, NotKept,
+use om_private::{
+    append_own, hide_from_other_processes, hold, keep, keep_again, keep_empty, own, user,
+    would_keep, Kept, Lost, NotKept,
 };
 use std::fs;
 use std::io::Write;
@@ -1070,4 +1070,132 @@ fn only_root_inverse(case: &str) {
         "NOT CHECKED (root): {case}; root reads every process. Run this test as an ordinary \
          user to check it."
     );
+}
+
+/// What a run holds from its start. A command opens the directory and takes
+/// its owner's right to enter the one above, so nothing can be asked by name:
+/// the directory is closed all the same, through what is held, and the answer
+/// says that the name is lost. By name alone it stayed open to other accounts
+/// (final review, 2026-12-24, J-12).
+#[test]
+fn a_held_directory_is_closed_also_when_its_name_cannot_be_looked_at() {
+    let top = fresh("held");
+    let dir = top.join("record");
+    let (mut held, kept) = hold(&dir).unwrap();
+    assert_eq!((held.dir(), kept), (dir.as_path(), Kept::Made));
+    assert_eq!(held.keep_again(), Ok(Kept::Stood));
+    for left in [0o777, 0o1777, 0o077, 0o000] {
+        set(&dir, left);
+        set(&top, 0o077);
+        let answer = held.keep_again();
+        set(&top, 0o755);
+        assert_eq!(mode(&dir), 0o700, "{left:o}");
+        if capable() {
+            // Root enters whatever the mode says, and finds that every
+            // account can write the directory above.
+            only_root_inverse("a held directory whose owner cannot enter the one above it");
+        }
+        match answer {
+            Err(Lost::Name { was_open, why }) => {
+                assert!(was_open, "{left:o}");
+                let says = if capable() {
+                    "can be changed by another account"
+                } else {
+                    "Permission denied"
+                };
+                assert!(why.contains(says), "{left:o}: {why}");
+            }
+            other => panic!("{left:o}: {other:?}"),
+        }
+    }
+    // With the directory above whole again the same hold answers as before.
+    assert_eq!(held.keep_again(), Ok(Kept::Stood));
+    set(&dir, 0o755);
+    assert_eq!(held.keep_again(), Ok(Kept::Closed));
+    assert_eq!(mode(&dir), 0o700);
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// A directory that a command moved away is closed where it stands now, and
+/// what stands at the name is not taken for it.
+#[test]
+fn a_held_directory_that_was_moved_is_closed_where_it_stands() {
+    let top = fresh("moved");
+    let (dir, away) = (top.join("record"), top.join("away"));
+    let (mut held, _) = hold(&dir).unwrap();
+
+    // Moved, with another directory of this account's put at the name.
+    set(&dir, 0o755);
+    fs::rename(&dir, &away).unwrap();
+    made(&dir, 0o755);
+    match held.keep_again() {
+        Err(Lost::Name { was_open, why }) => {
+            assert!(was_open);
+            assert!(why.contains("holds another directory"), "{why}");
+        }
+        other => panic!("another directory was taken for the held one: {other:?}"),
+    }
+    assert_eq!((mode(&away), mode(&dir)), (0o700, 0o700));
+
+    // Moved, with nothing at the name: a new one is made there and held.
+    fs::remove_dir(&dir).unwrap();
+    set(&away, 0o755);
+    assert_eq!(held.keep_again(), Ok(Kept::Made));
+    assert_eq!((mode(&away), mode(&dir)), (0o700, 0o700));
+    assert_eq!(held.keep_again(), Ok(Kept::Stood));
+    set(&dir, 0o777);
+    assert_eq!(held.keep_again(), Ok(Kept::Closed));
+
+    // A link at the name is not followed, and the held one is closed.
+    set(&dir, 0o755);
+    set(&away, 0o755);
+    let held_now = top.join("held-now");
+    fs::rename(&dir, &held_now).unwrap();
+    symlink(&away, &dir).unwrap();
+    match held.keep_again() {
+        Err(Lost::Name {
+            was_open: true,
+            why,
+        }) => assert!(why.contains("is a link"), "{why}"),
+        other => panic!("a link was taken for the held directory: {other:?}"),
+    }
+    assert_eq!((mode(&held_now), mode(&away)), (0o700, 0o755));
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// A hold starts under the rules of `keep`, and no program inherits it.
+#[test]
+fn a_hold_starts_as_keep_does_and_no_program_inherits_it() {
+    let top = fresh("hold");
+    let open = top.join("open");
+    made(&open, 0o755);
+    let (_held, kept) = hold(&open).unwrap();
+    assert_eq!((kept, mode(&open)), (Kept::Closed, 0o700));
+    let link = top.join("link");
+    symlink(&open, &link).unwrap();
+    assert!(hold(&link).unwrap_err().contains("is a link"));
+    let shared = top.join("shared");
+    made(&shared, 0o1777);
+    assert!(hold(&shared).unwrap_err().contains("sticky bit"));
+    assert_eq!(mode(&shared), 0o1777);
+
+    if fs::metadata("/proc/self/fd").is_err() {
+        eprintln!(
+            "NOT CHECKED (machine): what a program inherits. This system has no /proc/self/fd."
+        );
+        return;
+    }
+    let lists = |of: &str| {
+        let out = Command::new("ls").args(["-l", of]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let name = open.display().to_string();
+    let mine = fs::read_dir("/proc/self/fd").unwrap().flatten();
+    assert!(
+        mine.into_iter()
+            .any(|e| fs::read_link(e.path()).is_ok_and(|to| to == open)),
+        "this process does not hold {name}, so the next line shows nothing"
+    );
+    assert!(!lists("/proc/self/fd").contains(&name));
+    fs::remove_dir_all(&top).unwrap();
 }

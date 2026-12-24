@@ -2224,14 +2224,14 @@ fn d2_verify(
 
 /// Second review, finding SP-9: before anything else (the arguments, a
 /// thread, a child) this process's memory and environment are closed to the
-/// other processes of its user ([`om_jail::private::hide_from_other_processes`]).
+/// other processes of its user ([`om_private::hide_from_other_processes`]).
 /// The server holds the sign-in token (`--auth-token-env`) and, as a relay,
 /// the upstream key (`--api-key-env`) in its environment; without this any
 /// process of the same user reads them from `/proc/PID/environ`. It is not
 /// a boundary against root. A system that refuses ends the start; one that
 /// has no such switch is served as before, and nothing is said.
 fn main() -> ExitCode {
-    if let Err(why) = om_jail::private::hide_from_other_processes() {
+    if let Err(why) = om_private::hide_from_other_processes() {
         eprintln!("om-server: {why}");
         return ExitCode::from(1);
     }

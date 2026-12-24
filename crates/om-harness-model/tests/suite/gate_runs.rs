@@ -789,7 +789,7 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     let folders = lines_with(&text, "run-folder");
     assert_eq!(folders.len(), 2, "{text}");
     assert!(
-        folders[0].starts_with("run-folder of C0-off/t1: NOT closed to other accounts: ")
+        folders[0].starts_with("run-folder of C0-off/t1: closed to other accounts (mode 0700), but its name is not safe to use: ")
             && folders[0].contains("can be written by every account (mode 777, no sticky bit)"),
         "{text}"
     );
@@ -801,8 +801,9 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     let first_run = std::fs::read_to_string(out.join("C0-off/t1/run.txt")).unwrap();
     assert_eq!(lines_with(&first_run, "run-folder").len(), 1, "{first_run}");
     assert!(
-        lines_with(&first_run, "run-folder")[0]
-            .starts_with("run-folder: NOT closed to other accounts: "),
+        lines_with(&first_run, "run-folder")[0].starts_with(
+            "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: "
+        ),
         "{first_run}"
     );
     let second_run = std::fs::read_to_string(out.join("C0-off/t2/run.txt")).unwrap();

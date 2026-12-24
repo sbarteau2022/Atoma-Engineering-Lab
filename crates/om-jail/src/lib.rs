@@ -130,7 +130,6 @@
 
 #![deny(unsafe_code)]
 
-pub mod private;
 pub mod tree;
 
 use std::path::{Path, PathBuf};

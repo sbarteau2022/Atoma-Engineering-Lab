@@ -738,8 +738,13 @@ fn the_second_jail_has_its_own_identity_and_closes_what_its_names_say() {
     assert_eq!(ended, Ended::Exited(0));
     // What this process holds decides whether there is a control: uid 0 in
     // a container started with every capability dropped holds none either.
-    let own = std::fs::read_to_string("/proc/self/status").unwrap();
-    let own = own
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    // `Uid:` names the real user, then the one the process acts as.
+    let acts_as_root = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .is_some_and(|ids| ids.split_whitespace().nth(1) == Some("0"));
+    let own = status
         .lines()
         .find(|line| line.starts_with("CapEff:"))
         .map(|line| format!("{line}\n").into_bytes());
@@ -748,7 +753,7 @@ fn the_second_jail_has_its_own_identity_and_closes_what_its_names_say() {
             held, none,
             "the first jail's command holds no capability, and this process holds some"
         );
-    } else if om_harness::jail::private::user() == Some(0) {
+    } else if acts_as_root {
         eprintln!(
             "NOT CHECKED (machine): the first jail's command keeps capabilities, the control \
              of the second jail's empty set. This process is uid 0 and holds no capability (a \

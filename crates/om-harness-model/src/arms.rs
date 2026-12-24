@@ -382,7 +382,7 @@ fn per_million(passed: u32, tokens: u64) -> String {
 }
 
 /// The folder of the run of `name` in `cell`, made closed or checked
-/// ([`om_jail::private::keep`]). Second review, finding HV2-5: the command
+/// ([`om_private::keep`]). Second review, finding HV2-5: the command
 /// that starts a run makes the run's folder, before a task's start state is
 /// copied into it and before the run begins. Made by the copy it had the
 /// umask's mode, and every run would record that its folder had stood open.
@@ -399,7 +399,7 @@ pub(crate) fn run_folder_of(
 ) -> Result<PathBuf, String> {
     folder.before_a_run()?;
     let dir = folder.out().join(cell).join(name);
-    om_jail::private::keep(&dir)?;
+    folder.run(&dir)?;
     Ok(dir)
 }
 
@@ -486,7 +486,7 @@ pub(crate) fn run_cell(
                     // check of the stopped run's folder found is said
                     // beside the fault.
                     let (dir, name) = place(i);
-                    let line = crate::record_lines::child_folder_at_the_end(&dir, &name);
+                    let line = folder.stopped(&dir, &name);
                     if !line.is_empty() {
                         why = format!("{why}; {}", line.trim_end());
                     }
@@ -729,7 +729,7 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
     // output, and is this account's own closed directory before the first.
     crate::dispatch::new_or_empty(&req.out, "arms")?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
-    let folder = folder.insert(CommandFolder::taken(&out));
+    let folder = folder.insert(CommandFolder::taken(&out)?);
     fs::create_dir_all(out.join("tasks"))
         .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     // Second review, finding HV2-8: each run holds the credential the

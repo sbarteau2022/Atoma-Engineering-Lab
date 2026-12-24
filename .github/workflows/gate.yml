@@ -247,7 +247,7 @@ jobs:
       # so. A case this machine cannot show at all (a kernel before Landlock 6, a missing tool) is listed at the
       # end of the step and raised as a warning on the run's summary.
       - name: The jail, private folder and token tests that need root, as root
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-jail') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness') || contains(fromJSON(needs.scope.outputs.crates), 'om-server') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-jail') || contains(fromJSON(needs.scope.outputs.crates), 'om-private') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness') || contains(fromJSON(needs.scope.outputs.crates), 'om-server') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
         env:
           CRATES: ${{ needs.scope.outputs.crates }}
         run: bash scripts/ci/root_tests.sh

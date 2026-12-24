@@ -49,7 +49,7 @@ fn stderr(result: &Output) -> String {
 }
 
 fn root() -> bool {
-    om_jail::private::user() == Some(0)
+    om_private::user() == Some(0)
 }
 
 fn mode(path: &Path) -> u32 {
@@ -131,7 +131,7 @@ fn the_run_folder_is_closed_before_a_command_of_the_run_looks_at_it() {
         assert_eq!(mode(out), 0o700);
         assert_eq!(
             std::fs::metadata(out).unwrap().uid(),
-            om_jail::private::user().unwrap()
+            om_private::user().unwrap()
         );
         // An ordinary run's record says nothing of its folder. Second
         // review, finding HV2-5: a folder that stood open before the run is
@@ -337,6 +337,55 @@ fn a_sticky_bit_or_the_owner_s_rights_taken_away_is_undone_like_any_other_mode()
              Run this test as root to check it (scripts/ci/root_tests.sh)."
         );
     }
+}
+
+/// Final review, J-12. One command opened the run's folder and took the
+/// owner's right to enter the directory above it, so the end of the run could
+/// not look at the folder by its name and left it open to every account. The
+/// run holds its folder from the start, closes it through what it holds, says
+/// that its name is lost, and ends in an error.
+#[test]
+fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
+    let dir = TempDir::new("folder-name-taken");
+    let task = task_file(&dir);
+    let above = dir.path().join("above");
+    std::fs::create_dir(&above).unwrap();
+    set(&above, 0o700);
+    let out = above.join("run");
+    let peer = Peer::start(&[
+        &shell("chmod 777 .. && chmod 077 ../..; echo rc=$?"),
+        "finish-call",
+    ]);
+    let result = record(&peer, &out, &task, &ARGS);
+    assert_eq!(mode(&above), 0o077, "the case was not made");
+    set(&above, 0o700);
+    assert_eq!(mode(&out), 0o700, "the folder was left open");
+    let said = refused(&result, 1);
+    let lost =
+        "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: ";
+    if root() {
+        // Root enters whatever the mode says: the record is whole, and what
+        // is wrong is that every account can write the directory above.
+        let text = run_txt(&out);
+        let lines = folder_lines(&text);
+        assert!(lines.len() == 2 && lines[0] == OPENED, "{text}");
+        assert!(lines[1].starts_with(lost), "{text}");
+        eprintln!(
+            "NOT CHECKED (root): an ordinary user's run cannot write its record under a \
+             directory it may not enter, and says the folder's lines on standard error. Run \
+             this test as an ordinary user to check it."
+        );
+    } else {
+        assert!(said.contains(&format!("om-loop: {OPENED}")), "{said}");
+        assert!(said.contains(&format!("om-loop: {lost}")), "{said}");
+        assert!(!out.join("run.txt").exists());
+    }
+
+    // The control: the same run with the directory above left alone is whole.
+    let out = above.join("control");
+    let peer = Peer::start(&[&shell("chmod 777 ..; echo rc=$?"), "finish-call"]);
+    ok(&record(&peer, &out, &task, &ARGS));
+    assert_eq!(folder_lines(&run_txt(&out)), [OPENED]);
 }
 
 /// Second review, finding HV2-1. A run that left in an error after its loop

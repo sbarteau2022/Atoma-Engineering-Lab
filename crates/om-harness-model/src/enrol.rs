@@ -560,11 +560,11 @@ pub fn enrol(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, String>
 /// HV2-12: it was made with the process's umask, and the atoms are a run's
 /// own content (its task, its causes, its result). It is now this account's
 /// own directory that no other account can enter
-/// ([`om_jail::private::keep_empty`]). The rule of before stands: the
+/// ([`om_private::keep_empty`]). The rule of before stands: the
 /// directory must be new, so a name anything stands at is refused before
 /// anything is changed there.
 fn new_folder(out: &Path) -> Result<(), String> {
-    use om_jail::private::NotKept;
+    use om_private::NotKept;
     let refused = |why: &str| {
         format!(
             "--out must be a new directory: {why} (dir={})",
@@ -576,7 +576,7 @@ fn new_folder(out: &Path) -> Result<(), String> {
             "something already stands at that name; name a directory that does not exist yet",
         ));
     }
-    match om_jail::private::keep_empty(out) {
+    match om_private::keep_empty(out) {
         Ok(_) => Ok(()),
         Err(NotKept::Holds) => Err(refused(
             "files were put in it while it was made; name another directory",

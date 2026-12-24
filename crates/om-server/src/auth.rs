@@ -693,7 +693,7 @@ pub fn head_path(log: &Path) -> PathBuf {
 
 /// The log's name without what makes its last part ambiguous: a trailing
 /// separator, or a trailing `.`. This is the name the shared rule opens
-/// ([`om_jail::private::append_own`]), so the gate looks at, opens and keeps
+/// ([`om_private::append_own`]), so the gate looks at, opens and keeps
 /// one and the same name (third review, finding R3-1). `auth-verify` takes
 /// the name it is given the same way, so the log a server wrote for
 /// `--auth-log FILE/` is checked under the name it was started with (fourth
@@ -729,7 +729,7 @@ fn stood_open(log: &Path, what: impl fmt::Display) -> OmError {
 /// too, not closed and taken: a mode closes a file only to those who open
 /// it afterwards, so an account that opened it earlier would read all that
 /// is written, and nothing would say so. What is not a regular file, and a
-/// file of another account, are left to [`om_jail::private::append_own`],
+/// file of another account, are left to [`om_private::append_own`],
 /// which refuses them unchanged.
 fn log_name_is_free(log: &Path) -> Result<(), OmError> {
     let Ok(named) = std::fs::symlink_metadata(log) else {
@@ -747,7 +747,7 @@ fn log_name_is_free(log: &Path) -> Result<(), OmError> {
     {
         use std::os::unix::fs::MetadataExt;
         let mode = named.mode() & 0o7777;
-        if mode & 0o077 != 0 && om_jail::private::user() == Some(named.uid()) {
+        if mode & 0o077 != 0 && om_private::user() == Some(named.uid()) {
             return Err(stood_open(
                 log,
                 format_args!("the file can be read or written by other accounts (mode {mode:04o})"),
@@ -757,7 +757,7 @@ fn log_name_is_free(log: &Path) -> Result<(), OmError> {
     Ok(())
 }
 
-/// Opens the log as this account's own file ([`om_jail::private::append_own`]:
+/// Opens the log as this account's own file ([`om_private::append_own`]:
 /// no link, no device, no second name, no file of another account) and
 /// refuses one that rule had to close (second review, finding SP-4).
 /// [`log_name_is_free`] refuses such a file before it is touched, so this
@@ -767,8 +767,8 @@ fn log_name_is_free(log: &Path) -> Result<(), OmError> {
 /// answers `Kept::Closed` only for a file that shows no right for other
 /// accounts (third review, finding R3-9).
 fn open_own_log(log: &Path) -> Result<File, OmError> {
-    use om_jail::private::Kept;
-    match om_jail::private::append_own(log).map_err(refused)? {
+    use om_private::Kept;
+    match om_private::append_own(log).map_err(refused)? {
         (file, Kept::Made | Kept::Stood) => Ok(file),
         (_, Kept::Closed) => Err(stood_open(
             log,
@@ -802,7 +802,7 @@ impl Gate {
             ));
         }
         // Third review, finding R3-1. The name is taken once, the way the
-        // shared rule takes it ([`om_jail::private::append_own`] opens the
+        // shared rule takes it ([`om_private::append_own`] opens the
         // name without a trailing separator), and that one name is the
         // head's, the one looked at, the one opened and the one the gate
         // keeps. With the name as given, `FILE/` passed both looks below
@@ -2277,7 +2277,7 @@ mod tests {
         let e = Gate::open(token_policy(), &first).unwrap_err().to_string();
         assert!(e.contains("a second name"), "{e}");
         assert_eq!(std::fs::read(&first).unwrap(), b"");
-        if om_jail::private::user() == Some(0) {
+        if om_private::user() == Some(0) {
             for open in [0o600, 0o666] {
                 let theirs = dir.0.join(format!("theirs-{open:o}.log"));
                 std::fs::write(&theirs, b"").unwrap();

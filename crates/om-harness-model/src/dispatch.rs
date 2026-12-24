@@ -1495,7 +1495,7 @@ fn run_children(
                 // made closed here, before the copy is put in it. Made by
                 // the copy it had the umask's mode, and every child would
                 // record that its folder had stood open.
-                om_jail::private::keep(&dir.join("run"))?;
+                folder.run(&dir.join("run"))?;
                 let work = dir.join("run").join("work");
                 s.copy = Some(copy_tree(
                     &judge.out.join("base"),
@@ -1561,8 +1561,7 @@ fn run_children(
                     // check of the stopped child's folder found is said
                     // beside the fault.
                     let rel = format!("slices/{}/run", slices[r.index].name());
-                    let line =
-                        crate::record_lines::child_folder_at_the_end(&judge.out.join(&rel), &rel);
+                    let line = folder.stopped(&judge.out.join(&rel), &rel);
                     if !line.is_empty() {
                         why = format!("{why}; {}", line.trim_end());
                     }
@@ -1694,13 +1693,13 @@ struct Start {
 /// the children's output into OUT, and made it with the process's umask:
 /// only each child's own run folder was closed, by the child. OUT is now
 /// this account's own directory that no other account can enter
-/// ([`om_jail::private::keep_empty`]), made closed or closed before the
+/// ([`om_private::keep_empty`]), made closed or closed before the
 /// first write. A link at the name, another account's directory and a shared
 /// (sticky) one are refused, and so is one that holds anything, before its
 /// mode is touched and again once it is closed.
 pub(crate) fn new_or_empty(out: &Path, what: &str) -> Result<(), String> {
-    use om_jail::private::NotKept;
-    match om_jail::private::keep_empty(out) {
+    use om_private::NotKept;
+    match om_private::keep_empty(out) {
         Ok(_) => Ok(()),
         Err(NotKept::Holds) => Err(format!(
             "{} already holds files; {what} writes to a new or empty directory",
@@ -1771,7 +1770,7 @@ fn dispatch_in(
         // The record is the first thing written: OUT is closed before it.
         new_or_empty(&req.out, "a dispatch")?;
         let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
-        *slot = Some(CommandFolder::taken(&out));
+        *slot = Some(CommandFolder::taken(&out)?);
         crate::govern::open_record(&req.out, claim)?;
     }
     // Packet COORD-3: the children's coordination is held to the rules a
@@ -1884,11 +1883,14 @@ fn dispatch_in(
     // directory (finding HC-2). A governed dispatch closed it above and
     // holds its record there.
     match &req.govern {
-        Some(_) => drop(om_jail::private::keep(&req.out)?),
+        Some(_) => drop(om_private::keep(&req.out)?),
         None => new_or_empty(&req.out, "a dispatch")?,
     }
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
-    let kept = slot.get_or_insert_with(|| CommandFolder::taken(&out));
+    let kept = match slot {
+        Some(kept) => kept,
+        None => slot.insert(CommandFolder::taken(&out)?),
+    };
     // Second review, finding HV2-8: each child holds the credential the
     // template names, and each child's own warning goes to a file under
     // OUT. The dispatcher says it once, where the operator reads, and keeps

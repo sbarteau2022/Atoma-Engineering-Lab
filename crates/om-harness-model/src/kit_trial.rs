@@ -497,7 +497,7 @@ fn trial_in(
     // output, and is this account's own closed directory before the first.
     crate::dispatch::new_or_empty(&req.out, "a trial")?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
-    let folder = folder.insert(CommandFolder::taken(&out));
+    let folder = folder.insert(CommandFolder::taken(&out)?);
     fs::create_dir_all(out.join("tasks"))
         .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     for t in &set.tasks {

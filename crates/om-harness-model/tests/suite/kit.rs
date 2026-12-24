@@ -301,7 +301,7 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, version: u8) -> PathB
     if eventful {
         assert_eq!(folder.len(), 3, "{receipt}");
         assert!(
-            folder[0].starts_with("run-folder of baseline/t1-1: NOT closed to other accounts: ")
+            folder[0].starts_with("run-folder of baseline/t1-1: closed to other accounts (mode 0700), but its name is not safe to use: ")
                 && folder[0].contains("can be written by every account (mode 777, no sticky bit)"),
             "{receipt}"
         );
@@ -342,7 +342,7 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, version: u8) -> PathB
         let own = with(&run_txt, "run-folder");
         if eventful && arm == "baseline" {
             assert!(
-                own.len() == 1 && own[0].starts_with("run-folder: NOT closed to other accounts: "),
+                own.len() == 1 && own[0].starts_with("run-folder: closed to other accounts (mode 0700), but its name is not safe to use: "),
                 "{arm}: {run_txt}"
             );
         } else {

@@ -275,13 +275,13 @@ impl CoordRun {
     /// Second review, finding HV2-12: the spool holds what the run proposes
     /// and what it is answered, and the bus made it with the process's
     /// umask. It is made or closed here as this account's own directory
-    /// that no other account can enter ([`om_jail::private::keep`]), before
+    /// that no other account can enter ([`om_private::keep`]), before
     /// it is handed to the bus: a link at the name, another account's
     /// directory and a shared (sticky) one are refused. A dispatcher, its
     /// children and the arms runner are one account, so the spool they
     /// share stays theirs.
     pub fn endpoint(&self) -> Result<SpoolEndpoint, String> {
-        om_jail::private::keep(&self.spool).map_err(|why| format!("--coord-spool {why}"))?;
+        om_private::keep(&self.spool).map_err(|why| format!("--coord-spool {why}"))?;
         SpoolEndpoint::open(&self.spool, &self.policy.agent)
             .map_err(|e| format!("--coord-spool {}: {e}", self.spool.display()))
     }

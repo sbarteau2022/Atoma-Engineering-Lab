@@ -1023,7 +1023,7 @@ mod tests {
         // user has the root directory's parent of everything, `/`, which
         // holds something and is refused for that first, so there the
         // owner's rule is shown by om-jail's own tests.
-        if om_jail::private::user() == Some(0) {
+        if om_private::user() == Some(0) {
             let theirs = base.join("theirs");
             std::fs::create_dir(&theirs).unwrap();
             std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1175,7 +1175,7 @@ mod tests {
         unchanged();
         // Another account's file among this account's own. Only root can
         // make one.
-        if om_jail::private::user() == Some(0) {
+        if om_private::user() == Some(0) {
             let theirs = folder("theirs");
             std::fs::write(theirs.join("0606.snap"), b"this account's own").unwrap();
             std::fs::write(theirs.join("0707.snap"), b"another account's").unwrap();
@@ -1241,7 +1241,7 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("0707.snap"), b"an earlier point").unwrap();
         set(&dir, 0o300);
-        if om_jail::private::user() == Some(0) {
+        if om_private::user() == Some(0) {
             eprintln!(
                 "NOT CHECKED (root): a folder of restore points that its owner cannot list \
                  (mode 0300) is refused as a folder that cannot be listed, and one its owner \
