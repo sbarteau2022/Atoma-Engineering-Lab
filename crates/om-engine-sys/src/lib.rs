@@ -795,6 +795,12 @@ mod engine_build_tests {
         assert!(args.lines().any(|a| a.starts_with("-O")), "{args}");
         assert!(args.lines().any(|a| a == "-std=c++20"), "{args}");
         assert!(!args.contains(env!("CARGO_MANIFEST_DIR")), "{args}");
+        // A debug build checks libstdc++'s bounds whatever its opt-level; a release build does not.
+        assert_eq!(
+            args.contains("-D_GLIBCXX_ASSERTIONS"),
+            cfg!(debug_assertions),
+            "{args}"
+        );
         assert_eq!(args.contains("RT_HAVE_MLX_EXECUTOR"), cfg!(feature = "mlx"));
         assert_eq!(part("mlx/version.h").is_some(), cfg!(feature = "mlx"));
     }

@@ -1,7 +1,7 @@
 """JSON as the MCP edge of `om-loop` writes it: canonical compact form.
 
 Provenance: written in this repository (2026-12-20) for the shared PR-HAR-1
-adapter, after `crates/om-harness-mcp/src/json.rs` (`canonical`,
+adapter, after `crates/om-json/src/lib.rs` (`canonical`,
 `write_string`); no code is carried. The canonical form has no whitespace,
 object members sorted by the UTF-8 bytes of their keys, numbers exactly as
 written (1.0 and 1 stay different), and strings escaped as write_string

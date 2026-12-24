@@ -112,7 +112,7 @@ impl SpanId {
 
     /// Lower-case hexadecimal, 64 characters.
     pub fn to_hex(&self) -> String {
-        self.0.iter().map(|b| format!("{b:02x}")).collect()
+        crate::digest::hex(&self.0)
     }
 }
 
