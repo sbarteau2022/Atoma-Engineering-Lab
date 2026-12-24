@@ -196,6 +196,7 @@ fn each_gate_refuses_its_case_and_nothing_changes() {
             "[0] read exited with code 4",
         ),
         (one(&[], vec![read("echo ' '")]), "printed nothing"),
+        (one(&[], vec![read("yes '' | head -1")]), "printed nothing"),
         (one(&[], vec![read("false | cat")]), "exited with code 1"),
         (one(&[], vec![read("kill -9 $$")]), "ended by a signal"),
         (one(&[], vec![read("cat n.txt; echo x > n.txt")]), "code 1"),
@@ -257,6 +258,10 @@ fn each_gate_refuses_its_case_and_nothing_changes() {
             with(vec![fix(), check("exit 9", &[])]),
             "[1] check exited with code 9",
         ),
+        (
+            with(vec![fix(), check("yes | head -1 | wc -l", &["1"])]),
+            "[1] check exited with code 141: a program was ended by writing",
+        ),
         // the solution
         (
             one(all, vec![fix(), check("cat n.txt", &["one"])]),
@@ -290,6 +295,13 @@ fn each_gate_refuses_its_case_and_nothing_changes() {
         assert!(report.contains(says), "{plan}\nwants {says}\n{report}");
         assert_eq!(b.tree(), before, "{plan}");
     }
+    // `head` cuts what a read prints, and the next step runs.
+    let (passed, report) = b.call(one(
+        &[],
+        vec![read("yes line | head -2"), read("cat n.txt")],
+    ));
+    assert!(passed, "{report}");
+    assert!(report.contains("line\nline\n"), "{report}");
     // The cases' own fix is one that passes.
     let (passed, report) = b.call(with(vec![fix()]));
     assert!(passed, "{report}");

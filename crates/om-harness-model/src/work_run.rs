@@ -67,7 +67,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Hashed first in the runner's identity.
-pub const RUNNER_SCHEME: &str = "om-loop work runner v2";
+pub const RUNNER_SCHEME: &str = "om-loop work runner v3";
 /// The largest workspace a change plan copies, in bytes of its files.
 pub const MAX_COPY: u64 = 512 << 20;
 /// Most bytes a script may write to its output.
@@ -76,6 +76,20 @@ pub const MAX_OUTPUT: u64 = 1 << 20;
 pub const MAX_REPORT: usize = 15_000;
 /// Most paths a line of a report names.
 const MAX_PATHS: usize = 12;
+
+/// The code of a script under `pipefail` when a program in a pipe was ended
+/// by writing to a reader that had stopped: 128 and SIGPIPE.
+const PIPE_CLOSED: i32 = 141;
+
+fn exited(code: i32) -> String {
+    let why = match code {
+        PIPE_CLOSED => {
+            ": a program was ended by writing to a pipe whose reader had stopped, as `head` does"
+        }
+        _ => "",
+    };
+    format!("exited with code {code}{why}")
+}
 
 /// Runs before every script: its errors go where its output goes, and it
 /// starts in the workspace.
@@ -680,7 +694,7 @@ impl Call<'_> {
 
     // ------------------------------------------------------------ the gates
 
-    /// `read`: exits 0 and prints something.
+    /// `read`: exits 0, or [`PIPE_CLOSED`], and prints something.
     fn look(&self, s: usize, run: &str, lane: &mut Lane) -> Result<Did, Fault> {
         let dir = self.dir.join(format!("solution-{s}"));
         if lane.own.is_none() {
@@ -698,9 +712,13 @@ impl Call<'_> {
             read.push(self.on.out.join("kit-draft"));
         }
         let mut did = self.script(&dir, &self.work, read, Vec::new(), run, lane)?;
+        if did.exit == Some(PIPE_CLOSED) {
+            did.end = End::Passed;
+            did.why.clear();
+        }
         if did.end == End::Passed && did.output.trim_ascii().is_empty() {
             did.end = End::Failed;
-            did.why = "exited with code 0 and printed nothing".to_string();
+            did.why = "printed nothing".to_string();
         }
         Ok(did)
     }
@@ -916,7 +934,7 @@ impl Call<'_> {
             (0, Some(text)) => format!("exited with code 0 and did not print {text:?}"),
             (0, None) if changed.is_empty() => String::new(),
             (0, None) => format!("changed {}, which is in scope", paths(&changed)),
-            _ => format!("exited with code {exit}"),
+            _ => exited(exit),
         };
         Did {
             end: match why.is_empty() {
@@ -1032,7 +1050,7 @@ impl Call<'_> {
         lane.left = lane.left.saturating_sub(started.elapsed());
         let (end, why) = match ran.ended {
             Ended::Exited(0) => (End::Passed, String::new()),
-            Ended::Exited(code) => (End::Failed, format!("exited with code {code}")),
+            Ended::Exited(code) => (End::Failed, exited(code)),
             Ended::TimedOut => (End::TimedOut, out_of_time),
             Ended::OutputLimit => {
                 let why = format!("wrote more than {MAX_OUTPUT} bytes and was stopped");

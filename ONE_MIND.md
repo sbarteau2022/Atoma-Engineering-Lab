@@ -5872,7 +5872,7 @@ A plan is one of two classes, by its steps. **Look**: reads and checks, scope em
 | Step | Where it runs | Gate |
 |---|---|---|
 | any | - | Before anything runs, the call typechecks |
-| `read` | the workspace, read-only to it (it may also read `../plan`, the record of the calls so far) | exits 0; prints something |
+| `read` | the workspace, read-only to it (it may also read `../plan`, the record of the calls so far) | exits 0, or 141 when `head` closed the pipe on it (`find … \| head -50` under `pipefail`); prints something |
 | `edit` | the solution's own copy, made by the harness, no process, through a new file put in the place of the old | no component of the path is a link; `find` occurs exactly once (or, for a new file, the file does not exist) |
 | `change` | the solution's own copy | exits 0; changes at least one file in scope; makes no link in scope |
 | `check` | a clean copy: the start, with what the solution has changed in scope and nothing else. Checks that follow each other share one | exits 0; prints every text of `expect`; changes or removes nothing in scope that was there when the copy was made |

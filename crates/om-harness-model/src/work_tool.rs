@@ -31,7 +31,7 @@ pub const SYSTEM_OPENING: &str = "You are a careful assistant working in a scrat
 pub const RULES: &str = "\
 A plan looks, or it changes files. A plan that looks has only read and check steps and an empty scope; every solution runs and you see what each prints. Look first: an edit's `find` must be text you have seen.
 A plan that changes files has 1 to 4 solutions to the same task, best first, and its scope names every file or directory it may change. Each solution works in its own copy of the workspace and stops at its first step that does not pass. The first solution that passes is put in place; if none does, the workspace stays as it was.
-- read passes when it exits 0 and prints something. It cannot change the workspace.
+- read passes when it exits 0 and prints something; its output may be cut with head. It cannot change the workspace.
 - edit passes when `find` occurs exactly once in the file. An empty `find` makes a new file.
 - change passes when it exits 0 and changes a file in scope. What it changes outside scope is dropped.
 - check passes when it exits 0 and prints every text of `expect`. It runs in a clean copy that holds only what the solution changed in scope, and must not change that. Let it print everything: a check whose output is cut by a last tail, head or grep is refused. A report shows the start and the end of a long output, and ../plan/N/S.T.out holds all of it (plan N, solution S, step T).
