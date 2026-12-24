@@ -10,6 +10,9 @@
 //! the regulator log bind each other: the last `Governed` receipt is the
 //! regulator log's head.
 //!
+//! Provenance: written in this repository (2026-12-24, packet GOV-2). No
+//! source file is carried; it drives om-regulator's own `decide` and `replay`.
+//!
 //! What the verdict is, said plainly: every option's cost is its tokens
 //! only, as the harness measured them (the request as it stands; a reset's
 //! report at its budget; recalled text at the harness's bytes per token),
