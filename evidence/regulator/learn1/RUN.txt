@@ -1,0 +1,13 @@
+PR-REG-LEARN-1 stage 1 run (ONE_MIND §6), frozen 2026-12-23 by the night review (evidence/review/pr-reg-learn-1-freeze.txt).
+Run 2026-12-23 ~13:05Z by thread "Show the regulator learns from history", an author of neither the block nor the runner.
+Commit: main 8bf83774 (after PR 198 regulator audit fixes and PR 199 om-ir split).
+Machine: cloud container, Linux x86_64, 4 cores, rustc 1.97.0. Counted replay: nothing timed, no model run.
+Block digest recomputed before the run: 6c44653ee3e7c7ed58d6a6099a64a842e2ff18026af1b0445009dec18a47c09b, equal to its entry in preregistrations.freeze.
+Checked before the run: since the freeze commit 9412579 the runner changed only in import paths (om-ir split) and
+`Regulator::with_learning(...).expect("seed")` (it now returns Result); om-regulator src changes are the R15 audit fixes
+(uneven-seed refusal, decide binds an EFE option's I and E[N] to the acting belief, Learning passed in place of a slice)
+and moves of types; no change to the leak, tempering, candidate set, scoring or acting rule. Cost table, beta, corpora,
+split and pin are the frozen ones.
+Command: scripts/bench/update_rule.sh evidence/regulator/learn1/update_rule.out   (needs full git history; 2m42s)
+Reader:  python3 scripts/verify/update_rule_read.py evidence/regulator/learn1/update_rule.out > read.txt
+Second run: byte-identical output (sha256 7eb089bc...2c75 both runs).
