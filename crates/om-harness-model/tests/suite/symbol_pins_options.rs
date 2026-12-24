@@ -226,7 +226,7 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
     assert!(text.contains("replay: the same chain"), "{text}");
 
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    assert_eq!(&plan.encode()[12..14], &[15, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     assert!(plan.parts().policy.graph.unwrap().symbol_pins);
     let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
@@ -348,7 +348,7 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
         0,
     );
     let plan = LoopPlan::decode(&std::fs::read(plain.join("plan.bin")).unwrap()).unwrap();
-    assert_eq!(&plan.encode()[12..14], &[11, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     let text = std::fs::read_to_string(plain.join("run.txt")).unwrap();
     assert!(!text.contains("symbol_pin"), "{text}");
     let head = hex(&std::fs::read_to_string(plain.join("loop.head")).unwrap());

@@ -404,6 +404,7 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--hooks",
     "--legacy-history",
     "--pre-live-plan",
+    "--pre-typed-calls",
     "--pre-pipefail-shell",
     "--unjailed-shell",
     "--code",

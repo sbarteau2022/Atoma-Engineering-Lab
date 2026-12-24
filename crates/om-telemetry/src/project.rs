@@ -168,6 +168,7 @@ fn notice_name(role: NoticeRole) -> (&'static str, Option<i64>) {
         NoticeRole::Nudge(i) => ("nudge", Some(i64::from(i))),
         NoticeRole::Redesign(i) => ("redesign", Some(i64::from(i))),
         NoticeRole::Answer(i) => ("answer", Some(i64::from(i))),
+        NoticeRole::Untyped => ("untyped", None),
     }
 }
 

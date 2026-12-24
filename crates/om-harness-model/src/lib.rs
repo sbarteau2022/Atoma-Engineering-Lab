@@ -53,6 +53,7 @@
 //!   `Malformed`.
 
 pub mod arms;
+pub mod call_command;
 pub mod campaign;
 pub mod clock;
 pub mod code_command;

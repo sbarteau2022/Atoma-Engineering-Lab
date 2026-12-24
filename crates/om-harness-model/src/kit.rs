@@ -1,4 +1,4 @@
-//! `om-loop kit` (packet KIT-1, ONE_MIND.md §8.4.37): the agent's own
+//! `om-loop kit` (packet KIT-1, ONE_MIND.md §8.4.42): the agent's own
 //! skills and tools, which the agent writes, edits and updates, and which
 //! change only on an independent accept.
 //!

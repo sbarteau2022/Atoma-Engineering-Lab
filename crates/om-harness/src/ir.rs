@@ -1,6 +1,7 @@
 //! The harness's typed IR: plans, packets, judges and receipt bodies
 //! ([`harness`]), the agent loop's records ([`harness_loop`]), tool arguments
-//! ([`tool_args`]), the trace ([`trace`]) and the code graph and its ABI links
+//! ([`tool_args`]), the work plan a call of a work tool is ([`work_plan`]),
+//! the trace ([`trace`]) and the code graph and its ABI links
 //! ([`code_graph`], [`code_link`]). Plain data and its canonical bytes.
 //!
 //! Moved here from `om-ir` (2026-12-23) so that a change to the harness's
@@ -17,3 +18,4 @@ pub mod harness;
 pub mod harness_loop;
 pub mod tool_args;
 pub mod trace;
+pub mod work_plan;

@@ -1,4 +1,4 @@
-//! `om-loop kit trial` (packet KIT-2, ONE_MIND.md §8.4.37): a proposed kit
+//! `om-loop kit trial` (packet KIT-2, ONE_MIND.md §8.4.42): a proposed kit
 //! change proves itself against the baseline before it can land.
 //!
 //! ```text

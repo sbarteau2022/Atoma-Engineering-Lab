@@ -30,7 +30,7 @@
 //!                [--turns FILE] [--text-yields] [--legacy-history]
 //!                [--no-builtin-tools [--pre-wall-read-plan]]
 //!                [--code [--code-max-seams N]]
-//!                [--summary-grace-seconds N] [--pre-live-plan]
+//!                [--summary-grace-seconds N] [--pre-live-plan] [--pre-typed-calls]
 //!                [--pre-pipefail-shell]
 //!                [--library URL --library-collection NAME [--key-env NAME]
 //!                 [--ca FILE] [--library-hits N] [--library-bytes N]
@@ -568,6 +568,26 @@
 //!   every retry wait not bound by the wall, and the repeat notice the fixed
 //!   instruction, given again at every third repeat.
 //!
+//! # Typed calls (packet KIT-3)
+//!
+//! Not opt-in either: every plan this command builds without an option that
+//! asks for an older one is version 20 (`RunPolicy::typed_calls`). A call that
+//! does not pass its type is not a call: a name no tool has, arguments that
+//! are not one strict JSON object, a member that is missing, unknown, of the
+//! wrong type or out of range. It is not run and not counted, no later
+//! request holds it or a result of it, and after the reply's results the
+//! model is told which call it was, which member did not fit and what was
+//! expected there, that nothing ran, and to send the whole call again. A
+//! reply with no typed call is idle, and three idle replies in a row end the
+//! run. The log keeps the refusal and the store the reply, so a replay is
+//! exact. `run.txt` counts them apart from the calls that were made.
+//!
+//! - `--pre-typed-calls`: the plan of before, byte for byte: a malformed call
+//!   stays in the history with its refusal as its result. `--legacy-history`,
+//!   `--pre-live-plan` and `--pre-wall-read-plan` ask for plans older still.
+//! - `om-loop call check FILE` says of each line of FILE whether it is a work
+//!   plan, as the loop decides it (`om_harness_model::call_command`).
+//!
 //! # Manifests and slices (packet CTX-3)
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
@@ -588,8 +608,8 @@
 //! one the options above make, and `run.txt` holds no line about it.
 //!
 //! - `--coord-agent NAME --coord-spool DIR` (each needs the other) and
-//!   `--coord-wait-ms N` (required with them, 0 ..= 86400000): the plan is
-//!   version 19 (`om_harness::ir::harness_loop::CoordPolicy`) and declares the tool
+//!   `--coord-wait-ms N` (required with them, 0 ..= 86400000): the plan has
+//!   a coordination policy (`om_harness::ir::harness_loop::CoordPolicy`) and declares the tool
 //!   `propose` (`approach`, `why`, optional `ask_kind` and `ask_text`). The
 //!   run's bus is the spool endpoint of NAME under DIR
 //!   (`om_harness::coord::SpoolEndpoint`: `DIR/NAME/up`, `down` and `tap`,
@@ -790,6 +810,10 @@ struct Args {
     /// before a model failure closes the run (plan version 18). True under
     /// `--no-builtin-tools` without `--pre-wall-read-plan`.
     read_before_end: bool,
+    /// Packet KIT-3: a call that does not pass its type is no call (plan
+    /// version 20), unless `--pre-typed-calls` or another option for an
+    /// older plan asks for the plan of before.
+    typed_calls: bool,
     /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
     /// before, with no prefix-stable policy.
     legacy_history: bool,
@@ -1041,6 +1065,7 @@ fn parse_args() -> Result<Args, String> {
     let mut hooks = false;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
+    let mut pre_typed_calls = false;
     let mut pre_pipefail_shell = false;
     let mut unjailed_shell = false;
     let mut unsupervised_shell = false;
@@ -1195,6 +1220,7 @@ fn parse_args() -> Result<Args, String> {
             "--hooks" => hooks = true,
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
+            "--pre-typed-calls" => pre_typed_calls = true,
             "--pre-pipefail-shell" => pre_pipefail_shell = true,
             "--unjailed-shell" => unjailed_shell = true,
             "--unsupervised-shell" => unsupervised_shell = true,
@@ -1696,6 +1722,8 @@ fn parse_args() -> Result<Args, String> {
         slice,
         turns,
         text_yields,
+        // Each option for an older plan asks for a plan before this one.
+        typed_calls: !(pre_typed_calls || legacy_history || pre_live_plan || pre_wall_read_plan),
         no_builtin_tools,
         pre_pipefail_shell,
         unjailed_shell,
@@ -2349,6 +2377,7 @@ fn plan_for(
         }
     }
     let policy = RunPolicy {
+        typed_calls: args.typed_calls,
         library,
         hooks: args.hooks,
         phases,
@@ -2691,6 +2720,28 @@ fn model_end_lines(plan: &LoopPlan) -> String {
     }
     "model_end: the run control is read before a model failure closes the run (plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed (--pre-wall-read-plan gives the plan of before, version 17)\n"
         .to_string()
+}
+
+/// Packet KIT-3: the `run.txt` line of the calls that did not pass their
+/// types, which `tool_calls` does not count. Empty for a plan whose calls are
+/// not typed.
+fn untyped_line(plan: &LoopPlan, log: &LoopLog) -> String {
+    if !plan.parts().policy.typed_calls {
+        return String::new();
+    }
+    let untyped = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(&t.calls),
+            _ => None,
+        })
+        .flatten()
+        .filter(|c| c.disposition.is_untyped())
+        .count();
+    format!(
+        "untyped_calls: {untyped} (calls that did not pass their type: not run, not counted in tool_calls, in no later request)\n"
+    )
 }
 
 /// Packet HAR-LATE: one `run.txt` line for each tool the plan offers from a
@@ -3224,6 +3275,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("outcome: {:?}\n", run.outcome));
     text.push_str(&format!("turns: {}\n", run.turns));
     text.push_str(&format!("tool_calls: {}\n", run.tool_calls));
+    text.push_str(&untyped_line(&plan, &run.log));
     text.push_str(&format!("tokens_reported: {}\n", run.tokens));
     text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
     text.push_str(&format!("log_head: {head}\n"));
@@ -3375,6 +3427,11 @@ fn main() -> ExitCode {
         Some("kit") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::kit::kit_command(&rest);
+        }
+        // Packet KIT-3: a work call's type, checked with no run.
+        Some("call") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::call_command::call_command(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {

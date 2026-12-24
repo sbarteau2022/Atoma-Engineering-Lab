@@ -22,8 +22,10 @@ dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 src_lines = 700
 dependents = ["om-regulator", "om-server", "om-torus"]
 
+# 62700 to 63600, packet KIT-3 (ONE_MIND.md §8.4.43): the work plan's type and the gate that keeps a malformed call out
+# of a run. The loop, its replay and its checker decide with them, so they cannot sit in om-harness-model.
 [om-harness]
-src_lines = 62700
+src_lines = 63600
 dependents = ["om-code", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-telemetry"]
 
 [om-ir]

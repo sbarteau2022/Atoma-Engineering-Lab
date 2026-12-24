@@ -272,7 +272,7 @@ fn param(name: &str, ty: ParamType, required: bool) -> ParamDecl {
     }
 }
 
-fn offer(name: &str, params: Vec<ParamDecl>) -> ToolOffer {
+pub fn offer(name: &str, params: Vec<ParamDecl>) -> ToolOffer {
     ToolOffer {
         name: name.as_bytes().to_vec(),
         description: format!("the {name} tool").into_bytes(),

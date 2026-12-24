@@ -207,6 +207,15 @@ jobs:
           PACKAGES: ${{ needs.scope.outputs.packages }}
         run: cargo test $PACKAGES
 
+      # Packet KIT-3 (ONE_MIND.md 8.4.43): the pinned TypeScript 7.1 beta
+      # compiler and the loop's own type gate give one corpus of work calls
+      # the same verdicts, over the TypeScript generated from the Rust types.
+      - name: TypeScript 7.1 beta and the Rust gate agree on the work call's type
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
+        run: |
+          cargo build --package om-harness-model --bin om-loop
+          python3 -I -B scripts/checks/ts_types.py target/debug/om-loop
+
       - name: om-freeze verify
         run: cargo run --quiet --package om-freeze -- verify
 
