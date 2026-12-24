@@ -31,9 +31,9 @@
 //! wait's error.
 
 use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
-use crate::agent::ports::BusPort;
-use crate::agent::{LoopLog, LoopReceipt};
-use crate::digest::sha256;
+use om_harness::agent::ports::BusPort;
+use om_harness::agent::{LoopLog, LoopReceipt};
+use om_harness::digest::sha256;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cell::RefCell;
