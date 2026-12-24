@@ -121,7 +121,7 @@ public:
     uint64_t snapshot_floats() const override { return snapshot_floats_; }
 
     void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
-                 const EmbedPool&, ExecOutput& out) override {
+                 ExecOutput& out) override {
         const size_t n = plan.seqs.size();
         if (plan.cu_seqlens.size() != n + 1)
             fail(RT_INVALID_ARGUMENT, Diag("reference executor: plan.cu_seqlens has the wrong length")
@@ -606,10 +606,11 @@ void validate_model(const rt_model_desc& m) {
             uses_tppe |= L.position_scheme == RT_POS_TPPE;
             if (L.kv_source >= 0) {
                 const uint32_t src = uint32_t(L.kv_source);
-                if (src >= i || !is_attention(m.layers[src].kind) || m.layers[src].kv_source != -1 ||
-                    m.layers[src].kv_heads != L.kv_heads || m.layers[src].head_dim != L.head_dim)
-                    fail(RT_INVALID_ARGUMENT,
-                         "kv_source must be an earlier KV-owning attention layer with the same KV geometry" + at);
+                if (src >= i || m.layers[src].kv_source != -1 ||
+                    m.layers[src].kv_heads != L.kv_heads || m.layers[src].head_dim != L.head_dim ||
+                    m.layers[src].kind != L.kind || m.layers[src].window != L.window)
+                    fail(RT_INVALID_ARGUMENT, "kv_source must be an earlier KV-owning attention layer of the same kind, "
+                                              "window and KV geometry" + at);
             } else if (L.kv_source != -1) {
                 fail(RT_INVALID_ARGUMENT, "kv_source must be -1 or a layer index" + at);
             }

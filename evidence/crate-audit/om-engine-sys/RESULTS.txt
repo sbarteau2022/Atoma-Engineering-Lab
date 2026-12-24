@@ -47,10 +47,11 @@ S4  The processor, not the GPU, limits the next speed-up: HOLDS as written (stat
     the 2% that would have dropped it. The gap is the driver's work between steps and belongs to om-core and om-drive.
     Deviation: om-server refuses CUDA for the same reason as in S3, so the steps were driven by om-drive's step stream with
     the step profile on.
-    The 8-row slowdown of crate 2's check E3 is explained. MLX 0.32.5 sends a quantized product of 8 rows or more to
-    another kernel on GPUs older than sm_80 (backend/cuda/quantized/quantized.cpp, lines 129 to 145), and that kernel takes
-    each row of a batch in turn: every weight shape takes 9 to 15 times as long at 8 rows as at 4, norms and
-    convolutions do not. Handed over seven rows at a time the output head takes 23 ms instead of 171 at 8 rows, and every
-    row then has the bits it has alone (esy11-sevens-t4.txt). That is fix ESY-11.
+    The 8-row slowdown of crate 2's check E3, which ran stock MLX, is explained. MLX 0.32.5 sends a quantized product of 8
+    rows or more to another kernel on GPUs older than sm_80 (backend/cuda/quantized/quantized.cpp, lines 129 to 145), and
+    that kernel takes each row of a batch in turn: every weight shape takes 9 to 15 times as long at 8 rows as at 4, norms
+    and convolutions do not. Our executor already hands over at most seven (library_rows, 00e042f9): the output head then
+    takes 23 ms instead of 171 at 8 rows, and every row has the bits it has alone (esy11-sevens-t4.txt). So no fix is
+    made here; the first draft of ESY-11 had missed that code.
 
 Not measured: Metal. GPU time used: about 0.25 h of the 0.5 h planned.

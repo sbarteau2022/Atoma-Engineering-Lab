@@ -324,6 +324,7 @@ RT_TEST(invalid_model_descs) {
         {"kv_source forward", [](rt_model_desc&, rt_layer_desc* l) { l[1].kv_source = 3; }},
         {"kv_source recurrent", [](rt_model_desc&, rt_layer_desc* l) { l[3].kv_source = 2; }},
         {"kv_source geometry", [](rt_model_desc&, rt_layer_desc* l) { l[3].kv_source = 0; l[3].head_dim = 4; l[3].rope_dims = 4; l[3].rope_freq_dims = 4; }},
+        {"kv_source kind", [](rt_model_desc&, rt_layer_desc* l) { l[3].kv_source = 0; l[3].kind = RT_LAYER_SLIDING_ATTENTION; l[3].window = 4; }},
         {"tppe without desc", [](rt_model_desc&, rt_layer_desc* l) { l[0].position_scheme = RT_POS_TPPE; }},
         {"rope odd dims", [](rt_model_desc&, rt_layer_desc* l) { l[0].rope_dims = 7; }},
         {"half split overflow", [](rt_model_desc&, rt_layer_desc* l) { l[0].rope_layout = RT_ROPE_HALF_SPLIT; l[0].rope_split = 6; }},

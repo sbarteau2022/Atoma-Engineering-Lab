@@ -45,7 +45,7 @@ use crate::http::{self, HttpError, Url};
 use crate::wire;
 use om_harness::ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
 use om_harness::{sha256, ModelError, ModelPort};
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use om_ir::lane::Lane;
 use om_json as json;
 use std::time::Duration;
@@ -72,20 +72,7 @@ pub const RECORD_HEADER: &str = "x-om-record";
 /// exchange keeps the bytes, and a sealed run records the absence).
 pub fn served_at_of(record: Option<&str>, ticket: Option<&str>) -> Option<(Digest32, u64)> {
     let ticket = ticket?.trim().parse::<u64>().ok()?;
-    let hex = record?.trim().as_bytes();
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (k, pair) in hex.chunks(2).enumerate() {
-        let digit = |c: u8| match c {
-            b'0'..=b'9' => Some(c - b'0'),
-            b'a'..=b'f' => Some(c - b'a' + 10),
-            _ => None,
-        };
-        out[k] = digit(pair[0])? << 4 | digit(pair[1])?;
-    }
-    let record = Digest32(out);
+    let record = Digest32(unhex(record?.trim())?);
     (record != Digest32::ZERO).then_some((record, ticket))
 }
 

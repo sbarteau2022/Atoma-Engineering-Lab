@@ -240,6 +240,11 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         Requirement::Unsigned,
     ));
     assert!(e.contains("ends inside a field"), "{e}");
+    // A second spelling of the same head: a digest has one, in lowercase.
+    let head = std::fs::read_to_string(out.join("loop.head")).unwrap();
+    std::fs::write(out.join("loop.head"), head.to_ascii_uppercase()).unwrap();
+    let e = refused(LoopRun::open(&out).map(|_| ()));
+    assert!(e.contains("64 lowercase hex digits"), "{e}");
     // An edited admission log on the server side.
     let edge = run_dir.join(om_server::edge_log::FILE_EDGE_LOG);
     let mut log = std::fs::read(&edge).unwrap();

@@ -11,7 +11,7 @@ calls="${1:-20000}"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 flags=(-std=c++20 -O1 -g -fsanitize=thread -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests)
-engine=(rt_engine rt_sha256 rt_plan_validator rt_page_pool rt_content_tag rt_snapshot_store rt_embed_pool
+engine=(rt_engine rt_sha256 rt_plan_validator rt_page_pool rt_content_tag rt_snapshot_store
         rt_attention_reference rt_reference_executor rt_position)
 mains=(test_pools test_engine test_completion shadow)
 mkdir "$out/tests"

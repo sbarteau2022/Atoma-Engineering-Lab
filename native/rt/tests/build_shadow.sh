@@ -7,7 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="$1"
 rt="${2:-$here/..}"
 shift; [ $# -gt 0 ] && shift
-src=(rt_engine rt_sha256 rt_plan_validator rt_page_pool rt_content_tag rt_snapshot_store rt_embed_pool
+src=(rt_engine rt_sha256 rt_plan_validator rt_page_pool rt_content_tag rt_snapshot_store
      rt_attention_reference rt_reference_executor rt_position)
 flags=(-std=c++20 -O1 -g -Wall -Wextra -Werror -Wno-error=array-bounds -Wno-error=stringop-overflow -pthread "-I$rt" "-I$here")
 link=()

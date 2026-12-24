@@ -132,8 +132,8 @@ typedef struct rt_error {
  *   rope_split + rope_dims/2 <= head_dim; INTERLEAVED: rope_split == 0 and
  *   rope_dims <= head_dim; rope_freq_dims > 0; ROPE needs rope_theta finite > 0.
  *   kv_source == -1, or the index of an earlier attention layer with
- *   kv_source == -1 and the same kv_heads and head_dim (that layer's pages
- *   are read; this layer writes none).
+ *   kv_source == -1 and the same kind, window, kv_heads and head_dim (that
+ *   layer's pages are read; this layer writes none).
  * GATED_DELTA / MAMBA2: state_bytes > 0 and a multiple of 4; every attention
  *   and rope field 0; kv_source == -1.
  * MLP_ONLY: mlp_kind DENSE or MOE; every other field 0; kv_source == -1.
@@ -250,7 +250,7 @@ typedef struct rt_embed_ref {
     uint32_t generation; /* 0 = invalid */
 } rt_embed_ref; /* 8 bytes */
 
-/* Continuous input rows for part of one sequence's query this step (ABI v3). */
+/* Continuous input rows for part of a query. Part of the plan's layout only: a plan holds none. */
 typedef struct rt_embed_span {
     uint32_t query_offset; /* first query row, 0-based within this step's query */
     uint32_t rows;         /* rows taken from the embed buffer instead of token_table */
@@ -289,7 +289,7 @@ typedef struct rt_sample_spec {
  * RT_SEQ_RELAY in `flags` names its one query token as "the token this
  * engine sampled for the same seq_id in the step it ran immediately before
  * this one". Its slot in plan.tokens must be 0 (a placeholder), query_len 1,
- * draft_count 0, embed_count 0, context_len > 0. When the step starts, the
+ * draft_count 0, context_len > 0. When the step starts, the
  * engine takes the token from the previous step's output, requires that step
  * to have ended the sequence at exactly this context_len with status RT_OK,
  * writes it into its copy of the plan and clears the flag. The receipt hashes
@@ -320,8 +320,8 @@ typedef struct rt_seq_plan {
                               after the final norm, widened to float32: vocab_size + hidden_size floats. Refused
                               with drafts and with RT_SEQ_RELAY. */
     uint32_t reserved;     /* must be 0 */
-    uint32_t embed_offset; /* into plan.embed_spans (ABI v3) */
-    uint32_t embed_count;
+    uint32_t embed_offset; /* must be 0 */
+    uint32_t embed_count;  /* must be 0 */
 } rt_seq_plan; /* 96 bytes */
 
 typedef struct rt_step_plan {
@@ -337,8 +337,8 @@ typedef struct rt_step_plan {
     uint32_t block_table_len;
     uint32_t draft_token_count;
     const uint32_t* draft_tokens;
-    const rt_embed_span* embed_spans; /* embed_span_count entries (ABI v3) */
-    uint32_t embed_span_count;
+    const rt_embed_span* embed_spans; /* not read */
+    uint32_t embed_span_count; /* must be 0 */
     uint32_t reserved_v3;             /* must be 0 */
 } rt_step_plan; /* 88 bytes */
 
@@ -563,7 +563,7 @@ typedef struct rt_mlx_settings {
  *
  * Refused by name (RT_UNSUPPORTED) until a preregistered parity run covers
  * it: a model with MoE layers (at this call), and a sequence step with draft
- * tokens, embed spans or seeded sampling (in that sequence's result). */
+ * tokens or seeded sampling (in that sequence's result). */
 rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_desc* weights,
                                 const rt_mlx_settings* settings, const rt_pool_desc* pool,
                                 rt_complete_fn on_complete, void* ctx, rt_error* err);
@@ -617,24 +617,6 @@ rt_engine* rt_engine_create_mlx_conv(const rt_model_desc* model, const rt_weight
                                      const rt_weight_conventions* conventions,
                                      const rt_mlx_settings* settings, const rt_pool_desc* pool,
                                      rt_complete_fn on_complete, void* ctx, rt_error* err);
-
-/* ---- GPU-resident embedding pool (additive; VisionFeatureCache) --------
- * rt_embed_ref follows the same pinning and stale-reference rules as
- * rt_page_ref. Each slot holds up to [max_rows, model.hidden_size] float32
- * embeddings on-device; host rt_embed_write() or a vision tower writes once
- * and StepPlans pin handles via rt_submit_with_embeds() only while in flight. */
-int32_t rt_embed_pool_init(rt_engine* engine, uint32_t slot_count, uint32_t max_rows, rt_error* err);
-int32_t rt_embed_alloc(rt_engine* engine, uint32_t count, rt_embed_ref* out, rt_error* err);
-int32_t rt_embed_free(rt_engine* engine, const rt_embed_ref* embeds, uint32_t count, rt_error* err);
-int32_t rt_embed_write(rt_engine* engine, rt_embed_ref embed, uint32_t rows, const float* in,
-                       uint64_t floats, rt_error* err);
-int32_t rt_embed_read(rt_engine* engine, rt_embed_ref embed, uint32_t rows, float* out,
-                      uint64_t floats, rt_error* err);
-int32_t rt_embed_stats_get(const rt_engine* engine, uint32_t* slot_count, uint32_t* max_rows,
-                           uint32_t* free_count, uint32_t* pinned_count, rt_error* err);
-int32_t rt_submit_with_embeds(rt_engine* engine, const rt_step_plan* plan,
-                              const rt_embed_ref* embeds, uint32_t embed_count,
-                              uint64_t* ticket, rt_error* err);
 
 /* ---- One Mind additions (intake IR-A-ENG-01), additive to ABI v3 ---------
  * Nothing above this line changed: every v3 struct keeps its size and every
@@ -961,7 +943,7 @@ int32_t rt_engine_step_program_get(const rt_engine* engine, uint32_t* mode, uint
  * bfloat16 or float32: rt_page_read/write, rt_snapshot_read/write and
  * rt_kv_slot_get are RT_UNSUPPORTED (the raw calls copy the bytes as they
  * are). FX-5a serves one sequence at a time, token by token, greedy only; a
- * draft, an embed span, emit_logits, an MoE layer, the step program and the
+ * draft, emit_logits, an MoE layer, the step program and the
  * overlapped step are RT_UNSUPPORTED by name. */
 #define RT_MATH_FIXED 3u
 int32_t rt_engine_set_math(rt_engine* engine, uint32_t mode, rt_error* err);
