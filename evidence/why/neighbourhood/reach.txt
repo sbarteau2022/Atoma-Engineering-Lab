@@ -5,6 +5,13 @@ on the two contracts BLOCK-1c and SEC-1.
 
 types 1041; files that write the name 5088; not among the places 465, 58 of them by the reach rule; places issued 40919; files left out and counted 45888
 
+AFTER REVIEW R15 (2026-12-24). The question below was too narrow: it looks at files that WRITE
+the type's name, and a caller through `&dyn Trait` writes the trait's. The rule left those out
+(evidence/why/contract/traits.txt has the count and the mended rule). With the mended rule, on
+the same tree: not among the places 464, the same 58 by the rule; places issued 43,601; files
+left out and counted 41,081. The figures here also skip names of under 7 characters and type
+aliases, which this text did not say. The program beside this is the one of the second run.
+
 Read by hand, line by line (the author; no second reader):
 - narrowed, 58 lines: every one is another thing of the same name. The scheduler's own
   PageRef, SeqPlan and RefusalKind; tokio's and std's Builder; proc_macro2's TokenStream;

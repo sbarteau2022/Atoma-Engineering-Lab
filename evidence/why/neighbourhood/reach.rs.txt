@@ -77,11 +77,11 @@ fn main() {
             touched: vec![(at[0].clone(), name.clone())],
             ..Ask::default()
         };
-        let Ok((c, left_out)) = issue(&code, &ask) else {
+        let Ok(c) = issue(&code, &ask) else {
             continue;
         };
         types += 1;
-        dropped += left_out.untied;
+        dropped += c.untied as usize;
         kept += c.places.len();
         let named = [(at[0].clone().into_bytes(), name.clone().into_bytes())];
         let floor = code.seams(&named).unwrap();

@@ -33,9 +33,12 @@ fn a_finished_run_names_what_the_next_contract_must_answer() {
     // A session of four user turns, each asked about by the calls after it.
     let node = |n: &str| format!("context {}:{n}", head.trim());
     assert_eq!(
-        lines[2..],
+        lines[2..7],
         ["goal", "user:1", "user:2", "user:3", "user:4"].map(node)
     );
+    // Its finish passed one gate row, which nothing open leads to: said, and
+    // left to whoever issues.
+    assert_eq!(lines[7..], ["unreached gate:1"]);
     assert!(lines[0].ends_with("nodes 61 links 61"), "{}", lines[0]);
     assert!(
         lines[1].ends_with("reached 60: 53 calls and 2 file versions counted, the rest listed"),
@@ -44,10 +47,14 @@ fn a_finished_run_names_what_the_next_contract_must_answer() {
     );
     // The turns are reached by links and not by being there.
     let near = context(run.path(), 0).unwrap();
-    assert_eq!(near.lines().skip(2).collect::<Vec<_>>(), [node("goal")]);
+    let near: Vec<&str> = near.lines().skip(2).collect();
+    assert_eq!(near[0], node("goal"));
+    let unreached = ["unreached gate:1", "unreached user:1"];
+    assert_eq!(near[1..3], unreached);
+    assert_eq!(near.len(), 6);
     assert_eq!(context(run.path(), 4).unwrap(), text, "one run, one text");
     // Each line is one that `om-code contract issue --context` can carry.
-    for l in &lines[2..] {
+    for l in &lines[2..7] {
         assert!(l.is_ascii() && !l.contains("  "), "{l:?}");
     }
 }
@@ -65,4 +72,32 @@ fn a_run_whose_chain_does_not_hold_names_nothing() {
     let bare = copy("m1/harness/three-step");
     fs::remove_dir_all(bare.path().join("store")).unwrap();
     assert!(context(bare.path(), 4).unwrap_err().contains("no store"));
+}
+
+/// Review R15 F13: a run that was cut short says so, though no node holds it.
+#[test]
+fn what_a_run_left_unfinished_is_in_its_context() {
+    let of = |run: &str| {
+        let run = copy(run);
+        let head = fs::read_to_string(run.path().join("loop.head")).unwrap();
+        let text = context(run.path(), 4).unwrap();
+        let lines = text.lines().skip(2);
+        lines
+            .map(|l| l.replace(head.trim(), "RUN"))
+            .collect::<Vec<_>>()
+    };
+    let live = "review/relay-live/records";
+    assert_eq!(
+        of(&format!("{live}/beam-T2-r2/run")),
+        [
+            "context RUN:goal",
+            "context RUN:gate:1",
+            "context RUN:open:finish-not-accepted:1",
+            "context RUN:open:closed-without-finish:timebudget",
+        ]
+    );
+    assert_eq!(
+        of(&format!("{live}/beam-T1/run"))[1..],
+        ["context RUN:open:closed-without-finish:modelfailed"]
+    );
 }

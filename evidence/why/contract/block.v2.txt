@@ -1,0 +1,34 @@
+om-contract v2
+packet BLOCK-1c
+base 960d9468
+graph 087f2a5e20be769eff43525e2440a42d501293012eb2edb7634a1c8f866c0954
+may-leave 0
+unresolved 212
+untied 428
+touch crates/om-torus/src/block.rs <impl BlockKernel>::q_line
+touch crates/om-torus/src/block.rs <impl BlockKernel>::start
+touch crates/om-torus/src/block.rs <impl BlockKernel>::start_q
+touch crates/om-torus/src/block.rs <impl BlockRunning>::push
+touch crates/om-torus/src/block.rs <impl BlockRunning>::readout
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::push
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::readout_q
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::sums
+touch crates/om-torus/src/block.rs BlockRunning
+touch crates/om-torus/src/block.rs BlockRunningQ
+place caller file crates/om-torus/src/block.rs - -
+place caller use crates/om-torus/src/block.rs 334:12349-12361 <impl BlockRunning>
+place caller use crates/om-torus/src/block.rs 433:15702-15715 <impl BlockRunningQ>
+place caller use crates/om-torus/src/block.rs 1580:64341-64354,1581:64372-64385,1582:64402-64415,1584:64442-64455,1593:64769-64782 tests::add_scaled
+place caller use crates/om-torus/src/block.rs 1490:60436-60449 tests::without_the_floor_rule_reversal_leaves_the_hull
+place caller use crates/om-torus/tests/block_vectors.rs 13:626-639 -
+place caller use crates/om-torus/tests/block_vectors.rs 126:4643-4656 dump
+place dependency refers_to crates/om-ir/src/q32.rs 13:447-486 <impl Q32_31>::ONE
+place dependency refers_to crates/om-ir/src/q32.rs 12:411-442 <impl Q32_31>::ZERO
+place dependency refers_to crates/om-ir/src/q32.rs 5:160-391 Q32_31
+place dependency calls crates/om-torus/src/kernel.rs 302:9165-9295 add
+place dependency calls crates/om-torus/src/kernel.rs 306:9297-9588 mul
+place dependency calls crates/om-torus/src/kernel.rs 294:8892-9163 q
+context evidence/review/block-1-R15.txt
+context evidence/review/block-1-R15-second.txt
+context PR-BLOCK-1
+end

@@ -35,8 +35,8 @@ use crate::manifest::read_workspace;
 use crate::seams::{enum_seams, method_floor, symbol_seams, Seam, SeamClass as GraphClass};
 use crate::{c_family_enabled, classify, facts_digest, line_of_starts, FileClass};
 use om_harness::agent::code::{
-    method_names, outside_digest_of, CodePort, CodeRefusal, CodeSeam, FileFact, FileLevel,
-    SeamClass, SymbolFact,
+    last_name, method_names, outside_digest_of, parent_name, CodePort, CodeRefusal, CodeSeam,
+    FileFact, FileLevel, SeamClass, SymbolFact,
 };
 use om_harness::agent::workspace::file_key;
 use om_harness::ir::code_graph::{ParseStatus, SymbolKind};
@@ -77,6 +77,29 @@ impl std::fmt::Display for BuildError {
 }
 
 impl std::error::Error for BuildError {}
+
+/// `Port` of `<impl a::Port<X> for T>`: the last word of the trait's path.
+fn trait_of_impl(name: &[u8]) -> Option<&[u8]> {
+    // Its own part of the name: a `::` inside the brackets separates nothing.
+    let own = parent_name(name).map_or(name, |p| &name[p.len() + 2..]);
+    let inner = own.strip_prefix(b"<impl ")?;
+    let mut depth = 0i32;
+    let mut end = None;
+    for (i, b) in inner.iter().enumerate() {
+        match b {
+            b'<' => depth += 1,
+            b'>' => depth -= 1,
+            b' ' if depth == 0 && inner[i..].starts_with(b" for ") => {
+                end = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let path = &inner[..end?];
+    let path = &path[..path.iter().position(|b| *b == b'<').unwrap_or(path.len())];
+    Some(last_name(path))
+}
 
 impl LinkedCode {
     /// Every file of the graph, by path.
@@ -132,13 +155,18 @@ impl LinkedCode {
     /// only on a value of its type, and gets such a value only from an item
     /// that names the type, or from one that names that item, and so on; so a
     /// file that no chain of links ties to a changed file is left out, and
-    /// counted. The same holds of a trait's method: calling it needs the trait
-    /// or a type that has it. The floor also
-    /// lists every file that writes a changed name where the graph could not
-    /// follow it (`main`, `run`, `Command`); such a file is left out when no
-    /// chain of links leads from its crate to the crate of the change: nothing
-    /// can name an item of a binary from outside it. What this leans on: a name inside a macro the graph did not look into, or one it could
-    /// not resolve, makes no link, so a file tied by those alone is left out.
+    /// counted. A method a trait asks for is also called on `&dyn Trait` and
+    /// on `T: Trait` by files that never name the type, so for one the chain
+    /// starts from the trait's own file too. The floor also lists every file
+    /// that writes a changed name where the graph could not follow it
+    /// (`main`, `run`, `Command`); such a file is left out when no chain of
+    /// links leads from its crate to the crate of the change: nothing can name
+    /// an item of a binary from outside it.
+    ///
+    /// What this leans on: a name inside a macro the graph did not look into,
+    /// or one it could not resolve, makes no link, so a file tied by those
+    /// alone is left out; and so is a caller through a trait of another
+    /// workspace (`Iterator`, `Drop`), which has no file here.
     pub fn seams_of(
         &self,
         changed: &[(Vec<u8>, Vec<u8>)],
@@ -369,6 +397,18 @@ impl LinkedCode {
             .iter()
             .filter_map(|(path, _)| self.files.get(path)?.unit)
             .collect();
+        let traits: BTreeSet<&[u8]> = changed
+            .iter()
+            .filter_map(|(_, name)| trait_of_impl(parent_name(name)?))
+            .collect();
+        next.extend(
+            self.all
+                .iter()
+                .filter(|(_, name, kind)| {
+                    *kind == SymbolKind::Trait && traits.contains(last_name(name))
+                })
+                .filter_map(|(path, _, _)| self.files.get(path)?.unit),
+        );
         let mut out: BTreeSet<u32> = next.iter().copied().collect();
         while let Some(u) = next.pop() {
             for v in users.get(&u).into_iter().flatten() {

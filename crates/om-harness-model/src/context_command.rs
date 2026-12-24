@@ -13,9 +13,13 @@
 //! from what the run left open (the seeds of a reset) to depth N (default 4),
 //! and prints one `context` line for each node reached: the lines
 //! `om-code contract issue --context` takes, `RUN:` in front of the node's own
-//! reference so that two runs do not share a name. Calls and file versions
-//! are counted and not listed: a call is what an attempt is made of, and a
-//! file is the code graph's half of the contract.
+//! reference so that two runs do not share a name. What the record proves is
+//! unfinished and has no node of its own (the run was cut short, a finish was
+//! not accepted, a call has no result) gets a `context` line too, `RUN:open:`
+//! and what it is. Calls and file versions are counted and not listed: a call
+//! is what an attempt is made of, and a file is the code graph's half of the
+//! contract. A node of another kind that the walk did not reach is named in an
+//! `unreached` line, so that leaving it out is a choice somebody saw.
 //!
 //! It proves the chain and does not replay it (`om-loop mind enrol` does).
 //!
@@ -23,7 +27,7 @@
 //! from other repositories.
 
 use om_harness::agent::graph::{build, seeds, walk, Node};
-use om_harness::agent::sitrep;
+use om_harness::agent::sitrep::{self, OpenItem};
 use om_harness::ir::harness_loop::LoopPlan;
 use om_harness::{DirStore, LoopLog};
 use std::fmt::Write as _;
@@ -31,6 +35,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const DEPTH: u32 = 4;
+
+/// An outcome in one word: its name, without what it carries.
+fn word(outcome: &impl std::fmt::Debug) -> String {
+    let text = format!("{outcome:?}");
+    let end = text.find(|c: char| !c.is_alphanumeric());
+    text[..end.unwrap_or(text.len())].to_lowercase()
+}
 
 /// The text `om-loop context` prints for the run folder `run`.
 pub fn context(run: &Path, depth: u32) -> Result<String, String> {
@@ -63,6 +74,28 @@ pub fn context(run: &Path, depth: u32) -> Result<String, String> {
             _ => {
                 let _ = writeln!(lines, "context {head}:{}", n.reference());
             }
+        }
+    }
+    for item in &facts.open {
+        let what = match item {
+            OpenItem::NoOutcome { .. } => "no-outcome".to_string(),
+            OpenItem::CallWithoutResult { turn, call, .. } => {
+                format!("call-without-result:{turn}.{call}")
+            }
+            OpenItem::FinishNotAccepted { attempt, .. } => {
+                format!("finish-not-accepted:{attempt}")
+            }
+            OpenItem::ClosedWithoutFinish { outcome, .. } => {
+                format!("closed-without-finish:{}", word(outcome))
+            }
+            OpenItem::Stalled { attempts, .. } => format!("stalled-after:{attempts}"),
+        };
+        let _ = writeln!(lines, "context {head}:open:{what}");
+    }
+    for n in graph.nodes.iter().map(|n| &n.node) {
+        let counted = matches!(n, Node::Call { .. } | Node::File(_));
+        if !counted && !reached.contains(n) {
+            let _ = writeln!(lines, "unreached {}", n.reference());
         }
     }
     Ok(format!(

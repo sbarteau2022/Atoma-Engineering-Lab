@@ -30,5 +30,22 @@ What it says, and what it does not.
 - c2's sessions ask four scripted questions, and the second and third ask for callers and
   for dependencies. So on c2 the step IS the question. That the finding is found there says
   what to test and does not show it holds in work nobody scripted.
-- Section 5 of the output: given the relation, the phase alone adds 1.33 [0.95, 2.08], which
-  is not told apart from 1. The gain above is of the two together.
+- Section 5 of the output says that given the relation the phase adds 1.33 [0.95, 2.08], not
+  told apart from 1. That is asked of ANY LATER read, the target this packet rejects.
+
+CORRECTED AFTER REVIEW R15 (2026-12-24; the reviewer's programs relation.py.txt and
+recall.py.txt, run again here with the same output, relation.txt and recall.txt)
+- Asked of the SAME step, the phase given the relation reads 10.59 [3.10, and no upper end
+  that means anything], shuffled labels 1.24 [0.67, 2.44], none of 400 reaching it. It rests on
+  21 sessions, 19 of them with no contrary pair. So "which relation, and not which file" was
+  not shown. What is shown here: which relation, and perhaps more.
+- In recall the phase on top of the relation chosen by step is undecided: +4.9 points at 5
+  files [-2.4, +12.6].
+- The gain of choosing the relation by step, 4.8 points at 5 files, is gone at 10 files:
+  -0.1 [-4.6, +4.2].
+- The relations above are to the session's FIRST file. To the file in hand, the last one read,
+  step 1 is 87.2% callers and step 2 is 59.5% dependencies.
+- 148 "reads" in step 1 are 45 distinct files of a session, 116 in step 2 are 53. By distinct
+  files the shares are 41 of 45 and 46 of 53.
+- Power 43 of 60 is for a phase planted in half of all reads. At 0.3 it is 18 of 60, and at
+  0.1 and 0.2 it is 4 of 60.
