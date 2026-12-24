@@ -1,0 +1,13 @@
+om-loop dispatch coord v1
+repeat-window 8
+repeat-count 3
+failing-streak 4
+grace-turns 3
+envelope none
+answerer rule
+redesign-bound 4
+wait-ms 30000
+on-silence own
+max-redesigns 2
+same-approach 2
+nudges off

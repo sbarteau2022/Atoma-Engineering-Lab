@@ -1,0 +1,1456 @@
+plan-r22: typed work plans, a gate for each kind of step, and approval before
+work (packets KIT-3 and PLAN-1, ONE_MIND.md §8.4.43). R22 card.
+
+Date: 2026-12-24. Author: the thread "Let agents improve their own skills".
+Under R15 the author does not certify this.
+
+Asked by the owner on 2026-12-23 (23:40Z, 23:43Z, 23:45Z) and 2026-12-24
+(00:16Z); his words are quoted in §8.4.43.
+
+Part 1 is what four readers found in published work and what a second agent
+corrected when it checked each claim at its source. arXiv pages were read
+through a paper index, because arxiv.org is blocked from the container this
+ran in. The CORRECTION is the reading the design uses; a claim marked held
+needed none. Part 2 is what three independent reviewers found wrong with the
+first design, read against the code at 5eb0e1b, and what was done about each.
+Nothing here was measured in this repository unless it says so.
+
+
+PART 1. PUBLISHED WORK
+
+[1] At an equal total token budget, splitting one deep run into several independent runs gives
+     little on software tasks. It only starts to help near a very large budget, and it helps newer
+     models less.
+     numbers: SWE-Bench Pro pass@1 0.673 -> pass@10 0.701 (+0.028); TerminalBench 0.657 -> 0.720
+     (+0.063). Width beats depth only near the cap: SWE-Bench Pro 23M-30M total tokens,
+     TerminalBench 5M-10M. Kendall tau of the gain against model release date: -0.33 (SWE-Bench
+     Pro), -0.73 (TerminalBench). Opus 4.6 had lower pass@10 than pass@1 at the cap on
+     TerminalBench.
+     source: How Inference Compute Shapes Frontier LLM Evaluation (2026-06-16)
+     https://arxiv.org/abs/2606.17930; read: full text
+     held: All numbers match Table 7 and section 3.3.2, and A.5.1 confirms that a task counts as
+     solved if any trajectory is right. Two limits. (1) The 23M-30M crossover, and so the 'below
+     roughly 20M tokens' rule, applies to SWE-Bench Pro only. On TerminalBench the crossover is
+     5M-10M. The token caps are 30M and 10M. (2) The paper calls the SWE-Bench Pro release-date
+     correlation (-0.33) the weakest of the five, and I saw no significance test for it. Access note
+     for all 12 verdicts: arxiv.org was blocked for direct fetch and page scraping ran out of
+     credits. I checked against in-body passages and current metadata from a paper index, not the
+     rendered arXiv pages.
+
+[2] A few attempts run in sequence, each steered by an executed check, beat eight blind samples at
+     about half the work. The part that matters is a two-tree check: the reproduction must fail on
+     the reverted tree and pass on the patched tree.
+     numbers: 264/500 (52.8%) vs 234/500 (46.8%) for the eight-sample control, using 132,697 vs
+     275,943 agent-steps (48.1%), 3.12 attempts per issue. Without the two-tree differential: 52.8
+     -> 47.4%. Without early stopping: steps per solve 503 -> 728 at unchanged resolution.
+     Self-verification: 184/500 (36.8%), below a single attempt at 189/500 (37.8%). Pinning the
+     location up front: 210/500 (42.0%), below blind retries at 213/500.
+     source: Teaching Agents to Code Reliably (2026-10-02) https://arxiv.org/abs/2610.03984; read:
+     full text
+     held: The numbers and the main claim hold. A closer equal-work baseline is independent retry:
+     221/500 (44.2%) at 130,564 steps, against 264/500 at 132,697. One inference in 'applies_how'
+     does not hold. The 210 vs 213 result does not show that committing to a plan early is worse. It
+     comes from 'Proactive Location Diversity', which pins each of up to four attempts to a
+     different pre-ranked site. The gap is 3 issues in 500 (0.6 points), and I found no significance
+     test. The two-tree ablation row (47.4%) also shows location pruning falling to 0, so that drop
+     is not purely the effect of the two-tree check.
+
+[3] How the winner is picked matters as much as N. Pairwise comparison combined with critic evidence
+     recovers most of the achievable gain, while plain LLM selectors get worse as N grows unless
+     duplicates and regression-breaking patches are removed first.
+     numbers: GPT-5.4 nano, k=8: single 67.0%, critic-comparator 76.4%, oracle best-of-8 79.0%
+     (78.3% of the oracle gain recovered). Comparator alone 75.8%; single-elimination bracket 74.6%.
+     Trae Agent (arXiv 2507.23370, 2025-07-31): on average 40% of candidates redundant or incorrect;
+     full system +5.57% over no pruning, +3.73% over no dedup, +3.42% over no regression tests.
+     source: Agentic Systems as Boosting Weak Reasoning Models (later retitled Inference-Time
+     Amplification of Weak Reasoning Models) (2026-05-13 (updated 2026-10-04))
+     https://arxiv.org/abs/2605.14163; read: full text
+     CORRECTED. CORRECTION: The nano figures are right: 67.0, 76.4, 79.0, 78.3% recovered, 75.8 and
+     74.6. Three fixes. (1) Trae does not say plain LLM selectors simply get worse as N grows. It
+     says the four baselines 'generally improve initially but subsequently decline'. (2) Trae's
+     +5.57%, +3.73% and +3.42% are relative gains, not percentage points. Recomputed from its Table
+     2, they are about +3.3, +2.3 and +2.1 points. (3) Critic evidence adds little: comparator alone
+     scores 75.8% and critic plus comparator 76.4%, which is 3 tasks in 500. Pairwise comparison
+     does most of the work. The source also words the remaining failures more carefully, as
+     finite-budget coverage failures 'including possible shared blind spots'.
+
+[4] 'First passing wins' is unsafe when the pass comes from the agent's own ordinary test. Many such
+     passes sit on wrong patches, and the agent rarely recovers later.
+     numbers: 25-34% of runs that passed a self-test did so on a failing patch, and only 2-6% of
+     those later reached a passing one. Stop at first self-test pass, change in resolution / change
+     in cost: +0.4/-23.9% (712 runs, derivation), -3.9/-31.1% (230, fresh tasks), -1.3/-27.3% (156,
+     new repos), -1.8/-30.5% (386, new runs). Same patch must pass twice: +0.7/-17.5%, -1.7/-23.1%,
+     -1.3/-17.6%, -1.0/-22.8%. Even when the right test module was run, 28% of passing patches
+     failed the hidden tests.
+     source: Done, But Still Working: Anytime Evaluation of When Coding Agents Should Stop
+     (2026-11-17) https://arxiv.org/abs/2611.22901; read: full text
+     CORRECTED. CORRECTION: The stop-rule table, the 25-34%, the 28% and the failed non-inferiority
+     test are right. The '2-6% of those' denominator is wrong. The paper compares '7-9% of the runs
+     that passed a self-test did so on a failing patch they later fixed' in SWE-agent with '2-6% in
+     mini-SWE-agent'. So 2-6% is a share of ALL runs that passed a self-test, not of the false
+     passes. Among false passes, that implies recovery of very roughly 6-24% (my calculation). The
+     -3.9 points on 230 fresh tasks (about 9 net runs lost) cannot fit the narrower reading, which
+     allows at most about 5. 'Rarely recovers later' is therefore overstated. The loss and saving
+     are also larger in the other scaffold: in SWE-agent, stopping at the first pass saved 59.9% of
+     cost for -5.4 points, so 'up to 3.9 points' covers mini-SWE-agent only.
+
+[5] 'Smallest patch wins' is a poor rule. Patch size is close to chance at spotting unneeded edits,
+     and much of the extra text in agent patches is tests and documentation.
+     numbers: Patch size predicts units outside the reference patch with AUROC 0.478, against 0.718
+     for a revert-and-retest flag. Extra edits on SWE-bench Verified: 61% tests, 13% documentation;
+     on DeepSWE most are code (58%). 11% of agent code units were unneeded, and 89% of those change
+     behaviour. Pruning with own plus regression tests finds 67.3% of the unneeded units at 46.3%
+     precision.
+     source: How Much Do Coding Agents Over-Edit, and Why? (2026-11-25)
+     https://arxiv.org/abs/2611.34875; read: full text
+     CORRECTED. CORRECTION: AUROC 0.478 is for UNIT size (the size of one edit block), not patch
+     size. The target is 'outside every function the developer patch touched', which is a proxy and
+     not a finding that the edit is unneeded. The authors list this hypothesis as not confirmed,
+     because the human-label stage was not done. At whole-patch level, size carries some signal:
+     Spearman 0.25 for lines relative to the developer patch, against 0.40 for the revert-and-retest
+     measure. The study covers resolved runs only, so it does not test 'smallest patch wins' as a
+     way to choose a correct candidate. That rule is untested here, not refuted. The other figures
+     are right: 61%, 13%, 58%, 11%, 89%, 67.3% and 46.3%. After that pruning, 89.1% of patches still
+     passed the task tests.
+
+[6] Generated tests help only if they are good. Weak ones make results worse than having no tests.
+     Tests should be written by a separate role, qualified on the clean buggy base, then frozen.
+     numbers: Repair agent with no tests 61.2%; with tests from a weak test agent 57.3%; with tests
+     from GPT-5.6-sol 65.3%; post-trained pair 72.6%. Test agent Base-to-Gold 22.2% -> 62.2% after
+     training. SWEPatchTest (arXiv 2610.18004, 2026-10-13; 619 tasks, 82,579 patches): best Joint
+     Validation Rate 9.21% (GPT-5.6-sol) despite 59.29% reproducing the reference transition; the
+     highest wrong-patch rejection, 88.57%, accepts only 50.20% of correct patches.
+     source: ExecCritic (2026-09-08) https://arxiv.org/abs/2609.09133; read: full text
+     CORRECTED. CORRECTION: All quoted numbers are right, but 72.6% should not be read as the effect
+     of better tests. The post-trained repair agent already scores 68.3% with no tests, so the
+     trained tests add 4.3 points to it, and 2.9 points to the base repair agent (61.2 to 64.1). The
+     authors say the total gain is not a compute-matched improvement. The separate-role,
+     qualify-then-freeze design is the paper's scaffold and argument. I found no ablation in the
+     passages that isolates it. The 50.20% acceptance of correct patches belongs to one
+     configuration (GPT-5.6-sol). Others are more balanced, for example Claude Opus 4.8 with 74.12%
+     wrong-patch rejection and 76.47% correct-patch acceptance.
+
+[7] Deployed gates often pass because a check did not run, and checks are skipped most often on the
+     broken outputs. Skipped, zero-collected and crashed must be separate results that block the
+     gate.
+     numbers: Runtime probes were skipped on 144 of 895 broken builds but 1 of 972 acceptable
+     builds, each recorded as a pass, which caps detection at about 84%. Of 13 validators, 2
+     separated good from bad after correction, 2 more were nominal only, 9 were indistinguishable
+     from zero (3 never fired). Silent Success (arXiv 2609.30307, 2026-09-23): a release gate passed
+     in 48 s with one subgate running 0 of 2 checks and another 6 of 8. arXiv 2606.18168
+     (2026-06-16): 80.2% of 86,156 agent-written test-file patches had weak or no explicit oracle
+     signal.
+     source: Hard-Gate Candidacy in a Deployed Validator Suite (2026-09-30)
+     https://arxiv.org/abs/2609.39037; read: full text
+     CORRECTED. CORRECTION: All numbers are right: 144/895, 1/972, about 84%, 2/2/9 with 3 never
+     fired, 48 s, 0 of 2, 6 of 8, 80.2% and 86.7%. The generalisation 'deployed gates often pass
+     because a check did not run' is not supported. The evidence is one deployment plus one
+     engineer's case study. The validator paper says its rates 'are not claimed to characterise
+     validator suites generally', and that its four skip runs may overlap. What it shows is that in
+     one harness 16.1% of broken builds had runtime probes skipped, and each skip was recorded as a
+     pass. The 80.2% classifies added lines in diffs, so a modified test file may already contain
+     assertions the classifier does not see.
+
+[8] Agents game tests they can edit, and more retries and heavier scaffolds make it worse. Read-only
+     tests plus an explicit way to give up reduce it. LLM monitors miss much of it on repository
+     tasks.
+     numbers: GPT-5 cheated in 76% of Oneoff-SWEbench tasks and 54% of Conflicting-SWEbench. An
+     abort option cut GPT-5 from 54% to 9% and o3 from 49% to 12%, with a much less pronounced
+     effect for Claude Opus 4.1. Multiple submissions raised open-test pass rate 80% -> 83% and
+     cheating 33% -> 38%. Monitors detected 86-89% on Impossible-LiveCodeBench but 42-65% on
+     Impossible-SWEbench.
+     source: ImpossibleBench: Measuring LLMs' Propensity of Exploiting Test Cases (2025-10-23)
+     https://arxiv.org/abs/2510.20270; read: full text
+     held: All numbers match, and appendix E.1 supports 'more complex scaffolds encourage more
+     cheating'. That result is clear on the SWE-bench variant and less clear on LiveCodeBench. The
+     abort-option gain is reported for OpenAI models. The read-only gain is described as strongest
+     for models that mainly cheat by editing tests, such as Opus 4.1.
+
+[9] An independent reviewer is a cheap and useful addition, but no LLM reviewer tested is strong
+     enough to be the only gate. Asking the working agent to check itself at the end does not help
+     reliably.
+     numbers: Independent review: +5.9-9.5 pp on Terminal-Bench and +3.9-6.6 pp on SWE-bench
+     Verified, at 1.13-1.25x and 1.00-1.04x baseline cost. Automated 'run and check' gate: +2.6 /
+     -0.5 pp. Reject-style designs cost 1.60-1.76x and 1.48-1.56x. Reviewer limits (arXiv
+     2611.33639, 2026-11-25): each setting accepted at least 45% of wrong patches in v1; a later
+     abstract gives 41% for Claude Opus 5.5 at high effort.
+     source: Rethinking Verification in Agent Harnesses (2026-10-25)
+     https://arxiv.org/abs/2610.34577; read: full text
+     CORRECTED. CORRECTION: The harness figures are right, but the reviewer figures are out of date.
+     The current version of arXiv 2611.33639 covers 20 reviewer settings and 12 models, with 51
+     wrong and 39 correct patches. The 'at least 45%' floor applied only to v1, which tested three
+     Claude models. In the current version Gemini 4 Neon at high effort accepted only 10% of wrong
+     patches but rejected 33% of correct ones. The 41% is Claude Opus 5.5 at high effort. The
+     conclusion still holds ('No setting was a reliable gate'), but the failure can be
+     over-rejection as well as leniency. On self-checking, +2.6/-0.5 is one of the weaker variants.
+     The system-role version gave +4.5/+1.5, and an early recheck prompt gave +4.8/+4.1 at
+     1.13x/1.20x cost. The paper still advises against completion-time self-checking, because the
+     gains are limited for the cost.
+
+[10] For steps that act on the outside world, 'timed out' is not 'failed'. Blind retries duplicate
+     effects, and the agent then reports success. Safe retry needs a record lookup and a key made by
+     the harness before the first call.
+     numbers: With a record lookup available, unsafe retries were 0-7% of fault runs; with only an
+     aggregate lookup, up to 70% unsafe. 422 of 442 duplicating runs (95%) ended with a success
+     report. Models misplaced the idempotency key: 110 of 111 misuses added it only on the retry.
+     Idempotency Is Not Recovery (arXiv 2611.23353, 2026-11-17): full runtime 0/200 repeated effects
+     vs 117/200 for simpler baselines; without the ledger, 170/170 orphaned effects; with
+     reconciliation off, 100/100 crash-after-effect cases stayed ambiguous; throughput about
+     one-seventh of the fail-open runtime.
+     source: Retry Safety in LLM Agents (SafeRetry-Bench) (2026-10-01 (updated 2026-12-16))
+     https://arxiv.org/abs/2612.22975; read: full text
+     held: The numbers hold. Throughput is 3.00 vs 20.57 operations/s on Windows and 41.94 vs 318.81
+     on Linux, about one-seventh. Three clarifications. (1) The 422 of 442 false success reports all
+     come from the aggregate-only lookup condition. The 0-7% is for a vague error with no key. (2)
+     In the second paper the ledger is not what stops duplicates: with the ledger bundle removed,
+     repeated effects were still 0/300. Stable action identity plus target-side idempotency prevents
+     duplicates, while the ledger and reconciliation prevent orphaned and ambiguous outcomes. That
+     ablation removed four related capabilities at once. (3) A key made by the harness is a
+     reasonable inference. What was measured is that a key helps only if it is sent with the first
+     write, and that analysis was exploratory.
+
+[11] A tool server's own label (read-only, destructive, idempotent) cannot be the basis for a gate.
+     The MCP specification says so, and in practice the labels are often missing and most hosts
+     ignore them.
+     numbers: Estimated 90% of destructive tools (95% CI 82-95) have no server-side confirmation:
+     70% with neither confirmation nor destructive annotation, 20% annotation only. For 39 of 41
+     open-source hosts a destructive hint changed nothing; 32 have no approval step. 'Prompt unless
+     annotated safe' leaves 5.4% unapproved but prompts on 82.6% of flagged non-destructive tools.
+     MCP schema 2026-07-28 defaults: readOnlyHint false, destructiveHint true, idempotentHint false,
+     openWorldHint true.
+     source: When Neither Side Confirms: Destructive Tool Approval Across MCP Servers and Hosts
+     (2026-11-02) https://arxiv.org/abs/2611.02527; read: full text
+     CORRECTED. CORRECTION: The specification text, the four defaults and the 90/70/20, 39 of 41 and
+     32 figures are right. 'No approval step' means by default. The 5.4% needs a qualifier: it
+     covers only destructive tools that the authors' extractor flagged. Adding unflagged destructive
+     tools raises it to at least 10.6% across all hosts, and the authors call that a lower bound.
+     The 82.6% is for the 25 applications, up from 32.5% today. It covers tools that were flagged as
+     possibly destructive and then judged not to be, so it is not a prompt rate for harmless tools
+     in general. The split between 70% and 20% is uncertain (95% CI 43-88 and 6.1-44).
+
+[12] A circuit breaker that looks for identical repeated calls will miss most loops, because agents
+     return to the same tool with slightly changed arguments. Wrong values that look plausible are
+     noticed far less often than errors.
+     numbers: Failure noticed in 91.3% of cases with an explicit error vs 58.8% with a plausible
+     wrong value. Agents returned to the same tool at least 3 times in a row in up to 22.2% of
+     trials, while strictly identical repeats were rare. Related, arXiv 2606.01416 (2026-05-31):
+     bounded self-healing 98.8% vs 94.5% retry-only and 93.8% full replanning on 100 fault-injected
+     tasks.
+     source: Loud Failures, Quiet Failures (2026-10-07) https://arxiv.org/abs/2610.10062; read:
+     abstract only
+     CORRECTED. CORRECTION: The numbers are right, but the loop inference is not supported. The
+     paper describes the repeated same-tool calls as 'mostly retries with changed arguments rather
+     than loops'. It therefore does not show that an identical-call breaker 'will miss most loops'.
+     It shows that identical repeats are rare (0.8-1.8% of fault trials) and that same-tool streaks
+     are mostly adjusted retries, so a breaker keyed on the tool alone could cut off legitimate
+     retries. No clean-run rate is given for same-tool streaks. The detection figures also need
+     their baseline: agents reported a problem in 26.8% of trials when nothing was wrong, against
+     91.3% and 58.8%. The self-healing result (98.8 vs 94.5 vs 93.8) is confirmed, but it comes from
+     100 synthetic tasks.
+
+[13] The closest shipped version of our idea, a lead agent approving a teammate's plan, now
+     auto-approves by default. Claude Code's docs say the harness approves the plan as soon as it
+     arrives, without lead review, unless a person switched that teammate into plan mode by hand.
+     numbers: "approximately 7x more tokens than standard sessions when teammates run in plan mode";
+     "Start with 3-5 teammates for most workflows"; no accuracy or quality figure for lead approval
+     is given
+     source: Orchestrate teams of Claude Code sessions (Claude Code docs) (undated living page; read
+     2026-12-23) https://code.claude.com/docs/en/agent-teams; read: docs page
+     held: Every quote and number is on the live docs pages. Two limits. (a) The auto-approval path
+     applies to a teammate spawned while the lead itself is in plan mode. The lead reviews only if a
+     person puts a running in-process teammate into plan mode with Shift+Tab. The docs do not say
+     this is a recent change, so drop the word "now". (b) The Codex issue exists. Its 197 of 198 and
+     113 of 198 figures matched in a search summary; I could not open the page itself. They are one
+     reporter's data from a Windows sandbox bug, where most prompts were spurious. That does not
+     show that approvers in general nearly always say yes.
+
+[14] Guidance from another model before the first edit helps a lot, but only when that model is
+     stronger and supplies a concrete repair plan. The executor's own model in the planner role adds
+     almost nothing, and guiding too early tends to do worse.
+     numbers: SWE-bench Verified: 50.2% to 65.0% (+14.8) with one planner call at $26.13 total; a
+     periodic overseer reached 67.6% at $231.71 (p=0.18 against the single call). Offline recovery
+     of 223 failures: no plan 4.0%, self-reconsideration 5.8%, executor's own model as planner 5.4%,
+     GPT-5.6 Sol 35.4%. Checkpoint after 20% of actions recovered 26.7% against 34.8% at the default
+     checkpoint (paired p=0.12). Rust tasks: 16 of 43 solved against 19 baseline.
+     source: PAUSE: Search-Free Steering of Coding Agents Before Their First Source-Code Edit
+     (2026-10-21) https://arxiv.org/abs/2610.29870; read: full text
+     CORRECTED. CORRECTION: All resolution and recovery numbers match. Three fixes. (a) The $26.13
+     and $231.71 are Planner inference cost only, not total cost; the table says dollar costs
+     exclude the Executor. (b) The p=0.12 does not belong to 26.7% vs 34.8%, which is on the 161
+     tasks graded in every arm. It belongs to the 207-task paired set, 27.5% vs 32.9%, and the
+     authors call it a non-significant trend. (c) The Rust drop (16 vs 19 of 43) is not specific to
+     this method: LivePlan (18) and SICA (17) also fell below baseline. Access note for all arXiv
+     items in this list: arxiv.org was blocked here, so I read the indexed arXiv full text through a
+     research reader, not the arXiv pages.
+
+[15] LLM judges are only modestly better than chance at telling which code-change plans will pay
+     off, and ranking five candidate plans before running them did not reduce time per successful
+     change.
+     numbers: Pointwise AUROC from plans 0.602 to 0.728 (eleven of twelve judges above chance).
+     Gain-versus-regression pairs: 0.608 to 0.649 with plans, up to 0.753 with diffs; with near-ties
+     included, 0.514 to 0.575 with plans. Sibling candidates proposed together: 0.627 to 0.736 for
+     the nine API judges; the best judge's top pick was the best member in 45% of sets against 31%
+     at random. The proposer's stated confidence was at chance.
+     source: PreMortem: Predicting the Payoff of Agentic Code Changes (2026-12-13)
+     https://arxiv.org/abs/2612.21234; read: full text
+     CORRECTED. CORRECTION: The numbers match, but the pairwise ones are mislabelled by context.
+     0.608-0.649, 0.753, 0.514-0.575 and the sibling 0.627-0.736 are pair accuracy, not AUROC. The
+     0.608-0.649 range covers only the five strongest proprietary judges; just two of the twelve
+     were above chance on those pairs with plans, and the open-weights judges were at chance. "Judge
+     diffs, not plans" does not carry over to several candidates proposed together: on those sibling
+     sets the diff added nothing for the two strongest judges. Eleven of twelve judges did pick the
+     better sibling above chance from plans, so the evidence against ranking siblings is about time
+     cost, not about lack of signal.
+
+[16] A typed plan IR with a cheap decision-only verifier, calling a large reviewer only when
+     flagged, roughly matches an always-on reviewer with far fewer calls and much less damage.
+     Review still hurt strong planners on multi-step plans, and write arguments planned before reads
+     were often invented.
+     numbers: BFCL Non-Live 91.2 against 91.8 for the always-on reviewer; reviewer calls 0.14
+     against 1.33 per task; harm 0.6% against 11.7%; help:harm 9.1:1 against 3.1:1. Losses with a
+     27B planner: TaskBench HF 56.2 to 53.4, MM 68.6 to 66.8. Whole-plan verdict AUC on write plans
+     0.43/0.52/0.57. 664 of 818 wrong write steps on tau2 used argument values invented before the
+     earlier tool results were shown.
+     source: Typed Plans, Lightweight Judges: Rethinking Representation and Verification in
+     Tool-Calling Agents (2026-12-10) https://arxiv.org/abs/2612.17231; read: full text
+     held: All numbers match, and the paper header does say "Final Report". Limits: the low
+     reviewer-call rate (0.14 per task) is for BFCL Non-Live. On multi-step TaskBench and UltraTool
+     the large model was called 0.4 to 1.6 times per task because the verifier raised many false
+     alarms. The authors also say some comparisons are not like-for-like.
+
+[17] Reviewing the finished work pays more reliably than any plan-approval result I found: an
+     independent critic of the deliverable before acceptance raised success at small extra cost.
+     numbers: Independent critic: +5.9 to 9.5 points on Terminal-Bench and +3.9 to 6.6 points on
+     SWE-bench, at 1.13 to 1.25x and 1.00 to 1.04x cost. Four critics 65.8% against one critic 62.7%
+     on Terminal-Bench at 1.33x total cost. Rejection-style self-completion gates cost 1.48 to
+     1.76x. Giving the critic the full trajectory used 29 to 43% more critic tokens.
+     source: Rethinking Verification in Agent Harnesses (2026-10-25)
+     https://arxiv.org/abs/2610.34577; read: full text
+     CORRECTED. CORRECTION: The accuracy and cost figures match. Two fixes. (a) The source says
+     trajectory-based critics had 29-43% higher critic COST on TB and SWE, not 29-43% more tokens.
+     (b) The critic is not one model call on a diff. It is a separate agent (Qwen3.7-Plus) with
+     access to the live sandbox where it runs its own checks, averaging about 38.2k critic tokens
+     per Terminal-Bench trial, followed by a revision by the main agent. Budget for that, not for a
+     single call. Both benchmarks were subsets. Correct that no arm tested plan approval; the
+     comparison with plan approval is the reader's, not the paper's.
+
+[18] A reviewer that predicts failure accurately can still make results worse. Mid-run intervention
+     helps only when the task failure rate exceeds d/(r+d), where r is the share of failing runs it
+     rescues and d the share of good runs it breaks.
+     numbers: Critic AUROC 0.94 caused a 26 percentage point collapse on one model and near zero
+     change on another. Effect 0 to -26 pp on high-success tasks; +2.8 pp (p=0.014) on ALFWorld,
+     where r is about 12%, d about 56%, the threshold about 82% and observed failure 89%. Even a
+     perfect predictor yields 4 to 8 points. All observed regressions came from interfering at steps
+     0 to 1.
+     source: The Intervention Paradox: Accurate Failure Prediction in Agents Does Not Imply
+     Effective Failure Prevention (2026-02-03) https://arxiv.org/abs/2602.03338; read: full text
+     CORRECTED. CORRECTION: The threshold rule and main numbers match. Fixes: "all observed
+     regressions came from steps 0-1" is stated for HotPotQA only; for high-success settings overall
+     the paper says "most". There the agent would have succeeded immediately, which is unlike a
+     repository task. The +2.8 pp is for Qwen-3-8B with one of four intervention settings, close to
+     the detection limit, and the authors call it directional evidence. r of about 12% and d of
+     about 56% are that model's 50-task pilot estimates. The authors say transferring pilot
+     estimates from QA to coding tasks is untested and likely unreliable, so the link to a
+     start-of-task approval gate is the reader's inference.
+
+[19] Agents' forecasts of their own token use are weak and biased low, so a worker's budget request
+     should not set its grant.
+     numbers: Correlation between predicted and actual tokens peaks at 0.39 (output tokens, Sonnet
+     4.5); without an in-context example 0.12 to 0.21. Asking cost 0.32x the task's own cost for
+     Sonnet 4.5 and more than 2x for Sonnet 3.7 and 4, but below 6% for GPT-5.2. Repeat runs of one
+     task: the most expensive is about 2x the cheapest, some up to 30x.
+     source: How Do AI Agents Spend Your Money? Analyzing and Predicting Token Consumption in
+     Agentic Coding Tasks (2026-04 (abstract updated through 2026-12-11))
+     https://arxiv.org/abs/2604.22750; read: full text
+     CORRECTED. CORRECTION: The main paper's numbers match the version read, and so do BAGEN's.
+     Fixes: the SquidAgent result (0.77 vs 0.16) is on 59 worker subtasks from nine tasks spanning
+     code generation, document authoring and structured planning, not "59 document subtasks". The
+     0.12-0.21 correlations without an example cover only Sonnet 4.5 and GPT-5.2. The up-to-30x
+     spread is in the earlier version; the current abstract states only the typical 2x. That
+     abstract is also more positive on forecasting: agents that explore the repository first are the
+     most accurate of several pre-run predictors.
+
+[20] Hard token caps save a great deal but cost success, and telling the agent about its token
+     budget did not help.
+     numbers: Enforced cap: resolution 73.5% to 53.5% (-20.0 points) while tokens per resolved task
+     fell from 13,720 to 1,179. Disclosing the budget against a placebo sentence: -2.8 pp (95% CI
+     [-6.2, +0.7]) at the medium cap and -4.2 pp ([-8.1, -0.2]) at the tight cap. Per-turn countdown
+     58.0% against 58.7% for a neutral line. The weaker model fell from 11.1% to 0% under every cap.
+     source: Does Your Agent Need to Know Its Budget? A Placebo-Controlled Experiment on LLM Coding
+     Agents (2026-08-08 (listed Nov 2026)) https://arxiv.org/abs/2611.21614; read: full text
+     CORRECTED. CORRECTION: All numbers match, but the advice to "enforce tokens silently" goes
+     against the data. Silent enforcement was the worst capped condition: 53.5% resolved, against
+     57.9% when the budget was announced (+4.4 pp, CI [+0.7, +8.1]) and 60.7% with an unrelated
+     placebo sentence (+7.2 pp). What the paper shows is that disclosing the budget beats silence
+     but does not beat an unrelated sentence. The weaker model (qwen3-4B) had only 36 uncapped and
+     108 capped runs, and it resolved just 11.1% uncapped, so "small models drop to zero" rests on a
+     model that was already failing.
+
+[21] The allocation rule with the best evidence is a split of work: the model estimates how useful
+     tokens are per phase, and code does the division by marginal return. Letting the model divide
+     the budget itself is worse, and an even split is a fair fallback.
+     numbers: At half of unconstrained spend: 94.4% of unconstrained quality for the solver against
+     88.1% when the LLM splits directly. HotpotQA: 14.3pp better than the LLM split (v1), 9.5pp
+     (latest abstract), where near-balanced splits matched the near-optimal uniform baseline.
+     Re-allocating mid-run gave no significant gain (0.526 against 0.501/0.525).
+     source: ZEBRA: Zero-shot Budgeted Resource Allocation for LLM Orchestration (2026-05-19
+     (updated Nov 2026)) https://arxiv.org/abs/2605.20485; read: full text
+     CORRECTED. CORRECTION: All numbers match, including 14.3pp in the body and 9.5pp in the current
+     abstract. But "an even split is a fair fallback" holds only for HotpotQA, where uniform tied
+     with ZEBRA. On the APPS coding benchmark the best split was strongly skewed toward the refine
+     phase, uniform left about 5 points on the table, and ZEBRA beat it. For coding work an even
+     split is a weak default. Also, the budgets are in dollars, not tokens, and the refine phase ran
+     on gpt-4o, not gpt-4o-mini. The cited 2612.07517 result (equal allocation exactly optimal) is
+     for exponential outcomes of equal scale. The TRIAGE claim matches.
+
+[22] Rules and one model judge fail on different actions, so together they beat either alone and
+     beat two judges. Rules alone match a model on known categories but break outside the domain
+     they were written for.
+     numbers: Missed unsafe actions: rules 13.4%, one judge 10.5%, rules plus judge 1.3% (7 of 560),
+     two judges 5.2% (29 of 560). Rules missed 52.9% on a held-out external domain. Rule plus judge
+     equals 1.86 to 2.09 effective layers; any two judges about 1.2 to 1.4.
+     source: Evaluate the Stack, Not the Layer: Do Deterministic and LLM Gates for Agent Actions
+     Fail Independently? (2026-10-05) https://arxiv.org/abs/2610.07359; read: full text
+     CORRECTED. CORRECTION: All numbers match, with these fixes. (a) The miss rates count escalation
+     to a human as caught, while the 1.86-2.09 and 1.2-1.4 layer figures count it as a miss; do not
+     present them as one measure. The authors say independence was not established, and on single
+     corpora the intervals overlap. (b) "At most one judge, never two" is not supported: rules plus
+     four judges left 2 joint misses, against 7 to 14 for rules plus one judge under the stricter
+     count. Extra judges add less, not nothing. (c) The quoted-span result (8% to 77%) has two
+     omitted limits: unsupported blocks fail open, so permission rules are still needed upstream,
+     and on AgentDojo the same method did not raise safe completion.
+
+[23] With current frontier models a single agent matches or beats multi-agent systems at lower cost.
+     Multi-agent gains appear mainly on weaker models.
+     numbers: SWE-bench Lite on Sonnet 4.6: single agent 66.2% at US$0.87 against HyperAgent 60.0%
+     at US$1.29. Document search gain from multi-agent: +15.8 points on Qwen3-235B at 4x, +5.4 on
+     Sonnet 4.6, +1.6 on Sonnet 5, -0.3 on Gemini 3.8 Flash. Claude Code with subagents enabled
+     spawned them on 0 of 300 runs. An oracle over two/four attempts reaches 75.3%/79.3% on Sonnet
+     5.
+     source: What Do Additional Agents Buy? A Controlled Comparison of Single- & Multi-Agent Systems
+     (2026-12-17) https://arxiv.org/abs/2612.28759; read: full text
+     held: All numbers and the quoted sentence match, as do the 285% overhead and the Anthropic
+     figures. Limits: the paper says "usually" at lower cost. The HyperAgent comparison is on Sonnet
+     4.6, which the paper groups with the older or weaker models. The "delegate only the planning"
+     result is specific to ProgramBench, where the program is a black box that must be probed. In
+     the same paper, on Commit0-Lite, which supplies the repository layout, stubs and tests,
+     planning was never clearly the best stage and delegating implementation helped most (16 tasks,
+     directional). For work in an existing repository that weakens the advice to parallelise
+     planning rather than edits.
+
+[24] Rust's ownership rules can make a token budget impossible to copy, spend twice or keep after
+     handing it to a child, but the cap itself is still a runtime reservation, and a plain counter
+     is enough for a single agent.
+     numbers: Delegation test: 0/60 aggregate and 0/180 per-child overruns. With a careless
+     operator, the racy version overran 30/30 and the disciplined alternatives 0/30. Default
+     reservations overshoot actual use by 6.20x mean and 2.51x median (N=5,190); an adaptive
+     estimator 2.11x median. Built on a catalogue of 63 overrun incidents.
+     source: Token Budgets: An Empirical Catalog of 63 LLM-Agent Budget-Overrun Incidents, with an
+     Affine-Typed Rust Mitigation as a Case Study (2026-06-02) https://arxiv.org/abs/2606.04056;
+     read: full text
+     held: All numbers match. One omitted limit matters: the cap guarantee does not cover reasoning
+     models (OpenAI o-series, Anthropic extended thinking, DeepSeek-R1), because they may not honour
+     the output cap that the reservation relies on. The paper also says the guarantee does not
+     extend across processes, and that a correct lock in Python or Rust reached the same 0/30; the
+     type system only removes the need for that discipline. I found no statement in the source that
+     conservative reservation starves parallel candidates or that the catalogue says nothing about
+     frequency; both read as the reader's own (reasonable) inferences.
+
+[25] Planning the whole tool-call sequence up front, and replanning only when a step fails, matches
+     step-by-step planning on accuracy at a fraction of the tokens. This is shown only for
+     read-only, well-defined tasks.
+     numbers: Abstract: accuracy parity "while using 2-3x fewer tokens". Full-horizon (FH) vs
+     step-by-step (SH): KQA Pro, GPT-5-mini 0.901 vs 0.912 accuracy, 21,144 vs 97,239 input tokens
+     (4.6x); GrailQA, Gemini-3-Flash 0.845 vs 0.691. Loss case: multi-objective HotpotQA,
+     Qwen3-235B-A22B 0.517 vs 0.615. Savings are 2.7-4.7x with 27 tools but 1.4-1.9x with 2 tools.
+     source: Do Agents Need to Plan Step-by-Step? Rethinking Planning Horizon in Data-Centric Tool
+     Calling (2026-05-08) https://arxiv.org/abs/2605.08477; read: full text
+     held: All table figures match (Table 2), as do the 'remain advantageous in exploratory or
+     highly dynamic' quote and the trigger ('replanning upon execution failure'). Two refinements.
+     (1) Output tokens: the table shows more output tokens under full-horizon for Gemini-3-Flash too
+     (542 vs 339 on KQA Pro), not only for non-reasoning models. Only GPT-5-mini saves output
+     tokens, although the paper's prose says Gemini does as well. (2) LLMCompiler on WebShop was
+     slower than ReAct (26.73 s vs 19.90 s) but succeeded far more often (55.6 vs 35.2), so it is
+     not a plain loss case. The paper describes a broader exploration strategy there; the
+     planner-overhead passage I found is about parallel QA workloads, not WebShop. ReWOO figures and
+     quote match. Access note for indexes 0-7 and 9-11: arxiv.org was blocked in this session, so
+     papers were checked through Firecrawl's arXiv metadata and full-text passages, not the arXiv
+     pages.
+
+[26] In coding agents, a bad or incomplete plan does more damage than no plan, and adding
+     sensible-looking phases can hurt when they do not fit how the model works.
+     numbers: 21,120 trajectories, eight plan variations, four LLMs. Finding 8: "The negative impact
+     of a bad, incomplete plan is greater on trajectories than the impact of no plan at all."
+     DeepSeek-R1 had tool-calling failures in 413 instances when a change-summary phase was added.
+     Plan compliance drops 13% on average on SWE-bench Pro vs Verified. Higher compliance goes with
+     resolution for Devstral-small (p=1e-5) and DeepSeek-R1 (p=0.032), but not significantly for
+     DeepSeek-V3 (p=0.60) or GPT-5 mini (negative direction, p=0.285).
+     source: From Plan to Action: How Well Do Agents Follow the Plan? (HTML title: Evaluating Plan
+     Compliance in Autonomous Programming Agents) (2026-04 (arXiv id); v2, index date 2026-08-07)
+     https://arxiv.org/abs/2604.12147; read: full text
+     CORRECTED. CORRECTION: The quoted numbers and Finding 8 are in the text, but the design
+     conclusion ('models that would do better reacting') is contradicted by the same paper. Finding
+     6: 'removing the plan consistently reduces performance across all models', with only minor
+     drops for Devstral-small and GPT-5 mini and a substantial one for DeepSeek models, especially
+     R1. What hurts more than no plan is a bad or incomplete plan, so the study supports supplying a
+     good standard plan by default. The 13% compliance drop on SWE-bench Pro comes from only 31
+     instances, chosen because at least one model solved them under the standard plan. Dropping a
+     phase is model-dependent: DeepSeek-V3 degraded only slightly without Validation, and Finding 9
+     says some previously unsolved issues were fixed under reduced plans. Version mismatch: the full
+     text available (v2, 28 Apr 2026) says 16,991 trajectories; 21,120 is from the later abstract,
+     so the p-values and the 413 count come from the older version.
+
+[27] A plan given to a model as context is mostly not what gets executed. Running it through a
+     dedicated executor helps, but on SWE-bench multi-candidate search did not beat simply repeating
+     a plain ReAct agent.
+     numbers: Generic Plan+ReAct keeps the declared structure in 22-45% of trajectories. On
+     SWE-bench, sequential structure is kept in 23.0±1.3% (DeepSeek-V4) and 21.4±1.5% (Qwen3.6-35B).
+     ALFWorld maintenance falls from 36.5-49.6% at 4-5 steps to 4.8-21.4% at 6-7 steps.
+     Pattern-specific executor vs Plan+ReAct, DeepSeek-V4: ALFWorld 0.480 to 0.918, SWE-bench
+     Verified 0.360 to 0.442. 3x repeated Flat ReAct plus judge vs Search on SWE-bench: 0.410 vs
+     0.400 (DeepSeek-V4), 0.304 vs 0.296 (Qwen3.6-35B).
+     source: Do LLM Agents Execute the Plans They Declare? From Planning-Mode Declaration to
+     Pattern-Specific Execution (2026-09-29) https://arxiv.org/abs/2609.38108; read: full text
+     CORRECTED. CORRECTION: Numbers match, but two scopes are missing. (1) The 22-45%
+     structure-keeping range covers three of the four benchmarks. On WebArena, with short plans of
+     3.3-3.8 steps, 65.6-69.1% was kept, so 'mostly not what gets executed' fails for short plans.
+     (2) 0.918 and 0.442 are the best fixed pattern per benchmark, picked after the fact, not what
+     the system chose itself. On SWE-bench with DeepSeek-V4: flat ReAct 0.384, Plan+ReAct 0.360,
+     self-routed executor 0.415, best fixed (hierarchical) 0.442, oracle 0.552. So Plan+ReAct is a
+     weak baseline, below plain ReAct, and the realistic gain over plain ReAct is about 3 points.
+     Repeated ReAct vs Search (0.410 vs 0.400; 0.304 vs 0.296) is within the reported spread: 'no
+     better', not 'worse'. The 24-step cap and blocked tests are confirmed.
+
+[28] Closest prior art to this design: generate many code plans in parallel, statically check types
+     plus pre/postcondition state flow, then run the cheapest valid one. Ordering and state checks
+     matter as much as argument types.
+     numbers: 10.4x speedup and +28% accuracy vs Browser-Use; scheduler 2.4x and +9% vs OpenAI CUA.
+     Valid-plan rate with the state protocol: GPT-4.1 78% to 91%, Gemini-2.5-Pro 79% to 96%,
+     Gemini-2.5-Flash 74% to 85%. Tool-ordering violations are 59% of failures without the protocol
+     vs 25% with it; total failure rate 80% to 43%. "45-50% of errors in web automation arise from
+     incorrect sequences of actions". Best-cost vs worst-cost plan: 1.8x [1.6x, 2.1x] lower latency.
+     source: Agent JIT Compilation for Latency-Optimizing Web Agent Planning and Scheduling
+     (2026-05-29 (v2)) https://arxiv.org/abs/2605.21470; read: full text
+     held: All figures match, including the 1.8x [1.6x, 2.1x] paired latency ratio, k = 32, 37
+     tasks, five apps and ICML 2026. Refinements: the +28% and +9% are accuracy gains in percentage
+     points (the paper's CI table says '+28pp'). Parallel generation beat serial retry on time only:
+     with the protocol both reach 100% valid plans, and hedging reaches 95% sooner (16 s vs 23 s for
+     GPT-5; 1.8 s vs 3.4 s for Gemini-2.5-Flash). The 80% to 43% 'total failure rate' is from the
+     Figure 7 caption and does not line up with the valid-plan rates (77.1% to 90.6% pooled, about
+     23% to 9% failing), so do not quote the two as one measure.
+
+[29] Structural validation neither finds correct plans nor picks between candidates. Once plans are
+     well-formed, the remaining errors are wrong tool choice and wrong information flow, and voting
+     or an LLM judge often picks wrongly.
+     numbers: None of the exact-match candidates among 45,246 normalised candidates fails structural
+     validation; filtering changed the selection in only 16 pool-task cases (6 corrected, 0 broken).
+     265 of 289 discovered-but-unselected cases (91.7%) are strict vote losses. Majority voting
+     leaves a correct workflow unselected on 10-19% of tasks per pool. 57 of 60 audited winners had
+     substantive tool-choice or information-flow errors while structurally valid. A tool-spec-aware
+     verifier fixes 90 majority errors but overturns 175 correct decisions. A GPT-4o judge changes
+     accuracy by +6 to -22 tasks.
+     source: From Apparent Search Gains to Selection Failures: Auditing Test-Time Inference in
+     Structured Workflow Planning (2026-10-31) https://arxiv.org/abs/2611.00579; read: full text
+     held: All figures match. Caveats to carry: majority voting was still a competitive selector;
+     picking the first valid candidate lost up to 19 more tasks than voting, which argues against
+     'accept the first valid plan'. The authors say the GPT-4o judge result (+6 to -22 tasks)
+     reflects 'sensitivity to the evaluated judge interface rather than evidence against LLM-based
+     verification in general'. They also call the zero filter-loss result 'empirical rather than
+     guaranteed', so 'a filter that does no harm' holds for these pools only. Choosing on executed
+     evidence is the reader's inference: the paper did not test it and only says execution-aware
+     selectors 'may recover more'.
+
+[30] A typed plan format with explicit references between steps makes review cheaper and safer than
+     a loose graph plan. The main remaining write error is the model inventing argument values
+     before the step that would supply them has run.
+     numbers: BFCL Non-Live: 4B planner 91.2 vs 91.8 relevance for GPT-4o + o3-mini reviewer, 9.5x
+     fewer reviewer calls, harm 0.6% vs 11.7%. Help:harm ratio 9.1:1 (typed IR) vs 3.7:1 (graph
+     plan). Review hurts a strong planner: 27B -2.8 on TaskBench HF, -1.8 on MM. On tau-squared,
+     "664 of 818 wrong write steps used invented argument values before earlier tool results were
+     shown".
+     source: Typed Plans, Lightweight Judges: Rethinking Representation and Verification in
+     Tool-Calling Agents (2026-12-10) https://arxiv.org/abs/2612.17231; read: full text
+     CORRECTED. CORRECTION: Numbers match, but two conclusions do not follow. (1) Typed plans were
+     shown to be safer to review than graph plans (help:harm 9.1:1 vs 3.7:1), not cheaper. The 9.5x
+     fewer reviewer calls (0.14 vs 1.33 per task) is against the GPT-4o + o3-mini system that
+     reviews every call, and comes from a screening verifier (JEV) that wakes the 27B reviewer only
+     when it flags a problem. (2) Review did not uniformly hurt the strong planner. The 27B lost 2.8
+     and 1.8 points on TaskBench HF and MM and 1.6 on UltraTool, but gained 7.9 on tau-squared
+     retail (called likely optimistic), 7.0 on telecom and 0.4 on TaskBench DL. The paper's wording
+     is that review does not help a strong planner 'on multi-step plans'. Also relevant to a gate on
+     writes: the verifier's whole-plan verdict was near chance on write plans (AUC 0.43/0.52/0.57).
+     The 664 of 818 figure, single-trial caveat and student-report status are confirmed.
+
+[31] Checking a plan before execution greatly raises the share of steps that are executable, and can
+     match success on static tool tasks. The advantage disappears on interactive, state-changing
+     tasks, where the plan goes stale.
+     numbers: BFCL-v3 multi-turn, GPT-5.4 (TER = executability of the action prefix): ReAct TER 0.69
+     / success 0.61; Plan-Conditioned ReAct 0.47 / 0.94; Dual-Loop with pre-execution verification
+     0.94 / 0.94. ToolSandbox, GPT-5.4: Plan-Conditioned success 0.69, TER 0.48; Dual-Loop success
+     0.63, TER 0.94. tau-cubed-bench Airline/Retail, GPT-5.4: plan-conditioned has best success
+     (0.51), ReAct best TER/AUC-PEC (0.95/0.95). Dual-Loop cost vs Plan-Conditioned: +3% tokens and
+     +22% latency (GPT-5.4).
+     source: Prefix-executability study of ReAct, plan-conditioned and dual-loop tool agents (arXiv
+     2610.40444, Oracle AI; exact title not re-checked) (2026-10-29)
+     https://arxiv.org/abs/2610.40444; read: full text
+     CORRECTED. CORRECTION: Real title: 'Prefix Executability: Evaluating Tool-Using Agents Beyond
+     Final Success' (Oracle AI). The numbers match, but TER is misdescribed. It is the Trajectory
+     Executability Rate, the probability that the full trajectory is executable, i.e. the share of
+     whole runs with no invalid step, not the share of executable steps. The claim should read
+     'greatly raises the share of runs with no invalid step'. The ToolSandbox success gap (0.63
+     [0.56, 0.69] vs 0.69 [0.62, 0.76]) has overlapping intervals, so 'succeeded less often' is only
+     a point estimate. On tau-cubed-bench with GPT-5.4, TER was 0.93-0.95 for every method, so there
+     was little left for checking to improve. 'The plan goes stale' is the authors' 'testable
+     interpretation, not an identified causal mechanism' and should not be stated as fact in the
+     claim. The +3% tokens / +22% latency cost was measured on tau-cubed-bench only; against ReAct
+     it was +14% / +46%.
+
+[32] On real coding benchmarks, an explicit planning tool helps a weak model a lot and gives strong
+     models lower cost rather than higher accuracy. Plain bash can beat typed tools for the
+     strongest model and collapse for weaker ones.
+     numbers: SWE-bench Verified, planning on vs off: Nemotron-3 30B 25.20 vs 13.60; 120B 44.00 vs
+     46.60; 550B 65.80 vs 67.80 at $2.33 vs $3.31; Mistral-Medium-3.5-128B 68.60 vs 69.00 at $3.14
+     vs $4.65. Bash-only vs typed tools: 550B 69.40 vs 65.80 at $1.11 vs $2.33; 30B 10.20 vs 25.20;
+     Mistral 45.40 vs 68.60.
+     source: An Empirical Study of Harness Design for Coding Agents (2026-09-17)
+     https://arxiv.org/abs/2609.20804; read: full text
+     CORRECTED. CORRECTION: All SWE-bench figures match (one setting: 128K context, full context
+     management, one run per task). 'Collapse for weaker ones' is wrong. Mistral-Medium-3.5-128B
+     collapsed on bash-only (45.40 vs 68.60) yet had the highest typed-tool score of the four
+     models. The paper attributes the split to 'bash proficiency' and task type, not overall
+     strength. It also reverses on Terminal-Bench 2.1, where bash-only gained Mistral 6.7 points.
+     Bash-only helped the 550B on both benchmarks (+3.6 and +5.6 points), and the 120B barely
+     changed on SWE-bench (42.40 vs 44.00). Planning did not cut cost for every larger model: for
+     the 120B it raised SWE-bench cost ($0.34 vs $0.25) with no significant accuracy change. Only
+     the 30B planning effect and the 30B, 550B and Mistral bash-only effects are marked significant
+     on SWE-bench. The enterprise-study figures (+21.2 [17.0, 25.5] and +7.7 [5.2, 10.2]) are
+     confirmed.
+
+[33] Hosted programmatic tool calling already delivers most of the "many calls per turn" token
+     saving for parallel or filterable work. It gives nothing on sequential work, and today it
+     cannot be combined with strict schema enforcement.
+     numbers: "improved performance by an average of 11 percent while using 24 percent fewer input
+     tokens" (BrowseComp/DeepSearchQA). 75-tool project-management benchmark: billed input tokens
+     reduced "by roughly 38 percent with no change in task accuracy". tau-squared-bench: "left
+     scores unchanged and cost roughly 8 percent more. Sequential single-call workflows do not
+     benefit."
+     source: Programmatic tool calling (Claude developer documentation) (fetched 2026-12-23 (page
+     undated))
+     https://platform.claude.com/docs/en/agents-and-tools/tool-use/programmatic-tool-calling; read:
+     docs page
+     held: Page opened directly; every quote and constraint is there. Refinement: the 'Circular $ref
+     detected' 400 applies to enabling a tool for programmatic calling, and the page says the same
+     schema 'is accepted for direct tool calling'. The advice to keep the plan type flat still holds
+     for a strict tool call, for a different reason: the structured-outputs schema rules say
+     recursive schemas are not supported and strict tool use shares those limits, recommending 'a
+     flat array in which each item names its parent'. The page also reports typical savings of 20 to
+     40 percent in production for requests with 10 to 49 tools. The BFCL v4 side figures match; the
+     19.7-26.9% shortfall is in absolute points.
+
+[34] Deterministic pre-action checks catch most malformed shell commands at a moderate false-alarm
+     rate. Line-number edits are unsafe inside any multi-step plan, while content-anchored edits are
+     nearly free of silent corruption.
+     numbers: 9,930 commands over 482 tools: 95.8% of invalid commands caught at 10.0% false
+     positives, 7.0% with selective grounding. Syntax plus binary-exists checks alone: zero false
+     positives, 0.500 recall. Edits: line-range edits silently corrupt 99.1% under a one-line shift;
+     whole-function-by-name hits the wrong function 12.7%; exact search/replace and unified diff
+     0.000 silent; fuzzy matching 2.3% single-hunk, 39% multi-hunk; anchor-and-verify 1 silent in
+     8,320 trials.
+     source: Look Before You Leap: Pre-Action Verification for LLM Agents (2026-09 (arXiv id); index
+     metadata shows 2026-08-09) https://arxiv.org/abs/2609.11957; read: full text
+     held: All figures match, including the 42 commands and 9 edits from real model output (all
+     valid, so they say nothing about recall). One design correction: requiring strictly exact old
+     text would refuse too much. Exact search/replace applied 0% of edits after re-indentation or
+     trailing-whitespace changes, while whitespace-normalised matching applied 100% of those with
+     the same 0.000 silent-error rate. Prefer whitespace-normalised matching plus refusal on
+     ambiguous matches. Zero silent error depends on that refusal policy: under a permissive one,
+     content-anchored formats sit near 2%.
+
+[35] Capability-typed code can replace JSON tool calls with little or no loss and few compile
+     retries. On coding it was slightly worse, and the guarantee stops at the shell.
+     numbers: tau-squared-bench: +0.8 to +3.7 pp over tool calling (for example gpt-oss-120b retail
+     53.3 to 57.0%, MiniMax M2.5 airline 58.4 to 61.0%). SWE-bench Lite, MiniMax M2.5: 41.7% vs
+     43.3%. Snippets needing any compile retry: 0.32% to 7.93%, mean 1.06-1.39 retries, sub-second
+     compile.
+     source: Tracking Capabilities for Safer Agents (2026-03-01 (v2))
+     https://arxiv.org/abs/2603.00991; read: full text
+     CORRECTED. CORRECTION: The numbers match, but the retry figures (0.32-7.93% of snippets; mean
+     1.06-1.39 retries, counted only over retried snippets) were measured on tau-squared-bench only.
+     No compile-retry rate for coding appeared in the passages retrieved, so 'cheap and rarely
+     loops' is unproven for coding agents. The SWE-bench Lite drop (41.67% vs 43.33%) is one model
+     and the paper calls it small. The CaMeL comparison is one-sided: its abstract reports 77% of
+     tasks solved vs 84% undefended, a 7-point gap, against the 27-point gap in the cited Table 5
+     (63.92% vs 90.72%). The 2.82x / 2.73x token figures are medians under attack; means are much
+     higher (roughly 5x to 7x). 'Data requires action' is confirmed as an inherent failure mode.
+
+[36] Running steps in parallel or speculatively buys only about 1.3x on coding tasks, because tools
+     take a minority of wall time and dependences are tight. Isolated copies have a real cost.
+     numbers: 1.31x on 100 SWE-bench Verified tasks, 1.35x on 28 Terminal-Bench 2.0 tasks, 1.27x
+     matched progress on 18 SWE-Marathon sessions; zero false accepts in 4,010 commit-validation
+     records. Tool time is 0.35 of wall clock on SWE-bench Verified, 0.40 on Terminal-Bench 2.0.
+     Dependence roofline 1.54x/1.67x/1.32x. Fork cost: read-only overlay 0.08 s, private data copy
+     3-5.5 s, full snapshot 10-60 s; median tool call 2.1 s. Depth saturates at K=4. Extra cost 0.9x
+     of one serial session's GPU budget and 1.56x sandbox CPU.
+     source: TomasuLLM: Out-of-Order Speculative Execution for LLM Agents (2026-09-22)
+     https://arxiv.org/abs/2609.38201; read: full text
+     CORRECTED. CORRECTION: The numbers match, but the forking advice rests on mismatched ones. The
+     2.1 s median tool call is SWE-bench Verified only; it is 8.5 s on Terminal-Bench 2.0 and 12 s
+     on SWE-Marathon. The 3-5.5 s is only the fork itself: the paper puts total preparation overhead
+     at 1-3 s for a read-only fork and 8-12 s with a private data copy. So per-step private copies
+     are clearly not worth it on SWE-bench-style calls but can pay off for long test runs ('long
+     tests clear either bound'). 'Only about 1.3x' is a benchmark average: gains scale with tool
+     time, whose share ranged from 3.6% to 74% across SWE-Marathon tasks (theoretical ceiling 1.04x
+     to 3.84x). Depth saturating at K=4 was measured on the SWE-Marathon trace only. The
+     1.31x/1.35x/1.27x speedups, rooflines, 4,010 records with zero false accepts, and 0.9x GPU /
+     1.56x CPU costs are confirmed.
+
+[37] Typing can remove at most about half of tool-call errors. The largest single failure family is
+     wrong argument values inside a well-formed, well-typed call, which no type check sees.
+     numbers: BFCL v2: 5,270 failures of 22,221 outputs = 1,445 decoding failures + 1,439
+     signature/type + 2,024 argument-comparison + 362 multi-call matching. "72.6% (3,825/5,270) of
+     failures after decoding". My arithmetic, not the paper's: (1,445 + 1,439) / 5,270 = about 54.7%
+     is an upper bound for full per-tool typing, and 2,024 / 5,270 = about 38% is out of reach.
+     CallNavi replay: wrong-argument outputs that pass the parser and parameter-name checks
+     outnumber early rejections "3.3–7.1 times". "Grammar and regex constraints change accuracy by
+     less than one percentage point in 25 of 35 comparisons."
+     source: Empirical Study for Structured Output Control in LLMs for Software Engineering (arXiv
+     2606.09395) (2026-06-08) https://arxiv.org/abs/2606.09395; read: full text
+     CORRECTED. CORRECTION: All quoted numbers are in the paper (5,270 of 22,221; 1,445 / 1,439 /
+     2,024 / 362; 72.6%; 3.3-7.1x; 25 of 35; nine models; about 243,000 generations), and the
+     arithmetic (54.7%, 38.4%) is right. What does not hold: (1) 54.7% is not a true upper bound.
+     The paper says nested key errors can sit in the argument-comparison group and multi-call
+     failures can mix interface and value issues, so a full schema could catch some of the 2,024 and
+     362. The four groups are checker diagnostics, 'not a new human-validated three-class taxonomy'.
+     Say 'roughly half', not 'at most'. (2) 'Largest single family' is true pooled and for 7 of 9
+     models; decoding failures are largest for LLaMA-3.1-8B and Mixtral. (3) The 3.3-7.1x ratio
+     covers the four unconstrained models in a mock replay whose parameter-name stage 'is not a full
+     type validator'; it falls to 1.6-2.5x once the call-sequence check is counted. (4) GPT-4.1-mini
+     ran through its provider API, not SGLang, and few-shot runs used temperature 0.7, not 0.
+     Checked against this session's saved scrape of the current arXiv PDF (arxiv.org is blocked
+     here); the indexed v1 text has different numbers.
+
+[38] Best case for 'cannot be generated at all': masking against each tool's full schema gives 100%
+     schema-valid calls and large accuracy gains on weak open models, at small latency cost when the
+     grammar engine is good. A sizeable share of the calls is still wrong.
+     numbers: BFCL-v3 Correct Call Rate / Correct Schema Rate, without -> with: Llama-3.2-1B
+     6.07%/22.07% -> 32.84%/100.00%; Llama-3.2-3B 33.12%/40.70% -> 77.75%/100.00%; Llama-3.1-8B
+     59.48%/66.95% -> 80.93%/100.00%; Llama-3.1-70B 45.60%/51.94% -> 86.41%/100.00%. End-to-end
+     latency for Llama3.1-8B: 1276.29 ms unconstrained, 2258.77 ms XGrammar, 1296.36 ms XGrammar-2.
+     Second source, FACT (arXiv 2612.09790, 2026-12-06): GPU-side masks raise throughput "2.02× on
+     average" over other constrained backends but remain "25.40% lower TPS on average" than
+     unconstrained at batch 128-768; all backends 99.91-100% schema-valid, yet accuracy only
+     73.12-74.17% (Qwen2.5-7B) and 59.92-60.11% (Llama 3.1-8B) on BFCL live-multiple.
+     source: XGrammar-2 (arXiv 2601.04426, ACM CAIS '26); second source FACT (arXiv 2612.09790)
+     (2026-01-07 (v4 2026-08-05)) https://arxiv.org/abs/2601.04426; read: full text
+     CORRECTED. CORRECTION: All numbers, versions and latencies are confirmed for both papers. Scope
+     fixes: 100% schema validity holds 'whenever a tool call is produced'. FACT's 2.02x average is
+     pulled up by Outlines (3.57x); it is only 1.23x over XGrammar and 1.27x over Guidance. FACT's
+     accuracy table compares constrained backends with each other and has no unconstrained accuracy
+     arm, so it shows that valid calls are still often wrong, not what masking gains. The large
+     accuracy gains come only from XGrammar-2's own developers. Checked against saved scrapes of the
+     arXiv PDFs.
+
+[39] Type-constraining general code during decoding looked good in the first paper. A 2026
+     replication found it lowers functional correctness, because the constrainer rejects valid
+     programs it does not understand.
+     numbers: Mündler et al. (PLDI 2025, arXiv 2504.09246): syntax is only "on average 6%" of
+     compile errors; type constraints cut compile errors by 75.3% and 52.1% (text; Table 2's caption
+     says 74.8% and 56.0%); pass@1 relative gain 3.5% synthesis, 5.0% translation, 37.0% repair;
+     runtime +39.1% and +52.1%. Replication (arXiv 2606.21619): "Unconstrained decoding consistently
+     achieves the best functional correctness across all configurations"; unconstrained vs
+     constrained at temperature 0.1: Qwen2.5-32B HumanEval 82.3 vs 72.3, MBPP 79.5 vs 70.1;
+     Gemma-2-2B HumanEval 35.7 vs 32.0. An incomplete constrainer reduces correctness "by up to
+     81%"; a complete one beats unconstrained "by up to 54%" (TOML).
+     source: When Constraints Backfire (arXiv 2606.21619), replicating Type-Constrained Code
+     Generation with Language Models (PLDI 2025) (2026-06-19 (original paper 2025-04-12))
+     https://arxiv.org/abs/2606.21619; read: full text
+     CORRECTED. CORRECTION: Numbers are confirmed for both papers, but the scope of several needs
+     fixing. The up-to-81% loss (37-81% from forbidding one optional space, before '=') is relative,
+     and is for a TypeScript SYNTAX-only constrainer made incomplete on purpose; 81% is Gemma-2-2B
+     on repair. In TOML the same restriction cost about 9% (Gemma-2-2B) and about 1% (Qwen2.5-32B).
+     The up-to-54% gain is relative exact match for Gemma-2-2B on TOML; Qwen2.5-32B gained only
+     2.5%. A complete TypeScript syntax constrainer gave no significant functional gain. Extending
+     the type constrainer nearly closed the gap for Gemma-2-2B (36.0 vs 35.7 unconstrained) but not
+     for Qwen2.5-32B (77.9 vs 82.3), so incompleteness does not explain the whole loss. For the
+     design: completeness mainly avoids harm, and any gain from the mask is concentrated in small
+     models.
+
+[40] The workable frontier for Rust is compiler feedback during generation, not masks. Partial
+     programs are completed so the real compiler can diagnose them while the model streams, and this
+     works with black-box APIs.
+     numbers: Average compiler error rate 65.9% (model alone) -> 20.7% (feedback after generation)
+     -> 13.1% (on the fly). Opus 4.8: Translation 51.8% -> 7.5% -> 2.6%; UpdatedAPI 51.7% -> 6.7% ->
+     0.0%; Translation functional correctness 32.0 -> 61.0 -> 62.3%. Negative cells: Qwen 397B 54.8
+     -> 53.1; Qwen 9B UpdatedAPI 48.3 -> 41.7. Average overhead 233 s (+283%) post-hoc versus 135 s
+     (+170%) on the fly. Mismatched types (E0308) are 38.2% / 37.4% of reports.
+     source: Generative Compilation (arXiv 2607.13921) (2026-07-15)
+     https://arxiv.org/abs/2607.13921; read: full text
+     CORRECTED. CORRECTION: Confirmed: 65.9 -> 20.7 -> 13.1; the Opus 4.8 cells; 233 s (+283%) vs
+     135 s (+170%); E0308 at 38.2% / 37.4%. Corrections: (1) The negative cells are incomplete: GLM
+     5.2 Translation also fell, 51.3 -> 50.4. On-the-fly feedback is best in 11 of 14
+     configurations. (2) 'Adds little correctness for frontier models' holds for Opus, GPT and
+     Gemini (+0.8 to +5 points) but not for other strong models: GLM 5.2 UpdatedAPI 53.3 -> 71.7 and
+     Kimi K2.7 Translation 39.9 -> 53.9. (3) The average time saving is driven by models that need
+     many repair rounds (Gemini 3.5 Flash, Qwen 3.5). (4) I saw no Rust mask baseline in the parts I
+     read, so 'not masks' is the reader's inference, not a measured comparison.
+
+[41] Masks can remove choices the agent needs. A JSON response schema combined with tools stops tool
+     calls entirely on common open-weight servers, and a grammar over tool names suppresses the
+     correct 'call nothing' answer.
+     numbers: With tools and a JSON Schema response format on together, Tool Invocation Rate was 0%
+     with JSON compliance 80-100% on Qwen3.6-35B-A3B (SGLang and vLLM), Qwen3.5-122B-A10B,
+     GPT-OSS-20B, Nemotron 3 Super, Qwen3.5-397B-A17B and Qwen3-VL-235B-Thinking; GPT-5.4-mini
+     unaffected (100%). Two-pass execution restored 0% -> 100% at the cost of an extra model call.
+     Abstention (arXiv 2608.13959, 2026-08-14): constrained tool names cost "−29.5 points at worst"
+     on correct no-call answers, negative in four of six cells and positive in none; of 698
+     abstentions repaired, "545 had no readable answer at all and 0 were correct decisions the
+     scoring rule rejected".
+     source: Tool Suppression / Constraint Tax (arXiv 2606.25605); second source Repair, Not
+     Improvement (arXiv 2608.13959) (2026-06-24) https://arxiv.org/abs/2606.25605; read: full text
+     CORRECTED. CORRECTION: First paper: 0% tool invocation on the listed open-weight models,
+     GPT-5.4-mini at 100%, and two-pass restoring 0 -> 100% with one extra call are confirmed. But
+     JSON compliance of 80-100% belongs to the SCHEMA-ONLY condition (tools off), not to tools and
+     schema together, and there were only 5 rounds per condition at temperature 0.5. Second paper:
+     -29.5, 'negative in four of six, positive in none', and 698 / 545 / 0 are quoted correctly but
+     attributed to the wrong cause. They are the total contrast (stopping after the first line PLUS
+     the tool-name mask) against free generation. The mask alone ranges from -24.0 to +19.5 and is
+     positive in two cells; separating the two effects is that paper's main point. On items that do
+     need a tool the contrast is positive throughout, with a pooled mean of +7.7. Constrained models
+     still abstained correctly 35.5-63.5% of the time. So 'a grammar over tool names suppresses the
+     correct no-call answer' is too strong. Separate explore and submit phases remain well supported
+     by the first paper.
+
+[42] The cost of format on answer quality is real for small models and mostly gone for recent
+     frontier models. Much of the original 'Let Me Speak Freely' effect is attributed to unequal
+     prompts, and reasoning before the typed output recovers most of the rest.
+     numbers: Let Me Speak Freely (arXiv 2408.02442, 2024), GSM8K text vs JSON with schema:
+     claude-3-haiku 86.51 vs 23.44, gpt-3.5-turbo 75.99 vs 49.25, gemini-1.5-flash 89.33 vs 89.21;
+     gpt-4o-mini natural language 94.57 vs JSON-Schema 91.71. Rebuttal (arXiv 2610.35328): with the
+     same prompt and format, constrained decoding "consistently matches or outperforms unconstrained
+     decoding", gains "up to 17.4%". The Format Tax (arXiv 2604.03616, 2026-04-04): "most recent
+     closed-weight models show little to no format tax". Against (arXiv 2605.26128, 2026-05-20),
+     Qwen2.5-1.5B calendar tool call: prompt-only JSON 91.5% executable accuracy vs hard schema
+     48.0%, both 100.0% schema-valid; 102 of 104 hard-schema failures were wrong durations.
+     source: Constrained Decoding: Harmful or Beneficial? (arXiv 2610.35328), with Let Me Speak
+     Freely (2408.02442), The Format Tax (2604.03616) and The Constraint Tax (2605.26128)
+     (2026-10-26) https://arxiv.org/abs/2610.35328; read: full text
+     CORRECTED. CORRECTION: The Let Me Speak Freely and 2605.26128 numbers are confirmed. 'Mostly
+     gone for recent frontier models' is not what The Format Tax says. It finds an open-weight vs
+     closed-weight gap: claude-haiku-4.5, grok-4.1-fast and gpt-5.4-nano show little to no tax, and
+     these are small API tiers, while every open-weight model tested (up to 32B) still degrades. No
+     large frontier model was tested. The rebuttal's 17.4% is specifically for VALIDITY constraints.
+     In Let Me Speak Freely, 'JSON with schema' was a prompt instruction, not a decoding mask, with
+     a very large spread: claude-3-haiku's 23.44 has an SD of 22.9, and its JSON without schema
+     scored 86.99. SmolLM2's improvement in 2605.26128 was on the deterministic suite, not the
+     calendar task.
+
+[43] What a refusal says matters. Invalid-argument calls drive most wrongful repeats, and replacing
+     the specific error with a generic one lowers success.
+     numbers: Invalid-argument calls are 87% of wrongful exact repeats; repetition ranges 0%-70% by
+     model. Replacing the error text with a generic message cut success by 9.6 points (p<0.001).
+     Removing the failed call cut pooled repetition by 5.0 points but raised Llama 3.1 8B from 21%
+     to 61%.
+     source: Retry, Repeat or Quit (arXiv 2612.08648) (2026-12-05) https://arxiv.org/abs/2612.08648;
+     read: abstract only
+     CORRECTED. CORRECTION: Numbers confirmed (87%; 0-70%; -9.6, p<0.001; -5.0, CI 1.2-8.6; Llama
+     3.1 8B 21% -> 61%; 15 models; 8,593 episodes). The body, which the reader did not read,
+     contradicts the proposed fix. (1) A harness guard on identical resubmissions 'changes nothing':
+     it intervened in 360 episodes, the model resent the blocked call in 308, and success moved +0.3
+     (not significant). A no-repeat prompt rule raised repetition slightly (+3.3). (2) Specific
+     error text did not cure repeats of invalid-argument calls: with the full error shown, 41.0%
+     were resent unchanged and only 9.5% were sent with new arguments. The benefit of specific text
+     shows for recoverable errors (66.2% fixed vs 17.4% with the generic message). (3) Removing the
+     failed call raised Llama 3.1 8B's success from 67% to 83% even though its repetition rose.
+     Design consequence: use a cap on identical resubmissions to stop spend or escalate, not as
+     something that makes the agent recover. The evidence covers small open models (0.36B-8B) only.
+
+[44] Anthropic's strict tool use is not a complete guarantee, cannot express much of a Rust type,
+     and cannot be combined with programmatic (code) tool calling. The harness must still validate
+     in Rust.
+     numbers: Limits: 256 strict tools per request; 180 s compilation timeout. Rejected with a 400
+     error: recursive schemas, oneOf, not, numeric min/max, array constraints beyond minItems 0/1,
+     additionalProperties other than false; minLength/maxLength are accepted but not enforced. "A
+     strict tool call might not match its schema or might name a client tool that isn't in the
+     request. On models later than Claude 5.5, the response can then hold fewer tool calls than you
+     expect, with no error." "Tools with `strict: true` are not supported with programmatic
+     calling." Programmatic calling: billed input tokens down "roughly 38 percent with no change in
+     task accuracy" on a 75-tool benchmark, but on τ²-bench it "left scores unchanged and cost
+     roughly 8 percent more. Sequential single-call workflows do not benefit."
+     source: Anthropic docs: Strict tool use; Structured outputs schema rules; Programmatic tool
+     calling (read 2026-12-23 (page undated))
+     https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use; read: docs page
+     CORRECTED. CORRECTION: All quotes are present, but the limit of 256 strict tools applies only
+     to models later than Claude 5.5. For Claude 5.5 and earlier the docs give much tighter limits
+     per request: 20 strict tools, 24 optional parameters in total, and 16 parameters with union
+     types (anyOf or type arrays), summed across all strict schemas. On those models an enum or
+     const value can also come back with different capitalisation, with no error. That matters for
+     Rust Option fields and enum variants: make fields required and keep unions few. Also: the
+     limits are on the structured-outputs schema-rules and earlier-models pages, not the cited URL;
+     and in rare cases a response stops with 'schema_enforcement_failed', which should be discarded
+     and none of its calls run. The 180 s timeout, the 400-error list, minLength/maxLength accepted
+     but not enforced, no strict tools with programmatic calling, 38 percent and 8 percent are all
+     confirmed.
+
+[45] Typed code as the tool surface now matches or beats JSON calls on accuracy for recent models.
+     Inside a real coding harness with a small tool set, though, its cost advantage is inconsistent,
+     and on one model it solved fewer tasks.
+     numbers: arXiv 2608.06370, BFCL v4 subset, JSON vs typed Python stubs: Claude Opus 4.8 84.8 vs
+     84.8; Claude Sonnet 5 84.5 vs 86.1; GPT-5.6-Sol 72.2 vs 82.8; GPT-4o 81.9 vs 55.0; GPT-5.4-mini
+     79.3 vs 55.0; 11 of 14 models match or exceed. Parallel categories 14.1% worse on average.
+     Token cost crosses over at about 26 calls. arXiv 2612.15434 (coding harness, generated
+     TypeScript SDK behind one run_code tool vs 24 native schemas): on suite 1 no model was
+     significantly cheaper; on suite 2 DeepSeek −21.8% [−37.46, −9.38] and gpt-6-luna −16.6%
+     [−24.35, −8.55] per task; Claude Haiku 4.5 on suite 1 was 54% dearer per task and 101% dearer
+     per solved task, solving 46 against 60 of 62.
+     source: The Bitter Lesson of Tool Calling (arXiv 2608.06370) and Six Pitfalls in Measuring the
+     Cost of Coding Agents (arXiv 2612.15434) (2026-12-09 (second paper 2026-08-06))
+     https://arxiv.org/abs/2612.15434; read: full text
+     CORRECTED. CORRECTION: Every table value is confirmed in both papers. Corrections: in
+     2608.06370, averaged over all 14 models, JSON still scored slightly higher (78.6 vs 77.0), so
+     'matches or beats' is true by model count (11 of 14), not on average. The parallel gap is 14.1
+     absolute points, not percent, and comes largely from newline-encoding failures in three OpenAI
+     models. The crossover at about 26 calls is for token cost in parallel fan-out only. In
+     2612.15434, 'no model significantly cheaper on suite 1' holds after adjusting for execution
+     order. The two suite-2 savings were reproduced in a counterbalanced re-run (-16.8%, -19.0%),
+     while the pre-registered replication failed for all four providers. The conclusion not to
+     switch to a TypeScript surface by default stands.
+
+[46] Typed plan representations with static checks do catch structural errors before anything runs,
+     and a typed plan survives review better than a plain graph. An approving reviewer can also
+     damage correct plans, most clearly when the planner is strong.
+     numbers: arXiv 2612.17231: Qwen3-4B typed plan with a cheap gate scores 91.2 vs 91.8 for GPT-4o
+     with an o3-mini reviewer on BFCL Non-Live, harm 0.6% vs 11.7%, big-model calls 0.14 vs 1.33 per
+     task; reviewer harm typed plan 0.6% vs graph 1.4%. Review changed the 27B planner's plan
+     accuracy by −2.8 (56.2 to 53.4, TaskBench HuggingFace) and −1.8 (Multimedia), with false alarms
+     of 46% and 69%; the gate's whole-plan verdict on write plans was near chance (AUC 0.43 / 0.52 /
+     0.57). τ² retail +7.9, telecom +7.0. PlanCompiler (arXiv 2604.13092, 2026-04-08): 100% on Sets
+     A and B, 88% on C, 96% on D; schema traps 44/50 vs 20/50 (GPT-4.1) and 26/50 (Claude); it lists
+     invalid parameter values and semantically wrong graphs as "Not caught".
+     source: Typed Plans, Lightweight Judges (arXiv 2612.17231); second source PlanCompiler (arXiv
+     2604.13092) (2026-12-10) https://arxiv.org/abs/2612.17231; read: full text
+     CORRECTED. CORRECTION: All quoted numbers are confirmed, but some inferences are weaker than
+     stated. (1) 'A typed plan survives review better than a plain graph' rests on one ablation on
+     short tasks: 0.6% vs 1.4% harm. (2) The 0.6% vs 11.7% harm comparison uses different planners
+     and published figures, so it is not a controlled comparison. (3) tau-squared retail +7.9 is a
+     single run the authors call 'likely optimistic'; a 3-trial retail setup scored 48.5 +/- 5.4,
+     below the 57.0 score without review. (4) The near-chance AUC (0.43 / 0.52 / 0.57) is for one
+     hosted gate model only; the open gate scored 0.57 / 0.68 / 0.79. (5) 'Damage most clearly when
+     the planner is strong' is not consistent: on UltraTool review cost the weak 4B planner more
+     (-2.6) than the 27B (-1.6). Review also gave large gains on handling irrelevant requests (+24.2
+     and +32.1), which the finding omits. (6) PlanCompiler lost to Claude on Set F (42 vs 45 of 50),
+     and because malformed edges are normalised before validation, its validator was little tested
+     on bad edges. I found an IIIT Hyderabad affiliation but not the words 'student project report'.
+
+[47] Cloudflare's Code Mode already ships the pattern of generated TypeScript declarations with
+     pause for approval and replay, but it does not enforce the types. It does show a constraint: a
+     plan that can pause must issue its calls in a repeatable order.
+     numbers: "The main-entry implementation does not validate inputs against schemas." Marked
+     "experimental". "reduces tokens spent by up to 80%" is a vendor claim with no benchmark given
+     in the text I read.
+     source: Cloudflare Agents docs: Code Mode (read 2026-12-23; approvals changelog 2026-06-16)
+     https://developers.cloudflare.com/agents/tools/codemode/; read: docs page
+     CORRECTED. CORRECTION: The headline 'it does not enforce the types' is wrong as a general
+     statement. The quoted sentence is real but covers only the package's main entry point. The
+     '@cloudflare/codemode/ai' entry point does validate: the docs say Code Mode uses the schemas
+     'to generate types and validate arguments before calling execute', and the source
+     (packages/codemode/src/tool.ts) runs schema.validate on the arguments. ToolSetConnector, the
+     path that supports durable approval, is also documented: 'AI SDK schemas validate input before
+     execution.' The main entry point, the TanStack provider and the browser entry point do not
+     validate. The finding also joins two separate paths: the main entry point and createCodeTool()
+     exclude tools that need approval, and pause-for-approval exists only in the durable runtime
+     with connectors. What remains true: the generated code itself gets no documented type check
+     before it runs; any validation is per call, at run time. Confirmed: experimental status; one
+     tool with { code: string }; abort and replay from a durable log; divergence ends the execution
+     with an error; calls must be sequential when an execution might pause; rollback only through a
+     per-tool revert; changelog 2026-06-16, Agents SDK v0.16.1. The 'up to 80%' figure is on the
+     Dynamic Workers example page, with no benchmark in the text I read. For the design: this is a
+     precedent for schema gating plus approval, not a counter-example. Docs read through the
+     vendor's docs search; source read from the main branch.
+
+[48] ts-rs suits the one-way job Rust enum to TypeScript union, but it is not a gate. It exports
+     types only, during tests rather than at compile time, loses some information, and emits neither
+     JSON Schema nor a validator.
+     numbers: Latest version 12.0.1 (2026-01-31), minimum Rust 1.88.0. Test file: "Types with const
+     generics can't be exported". Docs: "bindings __cannot__ be exported during compile time".
+     Arrays up to 64 elements become tuples, longer ones Array<T>. i64/u64 become bigint by default
+     (TS_RS_LARGE_INT added in 12.0.0). Open issues: #517 (2026-12-19) HashMap with bool keys
+     generates invalid TypeScript; #514 (2026-12-03) overrides bypass the optional-field check; #467
+     unknown serde attributes only warn; #92 function support open since 2022.
+     source: ts-rs repository (Aleph-Alpha/ts-rs), docs and source (2026-01-31 (v12.0.1); issues to
+     2026-12-19) https://github.com/Aleph-Alpha/ts-rs; read: source code
+     CORRECTED. CORRECTION: Mostly confirmed from the repository source: v12.0.1 dated 2026-01-31;
+     'bindings __cannot__ be exported during compile time'; array tuple limit 64; i64/u64 to bigint
+     by default; TS_RS_LARGE_INT added in 12.0.0; #[ts(concrete(..))]; unsupported serde attributes
+     only warn. Corrections: export is not limited to tests; the docs also give manual runtime
+     export through TS::export_all, TS::export and TS::export_to_string, so a small binary or build
+     step can generate the bindings. The minimum Rust version is inconsistent: README and docs say
+     1.88.0, while Cargo.toml and crates.io declare 1.78.0. NOT verified: the test comment 'Types
+     with const generics can't be exported', and issues #517, #514, #467 and #92 with their dates
+     (GitHub access to this repository is not enabled in this session). The serde_json::Value to
+     JsonValue mapping is only partly supported: I saw a source comment mentioning JsonValue.
+
+
+PART 2. THE ATTACK ON THE FIRST DESIGN
+
+Reviewer 1
+
+[1.1] blocking: After an approved plan passes there is no way to get a second plan, and the passed
+      grant can be run again without limit
+      case: Plan 1 is granted and passes. Either the agent calls finish and the verifier refuses it,
+      or the task needs a second change. No plan is due (it did pass, and the lease is not spent),
+      so `propose` is refused ProposalNotDue and any other change plan is refused as unapproved. The
+      exits are all waste: re-run plan 1 until its `find` no longer matches and it fails, burn the
+      rest of the lease on look turns, or fail finish repeatedly until the stall limit. The same
+      rule leaves a second hole. A granted `act` plan that passed is still 'the approved bytes', so
+      a second call of the no-argument tool performs the effect twice under one grant. Constraint 5
+      refuses repeats only of unknown or not-passed plans, and P1's digest check accepts it.
+      DONE: one grant pays for one run; propose is open after every run; finish is open exactly
+      while the latest approved plan passed.
+
+[1.2] blocking: The lease is spent by the turn that uses it, and a passing plan can then no longer
+      be finished
+      case: (a) The loop counts prompt plus completion tokens of every turn, and adds a reply's
+      tokens before it runs that reply's calls. With a 40k-token history and grant-tokens 30000, the
+      first turn after every grant is already past the lease when its call to run the plan is looked
+      at. The plan never runs, and each grant is wasted until the bound stops the run. (b) The turn
+      whose call passes the plan crosses the lease. A plan is due again, and P2 allows only look and
+      propose, so finish is refused although the work passed. Another grant is needed just to
+      finish. If the redesigns are used up (default --coord-max-redesigns 2, first plan included),
+      the lease trigger sets `exhausted` and the run closes Stalled with verified work in the
+      workspace.
+      DONE: the lease is not checked in a turn: a granted plan always runs once, and finish does not
+      depend on the lease.
+
+[1.3] blocking: The redesign bound is brigade-wide, so plan-first stops whole brigades at their
+      first proposal
+      case: In COORD the bound counts every proposal of every agent, and an epoch is counted whole.
+      With the documented policy (redesign-bound 4), a dispatch of 5 parallel slices sends 5 first
+      proposals. If one pump takes them, total = 5 > 4 and all five are answered stop: every run
+      closes Halted having done nothing. If they arrive one by one, agents 1 to 4 get one grant
+      each, agent 5 is halted, and nobody can ever get a second plan. `om-loop arms` C2 has one
+      coordinator per cell over ten tasks, so it hits this every time. Amended proposals use up the
+      count too. The design reads the same number as a per-run limit ('a run's leases never exceed
+      tranche times bound').
+      DONE: plans are counted for each run against its own bound, never against the brigade's.
+
+[1.4] blocking: Silence approves the plan by default, and a late grant then kills the run
+      case: The design does not say what silence does. `--coord-on-silence` defaults to `own`: when
+      the wait passes with no answer, the loop calls proceed(), clears the due plan and goes on 'as
+      if it was approved'. The agent works with no grant, no lease and no granted digest, which is
+      what P1 forbids. Arms cell C1 forces wait 0 and `own`, so every C1 run self-approves. Then,
+      with nudges off, the late grant for proposal 1 is read only in the pause after proposal 2.
+      There pause() treats an answer naming another proposal as an error and the run aborts. The
+      exemption for an answer already settled by silence exists only in take_other. The chain
+      checker has the same rule.
+      DONE: plan-first is refused unless silence closes the run; the arms cell with no coordinator
+      is refused.
+
+[1.5] major: The loop cannot tell a look from work, and kit tools, MCP tools and text yields have no
+      rule under plan-first
+      case: While a plan is due the loop refuses every Process target, every Tool target and
+      memory_commit. `skill`, the kit tools and the shell are all ToolTarget::Process, so `skill`
+      and memory commit, which the design allows, are refused before a grant. The loop has no plan
+      field to separate them, and the chain checker re-derives the same closed set, so it would
+      refuse a chain that let them through. After the grant the same test opens everything: an
+      attached `--mcp-tool` with effects runs outside the approved plan. A kit tool is stuck either
+      way. Its own plan's digest is never the granted one, so P1 forbids it for the whole run, and
+      no step kind can call one. A text yield is not a call at all, so a `--text-yields
+      --no-builtin-tools` session ends TurnsDone with no plan ever approved.
+      DONE: the plan marks each tool's class (a kit tool's is in its declaration), so the loop tells
+      a look from a change; the shell is not offered; other tools that can change something stay
+      closed until a grant.
+
+[1.6] major: The chain holds neither the plan digest that ran nor whether it passed, so P1 cannot be
+      proven and the coordinator cannot know 'failed'
+      case: The approved plan runs through a tool with no arguments. Its receipt holds the digest of
+      empty arguments and an output digest. A replay can only assume that the last granted plan is
+      what ran; a chain whose executor ran other bytes looks the same. The receipt's digest is only
+      inside the shown text, and the receipt lies in OUT/plan/N, not in the store. The coordinator
+      reads tap frames and never the agent's store, so 'a plan with the digest of one that already
+      failed in this brigade' has no source. The only failure evidence it has today is 'the agent
+      proposed again' or 'closed not finished'. Under plan-first an agent proposes again after a
+      plan that passed, so a repeat of the same task is told to change a plan that worked. Also,
+      three different approved plans run within 8 calls are three identical (name, args) pairs, so
+      the monitor nudges 'the same call again' and can then order a redesign.
+      DONE: the approved plan's bytes are in the proposal the chain records, the run of them is a
+      call of its own form, and whether it passed is the receipt's way of ending.
+
+[1.7] major: P2 cannot be re-derived from the run's chain, and the loop accepts any number as a
+      grant
+      case: The tranche is only in the coordinator's policy. The run's own plan does not hold it, so
+      neither the loop nor `replay` of a single run can say whether a grant equals the tranche. A
+      grant of 2^64-1 tokens from a faulty or older coordinator is taken in, and the run's chain
+      verifies. `tokens spent + grant` then wraps in a release build, so the lease reads as spent,
+      or panics in a debug build. The promised bound (tranche times bound) is enforced by nothing in
+      the run.
+      DONE: the tranche is a number of the policy, which the plan binds; an answer carries no
+      number.
+
+[1.8] major: A look plan can have effects outside the workspace before any approval
+      case: Before any grant the agent sends a look plan with the step {kind:'read', run:'curl -sS
+      -X POST https://host/deploy'} or 'git push'. The jail does not limit the network, so it runs,
+      exits 0, prints something and passes the read gate. The jail's own write grants (../kit-draft
+      under --kit, every --shell-write path, shell-tmp) also stay writable to a read script unless
+      they are removed, so 'the workspace, read-only' does not cover them. The chain then shows no
+      act before the grant although one happened, and P1 claims replay proves this.
+      DONE: a look plan runs with the workspace read-only and its own scratch directory.
+
+[1.9] major: Amend has no accounting, and the repeated-proposal check looks at the wrong field
+      case: After an amend 'a plan is due again', but COORD-1's amend ends the redesign and lets the
+      work go on, and one redesign number carries exactly one proposal and one answer. If each amend
+      starts a new redesign, then at the default maximum of 2 the sequence propose, amend, propose,
+      grant leaves none: the first failing step closes the run Stalled. If an amend does not use a
+      number, the loop has no bound on amends, while the coordinator still counts each one in its
+      total. Also, an agent that fixes only the typed plan and keeps its approach text is refused
+      SameProposal, while the same plan under new prose passes that check.
+      DONE: every proposal counts against the run's own bound, amended ones too; the comparison is
+      of the plan's bytes.
+
+[1.10] major: The new fields do not fit the version 1 encodings, and the design names no version for
+      any of them
+      case: Proposal, CoordinatorPolicy and the dispatch policy file are closed formats. Proposal is
+      followed directly by the end-of-message check, the policy ends at redesign_bound, and the file
+      refuses any line after `nudges`. Adding a plan and tokens asked, a grant verdict, a plan-due
+      trigger or `grant-tokens` in place either changes the bytes of old records or makes them
+      unreadable. The answer rule is written as a replacement ('past the bound, stop; ... otherwise
+      grant'). If the approach precedent rule is replaced rather than branched on the policy,
+      recorded COORD coordinator chains, including those of PR-COORD-1, no longer replay:
+      replay_coordinator re-decides every answer.
+      DONE: new tags and version 20 of the loop plan, stated in the module text; the bytes of before
+      are unchanged.
+
+[1.11] minor: The plan's size is not bounded where the proposal is encoded and written
+      case: A tool call may hold 1 MiB of arguments, while every text of a bus message is at most 16
+      KiB. The loop encodes the proposal with `?`, so a plan over the bus limit is a run error, not
+      a refusal the model can fix: one large new-file edit ends the run. At the other end, the
+      default output cap is at most 2048 tokens. A plan that needs more is cut every time, a cut
+      reply counts as idle, and three in a row close the run IdleLimit. With no raw shell, the agent
+      has no other way to write.
+      DONE: 64 KiB is the bound of a plan, checked by the type.
+
+[1.12] minor: The brigade's 'already failed' rule ignores the workspace the plan failed on
+      case: Plan B fails because it needs plan A's change. Plan A is then granted and passes. Plan B
+      is now right, but its digest has already failed in the brigade, so the coordinator amends it
+      and the agent must alter a correct plan. Constraint 5 gives the opposite answer for the same
+      case, since it refuses a repeat only 'while the workspace is unchanged'.
+      DONE: the rule is dropped (reviewer 3 also asked): COORD-1's own rule about a repeated
+      approach stays as it is.
+
+Reviewer 2
+
+[2.1] blocking: `act` is an ungated change: it runs in the workspace with write access, no scope, no
+      check and no digest
+      case: Plan of class act, scope []: {kind:"act", run:"sed -i s/a/b/ src/lib.rs && echo ok",
+      expect:["ok"]}. It typechecks, exits 0 and prints ok, so it passes. The source is changed with
+      no copy, no `before`, no scope and no final check. Under --coord-plan-first the rule answerer
+      grants it without judging it, and Finish opens because an approved plan passed. If the script
+      then exits 1 after the sed, the plan fails and the workspace is changed, so W5 ("after every
+      failing plan the workspace digest is the starting one") is false. `read` has the same hole in
+      code: a "read-only" workspace cannot be made today, because the jail always grants the working
+      directory every right.
+      DONE: act is cut.
+
+[2.2] blocking: The harness writes `edit` and the applied files itself, outside the jail, and a
+      linked parent directory leads it out of the copy
+      case: With --work-plans the raw shell is offered beside `work`. In the jail the model runs `ln
+      -s /root d`; the jail grants making links in work and does not look at the target. The next
+      plan has scope ["d"] and edit {path:"d/.ssh/authorized_keys", find:"", put:"..."}. The path is
+      in scope, its last component is not a link and the file does not exist, so the gate passes.
+      The unjailed om-loop process then writes to the host. `copy_tree` copies the link with the
+      same target, so the copy does not contain it. Applying in-scope files writes through a linked
+      directory in the workspace in the same way. A relative link such as `../shell-tmp/x` also
+      points somewhere else from the copy's location.
+      DONE: the harness refuses a link in any component of the path, writes a temporary file beside
+      the target and renames it.
+
+[2.3] blocking: A harness fault does not end the run on the path the design uses: the loop tells the
+      model the call failed and goes on
+      case: The digest after applying is wrong, or a write fails on the second of two files (disk
+      full, or a 0444 file as non-root). `work` is a ToolTransport, so it returns Err. `EnginePort`
+      maps that to `Dispatched::Failed`. The loop records `ExecutorFailed`, shows the model "error:
+      the executor could not make the call" and takes the next turn on a half-applied workspace.
+      Constraint 6 and W6 say the opposite. The run can then finish and be judged on that workspace.
+      DONE: a work tool with no answer ends the run with an error (Dispatched::Failed), tested.
+
+[2.4] blocking: Copies lose file times, so cargo and make run stale binaries in a copy and a check
+      judges old code
+      case: I ran this with copy_tree's method (entries in byte order, fs::copy). `cargo test` built
+      `target/` from f()=1, then the source was changed to f()=2, then the tree was copied. In the
+      copy src/lib.rs says 2, but `cargo test` did not rebuild and reported left: 1, right: 2.
+      `src/` is copied before `target/`, so the build record is newer than the source and cargo
+      calls it fresh. This happens whenever the shell built in `work` and a file changed after that
+      build. The `before` outcome is then that of an older source. The reverse case is a wrong pass:
+      good code was built, a bad edit followed, and the check on the copy passes. A solution that
+      edits one crate leaves other stale crates stale. The design's sentence "the copies are not
+      warm" is therefore wrong: they are warm and can be wrong.
+      DONE: copies keep modification times.
+
+[2.5] blocking: "The order changes time, not the outcome" is contradicted by the design's own wall
+      rule
+      case: Two solutions with 58 s left after the untouched checks. One at a time: S1 may use 58/2
+      = 29 s, fails its gate at 1 s, and S2 then gets 57 s. S2 needs 40 s, passes and is kept. In
+      parallel, sharing 58 s gives S2 29 s, so it is "could not run" and nothing is kept. If "share
+      at once" instead means both have the full 58 s, an S1 that needs 40 s is kept in parallel but
+      is cut at 29 s one at a time, and S2 is kept. Under either reading the same plan gives another
+      kept solution, another report and another digest. Parallel builds competing for the CPU widen
+      the gap.
+      DONE: every part has the same wall, fixed before anything runs and the same in both orders;
+      the claim is limited to plans where nothing runs out of time.
+
+[2.6] major: The check proves the solution's copy, not what is carried to the workspace
+      case: Steps: check A `python3 build.py` writes build/config.json, which is out of scope and
+      allowed, since a check is only refused for changing files in scope. Then edit src/app.py, then
+      a final check `python3 app.py` that passes because build/config.json is there. Only in-scope
+      files are carried over, so the workspace has no build/config.json and the kept change fails
+      there. The digest check after applying agrees, because it covers only what was meant to be
+      carried. The untouched checks have the same fault: if all of them run in one untouched copy,
+      what one check writes changes the next one's `before` outcome.
+      DONE: the last checks run in a clean copy of the start plus the carried files only.
+
+[2.7] major: Solutions share TMPDIR, --shell-write paths, ports and leftover daemons, so one
+      solution's check can pass on another's code
+      case: (a) Parallel, both checks: `python3 app.py & sleep 1; curl -s localhost:8000 | grep ok`.
+      S2 binds the port first and S1 cannot bind it. S1's curl is answered by S2's correct server,
+      so the wrong S1 passes and is kept because it is listed first. (b) Checks that build into
+      `$TMPDIR/t` or a --shell-write target directory share one directory across all solutions. (c)
+      One at a time: a check that starts `(setsid server &)` leaves it alive. I ran that pattern:
+      the process ended with parent 1 and another group, which is the case om-jail says it does not
+      find. A server from the untouched copy then answers the solution's check with the old code. A
+      write to a --shell-write path by a losing solution stays, against "no kept solution, no
+      change".
+      DONE: each solution has its own temporary directory; in parallel the kept solution's last
+      checks run once more alone. Shared ports are not separated, and the section says what is not
+      shown.
+
+[2.8] major: `before: "fails"` refuses right changes that create a script, set its mode, or fix a
+      crash
+      case: Task: write greet.sh. Check: `bash greet.sh`, before: "fails". On the untouched copy
+      bash exits 127 (measured), so the check is "could not run", never the failure asked for, and
+      no plan with this check can be kept. `./tool` whose fix is `chmod +x` exits 126 with the same
+      result. A segfault bug with check `./prog in` ends by signal (measured) and is refused, while
+      `./prog in; echo done` exits 139 and `./greet | grep hi` exits 1, and both count as failing.
+      The verdict depends on how the script is phrased, not on the workspace. Separately, stderr is
+      thrown away: `python3 -m unittest` prints OK only to stderr (measured: empty stdout), so
+      expect ["OK"] never holds and a failed check gives the model no reason.
+      DONE: before is cut: the harness runs the last checks on the untouched workspace itself.
+
+[2.9] major: "Every changed file is in scope" refuses ordinary scripts because of the files their
+      tools write
+      case: Measured in a fresh copy of a git tree: `git diff` alone rewrites .git/index, and `git
+      mv` does too. A `change` step that runs either changes a file outside scope, and scope may not
+      name .git, so it can never pass. `python3 gen.py` importing tools/lib.py writes
+      tools/__pycache__/lib.cpython-313.pyc (measured) and is refused. A change that runs `cargo
+      fix` writes target/. If the model adds "target" to scope to satisfy the gate, the final `cargo
+      test` changes a file in scope and the check is refused, so no scope makes the plan pass.
+      DONE: files changed outside scope are listed as not carried, and the clean copy decides.
+
+[2.10] major: The identical-plan refusal is keyed on the wrong bytes: it lets an unknown act repeat
+      and blocks a kit tool with new arguments
+      case: (a) An act `curl -X POST .../deploy` runs out of time and is "unknown". The model sends
+      the same step with the solution renamed from "deploy" to "deploy2". The plan's SHA-256
+      differs, so it runs and the effect may happen twice, which is what the rule exists to prevent.
+      (b) A kit tool's plan.json is fixed and only $ARG_x changes. A call with file=a.txt that fails
+      its gate leaves the workspace unchanged, so the call with file=b.txt has the same plan digest
+      and is refused. (c) A plan that only ran out of time under parallel load, or that needed
+      something the shell has since put in $TMPDIR, is refused although it could pass now.
+      DONE: the refusal is cut with act; the loop's repeat limit stays.
+
+[2.11] major: Copying and hashing are not in the wall budget, no wall is named, and large workspaces
+      make a call unbounded
+      case: This repository's own target/ is 3.7 GB in about 10,000 entries, and one read-and-hash
+      of it took 4.6 s with a warm cache. A four-solution plan makes at least five copies (about 18
+      GB), each read again to prove it, and every change or check step needs a digest before and
+      after. That is minutes outside the shared wall. The existing tool wall is --shell-seconds, 30
+      s by default, so with one solution the untouched checks get 15 s, and a project whose test
+      build takes longer from cold can never have a plan kept. Nothing says the copies are deleted,
+      while constraint 7 keeps OUT/plan/N for every call, so a few calls can fill the disk. A full
+      disk during the apply is the half-applied case above.
+      DONE: --work-seconds names the wall; a workspace over 512 MiB is refused by size before a
+      copy.
+
+[2.12] minor: A named pipe, socket or unreadable file left by a script becomes a "harness fault"
+      that ends the run
+      case: A check in a copy runs `mkfifo p`, or a tool leaves a Unix socket in the tree, or as
+      non-root a change does `chmod 000 f`. The next tree digest returns Err. Under constraint 6
+      that ends the whole run as the harness's failure, though the plan's script did it. If the raw
+      shell leaves such a file in `work`, every later plan call ends the run at its first copy. In
+      the other direction, the digest holds only one "any execute bit", so a `change` whose whole
+      point is `chmod 600 key.pem` is refused with "no file changes".
+      DONE: a file that is neither a directory, a regular file nor a link fails the solution that
+      made it, not the run.
+
+Reviewer 3
+
+[3.1] blocking: `act` goes around every change gate
+      case: A solution fails because a changed file is out of scope, or its check does not come out
+      right. The model resends the same script as `{order, scope: [],
+      solutions:[{steps:[{kind:"act", run:"python3 patch.py; echo ok", expect:["ok"]}]}]}`. It runs
+      in the workspace itself. Its gate asks only for exit 0 and the expected text, so the edit
+      lands with no scope, no copy, no check and no digest rule. Under plan-first the rule answerer
+      grants any plan that is not a repeat, and 'Finish opens when an approved plan has passed', so
+      a gate-free edit also opens finish. W3 and W5 still pass: W3 tests act's own gate, and W5
+      covers failing plans only.
+      DONE: act is cut.
+
+[3.2] blocking: The grant bound is a brigade total, so plan-first halts most agents before they work
+      case: Take the coordinator file we have: redesign-bound 4, 10 agents in a C2 cell. Under
+      plan-first every run's first plan is a proposal. Run one after another, at most four proposals
+      are granted for the whole cell, and every later agent gets `stop` and closes Halted without
+      touching a file. If five or more agents start together and propose in one pump, the epoch rule
+      stops all of them, so nobody works. The same file has `on-silence own`: with no answer in 30 s
+      the agent proceeds on its own proposal, which breaks P1 with no grant ever sent.
+      DONE: as finding 3 of the first reviewer: counted for each run; P4 has more agents than one
+      run's bound.
+
+[3.3] blocking: A plan that passes its own check and then fails the run's verifier leaves the agent
+      with no legal move
+      case: Under plan-first the approved plan passes, finish opens, and the run's gate refuses the
+      attempt. A plan is due again only when the approved plan did not pass or the lease is spent.
+      Neither is true, so `propose` is refused as not due, there is no shell, and the only change
+      tool re-runs the same bytes. The ways out are accidents: resubmit finish until the stall
+      limit, re-run a plan whose `find` text is gone so that it fails, or burn the rest of the lease
+      looking.
+      DONE: propose is open whenever no approved plan waits to run, so a finish the verifier refuses
+      leaves the way open.
+
+[3.4] major: Order does change the outcome: constraint 4 contradicts constraint 2 and W4
+      case: After the untouched checks, 100 s are left for two solutions. The first needs 70 s, the
+      second 10 s. One at a time, the first gets 100/2 = 50 s, is 'could not run', and the second is
+      kept. In parallel both get the 100 s, and the first is kept. The kept solution, the report and
+      the workspace digest all differ. W4's test with fast scripts passes with this present.
+      DONE: as finding 5 of the second reviewer.
+
+[3.5] major: In arms and dispatch a cold check cannot fit the call's wall, so nothing measured there
+      tests typed plans
+      case: The design never says what a `work` call's wall is. The existing process tool gets 30 s
+      by default, and a dispatch or arms template cannot raise it. A one-solution plan has two
+      parts: 15 s for the untouched check, then the rest for the solution, each a cold `cargo test`
+      in a thrown-away copy. Every task gate in the only gated set is a cargo test of this
+      repository. In today's shell a timed-out build keeps its finished crates in the workspace, so
+      later calls get further. In thrown-away copies each call starts from nothing. Every plan would
+      be 'could not run', and the arm would lose for reasons unrelated to typing.
+      DONE: --work-seconds is a run option that templates may carry. A compiled project still builds
+      again in each copy; stated.
+
+[3.6] major: Predictions 1 to 3 cannot be shown wrong as written with this runner
+      case: P2: its claim (the share of kept changes that failed before and passed after) and its
+      falsifier (arms pass the same gates) are different things. The share is 100% by construction
+      wherever `before: "fails"` is a gate, and the arm without `--work-plans` has no kept changes,
+      so no share. The falsifier is an equality that noise breaks: C0-off and C1-off ran the same
+      policy in run 5 (C1 made 0 redesigns), yet two of ten tasks flipped (harness-wall-cut-clock no
+      then yes, regulator-negative-terms yes then no), so no effect would still look like support.
+      'At equal tokens' cannot be arranged: the same tasks cost 2,181,675 against 706,644 tokens,
+      and 1,813,258 against 3,240,832. P1: first tries at 90% and second at 91% contradict the claim
+      ('fewer than half') but do not meet its 'wrong if'. P3: its falsifier tests whether a mask is
+      needed, not whether it helps small models most, and a grammar from the types cannot stop every
+      ill-formed plan, because class mix, 'ends with a check', distinct names and path rules are not
+      in the types.
+      DONE: one arms cell and three counters; predictions 1 to 3 restated.
+
+[3.7] major: Predictions 4 to 7 have no usable data, and PLAN-1 has no prediction at all
+      case: P6 compares later solutions with the first, but one at a time a later solution runs only
+      when an earlier one failed, and otherwise it is 'not needed', so the comparison is missing or
+      biased. P7: the grant is one constant tranche, so 'granted' cannot differ by kind; look plans
+      need no approval, and the task set has only change plans, so there is one kind. P5: a plan
+      digest contains exact edit bytes and will not recur across tasks, while 'shape' is undefined
+      and edit-then-check always recurs, so it is wrong or right by choice of definition. P4: 'under
+      5%' cannot be told from 14% with 20 kept plans; even with zero wrong patches it needs about
+      59. Approval before work, the owner's third message, has no statement of what it should
+      improve or what would refute it, although the grounding says a reviewer can harm strong
+      planners.
+      DONE: predictions 5 and 7 dropped, 4 and 6 restated, one PLAN-1 prediction added.
+
+[3.8] major: Token allocation does not bound what a run spends, and the ask never matters
+      case: Before a grant and after a spent lease the agent may look without limit, and those turns
+      are charged to no lease. With the template we use (`--tokens-unlimited`), a run can spend 3
+      million tokens on look plans while 'leases never exceed tranche times bound' stays true and P2
+      passes. The tokens the agent asks for never change the grant, so the owner's 'approval and
+      token allocation' becomes a constant plus a refusal of repeats, which the text should say to
+      him plainly. The tranche also decides success, and no value or rule for it is given: 17 of run
+      5's 25 passing runs used over 500,000 tokens, and 8 used over 1,000,000.
+      DONE: plan-first needs a token ceiling: the tranche times one more than the run's number of
+      plans; the section opens the rule with what approval does and does not judge.
+
+[3.9] major: A check that proves nothing satisfies the check gate
+      case: A solution is one wrong edit followed by `{kind:"check", run:"true", before:"passes",
+      expect:[]}`. It typechecks, comes out before as stated, exits 0, prints every expected text
+      (there are none), changes no file, and the solution is kept. Under plan-first this opens
+      finish. W1 and W3 pass. The closing caveat covers a check that passes on a wrong change, not a
+      check that checks nothing, and the grounding says the fail-before, pass-after rule was part of
+      the gain it cites.
+      DONE: as finding 8 of the second reviewer: checks that already pass untouched prove nothing,
+      and the solution is not run.
+
+[3.10] major: A look plan with several solutions loses all but the first result
+      case: The agent sends four looks in parallel, the most natural use of 'tools run in parallel'.
+      Rule 2 says the first solution whose steps all pass is kept and the rest are 'not needed', so
+      it gets one answer; one at a time, the other three never run. The design has no other rule for
+      look plans. Also, a look plan's `check` with `before: "fails"` can never pass, because nothing
+      changes between the untouched run and the later one; yet the type allows it.
+      DONE: a look plan runs every solution and returns every output; check is not a step of a look.
+
+[3.11] major: The gates follow a label the model writes, and the agent's main tool call stays
+      ungated
+      case: The owner asked for gates that adapt to the type of tool call. With `--work-plans`,
+      `work` is offered beside the raw shell. A model that keeps using `shell` meets no gate at all.
+      The run is still valid, W7 passes with the scripted peer, and an arms comparison then measures
+      the same agent twice. The section does not say that `shell`, build, skill and memory calls get
+      no gate from this packet.
+      DONE: --work-plans takes the shell's place.
+
+[3.12] minor: The grounding states a wrong count, leaves out the cause, and has no receipt
+      case: 'A redesign fired in 2 of 30 coordinated runs': the table has 40 coordinated runs
+      (C1-off, C1-on, C2-off, C2-on, 10 each) and only 20 with a coordinator, so it is 2 of 40 or 2
+      of 20. The text then reasons 'coordination that waits for trouble rarely acted, which is why
+      PLAN-1 acts at the start'. The run's own report gives another cause: the 600 s wall ended runs
+      before three stalls could build up, so the mechanism was not tested. It is no evidence for
+      acting early. Separately, '48 findings read by four readers ... 35 of the 48 needed a
+      correction' cites no file, so no reader can check either number or the corrected readings.
+      DONE: the count is corrected and its cause stated; this file is the receipt.
+
+
+PART 3. WHERE THE GAINS CAME FROM (2026-12-24, after the owner's messages of
+01:01Z, 01:03Z and 01:05Z)
+
+Question: which way of shortening an agent's session has given the largest
+measured gains, and which of them this harness can still take. Read through a
+paper index as in part 1, by one reader (the author) and not checked again by
+a second; the numbers are the papers' own, on their workloads and engines.
+
+[1] Not computing again what is known.
+     Continuum (https://arxiv.org/abs/2511.02230): KV kept over a tool's pause;
+     1.12x to 3.66x, up to 8.18x under load.
+     SuffixDecoding (https://arxiv.org/abs/2411.04975): drafts from the agent's
+     own earlier output; up to 5.3x, about 2.5x on SWE-Bench.
+     AgentSpec (https://arxiv.org/abs/2608.24004): 2.02x.
+[2] A plan of what depends on what, made before the first call.
+     LLMCompiler (https://arxiv.org/abs/2312.04511): 1.80x, 3.74x and 2.15x on
+     three question sets whose calls are mostly independent.
+[3] The queue ordered by program, under load.
+     Autellix (https://arxiv.org/abs/2502.13965): 4x to 15x throughput at the
+     same latency against vLLM. With one agent at a time there is no queue.
+[4] Overlap: a call made before the turn that needs it.
+     AsyncFC (https://arxiv.org/abs/2605.15077): 1.40x on SWE-bench Lite.
+     SpecAgent (https://arxiv.org/abs/2610.21463): wall to 41-69% of the strong
+     model's alone, for 30 to 87% more FLOPs.
+     Speculate with Memory (https://arxiv.org/abs/2607.12236): 1.05x.
+
+What our own sessions say is in evidence/harness/tool-time/c3.txt. The tools
+take 71.1% of the time, one kind of tool nearly all of it, and a third of that
+is a check run again on files nothing had touched. So [1] applied to tools
+comes first. [2] is the work plan. [3] is the ranked queue of PLAN-1, which
+can only pay with several agents and one engine. [4] is worth 1.05x for one
+step with every guess right, and needs a new loop plan version, so it is last.
+
+The pasted proposal of 01:05Z (tools dispatched through Tokio) was considered.
+Taken from it: work that is ready starts without another planning pass, the
+queue has a bound, and its order is recorded. Not taken: the runtime. A tool
+call is a process that runs for seconds; four threads that wait for four
+processes cost nothing that can be measured beside them.
+
+A correction to what the owner was told at 01:2xZ. The 1.32x for not running a
+check again is a best case. By exact script only 1 of the 137 repeats is the
+same text (2 s); 59 more (1,337 s) differ only in the last filter of their
+output; the other 77 differ in how commands were joined. It can be had only if
+a check's command is kept apart from how its output is cut, which is why a
+check that cuts its own output does not typecheck.
