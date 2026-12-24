@@ -9,6 +9,7 @@
 //! chat template, nothing prepended. A file that yields fewer ids than asked
 //! for is refused, so a short input cannot be padded.
 
+use om_ir::digest::hex;
 use std::fs;
 use std::path::Path;
 
@@ -65,10 +66,6 @@ pub struct Written {
     pub text_sha256: String,
     pub out_sha256: String,
     pub program_digest: String,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Reads `text_path`, tokenizes its head with the tokenizer in
