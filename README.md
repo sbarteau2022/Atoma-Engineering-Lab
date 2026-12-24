@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=52 prereg=25 crates=28 -->
+<!-- readme-facts: ledger=53 prereg=25 crates=28 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -30,7 +30,7 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Memory geometry | On the one code graph tested, all-hyperbolic beat flat and mixed curvature (fits not fully converged). | R-024, R-028, R-029 |
 | Harness | Fail-closed engine, MCP and model edges, chained receipts and replay; API models through the `om-server` relay. A labelled API track of PR-HAR-1 (61 tasks, decides nothing under PR-HAR-1): Beam 30/61, Nemotron 3.5 33/61 (a lower bound, throttled), every run replayed. | harness-R15, [results](evidence/harness/har1-api/live-2/RESULTS.txt) |
 | Boundary transducer | Ids equal to the reference tokenizer on every Unicode scalar and the baseline prompts. | R-019 |
-| Regulator | Receipts and replay built; shadow mode; drift estimator is a named hole. | regulator-R15 |
+| Regulator | Receipts and replay built; shadow mode; drift estimator is a named hole. Learning from history, counted in replay (not served): learning within a run drafts better than history withheld in 5 of 8 cells (0.3 to 2.9% fewer steps per token, none worse); a seed carried across runs adds nothing; a curve fitted once beats it. | regulator-R15, R-053 |
 | Persistent embedded mind | Built, empty: embedded SurrealDB copy cloned bucket by bucket from a home, a bad bucket refused by name, cold start with no server, withdrawal that syncs, reads served from memory. Cloud CPU: 100,000 atoms mint in 218 s and reopen in 1.06 s. Nothing minted yet. | ONE_MIND §3.5.4 |
 | D-2 block kernel | Built, not served: the toroidal score with a conjunction order `b` (pairs multiplied inside blocks, blocks summed), exact features and sums that do not drift with the number of keys (rebuilt after its second review; the rebuild is unreviewed). A floor the arithmetic cannot resolve is refused by name. No measurement on a model; PR-BLOCK-1 is a draft, and both of its revisions were found unsound. | ONE_MIND §3.7.11 |
 
