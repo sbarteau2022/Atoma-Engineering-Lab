@@ -97,8 +97,8 @@ pub fn build(params: Params, atoms: &[ExportedAtom], edge: &TextEdge) -> Result<
     Store::build_named(params, &streams, pieces, names).map_err(|e| e.to_string())
 }
 
-pub use om_drive::recall_source::RecallSource;
-pub use om_torus::recall_store::{Rule, CARD_PARAMS};
+use om_drive::recall_source::RecallSource;
+use om_torus::recall_store::Rule;
 
 /// Packet CIRC-5: which stream (atom) each recalled draft the regulator
 /// admitted in a closed server run came from

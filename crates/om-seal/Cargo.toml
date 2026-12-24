@@ -17,6 +17,10 @@ om-drive = { path = "../om-drive" }
 om-server = { path = "../om-server" }
 om-harness = { path = "../om-harness" }
 sha2 = "0.10.9"
+# Packet SEAL, signatures: the algorithms of ONE_MIND.md §8.4.48.1 (ECDSA P-256
+# and P-384, Ed25519, ML-DSA-65, HMAC-SHA-256), at the version already in the
+# lock through rustls. The default build of aws-lc: no FIPS claim.
+aws-lc-rs = "1.20.0"
 
 [[bin]]
 name = "om-seal"

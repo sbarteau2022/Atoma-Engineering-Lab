@@ -3680,6 +3680,7 @@ dependencies = [
  "om-seal",
  "om-server",
  "om-telemetry",
+ "om-torus",
  "om-transduce",
  "serde_json",
  "sha2 0.10.9",
@@ -3814,6 +3815,7 @@ dependencies = [
 name = "om-seal"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "om-core",
  "om-drive",
  "om-harness",

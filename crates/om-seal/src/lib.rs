@@ -39,17 +39,22 @@
 //! # Authentication (from the security packet, 2026-12-24)
 //!
 //! The seal ends with a list of signatures: `auth_count:u8`, then per entry
-//! `alg:u16 key_id:[u8;32] len:u32 bytes`. Each entry would sign
-//! SHA-256("om-seal-auth-v1" 0x00 alg key_id body_digest). No algorithm is
-//! assigned yet, so this build refuses every entry as an algorithm it does
-//! not know (it never skips one). The caller states what it requires
-//! ([`Requirement`]): a seal with no signature never satisfies a caller that
-//! asked for one, so stripping the list is not an edit nobody sees.
+//! `alg:u16 key_id:[u8;32] len:u32 bytes`. Each entry signs
+//! SHA-256("om-seal-auth-v1" 0x00 alg key_id body_digest) ([`auth`], with
+//! the algorithm numbers of ONE_MIND.md §8.4.48.1: ECDSA P-256 and P-384,
+//! Ed25519, ML-DSA-65, HMAC-SHA-256). Every entry present is checked against
+//! the keys the caller trusts, none is skipped. The caller states what it
+//! requires ([`Requirement`]): a seal with no signature never satisfies a
+//! caller that asked for one, so stripping the list is not an edit nobody
+//! sees; and a requirement of two algorithms is two entries that both hold.
 //!
 //! # Stated limits
 //!
-//! - **No key.** Unsigned, the seal detects an edit relative to a seal digest
-//!   someone holds; it does not say who made it.
+//! - **Who signs.** Unsigned, the seal detects an edit relative to a seal
+//!   digest someone holds; it does not say who made it. Signed, it says which
+//!   key vouched for the body, and only as far as the caller's trust in that
+//!   key goes. The signer rebuilds the body from both sides before it signs
+//!   (`om-seal sign`), so a key never vouches for a body it did not check.
 //! - **Plain content digests.** Body and prompt digests are unkeyed SHA-256,
 //!   guessable for a known prompt. Fine inside the client's own run
 //!   directories; a seal that leaves that trust domain needs keyed digests
@@ -76,6 +81,9 @@ use om_server::edge_log::{
 };
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+
+pub mod auth;
+pub use auth::{Signer, TrustedKey};
 
 /// The seal file's first bytes.
 pub const SEAL_MAGIC: &[u8; 8] = b"om-seal\0";
@@ -145,7 +153,7 @@ pub struct SealBody {
     pub calls: Vec<SealedCall>,
 }
 
-/// One signature entry of the list (none is accepted by this build).
+/// One signature entry of the list ([`auth`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthEntry {
     pub alg: u16,
@@ -160,14 +168,17 @@ pub struct Seal {
     pub auth: Vec<AuthEntry>,
 }
 
-/// What the caller of [`verify`] requires of the signature list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the caller of [`verify`] requires of the signature list. Whatever
+/// it requires, every entry present must hold under a key it trusts.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Requirement {
-    /// No signature is required; any entry present must still be one this
-    /// build can check.
+    /// No signature is required.
     Unsigned,
-    /// At least one signature this build can check.
+    /// At least one signature that holds.
     Signed,
+    /// For each algorithm number listed, at least one signature of it that
+    /// holds: two algorithms is two entries that must both hold.
+    All(Vec<u16>),
 }
 
 // ------------------------------------------------------------------ codec
@@ -795,28 +806,98 @@ pub struct Verified {
     pub signatures: usize,
 }
 
-/// Checks a stored seal against both sides: decodes it, checks its
-/// signature list against `required`, rebuilds the body and names the first
-/// field that differs.
+/// Checks a stored seal against both sides with no trusted key: every
+/// signature it carries is refused as by a key the caller does not trust.
+/// See [`verify_trusting`].
 pub fn verify(
     seal_bytes: &[u8],
     run: &LoopRun,
     servers: &[ServerRun],
     required: Requirement,
 ) -> Result<Verified, OmError> {
+    verify_trusting(seal_bytes, run, servers, required, &[])
+}
+
+/// Checks a stored seal against both sides: decodes it, checks every
+/// signature against `trusted` and the list against `required`, rebuilds
+/// the body and names the first field that differs.
+pub fn verify_trusting(
+    seal_bytes: &[u8],
+    run: &LoopRun,
+    servers: &[ServerRun],
+    required: Requirement,
+    trusted: &[TrustedKey],
+) -> Result<Verified, OmError> {
     let seal = Seal::decode(seal_bytes)?;
-    if let Some(a) = seal.auth.first() {
-        return Err(refuse(
-            "a signature with an algorithm this build does not know; none is skipped",
-            format!("alg={}, entries={}", a.alg, seal.auth.len()),
-        ));
+    check_signatures(&seal, &required, trusted)?;
+    check_body(&seal, run, servers)?;
+    Ok(Verified {
+        body_digest: seal.body.digest(),
+        calls: seal.body.calls.len(),
+        served: seal.body.calls.iter().filter(|c| c.at.is_some()).count(),
+        closed: seal
+            .body
+            .calls
+            .iter()
+            .filter(|c| c.at.as_ref().is_some_and(|a| a.core.is_some()))
+            .count(),
+        signatures: seal.auth.len(),
+    })
+}
+
+/// Every entry of the list against `trusted`, then the list against
+/// `required`.
+fn check_signatures(
+    seal: &Seal,
+    required: &Requirement,
+    trusted: &[TrustedKey],
+) -> Result<(), OmError> {
+    let body = seal.body.digest();
+    for a in &seal.auth {
+        auth::check(a, body, trusted)?;
     }
-    if required == Requirement::Signed {
-        return Err(refuse(
-            "a signed seal was required and this one carries no signature",
-            "auth_count=0",
-        ));
+    match required {
+        Requirement::Unsigned => {}
+        Requirement::Signed if seal.auth.is_empty() => {
+            return Err(refuse(
+                "a signed seal was required and this one carries no signature",
+                "auth_count=0",
+            ))
+        }
+        Requirement::Signed => {}
+        Requirement::All(algs) => {
+            if algs.is_empty() {
+                return Err(refuse(
+                    "a requirement that names no algorithm; say unsigned or signed",
+                    "algs=0",
+                ));
+            }
+            for alg in algs {
+                auth::signature_len(*alg).ok_or_else(|| {
+                    refuse(
+                        "a requirement names an algorithm number that is not in the table",
+                        format!("alg={alg}"),
+                    )
+                })?;
+                if !seal.auth.iter().any(|a| a.alg == *alg) {
+                    return Err(refuse(
+                        "a signature of an algorithm the caller requires is missing",
+                        format!(
+                            "alg={alg} {}, entries={}",
+                            auth::alg_name(*alg),
+                            seal.auth.len()
+                        ),
+                    ));
+                }
+            }
+        }
     }
+    Ok(())
+}
+
+/// Rebuilds the body from both sides and names the first field that differs
+/// from the stored one.
+fn check_body(seal: &Seal, run: &LoopRun, servers: &[ServerRun]) -> Result<(), OmError> {
     let rebuilt = build(run, servers)?;
     let stored = fields(&seal.body);
     let now = fields(&rebuilt);
@@ -843,18 +924,44 @@ pub fn verify(
             format!("field={name}"),
         ));
     }
-    Ok(Verified {
-        body_digest: seal.body.digest(),
-        calls: seal.body.calls.len(),
-        served: seal.body.calls.iter().filter(|c| c.at.is_some()).count(),
-        closed: seal
-            .body
-            .calls
-            .iter()
-            .filter(|c| c.at.as_ref().is_some_and(|a| a.core.is_some()))
-            .count(),
-        signatures: seal.auth.len(),
-    })
+    Ok(())
+}
+
+/// Adds `signer`'s signature to a stored seal, after rebuilding its body
+/// from both sides: a key never vouches for a body it did not check. The
+/// entries already there are kept as they are (they sign the same body).
+/// Refuses a body that differs, a second entry by the same key, and a list
+/// that would pass 255 entries. Returns the new seal's bytes.
+pub fn sign(
+    seal_bytes: &[u8],
+    run: &LoopRun,
+    servers: &[ServerRun],
+    signer: &Signer,
+) -> Result<Vec<u8>, OmError> {
+    let mut seal = Seal::decode(seal_bytes)?;
+    check_body(&seal, run, servers)?;
+    if seal
+        .auth
+        .iter()
+        .any(|a| a.alg == signer.alg && a.key_id == signer.key_id)
+    {
+        return Err(refuse(
+            "this key has signed this seal already",
+            format!(
+                "alg={}, key_id={}",
+                signer.alg,
+                om_ir::digest::hex(&signer.key_id)
+            ),
+        ));
+    }
+    if seal.auth.len() >= usize::from(u8::MAX) {
+        return Err(refuse(
+            "the signature list is full",
+            format!("entries={}", seal.auth.len()),
+        ));
+    }
+    seal.auth.push(signer.sign(seal.body.digest())?);
+    Ok(seal.encode())
 }
 
 /// The server side of each call of one turn: the core receipt's counts.

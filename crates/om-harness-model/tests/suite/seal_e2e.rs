@@ -146,6 +146,71 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         Requirement::Unsigned,
     ));
     assert!(e.contains("alg=7"), "{e}");
+
+    // Signatures (ONE_MIND §8.4.48.1): ML-DSA-65 and Ed25519 both, the
+    // two-algorithm requirement; each key signs only after the body is
+    // rebuilt from both sides.
+    use om_seal::auth::{keygen, ALG_ECDSA_P256_SHA256, ALG_ED25519, ALG_ML_DSA_65};
+    use om_seal::{sign, verify_trusting, Signer, TrustedKey};
+    let key = |alg| {
+        let (private, public) = keygen(alg).unwrap();
+        (
+            Signer::load(alg, &private, None).unwrap(),
+            TrustedKey::public(alg, &public).unwrap(),
+        )
+    };
+    let (pq, pq_trust) = key(ALG_ML_DSA_65);
+    let (ed, ed_trust) = key(ALG_ED25519);
+    let one = sign(&bytes, &run, &servers, &pq).unwrap();
+    let both = sign(&one, &run, &servers, &ed).unwrap();
+    let trust = [pq_trust.clone(), ed_trust.clone()];
+    let pair = Requirement::All(vec![ALG_ML_DSA_65, ALG_ED25519]);
+    let v = verify_trusting(&both, &run, &servers, pair.clone(), &trust).unwrap();
+    assert_eq!(v.signatures, 2);
+    assert_eq!(
+        v.body_digest,
+        seal.body.digest(),
+        "signing leaves the body as it was"
+    );
+    // One of the pair missing.
+    let e = refused(verify_trusting(&one, &run, &servers, pair.clone(), &trust));
+    assert!(e.contains("is missing") && e.contains("Ed25519"), "{e}");
+    // A key the verifier does not trust is refused, not skipped, even when
+    // the other signature would meet the requirement.
+    let e = refused(verify_trusting(
+        &both,
+        &run,
+        &servers,
+        Requirement::Signed,
+        std::slice::from_ref(&pq_trust),
+    ));
+    assert!(e.contains("does not trust"), "{e}");
+    // The same key twice.
+    let e = refused(sign(&one, &run, &servers, &pq));
+    assert!(e.contains("signed this seal already"), "{e}");
+    // A requirement of an algorithm nobody signed with.
+    let e = refused(verify_trusting(
+        &both,
+        &run,
+        &servers,
+        Requirement::All(vec![ALG_ECDSA_P256_SHA256]),
+        &trust,
+    ));
+    assert!(e.contains("is missing"), "{e}");
+    // A body edited after signing: the signatures no longer hold.
+    let mut edited = Seal::decode(&both).unwrap();
+    edited.body.loop_entries += 1;
+    let e = refused(verify_trusting(
+        &edited.encode(),
+        &run,
+        &servers,
+        Requirement::Unsigned,
+        &trust,
+    ));
+    assert!(e.contains("does not hold"), "{e}");
+    // A key never vouches for a body it could not rebuild.
+    let e = refused(sign(&edited.encode(), &run, &servers, &ed));
+    assert!(e.contains("field=loop_entries"), "{e}");
     // A flipped byte of the loop head.
     let mut flipped = bytes.clone();
     flipped[10 + 32] ^= 1;

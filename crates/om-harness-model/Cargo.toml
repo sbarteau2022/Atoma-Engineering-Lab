@@ -76,6 +76,9 @@ om-transduce = { path = "../om-transduce" }
 # Packet SYS: the system gate verifies the killed and the closed server runs
 # by replay (`verify_unclosed`, `verify_run`).
 om-drive = { path = "../om-drive" }
+# Packet CIRC-5: the first circuit's end-to-end test serves run B with lane R
+# on a store built from run A's atoms (the read rule and store parameters).
+om-torus = { path = "../om-torus" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 
 # The harness command.
