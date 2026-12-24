@@ -1,0 +1,173 @@
+R22 CARD: THE TOROIDAL ATTENTION ACCUMULATOR (crates/om-torus/src/kernel.rs and its Metal twin)
+Author: thread "Research and redesign the toroidal kernel", 2026-12-24. Base: main c400cf2.
+Asked by the owner 2026-12-24, his words: 11:07Z "Let's dive into 208 and why we need kernel.rs"; 11:17Z "Create a
+thread to run the r22 protocol research and design on the kernel.rs, should re tittle it torodial kernel or
+something more specific so you don't have to audit the code and interpret to understand what it is"; 11:19Z "Let's
+formalize the kernel after running the the research phase. We can do a cloud sim or rope Vs tppe and formalize the
+fixed point math implementation and each aspect of what it does and what it governs".
+This packet is research, design and a simulation. It changes no crate and nothing served.
+Parts 1 to 5 were written and committed BEFORE scripts/verify/toroidal_accum_sim.py was run. Part 6 is its
+results, judged against part 5 as written. Parts 7 to 9 are the design that follows.
+Labels as ONE_MIND 0.2: MEASURED cites a file of this packet; READ is code read at the commit named; DERIVED is
+arithmetic on those; EXTERNAL is a published claim not reproduced here; DESIGN is everything not built.
+
+1. WHAT THE FILE IS (so nobody has to read the code to know)
+  1.1 Name. `kernel.rs` is not a GPU kernel and not the om-ir kernel vocabulary. It is the RUNNING STATE OF
+      TOROIDAL ATTENTION: a fixed-size memory that takes keys one at a time (weight, phase, value) and answers a
+      query phase with a weighted mean of the stored values, the weight of a key being w (eps + (1 + cos D)^n)
+      where D is the phase difference. This card calls it the toroidal attention accumulator. Proposed names in
+      part 8.
+  1.2 What it holds (READ, main c400cf2, kernel.rs 100-199). For degree n: 2n+1 sums z (weight x feature),
+      2n+1 sums s (weight x feature x value), and two scalars w, wv for the floor. 4n+4 numbers, whatever the
+      number of keys. Two paths: Running (f64) and RunningQ (Q32.31, CORDIC sine and cosine, every product
+      checked, overflow refused).
+  1.3 Who calls it (READ, main c400cf2). `om-server d2 verify` (pins a replay digest of RunningQ words);
+      om-torus recall.rs (tests only); tests kernel_vectors, t5_softmax, platform_math, metal_constants;
+      native/rt/rt_torus_kernel.metal + .mm + om-engine-sys torus_kernel.rs (the Metal twin, compiled only on
+      request). The served recall lane borrows MAX_DEGREE and nothing else. No served token depends on the
+      running state today.
+  1.4 Why it exists. It is the D-2 attention of ONE_MIND 3.7.9: the candidate that replaces softmax and the KV
+      cache with a state that does not grow with the context, in arithmetic that gives the same bits on every
+      device (the parity rule of 8.4.2 and the ship gate's replay half). Gate T6 is where it is tested as that.
+  1.5 What has been measured about its worth so far, all null. R-055 / 8.4.32: on the frozen Qwen its degree-2
+      page score is within 0.001 mass of plain mean and variance, and the fixed-size pair form costs +0.9 to +2.6
+      nats against softmax. PR 135: on an exact-token address the kernel adds nothing over a flat rule. So the
+      accumulator is today a reference object with no measured win. That sets the size of what is worth
+      building: one correct implementation, not two, and no Metal work until a test says the operator pays.
+
+2. THE FAULT, REPRODUCED ON MAIN (MEASURED, before this card; evidence/d2-attention/linux-x86_64/
+   accumulator_main_probe.txt, the program beside it)
+  2.1 RunningQ.push computes mul(z, keep) + mul(w, f) and mul(s, keep) + mul(mul(w, f), v). Each mul is an
+      arithmetic shift right by 31: it rounds toward minus infinity. z and s are rounded apart from each other
+      at every push.
+  2.2 Equal keys of value 0.7, total weight 1.5, eps 1e-3, no leak, read at phase reversal. Q32.31 readout:
+        n = 2   N = 1e3 0.699772   1e4 0.696623   1e5 0.688772   1e6 0.234431
+        n = 8   N = 1e3 0.696498   1e4 0.712476   1e5 0.589263   1e6 0.102946
+        n = 24  N = 1e2 0.744582   1e3 1.232346   1e4 Empty
+        n = 32  N = 1e2 0.766540   1e5 -0.068327  (a mean of 0.7s that is negative)
+      No refusal in any of these but Empty. Read at the keys' own phase the same states are right to 3e-4.
+      The f64 path at reversal: 6e-10 (n = 2, 1e5) rising to 1.7 (n = 32, 1e5).
+  2.3 So: the fault is at and near phase reversal, where the true score is near 0 and what is left is rounding;
+      it grows with the number of keys; it is silent. PR 208's audit found the same (its numbers at n = 2 and 8
+      differ from these in the third digit; its weights per key were not stated to the last digit).
+  2.4 Cause, as PR 208's builder found and its third reviewer accepted (block-1c-audit.txt): the readout is
+      num / Z. If the two sums carry the SAME per-key score K'_j, the quotient is a weighted mean and stays
+      between the smallest and largest value, whatever K'_j is, as long as eps + K'_j >= 0. Rounding the
+      features only changes K'_j. Rounding the SUMS, z and s apart, breaks the sharing, and N roundings in one
+      direction add as N.
+
+3. FRONTIER (searched 2026-12-24. arxiv.org does not resolve from this cloud session and the paper-search
+   connector was out of credits, so entries marked + rest on a search summary and were NOT read. FRONTIER.md
+   A-ATTN re-read at main c400cf2.)
+  3.1 Rounding in a fixed-point leaky integrator is a known fault with a known cure. EXTERNAL. A truncating
+      (round-down) first-order recursive filter has a DC bias and limit cycles; the cure in the DSP trade is
+      "fraction saving" (error feedback: keep the bits the shift dropped and add them back next step), which is
+      the same thing as a wider accumulator (R. Bristow-Johnson, dspguru.com "Fixed-point DC blocking filter
+      with noise shaping", credited there to R. Yates; the classical bound is Sandberg and Kaiser 1972, cited
+      and not read). Our fault is this one, made worse by a quotient of two such sums.
+  3.2 Decay without touching the stored sums is published as FORWARD DECAY. EXTERNAL. Cormode, Shkapenyuk,
+      Srivastava, Xu, "Forward Decay: A Practical Time Decay Model for Streaming Systems", ICDE 2009: instead
+      of multiplying every stored aggregate by the decay at every step, weight each NEW item by the growth
+      g(t - L) measured forward from a landmark L, and divide once at the read. For exponential decay the two
+      are equal. A ratio of two such aggregates never needs the division. PR 208's "leak folded into a gain"
+      is forward decay; its halvings are the landmark reset. It was arrived at there without the citation.
+  3.3 Bit-identical sums across machines. EXTERNAL. Demmel, Ahrens, Nguyen, "Efficient Reproducible Floating
+      Point Summation and BLAS" (UC Berkeley EECS-2016-121; ReproBLAS): a 6-word binned accumulator, 7n
+      additions for n words, independent of order. The exact alternative is the Kulisch long accumulator
+      (ExBLAS, Iakymchuk et al., slides only seen). For FIXED-point words an integer accumulator wide enough
+      for the product is already exact and order-free at the price of the extra bits: that is the cheap corner
+      of this literature, and it is the one PR 208 took (i128, 93 fractional bits).
+  3.4 Integer-only attention in the literature approximates softmax; it does not make it exact. EXTERNAL.
+      I-BERT (Kim et al. 2021, arXiv 2101.01321): second-order integer polynomials for softmax and GELU.
+      I-ViT (Li and Gu 2022, arXiv 2207.01405): Shiftmax, shifts and one integer division. A 2026 paper on
+      detection transformers (+, arXiv 2607.24981) reports Shiftmax's fixed precision breaking when the
+      exponential sum exceeds 32-bit range across layers. None claims a proof that the output is a convex
+      combination under its rounding. An exact hull under fixed point is, as far as this search went, not
+      published; "not found" is not "does not exist".
+  3.5 Nearest neighbour of the score. EXTERNAL. cosFormer (Qin et al., ICLR 2022, arXiv 2202.08791): softmax
+      replaced by a non-negative linear score times a cosine re-weighting of the position distance, decomposed
+      exactly by the angle-difference identity, linear time, strong on Long-Range Arena. Our K1/K2 are the same
+      identity at degree n on content-plus-position phases. (1 + cos D)^n = 2^n cos^2n(D/2) is, up to scale,
+      the de la Vallee Poussin kernel of approximation theory (textbook; no paper read here). PolySketchFormer
+      (LIT-A-ATTN-38 of PR 208) is the product-kernel neighbour.
+  3.6 What a fixed-size state can recall is bounded by its size. EXTERNAL, all + (2025-2026 preprints, search
+      summaries only): a d x d linear-attention state separates at most d orthogonal keys ("Kernelized Linear
+      Attention: Breaking the Capacity Wall with Symmetric Cones", arXiv 2607.17419); recalled associations
+      grow about linearly with state size across variants ("Eliciting the Recall Capacity of Linear Attention",
+      arXiv 2611.32969); expected squared read error (N - 1)/d_k for N random associations ("Direct access
+      attention", arXiv 2611.38402); one contrary title, "Linear Attention Has Superlinear Capacity" (arXiv
+      2612.03155), whose main result was not visible. So how many positions our state can address at a given
+      size is a known kind of question, and part 5 B predicts our number before measuring it.
+  3.7 What need not be redone: that truncation drifts (3.1), that forward decay equals backward exponential
+      decay (3.2), that a wide integer sum is order-free (3.3). What nobody published that this search found: the
+      hull proof under fixed point with a floor rule (PR 208's), and the address capacity of a cosine-power
+      kernel summed over pairs with a rotary or a locked-clock carrier (part 5 B).
+
+4. WHERE THE LAST WINS CAME FROM, AND THE CANDIDATES
+  4.1 In this repository every arithmetic win of the last two weeks came from the same move: stop rounding
+      between steps, sum exactly, round once at the end (the fused fixed-point step of PR 117; PR 208's
+      BLOCK-1c). Outside it: 3.1 to 3.3 say the same.
+  4.2 Candidate arithmetics for the sums (the decision of this card). All share the feature words.
+      A0  today: floor every product, z and s apart.                            8 bytes a sum
+      A1  round every product to nearest, z and s apart.                        8 bytes a sum
+      A2  round w x f ONCE to a word c; z += c exact; s += c x v exact.         8 bytes z, 16 bytes s
+      A3  nothing rounded: z += w x f (62 bits), s += w x f x v (93 bits).      16 bytes a sum (PR 208)
+      and for the leak: L0 multiply every sum by 1 - rho each push (today); L1 forward decay (PR 208).
+  4.3 The carrier (what gives a position its phase): RoPE's geometric ladder, and TPPE as coded
+      (multiscale_spiral_v3, the recurrence of scripts/verify/tppe_swap.py). ONE_MIND 3.7.9 marks the carrier
+      OPEN. On the frozen model TPPE in RoPE's place was measured (R-055): it costs loss, more with length.
+      That test asked whether a trained model tolerates the swap. It did not ask what each carrier lets THIS
+      operator address. Part 5 B does.
+
+5. PREREGISTRATION OF THE SIMULATION (PR-TAK-SIM; text only; a simulation of the arithmetic and the operator,
+   no model, no weights. Written before the script was run.)
+  What was already seen when this was written: part 2 (the real RunningQ on main), and PR 208's audit table.
+  So A-P1 is not a blind prediction and is marked as such. Nothing of part B had been computed.
+  Script: scripts/verify/toroidal_accum_sim.py, standard library, integers for every fixed-point arm, exact
+  rationals for the oracle, one fixed seed. Features: cos and sin by 60-digit decimal series, rounded to
+  nearest to Q31 words (not the crate's CORDIC: the arms differ in the SUMS, and share these words).
+  Output: evidence/d2-attention/linux-x86_64/toroidal_accum_sim.txt.
+
+  PART A. The sums. Keys: (a) equal keys, value 0.7, one phase, total weight 1.5; (b) keys at positions
+  0..N-1 with RoPE phases of one pair (rate 1 rad a position) and with TPPE's fast phase, values drawn in
+  [-1, 1] by seed, weights in [0.25, 0.75]. eps 1e-3. n in {2, 8, 24}. N in {1e3, 1e4, 1e5}. Queries: the
+  reversal of the first key's phase, and 16 seeded phases. Readout of every arm: the exact rational quotient of
+  its own integer sums. Reported: worst distance outside [min v, max v] (the hull), and worst distance from A3.
+    A-P1 (seen, not blind). A0 leaves the hull for (a) at n = 8 and 24 by N = 1e5, and its distance from A3 at
+          reversal grows at least 5 times per decade of N.
+    A-P2. A1 is not a cure: on (a), where every push rounds the same way, its distance from A3 at N = 1e5 is
+          within a factor 10 of A0's. On (b) it is smaller than A0's by 10 times or more.
+    A-P3. A2 stays in the hull at every N and n here, and its distance from A3 does not grow with N: the value
+          at 1e5 is within 2 times the value at 1e3. It fails only on small weights: with every weight 1e-8 it
+          leaves the hull or changes sign.
+    A-P4. A3's distance outside the hull is exactly 0 in every cell (it is a quotient of exact sums with
+          shared scores, and eps = 1e-3 is above the feature bound at n <= 24).
+    A-P5 (leak, rho = 2^-12, n = 2). One key of weight 1, value 0.7, then 200,000 keys of weight 0. L0 on A0
+          ends with weight sum 0 (Empty) while negative feature sums are stuck below zero, between -4095 and
+          -1 units, because floor(-k (1 - 2^-12)) = -k for k < 4096. L1 on A3 reads 0.7 exactly.
+    Kill line for the design of part 7: if A3 leaves the hull anywhere, or A2 matches A3 in every cell
+    including the small weights, the choice of A3 is not supported and part 7 says so.
+
+  PART B. The carrier. P = 32 pairs (64 rotated coordinates, the served model's count, R-055). RoPE: angle of
+  pair i at position p is p x 1e7^(-i/32) (the model's base). TPPE: tppe_points and the ladder of
+  tppe_swap.py, read from that file. RAND: independent uniform phases per position and pair (the reference a
+  carrier cannot beat on average). Keys at positions 0..N-1, weight 1. A query is the address of one stored
+  position t. Score, sum over pairs: K(j) = sum_p (1 + cos D_p)^n; and, as references, the product over
+  blocks of b = 2 pairs summed, and the product over all 32 pairs. Share = (eps + K(t)) / sum_j (eps + K(j)).
+  N in {256, 1024, 4096, 16384}; n in {1, 4, 16, 32}; 48 seeded targets a cell; f64.
+  Derived before the run: for phases spread evenly on the circle the mean of (1 + cos D)^n is C(2n, n)/2^n, so
+  a single pair gives share = 4^n / (N C(2n, n)), about sqrt(pi n)/N, and a SUM over pairs is an average of
+  such terms, so it cannot exceed the best pair's.
+    B-P1. Sum over pairs, any carrier, N >= 1024: median share x N is at most 2 sqrt(pi n). (At n = 32 that is
+          20: at 4,096 keys the wanted key gets under half a percent of the weight.)
+    B-P2. Product over all 32 pairs, RAND and RoPE, n >= 4: median share >= 0.5 at every N here.
+    B-P3. TPPE's median share is below RoPE's in every cell of the sum, by a factor between 1 and 4: its
+          fastest phase turns 0.1 rad a position against RoPE's 1, so neighbours are told apart less.
+    B-P4. Under the product over all pairs TPPE's share falls below 0.5 at some N <= 16384 where RoPE's does
+          not: the 2:1 lock makes half its pairs functions of the other half.
+    B-P5. Blocks of 2: median share x N at most (2 sqrt(pi n))^2, and above the sum's in every cell.
+    Reported, no prediction: the mass within 8 positions of the target; the number of other positions whose
+    score is within 1% of the target's.
+    Kill line for the claim "the sum over pairs cannot address a position, the order b is what addresses":
+    B-P1 failing by more than 2 times in any cell with N >= 1024.
+  What this simulation cannot show: anything about a model, about content phases, or about speed.
