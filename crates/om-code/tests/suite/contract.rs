@@ -8,8 +8,8 @@
 use om_code::contract::{issue, moved, seen, Ask};
 use om_code::port::LinkedCode;
 use om_harness::coord::contract::{
-    check_handback, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback, Place, Side,
-    Taken, Verdict,
+    check_handback, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback, Place, Seen,
+    Side, Taken, Verdict,
 };
 use om_ir::digest::Digest32;
 use sha2::{Digest, Sha256};
@@ -289,6 +289,7 @@ fn a_handback_is_taken_only_with_every_place_answered_from_its_line() {
         // A piece of the line is what a name on the contract is.
         (0, holds("p.push(4)", why), "not a whole line of it"),
         (0, holds("}", why), "under 8 characters"),
+        (0, holds("p.push( 4 );", why), "not a whole line of it"),
         // A line anybody could write who knows the name.
         (
             2,
@@ -925,7 +926,20 @@ fn a_bound_that_turns_away_is_refused_by_name() {
             m.replace("power 43/60 worlds.txt", "power 43/60 other.txt"),
             "cites other.txt, which is not among its evidence",
         ),
+        (
+            m.replace(&format!("evidence {} run.txt\n", sha(RUN)), "")
+                .replace(&format!("evidence {} worlds.txt\n", sha(WORLDS)), ""),
+            "it names no evidence",
+        ),
+        (
+            m.replace("redesign question", "redesign law"),
+            "attacks a law and names no cause",
+        ),
         // A law with a premise nobody tested, or that nobody pushed on.
+        (
+            l.replace("assume held", "assume broken"),
+            "not a law while this is open: it assumes, broken",
+        ),
         (
             l.replace("assume held", "assume untested"),
             "not a law while this is open: it assumes, untested",
@@ -1148,4 +1162,40 @@ fn every_bound_on_file_stands() {
         names.insert(stem);
     }
     assert!(names.contains("helix-step-phase"), "{names:?}");
+}
+
+/// Eight characters are counted without the white space between them, and a
+/// bound's evidence is read from the tree that is handed back.
+#[test]
+fn a_thin_line_is_thin_and_evidence_is_of_the_submitted_tree() {
+    let files = with(
+        tree(),
+        "a/src/unit.rs",
+        "    x - x % 2\n",
+        "    let y = x % 2;\n    x - y\n",
+    );
+    let c = issued(&files, &[PUSH]);
+    let at = c.places.iter().position(|p| p.within == "round").unwrap();
+    let mut h = good(&c);
+    h.places[at] = holds("x   -   y", "push no longer calls it");
+    let spaced = with(files, "a/src/unit.rs", "    x - y\n", "    x   -   y\n");
+    let c = issued(&spaced, &[PUSH]);
+    h.contract = c.digest();
+    let seen = Seen::default();
+    let run = |p: &str| evidence(p).or_else(|| read(&spaced, p));
+    let base = |p: &str| read(&spaced, p);
+    let v = check_handback(&c, &h, &base, &run, &seen);
+    refused(&v, "is a line of under 8 characters");
+    // The evidence is there in one tree and not in the other.
+    h.bounds.push(Bound::parse(&measured()).unwrap());
+    let there = check_handback(&c, &h, &base, &run, &seen);
+    assert!(
+        !there.wrong.iter().any(|w| w.contains("evidence")),
+        "{:?}",
+        there.wrong
+    );
+    refused(
+        &check_handback(&c, &h, &run, &base, &seen),
+        "evidence run.txt is not a file",
+    );
 }

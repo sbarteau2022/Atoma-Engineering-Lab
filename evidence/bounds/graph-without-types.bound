@@ -3,11 +3,12 @@ kind derived
 goal hand a subagent every place its change is tied to, and few enough to read
 claim a graph with no types cannot rule out any file that calls a method of the same name, so a method called push has 366 callers
 assume held a method call is linked by name alone
-assume broken a file that writes the name could be meant: it needs a value of the type, or the type's name, and both come only along links
+assume broken a file that writes the name could be meant: it needs a value of the type, or of something that promises the method, and both come only along links
 assume held a name inside a macro the graph did not look into makes no link
 cause assumption
 why the floor asks who writes the name, and the question is who can reach the thing named; reach is in the links the graph already has
-evidence 6c9a91fd879b286cf2d90ea32ffe8487d762a75bc74f106e5b2358ed228dd515 evidence/why/neighbourhood/reach.txt
+evidence f0bad37934a23a23ea84bb35aa7b2e1d7bfca932f2cd1bc4e5cf64175784a0ad evidence/why/neighbourhood/reach.txt
+evidence 637c731e94929de16961c68b8a934cadf7e3e1080822b3afa0256309e0679166 evidence/why/contract/traits.txt
 applies om_code::port seams under a loop's seam walk
 there the same floor fills an agent's window with files that cannot be meant, and the reach rule can narrow it
 applies om-telemetry symbol slices
@@ -18,6 +19,13 @@ predicts a contract of tens of places where the floor gave hundreds, and no file
 fails-if any file left out by the rule uses the type
 found-on the two contracts BLOCK-1c and SEC-1
 judged-on every type of the repository with a name of its own, 1,041 of them
-state kept evidence/why/neighbourhood/reach.txt
-ends iterate 1
+state refuted evidence/why/contract/traits.txt
+redesign assumption
+approach the same, and for a method that a trait asks for the chain starts from the file of the trait too
+predicts a caller through a trait is a place, and still tens of places and not hundreds
+fails-if a file is left out that calls the method through its trait
+found-on the review's five callers of the agent loop's own ports
+judged-on every method of a workspace trait, 291 of them, each lost file read by hand
+state kept evidence/why/contract/traits.txt
+ends iterate 2
 end

@@ -1,0 +1,36 @@
+Callers through a trait: does a contract hold them? (packet WHY-1, after review R15 F5)
+Run 2026-12-24, cloud CPU, traits.rs.txt beside this file (the reviewer's counter), on the tree
+of commit 21f1e140, the tree the review used.
+
+For each of the 291 methods in crates/*/src that a workspace trait asks for, a contract that
+touches it; then every file that names the trait and calls a method of that name and is no
+place of the contract.
+  version 1, as the review ran it   176 of 291 methods lose a file, 641 lines
+  version 2                          20 of 291, 20 lines
+The 20 lines are two places, read by hand, and neither is a use:
+  18  sitrep.rs:2449  `co.outbox_due.take()`, which is Option's
+   2  dispatch.rs:1265  `body.encode()`, of the loop's own entry body, not om-sched's
+What this cannot see: a trait of another workspace (Iterator, Drop) has no file here, so a
+caller through one is not looked for. A name inside a macro nobody looked into makes no link.
+
+crates/om-drive/src/lane.rs#<impl Policy for DraftingPolicy>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-drive/src/policy.rs#<impl Policy for RegulatedPolicy>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-drive/src/width.rs#<impl Policy for WidthPolicy>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/log.rs#<impl Body for InputBody>::encode	crates/om-harness-model/src/dispatch.rs:1265: put_bytes(&mut b, &body.encode());
+crates/om-sched/src/log.rs#<impl Body for DecisionBody>::encode	crates/om-harness-model/src/dispatch.rs:1265: put_bytes(&mut b, &body.encode());
+crates/om-sched/src/machine/admission_tests.rs#<impl Policy for Answers>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/admission_tests.rs#<impl Policy for Fixed>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/admission_tests.rs#<impl Policy for Lowered>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/admission_tests.rs#<impl Policy for SetWidth>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/ahead_tests.rs#<impl crate::policy::Policy for StatesDrafts>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/draft_tests.rs#<impl crate::policy::Policy for DraftPolicy>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/draft_tests.rs#<impl crate::policy::Policy for SkipsTheFirst>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/draft_tests.rs#<impl crate::policy::Policy for WatchesTheChain>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/reuse_tests.rs#<impl Policy for Counting<P>>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/reuse_tests.rs#<impl Policy for Recording<P>>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/support.rs#<impl crate::policy::Policy for Double>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/machine/typed_tests.rs#<impl crate::policy::Policy for Trims>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/policy.rs#<impl Policy for FcfsLazyLru>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/policy.rs#<impl Policy for FcfsReuse>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+crates/om-sched/src/policy.rs#<impl Policy for FcfsLane>::take	crates/om-harness/src/agent/sitrep.rs:2449: let outbox_ok = match co.outbox_due.take() {
+methods of workspace traits issued 291; with a trait caller left out 20; such files 20; traits {"Body", "Policy"}

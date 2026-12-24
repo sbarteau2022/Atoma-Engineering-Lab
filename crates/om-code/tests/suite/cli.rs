@@ -743,3 +743,42 @@ fn a_mixed_manifest_indexes_links_and_answers_an_abi_seam() {
     );
     assert!(o.stdout.is_empty());
 }
+
+/// `edges` prints who names and then what is named: the statistics of packet
+/// WHY-1 read the two columns as that.
+#[test]
+fn edges_prints_the_file_that_names_and_then_the_file_named() {
+    let dir = scratch("edges");
+    let root = dir.join("root");
+    write(&root, "Cargo.toml", b"[workspace]\nmembers = [\"a\"]\n");
+    write(&root, "a/Cargo.toml", b"[package]\nname = \"a\"\n");
+    write(&root, "a/src/lib.rs", b"pub mod used;\npub mod user;\n");
+    write(&root, "a/src/used.rs", b"pub fn leaf() -> u8 {\n    1\n}\n");
+    write(
+        &root,
+        "a/src/user.rs",
+        b"use crate::used::leaf;\n\npub fn twice() -> u8 {\n    leaf() + leaf()\n}\n",
+    );
+    let list = b"Cargo.toml\na/Cargo.toml\na/src/lib.rs\na/src/used.rs\na/src/user.rs\n";
+    write(&dir, "list.txt", list);
+    let graph = dir.join("graph.bin");
+    let o = bin()
+        .arg("link")
+        .arg(&root)
+        .arg("--list")
+        .arg(dir.join("list.txt"))
+        .arg("--out")
+        .arg(&graph)
+        .output()
+        .expect("run om-code");
+    assert!(o.status.success());
+    let o = bin()
+        .arg("edges")
+        .arg(&graph)
+        .output()
+        .expect("run om-code");
+    assert!(o.status.success());
+    let out = stdout(&o);
+    let calls: Vec<&str> = out.lines().filter(|l| l.contains("\tcalls\t")).collect();
+    assert_eq!(calls, ["a/src/user.rs\ta/src/used.rs\tcalls\t2"], "{out}");
+}

@@ -3,12 +3,13 @@ kind measured
 goal a key that finds the file a session reads next where recency, popularity and text do not
 claim the step of the session does not tell which file will be read
 null 17/20 evidence/review/helix-0-R15.txt
-power 0/60 evidence/why/helix/worlds.txt
 cause instrument
-why the contrast took its sign from how densely a cell is read, and the target, any later read, mixes the steps the key tells apart; asked of the same step the phase tells, and what it tells is which relation to walk from the file in hand, not which file
+cause question
+why the contrast took its sign from how densely a cell is read, and the target, any later read, mixes the steps the key tells apart; asked of the same step the phase tells, and what it tells at least is which relation to walk from the first file of the session
 evidence 9bbe50b1a5dbe4583430ecb7ec7dcb84d68791d2c46f3d855fe20ee6ebdcf4a2 evidence/review/helix-0-R15.txt
 evidence f738e0c014d19a60343b5e2c428a65c96de2c564d3b2ec1dfeded2b3a38bf29a evidence/why/helix/worlds.txt
 evidence 0b5ee9485d3d22f77562c62279e0d1013cefda3a156fe932e758045e0e16141f evidence/why/helix/why-c2.txt
+evidence 1aff00b884db931c9d61524143aeb646d86f4276de9ab267cb221e48bd3a495d evidence/why/helix/relation.txt
 applies evidence/mem/mem2d
 there PR-MEM-2D scores any later read of the session too, so a key that is right for the next few reads is counted with the ones it was never about
 applies ONE_MIND 3.5.4 Address.phase
@@ -32,7 +33,7 @@ found-on worlds with a planted phase
 judged-on corpus c2, a development corpus of scripted questions
 state kept evidence/why/helix/why-c2.txt
 redesign representation
-approach address by the code graph's link to the file in hand, and let the stage of the work choose callers or dependencies
+approach address by the code graph's link to the first file of the session, and let the stage of the work choose callers or dependencies
 predicts after a change the next reads are callers, while inspecting they are dependencies, and the choice adds recall at 5 files over the relation alone
 fails-if on work sessions the chosen relation does not beat the relation alone, or the relation alone does not beat popularity
 found-on corpus c2
