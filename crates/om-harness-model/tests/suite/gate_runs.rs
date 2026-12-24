@@ -378,7 +378,7 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
     let policy = d.join("coord.txt");
     std::fs::write(
         &policy,
-        "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 16\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges off\n",
+        "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 16\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges off\ngoverned on\n",
     )
     .unwrap();
     let out = d.join("out");
@@ -414,6 +414,21 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
         assert_eq!((r[3].as_str(), r[4].as_str()), ("2", "2"), "{cell}: {text}");
         assert_eq!(&r[8..], ["2", "2", "0", "0"], "{cell}: {text}");
     }
+    // Packet GOV-5: `governed on` governs the coordinator of the C2 cells
+    // (no nudge fires on these thresholds, so no verdict), its regulator log
+    // bound to the chain before the table names the cell; C0 and C1 have no
+    // coordinator.
+    for cell in ["C2-off", "C2-on"] {
+        assert!(
+            row(cell)[2].ends_with(",governed=0,moved=0)"),
+            "{cell}: {text}"
+        );
+        assert!(
+            out.join(cell).join("coord/regulator.log").is_file(),
+            "{cell}"
+        );
+    }
+    assert_eq!(row("C1-on")[2], "none", "{text}");
     for (task, ws) in [("t1", "alpha"), ("t2", "bravo")] {
         let tree = tree_digest(&d.join("ws").join(ws)).unwrap();
         assert!(
