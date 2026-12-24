@@ -14,6 +14,7 @@
 //! 2026-12-12, "Add AtomaIntelligence: resolve machine and model into an
 //! activation").
 
+use om_engine_ir::fact::Fact;
 use om_engine_ir::model::{Dtype, LayerKind};
 use om_engine_ir::substrate::{Arch, Substrate};
 use om_intel::kernels::Machine;
@@ -455,6 +456,27 @@ fn an_input_nobody_supplied_is_the_hole_that_would_supply_it() {
         size_memory(&model, Dtype::Bf16, &op),
         Err(OmError::hole(HoleId::Discover01)),
         "serving needs the checkpoint's resident bytes"
+    );
+}
+
+/// `size_memory` is public and so are the fields of the facts: counts that
+/// 64 bits hold as 0 bytes a token never reach a plan.
+#[test]
+fn facts_nobody_validated_are_refused_before_they_are_sized() {
+    let mut model = qwq_32b();
+    for l in &mut model.layers[..2] {
+        (l.kv_heads, l.head_dim) = (1 << 31, 1 << 31);
+        l.q_heads = Fact::Unknown;
+        l.position = Fact::Unknown;
+    }
+    let text = refused(size_memory(
+        &model,
+        Dtype::Bf16,
+        &verify(32_768, 8 * GIB, GIB),
+    ));
+    assert!(
+        text.starts_with("model.layers: K/V elements per token are"),
+        "{text}"
     );
 }
 
