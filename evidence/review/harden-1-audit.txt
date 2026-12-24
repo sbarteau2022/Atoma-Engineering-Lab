@@ -179,3 +179,415 @@ on x86_64, kernel 6.18; as another user the capability and device controls do no
 (the tests say so by checking the user), and aarch64 was not run. An arms run and a kit
 trial are tested with a version 1 template only; under version 2 they call the same
 child_args as the dispatch, whose children are tested under both.
+
+
+The independent review of 2026-12-24, and the fixes it led to
+=============================================================
+
+Who. Reviewers that built none of the packet, run as separate sessions with no sight of the
+builder's reasoning. Each was told to break one area; each of its findings then went to a
+second reviewer told to refute it; a last reviewer read what the others had left out.
+
+  area                                   findings  confirmed  rated by the reviewer   rated by the second
+  the server's edge (SE)                 5         5          2 medium, 3 low         3 medium, 2 low
+  the harness as client and recorder (HC) 6        6          3 medium, 3 low         3 medium, 3 low
+  how the harness wires the jail (JW)    6         6          1 medium, 5 low         1 medium, 5 low
+  the jail against the kernel            none: the reviewer was stopped by the model provider's
+                                         safeguards before it reported. Not reviewed.
+  what the others left out               10 gaps (G1 to G10), six of them run by the reviewer
+
+17 findings, 17 confirmed, none refuted, none high. The second reviewer raised SE-3 from low
+to medium. The findings, the verdicts and what was done for each are in ONE_MIND.md section
+8.4.48, "Independent review".
+
+Planted faults against the fixes, by the builder (not independent). Method as in the first
+part: one exact text replacement at a time, the tests named below run against the faulted
+tree, the file restored and its digest compared. As root on x86_64, kernel 6.18, Landlock
+version 7, except H5 and J6, which run as uid 12345 (as root a process reads any other's
+environment, so the control would not show).
+  harness (H):  cargo test -p om-harness-model --locked --test suite -- <the tests named>
+  shared rule (J):  cargo test -p om-jail --locked --test private
+  jail (K):  cargo test -p om-jail --locked
+  server (S):  cargo test -p om-server --locked --lib -- auth_log private::
+
+Result. 47 faults. 44 caught at first. 3 missed at first (H12, J11, J12), each caught after
+a test was added or a signature changed; one fault (K10) did not compile as first written
+and was planted again in another form. No fault broke the build as finally planted.
+
+ID    FAULT PLANTED                                                        RESULT  FIRST TEST THAT FAILED
+----  -------------------------------------------------------------------  ------  ----------------------
+H1    the run folder is made with create_dir_all, not the shared rule      caught  run_folder::a_folder_a_run_may_not_use_is_refused_and_left_as_it_was
+H2    the folder's entries are not checked for links and owners            caught  run_folder::a_folder_a_run_may_not_use_is_refused_and_left_as_it_was
+H3    a used folder is refused only after its mode was changed             caught  run_folder::a_folder_a_run_may_not_use_is_refused_and_left_as_it_was
+H4    the folder is not looked at again when a run ends                    caught  run_folder::a_command_that_opens_the_run_folder_is_undone_and_the_record_says_so
+H5    the process stays dumpable (the token is not hidden)                 caught  run_folder::a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_read_it
+H6    a plan's steps and a kit's tools run in the first jail               caught  work_plans::a_step_of_a_plan_runs_in_the_jail_the_run_chose
+H7    the dispatch folder is not closed                                    caught  dispatch::a_template_s_version_is_the_jail_its_children_run_in
+H8    the arms folder is not closed                                        caught  coord_runs::the_arms_runner_measures_every_cell_of_one_task
+H9    the kit trial folder is not closed                                   caught  kit::an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept
+H10   a plan step's grants are not checked when the run starts             caught  run_folder::a_path_given_to_the_jail_is_recorded_and_one_that_opens_the_devices_is_refused
+H11   a root run with a reader of the token does not warn                  caught  run_folder::a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_read_it
+H12   a run that stops early does not record its grants                    MISSED  (none); caught after the test below was added:
+                                                                                   run_folder::a_run_that_ends_in_an_error_records_its_grants_its_token_and_its_folder
+H12b  a run that finishes does not record its grants                       caught  run_folder::a_path_given_to_the_jail_is_recorded_and_one_that_opens_the_devices_is_refused
+H13   run.txt does not say that the MCP server has no jail                 caught  hw1_options::the_mcp_options_offer_a_listed_tool_and_the_call_goes_to_the_server
+H14   a run that stops early does not record who can read the token        caught  run_folder::a_run_that_ends_in_an_error_records_its_grants_its_token_and_its_folder
+H14b  a run that finishes does not record who can read the token           caught  run_folder::a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_read_it
+H15   a run that stops early does not look at its folder again             caught  run_folder::a_run_that_ends_in_an_error_records_its_grants_its_token_and_its_folder
+J1    a link at a folder's name is followed                                caught  a_link_at_the_name_is_refused_and_what_it_points_at_is_left_alone
+J2    a folder's owner is not checked                                      caught  a_directory_of_another_account_is_refused_whatever_its_mode
+J3    a shared (sticky) folder is taken                                    caught  a_shared_directory_is_refused_and_stays_shared
+J4    a folder that holds something has its mode changed before refusal    caught  a_directory_that_holds_something_is_refused_with_its_mode_untouched
+J5    an entry's owner is not checked                                      caught  a_name_inside_is_held_to_no_link_and_this_account
+J6    hiding the process does nothing                                      caught  a_hidden_process_keeps_its_environment_from_its_users_other_processes
+J7    a file of another account is taken                                   caught  a_file_of_another_account_is_refused
+J8    a file with a second name is taken                                   caught  a_file_that_is_a_link_a_second_name_or_not_a_file_is_refused
+J9    a file that stood open to others is left open                        caught  a_file_that_is_a_link_a_second_name_or_not_a_file_is_refused
+J10   the look at a file's name does not refuse a link                     caught  a_file_that_is_a_link_a_second_name_or_not_a_file_is_refused
+J11   the open of a file follows a link                                    MISSED  (none): the look at the name refused first. Caught after
+                                                                                   a_link_put_at_the_name_between_the_look_and_the_open_is_not_followed
+                                                                                   (a thread swaps a file and a link at the name for 1.2 seconds)
+J12   a new file is made with the umask, then closed                       MISSED  (none): the mode at the end was the same. append_own now says
+                                                                                   whether it made the file closed or closed one that stood open, and
+                                                                                   a_file_of_ones_own_is_made_closed_and_an_open_one_is_closed reads that
+J13   a new folder is made with the umask, then closed                     caught  a_missing_directory_is_made_closed_and_never_stands_open
+K1    a datagram socket pair is allowed with the network closed            caught  a_closed_network_makes_no_datagram_pair_and_nothing_is_sent_out
+K2    unshare and clone may ask for a user namespace                       caught  no_user_namespace_and_no_keyring_and_threads_still_start
+K3    clone3 is allowed                                                    caught  no_user_namespace_and_no_keyring_and_threads_still_start
+K4    keyctl is allowed                                                    caught  no_user_namespace_and_no_keyring_and_threads_still_start
+K5    add_key is allowed                                                   caught  no_user_namespace_and_no_keyring_and_threads_still_start
+K6    request_key is allowed                                               caught  sys::tests::the_filters_refuse_what_they_name_end_another_table_and_allow_the_rest
+                                                                                   (by the test that reads the filter only: no test calls request_key)
+K7    inherited descriptors are kept                                       caught  a_descriptor_the_harness_inherited_does_not_reach_the_command
+K8    a grant that opens the devices is accepted                           caught  a_granted_path_that_would_open_the_devices_is_refused
+K9    the jail sets no Landlock scope and does not name one                caught  the_names_of_what_a_jail_closes_and_a_second_call_refused
+K9b   the scope is named and not given to the kernel                       caught  signals_and_abstract_sockets_do_not_leave_the_jail
+K10   an open network gets no filter at all                                caught  no_user_namespace_and_no_keyring_and_threads_still_start
+K11   a closed network gets the open network's filter                      caught  a_closed_network_opens_no_socket_and_no_io_uring
+K12   as root, a working directory's own mode is not checked               caught  as_root_a_directory_the_command_could_not_use_is_refused_by_name
+K13   as root, the directories above it are not checked                    caught  as_root_a_directory_the_command_could_not_use_is_refused_by_name
+K14   the descriptor closure is not among the jail's names                 caught  the_names_of_what_a_jail_closes_and_a_second_call_refused
+S1    the server's record folder is made without the shared rule           caught  private::tests::private_a_record_directory_is_made_closed_or_closed_and_must_be_empty
+S2    the sign-in log is opened without the shared rule                    caught  auth::tests::auth_log_is_this_accounts_own_and_closed_to_others
+
+The fix of SE-1 (the refusal rate under a fast flood) was taken out by hand before this
+table was made: both of its tests fail without it
+(auth::tests::auth_a_flood_faster_than_the_clock_counts_is_written_at_the_rate and
+auth_a_fast_flood_is_still_recorded_at_the_rate in tests/auth.rs).
+
+Where each fault was planted.
+  H1 to H6, H11 to H15  crates/om-harness-model/src/main.rs (run_folder, folder_at_the_end,
+                        main, the WorkConfig of a run, the two places run.txt is written)
+  H7, H8, H9            crates/om-harness-model/src/dispatch.rs, arms.rs, kit_trial.rs
+  H10                   crates/om-harness-model/src/work_run.rs (WorkRunner::open)
+  J1 to J13             crates/om-jail/src/private.rs
+  K1 to K14, K9b        crates/om-jail/src/lib.rs (the two filters, restrict_self, Jail::rules,
+                        Jail::closes, Jail::ruleset, usable_without_capabilities)
+  S1, S2                crates/om-server/src/private.rs, crates/om-server/src/auth.rs
+
+================================================================================
+The fixes reviewed again, and the planted faults against those fixes (2026-12-24)
+================================================================================
+
+Why. The first review's fixes were new code that only its builder had read. From here on every
+round of fixes went to reviewers who had written none of it, each with the brief the fix was
+made from and the files as they stood before, and with the order to take a fix out and see its
+test fail. The findings and what was done for each are in ONE_MIND.md section 8.4.48
+("Independent review, second round" and "The fixes reviewed again").
+
+Who read what.
+  second review: the first review's fixes, five reviewers  44 points, 43 confirmed: 1 medium, 27 low, 15 notes
+  the server's fixes of that review                        9 points (R3-1 to R3-9): 4 low, 5 notes
+  the server's fixes of those                              6 points (S4-1 to S4-6): 3 low, 3 notes
+  the server's fixes of those                              all 6 fixed; new: 1 low, 4 notes
+  the harness's fixes of the second review                 10 points (H4-1 to H4-10): 1 HIGH (a regression made by a fix), 5 low, 4 notes
+  the harness's fixes of those                             NOT REVIEWED: the reviewer was stopped by the model
+                                                           provider's safeguards before it reported, and was not
+                                                           started again or replaced
+  the builder's own fixes in the shared rule, the jail's   1 medium, 9 low, 10 notes
+    tests and the CI script, two reviewers                 
+  the builder's fixes of those, two reviewers              23 verdicts (18 yes, 5 partly); new: 1 medium, 6 low, 6 notes
+  the jail against the kernel (first review)               NOT REVIEWED: stopped by the safeguards, as said above
+
+None of the code these reviews speak of had been pushed when they were made: every finding above
+was fixed, or written down as open, in the working tree.
+
+Planted faults against these fixes, by the builders (not independent). Method as before: one
+exact text replacement at a time in a copy of the repository with a build folder of its own, the
+named tests run against it as root and again as an ordinary user (uid 12345, the built test
+program run through setpriv), the file put back and its digest compared. x86_64, kernel 6.18,
+Landlock version 7.
+
+The server (13 removals; each as root; all 13 noticed).
+
+ID                     WHAT WAS TAKEN OUT                                           RESULT
+--------------------   ----------------------------------------------------------   ------
+R3-1-plain-name        the gate takes the name of the sign-in log as given          noticed
+                       (plain_name not applied in Gate::open_at_rate)
+                         first test that failed: auth::tests::auth_log_named_with_a_trailing_separator_is_the_same_log
+R3-1-head-look         the look at the head's name passes every error again, not    noticed
+                       only not-found
+                         first test that failed: auth::tests::auth_log_whose_head_name_cannot_be_looked_at_is_refused_at_the_start
+R3-2                   Backend::start makes only the run directory ready, not the   noticed
+                       folder of restore points (prepare_folders replaced by
+                       prepare_run_dir)
+                         first test that failed: restore_points_on_a_model_without_recurrent_layers_are_refused_at_start
+R3-3-unit              restore_points_dir does not look at what the folder holds    noticed
+                       (the entries_are_own call taken out); the unit tests
+                         first test that failed: backend::tests::private_the_restore_points_folder_holds_only_this_accounts_own_entries
+R3-3-start             restore_points_dir does not look at what the folder holds    noticed
+                       (the entries_are_own call taken out); the start path
+                       through om_server::reference::start
+                         first test that failed: restore_points_folder_that_holds_a_link_refuses_the_start
+R3-4                   the usage text of --auth-log gives the old advice again      noticed
+                       (remove it, or give it mode 0600)
+                         first test that failed: tests::auth_log_usage_gives_the_advice_of_the_refusal
+R3-6                   a run directory inside the folder of restore points is not   noticed
+                       refused (the second check of folders_apart switched off)
+                         first test that failed: tests::the_run_dir_and_the_restore_points_are_held_apart_however_they_are_spelled
+S4-1                   restore_points_dir says a folder that cannot be listed in    noticed
+                       the words for an entry that is not this account's own (the
+                       state before this round)
+                         first test that failed: backend::tests::private_the_restore_points_folder_that_cannot_be_listed_is_refused_as_that
+S4-2                   Dir::new leaves the mode of a test folder to the umask       noticed
+                       (the line that sets 0700 taken out); shows under the
+                       normal umask
+                         first test that failed: auth_test_folders_are_closed_whatever_the_umask
+S4-4-empty             an empty value of --run-dir or --restore-points is not       noticed
+                       refused at the flag (the check in named_dir switched off)
+                         first test that failed: tests::an_empty_run_dir_or_restore_points_is_refused_as_empty
+S4-4-plain             the run directory and the folder of restore points are       noticed
+                       compared by their names as written (not made absolute and
+                       plain)
+                         first test that failed: tests::a_relative_folder_name_needs_a_current_directory_that_can_be_read
+S4-5-start-line        the start line names the sign-in log as the flag gave it,    noticed
+                       not as the gate keeps it
+                         first test that failed: auth_binary_names_a_log_given_with_a_separator_after_it_as_the_gate_keeps_it
+S4-5-auth-verify       auth-verify reads the log and its head under the name as     noticed
+                       given (plain_name not applied)
+                         first test that failed: auth_binary_names_a_log_given_with_a_separator_after_it_as_the_gate_keeps_it
+
+The harness (39 removals; as root and as uid 12345; all 39 caught, 38 in both identities).
+
+SPEC                       WHAT IT TAKES OUT                                        AS ROOT   AS USER
+------------------------   ------------------------------------------------------   -------   -------
+v-hv2-2                    HV2-2: an ordinary user's run with an unjailed command   caught    caught
+                           is not named as a reader of the key (the line of
+                           before is given for every such run)
+v-hv2-7-line               HV2-7: the line for a process that is not hidden is      caught    caught
+                           never given
+v-hv2-7-note               HV2-7: main does not keep what the hide call answered    survived  caught
+v-hv2-4-dispatch-end       HV2-4 (rewritten for round four): the dispatcher's end   caught    caught
+                           check is not asked for its summary
+v-hv2-4-dispatch-wall      HV2-4 (rewritten): the folder of a child stopped at      caught    caught
+                           its wall is not looked at again
+v-hv2-4-arms-end           HV2-4 (rewritten): the arms runner's end check is not    caught    caught
+                           asked for its results
+v-hv2-4-arms-child         HV2-4 (rewritten): the folder of a run that ended or     caught    caught
+                           was stopped is not looked at again by the arms runner
+                           or the kit trial
+v-hv2-4-trial-end          HV2-4 (rewritten): the kit trial's end check is not      caught    caught
+                           asked for its receipt
+v-hv2-4-trial-parse        HV2-4/HV2-8 (rewritten): the receipt reader takes no     caught    caught
+                           credential line and no folder line
+v-hv2-5-subdirs            HV2-5 (rewritten): the directories in a folder that      caught    caught
+                           stood open are not closed
+v-hv2-5-line               HV2-5: the record does not say that the folder stood     caught    caught
+                           open before the run
+v-hv2-5-dispatch-keep      HV2-5: the dispatcher does not make a child's run        caught    caught
+                           folder closed
+v-hv2-5-arms-keep          HV2-5: the arms runner and the kit trial do not make a   caught    caught
+                           run's folder closed
+v-hv2-8-dispatch           HV2-8: the dispatcher says nothing of its children's     caught    caught
+                           credential
+v-hv2-8-warn               HV2-8: no warning on standard error for the children's   caught    caught
+                           credential
+v-hv2-8-helper             HV2-8: a task set's helper is given the runs'            caught    caught
+                           credential variables
+v-hv2-8-arms               HV2-8: the arms runner writes no credential line into    caught    caught
+                           its results
+v-hv2-8-trial              HV2-8: the kit trial writes no credential line into      caught    caught
+                           its receipt
+v-hv2-10                   HV2-10: the refusal for a used folder does not say       caught    caught
+                           that only the direct entries are looked at
+v-hv2-11                   HV2-11: the MCP line speaks of a jailed shell for        caught    caught
+                           every run
+v-hv2-12-enrol             HV2-12: the enrol command makes its directory with       caught    caught
+                           create_dir_all, not closed
+v-hv2-12-spool             HV2-12: the spool is not closed before it is opened      caught    caught
+h4-1-a-arms                H4-1 (a): the arms runner and the kit trial do not       caught    caught
+                           close their folder again before a run's folder is made
+h4-1-a-dispatch            H4-1 (a): the dispatcher does not close its folder       caught    caught
+                           again before a child's folder is made
+h4-1-b-finish              H4-1 (b): the shared way out does nothing (no close,     caught    caught
+                           no line on standard error)
+h4-1-b-close               H4-1 (b): the way out does not run the end check that    caught    caught
+                           had not run
+h4-1-b-recorded            H4-1 (b): a record that stands is not noted, so its      caught    caught
+                           lines are said again on standard error
+h4-3-look-first            H4-3: the directories are not looked at before the       caught    caught
+                           first is changed
+h4-3-said                  H4-3: the refusal does not say that the folder itself    caught    caught
+                           was closed
+h4-4                       H4-4: the directories are closed also when the folder    caught    caught
+                           stood closed
+h4-5-spool                 H4-5: the spool is made or closed before the refusals    caught    caught
+                           again
+h4-5-memory                H4-5: the memory is opened first of all again            caught    caught
+h4-6-look                  H4-6: the second look before the record is not taken     caught    caught
+h4-6-after-error           H4-6: a run that leaves in an error does not look a      caught    caught
+                           second time
+h4-6-run-record            H4-6: the record of a run that ended in an outcome       caught    caught
+                           carries the end check's answer only
+h4-6-abort-record          H4-6: the record of a run whose loop ended in an error   caught    caught
+                           carries the end check's answer only
+h4-7-order                 H4-7: a template's credential names are listed in the    caught    caught
+                           template's order again
+h4-8                       H4-8: the receipt reader accepts any line that begins    caught    caught
+                           run-folder again
+h4-9-line                  H4-9 (no fix in code; a planted fault that shows the     caught    caught
+                           new test arm can fail): an ordinary user's first-jail
+                           shell is named as a reader of the key
+
+v-hv2-7-note survives as root because nothing a root run writes depends on the note it takes
+out: root's line about who can read the token is given before the note is read. h4-9-line is not
+a fix taken out (H4-9 changed no behaviour): it plants the wrong line to show that the new test
+arm can fail.
+
+The shared rule and the jail (21 faults; as root and as uid 12345; each caught in at least one).
+
+FAULT                                                              AS ROOT   AS USER
+----------------------------------------------------------------   -------   -------
+RK1-setns-allowed                                                  caught    caught
+RK2-socketpair-family-not-read                                     caught    caught
+RK3-root-with-an-empty-bounding-set-refused                        caught    caught
+RK4-root-never-refused                                             caught    caught
+RJ1-owner-of-a-directory-above-not-checked                         caught    survived
+RJ2-a-directory-above-everyone-writes-is-taken                     caught    caught
+RJ3-an-owner-outside-the-namespace-refused                         caught    survived
+RJ4-directories-above-made-with-the-umask-alone                    caught    caught
+RJ5-refused-above-only-after-the-directory-is-made                 caught    caught
+RJ6-a-file-with-a-second-name-passes-own                           caught    caught
+RJ7-a-pipe-or-device-passes-own                                    caught    caught
+RJ8-a-directory-gone-after-it-was-kept-is-taken                    caught    caught
+RJ9-keep-again-is-keep                                             caught    caught
+RJ10-what-a-link-passes-is-not-looked-at                           caught    caught
+RJ11-an-empty-path-on-the-way-in                                   caught    caught
+RJ12-a-look-closes-the-directory                                   caught    caught
+RJ13-a-look-makes-the-directory                                    caught    caught
+RJ14-a-link-of-another-accounts-on-the-way-is-followed             caught    survived
+RJ15-keep-again-makes-a-gone-directory-before-it-refuses           caught    caught
+RJ16-a-directory-its-owner-cannot-open-is-left-open                survived  caught
+RJ17-the-root-directory-is-closed-like-any-other                   caught    survived
+
+The four that survive as an ordinary user (RJ1, RJ3, RJ14, RJ17) need a second account's files
+or uid 0, which only root's run can make. RJ16 survives as root because root opens a directory
+whatever its mode says, so the path it faults is never taken there; it is caught as an ordinary
+user and as uid 0 with every capability dropped.
+
+Two things in that path are under no test, because neither can be shown without a race: that the
+descriptor is asked (a directory, this account's, not the root directory) before the mode is
+set, and that the mode is set through the descriptor and not by name.
+
+The CI script for root-only cases (scripts/ci/root_tests.sh) has a test of its own since this
+round: scripts/ci/tests/test_root_tests.py, 9 checks that run the script against stand-ins for
+cargo, sudo, id and the test programs. 9 pass on the script as it stands, as root and as uid
+12345. 7 of the 9 fail on the script as it stood before the fixes this part speaks of.
+
+Test runs on the final tree, after main (d05a15fb) was brought in. 2026-12-24, x86_64, kernel 6.18.
+
+  om-jail, four test programs                          root                             52 passed
+                                                       uid 12345                        52 passed
+                                                       uid 0, every capability dropped  52 passed
+  om-harness, suite, filter executor::                 each of the three                24 passed
+  om-server, every test program                        root                             311 passed, 10 ignored (they need a model file; ignored on main too)
+  om-server, 17 test programs                          uid 12345                        308 passed (no documentation tests in that run)
+  om-server, --features upstream-tls, --test relay     root                             17 passed, 1 ignored
+  om-harness-model, lib and suite                      root                             335 passed, 2 ignored (ignored on main too)
+                                                       uid 12345                        335 passed, 2 ignored
+  om-code, h_parse::bounds_hold                        root                             1 passed
+  scripts/ci/root_tests.sh, whole                      root                             7 programs, 100 tests passed; 9 cases listed as not
+                                                                                        shown: 8 of kind root, 1 of kind machine, none "not root"
+  scripts/ci/tests/test_root_tests.py, test_scope.py   root                             pass
+  cargo fmt --check; clippy -D warnings (also upstream-tls)                                  exit 0
+  scripts/checks/check_crate_limits.py                                                  crate limits OK (om-jail 2,895 of 2,900 lines)
+
+After every run as uid 0 the mode of the root directory was read; it was 0755 each time. The
+reason for that check: before the rule refused the root directory, one run of its tests as uid 0
+with every capability dropped set the test machine's root directory to mode 0700.
+
+Not run: the full workspace suite (the project's running order scopes local runs to the touched
+crates and their dependents; the gate runs the rest), anything on aarch64, on a system that is
+not Linux, or on a kernel whose Landlock is older than version 6.
+
+================================================================================
+Part 5. The last read of the shared rule and of the CI script, and what it led to
+        (2026-12-24)
+================================================================================
+
+Two reviewers who had written none of it read the last fixes of part 4: one the shared rule
+(om_jail::private), one the CI script (scripts/ci/root_tests.sh) with its checks and the
+server's refusal for a --restore-points folder that cannot be entered.
+
+  the shared rule       12 points read: 7 hold, 5 hold in part; new: 2 medium, 1 low, 3 notes
+  the CI script and     11 points read: 6 hold, 5 hold in part; new: 4 low, 5 notes
+  the server's refusal
+
+The first medium point (J-11 in ONE_MIND.md section 8.4.48). Without /proc, and on a system that
+is not Linux, keep_again refused a folder its owner cannot open and left it open, where the code
+before the fix of J-3 had closed it. Fixed. RUN in a chroot without /proc, as uid 12345, on two
+run folders of mode 0077, one under a directory of mode 0755 and one under a directory of mode
+0777:
+
+  before this fix    both refused ("cannot give the directory back to its owner (/proc)"), both left 0077
+  with this fix      the first is closed (0700); the second is refused, says "it is left as it is" and
+                     names the directory above, and stays 0077
+  with fault F6      the second is set to 0700 by name under a directory every account can write
+
+Planted faults against this fix, by the builder (not independent), in a copy of the repository.
+Each was followed by the unit test that calls both ways directly and by the tests/private.rs
+program, as root, as uid 12345 and as uid 0 with every capability dropped.
+
+  F1  by name also under a directory another account can change   caught in all three
+  F2  by name without the look at what the name is                 caught in all three
+  F3  by descriptor without asking whose directory it is           caught as root only (it needs a second account's)
+  F4  by descriptor, a link followed                               caught in all three
+  F5  without /proc refused as before this fix                     caught in all three
+  F6  the rule on the directories above not handed on              caught by NO test (none runs without /proc); the chroot run above shows it
+  F7  the descriptors looked for where there are none              caught as uid 12345 and as uid 0 without capabilities
+
+The form for a system that is not Linux was built on Linux with its conditions turned round: no
+warning, and om-jail's unit tests (10) and tests/private.rs (23) pass in each of the three
+identities. It was not run on such a system.
+
+The second medium point (J-12) is older than the fixes and stands. A command that opens its run
+folder and then takes its owner's right to enter the directory above it leaves a name the end of
+the run cannot look at. The rule refuses, the run says so in run.txt and ends in an error, and the
+folder stays open. tests/private.rs holds exactly that outcome. ONE_MIND.md names the design that
+would close it.
+
+The CI script's texts were corrected and two of its checks made sharper; its 9 checks pass. That
+reviewer planted 73 faults of their own in the script and 24 of them left the 9 checks passing; what
+those are is stated in ONE_MIND.md and not fixed.
+
+What this part led to has been read by its builder alone.
+
+Test runs on the tree with main (0d9f4d89) brought in. 2026-12-24, 18:03Z to 18:12Z, x86_64, kernel 6.18.
+
+  om-jail, four test programs                          root                             54 passed
+                                                       uid 12345                        54 passed
+                                                       uid 0, every capability dropped  54 passed
+  om-harness, suite, filter executor::                 each of the three                24 passed
+  om-server, every test program                        root                             311 passed, 11 ignored (they need a model file; ignored on main too)
+  om-server, 17 test programs                          uid 12345                        308 passed (no documentation tests in that run)
+  om-server, --features upstream-tls, --test relay     root                             17 passed, 1 ignored
+  om-harness-model, lib and suite                      root                             335 passed, 2 ignored (ignored on main too)
+                                                       uid 12345                        335 passed, 2 ignored
+  om-code, h_parse::bounds_hold                        root                             1 passed
+  scripts/ci/root_tests.sh, whole                      root                             7 programs, 102 tests passed; 10 cases listed as not
+                                                                                        shown: 9 of kind root, 1 of kind machine, none "not root"
+  scripts/ci/tests/test_root_tests.py                  root                             9 passed
+  cargo fmt --check; clippy -D warnings (also upstream-tls)                                  exit 0
+  scripts/checks/check_crate_limits.py                                                  crate limits OK (om-jail 3,060 of 3,100 lines)
+
+The mode of the root directory was read after every step; it was 0755 each time.

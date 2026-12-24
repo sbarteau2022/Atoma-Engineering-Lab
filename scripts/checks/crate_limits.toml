@@ -46,7 +46,7 @@ dependents = ["om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-dri
 # nothing in the workspace. 2277 lines after the first review. The second review added the rule on the directories
 # above a record (the way walked as the kernel walks it, links followed), the rule for a folder a command changed,
 # the owner outside a user namespace, `setns` and the family of a socket pair in the call filter, and the unit tests
-# of each: 2749 lines today, of which 653 are comment (every rule says what it keeps out and what it does not).
+# of each: 2749 lines, of which 653 are comment (every rule says what it keeps out and what it does not).
 # The reviews of the fixes added the way to a folder its owner cannot open (by descriptor, and by name where there
 # is none) and a test that calls both ways directly: 3060 lines.
 [om-jail]
