@@ -18,8 +18,9 @@
 
 use om_harness::ir::harness_loop::{CallArgs, Message, ModelRequest, Sampling, ToolOffer};
 use om_harness::ir::tool_args::check_arguments;
-use om_harness_mcp::{json, mcp_tool_id, tool_offer, ListedTool};
+use om_harness_mcp::{mcp_tool_id, tool_offer, ListedTool};
 use om_harness_model::wire::{parse_arguments_typed, render_request};
+use om_json as json;
 use serde_json::Value;
 
 const SCHEMA: &str = r#"{

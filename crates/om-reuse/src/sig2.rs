@@ -11,6 +11,7 @@
 use crate::corpus::{bad, read};
 use crate::opt;
 use crate::stats::{median, Mix};
+use om_ir::digest::hex;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,13 +27,6 @@ pub const SEEDS: usize = 5;
 pub const STEM: &str = "trace2-c1";
 /// The one real graph the block names.
 pub const REAL_SHA256: &str = "32ebca503f8b08e4ecbfef2dd945d40111386413f0586e558d0b554a22db459d";
-
-fn hex(b: &[u8]) -> String {
-    b.iter().fold(String::new(), |mut s, x| {
-        let _ = write!(s, "{x:02x}");
-        s
-    })
-}
 
 fn io(what: &str, e: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("om-reuse: {what} ({e})"))

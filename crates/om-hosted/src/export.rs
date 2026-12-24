@@ -175,7 +175,7 @@ fn post(client: &Client, body: &[u8]) -> Result<u64, OmError> {
     if r.body.iter().all(u8::is_ascii_whitespace) {
         return Ok(0);
     }
-    let node = om_harness_mcp::json::parse(&r.body).map_err(|e| {
+    let node = om_json::parse(&r.body).map_err(|e| {
         OmError::Refused(scrub(
             client.secret(),
             format!(

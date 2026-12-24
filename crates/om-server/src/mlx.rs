@@ -87,6 +87,7 @@ use om_intel::{
     certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
     DeviceBudget, Evidence, Note, Operator, Purpose, RuleId,
 };
+use om_ir::digest::hex;
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
@@ -524,10 +525,6 @@ fn unproven(what: &str, detail: impl std::fmt::Display) -> OmError {
         "server.mlx: {}: {what} ({detail})",
         HoleId::Engine01.code()
     ))
-}
-
-fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Proven {

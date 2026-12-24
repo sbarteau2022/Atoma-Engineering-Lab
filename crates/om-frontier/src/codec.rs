@@ -122,5 +122,5 @@ pub(crate) fn sha(bytes: &[u8]) -> Digest32 {
 }
 
 pub(crate) fn hex(d: &Digest32) -> String {
-    d.0.iter().map(|b| format!("{b:02x}")).collect()
+    d.to_string()
 }

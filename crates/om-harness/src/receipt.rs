@@ -102,7 +102,7 @@ fn take_frame<'a>(
 ///
 /// ```compile_fail,E0451
 /// use om_harness::Receipt;
-/// use crate::ir::harness::{Digest32, ReceiptBody};
+/// use om_harness::ir::harness::{Digest32, ReceiptBody};
 /// fn forge(body: ReceiptBody, digest: Digest32) -> Receipt {
 ///     Receipt { body, digest }
 /// }
@@ -112,7 +112,7 @@ fn take_frame<'a>(
 ///
 /// ```compile_fail,E0599
 /// use om_harness::Receipt;
-/// use crate::ir::harness::{Digest32, ReceiptBody};
+/// use om_harness::ir::harness::{Digest32, ReceiptBody};
 /// fn forge(body: ReceiptBody, digest: Digest32) -> Receipt {
 ///     Receipt::new(body, digest)
 /// }
@@ -122,7 +122,7 @@ fn take_frame<'a>(
 ///
 /// ```compile_fail,E0594
 /// use om_harness::Receipt;
-/// use crate::ir::harness::Outcome;
+/// use om_harness::ir::harness::Outcome;
 /// fn promote(receipt: &Receipt) {
 ///     receipt.body().outcome = Outcome::Pass;
 /// }
@@ -152,7 +152,7 @@ impl Receipt {
 ///
 /// ```compile_fail,E0624
 /// use om_harness::ReceiptLog;
-/// use crate::ir::harness::ReceiptBody;
+/// use om_harness::ir::harness::ReceiptBody;
 /// fn append(log: &mut ReceiptLog, body: ReceiptBody) {
 ///     log.mint(body);
 /// }
@@ -169,7 +169,7 @@ pub struct ReceiptLog {
 ///
 /// ```compile_fail,E0451
 /// use om_harness::Attempt;
-/// use crate::ir::harness::{AttemptBody, Digest32};
+/// use om_harness::ir::harness::{AttemptBody, Digest32};
 /// fn forge(body: AttemptBody, digest: Digest32) -> Attempt {
 ///     Attempt { body, digest }
 /// }
