@@ -1,0 +1,47 @@
+table 8bit P=512 (hundredths of a step): {0: 100, 1: 163, 3: 216, 7: 1443, 15: 2839}  beta 0.148  bootstrap 10000 seed 0x5eed0c01
+PROSE reply=32 fit=1955 test=3912 test_tokens=125184
+  XFER F0 steps/token 1.0008 early 1.0008 late 1.0008 drafts 332 first-token-accept 0.410 failures 256 repeated 11 learned 0 rebuilds 0 replay true
+  XFER S0 steps/token 1.0006 early 1.0007 late 1.0005 drafts 148 first-token-accept 0.345 failures 127 repeated 0 learned 0 rebuilds 0 replay true
+  XFER FW steps/token 1.0007 early 1.0005 late 1.0008 drafts 193 first-token-accept 0.358 failures 161 repeated 4 learned 187334 rebuilds 31 replay true
+  XFER SW steps/token 1.0015 early 1.0008 late 1.0022 drafts 840 first-token-accept 0.448 failures 594 repeated 25 learned 187334 rebuilds 31 replay true
+  XFER FO steps/token 1.0010 early 1.0008 late 1.0011 drafts 405 first-token-accept 0.405 failures 311 repeated 11 learned 187334 rebuilds 31 replay true
+  XFER SO steps/token 1.0007 early 1.0007 late 1.0008 drafts 201 first-token-accept 0.353 failures 160 repeated 0 learned 187334 rebuilds 31 replay true
+  XFER all S0 vs F0 -0.02% [-0.06%, +0.01%]
+  XFER late S0 vs F0 -0.03% [-0.08%, +0.02%]
+  XFER all FW vs F0 -0.02% [-0.05%, +0.02%]
+  XFER late FW vs F0 -0.01% [-0.06%, +0.05%]
+  XFER all SW vs S0 +0.09% [+0.04%, +0.14%]
+  XFER late SW vs S0 +0.17% [+0.07%, +0.26%]
+  XFER all SW vs FW +0.08% [+0.03%, +0.14%]
+  XFER late SW vs FW +0.14% [+0.04%, +0.24%]
+  XFER all FO vs F0 +0.01% [-0.02%, +0.05%]
+  XFER late FO vs F0 +0.03% [-0.04%, +0.09%]
+  XFER all SO vs S0 +0.01% [-0.01%, +0.03%]
+  XFER late SO vs S0 +0.02% [-0.01%, +0.06%]
+  XFER all SO vs FO -0.03% [-0.06%, +0.01%]
+  XFER late SO vs FO -0.03% [-0.09%, +0.03%]
+  XFER all SO vs F0 -0.01% [-0.05%, +0.02%]
+  XFER late SO vs F0 -0.01% [-0.06%, +0.05%]
+PROSE reply=128 fit=488 test=977 test_tokens=125056
+  XFER F0 steps/token 1.0002 early 1.0002 late 1.0002 drafts 66 first-token-accept 0.424 failures 53 repeated 3 learned 0 rebuilds 0 replay true
+  XFER S0 steps/token 1.0002 early 1.0002 late 1.0001 drafts 31 first-token-accept 0.226 failures 30 repeated 0 learned 0 rebuilds 0 replay true
+  XFER FW steps/token 1.0002 early 1.0002 late 1.0001 drafts 36 first-token-accept 0.250 failures 32 repeated 1 learned 187142 rebuilds 31 replay true
+  XFER SW steps/token 1.0003 early 1.0003 late 1.0003 drafts 178 first-token-accept 0.478 failures 127 repeated 1 learned 187142 rebuilds 31 replay true
+  XFER FO steps/token 1.0002 early 1.0002 late 1.0002 drafts 68 first-token-accept 0.412 failures 56 repeated 3 learned 187142 rebuilds 31 replay true
+  XFER SO steps/token 1.0002 early 1.0002 late 1.0001 drafts 31 first-token-accept 0.226 failures 30 repeated 0 learned 187142 rebuilds 31 replay true
+  XFER all S0 vs F0 +0.00% [-0.01%, +0.01%]
+  XFER late S0 vs F0 -0.00% [-0.02%, +0.01%]
+  XFER all FW vs F0 -0.00% [-0.01%, +0.01%]
+  XFER late FW vs F0 -0.00% [-0.02%, +0.01%]
+  XFER all SW vs S0 +0.01% [-0.02%, +0.03%]
+  XFER late SW vs S0 +0.01% [-0.04%, +0.05%]
+  XFER all SW vs FW +0.01% [-0.02%, +0.03%]
+  XFER late SW vs FW +0.01% [-0.04%, +0.05%]
+  XFER all FO vs F0 +0.00% [-0.01%, +0.01%]
+  XFER late FO vs F0 +0.00% [-0.01%, +0.02%]
+  XFER all SO vs S0 +0.00% [+0.00%, +0.00%]
+  XFER late SO vs S0 +0.00% [+0.00%, +0.00%]
+  XFER all SO vs FO +0.00% [-0.01%, +0.01%]
+  XFER late SO vs FO -0.00% [-0.02%, +0.01%]
+  XFER all SO vs F0 +0.00% [-0.01%, +0.01%]
+  XFER late SO vs F0 -0.00% [-0.02%, +0.01%]

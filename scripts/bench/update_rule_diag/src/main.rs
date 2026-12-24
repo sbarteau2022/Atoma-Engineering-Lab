@@ -41,7 +41,7 @@ use om_regulator::ir::regulator::{
 };
 use om_regulator::learning::{Candidate, KeyLearning, Learning};
 use om_regulator::{replay_with, Regulator, RegulatorLog};
-use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};
+use om_torus::recall_store::{Pieces, Rule, ScopeCursor, Store, Verdict, CARD_PARAMS};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -124,6 +124,8 @@ struct Lane<'a> {
     rule: Rule,
     /// What earlier drafts got right and wrong, where the run keeps one.
     ledger: Option<&'a std::cell::RefCell<Ledger>>,
+    /// The learning store that answers in place of `store`, where one is kept whole.
+    minter: Option<&'a Minter>,
 }
 
 /// Context lengths a ledger entry is kept under, longest first.
@@ -212,7 +214,11 @@ impl Ledger {
 /// What the drafter proposes at `p`, and the options that fit it.
 fn proposal(lane: &Lane, r: &Reply, p: usize) -> Vec<u32> {
     let text = &lane.files[r.file];
-    let mut tokens = match lane.store.read(&text[..p], lane.rule, None) {
+    let verdict = match lane.minter {
+        Some(m) if m.pieces.is_some() => m.read(r.file, &text[..p]),
+        _ => lane.store.read(&text[..p], lane.rule, None),
+    };
+    let mut tokens = match verdict {
         Verdict::Recall { mut tokens, .. } => {
             tokens.truncate(usize::from(MAX_DRAFTS));
             tokens
@@ -436,6 +442,12 @@ enum Pick {
 enum Mint {
     All,
     Misses,
+    /// Nothing: a frozen store read through the same door.
+    Nothing,
+    /// The text the sequence holds so far, whole: the file's stream is kept from
+    /// its first token to the end of the verified reply, so every learned token
+    /// keeps the scopes that enclose it (a cut span loses them).
+    Whole,
 }
 /// Tokens of context kept before a minted span, and tokens kept from a miss on.
 const MINT_CTX: usize = 16;
@@ -455,14 +467,67 @@ struct Minter {
     /// After this many replies everything minted is taken in at once (0: never).
     flush_at: usize,
     done: usize,
+    /// The tokenizer's bytes, for the scope read (transfer arms only).
+    pieces: Option<Pieces>,
+    /// Leave a file's own learned text out of its reads: only what was learned
+    /// in OTHER files can answer.
+    others_only: bool,
+    /// Where each file's learned stream is ([`Mint::Whole`]).
+    own: std::collections::HashMap<usize, u32>,
+    cursors: std::cell::RefCell<std::collections::HashMap<usize, ScopeCursor>>,
 }
 impl Minter {
+    fn build(&self) -> Store {
+        match &self.pieces {
+            Some(p) => Store::build_with_pieces(CARD_PARAMS, &self.streams, p.clone()),
+            None => Store::build(CARD_PARAMS, &self.streams),
+        }
+        .expect("store")
+    }
+    fn read(&self, file: usize, ctx: &[u32]) -> Verdict {
+        let exclude = if self.others_only {
+            self.own
+                .get(&file)
+                .copied()
+                .filter(|&s| (s as usize) < self.store.streams())
+        } else {
+            None
+        };
+        if self.rule != Rule::Scope {
+            return self.store.read(ctx, self.rule, exclude);
+        }
+        let mut cursors = self.cursors.borrow_mut();
+        let cur = cursors
+            .entry(file)
+            .or_insert_with(|| self.store.scope_cursor());
+        cur.advance(&self.store, ctx);
+        self.store.read_scoped(ctx, cur, exclude)
+    }
+    fn mint_whole(&mut self, file: usize, held: &[u32]) {
+        let at = match self.own.get(&file) {
+            Some(&at) => at as usize,
+            None => {
+                self.own.insert(file, self.streams.len() as u32);
+                self.streams.push(Vec::new());
+                self.streams.len() - 1
+            }
+        };
+        let had = self.streams[at].len();
+        self.streams[at].extend_from_slice(&held[had..]);
+        self.pending += held.len() - had;
+        self.minted_tokens += held.len() - had;
+        self.minted_spans += 1;
+    }
     fn new(mode: Mint, home: &[Vec<u32>]) -> Minter {
         Minter {
             rule: Rule::Freq,
             ledger: None,
             flush_at: 0,
             done: 0,
+            pieces: None,
+            others_only: false,
+            own: Default::default(),
+            cursors: Default::default(),
             mode,
             streams: home.to_vec(),
             store: Store::build(CARD_PARAMS, home).expect("store"),
@@ -481,7 +546,7 @@ impl Minter {
     fn settle(&mut self) {
         self.done += 1;
         if self.pending >= MINT_BATCH || (self.pending > 0 && self.done == self.flush_at) {
-            self.store = Store::build(CARD_PARAMS, &self.streams).expect("store");
+            self.store = self.build();
             self.pending = 0;
             self.rebuilds += 1;
         }
@@ -549,6 +614,7 @@ fn regulator_run_mint(
                     files: lanes[&r.key].files,
                     rule: m.rule,
                     ledger: m.ledger.as_ref(),
+                    minter: Some(m),
                 };
                 &minted_lane
             }
@@ -725,6 +791,8 @@ fn regulator_run_mint(
             let text = &lanes[&r.key].files[r.file];
             let end = r.start + r.len;
             match m.mode {
+                Mint::Nothing => {}
+                Mint::Whole => m.mint_whole(r.file, &text[..end]),
                 Mint::All => m.mint(&text[r.start.saturating_sub(MINT_CTX)..end]),
                 Mint::Misses => {
                     for &q in misses.borrow().iter() {
@@ -766,11 +834,10 @@ fn fit_curve(lanes: &BTreeMap<u8, Lane>, fit: &[Reply], table: &Table) -> BTreeM
             table,
             |fit| fit[0],
             |len, n| {
-                for i in 0..usize::from(len) {
-                    if i <= usize::from(n) {
-                        c[i].1 += 1;
-                        c[i].0 += u64::from(i < usize::from(n));
-                    }
+                let read = usize::from(len).min(usize::from(n) + 1);
+                for (i, seen) in c.iter_mut().enumerate().take(read) {
+                    seen.1 += 1;
+                    seen.0 += u64::from(i < usize::from(n));
                 }
             },
         );
@@ -859,7 +926,7 @@ fn ucb_run(lanes: &BTreeMap<u8, Lane>, replies: &[Reply], table: &Table) -> Vec<
                     }
                     best
                 },
-                |len, n| play(len, n),
+                play,
             )
         })
         .collect()
@@ -1012,6 +1079,7 @@ fn main() -> ExitCode {
                         files: &mixed_files,
                         rule: Rule::Freq,
                         ledger: None,
+                        minter: None,
                     },
                 );
             } else {
@@ -1022,6 +1090,7 @@ fn main() -> ExitCode {
                         files: &held[lane_no - 1],
                         rule: Rule::Freq,
                         ledger: None,
+                        minter: None,
                     },
                 );
             }
@@ -1036,6 +1105,94 @@ fn main() -> ExitCode {
                 continue;
             }
             let none = BTreeMap::new();
+            // Transfer: does what was learned in one place save work in another? One pass,
+            // new text only, one lane per process (OM_TRANSFER names it).
+            if let Ok(only) = std::env::var("OM_TRANSFER") {
+                if only != *name {
+                    continue;
+                }
+                println!(
+                    "{name} reply={reply_len} fit={} test={} test_tokens={}",
+                    fit.len(),
+                    test.len(),
+                    test.iter().map(|r| r.len).sum::<usize>()
+                );
+                let home: &[Vec<u32>] = if lane_no == 0 {
+                    &all_home
+                } else {
+                    &homes[lane_no - 1]
+                };
+                let pieces = Pieces::from_fn(program.id_count(), |id| program.bytes_of(id))
+                    .expect("byte table");
+                let mut runs: Vec<(&str, RegRun)> = Vec::new();
+                // F: rule freq (same words). S: rule scope (same words, else same enclosing
+                // scopes). 0: frozen. W: learns, text kept whole. O: as W, and a file never
+                // reads what was learned in itself.
+                for (arm, mode, rule, others) in [
+                    ("F0", Mint::Nothing, Rule::Freq, false),
+                    ("S0", Mint::Nothing, Rule::Scope, false),
+                    ("FW", Mint::Whole, Rule::Freq, false),
+                    ("SW", Mint::Whole, Rule::Scope, false),
+                    ("FO", Mint::Whole, Rule::Freq, true),
+                    ("SO", Mint::Whole, Rule::Scope, true),
+                ] {
+                    let mut m = Minter::new(mode, home);
+                    m.rule = rule;
+                    m.others_only = others;
+                    m.pieces = Some(pieces.clone());
+                    m.store = m.build();
+                    let m = std::cell::RefCell::new(m);
+                    let run = regulator_run_mint(
+                        &lanes,
+                        test,
+                        &table,
+                        beta,
+                        Learning::Select,
+                        &none,
+                        Pick::Voi { k_from_leak: true },
+                        Some(&m),
+                    );
+                    let (d, m) = (&run.diag, m.into_inner());
+                    let half = test.len() / 2;
+                    println!(
+                        "  XFER {arm} steps/token {:.4} early {:.4} late {:.4} drafts {} first-token-accept {:.3} failures {} repeated {} learned {} rebuilds {} replay {}",
+                        per_token(&run.costs, test),
+                        per_token(&run.costs[..half], &test[..half]),
+                        per_token(&run.costs[half..], &test[half..]),
+                        d.explore + d.exploit,
+                        d.first_ok as f64 / (d.explore + d.exploit).max(1) as f64,
+                        d.failures,
+                        d.repeat_failures,
+                        m.minted_tokens,
+                        m.rebuilds,
+                        run.replays
+                    );
+                    runs.push((arm, run));
+                }
+                let costs = |a: &str| &runs.iter().find(|(n, _)| *n == a).expect("arm").1.costs;
+                let half = test.len() / 2;
+                for (x, y) in [
+                    ("S0", "F0"),
+                    ("FW", "F0"),
+                    ("SW", "S0"),
+                    ("SW", "FW"),
+                    ("FO", "F0"),
+                    ("SO", "S0"),
+                    ("SO", "FO"),
+                    ("SO", "F0"),
+                ] {
+                    for (part, from) in [("all", 0), ("late", half)] {
+                        let (p, lo, hi) = change(&costs(x)[from..], &costs(y)[from..]);
+                        println!(
+                            "  XFER {part} {x} vs {y} {:+.2}% [{:+.2}%, {:+.2}%]",
+                            p * 100.0,
+                            lo * 100.0,
+                            hi * 100.0
+                        );
+                    }
+                }
+                continue;
+            }
             let w = regulator_run(
                 &lanes,
                 test,

@@ -1,0 +1,9 @@
+What the failure atoms of finished runs hold, and how often one kind of failure comes back in different work (packet LESSON-1).
+EXPLORATORY. 2026-12-24, cloud container, Linux x86_64. A count over recordings; no model was called.
+Input: evidence/mem/corpus-c3/sessions.tar.xz (sha256 b3c3c592d676cce41347073b5e29e5228ceb529ff6d86af88d5d120819ab5c9f), extracted to C.
+Atoms: for each session sNNN of C/sessions: om-loop mind enrol --run-dir sNNN/run --accept sNNN/verify.txt --out E/sNNN   (om-loop built in release at the merge of ad977034 into this branch)
+Command: python3 -I -B scripts/bench/failure_kinds.py C/sessions --atoms E > kinds.txt
+Read by hand from the atoms' "did" field, for the nine atoms named too-many-arguments or type-complexity:
+  answered by grouping values, passing fewer, or naming the type: s041 s043 s045 s049 s078
+  silenced by an allow attribute, wholly or in part: s010 s022 s061 (in part) s094
+"silenced" in kinds.txt is a different count: over all sessions, from the final diff.
