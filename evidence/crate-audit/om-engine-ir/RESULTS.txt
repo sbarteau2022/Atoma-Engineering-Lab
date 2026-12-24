@@ -1,0 +1,81 @@
+Crate audit, om-engine-ir: results of the checks in PREREG.txt (2026-12-24, cloud container, 4 CPUs, main 0d9f4d89; E3 on
+a Kaggle T4)
+
+E1. Holds, for the cache only (e1-precision.txt). The two kinds do want different precisions, by far more than was said:
+      cache  state   nats/token   same top token   bytes against today
+        4     f32      0.011          96.6%             48%
+       f32     8       0.078          90.5%             80%
+       f32     4       8.68            8.7%             77%
+        4      8       0.092          90.4%             28%
+    The kill lines do not fire: a 4-bit cache beside a full-precision state is under 0.03 nats at under half the bytes, and
+    a 4-bit state loses 800 times what a 4-bit cache loses. Half of what was said is wrong: 4/8 was expected under 0.03
+    nats and is at 0.092. At 8 bits the loss grows along the text (0.124 nats over the last 64 tokens, 0.078 over all), as an
+    error that is rounded into the state again at every token would. The paper's 4-bit state loses about one nat, ours
+    8.7; it keeps an error term that our arm has not, and its rounding is not described in the abstract.
+    What follows: a memory description with one element type for both is the wrong shape for this model. The packet it
+    opens is a second type for the cache beside the state's; it is lossy, so it waits for the owner's decision on that
+    class (Q12) and no field is added before something uses it.
+E2. Killed. 99th percentile of the first token, 2 GB, 8 sessions at once: 5.095 s with cache and checkpoint moved
+    together, 5.095 s with checkpoints in a tier of their own: 1.000 (1.3 asked), and 1.000 to 1.001 in every other
+    setting (e2-tiers.txt). The longest waits are new text, which no tier shortens. Both arms keep only a session's newest
+    checkpoint; the paper gains where sessions go back, and none of 3,574 recorded turns does.
+    Seen on the way: with nothing kept on disk the same number is 26.5 s. The restore points om-drive has (opt-in) are
+    worth 5.2 times at 2 GB in this replay, and nothing at 4 GB, where all fits. That is a replay with a stated disk speed, not a
+    measurement of the server; it is a reason to settle what keeps them opt-in.
+E3. Killed at 8 rows, holds to 4 (e3-fixed-conv-t4.txt; Kaggle T4, 100 steps, stock mlx-lm model).
+      rows   rows that differ from the row alone   step time, ms        fixed over
+             stock        fixed                    stock      fixed     stock
+        1    0 of 1       0 of 1                    17.2       18.0      1.05
+        2    1 of 2       0 of 2                    25.2       24.8      0.98
+        4    1 of 4       0 of 4                    44.8       43.4      0.97
+        8    8 of 8       8 of 8                   628.7      625.5      1.00
+    To 4 rows one convolution with a fixed sum order is all it takes, and it costs nothing. At 8 rows every row of every
+    step differs in both arms, so a second operation depends on the batch there, and the same step takes 14 times the
+    4-row one. rowops-run1 stopped at 4 rows and could not see it. A quantized product that moves to another kernel at 8
+    rows would explain both; that is a guess, nothing here names the operation.
+    What follows: no change in this crate. Row equality on this chip may be claimed to 4 rows, not further, and
+    a T4 should not be given passes of 8 rows on MLX's own kernels. Both belong to om-engine-sys, whose audit is next.
+E4. Killed as written: 284 of 302 fields equal, and all were asked (e4-derive.txt). The one field that misses, on each of the 18
+    recurrent layers, is the size of the state: 286,720 derived, 262,144 + 18,432 = 280,576 ours. The reference keeps the
+    last 4 inputs of its convolution where 3 are ever read, so watching what a model stores gives what it stores, not what it
+    needs. A test added after seeing this (change each place, look at the next token) finds the place that is never read.
+    What was expected to miss did not: the update rule of the recurrence was named from its effect on the state alone.
+    Run 1 (e4-derive-run1.txt) also missed the rotary fields: the script looked for turned dimensions at offset 1,000,
+    where the slowest have not turned enough to be seen. Corrected to the farthest offset; nothing else of it changed.
+    No packet: discovery stays as it is. The script is a check of om-discover against the reference code that shares no
+    table with it, and on this model it found om-discover right in every field, with the smaller state proved enough on
+    layer 0.
+
+Of four predictions one holds in part (the cache of E1); E2, E3 and E4 are killed by their own lines, E3 only at 8 rows.
+
+The fixes, judged 2026-12-24 against PREREG-FIX.txt. Built by two subagents, then attacked by a third that was not told
+what they found. It broke two of seven points; both are closed below.
+EIR-1 holds after a correction. Before: two layers of 2,147,483,648 heads of that size pass and cost 0 bytes a token (release
+    build). Now `validate` refuses more than 2^30 elements a token or a sequence, by name; the sums saturate; om-intel's
+    public size_memory validates. Of the models read, the widest has 2^17 K/V and 16,465,920 state elements. The
+    identity geometry of the five decoder configurations is the same bytes as on main.
+    The reviewer found the product the bound left out: query heads times head size. The MLX executor computes it in 32-bit
+    signed numbers, and with 268,435,460 heads for 4 it wraps to the width the checkpoint has: the engine was created, and
+    the first step failed inside MLX. Such a layer is now refused above 2^29. The same product in C++ is still unchecked
+    (rt_mlx_model_executor.cpp:893), for a caller that does not come through Rust: a finding for om-engine-sys, with the
+    header's own rule for kv_source, which still asks only for equal geometry.
+EIR-2 holds. No configuration we have breaks it. om-discover cannot produce one, since it picks an earlier layer of the same kind.
+EIR-3 holds. 3,000,000 random descriptions of one layer (the builder) and 3,000,000 of one to six (the reviewer), old code
+    against new: none refused before is accepted now. 107,187 of the reviewer's are refused now that were accepted, all by EIR-1 or
+    EIR-2. The shipped part of description.rs went from 583 lines to 525.
+EIR-4 holds: 8 of 383 viable mutants survive (102 of 437 in the audit). Six change nothing that can be seen; two are the
+    text of Convention::name, printed in a report. But the reviewer put in seven faults by hand, and all seven passed the tests:
+    a rule checked on the first layer only, a reader of a reader, a wider window, other K/V heads, a second layer of the
+    phase encoder, an id without its colon, a fingerprint without the device's kind. The tests now catch each one (tried).
+    A low mutant count is not proof that the tests hold the rules.
+EIR-5 holds, and took in more than was asked: operations, variants, phases, backends, GPU families, features and layer
+    kinds are each one row of one macro. kernel, substrate, fact, ids and lib went from 1,463 to 1,311 lines without their
+    tests, the macro counted. Every id, bit and name is as it was, pinned before the change. RopeKind keeps its hand-written list:
+    one test reads it.
+EIR-6 holds: corrected against the code, and one claim beside them that was false ("No String identifiers live here").
+Found while fixing, and fixed: (a) a device's or CPU's label was printed raw, so a quote or a line end in it could forge a
+    field or a line of the machine record; it is escaped. (b) A device could state another kind's architecture id, and the
+    id alone keys the certificates: a CUDA device called applegpu_g13g would have held the M1's receipts. The native
+    probe never states one; now `from_masks` refuses it.
+Tests: 1,165 pass in the crate and its seven dependents, none fail, 23 are ignored. clippy 1.101.0 is clean.
+Not checked: Metal, and any build with the mlx feature here. The reviewer's engine test used MLX's CPU build.
