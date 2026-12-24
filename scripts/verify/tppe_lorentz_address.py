@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""TPPE read as its source defines it: a spiral on the Lorentz upper sheet with a two-torus phase.
+"""TPPE read as a spiral on the Lorentz upper sheet with a two-torus phase (the author's own readings R and S).
+
+Provenance: written in this repository (2026-12-24, thread "Research and redesign the toroidal kernel"). The
+readings R and S of the sheet direction are the author's, not the source's; superseded by card part 11.5.
 
 Card: evidence/review/toroidal-accumulator-r22.txt part 11 (predictions written and committed, with this script,
 before its first run). Standard library only, f64, one seed. No model, no weights.
