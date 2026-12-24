@@ -349,6 +349,7 @@ fn run_with(
         workspace: None,
         turns: None,
         bus: None,
+        regulator: None,
     };
     run_loop_ports(plan, model, &mut tools, clock, &mut rig.store, ports)
         .unwrap_or_else(|e| panic!("the run aborted: {e}"))
@@ -467,6 +468,131 @@ fn a_plan_without_hooks_reads_nothing_new_and_records_no_request_id() {
     let mut tools = EnginePort::new(&rig.engine);
     let plain = run_loop(&plan, &mut model2, &mut tools, &mut clock2, &mut rig.store).unwrap();
     assert_eq!(plain.log.encode(), run.log.encode());
+}
+
+// ------------------------------------------------------------- packet SEAL
+
+/// A model that names, beside its request id, the record and ticket that
+/// served it, as om-server's `x-om-record` and `x-om-ticket` do; the second
+/// attempt's server named none (a request refused before the driver).
+struct Sealing {
+    inner: Served,
+    calls: u32,
+}
+
+impl ModelPort for Sealing {
+    fn identity(&self) -> Digest32 {
+        self.inner.identity()
+    }
+
+    fn context_window(&self) -> Option<u32> {
+        self.inner.context_window()
+    }
+
+    fn complete(&mut self, request: &ModelRequest, wall: u64) -> Result<ModelReply, ModelError> {
+        self.calls += 1;
+        self.inner.complete(request, wall)
+    }
+
+    fn served_id(&self) -> Option<u64> {
+        self.inner.served_id()
+    }
+
+    fn served_at(&self) -> Option<(Digest32, u64)> {
+        (self.calls != 2).then(|| (Digest32([9; 32]), u64::from(self.calls) * 10))
+    }
+}
+
+type SealedRow = (u32, u32, Option<u64>, Option<(Digest32, u64)>);
+
+fn sealed_of(run: &LoopRun) -> Vec<SealedRow> {
+    run.log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Sealed {
+                turn,
+                attempt,
+                request_id,
+                at,
+            } => Some((*turn, *attempt, *request_id, *at)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A sealed plan is version 21, round trips with its calls typed or not,
+/// and records what served every model attempt (a failed one included),
+/// with or without hooks; replay and the SITREP checker reproduce and
+/// accept it. A plan that is not sealed records none from the same port.
+#[test]
+fn a_sealed_plan_records_the_record_and_ticket_of_every_model_attempt() {
+    for hooks in [false, true] {
+        let mut rig = Rig::new(&format!("seal-{hooks}"));
+        let mut parts = if hooks { with_hooks(parts()) } else { parts() };
+        parts.policy.sealed = true;
+        let plan = plan(parts.clone());
+        assert_eq!(&plan.encode()[12..14], &[21, 0]);
+        assert_eq!(LoopPlan::decode(&plan.encode()).unwrap(), plan);
+        let mut typed = parts.clone();
+        typed.policy.typed_calls = true;
+        let typed = LoopPlan::new(typed).unwrap();
+        assert_ne!(typed.encode(), plan.encode());
+        assert_eq!(LoopPlan::decode(&typed.encode()).unwrap(), typed);
+        let mut model = Sealing {
+            inner: Served {
+                inner: HandBuilt::new(vec![
+                    Err(ModelError::new(ModelFailureKind::RateLimited, "busy")),
+                    Ok(calling(vec![echo("e1", "hello")])),
+                    Ok(calling(vec![finish("f1", "done")])),
+                ]),
+                next: 100,
+                last: None,
+            },
+            calls: 0,
+        };
+        let mut clock = Clock::ticking(7);
+        let run = run_with(&mut rig, &plan, &mut model, &mut clock, None, None);
+        assert_eq!(run.outcome, LoopOutcome::Finished);
+        let r = Digest32([9; 32]);
+        assert_eq!(
+            sealed_of(&run),
+            [
+                (1, 1, Some(100), Some((r, 10))),
+                (1, 2, Some(101), None),
+                (2, 1, Some(102), Some((r, 30))),
+            ],
+            "hooks={hooks}"
+        );
+        assert!(!run
+            .log
+            .entries()
+            .iter()
+            .any(|e| matches!(e.body().kind, EntryKind::Served { .. })));
+        replays(&mut rig, &plan, &run);
+        om_harness::agent::sitrep::facts(&run.log, &plan, &rig.store)
+            .unwrap_or_else(|e| panic!("hooks={hooks}: {e}"));
+    }
+    // Not sealed: nothing is recorded from the same port.
+    let mut rig = Rig::new("seal-off");
+    let plan = plan(parts());
+    let mut model = Sealing {
+        inner: Served {
+            inner: HandBuilt::replies(vec![calling(vec![finish("f1", "done")])]),
+            next: 1,
+            last: None,
+        },
+        calls: 0,
+    };
+    let run = run_with(
+        &mut rig,
+        &plan,
+        &mut model,
+        &mut Clock::ticking(7),
+        None,
+        None,
+    );
+    assert!(sealed_of(&run).is_empty());
 }
 
 // ------------------------------------------------------------- H-LOOP-2

@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=55 prereg=25 crates=33 -->
+<!-- readme-facts: ledger=55 prereg=25 crates=35 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -40,6 +40,18 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Transport security | None at the edge yet: no TLS, HTTP/2 limits mostly library defaults. Audited (16 findings, four high). The Atlas paper's cryptography was built as a test bench and run: it is not framing, so it cannot take HTTP/2's place, and as written it is not fit to protect a connection. A redesign mends two of its faults, has no review and is not for use. | ONE_MIND §3.4.2.1 |
 | Contract for subagents | Built, run by hand: a contract listing the places the code graph ties to a change, a handback held against both trees place by place, and a bound report that must say why a limit holds and what the redesign is. Its first version was rejected by its review; the second is unreviewed. Whether agents do better work under it is unmeasured. | ONE_MIND §3.6.5 |
 | Feed-forward byte meter | Built, not wired: the gated feed-forward block as rows per unit, linear top-k reads over it, and a count of the rows each read touched. By the arithmetic it pins, a dense key scan of a fitted table 32 times the hidden width reads three times the block; at 8 times the width it reads 77% of it, so that and routed tables stay open. Nothing trained, no block tapped. | ONE_MIND §3.7.13 |
+
+<!-- edge-table:begin -->
+The five edges between the engine and the harness, and what closes each (generated from [edges.toml](evidence/system/edges.toml) by `scripts/docs/edge_table.py`).
+
+| Edge | Connects | Closed by | State | Receipts |
+|---|---|---|---|---|
+| 1 | Loop log and the server's run logs | Run seal | Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. Signing and the step-timing projection (SEAL-5) are owed. | [seal_e2e.rs](crates/om-harness-model/tests/suite/seal_e2e.rs) |
+| 2 | Agent loop to step loop | System gate | Built on the reference oracle (proves the path, not a model): recorded sessions served by our engine with replies forced; `om-loop --seal` against a server process killed mid-request, restarted, every log replayed, four planted faults refused. Nightly in CI. Not run: two-slice `dispatch --coord`; the M1 leg (held, no-Mac order). | [relay_load.rs](crates/om-server/tests/relay_load.rs), [system_gate.rs](crates/om-harness-model/tests/suite/system_gate.rs) |
+| 3 | Regulator to agent loop | One governor | Not built: the trace's regulator slot is always empty. | none yet |
+| 4 | Finished run to mind to a later step | First circuit | Not built: each part exists; hand steps sit between them. | none yet |
+| 5 | App and site to the agent loop | Typed edge | Not built: no route and no generated type. | none yet |
+<!-- edge-table:end -->
 
 Full ledger: ONE_MIND §9. Preregistrations: §6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
 <!-- /block:status -->
@@ -82,7 +94,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 <!-- block:map -->
 | Path | Holds |
 |---|---|
-| `crates/` | 33 Rust crates (`om-*`): edge, pinned math, scheduler, intel, harness, brigade coordinator, subagent contract, competition entry, shell jail, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
+| `crates/` | 35 Rust crates (`om-*`): edge, app edge, run seal, pinned math, scheduler, intel, harness, brigade coordinator, subagent contract, competition entry, shell jail, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
 | `sandbox/` | Unchanged source copies at pinned commits, never built |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |

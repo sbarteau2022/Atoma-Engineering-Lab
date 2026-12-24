@@ -1017,6 +1017,9 @@ pub(crate) fn redesign_text(number: u32, trigger: &Trigger, propose_tool: &[u8])
 /// A nudge taken in from the bus: the signal's word and the
 /// coordinator's text, quoted. It is information, not an order.
 pub(crate) fn nudge_text(signal: Signal, text: &[u8]) -> String {
+    if signal == Signal::Seat {
+        return format!("Nudge from a person on the run's seat: {}", quoted(text));
+    }
     format!(
         "Nudge from the coordinator (signal {}): {}",
         signal.word(),

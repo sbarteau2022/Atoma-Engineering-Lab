@@ -4,18 +4,21 @@
 //! ONE_MIND.md §0.4 and the hole registry of §8.6). No source file is
 //! carried.
 //!
-//! This slice holds the error type and the hole registry (§0.4, §8.6), the
-//! hardware record (§3.4.3) and the model facts that selection reads (§3.4.4),
-//! among the other typed records listed below; [`lane`] is a request's priority
-//! class and agent and workflow ids (packet SC-3).
-//! [`digest`] is the 32-byte digest every record is named by.
+//! - [`error`]: the error type and the hole registry (§0.4, §8.6).
+//! - [`digest`]: the 32-byte digest every record is named by.
+//! - [`lane`]: a request's priority class and its agent and workflow ids
+//!   (packet SC-3).
+//! - [`q32`]: the raw Q32.31 word; its arithmetic is in `om-fixed`.
+//! - [`surprise`]: the surprise an observation retired.
+//! - [`text`]: the typed tokenizer, chat template, chat request and spans
+//!   (§3.4.6).
 //!
-//! The harness's records (plans, receipts, the agent loop, tool arguments,
-//! trace, code graph) moved to `om_harness::ir` on 2026-12-23: 23 of the 27
-//! crates depend on this one, so CI's scope rule (a changed crate and its
-//! direct dependents) tested nearly every crate for any change here. Keep this
-//! crate to what the engine crates share; a type only one side reads belongs
-//! with that side.
+//! The hardware record, the model facts and the kernel records are in
+//! `om-engine-ir`, the regulator's records in `om_regulator::ir`, and the
+//! harness's records in `om_harness::ir`. Nearly every crate depends on this
+//! one, and CI's scope rule tests a changed crate and its direct dependents,
+//! so a change here tests nearly all of them. Keep this crate to what the
+//! engine crates share; a type only one side reads belongs with that side.
 //! No JSON and no `String` identifiers live here (gate G-BND-1).
 
 pub mod digest;

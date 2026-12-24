@@ -1,0 +1,27 @@
+[package]
+name = "om-seal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Run seal (packet SEAL): one record that binds a harness run's loop log to the server run records that served its model calls, and a verifier that rebuilds it from both sides and names the first field that differs."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-core = { path = "../om-core" }
+om-sched = { path = "../om-sched" }
+om-drive = { path = "../om-drive" }
+om-server = { path = "../om-server" }
+om-harness = { path = "../om-harness" }
+sha2 = "0.10.9"
+# Packet SEAL, signatures: the algorithms of ONE_MIND.md §8.4.48.1 (ECDSA P-256
+# and P-384, Ed25519, ML-DSA-65, HMAC-SHA-256), at the version already in the
+# lock through rustls. The default build of aws-lc: no FIPS claim.
+aws-lc-rs = "1.20.0"
+
+[[bin]]
+name = "om-seal"
+path = "src/bin/om-seal.rs"

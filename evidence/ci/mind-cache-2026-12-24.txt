@@ -1,0 +1,401 @@
+The om-mind job's cache, read for ONE_MIND §3.3.1, Result 8, after the two reviews of commit cf964eb9. Read on 2026-12-24.
+
+This file adds to evidence/ci/step-times-2026-12-24.txt and evidence/ci/job-logs-2026-12-24.txt, whose bytes are
+kept. It holds the first run of that commit, the numbers of Result 8 read again by the kind of cache each run
+restored, what the logs of main's runs say about the cache, and the smaller counts the reviews asked for. A megabyte
+is 10^6 bytes and a GB 10^9. Times are UTC. A job's log is `gh api repos/<owner>/<repository>/actions/jobs/<job id>/logs`;
+GitHub keeps it for a limited time, and the lines below are what was read while it was there. The scripts are in
+section 10.
+
+1. The first run of commit cf964eb9 (run 51575126945, pull request 224, one key taken from the bytes of geo)
+  The run and its om-mind job, as scripts/ci/step_times.py prints them (run id, job, step, seconds, conclusion):
+    51575126945	-	-	1364	
+    51575126945	om-mind with the surreal feature	-	1315	success
+    51575126945	om-mind with the surreal feature	Check out	4	success
+    51575126945	om-mind with the surreal feature	Install the stable Rust toolchain with clippy	3	success
+    51575126945	om-mind with the surreal feature	Cache the Cargo registry and the target directory	3	success
+    51575126945	om-mind with the surreal feature	Clippy om-mind with the surreal feature, warnings denied	286	success
+    51575126945	om-mind with the surreal feature	Test om-mind with the surreal feature	536	success
+    51575126945	om-mind with the surreal feature	Clippy om-harness-model with the mind feature, warnings denied	265	success
+    51575126945	om-mind with the surreal feature	Clippy om-hosted with tls and edge, warnings denied	50	success
+    51575126945	om-mind with the surreal feature	Test om-hosted with tls and edge	120	success
+    51575126945	om-mind with the surreal feature	Post Cache the Cargo registry and the target directory	43	success
+  The job's log, one line a cargo command (the columns of section 1 of the job logs file: run id, cache, megabytes
+  saved, command, `geo` when geo 0.32.0 was checked or compiled, packages named surrealdb*, seconds from the first of
+  them to `Finished`, Cargo's own time):
+    51575126945	none	1610	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	28	252	4m 45s
+    51575126945	none	1610	cargo test -p om-mind --features surreal	geo	25	420	7m 18s
+    51575126945	none	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	28	249	4m 24s
+    51575126945	none	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	50.09s
+    51575126945	none	1610	cargo test -p om-hosted --features tls,edge	-	0	-	1m 53s
+  What the cache action printed (time, line):
+    2026-12-24T11:27:22Z	key: geo-8205f2649684aa907a9a3892ab2bdc98a1c39e239fda4eabff1a01e6e78baad0
+    2026-12-24T11:27:22Z	save-if: true
+    2026-12-24T11:27:24Z	v0-rust-geo-8205f2649684aa907a9a3892ab2bdc98a1c39e239fda4eabff1a01e6e78baad0-mind-Linux-x64-0c0b627b
+    2026-12-24T11:27:24Z	v0-rust-geo-8205f2649684aa907a9a3892ab2bdc98a1c39e239fda4eabff1a01e6e78baad0-mind-Linux-x64-0c0b627b-6c4afb8f
+    2026-12-24T11:27:25Z	No cache found.
+    2026-12-24T11:48:29Z	... Saving cache ...
+  What it shows. The key was new, so no cache was found; the chain was built in each of the three commands that
+  build it (28, 25 and 28 packages named surrealdb*); the run saved 1,610 megabytes under its own pull request.
+  Nothing here is a run with a cache.
+
+2. Numbers (1) and (2) of Result 8 by the cache the run restored (the 34 runs of the step times file)
+  hit = restored by the exact key, partial = by the restore key, none = no cache found, any = all of them.
+  Step (1) is "Clippy om-harness-model with the mind feature, warnings denied".
+    harness  hit      n=11 min=173 median=224 max=283
+    harness  partial  n=4 min=213 median=251.5 max=282
+    harness  none     n=2 min=226 median=246 max=266
+    harness  any      n=17 min=173 median=226 max=283
+    full     hit      n=7 min=196 median=225 max=273
+    full     partial  n=10 min=150 median=234 max=273
+    full     none     n=0
+    full     any      n=17 min=150 median=233 max=273
+    all 34   hit      n=18 min=173 median=224.5 max=283
+    all 34   partial  n=14 min=150 median=235.5 max=282
+    all 34   none     n=2 min=226 median=246 max=266
+    all 34   any      n=34 min=150 median=229.5 max=283
+  The om-mind job of the 17 full runs; each run's seconds with its id:
+    hit      n=7 min=905 median=987 max=1243  905(51491828939) 953(51548618162) 959(51501000580) 987(51456867753) 1045(51537732043) 1156(51499088890) 1243(51494005775)
+    partial  n=10 min=764 median=1096 max=1179  764(51505144408) 843(51512139846) 959(51546019998) 987(51502172023) 1077(51500004816) 1115(51504676053) 1121(51508016868) 1122(51508467977) 1174(51336618715) 1179(51520425895)
+    none     n=0  
+    any      n=17 min=764 median=1045 max=1243
+  What it shows. The numbers a run with an exact hit is to be compared with are 173 to 283 s for step (1) (18 runs)
+  and 987 s, 905 to 1243, for the job of a full run (7 runs). The 150 s and the 764 s that Result 8 first quoted
+  are both run 51505144408, which restored by the restore key.
+
+3. The 16 saves of the 34 runs
+  Columns: run id; harness or full (sections A and B of the step times file); the cache restored; megabytes saved;
+  what the run built in the job, by the cargo commands in its log.
+    51199986665	harness	partial	1610	om-mind and om-hosted
+    51200142764	harness	partial	1610	om-mind and om-hosted
+    51337455625	harness	partial	1610	om-hosted without om-mind
+    51509748720	harness	none	906	om-hosted without om-mind
+    51513609276	harness	partial	1069	om-hosted without om-mind
+    51550141224	harness	none	904	om-hosted without om-mind
+    51336618715	full	partial	1610	om-mind and om-hosted
+    51500004816	full	partial	1610	om-mind and om-hosted
+    51502172023	full	partial	2156	om-mind and om-hosted
+    51504676053	full	partial	1610	om-mind and om-hosted
+    51505144408	full	partial	2156	om-mind and om-hosted
+    51508016868	full	partial	1610	om-mind and om-hosted
+    51508467977	full	partial	2156	om-mind and om-hosted
+    51512139846	full	partial	2156	om-mind and om-hosted
+    51520425895	full	partial	2157	om-mind and om-hosted
+    51546019998	full	partial	2160	om-mind and om-hosted
+    megabytes in all: 27090; by runs that built om-mind and om-hosted: 22601
+
+4. The slowest job of the last ten harness runs, as measured and with the two expected values put in
+  Columns: run id; the slowest job as measured; the slowest job when the step "SPEC-S1 reader: tests and mutants" is
+  counted at 15 s and step (1) at 60 s; that job's seconds then.
+    51337455625	om-mind with the surreal feature	fmt / clippy / test / freeze	317
+    51396537228	fmt / clippy / test / freeze	fmt / clippy / test / freeze	300
+    51491047505	om-mind with the surreal feature	fmt / clippy / test / freeze	299
+    51503193055	fmt / clippy / test / freeze	om-memory with the edge feature	324
+    51509748720	om-mind with the surreal feature	fmt / clippy / test / freeze	348
+    51513609276	om-mind with the surreal feature	fmt / clippy / test / freeze	261
+    51514195968	fmt / clippy / test / freeze	fmt / clippy / test / freeze	310
+    51521483297	fmt / clippy / test / freeze	fmt / clippy / test / freeze	465
+    51550141224	fmt / clippy / test / freeze	fmt / clippy / test / freeze	442
+    51553356351	fmt / clippy / test / freeze	fmt / clippy / test / freeze	291
+  What it shows. As measured the gate job is the slowest in 6 and the om-mind job in 4. With the two values put in,
+  the gate job is the slowest in 9 and the om-memory job in 1. It is a projection from the step times, not a run.
+
+5. The om-mind cache on main
+  Of the 17 runs of the gate workflow on main created from 2026-12-23T14:00Z to 2026-12-24T09:30Z the om-mind job
+  ran in ten (it is skipped when the scope names none of its crates). Run id, event, created, head:
+    51356053526	schedule	2026-12-23T14:27:48Z	8bf83774
+    51397977376	push	2026-12-23T17:44:48Z	4d86b8ba
+    51499590022	push	2026-12-24T03:21:14Z	4f8720fa
+    51500657704	push	2026-12-24T03:28:27Z	eb6e6486
+    51507605242	push	2026-12-24T04:16:29Z	8e096daf
+    51511570185	push	2026-12-24T04:44:09Z	41e66b45
+    51544671974	workflow_dispatch	2026-12-24T08:22:13Z	97534f6f
+    51549645290	push	2026-12-24T08:52:32Z	1ef6198c
+    51555384914	push	2026-12-24T09:26:37Z	c1e7a21e
+    51555536355	workflow_dispatch	2026-12-24T09:27:32Z	ea82fe51
+  What the cache action printed in each (run id, time, line; the two `v0-rust` lines are the restore key and the
+  key):
+    51356053526	2026-12-23T14:28:23Z	save-if: true
+    51356053526	2026-12-23T14:28:23Z	v0-rust-mind-Linux-x64-0c0b627b
+    51356053526	2026-12-23T14:28:23Z	v0-rust-mind-Linux-x64-0c0b627b-70904259
+    51356053526	2026-12-23T14:28:33Z	Cache Size: ~1535 MB (1609701070 B)
+    51356053526	2026-12-23T14:29:15Z	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-70904259" full match: true.
+    51356053526	2026-12-23T14:45:49Z	Cache up-to-date.
+    51397977376	2026-12-23T17:45:31Z	save-if: true
+    51397977376	2026-12-23T17:45:32Z	v0-rust-mind-Linux-x64-0c0b627b
+    51397977376	2026-12-23T17:45:32Z	v0-rust-mind-Linux-x64-0c0b627b-70904259
+    51397977376	2026-12-23T17:45:38Z	Cache Size: ~1535 MB (1609701070 B)
+    51397977376	2026-12-23T17:46:13Z	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-70904259" full match: true.
+    51397977376	2026-12-23T17:50:05Z	Cache up-to-date.
+    51499590022	2026-12-24T03:22:10Z	save-if: true
+    51499590022	2026-12-24T03:22:11Z	v0-rust-mind-Linux-x64-0c0b627b
+    51499590022	2026-12-24T03:22:11Z	v0-rust-mind-Linux-x64-0c0b627b-70904259
+    51499590022	2026-12-24T03:22:30Z	Cache Size: ~1535 MB (1609701070 B)
+    51499590022	2026-12-24T03:23:04Z	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-70904259" full match: true.
+    51499590022	2026-12-24T03:37:09Z	Cache up-to-date.
+    51500657704	2026-12-24T03:33:48Z	save-if: true
+    51500657704	2026-12-24T03:33:49Z	v0-rust-mind-Linux-x64-0c0b627b
+    51500657704	2026-12-24T03:33:49Z	v0-rust-mind-Linux-x64-0c0b627b-cacfc810
+    51500657704	2026-12-24T03:33:55Z	Cache Size: ~1535 MB (1609701070 B)
+    51500657704	2026-12-24T03:34:36Z	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-70904259" full match: false.
+    51500657704	2026-12-24T03:38:26Z	... Saving cache ...
+    51507605242	2026-12-24T04:17:04Z	save-if: true
+    51507605242	2026-12-24T04:17:05Z	v0-rust-mind-Linux-x64-0c0b627b
+    51507605242	2026-12-24T04:17:05Z	v0-rust-mind-Linux-x64-0c0b627b-c0f5c22e
+    51507605242	2026-12-24T04:17:05Z	No cache found.
+    51507605242	2026-12-24T04:40:19Z	... Saving cache ...
+    51511570185	2026-12-24T04:45:25Z	save-if: true
+    51511570185	2026-12-24T04:45:26Z	v0-rust-mind-Linux-x64-0c0b627b
+    51511570185	2026-12-24T04:45:26Z	v0-rust-mind-Linux-x64-0c0b627b-0b6821b2
+    51511570185	2026-12-24T04:45:45Z	Cache Size: ~1535 MB (1609636816 B)
+    51511570185	2026-12-24T04:46:19Z	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-c0f5c22e" full match: false.
+    51511570185	2026-12-24T05:00:51Z	... Saving cache ...
+    51544671974	2026-12-24T08:23:10Z	save-if: true
+    51544671974	2026-12-24T08:23:11Z	v0-rust-mind-Linux-x64-0c0b627b
+    51544671974	2026-12-24T08:23:11Z	v0-rust-mind-Linux-x64-0c0b627b-0b6821b2
+    51544671974	2026-12-24T08:23:24Z	Cache Size: ~2060 MB (2159958228 B)
+    51544671974	2026-12-24T08:24:23Z	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-0b6821b2" full match: true.
+    51544671974	2026-12-24T08:39:24Z	Cache up-to-date.
+    51549645290	2026-12-24T08:53:25Z	save-if: true
+    51549645290	2026-12-24T08:53:25Z	v0-rust-mind-Linux-x64-0c0b627b
+    51549645290	2026-12-24T08:53:25Z	v0-rust-mind-Linux-x64-0c0b627b-668f54ad
+    51549645290	2026-12-24T08:53:25Z	No cache found.
+    51549645290	2026-12-24T09:12:36Z	... Saving cache ...
+    51555384914	2026-12-24T09:27:27Z	save-if: true
+    51555384914	2026-12-24T09:27:27Z	v0-rust-mind-Linux-x64-0c0b627b
+    51555384914	2026-12-24T09:27:27Z	v0-rust-mind-Linux-x64-0c0b627b-668f54ad
+    51555384914	2026-12-24T09:27:35Z	Cache Size: ~1537 MB (1611960438 B)
+    51555384914	2026-12-24T09:28:22Z	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-668f54ad" full match: true.
+    51555384914	2026-12-24T09:31:33Z	Cache up-to-date.
+    51555536355	2026-12-24T09:28:26Z	save-if: true
+    51555536355	2026-12-24T09:28:27Z	v0-rust-mind-Linux-x64-0c0b627b
+    51555536355	2026-12-24T09:28:27Z	v0-rust-mind-Linux-x64-0c0b627b-668f54ad
+    51555536355	2026-12-24T09:28:33Z	Cache Size: ~1537 MB (1611960438 B)
+    51555536355	2026-12-24T09:28:53Z	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-668f54ad" full match: true.
+    51555536355	2026-12-24T09:47:11Z	Cache up-to-date.
+  What it shows. Run 51500657704 restored …70904259 at 03:34:36Z and began to save its own cache (…cacfc810) at
+  03:38:26Z; run 51507605242 found no cache at 04:17:05Z, 38 min 39 s later. Run 51544671974 restored …0b6821b2 by
+  the exact key at 08:24:23Z; run 51549645290 found no cache at 08:53:25Z, 29 min 2 s later. In both cases every
+  cache of main's that the restore key matches was gone. Why is not in any log: the caches listing
+  (`actions/caches`) is refused to a cloud session, and nothing in the repository deletes a cache.
+
+  The caches of the five jobs that keep one, as restored in run 51544671974 (job id, job, bytes, the action's line):
+    159302132458	om-mind with the surreal feature	2159958228	Restored from cache key "v0-rust-mind-Linux-x64-0c0b627b-0b6821b2" full match: true.
+    159302132612	om-memory with the edge feature	1287029431	Restored from cache key "v0-rust-memory-Linux-x64-0c0b627b-0b6821b2" full match: true.
+    159302132536	fmt / clippy / test / freeze	363760592	Restored from cache key "v0-rust-gate-Linux-x64-0c0b627b-0b6821b2" full match: true.
+    159302132684	om-code with the c-family feature	296314733	Restored from cache key "v0-rust-code-c-family-Linux-x64-0c0b627b-0b6821b2" full match: true.
+    159302132513	MLX executor on the CPU backend (PORT-0)	236092163	Restored from cache key "v0-rust-mlx-cpu-Linux-x64-0c0b627b-0b6821b2" full match: true.
+    in all: 4343155147 bytes (4.34 GB)
+
+  Lock hashes. The last eight hexadecimal digits of the cache key are the action's hash of the members' manifests
+  and the lock. The 34 pull request runs of the step times file had 13 different ones between them
+  (`grep -o 'v0-rust-mind-Linux-x64-0c0b627b-[0-9a-f]*'` over their logs, one key a run, 13 different).
+  On main, of the 64 first-parent commits from 2026-12-22T20:26Z to 2026-12-24T09:33Z, 10 change the lock, the
+  root manifest or a member's manifest and 9 the lock:
+    for c in $(git log --first-parent --format=%H --since=2026-12-22T20:26:00Z --until=2026-12-24T09:33:59Z origin/main); do
+      git diff --name-only $c^1 $c | grep -qE '^(Cargo\.lock|Cargo\.toml|crates/[^/]+/Cargo\.toml)$' && echo $c; done | wc -l
+
+  The schedule. `cron: "0 7 * * *"` was added to the workflow on 2026-12-22T19:36Z (commit 77c5e0ee). The runs list
+  holds one run with the event `schedule`, 51356053526, created 2026-12-23T14:27:48Z, 7 h 28 min after its time.
+  At 2026-12-24T12:40Z the list held none for the 24th. The runs started by hand on main in the two days
+  (`workflow_dispatch`): 51285631217 (2026-12-23T08:22:13Z), 51305233871 (2026-12-23T10:06:06Z), 51544671974
+  (2026-12-24T08:22:13Z), 51555536355 (2026-12-24T09:27:32Z).
+
+6. The tests of om-harness-mcp in the gate job, nine runs
+  Columns: run id; test binaries of the crate; tests passed; the seconds the binaries report, summed.
+    51337455625	3	150	46.83
+    51396537228	3	150	46.30
+    51513609276	3	140	2.62
+    51514195968	3	140	2.39
+    51520425895	3	140	9.34
+    51521483297	3	140	2.96
+    51548618162	3	140	9.61
+    51550141224	3	140	3.01
+    51553356351	3	140	2.41
+  What it shows. 46.8 and 46.3 s in the two runs of 2026-12-23 (51337455625, 51396537228), 2.4 to 3.0 s in the five
+  harness runs of 2026-12-24, and 9.3 and 9.6 s in the two full runs (51520425895, 51548618162).
+
+7. Three names that section 2 of evidence/ci/harness-changes-2026-12-24.txt lacks
+  That section lists what each dependent names of om-harness. It lacks:
+    om-frontier: digest::{sha256}                      crates/om-frontier/src/codec.rs line 121 (`om_harness::sha256(bytes)`)
+    om-telemetry: digest::{sha256}; ir::harness::{Digest32}   crates/om-telemetry/src/project.rs lines 83 and 91
+  `sha256` is defined in crates/om-harness/src/digest.rs; `Digest32` is om-ir's type, named again in ir/harness.rs.
+  Of the 21 merges, those that edit digest.rs are 2b432f3d, 3a56c27a, c93cbdb8, pull request 163 and pull request
+  199 (`git log --first-parent --merges --since=2026-12-10 ea82fe51 -- crates/om-harness/src/digest.rs`). The
+  table's column for om-frontier shows `leaves` only in pull request 221 and the one for om-telemetry only in pull
+  request 200, and neither of those two merges edits digest.rs or the line of ir/harness.rs. So no cell and no
+  count of that file changes with the three names.
+
+8. What of the lock om-mind reaches and om-hosted does not
+  python3 -I -B lock_reach.py Cargo.lock om-mind om-hosted (at main c400cf29):
+    packages in the lock: 758
+    om-mind reaches 605, om-hosted reaches 426, both 303, only om-mind 302, only om-hosted 123
+    only om-mind, named surrealdb* or geo*: geo@0.32.0 surrealdb-catalog@4.1.2 surrealdb-cbor@4.1.2 surrealdb-cnf@4.1.2 surrealdb-collections@4.1.2 surrealdb-common@4.1.2 surrealdb-core@4.1.2 surrealdb-datastore@4.1.2 surrealdb-diskann@0.61.0 surrealdb-engine-api@4.1.2 surrealdb-engine-local@4.1.2 surrealdb-expr@4.1.2 surrealdb-iam@4.1.2 surrealdb-idx@4.1.2 surrealdb-keyspace-macro@4.1.2 surrealdb-kvs-any@4.1.2 surrealdb-kvs-mem@4.1.2 surrealdb-kvs-surrealkv@4.1.2 surrealdb-kvs@4.1.2 surrealdb-observe@4.1.2 surrealdb-parse-common@4.1.2 surrealdb-parser-next@4.1.2 surrealdb-protocol@0.14.2 surrealdb-rpc@4.1.2 surrealdb-runtime@4.1.2 surrealdb-stored-derive@4.1.2 surrealdb-strand@4.1.2 surrealdb-types-derive@4.1.2 surrealdb-types@4.1.2 surrealdb@4.1.2
+
+9. GitHub's rules for caches, as read on 2026-12-24
+  docs.github.com is not reachable from a cloud session. Read instead, by a web search:
+    https://github.blog/changelog/2025-11-20-github-actions-cache-size-can-now-exceed-10-gb-per-repository/
+      every repository keeps 10 GB at no cost, and an owner can set a higher limit and pay for the use above it
+    https://github.blog/changelog/2025-09-29-new-date-for-enforcement-of-cache-eviction-policy/
+      "each repository has a maximum cache size of 10 GB, and we evict the oldest cache entries every 24 hours to
+      keep usage below this limit. We're changing the eviction interval to every hour."
+    https://docs.github.com/en/enterprise-server@3.16/actions/how-tos/manage-workflow-runs/manage-caches (as the
+    search quoted it): "Once a repository has reached its maximum cache storage, the cache eviction policy will
+    create space by deleting the caches in order of last access date, from oldest to most recent."
+  The pages themselves were not opened. The order of eviction on github.com is taken from the third, which is the
+  documentation of another product of GitHub's.
+
+10. The scripts, as they were run
+--- subsets.py
+"""Numbers of Result 8 read again from the two evidence files of 2026-12-24, by the kind of cache each run restored.
+
+    python3 -I -B subsets.py evidence/ci/step-times-2026-12-24.txt evidence/ci/job-logs-2026-12-24.txt
+
+Prints: the seconds of step (1) by cache kind; the om-mind job of the full runs by cache kind; each of the 16 saves
+with what its run built; and, for the last ten harness runs, which job is the slowest as measured and with the two
+expected values put in (the SPEC-S1 step at 15 s, step (1) at 60 s).
+"""
+import statistics, sys
+
+STEP1 = "Clippy om-harness-model with the mind feature, warnings denied"
+MIND = "om-mind with the surreal feature"
+GATE = "fmt / clippy / test / freeze"
+SPEC = "SPEC-S1 reader: tests and mutants"
+
+
+def main(times_path, logs_path):
+    lines = open(times_path).read().splitlines()
+    a = lines.index("A. run id, created, branch, the scope job's line, the crates the change touched")
+    b = lines.index("B. run id, created, branch, the scope job's line")
+    c = next(i for i, l in enumerate(lines) if l.startswith("C. The script's output"))
+    harness = [l.split("\t")[0] for l in lines[a + 1:b] if l[:1].isdigit()]
+    full = [l.split("\t")[0] for l in lines[b + 1:c] if l[:1].isdigit()]
+    step, job = {}, {}
+    for l in lines[c + 1:]:
+        f = l.split("\t")
+        if len(f) >= 4 and f[0].isdigit() and f[3].isdigit():
+            (job if f[2] == "-" else step)[(f[0], f[1]) if f[2] == "-" else (f[0], f[1], f[2])] = int(f[3])
+    cache, saved, ran = {}, {}, {}
+    for l in open(logs_path).read().splitlines():
+        f = l.split("\t")
+        if len(f) >= 8 and f[0].isdigit() and f[1] in ("hit", "partial", "none") and f[0] in harness + full:
+            cache[f[0]], saved[f[0]] = f[1], f[2]
+            ran.setdefault(f[0], []).append(f[3])
+
+    def spread(values):
+        v = sorted(values)
+        return f"n={len(v)} min={v[0]} median={statistics.median(v):g} max={v[-1]}" if v else "n=0"
+
+    print("1. Step (1), seconds, by the cache the run restored")
+    for name, runs in (("harness", harness), ("full", full), ("all 34", harness + full)):
+        for kind in ("hit", "partial", "none", "any"):
+            print(f"  {name:8} {kind:8} " + spread([step[r, MIND, STEP1] for r in runs if kind in (cache[r], "any")]))
+    print("2. The om-mind job of the 17 full runs, seconds, by the cache the run restored")
+    for kind in ("hit", "partial", "none", "any"):
+        got = sorted((job[r, MIND], r) for r in full if kind in (cache[r], "any"))
+        print(f"  {kind:8} " + spread([s for s, _ in got]) + ("  " + " ".join(f"{s}({r})" for s, r in got) if kind != "any" else ""))
+    print("3. The 16 saves: run, group, cache restored, megabytes saved, what the run built in the job")
+    total = whole = 0
+    for r in harness + full:
+        if saved[r].replace(",", "").isdigit():
+            mb = int(saved[r].replace(",", ""))
+            mind = any(" -p om-mind " in x for x in ran[r])
+            hosted = any(" -p om-hosted " in x for x in ran[r])
+            total += mb
+            whole += mb if mind and hosted else 0
+            print(f"  {r}\t{'harness' if r in harness else 'full'}\t{cache[r]}\t{mb}\t" + ("om-mind and om-hosted" if mind and hosted else "om-hosted without om-mind" if hosted else "om-mind without om-hosted" if mind else "neither"))
+    print(f"  megabytes in all: {total}; by runs that built om-mind and om-hosted: {whole}")
+    print("4. The last ten harness runs: the slowest job as measured, and with the SPEC-S1 step at 15 s and step (1) at 60 s")
+    for r in harness[-10:]:
+        jobs = {j: s for (run, j), s in job.items() if run == r and j != "-"}
+        was = max(jobs, key=jobs.get)
+        jobs[GATE] += 15 - step[r, GATE, SPEC]
+        jobs[MIND] += 60 - step[r, MIND, STEP1]
+        now = max(jobs, key=jobs.get)
+        print(f"  {r}\t{was}\t{now}\t{jobs[now]}")
+
+
+main(*sys.argv[1:])
+
+--- cache_lines.py
+"""What the cache action printed in a job's log about its key, its restore and its save, one line each.
+
+    python3 -I -B cache_lines.py <log>...
+
+Line: the log's file name, the time, the action's line. A line that only repeats an earlier one of the same log is
+left out (the action prints its keys at the restore and again at the save).
+"""
+import pathlib, re, sys
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+WORDS = ("No cache found", "Restored from cache key", "Cache up-to-date", "Cache Size:", "Saving cache", "save-if:")
+for path in sys.argv[1:]:
+    seen = set()
+    for raw in pathlib.Path(path).read_text(errors="replace").splitlines():
+        line = ANSI.sub("", raw).lstrip("\ufeff")
+        body = line[29:].strip()
+        if (any(w in body for w in WORDS) or body.startswith(("key: ", "v0-rust-"))) and body not in seen:
+            seen.add(body)
+            print(pathlib.Path(path).name, line[:19] + "Z", body, sep="\t")
+
+--- mcp_tests.py
+"""Seconds Cargo's test binaries of om-harness-mcp report in the gate job's log, one line a run.
+
+    python3 -I -B mcp_tests.py <directory of logs named gate_<run id>.txt>
+
+A test binary's header is Cargo's `Running <path>` or `Doc-tests <crate>` line; a `test result:` line gives the
+tests that passed and `finished in <seconds>s`. A log can print the next header before a result, so each result
+goes to the oldest header that has none yet.
+"""
+import pathlib, re, sys
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+for path in sorted(pathlib.Path(sys.argv[1]).glob("gate_*.txt")):
+    heads, parts = [], []
+    for raw in path.read_text(errors="replace").splitlines():
+        line = ANSI.sub("", raw)[29:].strip()
+        if line.startswith(("Running ", "Doc-tests ")):
+            heads.append(line)
+        got = re.match(r"test result: \w+\. (\d+) passed.* finished in ([0-9.]+)s", line)
+        if got and heads and re.search(r"om[-_]harness[-_]mcp", heads.pop(0)):
+            parts.append((int(got.group(1)), float(got.group(2))))
+    print(path.stem[5:], len(parts), sum(n for n, _ in parts), f"{sum(s for _, s in parts):.2f}", sep="\t")
+
+--- lock_reach.py
+"""How many packages of Cargo.lock two workspace crates reach, and how many only the first does.
+
+    python3 -I -B lock_reach.py Cargo.lock om-mind om-hosted
+
+A package is a (name, version) of the lock; the crate itself and the workspace members it reaches are counted. The
+lock lists every dependency of a package whatever feature turns it on, which is also how scripts/ci/scope.py reads it.
+"""
+import sys, tomllib
+
+lock = tomllib.load(open(sys.argv[1], "rb"))["package"]
+by_name = {}
+for p in lock:
+    by_name.setdefault(p["name"], []).append(p)
+
+
+def find(dep):
+    name, *rest = dep.split()
+    hits = [p for p in by_name[name] if not rest or p["version"] == rest[0]]
+    assert len(hits) == 1, dep
+    return hits[0]
+
+
+def reach(name):
+    seen, todo = set(), [find(name)]
+    while todo:
+        p = todo.pop()
+        key = (p["name"], p["version"])
+        if key not in seen:
+            seen.add(key)
+            todo += [find(d) for d in p.get("dependencies", [])]
+    return seen
+
+
+a, b = reach(sys.argv[2]), reach(sys.argv[3])
+print(f"packages in the lock: {len(lock)}")
+print(f"{sys.argv[2]} reaches {len(a)}, {sys.argv[3]} reaches {len(b)}, both {len(a & b)}, only {sys.argv[2]} {len(a - b)}, only {sys.argv[3]} {len(b - a)}")
+print("only " + sys.argv[2] + ", named surrealdb* or geo*: " + " ".join(sorted(f"{n}@{v}" for n, v in a - b if n.startswith(("surrealdb", "geo")))))

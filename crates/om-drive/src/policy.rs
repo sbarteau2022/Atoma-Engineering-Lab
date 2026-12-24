@@ -936,6 +936,15 @@ fn action_bytes(action: PlanAction) -> Vec<u8> {
             b.extend_from_slice(&count.to_le_bytes());
             b
         }
+        // Packet GOV: the agent loop's actions, never an option of the
+        // engine's forward pass; their bytes as the receipt writes them.
+        PlanAction::Reset { reset } => vec![0x06, 0x01 + u8::from(reset)],
+        PlanAction::Recall { count } => {
+            let mut b = vec![0x07];
+            b.extend_from_slice(&count.to_le_bytes());
+            b
+        }
+        PlanAction::Nudge { nudge } => vec![0x08, 0x01 + u8::from(nudge)],
     }
 }
 

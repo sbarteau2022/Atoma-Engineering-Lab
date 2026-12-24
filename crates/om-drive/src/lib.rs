@@ -59,10 +59,11 @@
 //! - **Without a journal, logs are kept in memory and written at the end**
 //!   ([`driver::Driver::finish`]); a crash before it loses the run. With one
 //!   ([`driver::Driver::attach_journal`], [`front::SpawnOptions::journal`],
-//!   packet WAL-1) each log is appended and synced as the run goes, with a
-//!   chained checkpoint every N steps ([`journal`]); a run that dies keeps
-//!   its record up to the last checkpoint, which [`verify_unclosed`] checks.
-//!   The fsyncs' cost on the step is not measured yet.
+//!   packet WAL-1) each log's new frames and a chained checkpoint are
+//!   appended to one journal file with one sync every N steps ([`journal`],
+//!   revision 2); a run that dies keeps its record up to the last
+//!   checkpoint, which [`verify_unclosed`] checks. Measured on the cloud
+//!   CPU host (WAL-2): about 0.13 ms of the writer thread per checkpoint.
 //! - **A chain without a key.** The heads detect edits relative to a manifest
 //!   digest the caller holds; they do not authenticate a writer.
 //! - **Measured values are not reproduced.** Engine timings are inputs to a
@@ -81,6 +82,7 @@ pub mod ledger;
 pub mod map;
 mod pipeline;
 pub mod policy;
+pub mod recall_source;
 pub mod record;
 pub mod restore;
 pub mod run;

@@ -346,6 +346,9 @@ fn the_manifest_text_round_trips_and_refuses_by_line() {
     )));
     assert_eq!(Manifest::parse(text.as_bytes()).unwrap(), base);
     assert_eq!(base.digest(), sha256(text.as_bytes()));
+    // A repository of SHA-256 object names, as this one is.
+    let long = Manifest::build(&mut base_files(), b"ws", &[0xab; 32], &[]).unwrap();
+    assert_eq!(Manifest::parse(long.text().as_bytes()).unwrap(), long);
     let lines: Vec<&str> = text.lines().collect();
     let swapped = [lines[0], lines[1], lines[2], lines[4], lines[3]].join("\n") + "\n";
     let cases = [

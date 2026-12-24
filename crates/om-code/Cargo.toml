@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Rust unit facts of the parsed code graph (R22 card section 22, packet CODE-1): one file's symbols, paths, matches and holes by syn, in om-ir's canonical encoding. The `om-code` binary is the consumer."
+description = "Rust unit facts of the parsed code graph (R22 card section 22, packet CODE-1): one file's symbols, paths, matches and holes by syn, and the linked graph of a workspace (packet CODE-2), each a record of this crate with one canonical encoding. The `om-code` binary and `om-loop --code` are the consumers."
 
 [lints]
 workspace = true

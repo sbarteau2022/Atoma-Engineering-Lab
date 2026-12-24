@@ -584,6 +584,13 @@ fn put_request(w: &mut Writer, r: &Request) {
             w.f32(top_p);
             w.u32(top_k);
         }
+        // Packet SYS-1. A tag the earlier input version-3 readers refuse by
+        // name (`unknown tag`); no byte string they accept changes meaning,
+        // so the version stays 3 and every recorded log still reads.
+        RequestSampling::Forced(ref tokens) => {
+            w.u8(0x03);
+            w.u32s(tokens);
+        }
     }
     w.u32s(&r.stop_tokens);
     w.bytes(&r.cache_salt);
@@ -1304,6 +1311,7 @@ fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
             top_p: r.f32("top_p")?,
             top_k: r.u32("top_k")?,
         },
+        0x03 => RequestSampling::Forced(r.u32s("forced tokens", MAX_PROMPT_TOKENS)?),
         tag => return Err(r.unknown_tag("sampling", at, tag)),
     };
     let stop_tokens = r.u32s("stop tokens", MAX_STOP_TOKENS)?;

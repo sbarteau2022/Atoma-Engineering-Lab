@@ -36,6 +36,8 @@
 //! `evidence/intake/tokenizer/template-parity/CRITERION.txt`. Tools have a set
 //! of their own, `crates/om-server/tests/tool_parity.rs`.
 
+use std::ops::Range;
+
 use om_ir::text::{
     check_tiling, ChatMessage, ChatRequest, Content, ContentPart, Role, Span, SpanId, SpanKind,
     Template, TokenId, TurnPiece,
@@ -66,11 +68,40 @@ pub struct Cut {
     pub byte_offset: usize,
 }
 
-/// The text of a rendering and where its turns start.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The text of a rendering, where its turns start, and which of its bytes the
+/// request wrote.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RenderedText {
     pub text: String,
     pub cuts: Vec<Cut>,
+    /// The bytes copied from the request, in ascending order, disjoint, none
+    /// empty. Every other byte is a literal of the template. No added token
+    /// is read from these (packet GUARD-1).
+    pub content: Vec<Range<usize>>,
+}
+
+impl RenderedText {
+    /// Appends text of the template.
+    fn literal(&mut self, s: &str) {
+        self.text.push_str(s);
+    }
+
+    /// Appends text of the request.
+    fn content(&mut self, s: &str) {
+        let start = self.text.len();
+        self.text.push_str(s);
+        if !s.is_empty() {
+            self.content.push(start..self.text.len());
+        }
+    }
+
+    /// A turn of `kind` starts here.
+    fn cut(&mut self, kind: SpanKind) {
+        self.cuts.push(Cut {
+            kind,
+            byte_offset: self.text.len(),
+        });
+    }
 }
 
 /// Whether `c` is removed from the ends of a string by Python's `str.strip()`
@@ -177,35 +208,26 @@ fn split_reasoning<'a>(content: &'a str, open: &str, close: &str) -> (&'a str, &
 }
 
 /// Writes the tool calls of `m` after its content, one span each.
-fn push_calls(
-    template: &Template,
-    m: &ChatMessage,
-    content: &str,
-    text: &mut String,
-    cuts: &mut Vec<Cut>,
-) {
+fn push_calls(template: &Template, m: &ChatMessage, content: &str, out: &mut RenderedText) {
     let Some(t) = template.tools() else { return };
     for (k, call) in m.tool_calls.iter().enumerate() {
         if k > 0 {
-            text.push_str(&t.call_between);
+            out.literal(&t.call_between);
         } else if !jinja_trim(content).is_empty() {
-            text.push_str(&t.call_after_text);
+            out.literal(&t.call_after_text);
         }
-        cuts.push(Cut {
-            kind: SpanKind::ToolCall,
-            byte_offset: text.len(),
-        });
-        text.push_str(&t.call_open);
-        text.push_str(&call.name);
-        text.push_str(&t.call_name_end);
+        out.cut(SpanKind::ToolCall);
+        out.literal(&t.call_open);
+        out.content(&call.name);
+        out.literal(&t.call_name_end);
         for (name, value) in &call.arguments {
-            text.push_str(&t.argument_open);
-            text.push_str(name);
-            text.push_str(&t.argument_name_end);
-            text.push_str(value);
-            text.push_str(&t.argument_close);
+            out.literal(&t.argument_open);
+            out.content(name);
+            out.literal(&t.argument_name_end);
+            out.content(value);
+            out.literal(&t.argument_close);
         }
-        text.push_str(&t.call_close);
+        out.literal(&t.call_close);
     }
 }
 
@@ -273,28 +295,24 @@ pub fn render_text(template: &Template, request: &ChatRequest) -> Result<Rendere
         ));
     }
 
-    let mut text = String::new();
-    let mut cuts = Vec::with_capacity(messages.len() + 1);
+    let mut out = RenderedText::default();
     let mut rest = 0;
     if let (Some(t), false) = (template.tools(), request.tools.is_empty()) {
-        cuts.push(Cut {
-            kind: SpanKind::ToolSchema,
-            byte_offset: 0,
-        });
-        text.push_str(&t.schema_open);
+        out.cut(SpanKind::ToolSchema);
+        out.literal(&t.schema_open);
         for tool in &request.tools {
-            text.push_str(&t.schema_item);
-            text.push_str(tool);
+            out.literal(&t.schema_item);
+            out.content(tool);
         }
-        text.push_str(&t.schema_close);
+        out.literal(&t.schema_close);
         if messages[0].role == Role::System {
             rest = 1;
             if !contents[0].is_empty() {
-                text.push_str(&t.schema_system);
-                text.push_str(contents[0]);
+                out.literal(&t.schema_system);
+                out.content(contents[0]);
             }
         }
-        text.push_str(&t.schema_end);
+        out.literal(&t.schema_end);
     }
     for (i, m) in messages.iter().enumerate().skip(rest) {
         let content = contents[i];
@@ -324,62 +342,54 @@ pub fn render_text(template: &Template, request: &ChatRequest) -> Result<Rendere
                 let t = template.tools().ok_or_else(|| tool_role(i))?;
                 let same = |m: Option<&ChatMessage>| m.is_some_and(|m| m.role == Role::Tool);
                 if !same(messages.get(i - 1)) {
-                    cuts.push(Cut {
-                        kind: SpanKind::ToolResult,
-                        byte_offset: text.len(),
-                    });
-                    text.push_str(&t.result_header);
-                    text.push_str(&t.result_lead);
+                    out.cut(SpanKind::ToolResult);
+                    out.literal(&t.result_header);
+                    out.literal(&t.result_lead);
                 } else {
-                    text.push_str(&t.result_lead);
-                    cuts.push(Cut {
-                        kind: SpanKind::ToolResult,
-                        byte_offset: text.len(),
-                    });
+                    out.literal(&t.result_lead);
+                    out.cut(SpanKind::ToolResult);
                 }
-                text.push_str(&t.result_open);
-                text.push_str(content);
-                text.push_str(&t.result_close);
+                out.literal(&t.result_open);
+                out.content(content);
+                out.literal(&t.result_close);
                 if !same(messages.get(i + 1)) {
-                    text.push_str(&t.result_end);
+                    out.literal(&t.result_end);
                 }
                 continue;
             }
         };
-        cuts.push(Cut {
-            kind: layout.kind,
-            byte_offset: text.len(),
-        });
+        out.cut(layout.kind);
         for piece in &layout.pieces {
             match piece {
-                TurnPiece::Literal(s) => text.push_str(s),
+                TurnPiece::Literal(s) => out.literal(s),
                 TurnPiece::Content => {
-                    text.push_str(content);
-                    push_calls(template, m, content, &mut text, &mut cuts);
+                    out.content(content);
+                    push_calls(template, m, content, &mut out);
                 }
-                TurnPiece::Reasoning => text.push_str(reasoning),
+                TurnPiece::Reasoning => out.content(reasoning),
             }
         }
     }
     if request.add_generation_prompt {
         let layout = template.generation_prompt();
-        cuts.push(Cut {
-            kind: layout.kind,
-            byte_offset: text.len(),
-        });
+        out.cut(layout.kind);
         for piece in &layout.pieces {
             if let TurnPiece::Literal(s) = piece {
-                text.push_str(s);
+                out.literal(s);
             }
         }
     }
-    Ok(RenderedText { text, cuts })
+    Ok(out)
 }
 
 impl TransducerProgram {
     /// Renders `request` with `template`, turns the text into ids with this
     /// program, and cuts the ids into one typed span per turn. `salt` enters
     /// every span identity.
+    ///
+    /// Only the template's literals give added tokens: a marker written in the
+    /// request's text stays text, and the receipt's `held` counts it (packet
+    /// GUARD-1, ONE_MIND.md §3.4.6).
     ///
     /// A turn starts at an added token (the one the template opens it with);
     /// the cut is taken from the added-token receipt of the run. A template
@@ -392,7 +402,7 @@ impl TransducerProgram {
         salt: &[u8],
     ) -> Result<Transduced, OmError> {
         let rendered = render_text(template, request)?;
-        let run = self.ingress(rendered.text.as_bytes())?;
+        let run = self.ingress_guarded(rendered.text.as_bytes(), &rendered.content)?;
         let at = |n: usize| {
             u32::try_from(n).map_err(|_| {
                 refuse(

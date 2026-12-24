@@ -5,7 +5,7 @@
 //!
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
-use om_harness::ir::code_graph::{ParseStatus, UnitFacts};
+use om_code::code_graph::{ParseStatus, UnitFacts};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -271,7 +271,7 @@ fn link_writes_a_graph_and_seams_reads_it() {
         "2 proven, 0 ambiguous, 0 unproven, 0 external, 0 unresolved, 0 by name"
     );
     let bytes = std::fs::read(&graph).expect("the graph is written");
-    let g = om_harness::ir::code_link::CodeGraph::decode(&bytes).expect("decodes");
+    let g = om_code::code_link::CodeGraph::decode(&bytes).expect("decodes");
     assert_eq!(g.encode().expect("encodes"), bytes);
     let mut d = Sha256::new();
     d.update(b"om-code-graph-v2\0");
@@ -653,10 +653,7 @@ fn a_mixed_manifest_indexes_links_and_answers_an_abi_seam() {
         assert_eq!(a, b, "{rel}: two runs write the same bytes");
         let facts = UnitFacts::decode(&a).unwrap_or_else(|e| panic!("decode {rel}: {e}"));
         assert_eq!(facts.encode().expect("encodes"), a);
-        assert_eq!(
-            facts.language,
-            om_harness::ir::code_graph::Language::CFamily
-        );
+        assert_eq!(facts.language, om_code::code_graph::Language::CFamily);
         assert_eq!(facts.file_floor().is_some(), rel != "native/api.h", "{rel}");
     }
 
