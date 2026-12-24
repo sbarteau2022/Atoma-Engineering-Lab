@@ -37,8 +37,10 @@
 //!
 //! any number of them, with nothing but white space between and after them.
 //! Text before the first is the reply's `content`. A reply that opens a call
-//! and does not keep to the form has no calls: its whole text is the content
-//! and `om.tool_calls.refused` says what was wrong. Nothing is repaired.
+//! and does not keep to the form has no calls: its whole text is the content,
+//! `om.tool_calls.refused` says what was wrong and `at` the byte of the
+//! content where the first call opens, so that a client can keep a malformed
+//! call out of what it holds the model to have said. Nothing is repaired.
 //!
 //! A value is text. It becomes the JSON type the offered tool declares for
 //! that parameter when the text spells one; otherwise it stays a string, and
@@ -307,55 +309,90 @@ pub(crate) struct Calls {
 
 const CALL_OPEN: &str = "<tool_call>";
 
+/// A text that opened a call and did not keep to the form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LeftForm {
+    /// What was wrong, and in which call.
+    pub why: String,
+    /// The byte of the text where its first call opens.
+    pub at: usize,
+    /// The call that left the form, from 0.
+    pub call: usize,
+    /// Its name, when that much was read.
+    pub name: Option<String>,
+}
+
+/// Where the first call of `text` opens.
+pub(crate) fn opens(text: &str) -> Option<usize> {
+    text.find(CALL_OPEN)
+}
+
 /// Reads the calls of `text` (see the module docs). `Ok(None)` when it opens
 /// none; `Err` says where it left the form.
-pub(crate) fn read_calls(text: &str, offered: &[Offered]) -> Result<Option<Calls>, String> {
-    let Some(first) = text.find(CALL_OPEN) else {
+pub(crate) fn read_calls(text: &str, offered: &[Offered]) -> Result<Option<Calls>, LeftForm> {
+    let Some(at) = opens(text) else {
         return Ok(None);
     };
-    let mut rest = &text[first..];
+    let mut rest = &text[at..];
     let mut calls = Vec::new();
     loop {
-        let k = calls.len();
-        rest = after(rest, "<tool_call>\n<function=", k)?;
-        let name = until(&mut rest, ">\n", k)?;
-        if name.is_empty() || name.contains('\n') {
-            return Err(format!("the function's name is not one line (call={k})"));
-        }
-        let types = offered
-            .iter()
-            .find(|o| o.name == name)
-            .map_or(&[][..], |o| &o.types);
-        let mut members: Vec<(String, Json)> = Vec::new();
-        while rest.starts_with("<parameter=") {
-            rest = after(rest, "<parameter=", k)?;
-            let key = until(&mut rest, ">\n", k)?;
-            if key.is_empty() || key.contains('\n') {
-                return Err(format!("a parameter's name is not one line (call={k})"));
-            }
-            if members.iter().any(|(had, _)| had == key) {
-                return Err(format!("a parameter is given twice (call={k}, name={key})"));
-            }
-            let value = until(&mut rest, "\n</parameter>\n", k)?;
-            let ty = types.iter().find(|(n, _)| n == key).map(|(_, t)| &**t);
-            members.push((key.to_string(), typed(value, ty)));
-        }
-        rest = after(rest, "</function>\n</tool_call>", k)?;
-        calls.push(Called {
-            name: name.to_string(),
-            arguments: Json::Object(members).compact(),
-        });
-        rest = rest.trim_start();
+        let (call, mut name) = (calls.len(), None);
+        calls.push(
+            read_call(&mut rest, offered, call, &mut name).map_err(|why| LeftForm {
+                why,
+                at,
+                call,
+                name: name.map(str::to_string),
+            })?,
+        );
         if rest.is_empty() {
             return Ok(Some(Calls {
-                before: text[..first].to_string(),
+                before: text[..at].to_string(),
                 calls,
             }));
         }
-        if !rest.starts_with(CALL_OPEN) {
-            return Err(format!("text follows a call (call={k})"));
-        }
     }
+}
+
+/// Reads call `k` off the front of `rest`, and the white space after it.
+fn read_call<'a>(
+    rest: &mut &'a str,
+    offered: &[Offered],
+    k: usize,
+    named: &mut Option<&'a str>,
+) -> Result<Called, String> {
+    *rest = after(rest, "<tool_call>\n<function=", k)?;
+    let name = until(rest, ">\n", k)?;
+    if name.is_empty() || name.contains('\n') {
+        return Err(format!("the function's name is not one line (call={k})"));
+    }
+    *named = Some(name);
+    let types = offered
+        .iter()
+        .find(|o| o.name == name)
+        .map_or(&[][..], |o| &o.types);
+    let mut members: Vec<(String, Json)> = Vec::new();
+    while rest.starts_with("<parameter=") {
+        *rest = after(rest, "<parameter=", k)?;
+        let key = until(rest, ">\n", k)?;
+        if key.is_empty() || key.contains('\n') {
+            return Err(format!("a parameter's name is not one line (call={k})"));
+        }
+        if members.iter().any(|(had, _)| had == key) {
+            return Err(format!("a parameter is given twice (call={k}, name={key})"));
+        }
+        let value = until(rest, "\n</parameter>\n", k)?;
+        let ty = types.iter().find(|(n, _)| n == key).map(|(_, t)| &**t);
+        members.push((key.to_string(), typed(value, ty)));
+    }
+    *rest = after(rest, "</function>\n</tool_call>", k)?.trim_start();
+    if !rest.is_empty() && !rest.starts_with(CALL_OPEN) {
+        return Err(format!("text follows a call (call={k})"));
+    }
+    Ok(Called {
+        name: name.to_string(),
+        arguments: Json::Object(members).compact(),
+    })
 }
 
 fn after<'a>(rest: &'a str, want: &str, call: usize) -> Result<&'a str, String> {
@@ -489,7 +526,8 @@ mod tests {
     fn a_call_that_leaves_the_form_is_refused_with_the_place() {
         let bad = |text: &str, why: &str| {
             let e = read_calls(text, &shell()).unwrap_err();
-            assert!(e.contains(why), "{text:?}: {e}");
+            assert!(e.why.contains(why), "{text:?}: {e:?}");
+            assert_eq!(e.at, 0, "{text:?}: {e:?}");
         };
         bad("<tool_call>", "<function=");
         bad(
@@ -525,6 +563,16 @@ mod tests {
             "<tool_call>\n<function=shell>\n<parameter=a\nb>\nx\n</parameter>\n</function>\n</tool_call>",
             "a parameter's name is not one line (call=0)",
         );
+        // Where the first call opens, and which one left the form, by its
+        // name when that much was read.
+        let first = "<tool_call>\n<function=shell>\n</function>\n</tool_call>\n";
+        for (rest, name) in [
+            ("<tool_call>\n<function=b>\n<", Some("b")),
+            ("<tool_call>\n<function=b", None),
+        ] {
+            let e = read_calls(&format!("So.\n{first}{rest}"), &shell()).unwrap_err();
+            assert_eq!((e.at, e.call, e.name.as_deref()), (4, 1, name), "{e:?}");
+        }
     }
 
     #[test]

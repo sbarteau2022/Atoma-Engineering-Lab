@@ -7,13 +7,27 @@
 //! recorder").
 
 use om_harness::ir::harness_loop::{
-    ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelRequest, NoticeRole,
-    OtherKind, ParamDecl, ParamType, Sampling, StopReason, ToolOffer, MAX_REASONING_BYTES,
+    ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest,
+    NoticeRole, OtherKind, ParamDecl, ParamType, Sampling, StopReason, ToolOffer,
+    MAX_REASONING_BYTES,
 };
-use om_harness_model::wire::{
-    parse_arguments, parse_reply, parse_reply_reasoned, render_request, status_failure,
-};
+use om_harness::ModelError;
+use om_harness_model::wire;
+use om_harness_model::wire::{parse_arguments, render_request, status_failure, Reading};
 use serde_json::{json, Value};
+
+/// The reply as the plans of before read it, and with its reasoning.
+fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
+    wire::parse_reply(body, Reading::default())
+}
+
+fn parse_reply_reasoned(body: &[u8]) -> Result<ModelReply, ModelError> {
+    let how = Reading {
+        reasoned: true,
+        ..Reading::default()
+    };
+    wire::parse_reply(body, how)
+}
 
 fn offer() -> ToolOffer {
     ToolOffer {
@@ -733,5 +747,101 @@ fn reasoning_is_rendered_on_its_assistant_message_as_it_was_read() {
             && err.detail.contains("is not UTF-8"),
         "{}",
         err.detail
+    );
+}
+
+// ------------------------------------- packet KIT-3: a call that left its form
+
+const TYPED: Reading = Reading {
+    reasoned: false,
+    typed: true,
+    left_form: true,
+};
+
+/// `om-server` reads calls out of the model's text. Of a text that opened a
+/// call and left the form it says where: from there on it is a call that
+/// could not be read, and what stands before is the reply's text.
+#[test]
+fn a_call_our_server_could_not_read_is_a_call_and_not_words() {
+    let body = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../om-server/tests/fixtures/reply-left-form.json"
+    ))
+    .unwrap();
+    let r = wire::parse_reply(&body, TYPED).unwrap();
+    assert_eq!(r.text, "Je l'écris.\n\n".as_bytes());
+    assert_eq!((r.stop, r.calls.len()), (StopReason::Stop, 1));
+    assert_eq!(r.calls[0].args, CallArgs::Malformed(ArgFault::NotInForm));
+    let call = &r.calls[0].call;
+    assert_eq!(
+        (&call.id[..], &call.name[..]),
+        (&b"call-7-0"[..], &b"shell"[..])
+    );
+    assert!(call
+        .raw_arguments
+        .starts_with(b"<tool_call>\n<function=shell>"));
+    assert_eq!(r.raw, body);
+    // Only for a plan whose calls are typed; the other readers are as before.
+    let r = parse_reply(&body).unwrap();
+    assert!(r.calls.is_empty() && r.text.ends_with(b"</tool_call>"));
+}
+
+/// Without a name the call has the mark it opened with; an account that does
+/// not say where the call opens, or that disagrees with the reply, is a
+/// malformed reply: the text is not guessed at.
+#[test]
+fn an_account_of_a_refused_call_is_read_strictly() {
+    let said = |om: &str, message: &str| {
+        let whole = reply_with(message, "\"stop\"", USAGE);
+        let whole = String::from_utf8(whole).unwrap();
+        let open = whole.trim_end().strip_suffix('}').unwrap();
+        format!("{open},\"om\":{{\"tool_calls\":{om}}}}}").into_bytes()
+    };
+    let text = r#"{"content":"é <tool_call>x"}"#;
+    let om = r#"{"refused":"why","at":3,"id":"c","name":null}"#;
+    let r = wire::parse_reply(&said(om, text), TYPED).unwrap();
+    assert_eq!(
+        (&r.text[..], &r.calls[0].call.name[..]),
+        ("é ".as_bytes(), &b"<tool_call>"[..])
+    );
+    let r = wire::parse_reply(&said(r#"{"read":0}"#, text), TYPED).unwrap();
+    assert!(r.calls.is_empty());
+    for (om, words) in [
+        (r#"{"refused":"why"}"#, "at=om.tool_calls, member=at"),
+        (
+            r#"{"refused":"why","at":"3","id":"c","name":null}"#,
+            "at=om.tool_calls.at",
+        ),
+        (
+            r#"{"refused":"why","at":1,"id":"c","name":null}"#,
+            "at=om.tool_calls.at",
+        ),
+        (
+            r#"{"refused":"why","at":15,"id":"c","name":null}"#,
+            "at=om.tool_calls.at",
+        ),
+        (
+            r#"{"refused":"why","at":3,"name":null}"#,
+            "at=om.tool_calls, member=id",
+        ),
+        (
+            r#"{"refused":"why","at":3,"id":"c","name":7}"#,
+            "at=om.tool_calls.name",
+        ),
+        (
+            r#"{"refused":7,"at":3,"id":"c","name":null}"#,
+            "at=om.tool_calls.refused",
+        ),
+    ] {
+        let e = wire::parse_reply(&said(om, text), TYPED).unwrap_err();
+        assert_eq!(e.kind, ModelFailureKind::Malformed);
+        assert!(e.detail.contains(words), "{om}: {}", e.detail);
+    }
+    let both = r#"{"content":"é <tool_call>x","tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]}"#;
+    let e = wire::parse_reply(&said(om, both), TYPED).unwrap_err();
+    assert!(
+        e.detail.contains("calls beside one it refused"),
+        "{}",
+        e.detail
     );
 }
