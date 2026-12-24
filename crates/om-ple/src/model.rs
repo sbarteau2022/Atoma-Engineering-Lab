@@ -5,7 +5,7 @@
 //! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
 //! source file is carried. Offers are written by
 //! `om_harness_model::wire::render_tools` and replies are read by its
-//! `parse_reply_typed`, so the two edges cannot come to differ on either.
+//! `parse_reply` with a typed `Reading`, so the two edges cannot come to differ on either.
 //!
 //! What a request says that om-harness-model's does not:
 //!
@@ -448,7 +448,15 @@ impl ModelPort for StreamPort {
             format!("r{reply_number}.{}", n - 1)
         })
         .map_err(failed)?;
-        let reply = wire::parse_reply_typed(&got.body, false).map_err(failed)?;
+        let reply = wire::parse_reply(
+            &got.body,
+            wire::Reading {
+                reasoned: false,
+                typed: true,
+                left_form: false,
+            },
+        )
+        .map_err(failed)?;
         self.session.usage(
             &self.settings.model,
             u64::from(reply.usage.prompt_tokens),
