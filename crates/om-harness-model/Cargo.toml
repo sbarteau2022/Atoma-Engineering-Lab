@@ -35,6 +35,9 @@ om-hosted = { path = "../om-hosted" }
 # (SurrealDB with SurrealKV) is behind its feature `surreal`, forwarded below;
 # without it every `om-loop mind` subcommand is refused by name.
 om-mind = { path = "../om-mind" }
+# `om-loop govern` (packet GOVERN-1): a governed run reads its frozen
+# preregistration block the way the freezer does.
+om-freeze = { path = "../om-freeze" }
 
 [features]
 # Off by default, as in om-memory (R22 card, ruling R-2).
