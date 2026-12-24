@@ -1,50 +1,67 @@
-//! A run written as it goes: the logs appended to disk step by step, with a
-//! checkpoint after each, so a run that faults or is killed leaves a record
-//! that verifies up to its last checkpoint.
+//! A run written as it goes: every step's new log frames and a checkpoint
+//! after them, appended to one file with one sync, so a run that faults or is
+//! killed leaves a record that verifies up to its last checkpoint.
 //!
 //! Provenance: written in this repository (2026-12-23, packet WAL-1,
 //! ONE_MIND.md §8.4.35, from audit finding B1 of
 //! `/mnt/project-files/audit/master-todo-2026-12-23.md` server items 2, 3).
 //! The append-then-fsync pattern is the relay record's (`om-server`
-//! `relay.rs`, `Record::append`). No source file is carried.
+//! `relay.rs`, `Record::append`). Revision 2 (2026-12-24, packet WAL-2): the
+//! frames go into the journal itself, a redo log as in SQLite's WAL or
+//! PostgreSQL's, so a checkpoint costs one sync instead of up to six. No
+//! source file is carried.
 //!
 //! # Files
 //!
-//! A journaled run directory holds the five log files of [`crate::run`],
-//! written from the start with their headers and grown by whole frames, plus:
+//! While the run is open its directory holds the files fixed at open (the
+//! width seeds and the activation, when the run has them) and:
 //!
 //! | File | Content |
 //! |---|---|
-//! | `checkpoints.log` | one [`Checkpoint`] per step (or per `every` steps), appended and fsynced after the frames it counts |
+//! | `checkpoints.log` | the journal: the five log headers, then one record per step (or per `every` steps): the frames each log gained, then a [`Checkpoint`] |
 //! | `fault.txt` | only in a run that stopped on a fault: the fault's text and the last checkpoint's digest |
-//! | `manifest.bin` | only in a run that closed: the same manifest [`crate::run`] writes |
 //!
-//! A closed journaled run is byte for byte the run [`crate::Driver::finish`]
-//! writes without a journal, plus `checkpoints.log`, and [`crate::verify_run`]
-//! checks it unchanged. A run with no `manifest.bin` is **unclosed**:
-//! [`crate::run::verify_unclosed`] reads it.
+//! The five log files of [`crate::run`] are written at close, from the
+//! driver's logs, exactly as [`crate::Driver::finish`] writes them without a
+//! journal, then `manifest.bin`, and then the journal is removed. A closed
+//! journaled run is therefore byte for byte the run written without one, and
+//! [`crate::verify_run`] checks it unchanged. A run with no `manifest.bin` is
+//! **unclosed**: [`crate::run::verify_unclosed`] rebuilds its logs from the
+//! journal up to the last whole checkpoint. A run that died between writing
+//! `manifest.bin` and removing the journal is closed; the journal is left
+//! over and unread.
 //!
-//! # A checkpoint's encoding
+//! # Encoding
 //!
 //! ```text
+//! journal    = "om-drive-journal" (16 bytes)  version:u16 (=2)
+//!              5 x ( length:u32  header bytes )   (inputs, decisions, core,
+//!                                                   regulator, forward)
+//!              record*
+//! record     = tails: 5 x u64 (bytes of each log's new frames)
+//!              the frames, in the same order
+//!              checkpoint
 //! checkpoint = "om-drive-checkpoint" (19 bytes)  version:u16 (=1)
 //!              seq:u64
 //!              manifest: MANIFEST_LEN bytes (a RunManifest of the logs as they stand)
-//!              lengths: 5 x u64 (bytes of inputs, decisions, core, regulator,
-//!                       forward log files at this checkpoint)
+//!              lengths: 5 x u64 (bytes of each log, header included, at this checkpoint)
 //!              prev:32 (the previous checkpoint's digest; zero for the first)
 //!              digest:32
 //! digest     = SHA-256( "om-drive-checkpoint-digest-v1" 0x00 || every byte before it )
 //! ```
 //!
+//! A checkpoint's lengths must equal its log's header plus every tail so
+//! far; the frames themselves are checked by the heads in its manifest when
+//! the logs are rebuilt and decoded.
+//!
 //! # Write order and what a crash leaves
 //!
-//! A checkpoint is written after the frames it counts are on disk: each log
-//! file's new frames are appended and fsynced, then the checkpoint is
-//! appended and fsynced. So every whole checkpoint in the file counts only
-//! bytes that reached the disk before it. A kill at any point leaves at most
-//! one torn checkpoint (dropped by the reader) and log frames past the last
-//! whole checkpoint (cut by the reader at the lengths it states).
+//! A record is one write followed by one `fdatasync`; the next record is not
+//! begun before that returns. So every whole record in the file reached the
+//! disk, and a kill at any point leaves at most one torn record, which the
+//! reader drops and counts. Revision 1 synced each log file before the
+//! checkpoint that counted it (up to six syncs a step): the guarantee is the
+//! same, the order is now within one file.
 //!
 //! # Stated limits
 //!
@@ -56,14 +73,18 @@
 //! - **What a checkpoint holds.** Checkpoints are taken at the end of a step
 //!   the driver finished; inputs applied after the last one (submits,
 //!   cancels, a step the fault interrupted) are not in the verified prefix.
-//! - **The cost.** Each checkpoint is five appends, six fsyncs and one more
-//!   write, on the core log's writer thread, off the driver's thread. A
-//!   writer that falls behind makes the driver wait (the writer's bounded
-//!   queue). `every` checkpoints only every that many steps.
+//! - **The cost.** Each checkpoint is one write and one sync, on the core
+//!   log's writer thread, off the driver's thread. A writer that falls behind
+//!   makes the driver wait (the writer's bounded queue). `every` checkpoints
+//!   only every that many steps. The open run's frames are on disk once (in
+//!   the journal); closing writes them again as the five logs and removes
+//!   the journal.
+//! - **Revision 1 journals are refused.** A `checkpoints.log` without the
+//!   journal header is named as revision 1 and not read.
 
 use crate::policy::refuse;
 use crate::run::{RunManifest, FILE_CORE, FILE_DECISIONS, FILE_FORWARD, FILE_INPUTS};
-use crate::run::{FILE_MANIFEST, FILE_REGULATOR, MANIFEST_LEN};
+use crate::run::{FILE_REGULATOR, MANIFEST_LEN};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
@@ -71,8 +92,13 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The checkpoint file.
+/// The journal file (its name is revision 1's, which held checkpoints only).
 pub const FILE_CHECKPOINTS: &str = "checkpoints.log";
+/// The journal's first bytes.
+pub const JOURNAL_MAGIC: &[u8; 16] = b"om-drive-journal";
+pub const JOURNAL_VERSION: u16 = 2;
+/// Bytes of a record before its frames: five tail lengths.
+pub const RECORD_PREFIX_LEN: usize = 5 * 8;
 /// The fault file of a run that stopped on a fault.
 pub const FILE_FAULT: &str = "fault.txt";
 
@@ -84,7 +110,7 @@ const CHECKPOINT_BODY: usize = 19 + 2 + 8 + MANIFEST_LEN + 5 * 8 + 32;
 pub const CHECKPOINT_LEN: usize = CHECKPOINT_BODY + 32;
 
 /// The log files in checkpoint order.
-pub(crate) const LOG_FILES: [&str; 5] = [
+pub const LOG_FILES: [&str; 5] = [
     FILE_INPUTS,
     FILE_DECISIONS,
     FILE_CORE,
@@ -213,41 +239,132 @@ impl Checkpoint {
     }
 }
 
-/// What [`read_checkpoints`] found.
+/// What [`read_journal`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkpoints {
     /// Every whole checkpoint, in order; they chain.
     pub all: Vec<Checkpoint>,
-    /// Bytes after the last whole checkpoint: a checkpoint the run was
-    /// writing when it stopped. Zero when it stopped between checkpoints.
+    /// Byte offset in the journal where each whole record starts, and where
+    /// it ends (after its checkpoint); `ends[k]` is the journal cut at
+    /// checkpoint `k`.
+    pub starts: Vec<u64>,
+    pub ends: Vec<u64>,
+    /// Bytes after the last whole record: a record the run was writing when
+    /// it stopped. Zero when it stopped between records.
     pub torn_bytes: usize,
 }
 
-/// Reads `checkpoints.log`. A short last checkpoint, or a last one whose own
-/// digest fails, is a write the run did not finish: it is dropped and
-/// counted. Anything wrong before it is refused by name: an edit, not a
-/// crash. The checkpoints must chain and their counts and lengths must not
-/// fall.
+/// What [`read_journal`] rebuilt: the checkpoints and the five logs, header
+/// included, as they stood at the last whole checkpoint (headers alone when
+/// there is none).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JournalRead {
+    pub checkpoints: Checkpoints,
+    /// In [`LOG_FILES`] order.
+    pub logs: [Vec<u8>; 5],
+}
+
+/// Reads the journal's checkpoints. See [`read_journal`].
 pub fn read_checkpoints(dir: &Path) -> Result<Checkpoints, OmError> {
+    read_journal(dir).map(|j| j.checkpoints)
+}
+
+/// Reads `checkpoints.log` and rebuilds the logs it holds. A short last
+/// record, or a last one whose checkpoint fails its own digest, is a write
+/// the run did not finish: it is dropped and counted. Anything wrong before
+/// it is refused by name: an edit, not a crash. The checkpoints must chain,
+/// their counts must not fall, and each checkpoint's lengths must be its
+/// logs' bytes so far.
+pub fn read_journal(dir: &Path) -> Result<JournalRead, OmError> {
     let site = "drive.checkpoint";
     let bytes = fs::read(dir.join(FILE_CHECKPOINTS)).map_err(|e| {
         refuse(
             site,
-            "cannot read the checkpoints",
+            "cannot read the journal",
             format!("file={FILE_CHECKPOINTS}, error=\"{e}\""),
         )
     })?;
-    let whole = bytes.len() / CHECKPOINT_LEN;
-    let mut torn_bytes = bytes.len() % CHECKPOINT_LEN;
-    let mut all: Vec<Checkpoint> = Vec::with_capacity(whole);
-    for k in 0..whole {
-        let at = k * CHECKPOINT_LEN;
-        let c = match Checkpoint::decode(&bytes[at..at + CHECKPOINT_LEN], at) {
+    if bytes.len() < 18 || &bytes[..16] != JOURNAL_MAGIC {
+        let v1 = bytes.len() >= 19 && &bytes[..19] == CHECKPOINT_MAGIC;
+        return Err(refuse(
+            site,
+            if v1 {
+                "the journal is revision 1 (checkpoints only, the frames in the log files); this build reads revision 2"
+            } else {
+                "the bytes are not a journal"
+            },
+            format!("file={FILE_CHECKPOINTS}, offset=0"),
+        ));
+    }
+    let version = u16::from_le_bytes([bytes[16], bytes[17]]);
+    if version != JOURNAL_VERSION {
+        return Err(refuse(
+            site,
+            "the journal is another version",
+            format!(
+                "file={FILE_CHECKPOINTS}, offset=16, version={version}, expected={JOURNAL_VERSION}"
+            ),
+        ));
+    }
+    let u64_at = |at: usize| {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&bytes[at..at + 8]);
+        u64::from_le_bytes(b)
+    };
+    // The headers were synced before the journal's directory entry: a short
+    // one is not a crash.
+    let mut at = 18usize;
+    let mut logs: [Vec<u8>; 5] = Default::default();
+    for (k, log) in logs.iter_mut().enumerate() {
+        let short = || {
+            refuse(
+                site,
+                "the journal's log headers are cut short",
+                format!("file={FILE_CHECKPOINTS}, offset={at}, log={}", LOG_FILES[k]),
+            )
+        };
+        let len_end = at
+            .checked_add(4)
+            .filter(|e| *e <= bytes.len())
+            .ok_or_else(short)?;
+        let len =
+            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+        let end = len_end
+            .checked_add(len)
+            .filter(|e| *e <= bytes.len())
+            .ok_or_else(short)?;
+        log.extend_from_slice(&bytes[len_end..end]);
+        at = end;
+    }
+    let mut all: Vec<Checkpoint> = Vec::new();
+    let (mut starts, mut ends) = (Vec::new(), Vec::new());
+    let mut torn_bytes = 0usize;
+    while at < bytes.len() {
+        let rest = bytes.len() - at;
+        if rest < RECORD_PREFIX_LEN {
+            torn_bytes = rest;
+            break;
+        }
+        let mut tails = [0usize; 5];
+        let mut frames = 0usize;
+        for (k, t) in tails.iter_mut().enumerate() {
+            *t = usize::try_from(u64_at(at + 8 * k)).unwrap_or(usize::MAX);
+            frames = frames.saturating_add(*t);
+        }
+        let need = RECORD_PREFIX_LEN
+            .saturating_add(frames)
+            .saturating_add(CHECKPOINT_LEN);
+        if rest < need {
+            torn_bytes = rest;
+            break;
+        }
+        let cp_at = at + RECORD_PREFIX_LEN + frames;
+        let c = match Checkpoint::decode(&bytes[cp_at..cp_at + CHECKPOINT_LEN], cp_at) {
             Ok(c) => c,
-            // A last checkpoint whose bytes are wrong and nothing after it:
+            // A last record whose checkpoint is wrong and nothing after it:
             // the write was cut (a block that reached the disk only in part).
-            Err(_) if k + 1 == whole && torn_bytes == 0 => {
-                torn_bytes = CHECKPOINT_LEN;
+            Err(_) if rest == need => {
+                torn_bytes = rest;
                 break;
             }
             Err(e) => return Err(e),
@@ -261,7 +378,7 @@ pub fn read_checkpoints(dir: &Path) -> Result<Checkpoints, OmError> {
                 site,
                 "a checkpoint does not follow the one before it",
                 format!(
-                    "file={FILE_CHECKPOINTS}, offset={at}, seq={}, expected_seq={want_seq}, prev={}, expected_prev={want_prev}",
+                    "file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}, expected_seq={want_seq}, prev={}, expected_prev={want_prev}",
                     c.seq, c.prev
                 ),
             ));
@@ -275,19 +392,46 @@ pub fn read_checkpoints(dir: &Path) -> Result<Checkpoints, OmError> {
                 (a.regulator_receipts, b.regulator_receipts),
                 (a.forward_records, b.forward_records),
             ];
-            let fell = pairs.iter().any(|(x, y)| y < x)
-                || p.lengths.iter().zip(&c.lengths).any(|(x, y)| y < x);
-            if fell {
+            if pairs.iter().any(|(x, y)| y < x) {
                 return Err(refuse(
                     site,
                     "a checkpoint counts less than the one before it",
-                    format!("file={FILE_CHECKPOINTS}, offset={at}, seq={}", c.seq),
+                    format!("file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}", c.seq),
                 ));
             }
         }
+        let mut from = at + RECORD_PREFIX_LEN;
+        for (k, log) in logs.iter_mut().enumerate() {
+            log.extend_from_slice(&bytes[from..from + tails[k]]);
+            from += tails[k];
+            if log.len() as u64 != c.lengths[k] {
+                return Err(refuse(
+                    site,
+                    "a checkpoint's length is not its log's bytes so far",
+                    format!(
+                        "file={FILE_CHECKPOINTS}, offset={cp_at}, seq={}, log={}, bytes={}, checkpoint={}",
+                        c.seq,
+                        LOG_FILES[k],
+                        log.len(),
+                        c.lengths[k]
+                    ),
+                ));
+            }
+        }
+        starts.push(at as u64);
+        at = cp_at + CHECKPOINT_LEN;
+        ends.push(at as u64);
         all.push(c);
     }
-    Ok(Checkpoints { all, torn_bytes })
+    Ok(JournalRead {
+        checkpoints: Checkpoints {
+            all,
+            starts,
+            ends,
+            torn_bytes,
+        },
+        logs,
+    })
 }
 
 /// What the driver hands the writer for one checkpoint: the frames its four
@@ -310,11 +454,12 @@ pub(crate) struct CheckpointParts {
 /// The open journal of one run.
 pub(crate) struct Journal {
     dir: PathBuf,
-    /// The five log files, in [`LOG_FILES`] order.
-    files: Vec<File>,
+    /// Bytes of each log, header included, in [`LOG_FILES`] order.
     lengths: [u64; 5],
-    checkpoints: File,
+    file: File,
     last: Option<Checkpoint>,
+    /// The record being written, kept to reuse its allocation.
+    buf: Vec<u8>,
 }
 
 fn io(path: &Path, what: &str, e: &std::io::Error) -> OmError {
@@ -341,10 +486,10 @@ fn sync_dir(dir: &Path) -> Result<(), OmError> {
 }
 
 impl Journal {
-    /// Creates the run's files in `dir`, which must be absent or empty, with
-    /// the five log headers (in [`LOG_FILES`] order) and the files fixed at
-    /// open (`extra`: the width seeds and the activation, when the run has
-    /// them).
+    /// Creates the run's files in `dir`, which must be absent or empty: the
+    /// files fixed at open (`extra`: the width seeds and the activation, when
+    /// the run has them) and the journal with the five log headers (in
+    /// [`LOG_FILES`] order).
     pub fn create(
         dir: &Path,
         headers: [Vec<u8>; 5],
@@ -360,17 +505,6 @@ impl Journal {
                 format!("path={}", dir.display()),
             ));
         }
-        let mut files = Vec::with_capacity(5);
-        let mut lengths = [0u64; 5];
-        for (k, (name, header)) in LOG_FILES.iter().zip(headers).enumerate() {
-            let path = dir.join(name);
-            let mut f = create(&path)?;
-            f.write_all(&header)
-                .and_then(|()| f.sync_data())
-                .map_err(|e| io(&path, "cannot write the file", &e))?;
-            lengths[k] = header.len() as u64;
-            files.push(f);
-        }
         for (name, bytes) in extra {
             let path = dir.join(name);
             let mut f = create(&path)?;
@@ -378,14 +512,34 @@ impl Journal {
                 .and_then(|()| f.sync_all())
                 .map_err(|e| io(&path, "cannot write the file", &e))?;
         }
-        let checkpoints = create(&dir.join(FILE_CHECKPOINTS))?;
+        let mut head = Vec::new();
+        head.extend_from_slice(JOURNAL_MAGIC);
+        head.extend_from_slice(&JOURNAL_VERSION.to_le_bytes());
+        let mut lengths = [0u64; 5];
+        for (k, header) in headers.iter().enumerate() {
+            let len = u32::try_from(header.len()).map_err(|_| {
+                refuse(
+                    "drive.journal",
+                    "a log header does not fit the journal's u32 length",
+                    format!("log={}, bytes={}", LOG_FILES[k], header.len()),
+                )
+            })?;
+            head.extend_from_slice(&len.to_le_bytes());
+            head.extend_from_slice(header);
+            lengths[k] = header.len() as u64;
+        }
+        let path = dir.join(FILE_CHECKPOINTS);
+        let mut file = create(&path)?;
+        file.write_all(&head)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| io(&path, "cannot write the file", &e))?;
         sync_dir(dir)?;
         Ok(Journal {
             dir: dir.to_path_buf(),
-            files,
             lengths,
-            checkpoints,
+            file,
             last: None,
+            buf: Vec::new(),
         })
     }
 
@@ -408,47 +562,46 @@ impl Journal {
         })
     }
 
-    pub fn last(&self) -> Option<Checkpoint> {
-        self.last
-    }
-
-    /// Appends the frames each log gained (`tails`, in [`LOG_FILES`] order),
-    /// fsyncs them, then appends and fsyncs the checkpoint of `manifest`.
-    /// Returns the checkpoint.
+    /// Appends one record: the frames each log gained (`tails`, in
+    /// [`LOG_FILES`] order) and the checkpoint of `manifest` after them, in
+    /// one write, then syncs it. Returns the checkpoint.
     pub fn checkpoint(
         &mut self,
         tails: [&[u8]; 5],
         manifest: RunManifest,
     ) -> Result<Checkpoint, OmError> {
+        let mut lengths = self.lengths;
         for (k, tail) in tails.iter().enumerate() {
-            if tail.is_empty() {
-                continue;
-            }
-            let path = self.dir.join(LOG_FILES[k]);
-            self.files[k]
-                .write_all(tail)
-                .and_then(|()| self.files[k].sync_data())
-                .map_err(|e| io(&path, "cannot append to the log", &e))?;
-            self.lengths[k] += tail.len() as u64;
+            lengths[k] += tail.len() as u64;
         }
         let c = Checkpoint {
             seq: self.last.map_or(0, |c| c.seq + 1),
             manifest,
-            lengths: self.lengths,
+            lengths,
             prev: self.last.map_or(Digest32::ZERO, |c| c.digest()),
         };
+        self.buf.clear();
+        for tail in tails {
+            self.buf
+                .extend_from_slice(&(tail.len() as u64).to_le_bytes());
+        }
+        for tail in tails {
+            self.buf.extend_from_slice(tail);
+        }
+        self.buf.extend_from_slice(&c.encode());
         let path = self.dir.join(FILE_CHECKPOINTS);
-        self.checkpoints
-            .write_all(&c.encode())
-            .and_then(|()| self.checkpoints.sync_data())
-            .map_err(|e| io(&path, "cannot append the checkpoint", &e))?;
+        self.file
+            .write_all(&self.buf)
+            .and_then(|()| self.file.sync_data())
+            .map_err(|e| io(&path, "cannot append the record", &e))?;
+        self.lengths = lengths;
         self.last = Some(c);
         Ok(c)
     }
 
-    /// Writes `manifest.bin`: the run is closed. The logs must already hold
-    /// everything `manifest` counts (the last checkpoint is `manifest`'s).
-    pub fn close(&self, manifest: &RunManifest) -> Result<(), OmError> {
+    /// Refuses a close on any manifest but the last checkpoint's: the logs
+    /// written at close must be the ones the journal holds.
+    pub fn check_close(&self, manifest: &RunManifest) -> Result<(), OmError> {
         if self.last.map(|c| c.manifest) != Some(*manifest) {
             return Err(refuse(
                 "drive.journal",
@@ -456,15 +609,26 @@ impl Journal {
                 format!("path={}", self.dir.display()),
             ));
         }
-        let path = self.dir.join(FILE_MANIFEST);
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| io(&path, "cannot create the file", &e))?;
-        f.write_all(&manifest.encode())
-            .and_then(|()| f.sync_all())
-            .map_err(|e| io(&path, "cannot write the file", &e))?;
+        Ok(())
+    }
+
+    /// After the five logs and `manifest.bin` are written and synced: the
+    /// written logs must be the lengths the last checkpoint states, then the
+    /// journal is removed.
+    pub fn retire(&self, written: [u64; 5]) -> Result<(), OmError> {
+        let last = self.last.map_or([0; 5], |c| c.lengths);
+        if written != last {
+            return Err(refuse(
+                "drive.journal",
+                "the logs written at close are not the lengths of the last checkpoint",
+                format!(
+                    "path={}, written={written:?}, checkpoint={last:?}",
+                    self.dir.display()
+                ),
+            ));
+        }
+        let path = self.dir.join(FILE_CHECKPOINTS);
+        fs::remove_file(&path).map_err(|e| io(&path, "cannot remove the journal", &e))?;
         sync_dir(&self.dir)
     }
 
@@ -488,4 +652,27 @@ impl Journal {
             .map_err(|e| io(&path, "cannot write the file", &e))?;
         sync_dir(&self.dir)
     }
+}
+
+/// Measurement seam (packet WAL-2): opens a journal in `dir` (absent or
+/// empty) with `headers`, appends `n` records of `tails` each under
+/// `manifest`, and returns the time the appends took, the open excluded.
+/// The same function compiles against revision 1, which is how the cost of
+/// both revisions is measured (`tests/journal_cost.rs`). Only under the
+/// `test-seam` feature.
+#[cfg(feature = "test-seam")]
+#[doc(hidden)]
+pub fn time_checkpoints(
+    dir: &Path,
+    headers: [Vec<u8>; 5],
+    tails: [&[u8]; 5],
+    manifest: RunManifest,
+    n: u32,
+) -> Result<std::time::Duration, OmError> {
+    let mut j = Journal::create(dir, headers, &[])?;
+    let start = std::time::Instant::now();
+    for _ in 0..n {
+        j.checkpoint(tails, manifest)?;
+    }
+    Ok(start.elapsed())
 }

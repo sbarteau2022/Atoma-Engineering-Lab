@@ -85,7 +85,8 @@ enum Op {
     /// A copy of the log once everything sent before this is in it.
     Copy(Sender<CoreLog>),
     /// Packet WAL-1. Appends the run's new frames and a checkpoint to the
-    /// journal once everything sent before this is in the log.
+    /// journal, as one record with one sync, once everything sent before
+    /// this is in the log.
     Checkpoint {
         parts: Box<CheckpointParts>,
         journal: Arc<Mutex<Journal>>,
