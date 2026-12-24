@@ -1,8 +1,8 @@
 // Provenance: written in this repository, 2026-12-24, for check S1 of the om-engine-sys crate audit.
-// The MLX executor for shadow.cpp: the small checkpoint and settings of tests/test_mlx_step_program.cpp, unchanged.
+// The MLX executor for shadow.cpp: the small checkpoint and settings of test_mlx_step_program.cpp, unchanged.
 #pragma once
 #define main step_program_main
-#include "tests/test_mlx_step_program.cpp"
+#include "test_mlx_step_program.cpp"
 #undef main
 
 namespace shadow_mlx {

@@ -1,4 +1,4 @@
-Provenance: sandbox/crate-audit/om-engine-sys/plant_all.sh on main 0d9f4d89's native/rt, 2026-12-24, the checker as committed.
+Provenance: native/rt/tests/plant_all.sh on main 0d9f4d89's native/rt, 2026-12-24, the checker as committed.
 CAUGHT free-ignores-pins call 199 | copy-drops-last-float call 98 | relay-skips-position call 417
 CAUGHT relay-keeps-old-source call 2753 | short-buffer-eats-ticket call 228 | shared-write-allowed call 283
 CAUGHT draft-one-too-many call 2238 | snapshot-pin-leaks call 2103 (seed numbers restart each round; calls count within the run)

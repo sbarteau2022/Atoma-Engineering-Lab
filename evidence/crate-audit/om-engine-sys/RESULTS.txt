@@ -5,7 +5,7 @@ S1  Shadow books find a page fault: KILLED (stated at 70%).
     UndefinedBehaviorSanitizer (s1-reference-seed1000000.txt, s1-reference-seed2000000.txt), and 101,317 on the MLX
     executor on the CPU with the small checkpoint of tests/test_mlx_step_program.cpp (s1-mlx-cpu.txt). 320 MB of pages,
     snapshots and captures compared byte for byte, 242,772 refusals foretold. No disagreement with rt_abi.h, no report.
-    Can it see? 14 faults planted by hand (sandbox/crate-audit/om-engine-sys/plant.py; planted.txt): 11 are caught, most
+    Can it see? 14 faults planted by hand (native/rt/tests/plant.py; planted.txt): 11 are caught, most
     within 3,000 calls. A spill slot handed out twice was caught at call 125,846 of one run and not in 200,000 calls of
     another: spills are too rare in the checker. Two are never seen: a freed page keeping its generation (the next
     allocation moves it on as well, so only a page retired at the end of its 32-bit count differs) and a step run ahead

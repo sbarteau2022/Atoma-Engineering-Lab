@@ -8,7 +8,7 @@
 //
 //   shadow --calls N [--seed S] [--model K] [--rounds-of N] [--mlx --no-drafts] [--stop-at N] [--one] [--trace]     (K: 0..3, all in turn when left out)
 #include "rt_abi.h"
-#include "tests/rt_step_driver.h"
+#include "rt_step_driver.h"
 #ifdef SHADOW_MLX
 #include "shadow_mlx.h"
 #endif
@@ -323,7 +323,7 @@ public:
     Round(const Setup& s, Oracle& o, uint32_t page_tokens, uint64_t seed) : s_(s), o_(o), rng_(seed) {
         pool_.page_tokens = page_tokens;
         pool_.page_count = 12 + pick(60);
-        pool_.host_page_count = pick(6);
+        pool_.host_page_count = pick(10);
         pool_.snapshot_count = 8 + pick(24);
         pool_.max_in_flight = 1 + pick(3);
         steady_ = chance(60);
@@ -573,6 +573,7 @@ private:
         p->on_host = true;
         hosted_.push_back(p);
     }
+    void set_aside(const PageP& p) { if (!p->on_host && !has_unknown(*p)) spill(p); }
     bool restore(const PageP& p) {
         rt_error err{};
         rt_page_ref r{};
@@ -1084,7 +1085,9 @@ private:
         if (k < 93) { junk_.clear(); sweep(false); return; }
         if (k < 96) {
             HeldP h = live_[pick(uint32_t(live_.size()))];
-            if (!h->pages.empty()) { const PageP& p = h->pages[pick(uint32_t(h->pages.size()))]; if (!p->on_host && !has_unknown(*p)) spill(p); }
+            // One page, or all of the sequence's, as when it makes room for another: that is what fills the host slots.
+            if (chance(70)) for (const PageP& p : std::vector<PageP>(h->pages)) set_aside(p);
+            else if (!h->pages.empty()) set_aside(h->pages[pick(uint32_t(h->pages.size()))]);
             return;
         }
         if (k < 97) return import(live_[pick(uint32_t(live_.size()))]);
