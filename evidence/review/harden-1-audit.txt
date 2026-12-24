@@ -845,3 +845,63 @@ shell tool's description (the network is closed, and which option opens it) made
 many, and the engine refused the first request, as it should. The test's engine now has the 8,192
 tokens the harness is told it has. The same test left its server process running when it failed;
 it ends it now.
+
+
+================================================================================
+Part 10. The gate's disk, and the CI script's one build (2026-12-24)
+================================================================================
+
+What happened (ONE_MIND.md section 8.4.48, row J-15). Run 51662091640 at 630263ef, the first on the
+code merged with main at f1c5c267 and the first of this branch since the repository became private.
+Five jobs green (scope, om-code, MLX on the CPU, PORT-0, system gate) and the portable native suites
+green; three ended with a full disk:
+
+  om-memory with the edge feature    20:43:28Z  collect2: ld terminated with signal 7 [Bus error]
+  fmt / clippy / test / freeze       20:46:07Z  No space left on device, in its last step (the
+                                                reproduction kit); every step before it passed
+  om-mind with the surreal feature   20:50Z     No space left on device, in the first circuit's test
+
+The first and the third are main's own fault (section 3.3.1, Result 10; mended by PR 234, merged
+into this branch). Of the second, part was this packet's: the log shows om-harness, om-server and
+om-harness-model compiled again by scripts/ci/root_tests.sh, 9 lines `Compiling`, after the test step
+had built them.
+
+The size of the gate job's target directory after each of its building steps (cloud Linux, 4 cores,
+CARGO_INCREMENTAL=0, --offline --locked, from an empty directory, the tests built and not run;
+`du -sm`, so 2^20 bytes):
+
+  after                                        with debug information     without
+  clippy, whole workspace                       380 MB                     215 MB
+  clippy, om-server with upstream-tls           448                        229
+  the relay's tests with upstream-tls          1318                        510
+  clippy, the mlx feature's Rust               1417                        538
+  the tests of the 35 crates in scope         10864                       2040
+  the root step's builds, one for each crate  11924                       2351
+  om-loop                                     12105                       2407
+  om-freeze                                   12105                       2407
+
+So the second builds were 1,060 MB with debug information and 311 MB without. The table is with the
+script as it was. With the script as it is now, given the gate's package list and the directory of the
+last column: nothing compiled, the directory unchanged at 2,407 MB, 8 programs and 107 tests passed as
+root, 15 cases listed as not shown (14 of kind root, 1 of kind machine), 6.0 s.
+
+Planted faults on the script: one at a time, in a copy, against
+scripts/ci/tests/test_root_tests.py (11 checks, 2 of them new). The last column is how many failed.
+
+  RT1   the caller's package list is not used                         1
+  RT2   a build for each crate again                                  1
+  RT3   every target of a crate is run                                1
+  RT4   a binary with the test file's name is run                     1
+  RT5   a build that fails is not seen                                1
+  RT6   a crate the caller's list leaves out passes                   2
+
+The two feature jobs' commands (gate.yml with PR 234), run here on the merged code before the next
+push, without debug information, 2026-12-24, 21:00Z to 21:30Z, as root:
+
+  clippy and tests, om-harness-model and om-memory with edge    350 and 29 passed (3 and 1 ignored)
+  clippy, om-mind with surreal and om-harness-model with mind   no warning
+  their unit tests and om-mind's gates                          81, 14 and 8 passed
+  the suite's enrols_its_atoms and circuit::, with mind         2 passed
+  clippy and tests, om-hosted with tls and edge                 51 passed, 7 ignored (they need a server)
+
+The root directory stood at mode 0755 afterwards. The mlx and c-family builds are CI's.

@@ -111,6 +111,11 @@ jobs:
     needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # No debug information, for the reason the om-memory job gives below. On 2026-12-24 a full
+      # run of this job passed every test and then filled the disk (run 51662091640, ONE_MIND
+      # §8.4.48, J-15).
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       # This repository's objects are SHA-256 (`git init --object-format=sha256`).
       # actions/checkout before v7 fetches as SHA-1 and the server refuses
@@ -341,6 +346,10 @@ jobs:
 
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
+
+      - name: Size of the runner and the disk left on it
+        if: always()
+        run: nproc && free -m && df -h / && du -sm target
 
   native:
     # The C++ engine's own suites under ASan + UBSan (native/rt/tests/run_tests.sh): every portable suite, then the
