@@ -5,7 +5,7 @@
 // system, all threads) and the wall time of one decode step in microseconds, each the median over the rounds, and the
 // drawn tokens' sum, which must not differ between two builds that are compared. Built with the release flags of crates/om-engine-sys:
 //
-//   g++ -std=c++20 -O3 -ffunction-sections -fdata-sections -fPIC -pthread -Inative/rt -Inative/rt/tests \
+//   g++ -std=c++20 -O3 -ffunction-sections -fdata-sections -fPIC -pthread -Inative/rt -Inative/rt/tests
 //       step_time.cpp <the files ENGINE names in build.rs> -o step_time
 //   step_time [ROUNDS] [check]     check: content checking on
 #include "rt_step_driver.h"
