@@ -59,9 +59,11 @@ const USAGE: &str =
                  [--api-key-env VAR] [--timeout-seconds S]
                  [--listen ADDR:PORT] [--edge-threads auto|N]
        om-server relay-verify DIR
+       om-server relay-load RECORD --engine reference|mlx --model DIR --run-dir DIR
+                 --tokenizer-dir DIR [engine flags]
        om-server relay-report DIR [--tokenizer-dir DIR]
                  [--recall-store FILE [--recall-rule R]] [--harness-run DIR]
-       om-server recall-store --out FILE [--tokenizer-dir DIR] IDS_FILE...
+       om-server recall-store --out FILE [--tokenizer-dir DIR] (IDS_FILE... | --atoms DIR)
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server readout --run-dir DIR [--ledger RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE]
        om-server decisions --run-dir DIR
@@ -295,6 +297,10 @@ const USAGE: &str =
                   stream each, later files more recent; prints its digest.
                   --tokenizer-dir DIR adds that tokenizer's byte table, which
                   --recall-rule scope needs. Refuses an existing --out FILE.
+                  --atoms DIR (in place of id files) reads the text atoms
+                  om-loop mind export wrote, each checked against its digest
+                  and read through the --tokenizer-dir tokenizer, one stream
+                  per atom in the export's order (packet CIRC-2).
   verify-run      check a run directory with om_drive::verify_run: the manifest
                   against HEX, each log against its head, and a replay of the
                   inputs on a fresh engine built from the --model folder: the
@@ -393,6 +399,9 @@ enum Command {
         /// With `--tokenizer-dir`: the store carries this tokenizer's byte
         /// table, which turns on `--recall-rule scope`.
         tokenizer_dir: Option<PathBuf>,
+        /// `--atoms DIR` (packet CIRC-2): the text atoms `om-loop mind
+        /// export` wrote, read through the served tokenizer, one stream each.
+        atoms: Option<PathBuf>,
     },
     /// `relay`: an API model behind the edge, every exchange recorded.
     Relay(RelayArgs),
@@ -401,6 +410,13 @@ enum Command {
         run_dir: PathBuf,
     },
     /// `relay-report`: what a relay record says about server and harness.
+    /// `relay-load RECORD` and the flags of a server with an engine and a
+    /// tokenizer (packet SYS-1): serve the record's exchanges with their
+    /// replies forced, print what was served, close the run record.
+    RelayLoad {
+        record: PathBuf,
+        serve: Box<Command>,
+    },
     RelayReport {
         run_dir: PathBuf,
         tokenizer_dir: Option<PathBuf>,
@@ -710,6 +726,31 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("relay-report") {
         args.next();
         return parse_relay_report(args);
+    }
+    if args.peek().map(String::as_str) == Some("relay-load") {
+        args.next();
+        let record = args
+            .next()
+            .ok_or("relay-load needs the relay record's directory")?;
+        let rest: Vec<String> = args.collect();
+        let serve = parse_args(rest)?;
+        match &serve {
+            Command::Serve {
+                tokenizer_dir: Some(_),
+                engine: Some(_),
+                ..
+            } => {}
+            _ => {
+                return Err(
+                    "relay-load needs an engine (--engine, --model, --run-dir) and --tokenizer-dir"
+                        .into(),
+                )
+            }
+        }
+        return Ok(Command::RelayLoad {
+            record: PathBuf::from(record),
+            serve: Box::new(serve),
+        });
     }
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -1141,10 +1182,15 @@ fn parse_tap(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
 
 /// The arguments after `recall-store`: `--out FILE` and one or more id files.
 fn parse_recall_store(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let (mut out, mut inputs, mut tokenizer_dir) = (None, Vec::new(), None);
+    let (mut out, mut inputs, mut tokenizer_dir, mut atoms) = (None, Vec::new(), None, None);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--out" => out = Some(PathBuf::from(args.next().ok_or("--out needs a file")?)),
+            "--atoms" => {
+                atoms = Some(PathBuf::from(
+                    args.next().ok_or("--atoms needs a directory")?,
+                ))
+            }
             "--tokenizer-dir" => {
                 tokenizer_dir = Some(PathBuf::from(
                     args.next().ok_or("--tokenizer-dir needs a directory")?,
@@ -1156,15 +1202,29 @@ fn parse_recall_store(mut args: impl Iterator<Item = String>) -> Result<Command,
             other => inputs.push(PathBuf::from(other)),
         }
     }
-    if inputs.is_empty() {
-        return Err(
-            "recall-store needs one or more id files (as om-server ids writes them)".into(),
-        );
+    match (&atoms, inputs.is_empty(), &tokenizer_dir) {
+        (None, true, _) => {
+            return Err(
+                "recall-store needs one or more id files (as om-server ids writes them), or --atoms DIR"
+                    .into(),
+            )
+        }
+        (Some(_), false, _) => {
+            return Err("recall-store: --atoms and id files are not given together".into())
+        }
+        (Some(_), true, None) => {
+            return Err(
+                "recall-store: --atoms needs --tokenizer-dir, the served tokenizer that reads the text"
+                    .into(),
+            )
+        }
+        _ => {}
     }
     Ok(Command::RecallStore {
         out: out.ok_or("recall-store needs --out FILE")?,
         inputs,
         tokenizer_dir,
+        atoms,
     })
 }
 
@@ -1175,9 +1235,24 @@ fn recall_store_build(
     out: &std::path::Path,
     inputs: &[PathBuf],
     tokenizer_dir: Option<&std::path::Path>,
+    atoms: Option<&std::path::Path>,
 ) -> Result<String, String> {
     use om_torus::recall_store::{Pieces, Store, CARD_PARAMS};
     let mut streams = Vec::with_capacity(inputs.len());
+    // Packets CIRC-2 and CIRC-3: the mind's text atoms, read through the
+    // served tokenizer into a store that names each stream by its atom.
+    if let Some(dir) = atoms {
+        let tdir = tokenizer_dir.ok_or("--atoms needs --tokenizer-dir")?;
+        let edge =
+            TextEdge::load(tdir).map_err(|e| format!("--tokenizer-dir {}: {e}", tdir.display()))?;
+        let (list, manifest) = om_server::atom_store::read_export(dir)?;
+        let store = om_server::atom_store::build(CARD_PARAMS, &list, &edge)?;
+        return write_store(
+            out,
+            &store,
+            format!("atoms: {}\natoms_manifest: {manifest}\n", list.len()),
+        );
+    }
     for p in inputs {
         let b = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
         if b.len() % 4 != 0 {
@@ -1207,6 +1282,15 @@ fn recall_store_build(
         }
     }
     .map_err(|e| e.to_string())?;
+    write_store(out, &store, String::new())
+}
+
+/// Writes a built store once and prints what it holds.
+fn write_store(
+    out: &std::path::Path,
+    store: &om_torus::recall_store::Store,
+    atom_lines: String,
+) -> Result<String, String> {
     if out.exists() {
         return Err(format!(
             "{}: exists; a store is written once",
@@ -1216,7 +1300,7 @@ fn recall_store_build(
     std::fs::write(out, store.encode()).map_err(|e| format!("{}: {e}", out.display()))?;
     let d: String = store.digest().iter().map(|b| format!("{b:02x}")).collect();
     Ok(format!(
-        "recall_store: {}\nstreams: {}\ntokens: {}\nbyte_table: {}\nsha256: {d}\n",
+        "{atom_lines}recall_store: {}\nstreams: {}\ntokens: {}\nbyte_table: {}\nsha256: {d}\n",
         out.display(),
         store.streams(),
         store.len(),
@@ -1873,9 +1957,10 @@ fn main() -> ExitCode {
         out,
         inputs,
         tokenizer_dir,
+        atoms,
     } = &command
     {
-        return match recall_store_build(out, inputs, tokenizer_dir.as_deref()) {
+        return match recall_store_build(out, inputs, tokenizer_dir.as_deref(), atoms.as_deref()) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS
@@ -1989,6 +2074,7 @@ fn main() -> ExitCode {
     // edge: nothing here runs on the device yet.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let mut relay = None;
+    let mut relay_load: Option<PathBuf> = None;
     let (listen, edge_threads, tokenizer_dir, engine) = match command {
         Command::Help
         | Command::VerifyRun { .. }
@@ -2041,6 +2127,18 @@ fn main() -> ExitCode {
             tokenizer_dir,
             engine,
         } => (listen, edge_threads, tokenizer_dir, engine),
+        Command::RelayLoad { record, serve } => match *serve {
+            Command::Serve {
+                listen,
+                edge_threads,
+                tokenizer_dir,
+                engine,
+            } => {
+                relay_load = Some(record);
+                (listen, edge_threads, tokenizer_dir, engine)
+            }
+            _ => unreachable!("parse_args gives relay-load a server"),
+        },
     };
     // The tokenizer and the chat template are read before anything listens: a
     // checkpoint this build cannot tokenize stops the start, naming why.
@@ -2103,7 +2201,72 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(record) = relay_load {
+        return runtime.block_on(run_relay_load(record, accelerator, text, engine));
+    }
     runtime.block_on(run(listen, machine, accelerator, text, engine, relay))
+}
+
+/// `om-server relay-load` (packet SYS-1): starts the engine as `serve`
+/// would, drives the record through it with the replies forced, prints the
+/// load, and closes the run record. Nothing listens.
+async fn run_relay_load(
+    record: PathBuf,
+    accelerator: intel::AcceleratorAnswer,
+    text: Option<Arc<TextEdge>>,
+    engine: Option<(PathBuf, AttachedEngine)>,
+) -> ExitCode {
+    let (Some(text), Some((run_dir, attached))) = (text, engine) else {
+        eprintln!("om-server: relay-load needs an engine and --tokenizer-dir");
+        return ExitCode::FAILURE;
+    };
+    let device = match &accelerator {
+        intel::AcceleratorAnswer::Device(a) => Some(a),
+        _ => None,
+    };
+    let (label, (backend, engine)) = match start(attached, device, &run_dir) {
+        (label, Ok(x)) => (label, x),
+        (label, Err(e)) => {
+            eprintln!("om-server: cannot start the engine ({label}): {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    eprintln!(
+        "om-server: relay-load of {} on {label}; run record -> {}",
+        record.display(),
+        run_dir.display()
+    );
+    let load = om_server::relay_load::drive(&record, &text, &engine).await;
+    drop(engine);
+    let end = backend.shutdown().await;
+    let load = match load {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("om-server: relay-load FAILED: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    print!("{}", load.render(&record));
+    match end {
+        Ok(end) => match end.record {
+            Some(r) => {
+                println!(
+                    "run record {} manifest_digest={}",
+                    run_dir.display(),
+                    om_ir::digest::hex(&r.digest.0)
+                );
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!("om-server: relay-load: the backend closed with no run record");
+                ExitCode::FAILURE
+            }
+        },
+        Err(e) => {
+            eprintln!("om-server: relay-load: the backend did not close cleanly: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// An engine whose checkpoint is read and whose identity is attached.
@@ -2793,17 +2956,19 @@ mod tests {
             .collect();
         std::fs::write(&ids, &raw).unwrap();
         let file = dir.join("store.omr");
-        let text = recall_store_build(&file, std::slice::from_ref(&ids), None).unwrap();
+        let text = recall_store_build(&file, std::slice::from_ref(&ids), None, None).unwrap();
         assert!(
             text.contains("streams: 1") && text.contains("tokens: 9"),
             "{text}"
         );
-        assert!(recall_store_build(&file, std::slice::from_ref(&ids), None)
-            .unwrap_err()
-            .contains("exists"));
+        assert!(
+            recall_store_build(&file, std::slice::from_ref(&ids), None, None)
+                .unwrap_err()
+                .contains("exists")
+        );
         std::fs::write(dir.join("odd.ids"), [1u8, 2, 3]).unwrap();
         assert!(
-            recall_store_build(&dir.join("x.omr"), &[dir.join("odd.ids")], None)
+            recall_store_build(&dir.join("x.omr"), &[dir.join("odd.ids")], None, None)
                 .unwrap_err()
                 .contains("not a whole number")
         );
@@ -2948,6 +3113,7 @@ mod tests {
             ingress: 64,
             faults: Arc::default(),
             liveness: om_server::engine::Liveness::default(),
+            record: None,
         };
         let bound: SocketAddr = "127.0.0.1:9".parse().unwrap();
         let lines = start_lines(bound, "L", &info(2, 1, Some("draft_lane")));

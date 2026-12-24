@@ -1,0 +1,543 @@
+CI job logs read for ONE_MIND §3.3.1, Result 8. Read on 2026-12-24.
+
+This file holds what the step times of evidence/ci/step-times-2026-12-24.txt do not: what the log of the
+`om-mind with the surreal feature` job says in each of the 34 runs listed there (sections A and B of that
+file, in its order) and in the first run with the copy of geo (run 51565981850, pull request 222, head
+5832eebe), and what the log of the gate job says about its test step in nine of them. GitHub keeps a job's log
+for a limited time; the lines below are what was read from them while they were there.
+
+A job's log: gh api repos/sbarteau2022/atoma-engineering-lab/actions/jobs/<job id>/logs
+  The job id is in the run's jobs listing (scripts/ci/step_times.py --save keeps it). Each was saved as
+  <run id>-mind.log or gate_<run id>.txt and read with the three scripts at the end of this file.
+
+1. The om-mind job, one line for each cargo command it ran
+  Columns: run id; cache (hit = restored by the exact key, partial = by the restore key, none = no cache found);
+  megabytes saved at the end (10^6 bytes), `up-to-date` when the action saved nothing because the hit was
+  exact, `-` when it printed neither; the command; `geo` when the patched geo 0.32.0 was checked or compiled in
+  it; the number of packages named surrealdb* that were; the seconds from the first of them to `Finished`;
+  Cargo's own `Finished ... in`.
+
+  What it shows. Of the 34 runs, 18 restored their cache by the exact key, 14 by the restore key and 2 found
+  none. All 80 commands that build the SurrealDB chain (29 in the 17 harness runs, 51 in the 17 full runs)
+  checked or compiled geo 0.32.0 and 20 packages named surrealdb* (28 in the two runs with no cache), whatever
+  the cache was. The 16 runs that were not exact hits each saved a cache: 904 to 2,160 megabytes, 27,090 in
+  all. Run 51565981850 found no cache (its key was new), built the chain from the copy in three commands and
+  saved 1,610 megabytes.
+
+  1a. The 17 harness runs (section A of the step times file)
+51161556799	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	204	3m 29s
+51161556799	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	351	5m 53s
+51161556799	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	212	3m 34s
+51161556799	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	3.46s
+51161556799	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	21.65s
+51169442253	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	175	3m 00s
+51169442253	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	324	5m 26s
+51169442253	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	171	2m 53s
+51169442253	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	3.12s
+51169442253	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	20.96s
+51173910539	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	257	4m 28s
+51173910539	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	434	7m 18s
+51173910539	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	261	4m 25s
+51173910539	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.27s
+51173910539	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	19.85s
+51199986665	partial	1610	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	208	3m 34s
+51199986665	partial	1610	cargo test -p om-mind --features surreal	geo	20	356	5m 58s
+51199986665	partial	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	210	3m 32s
+51199986665	partial	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	3.47s
+51199986665	partial	1610	cargo test -p om-hosted --features tls,edge	-	0	-	26.21s
+51200142764	partial	1610	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	242	4m 09s
+51200142764	partial	1610	cargo test -p om-mind --features surreal	geo	20	413	6m 56s
+51200142764	partial	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	247	4m 09s
+51200142764	partial	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	3.42s
+51200142764	partial	1610	cargo test -p om-hosted --features tls,edge	-	0	-	21.10s
+51205138090	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	214	3m 47s
+51205138090	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	364	6m 06s
+51205138090	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	215	3m 38s
+51205138090	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	3.67s
+51205138090	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	27.88s
+51325137151	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	257	4m 22s
+51325137151	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.14s
+51325137151	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	26.17s
+51337455625	partial	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	246	4m 12s
+51337455625	partial	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	5.12s
+51337455625	partial	1610	cargo test -p om-hosted --features tls,edge	-	0	-	25.29s
+51396537228	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	190	3m 19s
+51396537228	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	3.99s
+51396537228	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	22.00s
+51491047505	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	240	4m 05s
+51491047505	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.99s
+51491047505	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	25.15s
+51503193055	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	212	3m 43s
+51503193055	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.64s
+51503193055	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	25.83s
+51509748720	none	906	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	28	234	4m 25s
+51509748720	none	906	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	44.58s
+51509748720	none	906	cargo test -p om-hosted --features tls,edge	-	0	-	1m 48s
+51513609276	partial	1069	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	272	4m 41s
+51513609276	partial	1069	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	19.44s
+51513609276	partial	1069	cargo test -p om-hosted --features tls,edge	-	0	-	1m 26s
+51514195968	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	177	3m 03s
+51514195968	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.46s
+51514195968	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	25.10s
+51521483297	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	267	4m 41s
+51521483297	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	6.51s
+51521483297	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	25.22s
+51550141224	none	904	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	28	199	3m 45s
+51550141224	none	904	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	39.54s
+51550141224	none	904	cargo test -p om-hosted --features tls,edge	-	0	-	1m 38s
+51553356351	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	218	3m 44s
+51553356351	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	5.00s
+51553356351	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	26.54s
+
+  1b. The 17 full runs (section B of the step times file)
+51336618715	partial	1610	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	264	4m 32s
+51336618715	partial	1610	cargo test -p om-mind --features surreal	geo	20	425	7m 08s
+51336618715	partial	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	270	4m 32s
+51336618715	partial	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	5.23s
+51336618715	partial	1610	cargo test -p om-hosted --features tls,edge	-	0	-	23.87s
+51456867753	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	209	3m 34s
+51456867753	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	359	6m 01s
+51456867753	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	231	3m 53s
+51456867753	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.67s
+51456867753	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	25.85s
+51491828939	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	194	3m 20s
+51491828939	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	339	5m 40s
+51491828939	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	194	3m 16s
+51491828939	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.16s
+51491828939	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	20.91s
+51494005775	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	263	4m 34s
+51494005775	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	451	7m 34s
+51494005775	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	269	4m 33s
+51494005775	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	19.90s
+51494005775	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	1m 29s
+51499088890	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	244	4m 10s
+51499088890	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	408	6m 52s
+51499088890	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	246	4m 10s
+51499088890	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	18.55s
+51499088890	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	1m 26s
+51500004816	partial	1610	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	226	3m 52s
+51500004816	partial	1610	cargo test -p om-mind --features surreal	geo	20	395	6m 36s
+51500004816	partial	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	230	3m 52s
+51500004816	partial	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.92s
+51500004816	partial	1610	cargo test -p om-hosted --features tls,edge	-	0	-	30.75s
+51501000580	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	207	3m 32s
+51501000580	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	350	5m 52s
+51501000580	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	208	3m 31s
+51501000580	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.63s
+51501000580	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	27.52s
+51502172023	partial	2156	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	184	3m 11s
+51502172023	partial	2156	cargo test -p om-mind --features surreal	geo	20	327	5m 30s
+51502172023	partial	2156	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	187	3m 10s
+51502172023	partial	2156	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	15.64s
+51502172023	partial	2156	cargo test -p om-hosted --features tls,edge	-	0	-	1m 23s
+51504676053	partial	1610	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	233	4m 03s
+51504676053	partial	1610	cargo test -p om-mind --features surreal	geo	20	393	6m 35s
+51504676053	partial	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	238	4m 01s
+51504676053	partial	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	5.37s
+51504676053	partial	1610	cargo test -p om-hosted --features tls,edge	-	0	-	35.58s
+51505144408	partial	2156	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	147	2m 35s
+51505144408	partial	2156	cargo test -p om-mind --features surreal	geo	20	255	4m 17s
+51505144408	partial	2156	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	148	2m 29s
+51505144408	partial	2156	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	3.39s
+51505144408	partial	2156	cargo test -p om-hosted --features tls,edge	-	0	-	23.15s
+51508016868	partial	1610	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	243	4m 15s
+51508016868	partial	1610	cargo test -p om-mind --features surreal	geo	20	411	6m 54s
+51508016868	partial	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	242	4m 05s
+51508016868	partial	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	5.41s
+51508016868	partial	1610	cargo test -p om-hosted --features tls,edge	-	0	-	23.74s
+51508467977	partial	2156	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	235	4m 02s
+51508467977	partial	2156	cargo test -p om-mind --features surreal	geo	20	390	6m 33s
+51508467977	partial	2156	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	233	3m 56s
+51508467977	partial	2156	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.97s
+51508467977	partial	2156	cargo test -p om-hosted --features tls,edge	-	0	-	27.27s
+51512139846	partial	2156	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	149	2m 34s
+51512139846	partial	2156	cargo test -p om-mind --features surreal	geo	20	265	4m 28s
+51512139846	partial	2156	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	168	2m 51s
+51512139846	partial	2156	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	14.88s
+51512139846	partial	2156	cargo test -p om-hosted --features tls,edge	-	0	-	1m 18s
+51520425895	partial	2157	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	249	4m 17s
+51520425895	partial	2157	cargo test -p om-mind --features surreal	geo	20	404	6m 47s
+51520425895	partial	2157	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	232	3m 54s
+51520425895	partial	2157	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.88s
+51520425895	partial	2157	cargo test -p om-hosted --features tls,edge	-	0	-	26.70s
+51537732043	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	222	3m 53s
+51537732043	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	378	6m 21s
+51537732043	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	222	3m 44s
+51537732043	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.89s
+51537732043	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	24.46s
+51546019998	partial	2160	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	196	3m 25s
+51546019998	partial	2160	cargo test -p om-mind --features surreal	geo	20	327	5m 29s
+51546019998	partial	2160	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	197	3m 18s
+51546019998	partial	2160	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	4.44s
+51546019998	partial	2160	cargo test -p om-hosted --features tls,edge	-	0	-	20.03s
+51548618162	hit	up-to-date	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	20	206	3m 37s
+51548618162	hit	up-to-date	cargo test -p om-mind --features surreal	geo	20	333	5m 35s
+51548618162	hit	up-to-date	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	20	199	3m 21s
+51548618162	hit	up-to-date	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	3.93s
+51548618162	hit	up-to-date	cargo test -p om-hosted --features tls,edge	-	0	-	20.46s
+
+  1c. The first run with the copy of geo outside the workspace
+51565981850	none	1610	cargo clippy -p om-mind --features surreal --all-targets -- -D warnings	geo	28	212	3m 54s
+51565981850	none	1610	cargo test -p om-mind --features surreal	geo	25	307	5m 22s
+51565981850	none	1610	cargo clippy -p om-harness-model --features mind --bins -- -D warnings	geo	28	204	3m 38s
+51565981850	none	1610	cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings	-	0	-	41.33s
+51565981850	none	1610	cargo test -p om-hosted --features tls,edge	-	0	-	1m 38s
+
+  1d. What each of the 35 runs restored, and the seconds of the restore step
+  Columns: run id; megabytes restored (10^6 bytes), `-` when no cache was found; `exact` when the action
+  reports a full match of its key, `restore key` when it restored by the shorter one, `none`; the whole seconds
+  of the step "Cache the Cargo registry and the target directory" (`<3` when the step times file leaves it out).
+  Written by restore_extract.py (section 3) from the same logs and the two step times files.
+
+  What it shows. The step took 38 to 83 s (median 75.5) in the 8 runs that restored about 2,160
+  megabytes, 26 to 60 s (median 51) in the 22 that restored about 1,610, and 17 and 31 s in the two that
+  restored about 905.
+
+51161556799	1611	exact	51
+51169442253	1611	exact	48
+51173910539	1611	exact	26
+51199986665	1610	restore key	55
+51200142764	1610	restore key	30
+51205138090	1610	exact	50
+51325137151	1610	exact	51
+51337455625	1610	restore key	55
+51396537228	1610	exact	60
+51491047505	1610	exact	52
+51503193055	1610	exact	54
+51509748720	-	none	<3
+51513609276	906	restore key	17
+51514195968	2160	exact	76
+51521483297	2160	exact	38
+51550141224	-	none	<3
+51553356351	904	exact	31
+51336618715	1610	restore key	27
+51456867753	1610	exact	51
+51491828939	1610	exact	54
+51494005775	1610	exact	29
+51499088890	1610	exact	29
+51500004816	1610	restore key	48
+51501000580	1610	exact	54
+51502172023	1610	restore key	58
+51504676053	1610	restore key	56
+51505144408	2156	restore key	71
+51508016868	1610	restore key	35
+51508467977	2156	restore key	76
+51512139846	1610	restore key	50
+51520425895	2160	restore key	73
+51537732043	2160	exact	75
+51546019998	2160	restore key	80
+51548618162	2157	exact	83
+51565981850	-	none	<3
+
+2. The gate job's step "Tests of the crates in scope", nine runs
+  The nine runs are the ones whose job logs were read line by line for Result 8: seven harness runs
+  (51337455625, 51396537228, 51513609276, 51514195968, 51521483297, 51550141224, 51553356351) and two full
+  runs (51520425895, 51548618162).
+  First line of a run: run id; `-`; the seconds from the step's start to the first test binary (the build);
+  the seconds from there to the step's last line; the number of test binaries. Then one line for each package:
+  run id; package; the number of its test binaries (doc tests count as one); the sum of their `finished in`
+  seconds.
+
+  What it shows. The build before the first test binary takes 34 to 79 s in the seven harness runs and 95 and
+  102 s in the two full runs. The tests of om-code take 25.50 to 47.08 s, those of om-hosted 0.05 to 0.12 s,
+  those of om-harness-mcp 2.39 to 3.01 s in the five harness runs of 2026-12-24 (46 s in the two of
+  2026-12-23, before pull request 217).
+
+51337455625	-	41	144	30
+51337455625	om-code	4	39.14
+51337455625	om-frontier	3	1.56
+51337455625	om-harness	4	12.82
+51337455625	om-harness-mcp	3	46.83
+51337455625	om-harness-model	4	39.01
+51337455625	om-hosted	6	0.12
+51337455625	om-jail	3	1.64
+51337455625	om-telemetry	3	1.90
+51396537228	-	34	139	30
+51396537228	om-code	4	35.63
+51396537228	om-frontier	3	0.98
+51396537228	om-harness	4	12.73
+51396537228	om-harness-mcp	3	46.30
+51396537228	om-harness-model	4	39.18
+51396537228	om-hosted	6	0.09
+51396537228	om-jail	3	1.61
+51396537228	om-telemetry	3	1.58
+51513609276	-	41	77	28
+51513609276	om-code	4	36.72
+51513609276	om-frontier	3	1.24
+51513609276	om-harness	4	11.99
+51513609276	om-harness-mcp	3	2.62
+51513609276	om-harness-model	4	15.34
+51513609276	om-hosted	6	0.09
+51513609276	om-reuse	1	7.19
+51513609276	om-telemetry	3	1.56
+51514195968	-	47	80	53
+51514195968	om-code	4	27.58
+51514195968	om-freeze	11	6.47
+51514195968	om-frontier	3	0.61
+51514195968	om-harness	4	9.85
+51514195968	om-harness-mcp	3	2.39
+51514195968	om-harness-model	4	16.00
+51514195968	om-hosted	6	0.05
+51514195968	om-reuse	1	5.16
+51514195968	om-server	14	9.73
+51514195968	om-telemetry	3	0.97
+51520425895	-	95	247	202
+51520425895	om-bench	10	7.01
+51520425895	om-code	4	43.73
+51520425895	om-coord	3	1.35
+51520425895	om-core	7	0.71
+51520425895	om-dag	3	0.00
+51520425895	om-discover	13	0.11
+51520425895	om-drive	34	68.84
+51520425895	om-engine-ir	2	0.03
+51520425895	om-engine-sys	6	0.02
+51520425895	om-fixed	3	0.04
+51520425895	om-freeze	11	10.26
+51520425895	om-frontier	3	0.85
+51520425895	om-harness	4	11.93
+51520425895	om-harness-mcp	3	9.34
+51520425895	om-harness-model	4	25.04
+51520425895	om-hosted	6	0.09
+51520425895	om-intel	6	0.30
+51520425895	om-ir	2	0.00
+51520425895	om-jail	3	1.63
+51520425895	om-json	2	0.10
+51520425895	om-memory	5	0.00
+51520425895	om-mind	4	0.04
+51520425895	om-pmath	3	1.55
+51520425895	om-prereg	2	0.00
+51520425895	om-regulator	20	19.09
+51520425895	om-reuse	1	7.93
+51520425895	om-sched	4	12.15
+51520425895	om-server	14	13.61
+51520425895	om-telemetry	3	0.00
+51520425895	om-torus	10	7.65
+51520425895	om-transduce	7	0.45
+51521483297	-	79	162	61
+51521483297	om-code	4	47.08
+51521483297	om-freeze	11	10.18
+51521483297	om-frontier	3	1.17
+51521483297	om-harness	4	13.47
+51521483297	om-harness-mcp	3	2.96
+51521483297	om-harness-model	4	20.90
+51521483297	om-hosted	6	0.12
+51521483297	om-jail	4	2.57
+51521483297	om-reuse	1	12.86
+51521483297	om-server	18	46.65
+51521483297	om-telemetry	3	1.89
+51548618162	-	102	261	202
+51548618162	om-bench	10	8.13
+51548618162	om-code	4	44.97
+51548618162	om-coord	3	1.54
+51548618162	om-core	7	0.69
+51548618162	om-dag	3	0.00
+51548618162	om-discover	13	0.11
+51548618162	om-drive	34	69.28
+51548618162	om-engine-ir	2	0.03
+51548618162	om-engine-sys	6	0.02
+51548618162	om-fixed	3	0.05
+51548618162	om-freeze	11	11.66
+51548618162	om-frontier	3	1.06
+51548618162	om-harness	4	12.69
+51548618162	om-harness-mcp	3	9.61
+51548618162	om-harness-model	4	25.97
+51548618162	om-hosted	6	0.11
+51548618162	om-intel	6	0.37
+51548618162	om-ir	2	0.00
+51548618162	om-jail	3	1.65
+51548618162	om-json	2	0.12
+51548618162	om-memory	5	0.00
+51548618162	om-mind	4	0.05
+51548618162	om-pmath	3	2.07
+51548618162	om-prereg	2	0.00
+51548618162	om-regulator	20	20.54
+51548618162	om-reuse	1	9.24
+51548618162	om-sched	4	13.40
+51548618162	om-server	14	14.01
+51548618162	om-telemetry	3	1.81
+51548618162	om-torus	10	7.89
+51548618162	om-transduce	7	0.51
+51550141224	-	62	159	57
+51550141224	om-code	4	46.90
+51550141224	om-freeze	11	11.17
+51550141224	om-frontier	3	1.22
+51550141224	om-harness	4	13.55
+51550141224	om-harness-mcp	3	3.01
+51550141224	om-harness-model	4	47.63
+51550141224	om-hosted	6	0.12
+51550141224	om-ple	4	8.32
+51550141224	om-reuse	1	8.42
+51550141224	om-server	14	14.54
+51550141224	om-telemetry	3	2.15
+51553356351	-	41	108	57
+51553356351	om-code	4	25.50
+51553356351	om-freeze	11	7.92
+51553356351	om-frontier	3	1.01
+51553356351	om-harness	4	10.03
+51553356351	om-harness-mcp	3	2.41
+51553356351	om-harness-model	4	35.10
+51553356351	om-hosted	6	0.07
+51553356351	om-ple	4	8.24
+51553356351	om-reuse	1	4.87
+51553356351	om-server	14	10.50
+51553356351	om-telemetry	3	1.57
+
+3. The three scripts, as they were run (python3 -I -B <script> <directory of logs> <run id>...; restore_extract.py
+   takes the step times files after the directory and `--` before the run ids)
+
+  mind_extract.py
+    """What the om-mind job's log says about its cache and about the SurrealDB chain, one line a cargo command.
+
+        mind_extract.py <directory of logs named <run id>-mind.log> <run id>...
+
+    The logs are GitHub's own (`gh api repos/<owner>/<repository>/actions/jobs/<job id>/logs`).
+    Line: run id, cache (hit = restored by the exact key, partial = by the restore key, none), saved megabytes or `-`,
+    the cargo command, `geo` when the patched geo 0.32.0 was checked or compiled in it, the number of packages named
+    surrealdb* that were, the seconds from the first of them to `Finished`, and Cargo's own `Finished ... in`.
+    """
+    import datetime, pathlib, re, sys
+
+    ANSI = re.compile(r"\x1b\[[0-9;]*m")
+    STAMP = "%Y-%m-%dT%H:%M:%S"
+
+
+    def read(path):
+        for raw in pathlib.Path(path).read_text(errors="replace").splitlines():
+            line = ANSI.sub("", raw).lstrip("\ufeff")
+            if len(line) > 29 and line[4] == "-" and line[10] == "T":
+                yield datetime.datetime.strptime(line[:19], STAMP), line[29:]
+
+
+    def main(argv):
+        logs = pathlib.Path(argv[0])
+        for run in argv[1:]:
+            cache, saved, command, rows = "none?", "-", None, []
+            for when, text in read(logs / f"{run}-mind.log"):
+                if text.startswith("Restored from cache key"):
+                    cache = "hit" if text.rstrip(".").endswith("full match: true") else "partial"
+                elif text.startswith("No cache found"):
+                    cache = "none"
+                elif (m := re.match(r"Sent (\d+) of \1 \(100\.0%\)", text)):
+                    saved = str(round(int(m.group(1)) / 1e6))
+                elif text.startswith("Cache up-to-date"):
+                    saved = "up-to-date"
+                elif text.startswith("##[group]Run cargo "):
+                    command = {"text": text[len("##[group]Run "):], "geo": "-", "n": 0, "first": None, "end": None, "took": "-"}
+                    rows.append(command)
+                elif command is not None and command["end"] is None:
+                    m = re.match(r"\s*(Checking|Compiling) (\S+) v(\S+)", text)
+                    if m and m.group(2) == "geo" and m.group(3) == "0.32.0":
+                        command["geo"] = "geo"
+                    elif m and m.group(2).startswith("surrealdb"):
+                        command["n"] += 1
+                        command["first"] = command["first"] or when
+                    elif (f := re.match(r"\s*Finished .* in (.+)$", text)):
+                        command["end"], command["took"] = when, f.group(1)
+            for c in rows:
+                tail = int((c["end"] - c["first"]).total_seconds()) if c["first"] and c["end"] else "-"
+                print("\t".join([run, cache, saved, c["text"], c["geo"], str(c["n"]), str(tail), c["took"]]))
+
+
+    if __name__ == "__main__":
+        main(sys.argv[1:])
+
+  gate_extract.py
+    """What the gate job's log says about its step "Tests of the crates in scope" (`cargo test $PACKAGES`).
+
+        gate_extract.py <directory of logs named gate_<run id>.txt> <run id>...
+
+    The logs are GitHub's own (`gh api repos/<owner>/<repository>/actions/jobs/<job id>/logs`).
+    First line of a run: run id, `-`, the seconds from the step's start to the first test binary (the build), the
+    seconds from there to the step's last line, the number of test binaries. Then one line for each package: run id,
+    package, the number of its test binaries (doc tests count as one) and the sum of their `finished in` seconds.
+    The package is the directory Cargo names in the binary's path (target/debug/build/<package>/...).
+    """
+    import collections, datetime, pathlib, re, sys
+
+    ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+    def main(argv):
+        for run in argv[1:]:
+            start = first = last = package = None
+            per = collections.OrderedDict()
+            for raw in (pathlib.Path(argv[0]) / f"gate_{run}.txt").read_text(errors="replace").splitlines():
+                line = ANSI.sub("", raw).lstrip("\ufeff")
+                if not (len(line) > 29 and line[4] == "-" and line[10] == "T"):
+                    continue
+                when, text = datetime.datetime.strptime(line[:19], "%Y-%m-%dT%H:%M:%S"), line[29:].strip()
+                if text.startswith("##[group]Run "):
+                    if start is not None:
+                        break
+                    if text == "##[group]Run cargo test $PACKAGES":
+                        start = when
+                    continue
+                if start is None:
+                    continue
+                last = when
+                running = re.match(r"Running (?:unittests )?\S+ \(target/debug/build/([^/]+)/", text)
+                doc = re.match(r"Doc-tests (\S+)", text)
+                done = re.match(r"test result: \w+\. \d+ passed; .* finished in ([0-9.]+)s", text)
+                if running or doc:
+                    package = running.group(1) if running else doc.group(1).replace("_", "-")
+                    first = first or when
+                    per.setdefault(package, [0, 0.0])[0] += 1
+                elif done and package:
+                    per[package][1] += float(done.group(1))
+            if start is None or first is None:
+                print(f"{run}\t-\tno such step, or no test binary named by package")
+                continue
+            print("\t".join([run, "-", str(int((first - start).total_seconds())), str(int((last - first).total_seconds())),
+                             str(sum(n for n, _ in per.values()))]))
+            for name, (n, secs) in per.items():
+                print(f"{run}\t{name}\t{n}\t{secs:.2f}")
+
+
+    if __name__ == "__main__":
+        main(sys.argv[1:])
+
+  restore_extract.py
+    """What the om-mind job restored from its cache, and what the restore step took, one line a run.
+
+        restore_extract.py <directory of logs named <run id>-mind.log> <step times file>... -- <run id>...
+
+    The logs are GitHub's own (`gh api repos/<owner>/<repository>/actions/jobs/<job id>/logs`); a step times file is
+    the output of scripts/ci/step_times.py. Line: run id, megabytes restored (10^6 bytes) or `-`, `exact` when the
+    action reports a full match of its key, `restore key` when it restored by the shorter one, `none` when it found
+    no cache, and the whole seconds of the job's step "Cache the Cargo registry and the target directory" (`<3` when
+    the step times file leaves it out as under 3 s).
+    """
+    import pathlib
+    import re
+    import sys
+
+    STEP = "Cache the Cargo registry and the target directory"
+    ANSI = re.compile(r"\x1b\[[0-9;]*m")
+    SIZE = re.compile(r"Cache Size: ~\d+ MB \((\d+) B\)")
+    MATCH = re.compile(r'Restored from cache key "[^"]+" full match: (true|false)')
+
+
+    def main(argv):
+        cut = argv.index("--")
+        logs, files, runs = pathlib.Path(argv[0]), argv[1:cut], argv[cut + 1:]
+        seconds = {}
+        for name in files:
+            for line in pathlib.Path(name).read_text().splitlines():
+                part = line.split("\t")
+                if len(part) == 5 and part[1].startswith("om-mind") and part[2] == STEP:
+                    seconds[part[0]] = part[3]
+        for run in runs:
+            size, how = "-", "none"
+            for line in (logs / f"{run}-mind.log").read_text(errors="replace").splitlines():
+                line = ANSI.sub("", line)
+                found = SIZE.search(line)
+                if found and size == "-":
+                    size = str(round(int(found.group(1)) / 1e6))
+                found = MATCH.search(line)
+                if found:
+                    how = "exact" if found.group(1) == "true" else "restore key"
+            print(f"{run}\t{size}\t{how}\t{seconds.get(run, '<3')}")
+
+
+    if __name__ == "__main__":
+        main(sys.argv[1:])

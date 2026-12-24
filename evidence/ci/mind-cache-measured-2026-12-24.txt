@@ -1,0 +1,125 @@
+Result 8 of ONE_MIND §3.3.1 on GitHub's runner: what the copy of geo and the SPEC-S1 rule do as pull request 222 merged them.
+Read on 2026-12-24 at 18:10Z.
+
+The 51 runs of the workflow `gate` created from 2026-12-24T11:07Z (the push that merged pull request 222) to 17:23Z,
+on main and on every pull request. All of them use the geo copy and the scope rule of that merge; the cache key is still
+its first form (one key for each set of conditional steps), except in the two runs of pull request 224 (51575126945,
+51588364939). Times are UTC, durations seconds, MB in the column as the cache action prints it (2^20 bytes), saved bytes
+as it prints them. No log here is of this repository's code being changed for the measurement: they are other threads'
+runs. Rust was 1.100.1 up to 13:06Z and 1.101.0 from 14:28Z, which is why the scheduled run found no cache.
+
+1. The runs whose om-mind job started a step (it was skipped by the scope, or cancelled before its first step, in the others)
+
+  restore: exact = by the exact key, older = by the restore key, none = `No cache found.`
+  chain: how many lines of the job's log say Checking or Compiling geo v0.32.0 or surrealdb-core
+  full: the run's scope selected everything; run-s: from the first job's start to the last job's end, successful runs only
+
+    run         event        head     start full restore   MB  om-mind-clippy om-mind-test harness-model-clippy job  chain  saved-bytes  run-s slowest-job  mutants-step
+    51633833567 pull_request eb712929 17:23 yes  exact     1532              3          102                    6   187     0            -    921 mlx-cpu        55
+    51633295878 pull_request 68182bb1 17:20 yes  exact     1532              4            -                    -     -     0            -      - -               -
+    51621867300 pull_request b499d768 16:10 yes  older     1531              2           82                    5   205     0   1606340497    751 native         65
+    51620889622 push         9a4c43f8 16:04 no   older     1532              4          103                    7   211     0   1605136268    673 gate            2
+    51618325122 pull_request 3b9405e2 15:48 no   older     1532              4          114                    7   236     0   1605144268    471 gate            2
+    51609410166 pull_request f2256c84 14:56 yes  older     1532              4          116                    8   236     0   1605106660    994 mlx-cpu        56
+    51608973289 pull_request c4577ebb 14:53 yes  older     1532              4            -                    -     -     0            -      - -               -
+    51604761571 schedule     d05a15fb 14:28 yes  none         -            232          407                  201  1034     6   1606471260      - -               -
+    51591250190 pull_request ea2ce81d 13:06 yes  older     1536              8           96                    6   252     0   1610071042      - -               -
+    51588364939 pull_request 90e71362 12:48 yes  none         -            332          582                  287  1401     6            -   1446 om-mind        65
+    51587065558 pull_request 95888107 12:40 yes  exact     1538              7           99                    7   177     0            -    613 native         59
+    51586762181 pull_request c9250f76 12:38 yes  older     1538              7          110                    7   214     0   1610142422      - -               -
+    51586501558 pull_request f928b7d1 12:37 no   none         -              -            -                  318   339     2    433895045    375 om-mind         3
+    51585174501 pull_request bf064027 12:29 yes  exact     1538             13          119                    8   215     0            -      - -               -
+    51585152082 pull_request 06434799 12:29 no   exact      862              -            -                   10    90     0            -      - -               -
+    51584628780 pull_request 2baf8cf3 12:25 no   none         -              -            -                  236   253     2    433901305    443 om-memory       2
+    51583863678 pull_request f7d7c90f 12:21 yes  exact     1538             10           85                    6   194     0            -      - -               -
+    51581585781 pull_request 4861b1ee 12:07 no   none         -              -            -                  224   402     2    904041423      - -               -
+    51576958967 pull_request 9e8343f6 11:37 yes  exact     1538              9           74                    5   181     0            -    979 mlx-cpu        77
+    51575126945 pull_request cf964eb9 11:26 yes  none         -            286          536                  265  1315     6   1610195021   1364 om-mind        63
+    51573961565 pull_request 587d45c3 11:19 yes  none         -            318          550                    -     -     6            -      - -              70
+    51572039714 push         8078f715 11:07 yes  none         -            247          418                  204  1052     6   1612905034   1104 om-mind        80
+
+    runs that restored a cache: 14 exact 7 older 7 ; of these built geo 0.32.0 or surrealdb-core: 0
+    runs that found no cache: 8 ; of these built geo 0.32.0 or surrealdb-core: 8
+    (1) harness-model clippy step, exact hit: 6 runs, 5 to 10, median 6.5
+    (1) harness-model clippy step, older cache: 6 runs, 5 to 8, median 7.0
+    (2) om-mind job of a full run, exact hit: 5 runs, 177 to 215, median 187
+    (2) om-mind job with om-mind's steps, any restored cache: 11 runs, 177 to 252, median 211
+    om-mind job, no cache, all steps: 4 runs, 1034 to 1401, median 1183.5
+    saves by the om-mind job: 12 bytes 16243350245
+
+2. The step "SPEC-S1 reader: tests and mutants" in every one of the 51 runs in which it finished
+
+  2 or 3 s (25 runs, the reader's test alone):
+    51576882828 51577467643 51578139728 51579017419 51581152660 51584605422 51584617883 51584625554
+    51584628780 51584635882 51586523421 51588519500 51591717782 51618325122 51620889622 51579697020
+    51582018488 51584505841 51584609200 51584619701 51584643631 51584648133 51586501558 51588821265
+    51610311280
+  with the mutants (9 runs): 51633833567 55, 51609410166 56, 51587065558 59, 51575126945 63, 51588364939 65, 51621867300 65, 51573961565 70, 51576958967 77, 51572039714 80
+
+3. The three scoped runs with no cache, and the key each asked for
+
+  51586501558, 51584628780: v0-rust-geo-outside-no-mind-no-hosted-mind-Linux-x64-0c0b627b
+  51581585781: v0-rust-geo-outside-no-mind-hosted-mind-Linux-x64-0c0b627b
+  Main had saved v0-rust-geo-outside-mind-hosted-mind-Linux-x64-0c0b627b at 11:25Z (run 51572039714).
+
+4. What one change of the features does to the size of the cache (runs of main read before, evidence/ci/mind-cache-2026-12-24.txt)
+
+  51507605242 04:17Z  No cache found.                                      saved 1609636816 bytes
+  51511570185 04:45Z  restored 1609636816 bytes by the restore key         saved 2159958228 bytes
+  51549645290 08:53Z  No cache found.                                      saved 1611960438 bytes
+  Between the first two is the merge of pull request 217 (8e096daf to 41e66b45): its change of Cargo.lock adds the packages
+  om-json and om-prereg and changes the dependency lists of members; no package from a registry changes its version.
+
+5. The script
+
+  Inputs, each by `gh api repos/<owner>/<repository>/...`: all.tsv from actions/workflows/gate.yml/runs (id, event, head_branch,
+  head_sha to 8 characters, created_at, status, conclusion, separated by tabs, newest first), <run>.jobs.json from
+  actions/runs/<run>/jobs?per_page=100, <run>.log from actions/jobs/<id of the om-mind job>/logs.
+
+    """Reads all.tsv (one gate run a line), <run>.jobs.json and <run>.log (the om-mind job's log), all from `gh api`.
+    Prints one line for each run whose om-mind job started a step, then the sums quoted in Result 8."""
+    import datetime as d, json, re, statistics as s
+    t = lambda x: d.datetime.fromisoformat(x.replace("Z", "+00:00"))
+    sec = lambda x: int((t(x["completed_at"]) - t(x["started_at"])).total_seconds())
+    short = {"fmt / clippy / test / freeze": "gate", "om-mind with the surreal feature": "om-mind", "om-memory with the edge feature": "om-memory",
+             "native engine suites (MLX CPU)": "mlx-cpu", "native engine suites (portable)": "native", "om-code with the c-family feature": "c-family"}
+    names = ["Clippy om-mind with the surreal feature, warnings denied", "Test om-mind with the surreal feature",
+             "Clippy om-harness-model with the mind feature, warnings denied"]
+    rows, saves = [], []
+    print("run         event        head     start full restore   MB  om-mind-clippy om-mind-test harness-model-clippy job  chain  saved-bytes  run-s slowest-job  mutants-step")
+    for line in open("all.tsv"):
+        run, event, _, sha, created, _, verdict = line.rstrip("\n").split("\t")
+        jobs = json.load(open(run + ".jobs.json"))["jobs"]
+        mind = next((j for j in jobs if j["name"].startswith("om-mind")), None)
+        if not mind or mind["conclusion"] == "skipped" or not mind["steps"]: continue
+        log = re.sub(r"\x1b\[[0-9;]*m", "", open(run + ".log", errors="replace").read())
+        hit = re.search(r"Restored from cache key \"\S+\" full match: (\w+)", log)
+        kind = "none" if "No cache found" in log else {"true": "exact", "false": "older"}[hit.group(1)]
+        size = re.search(r"Cache Size: ~(\d+) MB", log)
+        sent = [int(a) for a in re.findall(r"Sent (\d+) of \1 \(100", log)]
+        steps = {x["name"]: x for x in mind["steps"]}
+        took = [sec(steps[n]) if n in steps and steps[n]["conclusion"] == "success" else None for n in names]
+        chain = len(re.findall(r"(?:Checking|Compiling) (?:geo v0\.32\.0|surrealdb-core )", log))
+        ran = [j for j in jobs if j["conclusion"] not in ("skipped", None)]
+        full = all(any(j["name"].startswith(k) and j["conclusion"] != "skipped" for j in jobs) for k in ("native engine suites (MLX", "MLX executor", "om-memory"))
+        whole = verdict == "success"
+        wall = int((max(t(j["completed_at"]) for j in ran) - min(t(j["started_at"]) for j in ran)).total_seconds()) if whole else None
+        slow = max(ran, key=lambda j: t(j["completed_at"])) if whole else None
+        gate = next(j for j in jobs if j["name"].startswith("fmt"))
+        mut = [sec(x) for x in gate["steps"] if x["name"].startswith("SPEC-S1") and x["conclusion"] == "success"]
+        row = dict(run=run, event=event, kind=kind, took=took, chain=chain, job=sec(mind) if mind["conclusion"] == "success" else None, full=full, wall=wall, mut=mut)
+        rows.append(row); saves += sent[-1:]
+        c = lambda x, n: str("-" if x is None else x).rjust(n)
+        print(run, event.ljust(12), sha, created[11:16], "yes " if full else "no  ", kind.ljust(7), c(size and size.group(1), 6), c(took[0], 14), c(took[1], 12), c(took[2], 20), c(row["job"], 5), c(chain, 5),
+              c(sent[-1] if sent else None, 12), c(wall, 6), (short.get(slow["name"], slow["name"][:12]) if slow else "-").ljust(11), c(mut[0] if mut else None, 5))
+    hits = [r for r in rows if r["kind"] != "none"]
+    say = lambda n, v: print(f"{n}: {len(v)} runs, {min(v)} to {max(v)}, median {s.median(v)}") if v else print(n, "none")
+    print()
+    print("runs that restored a cache:", len(hits), "exact", sum(r["kind"] == "exact" for r in hits), "older", sum(r["kind"] == "older" for r in hits), "; of these built geo 0.32.0 or surrealdb-core:", sum(r["chain"] > 0 for r in hits))
+    print("runs that found no cache:", len(rows) - len(hits), "; of these built geo 0.32.0 or surrealdb-core:", sum(r["chain"] > 0 for r in rows if r["kind"] == "none"))
+    say("(1) harness-model clippy step, exact hit", [r["took"][2] for r in hits if r["kind"] == "exact" and r["took"][2] is not None])
+    say("(1) harness-model clippy step, older cache", [r["took"][2] for r in hits if r["kind"] == "older" and r["took"][2] is not None])
+    say("(2) om-mind job of a full run, exact hit", [r["job"] for r in hits if r["kind"] == "exact" and r["full"] and r["job"]])
+    say("(2) om-mind job with om-mind's steps, any restored cache", [r["job"] for r in hits if r["took"][0] is not None and r["job"]])
+    say("om-mind job, no cache, all steps", [r["job"] for r in rows if r["kind"] == "none" and r["took"][0] is not None and r["job"]])
+    print("saves by the om-mind job:", len(saves), "bytes", sum(saves))

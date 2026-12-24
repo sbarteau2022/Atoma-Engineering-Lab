@@ -102,7 +102,7 @@ impl PrefixIndex {
 
 /// How a request samples. Seeded draws use
 /// `derive_seed(seed, request_id, generated_index)`, independent of batching.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RequestSampling {
     Greedy,
     Seeded {
@@ -111,6 +111,27 @@ pub enum RequestSampling {
         top_p: f32,
         top_k: u32,
     },
+    /// Packet SYS-1 (RELAY-2, ONE_MIND.md §8.4.50): teacher forcing. The
+    /// engine samples greedily, as for [`RequestSampling::Greedy`], and the
+    /// core commits the token at the same index of this list instead of the
+    /// engine's, so the next step's input and every K/V written after it are
+    /// the recorded reply's. The engine's own token stays in its step receipt
+    /// (the core log's outputs), so a replay of the steps recomputes it.
+    /// `max_new_tokens` must equal the list's length, and no step of such a
+    /// request is planned ahead of its result or given drafts: the engine
+    /// would feed its own token back. Not offered on the HTTP edge; only the
+    /// in-process load driver (`om-server relay-load`) submits it.
+    Forced(Vec<u32>),
+}
+
+impl RequestSampling {
+    /// The forced reply, when the request is teacher-forced.
+    pub fn forced(&self) -> Option<&[u32]> {
+        match self {
+            RequestSampling::Forced(t) => Some(t),
+            _ => None,
+        }
+    }
 }
 
 /// One request.
