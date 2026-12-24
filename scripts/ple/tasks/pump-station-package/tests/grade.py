@@ -7,6 +7,8 @@ import json, math, pathlib, sys
 ref=json.load(open("/tests/reference.json")); log=pathlib.Path("/logs/verifier")
 try: got=json.load(open("/app/results.json"))
 except Exception as e: got={}; print("cannot read results.json:",e)
+# A results.json that is not an object scores 0 instead of stopping the grader with no reward written.
+if not isinstance(got,dict): print("results.json is not an object:",type(got).__name__); got={}
 CHOICE={"external_columns","internal_columns","beams","B_m","chosen_orifice_m","heel_m"}
 DEP={"steel_mass_kg","bearing_utilisation","settlement_mm","M_E_kNm","N_C1_kN","chosen_peak_outflow_L_s","chosen_peak_stage_m","FS_sliding","FS_overturning","toe_pressure_kPa","eccentricity_m"}
 have=total=0
