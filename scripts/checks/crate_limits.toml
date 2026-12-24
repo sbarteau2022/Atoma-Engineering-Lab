@@ -22,7 +22,7 @@ dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 src_lines = 700
 dependents = ["om-regulator", "om-server", "om-torus"]
 
-# om-harness: 62,700 to 63,800 for coord::contract (packet WHY-1, 997 lines). The forms are read by the coordinator's
+# om-harness: 62,700 to 63,800 for coord::contract (packet WHY-1, about 1,300 lines). The forms are read by the coordinator's
 # crate and by om-code, which already depends on it; om-code cannot hold them, as the bus wiring (WHY-2) is here.
 [om-harness]
 src_lines = 63800
