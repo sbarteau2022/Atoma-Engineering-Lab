@@ -254,6 +254,9 @@ jobs:
       - name: "PR-REG-LEARN-1 reader: tests"
         run: python3 -I -B scripts/verify/test_update_rule_read.py
 
+      - name: "PR-REG-VOI-1 reader: tests"
+        run: python3 -I -B scripts/verify/test_voi_rule_read.py
+
       - name: "OFF reader (PR-OFF-1): tests"
         run: bash scripts/bench/tests/test_off_restore_read.sh
 
