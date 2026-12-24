@@ -1,5 +1,5 @@
 //! Every transport limit of the listener, as one checked record (packet
-//! XPORT-1, ONE_MIND.md §3.4.2.1).
+//! XPORT-1, ONE_MIND.md §3.4.2.2).
 //!
 //! Provenance: written in this repository (2026-12-24, packet XPORT-1, card
 //! `evidence/review/xport-r22.txt` on the branch of packet XPORT-0). No code

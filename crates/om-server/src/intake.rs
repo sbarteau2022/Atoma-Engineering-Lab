@@ -1,5 +1,5 @@
 //! A request body, read into one buffer and charged for as it arrives (packet
-//! XPORT-1, ONE_MIND.md §3.4.2.1; mended after its review R15, findings 1 and
+//! XPORT-1, ONE_MIND.md §3.4.2.2; mended after its review R15, findings 1 and
 //! 4).
 //!
 //! Provenance: written in this repository (2026-12-24, packet XPORT-1). No
