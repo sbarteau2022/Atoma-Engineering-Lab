@@ -1,0 +1,40 @@
+Night review 2026-12-24, PR 189 (TORUS-FROZEN: toroidal attention and TPPE on the frozen checkpoint)
+
+Branch claude/project-thread-o2fx4p, author head 52d8ba30b2.
+Merged up to main: 97534f6f8f1eafbb304c4776e41841993a96553e79a4c0bccba04db1eba90f37. One conflict, scripts/kaggle/kaggle0.py: main added
+KAGGLE0_MODE=fixed and fxacc (PRs 194/204), this branch KAGGLE0_MODE=torus, in the
+same two places (the mode switch and the functions after row_ops). Both kept:
+torus_frozen ends with its own return finish(lab), then fixed_parity and fx_accuracy
+as on main. py_compile ok.
+
+Scope: no Rust and no served code. scripts/verify/frozen_attn.py (656 lines, unreviewed
+on 2026-12-23), scripts/verify/tppe_swap.py, scripts/kaggle/kaggle0.py, evidence of two
+Kaggle runs, ONE_MIND §8.4.32, FRONTIER A-ATTN.6, README, three log rows.
+
+Checks at d4c3440dd08edd6cbf808572dc5ab88325753bf3081662d164fc0e82d965d3d8:
+- frozen_attn.py --self-test --device cpu (mlx[cpu] 0.32.5, mlx-lm 0.32.2, cloud CPU):
+  "self-test passed: 54 arms, 2 attention layers, 57 records (a random model: no result)", 22 s.
+- Results reproduced from the committed run files: the TPPE and no-rotation losses
+  minus RoPE's, from evidence/kaggle/torus-run2/4-tppe*-{rope,tppe,none}.log, give
+  +0.011/+0.014/+0.078 and +0.078/+0.079/+0.046 at 1024 tokens, +0.016/+0.034/+0.244 and
+  +0.095/+0.147/+0.262 at 4096: every figure of the PR table's first two rows and of the
+  ledger row, to the digit.
+- fold_log --check-pr origin/main rc 0; scripts/repro/all.sh: re-derived 26, M1 37, NOT RUN 12
+  (no failure); om-freeze verify 25 entries ok; check holes, boundary, doc, claims, wiring,
+  prov syn, intake parity ok; check_readme OK; check_crate_limits OK.
+No cargo crate changed, so no cargo test is in scope.
+
+Mutants in frozen_attn.py, one at a time, each against its self-test:
+M1 coeffs: comb(2n, n-m) -> comb(2n, n-m+1): caught ("coeffs(32) at 2.9", "pairs4 harmonics differ")
+M2 pair_index second half of the rest block -> first half: caught ("pair index")
+M3 KL from dense weighted by the arm's probabilities, not the reference's: caught
+   ("a random eighth of the pages changed nothing", "a swap changed nothing")
+
+Findings: none in the code. Merge duty done here, as the PR asks: its §9 row entered as
+R-055 (main's last is R-054) and README ledger=55. evidence/review/toroidal-frozen-ledger-row.txt
+still says "not yet entered"; it is the record of the row as written and is left as it is.
+Not checked here: anything on a GPU (the second run's GPU self-test failure and the 16384-token
+out-of-memory are recorded by the PR as failures, L5 not decided).
+Metal: no Metal or engine code; the runs are on CUDA (Kaggle T4); nothing measured on Metal.
+
+CERTIFIED: PR 189 at d4c3440dd08edd6cbf808572dc5ab88325753bf3081662d164fc0e82d965d3d8

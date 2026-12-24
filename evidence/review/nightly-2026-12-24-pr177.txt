@@ -1,0 +1,48 @@
+Night review 2026-12-24, PR 177 (om-ple: the harness as a Google PLE entry, subagents, baseline script)
+
+Branch claude/project-thread-s9hoo6, author head e13a639487.
+Merged up to main: 97534f6f8f1eafbb304c4776e41841993a96553e79a4c0bccba04db1eba90f37 (already up to date, no merge commit).
+Toolchain: cargo +1.100.1, CARGO_TARGET_DIR of its own, Linux cloud container.
+
+Scope: crates changed om-ple (new) and om-harness-model (wire.rs: render_tools
+extracted, a pure move). Direct users of om-harness-model's changed public API:
+om-ple only.
+
+Scoped checks at 5fe2795fc94f6b7c73a55b4ff192bcfbf930457280e0b3a33649f8b53500f8f6:
+- cargo fmt --check -p om-ple -p om-harness-model: ok
+- cargo clippy -p om-ple -p om-harness-model --all-targets -D warnings: ok
+- cargo test -p om-harness-model: lib 59 passed; suite 207 passed, 1 failed, 2 ignored
+  on the first run. The failure was relay_e2e, which builds the om-server binary and
+  hit "failed to download futures-task v0.3.34" (network). After the download, re-run
+  alone: 1 passed. Not a code fault.
+- cargo test -p om-ple: lib 16 passed; tests/serve 6 passed.
+- python3 scripts/docs/fold_log.py --check-pr origin/main: rc 0
+- om-freeze verify: 25 entries ok; check holes, boundary, doc, claims, wiring,
+  prov syn, intake parity: ok
+- scripts/checks/check_crate_limits.py: crate limits OK; check_readme.py: README OK
+
+Findings and fixes:
+F1 crates/om-ple/src/delegate.rs packets(): an "owns" entry that is not a string was
+   dropped by filter_map, silently, so a packet could own less than the lead gave
+   (not fail-loud). Fixed: such an entry, or an empty path, refuses the group naming
+   the packet. Test added in packets_that_would_write_the_same_file_are_refused.
+F2 crates/om-ple/src/delegate.rs packets(): the overlap check compared only the owns
+   lists, not each packet's scratch folder /tmp/packets/<name>, which may_write
+   always allows. A packet could own another packet's scratch folder (or /tmp) and
+   write in it. Fixed: the scratch folder counts as owned in the overlap check. Test
+   added (owns /tmp/packets/b/x and /tmp both refused).
+Read, no finding: the may_write gate on write_file/edit_file (tools.rs:422) and the
+packet name rule (letters, digits, - and _, so the scratch path cannot escape).
+Not covered by this review: a scored run with a real model and task (none exists;
+the PR says so), and the Python scripts scripts/ple/*.py (read, not run).
+
+Mutants, one at a time, each against the one test that should catch it:
+M1 owns entry not text -> unwrap_or("x") (accepted): caught by packets_that_would_write_the_same_file_are_refused
+M2 scratch folders left out of the overlap check: caught by the same test
+M3 within() prefix branch off: caught by a_path_is_made_absolute_and_kept_inside_its_owner and packets_that...
+M4 may_write gate in PleTools::write off: caught by tests/serve the_lead_gives_out_packets_and_checks_what_comes_back
+
+Scoped CI run: see the PR's checks on the pushed head.
+Metal: the PR touches no engine, executor, MLX or Metal code.
+
+CERTIFIED: PR 177 at 5fe2795fc94f6b7c73a55b4ff192bcfbf930457280e0b3a33649f8b53500f8f6

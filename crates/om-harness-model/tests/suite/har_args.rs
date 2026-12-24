@@ -508,3 +508,68 @@ fn kit3_a_malformed_call_is_on_no_later_request_and_nothing_stands_in_for_it() {
     );
     assert!(!out.join("work").join("b.txt").exists());
 }
+
+/// A reply of `om-server` that opened a call and left the form; its own test
+/// writes it (`reply.rs`).
+const LEFT_FORM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../om-server/tests/fixtures/reply-left-form.json"
+);
+
+/// The same rule on our own server, which reads calls out of the model's
+/// text. When the text left the form of a call, the server gives the whole
+/// text and says where the call opens; no later request holds the call, and
+/// the model is told that nothing ran. The words before it stay.
+#[test]
+fn kit3_a_call_our_own_server_could_not_read_is_on_no_later_request() {
+    let dir = TempDir::new("kit3-form");
+    let peer = Peer::start(&[&format!("file\t{LEFT_FORM}"), "finish-call"]);
+    let out = dir.path().join("run");
+    ok(&om_loop(&peer, &out, &task(&dir), &[]));
+    assert_eq!(edge_reads(&out), vec![None; 2]);
+    let run = std::fs::read_to_string(out.join("run.txt")).unwrap();
+    assert!(run.contains("outcome: Finished"), "{run}");
+    assert!(run.contains("replay: the same chain"), "{run}");
+    assert!(run.contains("\nuntyped_calls: 1 "), "{run}");
+    let m = messages(&requests(&out)[1]);
+    let all = serde_json::to_string(&m).unwrap();
+    assert!(
+        !all.contains("touch ran") && !all.contains("tool_call"),
+        "{all}"
+    );
+    assert!(m.iter().any(|x| x["content"] == "Je l'écris.\n\n"), "{all}");
+    assert!(
+        all.contains("a tool call was opened and does not keep to its form")
+            && all.contains("It did not run, so it has no output"),
+        "{all}"
+    );
+
+    // The run goes on as well when what stood for the name is far too long for
+    // one, and when the server is an older one, which says only why.
+    let whole: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(LEFT_FORM).unwrap()).unwrap();
+    let mut long = whole.clone();
+    long["om"]["tool_calls"]["name"] = "a".repeat(400).into();
+    let mut older = whole;
+    older["om"]["tool_calls"] = serde_json::json!({"refused": "why"});
+    for (name, reply) in [("long", long), ("older", older)] {
+        let file = dir.path().join(name).with_extension("json");
+        std::fs::write(&file, reply.to_string()).unwrap();
+        let peer = Peer::start(&[&format!("file\t{}", file.display()), "finish-call"]);
+        let out = dir.path().join(name);
+        ok(&om_loop(&peer, &out, &task(&dir), &[]));
+        let run = std::fs::read_to_string(out.join("run.txt")).unwrap();
+        assert!(run.contains("outcome: Finished"), "{name}: {run}");
+        assert!(run.contains("\nuntyped_calls: 1 "), "{name}: {run}");
+        let later = String::from_utf8(requests(&out)[1].clone()).unwrap();
+        assert!(!later.contains("touch ran"), "{name}: {later}");
+    }
+
+    // An older plan keeps every call it is given beside its refusal, and no
+    // history can carry this one: there the text stays what the model said.
+    let peer = Peer::start(&[&format!("file\t{LEFT_FORM}"), "finish-call"]);
+    let old = dir.path().join("old");
+    ok(&om_loop(&peer, &old, &task(&dir), &["--pre-typed-calls"]));
+    let all = String::from_utf8(requests(&old)[1].clone()).unwrap();
+    assert!(all.contains("touch ran"), "{all}");
+}

@@ -1,0 +1,28 @@
+Night full-suite record 2026-12-24
+
+1 AM scheduled run of gate.yml on main: did not fire (no schedule run for 2026-12-24 07:00Z by
+08:21Z; the 2026-12-23 cron ran at 14:27Z). Dispatched by hand at 08:22Z on main 97534f6f:
+run 51544671974, success.
+
+Merged tonight, in order, each after main's gate was green: PR 177 (1ef6198c), 187 (1bee3e4c),
+189 (df954a99), 219 (9251e2e8), 221 (c1e7a21e). Main's push gates: 51549645290 (1ef6198c),
+51553179570 (1bee3e4c), 51553951888 (df954a99), 51554676672 (9251e2e8), 51555384914 (c1e7a21e):
+all success.
+
+Post-merge full run: gate.yml dispatched on main ea82fe51 (after the fold-log commit),
+run 51555536355, success, every job: scope, fmt/clippy/test/freeze, native engine suites
+(portable), native engine suites (MLX CPU), MLX executor on the CPU backend (PORT-0),
+om-code c-family, om-memory edge, om-mind surreal, Metal kernel text (Linux), Metal kernels
+compile (Apple's compiler).
+https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/51555536355
+
+What the workflow does not run, checked in its text: its MLX CPU half runs the nine
+test_mlx_* suites of native/rt/tests/run_tests.sh by name, and its portable half runs
+run_tests.sh plain; so every suite is covered. Run in session as well, at main c277dad7
+(after PR 177; no later merge tonight touches native/): native/rt/tests/run_tests.sh with
+OM_MLX_ROOT from scripts/verify/mlx_cpu_root.sh (mlx[cpu] 0.32.5) and OM_MLX_DEVICE=cpu:
+"summary: 33 passed, 0 failed", 343 tests, 0 failures; "MLX kernel suites not run (no Metal
+on this machine): test_paged_decode test_qmv_rows" (not measured on Metal).
+No cargo workspace suite was run in this session (the dispatched workflow covers it).
+
+Record committed on main ea82fe519086140c38c646ca430dcb904ceed6c327a66d7717f5f2bac5ddf7e5.

@@ -1,0 +1,6 @@
+# The entry as Google runs it. scripts/ple/pack.py writes this file's model
+# lines anew for a local run on another endpoint.
+name: atoma-lab
+model_api: google-cloud/gemini-4-hydrogen
+install: bash {src}/install.sh
+serve: python3 {src}/serve.py
