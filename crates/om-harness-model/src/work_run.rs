@@ -67,7 +67,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Hashed first in the runner's identity.
-pub const RUNNER_SCHEME: &str = "om-loop work runner v3";
+pub const RUNNER_SCHEME: &str = "om-loop work runner v4";
 /// The largest workspace a change plan copies, in bytes of its files.
 pub const MAX_COPY: u64 = 512 << 20;
 /// Most bytes a script may write to its output.
@@ -124,7 +124,8 @@ pub struct WorkRunner {
 }
 
 impl WorkRunner {
-    /// Refuses a run directory that holds `plan` already.
+    /// Refuses a run directory that holds `plan` already, and a workspace that
+    /// is a link or a mount of its own. A refusal leaves nothing behind.
     pub fn open(on: WorkConfig) -> Result<WorkRunner, String> {
         // Review finding JW-1: the operator's paths are held to the jail's
         // rules once, before anything is made, and not at the first step
@@ -132,6 +133,21 @@ impl WorkRunner {
         // is refused by the second jail).
         on.jail
             .apply(Jail::new(on.read.clone(), on.write.clone())?)?;
+        let work = on.out.join("work");
+        if work.exists() && !tree::on_one_mount(&on.out, &work).map_err(|e| e.to_string())? {
+            return Err(format!(
+                "{} is a mount of its own: a kept solution is renamed into it from {}, which must \
+                 be on one mount with it",
+                work.display(),
+                on.out.display()
+            ));
+        }
+        if work.is_symlink() {
+            let work = work.display();
+            return Err(format!(
+                "{work} is a link: the workspace must be that directory itself"
+            ));
+        }
         let plans = on.out.join("plan");
         fs::create_dir(&plans).map_err(|e| format!("cannot create {}: {e}", plans.display()))?;
         let identity = identity(&on)?;
@@ -353,8 +369,8 @@ fn underneath(fault: Fault) -> Fault {
     Fault::Io(format!("the workspace: {fault}"))
 }
 
-fn lossy(path: &[u8]) -> String {
-    String::from_utf8_lossy(path).into_owned()
+fn lossy(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 impl Call<'_> {
@@ -395,8 +411,17 @@ impl Call<'_> {
         Ok((passed, self.report(first, &fates, &dids)))
     }
 
-    /// The workspace and the kit's draft, or why they cannot be copied.
+    /// The workspace and the kit's draft, or why the plan does not start: they
+    /// cannot be copied, or it names a draft in a run without a kit. The type
+    /// takes the name in either run, and an edit's path is in scope.
     fn start(&self) -> Result<Result<Tree, String>, Fault> {
+        let draft = |path: &&String| path.starts_with(DRAFT);
+        if let Some(path) = self.plan.scope.iter().find(draft).filter(|_| !self.on.kit) {
+            return Ok(Err(format!(
+                "{path} is in the draft of a kit, and this run has no kit; nothing under {DRAFT} \
+                 is kept"
+            )));
+        }
         let mut bytes = tree::size(&self.work).map_err(underneath)?;
         if self.on.kit {
             bytes += tree::size(&at(&self.work, DRAFT.as_bytes())).map_err(underneath)?;
@@ -432,7 +457,7 @@ impl Call<'_> {
                 let now = self.read(&self.work, &|_| None).map_err(underneath)?;
                 self.same(&now, start).map_err(underneath)?;
                 start
-                    .turn_into(to, &own.work(), &self.work)
+                    .turn_into(to, &own.work(), &self.work, &self.dir.join("putting"))
                     .map_err(underneath)?;
                 let is = self
                     .read(&self.work, &|p| start.0.get(p))
@@ -680,7 +705,7 @@ impl Call<'_> {
         let mut part = self.copy(&name, start)?;
         let to = match (&lane.result, &lane.own) {
             (Some((to, _)), Some(own)) => {
-                start.turn_into(to, &own.work(), &part.work())?;
+                start.turn_into(to, &own.work(), &part.work(), &part.dir.join("putting"))?;
                 to
             }
             _ => start,
@@ -752,6 +777,10 @@ impl Call<'_> {
                 return Ok(Did::not(format!("{d} is a link; an edit follows none")));
             }
         }
+        if path.split('/').any(|name| name.len() > tree::MAX_NAME) {
+            let why = format!("{path} has a name longer than {} bytes", tree::MAX_NAME);
+            return Ok(Did::not(why));
+        }
         for d in &above {
             if !matches!(node(d), None | Some(Node::Dir { .. })) {
                 return Ok(Did::not(format!("{d} is not a directory")));
@@ -808,8 +837,8 @@ impl Call<'_> {
             }
             let (tree, changed) = self.after(&part)?;
             let why = changed.iter().find_map(|p| match tree.0.get(p) {
-                Some(Node::Link(_)) => Some(format!("{} is now a link", lossy(p))),
-                Some(Node::Odd(why)) => Some(format!("{} is now {why}", lossy(p))),
+                Some(Node::Link(_)) => Some(format!("{} is now a link", tree::one_line(p))),
+                Some(Node::Odd(why)) => Some(format!("{} is now {why}", tree::one_line(p))),
                 _ => None,
             });
             let other = part.tree.differs(&tree);
@@ -1070,8 +1099,9 @@ impl Call<'_> {
             Ended::TimedOut => (End::TimedOut, out_of_time),
             Ended::OutputLimit => {
                 let why = format!("wrote more than {MAX_OUTPUT} bytes and was stopped");
-                (End::Failed, why)
+                (End::Cut, why)
             }
+            // A crash is how some programs fail, so it is a failure.
             Ended::Signaled => (End::Failed, "was ended by a signal".to_string()),
             Ended::ToolReturned | Ended::ToolFailed => {
                 return Err(Fault::Io("a process ended as a tool call does".to_string()))
@@ -1107,8 +1137,14 @@ impl Call<'_> {
                                         workspace, so they would prove nothing"
                     .to_string(),
                 Fate::Stopped(id, _) => {
-                    let why = dids.get(id).map_or("", |d| &d.why);
-                    format!("did not pass: {} {why}", self.name(*id))
+                    let (name, why) = (self.name(*id), dids.get(id).map_or("", |d| &d.why));
+                    match id {
+                        StepId::Untouched { .. } => format!(
+                            "not run: {name} {why}, so a pass would not show that the \
+                             solution made it pass"
+                        ),
+                        _ => format!("did not pass: {name} {why}"),
+                    }
                 }
             };
             let _ = writeln!(report, "solutions[{s}]: {what}");
@@ -1124,17 +1160,32 @@ impl Call<'_> {
                     .is_some(),
                 StepId::Again { .. } => did.end != End::Passed,
                 StepId::Untouched { list, .. } => {
-                    let has = |s: usize| self.of[s] == *list && fates[s] == Fate::ProvesNothing;
+                    let is_why = |s: usize| {
+                        matches!(
+                            fates[s],
+                            Fate::ProvesNothing | Fate::Stopped(StepId::Untouched { .. }, _)
+                        )
+                    };
+                    let has = |s: usize| self.of[s] == *list && is_why(s);
                     (0..fates.len()).any(has)
                 }
             })
             .map(|(id, did)| (*id, did, lossy(&did.output)))
             .collect();
+        let outputs: Vec<&str> = shown.iter().map(|(_, _, text)| text.as_str()).collect();
+        let mark = mark(&outputs).map_or(String::new(), |mark| {
+            let _ = writeln!(
+                report,
+                "\nSome output below reads like this report. Only a heading or a cut of this \
+                 report holds {mark}"
+            );
+            format!(" {mark}")
+        });
         let head = |id, did: &Did| {
             let from = did.from.as_ref();
             let from = from.map(|f| format!(" ({NOT_RUN}{f}, on the same files)"));
             let (name, end) = (self.name(id), word(did.end));
-            format!("\n== {name}: {end}{} ==\n", from.unwrap_or_default())
+            format!("\n== {name}: {end}{}{mark} ==\n", from.unwrap_or_default())
         };
         let heads: usize = shown.iter().map(|(id, did, _)| head(*id, did).len()).sum();
         let sizes: Vec<usize> = shown.iter().map(|(_, _, text)| text.len()).collect();
@@ -1152,7 +1203,7 @@ impl Call<'_> {
                 let _ = write!(
                     report,
                     "{}\n[... {} of {} bytes are not shown here; all of them are in \
-                     ../plan/{} ...]\n{}",
+                     ../plan/{}{mark} ...]\n{}",
                     &text[..from],
                     to - from,
                     text.len(),
@@ -1168,10 +1219,35 @@ impl Call<'_> {
     }
 }
 
+/// A mark for the headings and cuts of a report, where some output reads like
+/// one or like what is above them: it is in no output, and the same outputs
+/// give the same mark. The words count anywhere in a line, because the report
+/// cuts a long output, and what follows the cut starts a line.
+fn mark(outputs: &[&str]) -> Option<String> {
+    let own = [
+        "solutions[",
+        "kept:",
+        "bytes are not shown here",
+        "of this report holds",
+    ];
+    if !outputs.iter().any(|o| own.iter().any(|w| o.contains(w))) {
+        return None;
+    }
+    let mut digest = sha256(outputs.concat().as_bytes());
+    loop {
+        let mark = digest.to_string()[..8].to_string();
+        if !outputs.iter().any(|o| o.contains(&mark)) {
+            return Some(mark);
+        }
+        digest = sha256(&digest.0);
+    }
+}
+
 fn word(end: End) -> &'static str {
     match end {
         End::Passed => "passed",
         End::Failed => "did not pass",
+        End::Cut => "wrote too much",
         End::TimedOut => "ran out of time",
     }
 }
@@ -1216,7 +1292,11 @@ fn paths(all: &[&[u8]]) -> String {
             named.push(path);
         }
     }
-    let shown: Vec<String> = named.iter().take(MAX_PATHS).map(|p| lossy(p)).collect();
+    let shown: Vec<String> = named
+        .iter()
+        .take(MAX_PATHS)
+        .map(|p| tree::one_line(p))
+        .collect();
     match named.len().saturating_sub(MAX_PATHS) {
         0 => shown.join(", "),
         n => format!("{} and {n} more", shown.join(", ")),

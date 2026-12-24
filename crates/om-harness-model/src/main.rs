@@ -3461,6 +3461,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     // Packet HAR-LIVE: the reply's reasoning text is read exactly when the
     // plan sends it back.
     config.reasoning = args.live_grace_millis.is_some();
+    config.typed_calls = args.typed_calls;
     // The endpoint's own rules, the token that is not sent in the clear to
     // another machine among them, with no connection made.
     config.checked_base().map_err(|e| e.to_string())?;

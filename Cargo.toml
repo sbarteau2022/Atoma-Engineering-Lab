@@ -6,6 +6,7 @@ members = [
     "crates/om-intel",
     "crates/om-discover",
     "crates/om-harness",
+    "crates/om-coord",
     "crates/om-jail",
     "crates/om-core",
     "crates/om-sched",
@@ -30,6 +31,7 @@ members = [
     "crates/om-pmath",
     "crates/om-hosted",
     "crates/om-mind",
+    "crates/om-ple",
 ]
 exclude = ["third_party"]
 resolver = "2"

@@ -229,7 +229,7 @@
 //! ```
 //!
 //! (NAME its slice's name, `spool` OUT/spool, relative as every child
-//! argument is), and the dispatcher opens `om_harness::coord::Coordinator`
+//! argument is), and the dispatcher opens `om_coord::Coordinator`
 //! over those slices on the spool's coordinator side, with its store at
 //! OUT/coord/store, and pumps it at every look at the children (every 10
 //! ms): it reads each child's tap, steps the monitor, takes the proposals
@@ -315,13 +315,13 @@ use crate::slice_command::{
 };
 use crate::workspace::DirWorkspace;
 use om_code::port::LinkedCode;
-use om_harness::agent::code::CodePort;
-use om_harness::agent::slice::{Decomposition, Manifest, Merged};
-use om_harness::agent::workspace::READ_LIMIT;
-use om_harness::coord::{
+use om_coord::{
     read_journal, read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState,
     SpoolCoordinator,
 };
+use om_harness::agent::code::CodePort;
+use om_harness::agent::slice::{Decomposition, Manifest, Merged};
+use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::ir::harness_loop::bus::CoordKind;
 use om_harness::ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
 use om_harness::{replay_loop, sha256, DirStore, LoopLog, WorkspacePort};
@@ -2791,10 +2791,7 @@ fn recover_coord(out: &Path) -> Result<String, String> {
         Ok(spool
             .join(String::from_utf8_lossy(agent).as_ref())
             .join("down")
-            .join(om_harness::coord::spool::file_name(
-                u64::from(seq),
-                &message,
-            ))
+            .join(om_coord::spool::file_name(u64::from(seq), &message))
             .is_file())
     };
     let states = c

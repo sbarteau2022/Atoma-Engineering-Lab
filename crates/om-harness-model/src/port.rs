@@ -109,6 +109,8 @@ pub struct HttpConfig {
     /// the text back. False reads the reply as every plan of version 1 to
     /// 10 does, the member ignored.
     pub reasoning: bool,
+    /// The plan's calls are typed (packet KIT-3): [`wire::Reading::left_form`].
+    pub typed_calls: bool,
 }
 
 impl HttpConfig {
@@ -121,6 +123,7 @@ impl HttpConfig {
             probe_millis: 10_000,
             lane: None,
             reasoning: false,
+            typed_calls: false,
         }
     }
 }
@@ -162,6 +165,8 @@ pub struct HttpModelPort {
     served: Option<u64>,
     /// [`HttpConfig::reasoning`].
     reasoning: bool,
+    /// [`HttpConfig::typed_calls`].
+    typed_calls: bool,
 }
 
 /// The lane of a harness run's own calls (packet SC-3): interactive, no
@@ -436,6 +441,7 @@ impl HttpModelPort {
             exchanges: Vec::new(),
             served: None,
             reasoning: config.reasoning,
+            typed_calls: config.typed_calls,
         };
         Ok((port, note))
     }
@@ -536,14 +542,13 @@ impl ModelPort for HttpModelPort {
                 ),
             ));
         }
-        if wire::offers_typed(request) {
+        let how = wire::Reading {
+            reasoned: self.reasoning,
             // Packet HAR-OFFER: a request that offers a typed parameter
             // reads every argument as a value.
-            wire::parse_reply_typed(&response.body, self.reasoning)
-        } else if self.reasoning {
-            wire::parse_reply_reasoned(&response.body)
-        } else {
-            wire::parse_reply(&response.body)
-        }
+            typed: wire::offers_typed(request),
+            left_form: self.typed_calls,
+        };
+        wire::parse_reply(&response.body, how)
     }
 }

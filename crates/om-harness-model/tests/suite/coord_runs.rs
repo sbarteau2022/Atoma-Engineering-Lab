@@ -15,7 +15,7 @@ use super::common::*;
 use super::dispatch::{
     code, decomposition, dispatch, repo, s, shown, template_with, RoutedPeer, ALPHA, A_SCRIPT,
 };
-use om_harness::coord::{read_tap_chain, CoordLog};
+use om_coord::{read_tap_chain, CoordLog};
 use om_harness::ir::harness_loop::bus::{BusBody, BusMessage, CoordKind, Trigger, Verdict};
 use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
 use om_harness::{replay_loop, DirStore, LoopLog};
@@ -692,8 +692,8 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
 /// second run.
 #[test]
 fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery() {
+    use om_coord::{spool::file_name, Coordinator, SpoolCoordinator, SpoolEndpoint};
     use om_harness::agent::ports::BusPort;
-    use om_harness::coord::{spool::file_name, Coordinator, SpoolCoordinator, SpoolEndpoint};
     use om_harness::ir::harness_loop::bus::Proposal;
     use om_harness::ir::harness_loop::LoopEntryBody;
     use om_harness::{LOOP_LOG_MAGIC, LOOP_LOG_VERSION};

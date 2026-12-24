@@ -3536,6 +3536,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-coord"
+version = "0.1.0"
+dependencies = [
+ "om-harness",
+ "om-ir",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-core"
 version = "0.1.0"
 dependencies = [
@@ -3631,6 +3640,7 @@ dependencies = [
 name = "om-harness"
 version = "0.1.0"
 dependencies = [
+ "om-harness",
  "om-ir",
  "om-jail",
  "sha2 0.10.9",
@@ -3653,6 +3663,7 @@ name = "om-harness-model"
 version = "0.1.0"
 dependencies = [
  "om-code",
+ "om-coord",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
@@ -3731,6 +3742,22 @@ dependencies = [
  "sha2 0.10.9",
  "surrealdb",
  "tokio",
+]
+
+[[package]]
+name = "om-ple"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "om-harness",
+ "om-harness-model",
+ "om-hosted",
+ "om-ir",
+ "om-json",
+ "rustls",
+ "rustls-native-certs",
+ "serde_json",
+ "tungstenite",
 ]
 
 [[package]]
