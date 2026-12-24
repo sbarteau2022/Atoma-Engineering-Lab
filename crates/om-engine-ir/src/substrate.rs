@@ -629,6 +629,10 @@ mod tests {
                 let made = AcceleratorArch::from_masks(kind, id, 0, 0, 0, 0, None);
                 assert_eq!(made.is_ok(), i == j, "{made:?}");
             }
+            // Nor by an id that only begins like one.
+            let near = Some(ArchId::new(&format!("{}2:x", kind.name())).unwrap());
+            let made = AcceleratorArch::from_masks(kind, near, 0, 0, 0, 0, None);
+            assert_eq!(made.is_ok(), kind == AcceleratorKind::Metal, "{made:?}");
         }
     }
 

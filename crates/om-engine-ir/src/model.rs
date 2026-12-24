@@ -1,11 +1,10 @@
 //! Model facts: what selection and sizing read from a model (ONE_MIND.md §3.4.4).
 //!
 //! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
-//! ONE_MIND.md §3.4.4). The fields mirror `rt_layer_desc` and `rt_model_desc`
-//! of `native/rt/rt_abi.h` as typed data. No source file is carried.
+//! ONE_MIND.md §3.4.4). No source file is carried.
 //!
-//! These mirror the fields of `rt_layer_desc` and `rt_model_desc` (ABI v3,
-//! `native/rt/rt_abi.h`) that decide memory and kernel choice. They are the
+//! These mirror the fields of `rt_layer_desc` and `rt_model_desc`
+//! (`native/rt/rt_abi.h`) that decide memory and kernel choice. They are the
 //! view [`ModelDescription::facts`] gives of a full description, which model
 //! discovery (`om-discover`) reads from a checkpoint. Position schemes and
 //! RoPE geometry are in the description and also here, as the facts an
@@ -111,8 +110,8 @@ pub struct LayerFacts {
     pub head_dim: u32,
     /// Sliding attention only: window in tokens. Else 0.
     pub window: u32,
-    /// An earlier attention layer whose pages this layer reads; it then
-    /// writes none of its own.
+    /// An earlier attention layer of the same kind, window and K/V shape,
+    /// that owns its pages: this layer reads those and writes none.
     pub kv_source: Option<u32>,
     /// Recurrent kinds only: state elements per sequence. Else 0.
     pub state_elems: u64,
@@ -273,6 +272,12 @@ impl LayerFacts {
 /// most 2^31: 2^63. The widest real models here have at most 2^17 and 2^24.
 const MAX_ELEMS: u64 = 1 << 30;
 
+/// The most elements the query heads of one layer may have together. The MLX
+/// executor sizes `q_proj` in 32-bit signed numbers and doubles it for a gate,
+/// so a wider layer could wrap to the size the checkpoint has. K alone is
+/// bounded the same by [`MAX_ELEMS`], which counts K and V.
+const MAX_QUERY_ELEMS: u64 = 1 << 29;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelFacts {
     pub layers: Vec<LayerFacts>,
@@ -415,7 +420,9 @@ impl LayerFacts {
 }
 
 impl ModelFacts {
-    /// The structural rules of `rt_layer_desc`, for the fields carried here.
+    /// The structural rules of `rt_layer_desc` for the fields carried here,
+    /// and two the header leaves out: a reader of another layer's pages has
+    /// its kind and window, and no count is wide enough to wrap downstream.
     pub fn validate(&self) -> Result<(), OmError> {
         if self.layers.is_empty() {
             return Err(OmError::Refused("model.layers: empty".into()));
@@ -433,6 +440,15 @@ impl ModelFacts {
                 LayerKind::FullAttention | LayerKind::SlidingAttention => {
                     if l.kv_heads == 0 || l.head_dim == 0 {
                         return Err(bad(i, l, "attention needs kv_heads and head_dim"));
+                    }
+                    if let Fact::Known(q) = l.q_heads {
+                        if q as u64 * l.head_dim as u64 > MAX_QUERY_ELEMS {
+                            return Err(OmError::Refused(format!(
+                                "model.layers[{i}]: the query heads are wider than the engine \
+                                 can size (q_heads={q}, head_dim={}, max={MAX_QUERY_ELEMS})",
+                                l.head_dim
+                            )));
+                        }
                     }
                     if (l.kind == LayerKind::SlidingAttention) != (l.window > 0) {
                         return Err(bad(i, l, "a window belongs to sliding attention only"));

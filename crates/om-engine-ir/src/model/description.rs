@@ -128,8 +128,8 @@ pub struct Attention {
     /// The factor applied to `q . k` before the softmax.
     pub scale: f32,
     pub position: Position,
-    /// An earlier attention layer whose pages this layer reads; it then
-    /// writes none of its own.
+    /// An earlier attention layer of the same kind, window and K/V shape,
+    /// that owns its pages: this layer reads those and writes none.
     pub kv_source: Option<u32>,
 }
 

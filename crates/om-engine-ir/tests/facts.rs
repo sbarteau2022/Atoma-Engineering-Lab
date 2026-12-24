@@ -49,12 +49,20 @@ fn a_layer_that_reads_pages_must_name_an_earlier_owner_of_the_same_shape() {
     for (first, reader, ok) in [
         (sliding(512), sliding(512), true),
         (sliding(512), sliding(1024), false),
+        (sliding(1024), sliding(512), false),
+        (
+            LayerFacts::full_attention(FfnKind::Dense, 4, 256),
+            owner,
+            false,
+        ),
         (sliding(512), owner, false),
         (owner, sliding(512), false),
     ] {
         m.layers = vec![first, reader.reading(0)];
         assert_eq!(m.validate().is_ok(), ok, "{first:?} {reader:?}");
     }
+    m.layers = vec![owner, owner.reading(0), owner.reading(1)];
+    assert!(m.validate().is_err(), "a reader owns no pages to read");
 }
 
 fn f32b(x: f32) -> F32Bits {
@@ -166,7 +174,7 @@ fn the_numeric_facts_of_a_layer_obey_their_rules() {
                     }),
                 ),
             ),
-            "model.layers[0]",
+            "the rotated pairs do not fit inside the head",
         ),
         (
             "no experts on a sparse layer is a hole, not an absence",
@@ -211,9 +219,14 @@ fn the_numeric_facts_of_a_layer_obey_their_rules() {
             "a layer without attention has no q_heads",
         ),
     ];
-    for (name, facts, want) in cases {
-        let e = facts.validate().unwrap_err().to_string();
-        assert!(e.contains(want), "{name}: {e}");
+    for (name, mut facts, want) in cases {
+        for at in 0..2 {
+            let e = facts.validate().unwrap_err().to_string();
+            assert!(e.contains(want), "{name}: {e}");
+            assert!(e.starts_with(&format!("model.layers[{at}]")), "{name}: {e}");
+            // Then behind a layer that is right.
+            facts.layers.insert(0, attn());
+        }
     }
     for top_k in [1, 4] {
         let experts = ExpertGeometry { count: 4, top_k };
@@ -279,6 +292,28 @@ fn counts_a_byte_size_could_wrap_on_are_refused_by_name() {
     ] {
         let e = refusal(&m);
         assert!(e.starts_with(&format!("model.layers: {what} are")), "{e}");
+    }
+}
+
+/// `q_heads * head_dim` that wraps 32 bits to the width the checkpoint has
+/// passed the MLX executor's shape check (2026-12-24).
+#[test]
+fn query_heads_wider_than_the_engine_can_size_are_refused() {
+    let wide = |q| {
+        let l = LayerFacts::full_attention(FfnKind::Dense, 2, 8);
+        l.with_attention(q, f32b(0.5), PositionFacts::None)
+    };
+    one(wide(1 << 26)).validate().unwrap();
+    let mut reader = one(attn());
+    reader.layers.push(wide(4 + (1 << 29)).reading(0));
+    for m in [
+        one(wide((1 << 26) + 2)),
+        one(wide(4 + (1 << 29))),
+        one(wide(4 + (1 << 31))),
+        reader,
+    ] {
+        let e = refusal(&m);
+        assert!(e.contains("the query heads are wider than"), "{e}");
     }
 }
 

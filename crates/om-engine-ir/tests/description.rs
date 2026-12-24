@@ -272,11 +272,12 @@ fn a_number_of_an_attention_layer_is_checked_at_every_edge() {
             freq_dims,
             layout,
         };
-        let mut m = model(vec![attention(rope(64, 32))]);
+        // Behind a layer that is right.
+        let mut m = model(vec![attention(rope(64, 32)); 2]);
         if let Mixer::Attention(Attention {
             position: Position::Rope { pairs, .. },
             ..
-        }) = &mut m.layers[0].mixer
+        }) = &mut m.layers[1].mixer
         {
             *pairs = want;
         }
