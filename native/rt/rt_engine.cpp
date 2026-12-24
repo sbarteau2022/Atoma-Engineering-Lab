@@ -1976,6 +1976,7 @@ int32_t rt_kv_slot_get(const rt_engine* engine, uint32_t index, rt_kv_slot_desc*
             rt::fail(RT_INVALID_ARGUMENT, Diag("index: KV slot out of range")
                                               .kv("got", index)
                                               .kv("slot_count", engine->layout.slots.size()));
+        std::lock_guard<std::mutex> lk(engine->mu);  // `math` can be set by another caller
         if (engine->math == RT_MATH_FIXED)
             rt::fail(RT_UNSUPPORTED, "rt_kv_slot_get: the engine was created with RT_MATH_FIXED; its K/V rows are "
                                      "fixed-point words and base_float names no element of them");
