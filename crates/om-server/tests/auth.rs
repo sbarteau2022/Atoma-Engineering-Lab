@@ -454,7 +454,7 @@ fn base64(bytes: &[u8], alphabet_end: &[u8; 2]) -> String {
     alphabet.extend(alphabet_end);
     let mut out = String::new();
     // The token's length is a multiple of three, so nothing is padded.
-    for c in bytes.chunks_exact(3) {
+    for c in bytes.as_chunks::<3>().0 {
         let n = u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]);
         for shift in [18, 12, 6, 0] {
             out.push(alphabet[(n >> shift & 63) as usize] as char);
