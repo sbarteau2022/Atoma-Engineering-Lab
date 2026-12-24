@@ -14,7 +14,7 @@
 // exist; the unit tests below still call it, so it is checked in both builds.
 #![cfg_attr(not(feature = "edge"), allow(dead_code))]
 
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -117,7 +117,7 @@ impl Identity {
             .and_then(|l| l.strip_prefix("config_digest="))
             .ok_or_else(|| bad("no config_digest line"))?;
         let config_digest =
-            parse_hex32(digest).ok_or_else(|| bad("the digest is not 64 hex digits"))?;
+            parse_hex32(digest).ok_or_else(|| bad("the digest is not 64 lowercase hex digits"))?;
         if lines.next() != Some("") || lines.next().is_some() {
             return Err(bad("text after the digest line"));
         }
@@ -172,24 +172,7 @@ impl fmt::Debug for Identity {
 
 /// 64 lowercase hex digits to a digest; `None` for anything else.
 pub(crate) fn parse_hex32(text: &str) -> Option<Digest32> {
-    if text.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, pair) in text.as_bytes().chunks(2).enumerate() {
-        let hi = hex_val(pair[0])?;
-        let lo = hex_val(pair[1])?;
-        out[i] = hi << 4 | lo;
-    }
-    Some(Digest32(out))
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        _ => None,
-    }
+    unhex(text).map(Digest32)
 }
 
 #[cfg(test)]
@@ -201,6 +184,8 @@ mod tests {
         let id = Identity::current();
         assert_eq!(Identity::decode(&id.encode(), "t").unwrap(), id);
         let text = id.encode();
+        let (rest, digest) = text.trim_end().split_once("config_digest=").unwrap();
+        let upper_digest = format!("{rest}config_digest={}\n", digest.to_uppercase());
         for broken in [
             text.replace("om-memory-identity", "other"),
             text.replace("schema=1", "schema=one"),
@@ -208,6 +193,7 @@ mod tests {
             format!("{text}extra\n"),
             text.trim_end().to_string(),
             text.to_uppercase(),
+            upper_digest,
         ] {
             assert!(Identity::decode(&broken, "t").is_err(), "{broken:?}");
         }

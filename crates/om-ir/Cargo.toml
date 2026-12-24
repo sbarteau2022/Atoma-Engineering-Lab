@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Typed IR shared by the engine crates: errors and holes, the 32-byte digest, lanes, text, model, kernel, core and regulator records. The harness's records are in om-harness::ir."
+description = "Typed IR shared by the engine crates: errors and holes, the 32-byte digest, lanes, the raw Q32.31 word, retired surprise, and the tokenizer, chat and span records."
 
 [lints]
 workspace = true

@@ -24,7 +24,7 @@
 //! Without the `surreal` feature every subcommand fails with the error that
 //! names it, and nothing is created on disk.
 
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: om-loop mind open --dir DIR [--home URL]\n\
@@ -35,21 +35,12 @@ const USAGE: &str = "usage: om-loop mind open --dir DIR [--home URL]\n\
 
 /// Parses 64 lowercase hex characters.
 pub fn parse_digest(flag: &str, s: &str) -> Result<Digest32, String> {
-    if s.len() != 64
-        || !s
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(format!(
+    unhex(s).map(Digest32).ok_or_else(|| {
+        format!(
             "{flag} must be 64 lowercase hex characters (got {} characters)",
             s.len()
-        ));
-    }
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).map_err(|e| format!("{flag}: {e}"))?;
-    }
-    Ok(Digest32(out))
+        )
+    })
 }
 
 /// The parsed flags of one subcommand.

@@ -452,15 +452,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// A digest from 64 lowercase hex digits.
 pub fn digest_from_hex(text: &str) -> Option<Digest32> {
-    let b = text.as_bytes();
-    if b.len() != 64 || !b.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(Digest32(out))
+    om_ir::digest::unhex(text).map(Digest32)
 }
 
 fn valid_name(name: &[u8]) -> bool {

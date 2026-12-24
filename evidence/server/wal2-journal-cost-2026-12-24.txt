@@ -1,0 +1,45 @@
+WAL-2: the run journal's cost, revision 1 (main c400cf2) against revision 2 (this branch)
+Machine: cloud Linux container, 4 vCPU, ext4 (rw,nobarrier,discard) on virtio /dev/vda. Not a Mac; F_FULLFSYNC on APFS is not measured.
+Command (both revisions; on main the function time_checkpoints was appended to crates/om-drive/src/journal.rs unchanged, it compiles against revision 1):
+  cargo test --release -p om-drive --test journal_cost -- --ignored --nocapture
+Engine: CPU reference executor, the 14-request workload of tests/common (depth 2, every = 1). 15 rounds each; medians.
+
+Run 1
+main  workload: checkpoints=34 log_bytes=[22800, 36097, 79215, 42977, 24946] tail_bytes_per_checkpoint=[670, 1061, 2329, 1264, 733]
+main  per_checkpoint_us median=805.8 min=642.9 max=1017.4 (15 rounds x 200)
+main  run_ms plain median=22.93 min=20.46 max=36.40
+main  run_ms journaled median=33.85 min=31.95 max=41.03
+main  journal_overhead_pct=47.6
+wal2  workload: checkpoints=35 log_bytes=[22800, 36097, 79215, 42977, 24946] tail_bytes_per_checkpoint=[651, 1031, 2263, 1227, 712]
+wal2  per_checkpoint_us median=141.9 min=111.2 max=204.6 (15 rounds x 200)
+wal2  run_ms plain median=28.16 min=19.58 max=33.43
+wal2  run_ms journaled median=29.85 min=22.99 max=41.13
+wal2  journal_overhead_pct=6.0
+
+Runs 2 and 3 (interleaved main, wal2, main, wal2)
+main  workload: checkpoints=34 log_bytes=[22800, 36097, 79215, 42977, 24946] tail_bytes_per_checkpoint=[670, 1061, 2329, 1264, 733]
+main  per_checkpoint_us median=776.9 min=636.6 max=964.1 (15 rounds x 200)
+main  run_ms plain median=27.28 min=23.12 max=29.59
+main  run_ms journaled median=38.09 min=30.73 max=42.44
+main  journal_overhead_pct=39.6
+wal2  workload: checkpoints=35 log_bytes=[22800, 36097, 79215, 42977, 24946] tail_bytes_per_checkpoint=[651, 1031, 2263, 1227, 712]
+wal2  per_checkpoint_us median=124.4 min=116.8 max=224.7 (15 rounds x 200)
+wal2  run_ms plain median=23.16 min=19.41 max=30.21
+wal2  run_ms journaled median=27.55 min=23.67 max=31.19
+wal2  journal_overhead_pct=19.0
+main  workload: checkpoints=34 log_bytes=[22800, 36097, 79215, 42977, 24946] tail_bytes_per_checkpoint=[670, 1061, 2329, 1264, 733]
+main  per_checkpoint_us median=708.1 min=577.4 max=876.0 (15 rounds x 200)
+main  run_ms plain median=20.59 min=19.56 max=22.66
+main  run_ms journaled median=33.25 min=26.70 max=37.77
+main  journal_overhead_pct=61.5
+wal2  workload: checkpoints=35 log_bytes=[22800, 36097, 79215, 42977, 24946] tail_bytes_per_checkpoint=[651, 1031, 2263, 1227, 712]
+wal2  per_checkpoint_us median=129.5 min=96.8 max=173.9 (15 rounds x 200)
+wal2  run_ms plain median=23.35 min=19.68 max=28.02
+wal2  run_ms journaled median=27.02 min=24.36 max=32.71
+wal2  journal_overhead_pct=15.7
+
+Unit prototype that chose the design (plain Rust, same disk, 300-byte appends, 400 iterations, 3 rounds; microseconds per step):
+  6 files, write+fdatasync each (revision 1 order): 459-599
+  6 files, all writes then fdatasync each: 294-537
+  preallocated files, same: 307-348
+  one file, one fdatasync (revision 2's shape): 90-156
