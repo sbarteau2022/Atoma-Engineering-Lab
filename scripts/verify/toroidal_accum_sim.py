@@ -19,7 +19,7 @@ each feature rounded to nearest once. Not the crate's CORDIC: the arms differ in
 Part B, the carrier. Which stored position a query's phases pick out, under RoPE, under TPPE as coded, and under
 independent random phases, for the score summed over pairs, in blocks of two pairs, and multiplied over all pairs. f64.
 
-Usage: python3 scripts/verify/toroidal_accum_sim.py [A|B|all]      (under two minutes for all, one core)
+Usage: python3 scripts/verify/toroidal_accum_sim.py [A|B|C|all]   (C: the post hoc carrier control, not part of 'all')      (under two minutes for all, one core)
 """
 import math
 import random
@@ -298,20 +298,41 @@ def part_a():
           f"equal to the stored value word exactly: {r == Fraction(V, 1 << Q)}")
 
 
-def part_b():
-    print("PART B. The carrier. 32 pairs, weight 1 a key, 48 seeded targets a cell, f64. share = weight on the wanted")
-    print("position. Columns: median share x N; median mass within 8 positions; median count of other positions")
-    print("scoring within 1% of the target. bound = 2 sqrt(pi n), part 5 B-P1.")
+def part_b(control=False):
     P, NMAX = 32, 16384
     rng = random.Random(SEED + 7)
     tp = tppe_points(NMAX)
     up = (P + 1) // 2
     ladder = [10000.0 ** (-(i // 2) / up) for i in range(P)]
-    carriers = {
-        "rope": [[p * 1e7 ** (-i / P) for i in range(P)] for p in range(NMAX)],
-        "tppe": [[(tp[p][0] if i % 2 == 0 else tp[p][1]) * ladder[i] for i in range(P)] for p in range(NMAX)],
-        "rand": [[rng.uniform(0, math.tau) for _ in range(P)] for _ in range(NMAX)],
-    }
+    if not control:
+        print("PART B. The carrier. 32 pairs, weight 1 a key, 48 seeded targets a cell, f64. share = weight on the wanted")
+        print("position. Columns: median share x N; median mass within 8 positions; median count of other positions")
+        print("scoring within 1% of the target. bound = 2 sqrt(pi n), part 5 B-P1.")
+        carriers = {
+            "rope": [[p * 1e7 ** (-i / P) for i in range(P)] for p in range(NMAX)],
+            "tppe": [[(tp[p][0] if i % 2 == 0 else tp[p][1]) * ladder[i] for i in range(P)] for p in range(NMAX)],
+            "rand": [[rng.uniform(0, math.tau) for _ in range(P)] for _ in range(NMAX)],
+        }
+    else:
+        # Part C, written AFTER part B was read (the audit of the card's part 10). RoPE and TPPE differ in three
+        # things at once in part B: the top rate (1 rad a position against 0.1 and 0.05), the ladder (1e7 over 32
+        # steps against 1e4 over 16, each used twice) and the recurrence (linear against the locked one).
+        # These arms change one at a time. Same seeds, targets and columns as part B.
+        print("PART C (control, post hoc). Columns as part B.")
+        print("  rope01   RoPE's ladder, rate 0.1 rad a position            (RoPE slowed to TPPE's top rate)")
+        print("  lin      TPPE's ladder and its mean rates 0.1 / 0.05, no lock (TPPE without its recurrence)")
+        print("  tppe     as part B")
+        print("  tppe10   TPPE's phases times 10                              (TPPE raised to RoPE's top rate)")
+        print("  lin10    lin times 10")
+        lin = [[(0.1 if i % 2 == 0 else 0.05) * p * ladder[i] for i in range(P)] for p in range(NMAX)]
+        tpp = [[(tp[p][0] if i % 2 == 0 else tp[p][1]) * ladder[i] for i in range(P)] for p in range(NMAX)]
+        carriers = {
+            "rope01": [[0.1 * p * 1e7 ** (-i / P) for i in range(P)] for p in range(NMAX)],
+            "lin": lin,
+            "tppe": tpp,
+            "tppe10": [[10.0 * a for a in row] for row in tpp],
+            "lin10": [[10.0 * a for a in row] for row in lin],
+        }
     degrees = (1, 4, 16, 32)
 
     def med(v):
@@ -321,7 +342,7 @@ def part_b():
     for cname, ang in carriers.items():
         cs = [[math.cos(a) for a in row] for row in ang]
         sn = [[math.sin(a) for a in row] for row in ang]
-        for N in (256, 1024, 4096, 16384):
+        for N in ((1024, 16384) if control else (256, 1024, 4096, 16384)):
             r2 = random.Random(SEED + N)
             targets = [r2.randrange(N) for _ in range(48)]
             res = {(k, n): ([], [], []) for k in ("sum", "blk2", "prod") for n in degrees}
@@ -352,7 +373,8 @@ def part_b():
                     res[key][1].append(near / tot)
                     res[key][2].append(close)
             for n in degrees:
-                line = f"{cname} N={N:5} n={n:2} bound {2 * math.sqrt(math.pi * n):5.1f}"
+                line = f"{cname:6} N={N:5} n={n:2} bound {2 * math.sqrt(math.pi * n):5.1f}" if control else \
+                    f"{cname} N={N:5} n={n:2} bound {2 * math.sqrt(math.pi * n):5.1f}"
                 for k in ("sum", "blk2", "prod"):
                     sh, nr, cl = res[(k, n)]
                     line += f" | {k} {med(sh) * N:9.3g} {med(nr):6.3f} {med(cl):5d}"
@@ -367,3 +389,5 @@ if __name__ == "__main__":
         if which == "all":
             print()
         part_b()
+    if which == "C":
+        part_b(control=True)

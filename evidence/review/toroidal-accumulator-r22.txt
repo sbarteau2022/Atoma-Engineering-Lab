@@ -288,3 +288,75 @@ arithmetic on those; EXTERNAL is a published claim not reproduced here; DESIGN i
              2n+1 features with positive weights 1 - m/(n+1), is non-negative, and has peak over mean n + 1
              against sqrt(pi n) for (1 + cos)^n: 33 against 10 at n = 32, with the same state.
       TAK-5  the Metal twin in 32-bit limbs, only if TAK-3 shows the operator pays.
+
+10. ADVERSARIAL AUDIT OF PARTS 1 TO 9 BY THEIR AUTHOR (2026-12-24, after the owner's word of 11:42Z: "nothing is
+    decided without an adversarial audit of the method, math, approach, and how you came to your conclusion".
+    Parts 1 to 9 are left as written. Where this part contradicts them, this part is the later reading. An audit
+    by its own author is not independent; the night review owes one.)
+  10.1 "The fault is real and silent" (part 2). HOLDS, NARROWER THAN I SAID. Objection: every failing case puts
+       all the weight at one phase and the query exactly opposite, where the true score is 0 and only the floor
+       decides. On keys spread by position the same arithmetic is within 1.3e-9 of exact (part 6 A, rope and
+       tppe rows). So main's accumulator breaks a PROVED property (K4: the readout is inside the stored values)
+       in a corner; it does not give visibly wrong numbers on ordinary keys. Whether the corner is met in use
+       (many keys of like content, a query opposite) is not known: nothing measures it.
+  10.2 "Only exact sums stay inside" (parts 6, 7.2). Objection 1: I recommended PR 208's code having only READ
+       it; the simulation's A3 is my Python, not that code. Now RUN (MEASURED,
+       evidence/d2-attention/linux-x86_64/block_b1_attack.txt, head 469dd96d, order 1, Q32.31): the 16 fault
+       cells of main (n = 2, 8, 24, 30; 1e3 to 1e6 keys) all read 0.6999999997, the word of 0.7; 20,000 random
+       attack trials (clustered phases, weights from 2^-31 to 1, zero-weight keys mixed in, leaks from 1e-9 to
+       0.999, queries at and beside reversal), 159,888 values read, 0 outside the stored values by more than
+       2^-28 (worst 2.3e-10), the only refusals 112 reads of a state with no positive weight; 200 push orders
+       give the same sum words. Objection 2: A2 was a strawman of my own. DERIVED: for A2 to hold at a weight
+       of one unit, floor 1e-3 and n = 30 the product w x f needs about 27 more fractional bits, which is A3's
+       word size again, so there is no cheaper exact form in between. HOLDS, STRONGER.
+       Still open: I tested PR 208's bounds, I did not re-derive its proofs line by line; P = 1 only; its f64
+       path was not attacked; one seed.
+  10.3 "Summed over pairs it cannot address a position; addressing needs more words than keys" (7.5). Objection:
+       it leaned on four preprints I did not read and on a rule (b about 2 ln N / ln(pi n)) fitted to random
+       phases and not measured beyond b = 2. Replaced by a proof that needs neither. PROVED here: let F be the
+       number of features, (P/b)(2n+1)^b. The unnormalised weight a query q puts on key j is
+       w_j (eps + phi(q).phi(k_j)), so the N x N matrix of weights, one row per query, is a product through F + 1
+       columns and has rank at most F + 1. If for each of N positions some query puts more than half its weight
+       on that position, the matrix of those N rows is strictly diagonally dominant, hence of rank N. So
+       N <= F + 1, for ANY carrier, any positive key weights, any degree and any kernel with F features. At
+       b = 1, P = 32, n = 32 that is at most 2,081 positions, and the measured share (0.047% at 4,096 keys) is
+       far below even that. The rule for b stays a heuristic and is marked so. HOLDS, on better ground.
+       What does NOT hold up: "it is a far field or a prior" (7.5) is a use I asserted. Nothing measures it,
+       and the one measurement there is (R-055: the toroidal page score within 0.001 of mean plus variance on
+       the frozen model) found no gain. There is today no measured use of this operator. That weighs on 10.5.
+  10.4 "RoPE's ladder addresses, TPPE as coded does not" (6 B-P4, 7.6). RETRACTED. Part B changed three things at
+       once between the two carriers: the top rate (1 rad a position against 0.1 and 0.05), the ladder (1e7 over
+       32 steps against 1e4 over 16) and the recurrence. Control, one change at a time (MEASURED, post hoc,
+       evidence/d2-attention/linux-x86_64/toroidal_accum_carrier_control.txt): RoPE slowed to 0.1 rad a position
+       does as badly as TPPE (share under the product 0.07 at n = 4, 0.20 at n = 32, the same 18, 8, 4, 2
+       near-ties); TPPE's phases times 10 do BETTER than RoPE (0.77 at n = 4, 1.00 from n = 16, no near-ties).
+       The whole difference was the top rate against the kernel's width. And a second finding, exact: TPPE as
+       coded is a linear carrier. Its lock term is sin(fast - 2 slow); with rates 0.1 and 0.05, zero drives and
+       a start at (0, 0) that argument is exactly 0 at every step (checked over 200,000 steps: the largest
+       |sin| is 0.0), so the recurrence never acts, and the "lin" arm (the same rates with no recurrence at all)
+       equals the "tppe" arm to every printed digit. The source (Rust-TS-Tokio-Inference-Engine
+       native/rt/rt_position.cpp, READ) has drive terms that would move it off that fixed point; the copy used
+       here and in tppe_swap.py sets them to zero. So neither this simulation nor R-055 exercised the torus
+       dynamics: both compared two linear rotary codes of different rate and ladder. What stands: how finely a
+       position can be told apart is set by the top rate against the bump's width, about sqrt(2/n) rad.
+       TPPE with its drives on is UNTESTED, here and on the frozen model.
+  10.5 "Fold into block.rs and re-pin the certified words" (7.2 to 7.4). NOT SETTLED. The arithmetic choice
+       survives 10.2. The decision to spend a build and move a certified digest does not follow from it alone:
+       by 10.1 the fault is a corner, and by 10.3 the operator has no measured use yet. Alternatives I did not
+       weigh in part 7: (a) leave the words pinned and make main's accumulator refuse where its own bound cannot
+       be kept (a guard, no new arithmetic); (b) decide nothing about kernel.rs until a test shows what the
+       operator is for (TAK-3 first), since that test would run on the exact state anyway. Open, for the owner.
+  10.6 "209 to 214 can be rebased onto main today" (9.2). RETRACTED. They are a chain, each based on the one
+       before (READ from the pull requests, 2026-12-24), and they share files with 208: ONE_MIND.md, README.md
+       and FRONTIER.md throughout, crates/om-torus/src/lib.rs (210, 212) and scripts/checks/crate_limits.toml
+       (210, 212, 213). None uses the block code, which is all I had checked. A rebase was not tried and would
+       need those files redone. 9.1 (208's finding F4 blocks the freeze of its test, not a merge) is the
+       review's own sentence and stands as a quotation, not as my judgement of 208.
+  10.7 Method. (i) The predictions were committed before the run (5b6f887); the SCRIPT was not, it was committed
+       with its results, so nobody can check that it was not adjusted after a first look. It was not, and that
+       is my word only. (ii) A-P1 was not blind (said in part 5). (iii) The small-weight test could not fail
+       (no reversal query): a broken test, mine. (iv) One seed, three degrees, 16 queries a cell. (v) The same
+       author wrote the predictions, the script, the verdicts and this audit. (vi) Part 3's literature: four
+       preprints not read, three sources read as abstracts or search passages; no claim in part 10 rests on
+       them now. (vii) Two retractions in one audit (10.4, 10.6) came from claims made on one quick check each;
+       the summary sent to the owner stated both as findings. That is the pattern to distrust in parts 7 to 9.
