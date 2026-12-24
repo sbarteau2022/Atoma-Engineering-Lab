@@ -71,7 +71,10 @@ fn a_jailed_shell_writes_its_workspace_and_cannot_write_beside_it() {
         JAIL_NOTE.ends_with("can change files only there and under $TMPDIR; it can read the system's programs and libraries, and nothing else on the machine."),
         "{JAIL_NOTE}"
     );
-    assert_eq!(INTERNET_NOTE, " Commands can use the internet.");
+    assert_eq!(
+        INTERNET_NOTE,
+        " Commands can use the internet; if a connection fails, say so when you finish."
+    );
     assert!(
         OFFLINE_NOTE.contains("have no network")
             && OFFLINE_NOTE.ends_with("was started with --offline-shell, which closes it."),
@@ -351,7 +354,8 @@ fn the_jail_flags_are_refused_where_they_cannot_hold() {
     let dir = TempDir::new("jail-flags");
     let task = task_file(&dir);
     let peer = Peer::start(&["finish-call"]);
-    let cases: [(&[&str], &str); 6] = [
+    let no_shell = "--no-builtin-tools and --unjailed-shell/";
+    let cases: [(&[&str], &str); 8] = [
         (
             &["--unjailed-shell", "--shell-read", "/usr"],
             "--unjailed-shell and --shell-read/--shell-write",
@@ -375,6 +379,14 @@ fn the_jail_flags_are_refused_where_they_cannot_hold() {
         (
             &["--shell-write", "/no/such/om-jail/dir"],
             "a path the jail grants does not exist",
+        ),
+        (
+            &["--no-builtin-tools", "--text-yields", "--offline-shell"],
+            no_shell,
+        ),
+        (
+            &["--no-builtin-tools", "--text-yields", "--shell-env", "PWD"],
+            no_shell,
         ),
     ];
     for (i, (flags, want)) in cases.iter().enumerate() {
@@ -411,11 +423,11 @@ fn record_with(
 
 /// `--shell-env` (HARDEN-1, 2026-12-24): a command has the variable the
 /// operator named and no other of om-loop's own, under the shell and under
-/// a work plan alike; the record holds its name and never its value; and a
+/// a work plan alike; `run.txt` holds its name and never its value; and a
 /// run that has the internet on a machine that names a proxy says when the
 /// commands were not told of it.
 #[test]
-fn a_command_gets_the_variables_the_run_names_and_the_record_gets_no_value() {
+fn a_command_gets_the_variables_the_run_names_and_run_txt_gets_no_value() {
     let dir = TempDir::new("shell-env");
     let task = task_file(&dir);
     let script = "call\tc1\tshell\t{\"script\":\"env > env\"}";
@@ -424,12 +436,13 @@ fn a_command_gets_the_variables_the_run_names_and_the_record_gets_no_value() {
     // The variables set, the options given, whether the command then has the
     // proxy's, and whether the run says that it does not.
     type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str], bool, bool);
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         (&held[..1], &[], false, false),
         (&held, &[], false, true),
         (&held, &["--shell-env", "https_proxy"], true, false),
         (&held, &["--offline-shell"], false, false),
         (&held, &["--jail-v1-shell"], false, false),
+        (&held, &["--unjailed-shell"], false, false),
     ];
     for (i, (set, flags, given, warned)) in cases.iter().enumerate() {
         let peer = Peer::start(&[script, "finish-call"]);
@@ -468,17 +481,42 @@ fn a_command_gets_the_variables_the_run_names_and_the_record_gets_no_value() {
     assert!(told.contains(proxy.1), "{told}");
     assert!(!told.contains("OM_T_OTHER"), "{told}");
 
-    // A variable that holds the run's own key is refused, and so is one
-    // that is not set, before anything is written.
+    // A variable that holds a key of the run is refused, by each option that
+    // names one, and so is one that is not set, before anything is written.
     let dead = dead_base();
+    let sha = "0".repeat(64);
+    let library = [
+        "--library",
+        "https://127.0.0.1:1",
+        "--library-collection",
+        "c",
+    ];
+    let mcp = ["--mcp-server", "/bin/true", "--mcp-server-sha256", &sha];
+    let mcp_key = ["--mcp-tool", "t", "--mcp-env-from", "K=OM_T_OTHER"];
+    let give = ["--shell-env", "OM_T_OTHER"];
+    let by_library = [&library[..], &["--key-env", "OM_T_OTHER"], &give].concat();
+    let by_mcp = [&mcp[..], &mcp_key, &give].concat();
+    let no_command = [&["--no-executor"][..], &give].concat();
     for (flags, wants) in [
         (
             &["--api-key-env", "OM_T_OTHER", "--shell-env", "OM_T_OTHER"][..],
             "--shell-env OM_T_OTHER: the variable holds a key of this run",
         ),
         (
+            &by_library,
+            "--shell-env OM_T_OTHER: the variable holds a key of this run",
+        ),
+        (
+            &by_mcp,
+            "--shell-env OM_T_OTHER: the variable holds a key of this run",
+        ),
+        (
+            &no_command,
+            "--shell-env gives the run's commands a variable, and --no-executor",
+        ),
+        (
             &["--shell-env", "OM_T_ABSENT"],
-            "--shell-env OM_T_ABSENT: the variable is not set",
+            "--shell-env, number 1: no variable of that name",
         ),
         (
             &["--shell-env", "OM_T_OTHER=other-4712"],
@@ -493,4 +531,16 @@ fn a_command_gets_the_variables_the_run_names_and_the_record_gets_no_value() {
         assert!(!stderr.contains("other-4712"), "{flags:?}: {stderr}");
         assert!(!out.exists(), "{flags:?}");
     }
+
+    // A proxy's address is no key: the server and the commands may both
+    // need it. The run ends at the server's digest, past this rule.
+    let proxies = ["--mcp-tool", "t", "--mcp-env-from", "P=https_proxy"];
+    let both = [&mcp[..], &proxies, &["--shell-env", "https_proxy"]].concat();
+    let result = record_with(&dead, &dir.path().join("both"), &task, &held, &both);
+    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+    assert!(!result.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("sha256") && !stderr.contains("--shell-env"),
+        "{stderr}"
+    );
 }

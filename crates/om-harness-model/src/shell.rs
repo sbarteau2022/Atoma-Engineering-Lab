@@ -33,8 +33,10 @@
 //! capabilities. From 2026-12-24 the commands of this tool, of a work plan
 //! and of a kit tool run in om-jail's second jail ([`JailChoice`]): no
 //! device node, no capability, and of the network the internet only.
-//! `--offline-shell` closes the network too: for a run whose files must not
-//! leave the machine. The start line and `run.txt` name the option.
+//! `--offline-shell` closes the network for them too. It covers these
+//! commands and no other part of a run: the gate's command and the MCP
+//! server have no jail, and the model's requests go to its endpoint. The
+//! start line and `run.txt` name the option.
 //!
 //! The internet is open unless the option is given. It was first built the
 //! other way round, closed unless an option opened it; the owner decided on
@@ -48,7 +50,10 @@
 //! machine's own network ports.
 //!
 //! `--shell-env VAR` hands the commands one variable of om-loop's own
-//! environment ([`passed`]); without it they have `PATH` and `$TMPDIR`. A
+//! environment ([`passed`]); without it they have `PATH` and `$TMPDIR`. No
+//! line of `run.txt` or of the start holds a value, but a command can print
+//! its environment, and what a command prints is in the transcript and goes
+//! to the model. A
 //! machine that reaches the internet through a proxy names it in a variable,
 //! so its operator gives that name once; [`proxy_line`] says so when it is
 //! missing. It is not passed by itself: a proxy's address can hold a
@@ -86,7 +91,8 @@ pub const JAIL_NOTE: &str = " The script starts in the scratch directory and can
 /// distrust what it reads: words to that effect did not hold the one model
 /// measured (Qwen3.5-0.8B obeyed an order in untrusted text in 80 of 80
 /// prompts with the text marked, packet GUARD-1), so none is claimed here.
-pub const INTERNET_NOTE: &str = " Commands can use the internet.";
+pub const INTERNET_NOTE: &str =
+    " Commands can use the internet; if a connection fails, say so when you finish.";
 
 /// Appended in the same places when the network is closed. It names the
 /// run's option so that the model's last answer can tell the operator what
@@ -162,7 +168,7 @@ impl JailChoice {
 }
 
 /// The variables that name a proxy, in the order tools commonly ask.
-const PROXIES: [&str; 6] = [
+pub const PROXIES: [&str; 6] = [
     "https_proxy",
     "HTTPS_PROXY",
     "http_proxy",
@@ -176,10 +182,12 @@ pub type Variables = Vec<(Vec<u8>, Vec<u8>)>;
 
 /// `--shell-env VAR`, each once: the variables with their values, as
 /// `read` gives them. `credentials` are the variables the run names as its
-/// own keys. Refused, before anything is written: text that is no name (it
-/// is not said back, since who writes `VAR=VALUE` here has written the
-/// value), a name twice, the two variables the harness sets, a variable
-/// that holds one of the run's keys, and one that is not set.
+/// own keys. Refused, before anything is written: text that is no name
+/// (letters, digits and `_`, no digit first), a name twice, the variables
+/// the harness sets, a variable that is one of the run's keys or holds the
+/// same value, and one that is not set. Text that is no name, and a name
+/// that is not set, are not said back: who writes `VAR=VALUE` or `$VAR`
+/// here has written the value.
 pub fn passed(
     names: &[String],
     credentials: &[&str],
@@ -187,15 +195,17 @@ pub fn passed(
 ) -> Result<Variables, String> {
     let mut out = Variables::new();
     for name in names {
-        if name.is_empty() || name.contains(['=', '\0']) {
+        let begins = |c: char| c.is_ascii_alphabetic() || c == '_';
+        if !name.starts_with(begins) || !name.chars().all(|c| begins(c) || c.is_ascii_digit()) {
             return Err(
                 "--shell-env needs the name of one of om-loop's own variables, and no value"
                     .to_string(),
             );
         }
-        if ["PATH", "TMPDIR"].contains(&name.as_str()) {
+        // The jail's, the shell's and a work plan's own.
+        if ["PATH", "TMPDIR", "WORK"].contains(&name.as_str()) || name.starts_with("ARG_") {
             return Err(format!(
-                "--shell-env {name}: the harness sets {name} for the run's commands"
+                "--shell-env {name}: the harness keeps this name for what it sets itself"
             ));
         }
         if credentials.contains(&name.as_str()) {
@@ -207,8 +217,18 @@ pub fn passed(
             return Err(format!("--shell-env {name} is given twice"));
         }
         let value = read(name).ok_or_else(|| {
-            format!("--shell-env {name}: the variable is not set in om-loop's own environment")
+            format!(
+                "--shell-env, number {}: no variable of that name ({} characters) is set in om-loop's own environment",
+                out.len() + 1,
+                name.len()
+            )
         })?;
+        let same = |key: &&&str| !value.is_empty() && read(key).as_ref() == Some(&value);
+        if let Some(key) = credentials.iter().find(same) {
+            return Err(format!(
+                "--shell-env {name}: it holds the same value as {key}, a key of this run, and a command that has it can spend it"
+            ));
+        }
         out.push((name.clone().into_bytes(), value.into_vec()));
     }
     Ok(out)
@@ -284,7 +304,9 @@ mod tests {
     fn only_a_named_variable_that_is_set_and_is_no_key_reaches_the_commands() {
         let read = |name: &str| match name {
             "https_proxy" => Some(OsString::from("http://user:secret@127.0.0.1:1")),
-            "KEY" | "LIBRARY_KEY" | "PATH" | "TMPDIR" => Some(OsString::from("held")),
+            "KEY" | "ALSO_KEY" => Some(OsString::from("held-secret")),
+            "LIBRARY_KEY" | "EMPTY" => Some(OsString::new()),
+            "PATH" | "TMPDIR" | "WORK" | "ARG_who" => Some(OsString::from("held")),
             _ => None,
         };
         let keys = ["KEY", "LIBRARY_KEY"];
@@ -296,6 +318,11 @@ mod tests {
                 b"http://user:secret@127.0.0.1:1".to_vec()
             )])
         );
+        // An empty key is no key, so an empty variable is not one either.
+        assert_eq!(
+            passed(&names(&["EMPTY"]), &keys, read),
+            Ok(vec![(b"EMPTY".to_vec(), Vec::new())])
+        );
         for (given, says) in [
             (
                 &["KEY"][..],
@@ -305,15 +332,28 @@ mod tests {
                 &["LIBRARY_KEY"],
                 "--shell-env LIBRARY_KEY: the variable holds a key",
             ),
-            (&["PATH"], "--shell-env PATH: the harness sets PATH"),
-            (&["TMPDIR"], "--shell-env TMPDIR: the harness sets TMPDIR"),
-            (&["ABSENT"], "--shell-env ABSENT: the variable is not set"),
+            (
+                &["ALSO_KEY"],
+                "--shell-env ALSO_KEY: it holds the same value as KEY, a key of this run",
+            ),
+            (&["PATH"], "--shell-env PATH: the harness keeps this name"),
+            (&["TMPDIR"], "--shell-env TMPDIR: the harness keeps"),
+            (&["WORK"], "--shell-env WORK: the harness keeps"),
+            (&["ARG_who"], "--shell-env ARG_who: the harness keeps"),
+            // What `--shell-env $KEY` gives, for a key of letters alone.
+            (
+                &["https_proxy", "allsecret"],
+                "--shell-env, number 2: no variable of that name (9 characters) is set",
+            ),
             (
                 &["https_proxy", "https_proxy"],
                 "--shell-env https_proxy is given twice",
             ),
             (&[""], "--shell-env needs the name"),
             (&["TOKEN=secret"], "--shell-env needs the name"),
+            (&["sk-secret"], "--shell-env needs the name"),
+            (&["http://user:secret@host:1"], "--shell-env needs the name"),
+            (&["1secret"], "--shell-env needs the name"),
         ] {
             let why = passed(&names(given), &keys, read).unwrap_err();
             assert!(why.starts_with(says), "{given:?}: {why}");

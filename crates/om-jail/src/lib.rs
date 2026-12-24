@@ -489,9 +489,9 @@ impl Jail {
     /// paths, the system directories that exist, then the devices: all of
     /// `/dev` in the first jail, the [`DEVICE_FILES`] in the second, where
     /// no rule grants making a device node, and last, with the internet
-    /// open, the file `/etc/resolv.conf` leads to. Rights a path
-    /// cannot carry (a directory right on a file) or the kernel does not
-    /// handle are masked off.
+    /// open, the file `/etc/resolv.conf` leads to where the system
+    /// directories do not hold it. Rights a path cannot carry (a directory
+    /// right on a file) or the kernel does not handle are masked off.
     pub fn rules(&self, working_dir: &Path) -> Vec<(PathBuf, u64)> {
         let handled = self.handled();
         let full = match self.second {
@@ -521,7 +521,7 @@ impl Jail {
             ),
         }
         if self.second == Some(Network::Internet) {
-            rules.extend(resolver_file(Path::new(RESOLVER)).map(|p| (p, READ)));
+            rules.extend(resolver_file(Path::new(RESOLVER)).map(|p| (p, access::READ_FILE)));
         }
         rules
             .into_iter()
@@ -1560,7 +1560,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("om-jail-resolver-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("run/there")).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();
-        let file = dir.join("run/stub-resolv.conf");
+        let file = dir.join("run/resolv.conf");
         std::fs::write(&file, "nameserver 127.0.0.53\n").unwrap();
         let link = |name: &str, to: &Path| {
             let at = dir.join(name);
@@ -1578,5 +1578,33 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The rules of the two networks differ in that one file, and it is the
+    /// internet's. Shown only where `/etc/resolv.conf` is such a link.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_resolver_file_is_a_rule_of_the_open_network_alone() {
+        let rules = |network| {
+            Jail::new(Vec::new(), Vec::new())
+                .and_then(|jail| jail.second(network))
+                .unwrap()
+                .rules(Path::new("/tmp"))
+        };
+        let (open, closed) = (rules(Network::Internet), rules(Network::Closed));
+        let file = resolver_file(Path::new(RESOLVER));
+        if file.is_none() {
+            println!(
+                "NOT CHECKED (machine): {RESOLVER} leads to no file outside the system directories"
+            );
+        }
+        let more: Vec<_> = open.iter().filter(|r| !closed.contains(r)).collect();
+        assert_eq!(
+            more,
+            file.map(|f| (f, access::READ_FILE))
+                .iter()
+                .collect::<Vec<_>>()
+        );
+        assert!(closed.iter().all(|r| open.contains(r)));
     }
 }

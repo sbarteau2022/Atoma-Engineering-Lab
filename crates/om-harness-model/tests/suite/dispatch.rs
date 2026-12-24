@@ -1608,7 +1608,7 @@ fn a_template_that_gives_the_executor_label_is_refused_before_any_copy() {
 /// its children. The same template under each header: a version 1 dispatch,
 /// registered before the second jail, starts its children with the option
 /// for the jail of 2026-12-23 and records it among their arguments; a
-/// version 2 dispatch runs them in the second jail with the network closed.
+/// version 2 dispatch runs them in the second jail with the internet open.
 /// The approach digests of the two differ, and both records verify.
 #[test]
 fn a_template_s_version_is_the_jail_its_children_run_in() {

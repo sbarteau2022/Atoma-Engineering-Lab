@@ -330,7 +330,9 @@ const USAGE: &str =
                   ID with --context-window (the positions the upstream takes,
                   stated by the operator; a harness opens no run without
                   one). --api-key-env names the environment variable that holds
-                  the bearer token; the token is read once and written nowhere.
+                  the upstream's key; it is read once and written nowhere, and
+                  with it the relay needs --auth-token-env and --auth-log, or
+                  --unauthenticated-listen, on loopback too.
                   --timeout-seconds bounds one whole exchange (default 600).
                   An https URL needs a build
                   with the cargo feature upstream-tls; HTTPS_PROXY and
@@ -545,8 +547,10 @@ fn check_listen(listen: SocketAddr, token: bool, waived: bool) -> Result<(), Str
 /// of this machine reaches a loopback listener, and the commands of an
 /// agent's run do since its jail has the internet open (2026-12-24): what
 /// they post spends the operator's key and adds exchanges that no transcript
-/// of a run holds. A relay with no key and a replay spend nothing and stay
-/// as they were.
+/// of a run holds. A relay with no key of its own and a replay stay as they
+/// were. That is not the same as spending nothing: where the way to the
+/// upstream is a proxy that signs what it passes on, a relay with no key
+/// spends the proxy's, and this check does not see it.
 fn check_key_holder(holds_key: bool, auth: &AuthArgs) -> Result<(), String> {
     if !holds_key || auth.token_env.is_some() || auth.unauthenticated_listen {
         return Ok(());

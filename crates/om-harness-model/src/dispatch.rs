@@ -3379,6 +3379,15 @@ mod tests {
                 parse_template(format!("om-loop dispatch template v2\n{args}").as_bytes()).unwrap();
             assert_eq!(t.child_args(), [option]);
         }
+
+        // A variable's name is about no jail, so either version takes it.
+        let args = "wall-seconds 30\narg --shell-env\narg https_proxy\ntask a 2\nhi\n";
+        let given = ["--shell-env", "https_proxy"];
+        let one = parse_template(&tpl(args)).unwrap().child_args();
+        assert_eq!(one[..2], given, "{one:?}");
+        let two = format!("om-loop dispatch template v2\n{args}");
+        let two = parse_template(two.as_bytes()).unwrap().child_args();
+        assert_eq!(two, given);
     }
 
     #[test]

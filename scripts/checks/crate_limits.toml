@@ -49,9 +49,11 @@ src_lines = 1900
 dependents = ["om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
 
 # Packet HARDEN-1 (ONE_MIND.md §8.4.48) took it from 2500 to 3100 lines while the folder rule stood in it. The rule left
-# for om-private, a crate of the base, and the limit follows the crate down: 1993 lines.
+# for om-private, a crate of the base, and the limit follows the crate down: 1993 lines. From 2100 to 2250 on
+# 2026-12-24, when the internet became the default: the second filter, the rule for the file /etc/resolv.conf leads to
+# and their unit tests. 2125 lines, a quarter of them comment.
 [om-jail]
-src_lines = 2100
+src_lines = 2250
 dependents = ["om-harness", "om-harness-model"]
 
 [om-json]

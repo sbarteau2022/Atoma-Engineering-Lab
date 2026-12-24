@@ -21,8 +21,9 @@
 //!
 //! From 2026-12-24 the internet is open by default (the owner's decision) and
 //! the machine's own services are not: with [`Network::Internet`] a command
-//! makes IPv4 and IPv6 sockets and no other, and what the closed network
-//! refused of socket pairs and io_uring is refused under both.
+//! makes IPv4 and IPv6 sockets, the kernel's routing socket and no other, and
+//! what the closed network refused of socket pairs and io_uring is refused
+//! under both.
 //!
 //! A case this run cannot make says so on standard error in one form,
 //! `NOT CHECKED (kind): ...`, so that a green run is not read as that case
@@ -769,7 +770,8 @@ fn a_service_of_this_machine_is_not_reached_by_its_socket() {
     listener.set_nonblocking(true).unwrap();
     fs::write(
         root.join("work").join("ask.py"),
-        "import socket\ns = socket.socket(socket.AF_UNIX)\ns.connect(\"../service.sock\")\n\
+        "import socket\ns = socket.socket(socket.AF_UNIX)\ns.settimeout(5)\n\
+         s.connect(\"../service.sock\")\n\
          print(s.recv(5).decode())\n",
     )
     .unwrap();

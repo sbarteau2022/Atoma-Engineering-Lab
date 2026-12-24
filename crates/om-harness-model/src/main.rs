@@ -45,8 +45,8 @@
 //! `TASKFILE` is the task text (UTF-8), message 1 of the run. With no plan
 //! option the plan this recorder builds is fixed and small: the tool
 //! `finish` and one tool, `shell`, which runs
-//! `/bin/bash -o pipefail -c <script>` (`om_harness_model::shell` says why) with an empty environment but
-//! `PATH` in a scratch directory (`DIR/work`). It is confined in two layers
+//! `/bin/bash -o pipefail -c <script>` (`om_harness_model::shell` says why) with only `PATH`, `TMPDIR`
+//! and what `--shell-env` names set, in a scratch directory (`DIR/work`). It is confined in two layers
 //! (finding H-05; `executor_lines` says each, and `run.txt` states both), so
 //! run the recorder only where a model with such a shell is acceptable. The token
 //! ceiling must be stated, a number or explicitly unlimited (C50 b). The
@@ -1217,8 +1217,8 @@ fn usage(why: &str) -> ExitCode {
          --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte but for the shell tool\n  \
          --pre-pipefail-shell       the shell tool of before, /bin/sh -c: a check piped into another command reads as a pass\n  \
          --unjailed-shell           the shell of before 2026-12-23: not confined to the run's workspace, with the system message and description of before\n  \
-         --offline-shell            the jail's commands have no network at all, for a run whose files must not leave the machine; without it they have the internet, and not this machine's own services that listen on a named socket\n  \
-         --shell-env VAR            the run's commands also get om-loop's own variable VAR (repeatable; they have PATH and TMPDIR); the name is recorded, the value never. On a machine behind a proxy: --shell-env https_proxy\n  \
+         --offline-shell            the shell, a work plan's steps and a kit's tools have no network at all (the command of --gate and the MCP server keep theirs); without it they have the internet, and not this machine's own services that listen on a named socket\n  \
+         --shell-env VAR            the run's commands also get om-loop's own variable VAR (repeatable; they have PATH and TMPDIR); run.txt holds the name and not the value, but what a command prints is recorded. On a machine behind a proxy: --shell-env https_proxy\n  \
          --jail-v1-shell            the jail of 2026-12-23, with the plan and the executor identity of then: the network open, every device of /dev, and the capabilities of the user who started the run (for an experiment registered under it)\n  \
          --unsupervised-shell       a shell call ends only the shell's own process, as before 2026-12-23: what the script started may outlive the call\n  \
          --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
@@ -1865,15 +1865,24 @@ fn parse_args() -> Result<Args, String> {
     }
     let shell_jail = shell_jail_of(unjailed_shell, offline_shell, jail_v1_shell)?;
     // The variables that hold a key: the model's, the library's and the
-    // MCP server's. A command is given none of them.
+    // MCP server's. A command is given none of them, nor another variable
+    // with the same value. A proxy's address handed to the server is not
+    // one of them: the commands may need the same.
     let keys: Vec<&str> = [&api_key_env, &library_key_env]
         .into_iter()
         .filter_map(|k| k.as_deref())
         .chain(
             mcp.iter()
-                .flat_map(|m| m.env_from.iter().map(|(_, var)| var.as_str())),
+                .flat_map(|m| m.env_from.iter().map(|(_, var)| var.as_str()))
+                .filter(|var| !shell::PROXIES.contains(var)),
         )
         .collect();
+    if no_executor && !shell_env.is_empty() {
+        return Err(
+            "--shell-env gives the run's commands a variable, and --no-executor gives the run no command"
+                .to_string(),
+        );
+    }
     let shell_env = shell::passed(&shell_env, &keys, |name| std::env::var_os(name))?;
     if unjailed_shell && !(shell_read.is_empty() && shell_write.is_empty()) {
         return Err(
@@ -3133,7 +3142,7 @@ fn grant_lines(args: &Args) -> String {
             .map(|(name, _)| format!("{:?}", String::from_utf8_lossy(name)))
             .collect();
         out.push_str(&format!(
-            "shell-env: [{}] (--shell-env: variables of om-loop's own environment the run's commands have; the values are not recorded)\n",
+            "shell-env: [{}] (--shell-env: variables of om-loop's own environment the run's commands have; their values are not in this file)\n",
             names.join(", ")
         ));
     }

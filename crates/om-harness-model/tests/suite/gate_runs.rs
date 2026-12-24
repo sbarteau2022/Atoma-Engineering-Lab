@@ -138,7 +138,7 @@ fn a_test_command_gate_fails_then_passes_and_replay_never_runs_it() {
         text.contains(&format!(
             "gate: test_command sha256={} program=",
             sha(gate.as_bytes())
-        )) && text.contains("(the plan names the verifier only; this digest is not in the plan)"),
+        )) && text.contains("(the plan names the verifier only; this digest is not in the plan)\ngate-confinement: os=none (the gate's command runs what the model edited with no jail, "),
         "{text}"
     );
     let (plan, log) = read_run(&out);

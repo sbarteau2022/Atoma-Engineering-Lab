@@ -36,8 +36,9 @@ case "$url" in
   *nvidia*) export RL_KEY_PLACEHOLDER='nvapi-placeholder-not-a-key';;
   *) export RL_KEY_PLACEHOLDER='placeholder-not-a-key';;
 esac
-# --unauthenticated-listen: from 2026-12-24 a relay given a key says whom it serves. This one
-# serves the run's own user, the only one the rules checked above leave here, as it did before.
+# --unauthenticated-listen: from 2026-12-24 a relay given a key asks for a token, or says by name
+# that it does not. As before, any program here that reaches the port is served: the rules above
+# hold the run's own user to the loopback, and root and that user are to be the only ones here.
 "$server" relay --listen "127.0.0.1:$port" --edge-threads 2 --upstream-url "$url" \
   --upstream-model "$model" --context-window "$window" --run-dir "$rec" \
   --api-key-env RL_KEY_PLACEHOLDER --unauthenticated-listen --timeout-seconds "${RELAY_TIMEOUT:-300}" 2> "$dir/relay.err" &

@@ -905,3 +905,117 @@ push, without debug information, 2026-12-24, 21:00Z to 21:30Z, as root:
   clippy and tests, om-hosted with tls and edge                 51 passed, 7 ignored (they need a server)
 
 The root directory stood at mode 0755 afterwards. The mlx and c-family builds are CI's.
+
+================================================================================
+Part 11. The internet by default, and a token for a relay that holds a key (2026-12-24)
+================================================================================
+
+The owner's decision of 22:13Z (ONE_MIND.md sections 3.9 and 8.4.48): a run may study and check its
+facts without asking. Earlier parts of this file name the option --networked-shell and a network
+closed by default; that was the code when they were written.
+
+One run by hand, for what no test may depend on (a real website). The built om-loop with a scripted
+model endpoint, as root, the jail of every default run. The one command: fetch
+https://arxiv.org/abs/2604.27202, list /root, print CapEff.
+
+  options                                       page                    /root      CapEff
+  none                                          200, 43,059 bytes       refused    0
+  --shell-env https_proxy                       200, 43,059 bytes       refused    0
+  --offline-shell                               000, 0 bytes            refused    0
+
+This container has a proxy that signs requests for three model providers. The first line did not go
+through it (the command was not told of it). Whether requests that go past the proxy are signed
+somewhere else was not established. In the course of the work the builder also sent a few requests
+past the proxy by hand (model lists and empty posts to two providers, with no key and no project
+data), which the container's rules do not allow; no result here rests on them.
+
+Planted faults: one at a time, in three copies with build folders of their own, run as root. N1 to
+N17 stand in om-jail and were run against its tests and the executor's; N13 and N14 in a mount
+namespace whose /etc/resolv.conf is a link out of /etc, which this machine does not have. N18 to N43
+stand in om-harness-model (its unit tests and the suite's shell, work, kit, dispatch, coordination,
+text-yield and folder tests), N44 to N49 in om-server (its binary's tests, auth and relay). The last
+column is how many tests failed.
+
+  N1    every other socket family opened too                          3
+  N2    every netlink protocol opened                                 2
+  N3    no IPv6                                                       2
+  N4    no IPv4                                                       3
+  N5    no routing socket                                             2
+  N6    io_uring allowed                                              2
+  N7    a datagram pair allowed                                       2
+  N8    the pair's family not read                                    2
+  N9    the two filters swapped                                       2
+  N10   the closed network gets the open filter                       2
+  N11   the two names swapped                                         2
+  N12   the open network has no name                                  2
+  N13   the resolver file under the closed network too                1
+  N14   no resolver file                                              1
+  N15   the resolver rule follows to a directory                      1
+  N16   the resolver rule repeats what is granted                     1
+  N17   the jail does not say its network                             1
+  N18   the default is offline                                        8
+  N19   --offline-shell leaves the internet open                      4
+  N20   --jail-v1-shell gives the second jail                         7
+  N21   the two notes to the model swapped                            3
+  N22   the model is not told of the internet                         3
+  N23   the record calls the closed network open                      1
+  N24   --shell-env takes NAME=VALUE for a name                       2
+  N25   --shell-env may replace PATH                                  1
+  N26   --shell-env may name a key of the run                         3
+  N27   --shell-env twice is taken                                    1
+  N28   a variable that is not set is passed over                     2
+  N29   the proxy line in an offline run                              2
+  N30   the proxy line although the variable was passed               2
+  N31   no proxy line                                                 1
+  N32   the proxy line of an unjailed run                             0, then 1
+  N33   the record holds the values                                   1
+  N34   the variables reach no command                                1
+  N35   the model's key may be passed                                 1
+  N36   the library's key may be passed                               0, then 1
+  N37   an MCP server's secret may be passed                          1
+  N38   --shell-env beside --no-builtin-tools                         0, then 1
+  N39   --offline-shell beside --no-builtin-tools                     0, then 1
+  N40   no option means offline                                       8
+  N41   a version 1 template may give --offline-shell                 2
+  N42   a template may not give --shell-env                           0, then 1
+  N43   the start says nothing of the proxy                           1
+  N44   the relay does not look                                       2
+  N45   the named waiver does not count                               18
+  N46   a relay without a key is asked too                            13
+  N47   a token does not count                                        3
+  N48   the key is not looked at                                      2
+  N49   the refusal names no way out                                  1
+
+Forty-four were caught at first. The five that were not had no test for their case; each has one now,
+and the second number is with it. In the first pass N1 hung a test in place of failing it (a service
+of the test waited for a client the fault had let through); the test now gives up after 5 seconds, and
+N1 to N17 were run again from the start with that.
+
+Three readers who had not built the change then read it, for correctness and not as an attack on the
+jail: 39 points, 14 medium, 18 low, 7 notes (J-16 and J-17 in ONE_MIND.md section 8.4.48). Faults on
+the fixes, against the same tests of om-harness-model and the suite's gate tests:
+
+  N50   any text without = is a name                                  1
+  N51   --shell-env may give WORK                                     1
+  N52   --shell-env may give ARG_name                                 1
+  N53   a variable with a key's value may be passed                   1
+  N54   an empty key refuses an empty variable                        1
+  N55   a name that is not set is said back                           2
+  N56   a proxy handed to the MCP server counts as a key              1
+  N57   --shell-env beside --no-executor                              1
+  N58   the record does not say that the gate has no jail             1
+
+Tests on that code, merged with main at 368e2263, 2026-12-24 (x86_64, kernel 6.18), passed tests:
+
+                                         root    ordinary user    uid 0 without capabilities
+  om-jail                                  31               31                            31
+  om-private                               30               30                   (before the merge)
+  om-harness                              650              650
+  om-harness-model                        353              353    (3 ignored: 2 need a real endpoint, 1 is a child process)
+  om-server                               335              335    (12 ignored: 10 need a tokenizer's files, 2 belong to other scripts)
+  om-server, relay, with upstream-tls      21
+  om-harness-mcp and om-seal              140 and 6
+
+None failed. The root step (scripts/ci/root_tests.sh) here: 8 programs, 111 tests, 16 cases listed as
+not shown (14 of kind root, 2 of kind machine: no terminal device, no linked /etc/resolv.conf), 6.0 s.
+The root directory stood at mode 0755 afterwards.
