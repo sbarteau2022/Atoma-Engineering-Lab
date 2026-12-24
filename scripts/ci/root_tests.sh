@@ -21,9 +21,11 @@
 # listed line but those of kind `root` is also a warning on the run's summary. A listed line is a case this run did
 # not show. What the script cannot see: a test that skips a case and prints nothing.
 #
-# Root here is uid 0 with root's capabilities. In a container started with every capability dropped a root-only
-# case says `NOT CHECKED (machine)`. Where a case also says `(not root)` (om-jail's second jail) this script fails.
-# Where none does (om-harness alone) it ends 0, and the listed line is what says the case was not shown.
+# Root here is uid 0 with root's capabilities. As uid 0 in a container started with every capability dropped the
+# outcome differs by crate (final review, 2026-12-24). om-jail's root-only cases say `NOT CHECKED (machine)` and its
+# second jail says `(not root)`, so this script fails. om-harness alone says `(machine)` and the script ends 0; the
+# listed line is what says the case was not shown. om-server's and om-harness-model's root-only cases are chosen by
+# the uid alone and fail where they hand a file to another account, so the script fails with that test's failure.
 #
 # How. The programs are built by the calling user. Each is then started as root from its crate's directory, as cargo
 # starts it, with nothing on its standard input. The harness suite builds two fixtures with cargo while it runs (the
@@ -39,7 +41,7 @@
 # Usage: scripts/ci/root_tests.sh            every crate above
 #        CRATES='["om-jail"]' scripts/ci/root_tests.sh   only those named (the scope job's JSON list)
 # Exit: 0 passed (or nothing in scope). 1 a test failed, a case was skipped for not being root or for a reason this
-#       script does not know, a line says NOT CHECKED without a kind, a test under a filter was ignored, a filter
+#       script does not know, a line says NOT CHECKED without a kind, a test was ignored, a filter
 #       named no test, a program held or ran no test, cargo built no test program, fewer programs ran than were
 #       built, or sudo was refused. 2 CRATES is not a JSON list of names, or python3 is missing. A build or a
 #       `cargo metadata` that fails ends the script with cargo's own status.
@@ -121,17 +123,19 @@ else
   as_root+=("CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_TARGET_DIR=$target")
   # Root's cargo may still write a lock or a fingerprint. What it wrote is counted and handed back, so that the
   # caller's next build can replace it; in the exit trap, so that a failed or cancelled run does it too. A `find`
-  # that ends with an error (an entry that went away while it walked) still hands back, and says that it did not
-  # count. What is said is what happened: handed back only once `chown` ended well.
+  # that ends with an error (an entry that went away while it walked, or a look that was refused) still hands back,
+  # and says only that nothing could be counted: whether root wrote anything is not known then. What is said is
+  # what happened: handed back only once `chown` ended well.
   hand_back() {
-    local wrote
+    local said
     [ -d "$target" ] || return 0
-    wrote="$(sudo -n find "$target" -user 0 2>/dev/null | wc -l) files" || wrote="files it could not count"
-    if [ "$wrote" != "0 files" ]; then
+    said="root wrote $(sudo -n find "$target" -user 0 2>/dev/null | wc -l) files under $target" \
+      || said="what root wrote under $target could not be counted (find failed)"
+    if [ "$said" != "root wrote 0 files under $target" ]; then
       if sudo -n chown -R "$(id -u):$(id -g)" "$target"; then
-        echo "root_tests: root wrote $wrote under $target; handed back to $(id -un)"
+        echo "root_tests: $said; handed back to $(id -un)"
       else
-        echo "root_tests: root wrote $wrote under $target; could NOT hand them back to $(id -un): remove root's files there by hand"
+        echo "root_tests: $said; could NOT hand it back to $(id -un): remove root's files there by hand"
       fi
     fi
   }

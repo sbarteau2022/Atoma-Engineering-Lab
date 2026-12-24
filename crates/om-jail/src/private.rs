@@ -90,7 +90,9 @@ fn plain(path: &Path) -> PathBuf {
 /// umask, whatever the umask allows). Standing, it must be a directory (a
 /// link is refused, not followed), belong to this process's user, carry no
 /// sticky bit and not be the root directory, which stands above every
-/// account's files; any right of group or others is then taken away. A
+/// account's files; any right of group or others is then taken away. One
+/// its owner cannot open is left as it is, and refused if group or others
+/// have a right on it: giving an owner's rights back is [`keep_again`]'s. A
 /// directory this call made and then has to refuse is removed again; the
 /// directories it made above that one stay (empty, and for their owner
 /// alone to write). A link on the way is followed as the system follows it,
@@ -130,7 +132,13 @@ pub fn would_keep(dir: &Path) -> Result<Kept, String> {
 /// itself is closed, also when its owner could not open it. It comes first
 /// where nothing stands at the name: there is nothing of this process's to
 /// close, and nothing is made. Refused too, and never closed: the root
-/// directory.
+/// directory. Two refusals leave the directory as it is, open if a command
+/// opened it, and the caller has to say so (final review, 2026-12-24). Its
+/// owner cannot enter a directory above it (`chmod 777 .; chmod 077 ..`):
+/// the name cannot be looked at. And its owner cannot open it where no
+/// descriptor can be had without a right to read (a system that is not
+/// Linux, or no `/proc`) while another account can change a directory
+/// above it: there the mode would be set by name, and a name can be a link.
 pub fn keep_again(dir: &Path) -> Result<Kept, String> {
     imp::keep(&plain(dir), true, false)
 }
@@ -490,7 +498,7 @@ mod imp {
             }
             Err(e) => return Err(say("cannot look at the name", &e)),
         };
-        let kept = closed(dir, made, again, look, &say);
+        let kept = closed(dir, made, again, look, &reason, &say);
         if made && kept.is_err() {
             // Second review, SP-11: a directory this call made and has to
             // refuse is empty and is taken away again. The directories the
@@ -506,12 +514,14 @@ mod imp {
     /// The part of [`keep`] that answers on the directory itself. One
     /// descriptor, opened without following a link, answers every question
     /// and takes the change of mode: what is checked is what is changed,
-    /// whatever happens to the name meanwhile.
+    /// whatever happens to the name meanwhile. `above` is what the rule on
+    /// the directories above answered, in its own words.
     fn closed(
         dir: &Path,
         made: bool,
         again: bool,
         look: bool,
+        above: &Result<(), String>,
         say: Say<'_>,
     ) -> Result<Kept, String> {
         let shared = || {
@@ -543,10 +553,12 @@ mod imp {
                     // 077 .`), which also keeps the owner from opening it.
                     // It is given back on a descriptor that needs no right
                     // to read, and then closed first like any other,
-                    // whatever stands above it. Its mode is never set by
-                    // name: a change by name follows a link (reviews of the
-                    // fixes, 2026-12-24).
-                    return on_descriptor(&given_back(dir, say)?, false, true, true, false, say);
+                    // whatever stands above it. Where there is no such
+                    // descriptor its mode is set by name, and only under
+                    // directories no other account can change: a change by
+                    // name follows a link (reviews of the fixes, 2026-12-24).
+                    let handle = given_back(dir, above, say)?;
+                    return on_descriptor(&handle, false, true, true, false, say);
                 }
                 if named.mode() & STICKY != 0 {
                     return Err(shared());
@@ -568,6 +580,11 @@ mod imp {
         let found = handle
             .metadata()
             .map_err(|e| say("cannot read the directory's owner and mode", &e))?;
+        this_account_s(found, say)
+    }
+
+    /// [`its_own`] on what was read of a directory, by descriptor or by name.
+    fn this_account_s(found: std::fs::Metadata, say: Say<'_>) -> Result<std::fs::Metadata, String> {
         if !found.is_dir() {
             return Err(say("the name is not a directory", &"not a directory"));
         }
@@ -602,24 +619,75 @@ mod imp {
     /// read and follows no link (`O_PATH`); the mode is set, and the
     /// directory opened, through that descriptor (`/proc/self/fd`), so the
     /// directory asked is the one changed and no name is followed. Without
-    /// `/proc` nothing is changed and the refusal says so.
+    /// `/proc` the way is [`by_name`]. Each refusal says whether the
+    /// directory was left as it is.
     #[cfg(target_os = "linux")]
-    fn given_back(dir: &Path, say: Say<'_>) -> Result<File, String> {
+    fn given_back(dir: &Path, above: &Result<(), String>, say: Say<'_>) -> Result<File, String> {
+        through("/proc/self/fd", dir, above, say)
+    }
+
+    /// [`given_back`], with the directory that names this process's
+    /// descriptors given, so that a test can take `/proc` away.
+    #[cfg(target_os = "linux")]
+    pub(super) fn through(
+        descriptors: &str,
+        dir: &Path,
+        above: &Result<(), String>,
+        say: Say<'_>,
+    ) -> Result<File, String> {
         let no_right = libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW;
         let mut open = OpenOptions::new();
         let held = open.read(true).custom_flags(no_right).open(dir);
         let held = held.map_err(|e| say("cannot open the directory", &e))?;
         its_own(&held, say)?;
-        let through = format!("/proc/self/fd/{}", std::os::fd::AsRawFd::as_raw_fd(&held));
-        std::fs::set_permissions(&through, Permissions::from_mode(OWNER_ONLY))
-            .and_then(|()| open.custom_flags(libc::O_DIRECTORY).open(&through))
-            .map_err(|e| say("cannot give the directory back to its owner (/proc)", &e))
+        let through = format!("{descriptors}/{}", std::os::fd::AsRawFd::as_raw_fd(&held));
+        match std::fs::set_permissions(&through, Permissions::from_mode(OWNER_ONLY)) {
+            Ok(()) => open
+                .custom_flags(libc::O_DIRECTORY)
+                .open(&through)
+                .map_err(|e| say("its mode is 0700 now, but it cannot be opened", &e)),
+            Err(e) if e.kind() == ErrorKind::NotFound => by_name(dir, above, say),
+            Err(e) => Err(say(
+                "cannot set the directory's mode through /proc/self/fd; it is left as it is",
+                &e,
+            )),
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn given_back(_: &Path, say: Say<'_>) -> Result<File, String> {
-        let why = "its mode is not set by name, which would follow a link; it is left as it is";
-        Err(say("the directory's owner cannot open it", &why))
+    fn given_back(dir: &Path, above: &Result<(), String>, say: Say<'_>) -> Result<File, String> {
+        by_name(dir, above, say)
+    }
+
+    /// [`given_back`] where no descriptor can be had without a right to read
+    /// (a system that is not Linux, or no `/proc`): the mode is set by name.
+    /// A change by name follows a link, so it is made only where no other
+    /// account can change a directory above the name, and after the name was
+    /// looked at once more. Elsewhere the directory is refused and left as
+    /// it is (final review, 2026-12-24: without this way a folder a command
+    /// had opened stayed open on such a system).
+    pub(super) fn by_name(
+        dir: &Path,
+        above: &Result<(), String>,
+        say: Say<'_>,
+    ) -> Result<File, String> {
+        if let Err(why) = above {
+            return Err(say(
+                "the directory's owner cannot open it, and its mode is not set by name under a \
+                 directory another account can change, which could put a link at this name; it \
+                 is left as it is",
+                why,
+            ));
+        }
+        let named = std::fs::symlink_metadata(dir);
+        this_account_s(named.map_err(|e| say("cannot look at the name", &e))?, say)?;
+        std::fs::set_permissions(dir, Permissions::from_mode(OWNER_ONLY)).map_err(|e| {
+            say(
+                "cannot give the directory back to its owner; it is left as it is",
+                &e,
+            )
+        })?;
+        open_directory(dir).map_err(|e| say("cannot open the directory", &e))
     }
 
     /// `changed` says the owner's rights were given back on the way here;
@@ -897,5 +965,102 @@ mod tests {
         // A count that would run past the last id does not wrap.
         assert!(mapped("1 0 18446744073709551615\n", u32::MAX));
         assert!(!mapped("1 0 18446744073709551615\n", 0));
+    }
+
+    /// Final review, 2026-12-24. The two ways to give a directory back to an
+    /// owner who cannot open it, called by themselves: through `keep_again`
+    /// a link or another account's directory at the name is refused before
+    /// either is reached, so only a race would show what they ask.
+    #[test]
+    fn a_directory_is_given_back_only_if_it_is_this_account_s_and_no_link() {
+        use super::imp::by_name;
+        use std::os::unix::fs::{chown, symlink, MetadataExt, PermissionsExt};
+        let say = |what: &str, why: &dyn std::fmt::Display| format!("{what} ({why})");
+        let top = std::env::temp_dir().join(format!("om-private-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir(&top).unwrap();
+        let mode = |at: &std::path::Path| std::fs::metadata(at).unwrap().mode() & 0o7777;
+        let shut = |name: &str| {
+            let dir = top.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o077)).unwrap();
+            dir
+        };
+        let (target, link, other) = (shut("target"), top.join("link"), shut("other"));
+        symlink(&target, &link).unwrap();
+        // An account that is not this one, also when the tests run as 12345.
+        let them = if super::user() == Some(12345) {
+            12346
+        } else {
+            12345
+        };
+        let another = chown(&other, Some(them), Some(them)).is_ok();
+        if !another {
+            let kind = if super::user() == Some(0) {
+                "machine"
+            } else {
+                "not root"
+            };
+            eprintln!(
+                "NOT CHECKED ({kind}): another account's directory is not given back to this \
+                 one. The case needs a directory handed to another account, which root's \
+                 capabilities do (scripts/ci/root_tests.sh)."
+            );
+        }
+        type Way = fn(&std::path::Path, &Result<(), String>) -> Result<std::fs::File, String>;
+        let mut ways: Vec<(&str, Way)> = vec![("by name", |dir, above| {
+            by_name(dir, above, &|what, why| format!("{what} ({why})"))
+        })];
+        #[cfg(target_os = "linux")]
+        ways.extend([
+            (
+                "by descriptor",
+                (|dir, above| {
+                    super::imp::through("/proc/self/fd", dir, above, &|a, b| format!("{a} ({b})"))
+                }) as Way,
+            ),
+            ("without proc", |dir, above| {
+                super::imp::through("/proc/none", dir, above, &|a, b| format!("{a} ({b})"))
+            }),
+        ]);
+        for (way, give) in ways {
+            assert!(give(&link, &Ok(())).is_err(), "{way}: a link was taken");
+            assert_eq!(
+                mode(&target),
+                0o077,
+                "{way}: a link at the name was followed"
+            );
+            if another {
+                let refused = give(&other, &Ok(())).unwrap_err();
+                assert!(refused.contains("another account"), "{way}: {refused}");
+                assert_eq!(mode(&other), 0o077, "{way}: another account's was changed");
+            }
+            let own = shut(way);
+            assert!(give(&own, &Ok(())).is_ok(), "{way}");
+            assert_eq!(mode(&own), 0o700, "{way}");
+        }
+        // By name, only under directories no other account can change. By
+        // descriptor no name is followed, so what stands above does not
+        // stop it.
+        let (left, above) = (shut("left"), Err("above".to_string()));
+        let refused = by_name(&left, &above, &say).unwrap_err();
+        assert!(
+            refused.contains("left as it is") && refused.contains("above"),
+            "{refused}"
+        );
+        assert_eq!(mode(&left), 0o077);
+        #[cfg(target_os = "linux")]
+        {
+            let refused = super::imp::through("/proc/none", &left, &above, &say).unwrap_err();
+            assert!(refused.contains("left as it is"), "{refused}");
+            assert_eq!(mode(&left), 0o077);
+            assert!(super::imp::through("/proc/self/fd", &left, &above, &say).is_ok());
+            assert_eq!(mode(&left), 0o700);
+        }
+        // What this account still cannot open is given back before it goes.
+        for shut in [&target, &other, &left] {
+            let _ = std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0o700));
+        }
+        std::fs::remove_dir_all(&top).unwrap();
     }
 }

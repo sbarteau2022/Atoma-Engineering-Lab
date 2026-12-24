@@ -29,6 +29,12 @@
 //! can be shown only as root says on standard error that it checked nothing
 //! when it is not root, so a green run as an ordinary user is not read as
 //! that case having passed.
+//!
+//! Three identities are supported: root with its capabilities, an ordinary
+//! user, and uid 0 with every capability dropped. A uid 0 that holds some
+//! capabilities and not the two that read past a mode (`CAP_DAC_OVERRIDE`,
+//! `CAP_DAC_READ_SEARCH`) is not: `capable` asks for any capability at all,
+//! and three tests fail there (final review, 2026-12-24).
 
 #![cfg(unix)]
 
@@ -66,8 +72,12 @@ fn root() -> bool {
 
 /// Whether this process holds a capability: uid 0 in a container started
 /// with every capability dropped holds none, and can neither hand a
-/// directory to another account nor read past a mode.
+/// directory to another account nor read past a mode. A system that is not
+/// Linux has no capabilities to drop: uid 0 is root whole there.
 fn capable() -> bool {
+    if cfg!(not(target_os = "linux")) {
+        return root();
+    }
     fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|status| {
@@ -446,17 +456,18 @@ fn a_directory_above_that_every_account_can_write_is_refused_and_nothing_is_made
         !open.join("b").exists(),
         "a refusal at the end made a directory"
     );
-    // A directory its owner cannot open is closed first too. Its owner's
-    // rights are given back through a descriptor that needs no right to
-    // read, never by name, and the refusal for the directory above comes
-    // after (narrow review of the hand fixes: a command's `chmod 777 ..;
-    // chmod 055 .` left the run's folder open to every account).
+    // A directory its owner cannot open is closed first too, and the
+    // refusal for the directory above comes after (narrow review of the hand
+    // fixes: a command's `chmod 777 ..; chmod 055 .` left the run's folder
+    // open to every account). What follows shows that outcome in every
+    // identity. It does not show the way there (a descriptor that needs no
+    // right to read, no link followed, the owner asked before the mode is
+    // set): the module's own test calls that way directly.
     if root() && capable() {
         eprintln!(
-            "NOT CHECKED (root): a directory whose owner cannot open it is given back through \
-             a descriptor that needs no right to read; root opens a directory whatever its \
-             mode says and closes it the usual way, so what follows shows the outcome and not \
-             that way. Run this test as an ordinary user to check it."
+            "NOT CHECKED (root): a directory whose owner cannot open it is given back to its \
+             owner first. Root opens a directory whatever its mode says, so that branch is \
+             not taken here; an ordinary user's run takes it."
         );
     }
     for (name, with) in [
@@ -472,11 +483,17 @@ fn a_directory_above_that_every_account_can_write_is_refused_and_nothing_is_made
             refused.contains("can be written by every account"),
             "mode {with:o}: {refused}"
         );
+        // A system that is not Linux has no descriptor to be had without a
+        // right to read. The mode would be set by name there, which is not
+        // done under a directory every account can write: left as it is.
+        let closed = cfg!(target_os = "linux") || (root() && capable());
         assert_eq!(
             mode(&shut),
-            0o700,
-            "a directory of mode {with:o} was left open at the end"
+            if closed { 0o700 } else { with },
+            "a directory of mode {with:o} at the end"
         );
+        assert_eq!(closed, !refused.contains("left as it is"), "{refused}");
+        set(&shut, 0o700);
     }
     // The control: the sticky bit keeps each name for its owner.
     set(&open, 0o1777);
@@ -705,6 +722,40 @@ fn an_owner_outside_this_user_namespace_is_taken_like_root() {
         )),
         "{text}"
     );
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// Final review, 2026-12-24: what the end cannot close. A command that
+/// opens the folder and then takes its owner's right to enter the directory
+/// above (`chmod 777 .; chmod 077 ..`) leaves a name the rule cannot look
+/// at. It is refused and nothing is changed: the folder stays open, and the
+/// caller is the one that says so. Root enters a directory whatever its
+/// mode says, closes the folder and refuses for the directory above.
+#[test]
+fn a_directory_whose_owner_cannot_enter_the_one_above_is_refused_and_left() {
+    let top = fresh("above-shut");
+    let dir = top.join("run");
+    assert_eq!(keep(&dir), Ok(Kept::Made));
+    set(&dir, 0o777);
+    set(&top, 0o077);
+    let refused = keep_again(&dir);
+    set(&top, 0o755);
+    let refused = refused.unwrap_err();
+    if root() && capable() {
+        eprintln!(
+            "NOT CHECKED (root): a directory its owner cannot enter keeps the rule from the \
+             folder under it. Root enters a directory whatever its mode says, so the folder \
+             is closed here; an ordinary user's run shows the refusal that leaves it open."
+        );
+        assert!(
+            refused.contains("can be written by every account"),
+            "{refused}"
+        );
+        assert_eq!(mode(&dir), 0o700);
+    } else {
+        assert!(refused.contains("cannot look at the name"), "{refused}");
+        assert_eq!(mode(&dir), 0o777, "the refusal changed the folder");
+    }
     fs::remove_dir_all(&top).unwrap();
 }
 

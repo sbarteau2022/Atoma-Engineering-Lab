@@ -143,6 +143,8 @@ class RootTests(unittest.TestCase):
         self.says(self.programs["om-jail"], "\0\nNOT CHECKED (not root): a folder of another account")
         code, out, _ = self.go()
         self.assertEqual(code, 1, "a zero byte in the log hid the line")
+        # Not for another reason: a grep that names a binary file on standard output would end the run 1 too.
+        self.assertIn("FAILED: om-jail om-jail-suite did not check a case as root", out)
 
     def test_a_line_without_a_kind_or_with_an_unknown_kind_fails_the_run(self):
         for line, said in (("NOT CHECKED: the older form", "says NOT CHECKED without a kind"),
@@ -257,14 +259,15 @@ class RootTests(unittest.TestCase):
         (self.si / "find.rc").write_text("1")
         code, out, _ = self.go(user=True)
         self.assertEqual((code, chowns()), (0, 1), out)
-        self.assertIn("root wrote files it could not count under", out)
+        self.assertIn("could not be counted (find failed); handed back to someone", out)
+        self.assertNotIn(" files under", out)
         self.assertEqual(self.left(), [])
         (self.si / "find.rc").unlink()
         # chown fails: said so, and not said to be handed back.
         (self.si / "chown.rc").write_text("1")
         code, out, _ = self.go(user=True)
         self.assertEqual(chowns(), 1)
-        self.assertIn("could NOT hand them back to someone", out)
+        self.assertIn("could NOT hand it back to someone", out)
         self.assertNotIn("; handed back", out)
         (self.si / "chown.rc").unlink()
         # The reader of the script's output has left: the trap still hands back and removes its files.
