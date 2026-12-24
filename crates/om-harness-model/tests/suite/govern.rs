@@ -9,11 +9,12 @@
 
 use super::common::*;
 use super::dispatch::{
-    code, decomposition, dispatch, repo, s, shell, shown, template_with, write, RoutedPeer, ALPHA,
-    A_SCRIPT, BRAVO, B_SCRIPT, SLICES, TASK_A, TASK_B,
+    code, decomposition, dispatch, repo, s, shell, shown, two_packets_v2, write, RoutedPeer, ALPHA,
+    A_SCRIPT, BRAVO, B_SCRIPT, SLICES,
 };
 use super::handbacks::{finish, Work};
 use om_harness_model::govern::{parse_governed_block, parse_record, record_text, verify_governed};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -148,18 +149,18 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         let text = work.answers(&last).render();
         vec![shell("c1", script), finish("c2", &text)]
     };
+    // One child's command opens OUT to the other accounts of the machine (no
+    // jail governs a mode): the dispatcher closes it, says so in the summary,
+    // and the governed record holds that summary like any other.
+    let opens = format!(
+        "chmod 755 {} && {B_SCRIPT}",
+        s(&dir.path().join("governed"))
+    );
     let peer = RoutedPeer::start(&[
         (ALPHA, replies("packet-a", A_SCRIPT, &after_a)),
-        (BRAVO, replies("packet-b", B_SCRIPT, &after_b)),
+        (BRAVO, replies("packet-b", &opens, &after_b)),
     ]);
-    let tpl = template_with(
-        dir.path(),
-        "run.template",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
-        &[],
-    );
+    let tpl = two_packets_v2(dir.path(), "run.template", &peer.base(), &[]);
     let gov = |r: &Path| -> Vec<String> {
         vec![
             "--prereg".into(),
@@ -211,6 +212,10 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     let out = dir.path().join("governed");
     let o = call(&out, &gov(&plan));
     assert_eq!(code(&o), 0, "{}", shown(&o));
+    let summary = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+    assert!(summary.contains("\nrun-folder: "), "{summary}");
+    let mode = std::fs::metadata(&out).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
     let head = head_of(&out);
     // G2: the claim is entry 1 and binds the block and each prediction.
     let (bodies, _) =

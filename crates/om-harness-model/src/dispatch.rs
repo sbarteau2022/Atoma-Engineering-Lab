@@ -36,7 +36,7 @@
 //! ([`crate::turns_file`]), no JSON:
 //!
 //! ```text
-//! template = "om-loop dispatch template v1" LF setting* task+
+//! template = "om-loop dispatch template v" ("1" | "2") LF setting* task+
 //! setting  = "wall-seconds " n LF        once: each child's wall, in seconds (1 ..= 86400)
 //!          | "arg " text LF               one argument of every child's command line, in order
 //! task     = "task " name " " len LF bytes LF
@@ -62,6 +62,18 @@
 //! library. The tool reads; nothing in a run writes to the library, and
 //! `om-loop library` (the write-back) is a subcommand, not a run option.
 //! `--ca` is refused: it is a path on this machine.
+//!
+//! The version is the jail of the children's commands (HARDEN-1 finding
+//! H-7). Version 1 was the only one before 2026-12-24, so a template of
+//! that version was registered under the jail of 2026-12-23: its children
+//! are started with `--jail-v1-shell` (unless it gives `--unjailed-shell`)
+//! and keep the network, the plan and the executor identity they were
+//! registered with, and its approach digests are what they were. It may not
+//! give `--offline-shell` or `--jail-v1-shell`. Version 2 is the template
+//! to write now: its children run in the second jail, with the internet
+//! unless it gives `arg --offline-shell`, and its approach digests are of
+//! another domain, so no slice of a version 2 template shares one with a
+//! slice of version 1.
 //!
 //! # What a child is
 //!
@@ -303,6 +315,7 @@
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
 use crate::handback::{ask_for, before, brief, take, HeldTree, HANDBACK};
+use crate::record_lines::CommandFolder;
 use crate::regulate::{verify_coord_governed, ShadowRegulator};
 use crate::slice_command::{
     canonical_exclusions, check_tree, commit_hex, exclusion_flag, manifest_of, merge_trees,
@@ -326,13 +339,18 @@ use om_ir::digest::Digest32;
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
-/// The first line of a run template.
+/// The first line of a run template of version 1: the only version before
+/// 2026-12-24, whose children run in the jail of 2026-12-23.
 pub const TEMPLATE_HEADER: &[u8] = b"om-loop dispatch template v1\n";
+/// The first line of a run template of version 2 (HARDEN-1 finding H-7):
+/// its children run in the second jail.
+pub const TEMPLATE_HEADER_V2: &[u8] = b"om-loop dispatch template v2\n";
+/// The options that pick the jail; a template of version 1 may give neither.
+const JAIL_OPTIONS: [&str; 2] = ["--offline-shell", "--jail-v1-shell"];
 /// The first line of a dispatch record.
 pub const RECORD_HEADER: &str = "om-dispatch record v2";
 /// The first line of a record of the version before (packet DISPATCH-ID):
@@ -346,8 +364,9 @@ pub const RECORD_HEADER_COORD: &str = "om-dispatch record v3";
 const ENTRY_DOMAIN_COORD: &[u8] = b"om-dispatch-entry-v3";
 /// The domain of a run content digest.
 const CONTENT_DOMAIN: &[u8] = b"om-dispatch-run-content-v1";
-/// The domain of an approach digest.
+/// The domain of an approach digest, of a template of version 1 and of 2.
 const APPROACH_DOMAIN: &[u8] = b"om-dispatch-approach-v1";
+const APPROACH_DOMAIN_V2: &[u8] = b"om-dispatch-approach-v2";
 /// A task's largest length.
 pub const MAX_TASK_BYTES: u64 = 1 << 20;
 /// The largest child wall.
@@ -407,6 +426,9 @@ pub const VALUE_OPTIONS: &[&str] = &[
     // (a toolchain); every child gets the same.
     "--shell-read",
     "--shell-write",
+    // The name of a variable, whose value every child reads from the
+    // dispatcher's environment.
+    "--shell-env",
     "--work-seconds",
 ];
 
@@ -421,6 +443,8 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--pre-typed-calls",
     "--pre-pipefail-shell",
     "--unjailed-shell",
+    "--offline-shell",
+    "--jail-v1-shell",
     "--work-plans",
     "--rerun-checks",
     "--code",
@@ -448,6 +472,7 @@ const REFUSED_OPTIONS: &[(&str, &str)] = &[
     ("--mcp-tool", "an MCP server is not built for a dispatch"),
     ("--mcp-arg", "an MCP server is not built for a dispatch"),
     ("--mcp-env", "an MCP server is not built for a dispatch"),
+    ("--mcp-env-from", "an MCP server is not built for a dispatch"),
     ("--coord-agent", "the dispatcher gives each child its coordination from --coord"),
     ("--coord-spool", "the dispatcher gives each child its coordination from --coord"),
     ("--coord-wait-ms", "the dispatcher gives each child its coordination from --coord"),
@@ -486,6 +511,8 @@ fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
 /// A parsed run template.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Template {
+    /// 1 or 2: the jail of the children (the module's text).
+    pub version: u8,
     pub wall_seconds: u64,
     pub args: Vec<String>,
     /// By slice name, ascending.
@@ -550,12 +577,16 @@ pub fn parse_template_settings(bytes: &[u8]) -> Result<Template, String> {
 }
 
 fn parse_template_of(bytes: &[u8], tasks_here: bool) -> Result<Template, String> {
-    if !bytes.starts_with(TEMPLATE_HEADER) {
+    let version = if bytes.starts_with(TEMPLATE_HEADER) {
+        1
+    } else if bytes.starts_with(TEMPLATE_HEADER_V2) {
+        2
+    } else {
         return Err(template_fault(
-            "the file does not begin with the line \"om-loop dispatch template v1\"",
+            "the file does not begin with the line \"om-loop dispatch template v2\" (or v1, a template registered before 2026-12-24)",
             0,
         ));
-    }
+    };
     let mut at = TEMPLATE_HEADER.len();
     let mut wall: Option<u64> = None;
     let mut args: Vec<String> = Vec::new();
@@ -653,8 +684,17 @@ fn parse_template_of(bytes: &[u8], tasks_here: bool) -> Result<Template, String>
         return Err(template_fault("no task is given", at));
     }
     check_template_args(&args)?;
+    if let Some(a) = args
+        .iter()
+        .find(|a| version == 1 && JAIL_OPTIONS.contains(&a.as_str()))
+    {
+        return Err(format!(
+            "the run template gives {a} and is of version 1, whose children run in the jail of 2026-12-23; write \"om-loop dispatch template v2\" to choose the jail"
+        ));
+    }
     tasks.sort();
     Ok(Template {
+        version,
         wall_seconds,
         args,
         tasks,
@@ -670,12 +710,31 @@ impl Template {
             .map(|(_, t)| t.as_slice())
     }
 
+    /// The arguments every child's command line starts with: the
+    /// template's, and for version 1 the option that keeps the jail it was
+    /// registered under, unless it runs with no jail at all. (A template
+    /// cannot give `--no-builtin-tools`, the one other run with no jail.)
+    pub fn child_args(&self) -> Vec<String> {
+        let mut args = self.args.clone();
+        if self.version == 1 && !args.iter().any(|a| a == "--unjailed-shell") {
+            args.push("--jail-v1-shell".to_string());
+        }
+        args
+    }
+
     /// The approach digest of slice `name`: the settings, the arguments
-    /// and its task. `None` when the template gives it no task.
+    /// and its task, under the domain of the template's version. `None`
+    /// when the template gives it no task.
     pub fn approach(&self, name: &[u8]) -> Option<Digest32> {
         let task = self.task(name)?;
         let mut b = Vec::new();
-        put_bytes(&mut b, APPROACH_DOMAIN);
+        put_bytes(
+            &mut b,
+            match self.version {
+                1 => APPROACH_DOMAIN,
+                _ => APPROACH_DOMAIN_V2,
+            },
+        );
         b.extend_from_slice(&self.wall_seconds.to_le_bytes());
         b.extend_from_slice(&(self.args.len() as u32).to_le_bytes());
         for a in &self.args {
@@ -996,6 +1055,10 @@ struct SliceRun {
     /// Processes besides the child that were still alive when its tree was
     /// ended (finding H-04); reported in the summary, not in the record.
     strays: u32,
+    /// What the end check of the child's run folder found once the child's
+    /// tree was ended ([`child_folder`]): a line of the summary, empty when
+    /// the folder stood closed.
+    folder: String,
 }
 
 /// The fate of a slice whose process tree could not be ended: a failure, so
@@ -1405,6 +1468,21 @@ impl Judge<'_> {
     }
 }
 
+/// Second review, finding HV2-4. The end check of a child's run folder,
+/// asked here once the child's whole tree is ended and before anything of
+/// the run is read. A child that ends by itself closes its own folder; one
+/// stopped at its wall, stopped for another slice's failure, or ended by a
+/// signal or a panic did not get to, and a command of its model may have
+/// opened the folder (`chmod 755 ..`; no jail governs a mode). The answer is
+/// a line of the summary: empty when the folder stood closed, and saying so
+/// when it could not be closed. `folder` is the dispatch's own; it keeps
+/// the line for a way out that writes no summary (finding H4-1).
+fn child_folder(folder: &mut CommandFolder, name: &str) -> String {
+    let rel = format!("slices/{name}/run");
+    let dir = folder.out().join(&rel);
+    folder.child(&dir, &rel)
+}
+
 struct Running {
     index: usize,
     child: Child,
@@ -1424,7 +1502,8 @@ impl Running {
 /// Runs the slices of `slices` that have no fate yet, at most `parallel`
 /// at once, each in its own copy of OUT/base. `pump` (packet COORD-3, the
 /// coordinator) is called at every look at the children; an error from it
-/// stops every running child and is returned.
+/// stops every running child and is returned. `folder` is the dispatch's
+/// own folder, OUT.
 fn run_children(
     judge: &Judge<'_>,
     slices: &mut [SliceRun],
@@ -1432,6 +1511,7 @@ fn run_children(
     stop_on_failure: bool,
     wall: u64,
     mut pump: Option<&mut dyn FnMut() -> Result<(), String>>,
+    folder: &mut CommandFolder,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
     // Finding H-04: orphans a child leaves become this process's children,
@@ -1446,10 +1526,23 @@ fn run_children(
     loop {
         while running.len() < parallel && stop.is_none() {
             let Some(i) = pending.pop_front() else { break };
+            // Review of the second round's fixes, finding H4-1: OUT is
+            // closed again before the child's folder is made under it. A
+            // child's command can open it (`chmod 777` on its path), and
+            // `keep` below refuses under a directory every account can
+            // write: the next child then failed at its spawn. A folder that
+            // was removed or cannot be closed ends the dispatch; it is not
+            // one slice's failure.
+            folder.before_a_run()?;
             let s = &mut slices[i];
             let rel = PathBuf::from("slices").join(s.name());
             let dir = judge.out.join(&rel);
             let started = (|| -> Result<Child, String> {
+                // Second review, finding HV2-5: the child's run folder is
+                // made closed here, before the copy is put in it. Made by
+                // the copy it had the umask's mode, and every child would
+                // record that its folder had stood open.
+                folder.run(&dir.join("run"))?;
                 let work = dir.join("run").join("work");
                 s.copy = Some(copy_tree(
                     &judge.out.join("base"),
@@ -1501,7 +1594,7 @@ fn run_children(
         }
         std::thread::sleep(POLL);
         if let Some(pump) = pump.as_mut() {
-            if let Err(why) = pump() {
+            if let Err(mut why) = pump() {
                 for mut r in running.drain(..) {
                     // The coordinator's fault is the one returned; a child
                     // whose tree cannot be ended is named beside it.
@@ -1510,6 +1603,14 @@ fn run_children(
                             "{why}; and slice {} could not be stopped: {e}",
                             slices[r.index].name()
                         ));
+                    }
+                    // No summary is written on this way out: what the end
+                    // check of the stopped child's folder found is said
+                    // beside the fault.
+                    let rel = format!("slices/{}/run", slices[r.index].name());
+                    let line = folder.stopped(&judge.out.join(&rel), &rel);
+                    if !line.is_empty() {
+                        why = format!("{why}; {}", line.trim_end());
                     }
                 }
                 return Err(why);
@@ -1530,6 +1631,7 @@ fn run_children(
                 Some(status) => Some(match r.end() {
                     Ok(e) => {
                         slices[r.index].strays = e.strays;
+                        slices[r.index].folder = child_folder(folder, &slices[r.index].name());
                         judge.judge(&slices[r.index].name, status.code())
                     }
                     Err(why) => tree_failed(status.code(), &why),
@@ -1537,6 +1639,7 @@ fn run_children(
                 None if Instant::now() >= r.deadline => Some(match r.end() {
                     Ok(e) => {
                         slices[r.index].strays = e.strays;
+                        slices[r.index].folder = child_folder(folder, &slices[r.index].name());
                         Fate::Failed {
                             status: "failed",
                             site: "child-wall",
@@ -1569,6 +1672,7 @@ fn run_children(
                     .end()
                     .map_err(|why| format!("cannot stop a child: {why}"))?;
                 slices[r.index].strays = e.strays;
+                slices[r.index].folder = child_folder(folder, &slices[r.index].name());
                 slices[r.index].fate = Some(Fate::Failed {
                     status: "stopped",
                     site: "stopped",
@@ -1631,6 +1735,89 @@ struct Start {
     earlier: Vec<(Vec<u8>, Fate, Digest32)>,
 }
 
+/// Review finding HC-2 (2026-12-24). A dispatch, an arms run and a kit trial
+/// write each task's text, the template, the copies of the workspace and
+/// the children's output into OUT, and made it with the process's umask:
+/// only each child's own run folder was closed, by the child. OUT is now
+/// this account's own directory that no other account can enter
+/// ([`om_private::keep_empty`]), made closed or closed before the
+/// first write. A link at the name, another account's directory and a shared
+/// (sticky) one are refused, and so is one that holds anything, before its
+/// mode is touched and again once it is closed.
+pub(crate) fn new_or_empty(out: &Path, what: &str) -> Result<(), String> {
+    use om_private::NotKept;
+    match om_private::keep_empty(out) {
+        Ok(_) => Ok(()),
+        Err(NotKept::Holds) => Err(format!(
+            "{} already holds files; {what} writes to a new or empty directory",
+            out.display()
+        )),
+        Err(NotKept::Refused(why)) => Err(why),
+    }
+}
+
+/// Packet GOVERN-2: what the run template of a governed dispatch may not
+/// give. A governed slice's finish is its handback, and its commands run in
+/// the second jail: a child that can write beside its copy can write what it
+/// is held against, the base, the contracts and the other slices' work.
+///
+/// The first jail limits files, and as root it leaves a command its
+/// capabilities, so it can make the disk's device node and write there. A
+/// `--shell-write` is refused when it names, holds or lies in OUT or the live
+/// workspace, by the name given and by the one its links lead to.
+fn governed_template(template: &Template, workspace: &Path, out: &Path) -> Result<(), String> {
+    let args = template.child_args();
+    let gives = |flag: &str| args.iter().any(|a| a == flag);
+    if gives("--verifier") {
+        return Err(
+            "the run template gives --verifier, and a governed slice's finish is checked by its handback: leave it out"
+                .to_string(),
+        );
+    }
+    if gives("--unjailed-shell") {
+        return Err(
+            "the run template gives --unjailed-shell, and a governed slice's shell runs in the jail: a child that can write beside its copy can write what it is held against"
+                .to_string(),
+        );
+    }
+    if gives("--jail-v1-shell") {
+        return Err(
+            "a governed slice's shell runs in the second jail, and this run template keeps the first, which leaves a command of root its powers over devices: write the template as `om-loop dispatch template v2`"
+                .to_string(),
+        );
+    }
+    let kept: Vec<PathBuf> = [workspace, out].into_iter().flat_map(names_of).collect();
+    for w in args.windows(2).filter(|w| w[0] == "--shell-write") {
+        let given = names_of(Path::new(&w[1]));
+        if given
+            .iter()
+            .any(|g| kept.iter().any(|k| g.starts_with(k) || k.starts_with(g)))
+        {
+            return Err(format!(
+                "the run template gives --shell-write {}, which reaches the workspace or OUT: a governed child does not write what it is held against",
+                w[1]
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `path` as an absolute name, and as the name its links lead to: of the
+/// path itself, or of the nearest folder above it that exists.
+fn names_of(path: &Path) -> Vec<PathBuf> {
+    let name = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let real = name.ancestors().find_map(|above| {
+        let real = fs::canonicalize(above).ok()?;
+        let rest = name.strip_prefix(above).ok()?;
+        Some(if rest.as_os_str().is_empty() {
+            real
+        } else {
+            real.join(rest)
+        })
+    });
+    std::iter::once(name).chain(real).collect()
+}
+
 fn empty_out(out: &Path) -> Result<(), String> {
     if let Ok(mut entries) = fs::read_dir(out) {
         if entries.next().is_some() {
@@ -1653,7 +1840,23 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// The dispatch. `Ok(true)` when every slice succeeded and the merge was
 /// written; `Ok(false)` when the record was written with a failure.
+///
+/// Review of the second round's fixes, finding H4-1: once OUT is taken,
+/// every way out closes it and says what the end check found
+/// ([`CommandFolder::to_the_end`]). A coordinator's fault, a child that
+/// cannot be stopped and a record that cannot be written left OUT as the
+/// children's commands had made it.
 fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
+    CommandFolder::to_the_end("dispatch", |slot| dispatch_in(req, start, slot))
+}
+
+/// [`dispatch`], with the slot its folder goes into as soon as OUT is
+/// taken.
+fn dispatch_in(
+    req: &Request,
+    start: Start,
+    slot: &mut Option<CommandFolder>,
+) -> Result<(bool, String), String> {
     let d = Decomposition::parse(&start.decomposition_bytes).map_err(|e| e.to_string())?;
     let template = parse_template(&start.template_bytes)?;
     // Packet COORD-4: the test command needs a gate per task, which a
@@ -1668,20 +1871,9 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                 .to_string(),
         );
     }
-    // Packet GOVERN-2: a governed slice's finish is its handback, and its
-    // shell runs in the jail; without a claim there is no contract to answer.
-    let gives = |flag: &str| template.args.iter().any(|a| a == flag);
-    if req.govern.is_some() && gives("--verifier") {
-        return Err(
-            "the run template gives --verifier, and a governed slice's finish is checked by its handback: leave it out"
-                .to_string(),
-        );
-    }
-    if req.govern.is_some() && gives("--unjailed-shell") {
-        return Err(
-            "the run template gives --unjailed-shell, and a governed slice's shell runs in the jail: a child that can write beside its copy can write what it is held against"
-                .to_string(),
-        );
+    // Packet GOVERN-2: without a claim there is no contract to answer.
+    if req.govern.is_some() {
+        governed_template(&template, &req.workspace, &req.out)?;
     }
     if template
         .args
@@ -1783,7 +1975,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             }
         }
         let n = String::from_utf8_lossy(name).into_owned();
-        let mut args = template.args.clone();
+        let mut args = template.child_args();
         args.extend([
             "--out".to_string(),
             format!("slices/{n}/run"),
@@ -1832,6 +2024,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             copy: None,
             fate,
             strays: 0,
+            folder: String::new(),
         });
     }
     if slices.iter().all(|s| s.fate.is_some()) {
@@ -1840,17 +2033,28 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         );
     }
 
-    // From here on files are written.
-    fs::create_dir_all(&req.out)
-        .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
+    // From here on files are written, into this account's own closed
+    // directory (finding HC-2).
+    new_or_empty(&req.out, "a dispatch")?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
-    // The whole workspace is copied in, and a handback quotes it line by line:
-    // no other account of the machine reads it (packet GOVERN-2).
-    fs::set_permissions(&out, fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("cannot close {} to other accounts: {e}", out.display()))?;
+    let kept = match slot {
+        Some(kept) => kept,
+        None => slot.insert(CommandFolder::taken(&out)?),
+    };
+    // Packet GOVERN-1: a governed dispatch records its frozen predictions,
+    // its authors and (GOVERN-2) its contracts before anything else is
+    // written or started.
     if let (Some(claim), Some(g)) = (&claim, &governing) {
         crate::govern::open_record(&out, claim, &g.issued)?;
     }
+    // Second review, finding HV2-8: each child holds the credential the
+    // template names, and each child's own warning goes to a file under
+    // OUT. The dispatcher says it once, where the operator reads, and keeps
+    // the children's line for its summary.
+    let reach = crate::record_lines::children_s_reach(
+        "dispatch",
+        &crate::record_lines::Reach::of_template(&template.child_args()),
+    );
     write(
         &out.join("plan/decomposition.txt"),
         &start.decomposition_bytes,
@@ -1908,7 +2112,18 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         .filter(|s| s.fate.is_none())
         .map(|s| s.name.clone())
         .collect();
-    let coord_body = match &req.coord {
+    // Second review, finding HV2-4: OUT was closed when the dispatch began,
+    // and a child's command can open it meanwhile (`chmod 755` on its
+    // path; a jail does not govern a mode). It is looked at again as soon
+    // as the children ended, before the first write that follows, and the
+    // answer is a line of the summary.
+    //
+    // What this process writes and reads under OUT from there on goes by
+    // the way it holds when OUT's name is not safe to use, and the
+    // coordinator's side goes by it from the start.
+    let held = om_private::hold(&out)?.0;
+    let side_of = held.way().unwrap_or_else(|| out.clone());
+    let (coord_body, (folder_line, unkept)) = match &req.coord {
         None => {
             run_children(
                 &judge,
@@ -1917,22 +2132,23 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                 req.stop_on_failure,
                 template.wall_seconds,
                 None,
+                kept,
             )?;
-            None
+            (None, kept.at_the_end())
         }
         Some((bytes, dc)) => {
             let coord_err = |e: om_ir::OmError| format!("the coordinator: {e}");
-            let mut side =
-                SpoolCoordinator::open(&out.join(DISPATCH_SPOOL), &agents).map_err(coord_err)?;
+            let mut side = SpoolCoordinator::open(&side_of.join(DISPATCH_SPOOL), &agents)
+                .map_err(coord_err)?;
             // Packet EDGE-4: the seat queue, for a policy with the seat on.
             if dc.coordinator.seat {
                 side = side.with_seat().map_err(coord_err)?;
             }
-            let store = DirStore::open(out.join(COORD_STORE)).map_err(coord_err)?;
+            let store = DirStore::open(side_of.join(COORD_STORE)).map_err(coord_err)?;
             // Packet GOV-5: the Shadow regulator of a governed coordinator,
             // its log beside the chain.
             let mut regulator = if dc.governed {
-                Some(ShadowRegulator::create(&out.join(COORD_DIR)).map_err(coord_err)?)
+                Some(ShadowRegulator::create(&side_of.join(COORD_DIR)).map_err(coord_err)?)
             } else {
                 None
             };
@@ -1944,7 +2160,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                 &agents,
                 store,
                 None,
-                &out.join(COORD_LOG),
+                &side_of.join(COORD_LOG),
             )
             .map_err(coord_err)?;
             if let Some(r) = regulator.as_mut() {
@@ -1961,15 +2177,17 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                     req.stop_on_failure,
                     template.wall_seconds,
                     Some(&mut pump),
+                    kept,
                 )?;
             }
+            let folder = kept.at_the_end();
             // What the last children sealed after the last look.
             coordinator.pump(&mut side).map_err(coord_err)?;
             let closed = coordinator.close().map_err(coord_err)?;
             // The journal is the chain's log file: every entry, `Close`
             // last, is on disk.
             let head = closed.log.head();
-            write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
+            write(&side_of.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
             let mut body = format!(
                 "kind coordinator\nfile {}\npolicy {}\n",
                 sha256(bytes),
@@ -1992,12 +2210,15 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                     .iter()
                     .map(|e| &e.body().kind)
                     .collect();
-                let g = verify_coord_governed(&out.join(COORD_DIR), &kinds).map_err(coord_err)?;
+                let g =
+                    verify_coord_governed(&side_of.join(COORD_DIR), &kinds).map_err(coord_err)?;
                 body.push_str(&format!("governed {} {}\n", g.verdicts, g.moved));
             }
-            Some((body, closed.faults))
+            (Some((body, closed.faults)), folder)
         }
     };
+
+    let out = kept.way()?;
 
     // The merge, only when every slice succeeded.
     let failed: Vec<String> = slices
@@ -2113,6 +2334,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             String::new()
         };
         summary.push_str(&format!("slice {}: {line}{strays}\n", s.name()));
+        summary.push_str(&s.folder);
     }
     if let Some((body, faults)) = &coord_body {
         summary.push_str(&format!(
@@ -2136,14 +2358,27 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             .join(" ")
     ));
     // Packet GOVERN-1: the dispatch's head and outcome close the claim, and
-    // packet GOVERN-2's answers and open points with them.
-    if let Some(claim) = &claim {
+    // packet GOVERN-2's answers and open points with them. A dispatch whose
+    // folder stood open to other accounts is an error below, and its claim
+    // stays open: `govern verify` says so.
+    if let (Some(claim), None) = (&claim, &unkept) {
         summary.push_str(
             &crate::govern::record_dispatched(&out, claim)
                 .map_err(|e| format!("the governed record: {e}"))?,
         );
     }
+    // Findings HV2-8 and HV2-4: who can read the children's credential, and
+    // what the end check of OUT found. Both are empty for a dispatch that
+    // names no credential and whose folder stood closed, so its summary is
+    // byte for byte the one of before. Finding H4-1: the lines kept when
+    // OUT was closed before a child stand before the end check's line.
+    summary.push_str(&reach);
+    summary.push_str(&folder_line);
     write(&out.join("dispatch.txt"), summary.as_bytes())?;
+    kept.recorded();
+    if let Some(unkept) = unkept {
+        return Err(unkept.error("the dispatch's folder", "dispatch.txt"));
+    }
     Ok((merged && failed.is_empty(), summary))
 }
 
@@ -3189,6 +3424,49 @@ mod tests {
         dir
     }
 
+    /// Packet GOVERN-2: a governed child has no way to what it is held
+    /// against through `--shell-write`, by a name or by a link; a folder
+    /// elsewhere, one beside OUT with a longer name included, is its to use.
+    #[test]
+    fn a_governed_template_grants_no_way_to_what_the_child_is_held_against() {
+        let dir = std::env::temp_dir().join(format!("om-governed-tpl-{}", std::process::id()));
+        let (tree, out) = (dir.join("tree"), dir.join("runs/out"));
+        for d in [&tree.join("src"), &dir.join("runs"), &dir.join("cache")] {
+            fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink(&dir, dir.join("cache/up")).unwrap();
+        let says = |version: &str, args: &[&str]| {
+            let args: String = args.iter().map(|a| format!("arg {a}\n")).collect();
+            let text = format!(
+                "om-loop dispatch template {version}\nwall-seconds 30\n{args}task a 2\nhi\n"
+            );
+            let t = parse_template(text.as_bytes()).unwrap();
+            governed_template(&t, &tree, &out)
+        };
+        let to = |p: &str| dir.join(p).display().to_string();
+        assert_eq!(says("v2", &[]), Ok(()));
+        for p in ["cache", "runs/out2", "elsewhere/new"] {
+            assert_eq!(says("v2", &["--shell-write", &to(p)]), Ok(()), "{p}");
+        }
+        for p in [
+            "tree",
+            "tree/src",
+            "runs/out",
+            "runs/out/plan",
+            "runs",
+            "",
+            "cache/up/tree",
+        ] {
+            let e = says("v2", &["--shell-write", &to(p)]).unwrap_err();
+            assert!(e.contains("reaches the workspace or OUT"), "{p}: {e}");
+        }
+        for (version, args) in [("v1", &[][..]), ("v2", &["--jail-v1-shell"][..])] {
+            let e = says(version, args).unwrap_err();
+            assert!(e.contains("runs in the second jail"), "{version}: {e}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_copy_is_proven_against_the_manifest_it_was_asked_for() {
         use std::os::unix::fs::PermissionsExt;
@@ -3333,12 +3611,75 @@ mod tests {
             let e = parse_template(&tpl(body)).unwrap_err();
             assert!(e.contains(words), "{body:?}: {e}");
         }
-        let e = parse_template(b"om-loop dispatch template v2\n").unwrap_err();
+        let e = parse_template(b"om-loop dispatch template v3\n").unwrap_err();
         assert!(e.contains("does not begin with"), "{e}");
         let mut bad = tpl("wall-seconds 5\ntask a 2\n");
         bad.extend_from_slice(b"\xff\xfe\n");
         let e = parse_template(&bad).unwrap_err();
         assert!(e.contains("a task is not UTF-8"), "{e}");
+    }
+
+    /// HARDEN-1 finding H-7: the version is the jail of the children. A
+    /// version 1 template keeps what it was registered with: the same
+    /// approach digests, and children started with the option for the jail
+    /// of 2026-12-23. Version 2 runs the second jail and has digests of its
+    /// own.
+    #[test]
+    fn a_template_s_version_is_the_jail_of_its_children() {
+        let body = "wall-seconds 30\narg --model\narg m\ntask a 2\nhi\n";
+        let one = parse_template(&tpl(body)).unwrap();
+        let two =
+            parse_template(format!("om-loop dispatch template v2\n{body}").as_bytes()).unwrap();
+        assert_eq!((one.version, two.version), (1, 2));
+        assert_eq!(one.args, two.args);
+        assert_eq!(one.child_args(), ["--model", "m", "--jail-v1-shell"]);
+        assert_eq!(two.child_args(), ["--model", "m"]);
+
+        // Version 1's digest is the one of before: the first domain, the
+        // wall, the arguments as the template gives them, the task.
+        let mut b = Vec::new();
+        put_bytes(&mut b, b"om-dispatch-approach-v1");
+        b.extend_from_slice(&30u64.to_le_bytes());
+        b.extend_from_slice(&2u32.to_le_bytes());
+        put_bytes(&mut b, b"--model");
+        put_bytes(&mut b, b"m");
+        put_bytes(&mut b, b"hi");
+        assert_eq!(one.approach(b"a"), Some(sha256(&b)));
+        assert_ne!(one.approach(b"a"), two.approach(b"a"));
+
+        // A template with no jail at all is not given one.
+        let unjailed = parse_template(&tpl(
+            "wall-seconds 30\narg --unjailed-shell\ntask a 2\nhi\n",
+        ))
+        .unwrap();
+        assert_eq!(unjailed.child_args(), ["--unjailed-shell"]);
+        let e = parse_template(&tpl(
+            "wall-seconds 30\narg --no-builtin-tools\ntask a 2\nhi\n",
+        ))
+        .unwrap_err();
+        assert!(e.contains("--no-builtin-tools"), "{e}");
+
+        // The options that pick a jail belong to version 2.
+        for option in ["--offline-shell", "--jail-v1-shell"] {
+            let args = format!("wall-seconds 30\narg {option}\ntask a 2\nhi\n");
+            let e = parse_template(&tpl(&args)).unwrap_err();
+            assert!(
+                e.contains(option) && e.contains("template v2"),
+                "{option}: {e}"
+            );
+            let t =
+                parse_template(format!("om-loop dispatch template v2\n{args}").as_bytes()).unwrap();
+            assert_eq!(t.child_args(), [option]);
+        }
+
+        // A variable's name is about no jail, so either version takes it.
+        let args = "wall-seconds 30\narg --shell-env\narg https_proxy\ntask a 2\nhi\n";
+        let given = ["--shell-env", "https_proxy"];
+        let one = parse_template(&tpl(args)).unwrap().child_args();
+        assert_eq!(one[..2], given, "{one:?}");
+        let two = format!("om-loop dispatch template v2\n{args}");
+        let two = parse_template(two.as_bytes()).unwrap().child_args();
+        assert_eq!(two, given);
     }
 
     #[test]

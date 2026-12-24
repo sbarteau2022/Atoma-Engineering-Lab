@@ -1,0 +1,95 @@
+# Security review of the shared-store crossing rule (HIST-0 report §6b)
+
+Reviewed: `evidence/history-growth/REPORT.md` §5 to §6b on pull request 219 (copy at `/mnt/project-files/reports/history-lifecycle/report.md`), 2026-12-24. Reviewer: the security thread (packet HARDEN-1). Nothing in §6b is built, so this is a review of a design. Every point is something to change in the design before HIST-6 is built. Nothing here was measured.
+
+## Verdict
+
+The rule is sound in its shape: two stores, nothing crosses by default, keyed source references, a k-client floor, opt-in per class, withdrawal. It is not yet safe to build as written. Five things must change, in this order of weight:
+
+1. Classify a lesson by where its inputs came from, not by what type its fields have (§1 below).
+2. "System" lessons leak too, and need cell-level k, aggregates only and a closed registry of names (§2).
+3. k is 5 verified tenants, never below 3, and 20 for self-registered accounts, counted per cell and per epoch (§3).
+4. The same keyed digest on two lessons links them. Use a per-lesson handle (§4).
+5. The store steers every client, so the reader must never trust a shared lesson for correctness (§7).
+
+## 1. Classify by provenance, not by data type
+
+§6b says a system lesson is "numbers, enum values and our own code's identifiers only". A vector of numbers can still be client content. An embedding, a trajectory, an activation vector, a token id, an n-gram key or a context key computed from a client's prompt or file is that client's content in another encoding. Published inversion work recovers text from embeddings, so "it is only numbers" is not a boundary.
+
+Rule to adopt: a lesson's class is the join of the classes of everything it was computed from. If any input was a client's prompt, file, tool output or model output, the lesson is a content lesson, whatever its fields look like. This is the same taint rule the threat model already asks for as SEC-6 (`evidence/review/sec-r22.txt` §5.6: Class, Provenance, EgressRule), so HIST-6 should use those types and not invent a second set.
+
+Consequence for the roadmap: atoms minted from a teacher's trajectories or FFN activations while it runs on a client's work are content lessons. They stay in that client's own store unless the client opts in.
+
+## 2. What still leaks from a "system" lesson
+
+- **Private model identity.** A `weights_digest` of a client's fine-tuned or private model identifies that client. Allow only model ids from a public registry list shipped with the release. Anything else is reported as "other".
+- **Rare hardware.** A cost for an unusual chip, memory size and model is a fingerprint of the one client who has it. Apply k per cell, where the cell is (hardware class, model id, lesson kind), not per lesson kind overall. Coarsen hardware to a class list shipped with the release.
+- **Sequences and timings.** Per-run step timings and the order of scheduler decisions follow the length and shape of the client's prompts (token-length and timing side channels). Only aggregates may cross: a count and a clipped, quantized statistic per cell. No per-run trace, no ordering, no timestamp finer than the epoch.
+- **Names.** "Our own code's identifiers" is only safe if the set is closed. Kit tool names, skill names, MCP server names and anything an agent wrote are client content. Allow only identifiers from a registry compiled into the release, and refuse a lesson that names anything else. Fail loud at the device, before send.
+- **Failure text.** "Failure kinds with their gate readings" must be enum values. An error string can carry a path, a host name or a user name.
+- **Counts.** How many runs or lessons a client contributed is itself a signal. The store does not publish per-client volume.
+
+## 3. Setting k
+
+The floor that makes a single client's behaviour unreadable is not one number. It is a rule with four parts.
+
+- **k = 5 distinct verified tenants per cell.** A tenant is an organization with a verified identity, not a seat, a device or an API key. Five is the usual small-cell suppression floor in statistical disclosure practice. Below 3 is never acceptable: with 2, each contributor learns the other's value by subtraction.
+- **k = 20 where accounts are self-registered.** One person can make five free accounts. Where identity is not verified, the floor has to be high enough that forging it costs something, and contributions from accounts younger than one epoch do not count.
+- **Bounded influence.** Each tenant contributes one value per cell per epoch, clipped to a stated range and quantized. The published statistic is a median or a trimmed mean. Without this, one tenant sets the value of a cell that nominally has five contributors, and a poisoner can do the same.
+- **Epochs.** Lessons are admitted, changed and withdrawn only at epoch boundaries (for example weekly). If a lesson appears the moment the k-th client arrives, or disappears the moment one withdraws, the timing tells every reader who the k-th client was. A cell that falls below k is withdrawn at the next epoch, and stays withdrawn for a full epoch even if it recovers.
+
+k and the epoch length belong in a typed policy record whose digest is part of the store's published head, so a reader can prove which rule a lesson was admitted under. Stewart can change the numbers. Do not describe the result as anonymous. It is a thresholded aggregate. Calibrated noise (differential privacy) is the next step up and is the right answer if the store is ever shown to regulated customers; it is not needed to start.
+
+## 4. Keyed digests: right idea, one flaw
+
+HMAC under the client's key stops a reader testing "did this client hold file X". But if a lesson carries `HMAC(K_client, run_hash)` and two lessons came from the same run, the two tags are equal, so anyone can group a client's lessons by run and count them. Use a per-lesson handle: `HMAC(K_client, lesson_id || run_hash)`, or a random token that the client keeps in its own store.
+
+Also:
+- The contributor-to-lesson map is needed for withdrawal. Keep it in a table the read path never serves.
+- The key never leaves the client. State how it rotates, and what happens when it is lost: the store needs an authenticated per-tenant "delete everything of mine" call that does not depend on the key.
+- The same reasoning applies inside a vault. A vault that names objects by plain content hash is a confirmation oracle for whoever runs it. Name objects by a keyed hash.
+
+## 5. Additions to "never crosses"
+
+Fine-grained timestamps, event order, token ids, embeddings and activations, tool, skill and MCP names not in the release registry, model ids not in the public list, error strings, host names, user names and paths inside any field, locale, time zone, IP address, hardware serial numbers and GPU UUIDs, and per-client volume counts.
+
+## 6. Is stripping enough for a content lesson?
+
+No. After paths, identifiers, literals and free text are removed, the structure remains: the shape of a call graph, the order of edits, which tools were used in which sequence. That is often enough to recognise a codebase or a workflow. Recommendation: in the first build, content lessons do not cross at all. The opt-in then gates only the client's own vault and their own training use. When crossing is built, the consent is itself a chained record (who granted it, when, for which class, under which rule version), because a regulator or the client will ask to see it.
+
+Numeric fingerprinting of hardware and workload, which the history thread asked about, is covered by §2: cell-level k, aggregates only, quantized values.
+
+## 7. The other direction: the store steers every client
+
+A store that every client reads is a way to change every client's behaviour. This is OWASP's memory and context poisoning risk for agents (ASI06) and it is the larger risk here, because one poisoned lesson reaches all users with the next sync.
+
+- A reader never trusts a shared lesson for correctness. A lesson may reorder options that the device then verifies itself (the SV-8 rule: only exact-match kernels are kept, by the device's own measurement). It may not skip a check, grant a capability or supply text that reaches a model.
+- No free text in a shared lesson, which also closes prompt injection through the store.
+- The store signs its head. A device applies a sync only if the signature and the policy digest check. This depends on SEC-5 (signed heads and keys), which is not built.
+- Lessons are versioned and the store can roll back an epoch.
+
+## 8. Withdrawal cannot recall copies already synced
+
+The design is "clone at startup, then run with no dependency on the server". A lesson a client withdraws has already been copied to other devices. So each lesson carries the epoch it was admitted in and a time to live, each sync carries a revocation list, and a device drops revoked and expired lessons at sync. Erasure from other devices is then eventual and bounded by the time to live. Say that in the consent text. Do not promise immediate erasure.
+
+## 9. Eviction against retention duties
+
+§6a evicts raw history once lessons are minted. Under the EU AI Act, a provider of a high-risk system keeps its automatically generated logs for at least six months (Article 19), and a deployer has the matching duty (Article 26(6)). The hash chain is not the log; the tombstone is not the log. So eviction needs a retention class per record, and a record in a regulated class is not evicted before its floor even when the device is at its cap. The cap policy then has to say what happens: the device stops recording new regulated runs and says so loudly, or it moves them to the vault first. Whether our system is high-risk depends on the customer's use, so the class is a deployment setting, not a constant. (Checked online 2026-12-24: Article 19's six-month floor; after the 2026 omnibus the high-risk duties apply from 2 December 2027 for Annex III systems and 2 August 2028 for product-embedded ones. Article 26(6) is from the regulation text as I know it and was not re-checked today.)
+
+## 10. "Signed tombstone" depends on work not built
+
+Nothing in the repository signs anything yet. Chains are SHA-256 with the head in a file beside the log, so whoever can write the log can rewrite both (threat model gap 3, owed as SEC-5). Until SEC-5 exists a tombstone is a chained record, not a signed one, and the report should say so.
+
+## 11. Requirements for per-client vaults
+
+1. **Encryption.** Each object is encrypted with its own data key; data keys are wrapped by a key the client holds (their KMS, or a key derived on their device). The operator of the vault cannot read content. AES-256-GCM with a unique nonce per object is enough; the chain hashes are taken over plaintext on the device, so verification does not need the vault to decrypt.
+2. **Separation.** One namespace and one key hierarchy per tenant. The tenant is taken from the authenticated principal of the request, never from a field in the body. Today lane and client ids are self-declared, so this depends on per-client identity, which SEC-1 does not provide (it has one operator token).
+3. **Naming.** Objects are named by a keyed hash (§4). Deduplication only within a tenant, as §6 item 4 already says.
+4. **Deletion.** Deleting a tenant destroys its key, which makes every copy unreadable, including backups. The vault returns a deletion record the client can keep. Lessons minted from deleted runs are withdrawn under §8.
+5. **Access record.** Every read, write and delete of a vault object is a chained record the client can fetch (who, when, which object handle). This is what ISO/IEC 42001 A.6.2.8 (event logs) and SOC 2 CC7.2 ask for at this boundary.
+6. **On the device, now.** Run and record folders are closed to other accounts (mode 0700): HARDEN-1 builds this for `om-loop --out`, the server's run record, the relay's record and a tap's output. The files inside keep the umask, so the folder is what keeps them.
+7. **Transport.** TLS with the server authenticated, and a credential never sent in clear. HARDEN-1 makes the harness refuse to send its token in clear to another machine; TLS on the listener is owed as SEC-7, and a vault cannot be reached before it exists.
+
+## What I did not check
+
+Nothing was run. I did not read `om-mind`'s withdrawal code or the atom format. The k values are standard practice applied to this design, not derived from a measured attack on it. Framework identifiers other than those marked as checked are from the threat model card, which itself warns they are not quotations.

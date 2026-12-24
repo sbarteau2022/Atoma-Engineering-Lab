@@ -161,3 +161,10 @@ E01 a handback's pass is enough for the mind (om-loop mind enrol, --enrol-mind)
      caught by a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point
      Not a planted fault at first: it is what the merge of this packet and packet CIRC-1 did.
      That run, which no test and no reviewer had seen, gave one atom of kind verified-result.
+
+After the merge of main e477b35f (HARDEN-1), the rule for a governed run template, by hand:
+T1 a template that keeps the first jail (version 1, --jail-v1-shell) is let through    caught
+T2 --shell-write is not looked at                                                      caught
+T3 a --shell-write is judged by its name and not where its links lead                  caught
+T4 a --shell-write of a folder above the workspace or OUT is let through               caught
+     all four by a_governed_template_grants_no_way_to_what_the_child_is_held_against

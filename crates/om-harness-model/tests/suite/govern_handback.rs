@@ -113,7 +113,7 @@ impl Bench {
     }
 
     fn template(&self, peer: &RoutedPeer, more: &[&str]) -> PathBuf {
-        let mut text = "om-loop dispatch template v1\nwall-seconds 120\n".to_string();
+        let mut text = "om-loop dispatch template v2\nwall-seconds 120\n".to_string();
         let base = peer.base();
         let args = ["--endpoint", &base, "--model", "peer-model"];
         let rest = ["--context-window", "65536", "--tokens-unlimited"];
@@ -618,6 +618,16 @@ fn what_would_let_a_child_out_of_its_contract_is_refused_before_it_starts() {
             "checked by its handback",
         ),
         (&["--unjailed-shell"][..], &governed[..], "runs in the jail"),
+        (
+            &["--jail-v1-shell"][..],
+            &governed[..],
+            "runs in the second jail",
+        ),
+        (
+            &["--shell-write", s(&out)][..],
+            &governed[..],
+            "reaches the workspace or OUT",
+        ),
         (
             &["--verifier", "handback"][..],
             &none[..],

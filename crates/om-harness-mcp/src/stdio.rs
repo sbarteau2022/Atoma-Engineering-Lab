@@ -63,7 +63,63 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.mcp: {what} ({detail})"))
 }
 
-/// What to run and how. Every field is part of the executor's identity.
+/// One variable of the child's environment that is given by name: the child
+/// gets the value under `key`, and everything else (the executor's identity,
+/// `{:?}`, every message) knows only `key` and the name of the variable of
+/// this process the value was read from.
+///
+/// So two runs whose values differ have one identity: a record says which
+/// variable was handed on and not what it held.
+#[derive(Clone)]
+pub struct EnvFrom {
+    key: String,
+    from: String,
+    value: String,
+}
+
+impl EnvFrom {
+    /// Reads the variable `from` of this process, for the child's `key`. A
+    /// variable that is missing, empty or not UTF-8 is refused by its name.
+    pub fn read(key: &str, from: &str) -> Result<EnvFrom, OmError> {
+        let refuse_it = |what: &str| Err(refuse(what, format!("key={key:?}, variable={from:?}")));
+        if from.is_empty() || from.contains(['=', '\0']) {
+            return refuse_it("no variable can have the name an environment entry is read from");
+        }
+        match std::env::var(from) {
+            Ok(value) if !value.is_empty() => Ok(EnvFrom {
+                key: key.to_string(),
+                from: from.to_string(),
+                value,
+            }),
+            Ok(_) => refuse_it("the variable an environment entry is read from is empty"),
+            Err(std::env::VarError::NotPresent) => {
+                refuse_it("the variable an environment entry is read from is not set")
+            }
+            Err(std::env::VarError::NotUnicode(_)) => {
+                refuse_it("the variable an environment entry is read from is not UTF-8")
+            }
+        }
+    }
+
+    /// The child's name for it.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The name of the variable of this process it was read from.
+    pub fn from(&self) -> &str {
+        &self.from
+    }
+}
+
+impl std::fmt::Debug for EnvFrom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "EnvFrom({:?} from {:?})", self.key, self.from)
+    }
+}
+
+/// What to run and how. Every field is part of the executor's identity; of
+/// `env_from` the names are, and not the values.
 #[derive(Clone, Debug)]
 pub struct McpConfig {
     /// Absolute path of the server program. Not a symlink; a regular file
@@ -76,6 +132,9 @@ pub struct McpConfig {
     /// The whole environment of the child. It is cleared first; there is no
     /// inheritance.
     pub env: Vec<(String, String)>,
+    /// Variables of the child given by name. A key stands in `env` or here,
+    /// once.
+    pub env_from: Vec<EnvFrom>,
     /// Absolute path of the child's working directory.
     pub working_dir: PathBuf,
     /// The longest line the server may send, newline excluded. A longer line
@@ -95,6 +154,7 @@ impl McpConfig {
             program_sha256,
             args: Vec::new(),
             env: Vec::new(),
+            env_from: Vec::new(),
             working_dir,
             max_line_bytes: 1 << 20,
             startup_millis: 10_000,
@@ -197,6 +257,7 @@ impl Session {
             .args(&config.args)
             .env_clear()
             .envs(config.env.iter().map(|(k, v)| (k, v)))
+            .envs(config.env_from.iter().map(|e| (&e.key, &e.value)))
             .current_dir(&config.working_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -709,7 +770,12 @@ fn check_program(config: &McpConfig) -> Result<(), OmError> {
     Ok(())
 }
 
-fn check_config(config: &McpConfig) -> Result<Vec<(String, String)>, OmError> {
+/// The configuration's bounds, and its environment in the order the identity
+/// takes it: the pairs, then the names of what is given by name.
+#[allow(clippy::type_complexity)]
+fn check_config(
+    config: &McpConfig,
+) -> Result<(Vec<(String, String)>, Vec<(String, String)>), OmError> {
     if config.max_line_bytes < MIN_LINE_BYTES || config.max_line_bytes > MAX_LINE_BYTES {
         return Err(refuse(
             "max_line_bytes is outside the allowed range",
@@ -744,12 +810,30 @@ fn check_config(config: &McpConfig) -> Result<Vec<(String, String)>, OmError> {
             ));
         }
     }
+    let mut by_name: Vec<(String, String)> = Vec::new();
+    for entry in &config.env_from {
+        let key = &entry.key;
+        if key.is_empty() || key.contains(['=', '\0']) || entry.value.contains('\0') {
+            return Err(refuse(
+                "an environment entry cannot be passed to a process",
+                format!("key={key:?}, variable={:?}", entry.from),
+            ));
+        }
+        if env.iter().chain(&by_name).any(|(k, _)| k == key) {
+            return Err(refuse(
+                "an environment variable is given twice",
+                format!("key={key:?}"),
+            ));
+        }
+        by_name.push((key.clone(), entry.from.clone()));
+    }
+    by_name.sort();
     for arg in &config.args {
         if arg.contains('\0') {
             return Err(refuse("an argument contains a NUL byte", "arg"));
         }
     }
-    Ok(env)
+    Ok((env, by_name))
 }
 
 fn tool_name_ok(name: &str) -> bool {
@@ -773,7 +857,7 @@ impl McpStdio {
     /// environment, performs the handshake and reads the tool list. Any
     /// failure ends the child and is a refusal.
     pub fn start(config: McpConfig) -> Result<McpStdio, OmError> {
-        let env = check_config(&config)?;
+        let (env, by_name) = check_config(&config)?;
         check_program(&config)?;
         let mut session = Session::spawn(&config)?;
         let deadline = Instant::now() + Duration::from_millis(config.startup_millis);
@@ -802,6 +886,17 @@ impl McpStdio {
         put(&mut hasher, handshake.version.as_bytes());
         hasher.update(handshake.tools_digest.0);
         hasher.update((config.max_line_bytes as u64).to_le_bytes());
+        // Written only when there is one, so the identity of a server without
+        // it is what it was. Every part before it says its own length, so
+        // what follows the line bound can be read in one way only.
+        if !by_name.is_empty() {
+            put(&mut hasher, b"env-from");
+            hasher.update((by_name.len() as u64).to_le_bytes());
+            for (key, from) in &by_name {
+                put(&mut hasher, key.as_bytes());
+                put(&mut hasher, from.as_bytes());
+            }
+        }
         let identity = Digest32(hasher.finalize().into());
 
         Ok(McpStdio {

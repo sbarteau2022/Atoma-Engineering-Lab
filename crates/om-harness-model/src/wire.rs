@@ -81,7 +81,9 @@
 //!
 //! # Status codes
 //!
-//! `429` is `RateLimited`; `408` `TimedOut`; `5xx` `ServerError`; `401` and
+//! `429` is `RateLimited`; `408` `TimedOut`; `5xx` `ServerError`, but
+//! `Unsupported` when its `error.code` is `upstream_not_passed` (`om-server
+//! relay` read an answer it does not pass on, and would read it again); `401` and
 //! `403` `Auth`; `404`, `405`, `415`, `422` and `3xx` (redirects are not
 //! followed) `Unsupported`; a `4xx` whose JSON body has `error.code` equal to
 //! `context_length_exceeded` is `ContextLength`; any other `4xx`
@@ -928,11 +930,12 @@ pub fn status_failure(status: u16, body: &[u8]) -> ModelError {
     let kind = match status {
         429 => ModelFailureKind::RateLimited,
         408 => ModelFailureKind::TimedOut,
+        500..=599 if error_code_is(body, "upstream_not_passed") => ModelFailureKind::Unsupported,
         500..=599 => ModelFailureKind::ServerError,
         401 | 403 => ModelFailureKind::Auth,
         404 | 405 | 415 | 422 | 300..=399 => ModelFailureKind::Unsupported,
         400..=499 => {
-            if typed_context_length(body) {
+            if error_code_is(body, "context_length_exceeded") {
                 ModelFailureKind::ContextLength
             } else {
                 ModelFailureKind::BadRequest
@@ -943,14 +946,15 @@ pub fn status_failure(status: u16, body: &[u8]) -> ModelError {
     ModelError::new(kind, detail)
 }
 
-fn typed_context_length(body: &[u8]) -> bool {
+/// Whether the body is JSON whose `error.code` is this one.
+fn error_code_is(body: &[u8], code: &str) -> bool {
     let Ok(root) = json::parse(body) else {
         return false;
     };
     root.get("error")
         .and_then(|e| e.value.get("code"))
         .and_then(|c| c.value.as_str())
-        == Some("context_length_exceeded")
+        == Some(code)
 }
 
 #[cfg(test)]

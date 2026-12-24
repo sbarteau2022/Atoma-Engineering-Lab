@@ -7,7 +7,7 @@
 
 use crate::common::*;
 use om_harness::{ToolTransport, TransportReply};
-use om_harness_mcp::{file_sha256, McpConfig, McpStdio};
+use om_harness_mcp::{file_sha256, EnvFrom, McpConfig, McpStdio};
 use om_ir::digest::Digest32;
 use std::os::unix::fs::PermissionsExt;
 
@@ -181,6 +181,96 @@ fn the_environment_is_cleared_and_holds_exactly_the_given_pairs() {
     let text = text_of(call(&mut transport, "env", "{}", &easy()).unwrap());
     assert_eq!(text, "ALPHA=a b=c\nZED=last");
     assert!(!text.contains("PATH") && !text.contains("LEAK"));
+}
+
+/// Packet HARDEN-1: a variable given by name reaches the child, and the
+/// identity, `{:?}` and every refusal know its two names and not its value.
+#[test]
+fn a_variable_given_by_name_reaches_the_child_and_its_value_nothing_else() {
+    // Variables of this test alone: the suite is one process.
+    std::env::set_var("OM_MCP_TEST_FROM_A", "the-value-one");
+    std::env::set_var("OM_MCP_TEST_FROM_B", "the-value-one");
+    std::env::set_var("OM_MCP_TEST_FROM_EMPTY", "");
+    let rig = Rig::new("env-from");
+    let bare = rig.start("honest").identity();
+    let start = |key: &str, from: &str| {
+        let mut config = rig.config("honest");
+        config.env = vec![("ALPHA".to_string(), "1".to_string())];
+        config.env_from = vec![EnvFrom::read(key, from).unwrap()];
+        let debug = format!("{config:?}");
+        assert!(
+            debug.contains(from) && !debug.contains("the-value"),
+            "{debug}"
+        );
+        McpStdio::start(config).unwrap()
+    };
+    let mut one = start("TOKEN", "OM_MCP_TEST_FROM_A");
+    assert_eq!(
+        text_of(call(&mut one, "env", "{}", &easy()).unwrap()),
+        "ALPHA=1\nTOKEN=the-value-one"
+    );
+
+    // The names are in the identity: the child's, and this process's.
+    let mut pair = rig.config("honest");
+    pair.env = vec![("ALPHA".to_string(), "1".to_string())];
+    let without = McpStdio::start(pair.clone()).unwrap().identity();
+    pair.env
+        .push(("TOKEN".to_string(), "the-value-one".to_string()));
+    let as_a_pair = McpStdio::start(pair).unwrap().identity();
+    let other_key = start("TOKEN2", "OM_MCP_TEST_FROM_A").identity();
+    let other_name = start("TOKEN", "OM_MCP_TEST_FROM_B").identity();
+    let all = [
+        bare,
+        without,
+        as_a_pair,
+        one.identity(),
+        other_key,
+        other_name,
+    ];
+    for (at, identity) in all.iter().enumerate() {
+        assert!(!all[..at].contains(identity), "{at}");
+    }
+    // The value is not.
+    std::env::set_var("OM_MCP_TEST_FROM_A", "the-value-two");
+    let mut two = start("TOKEN", "OM_MCP_TEST_FROM_A");
+    assert_eq!(
+        text_of(call(&mut two, "env", "{}", &easy()).unwrap()),
+        "ALPHA=1\nTOKEN=the-value-two"
+    );
+    assert_eq!(two.identity(), one.identity());
+
+    // What cannot be read is refused by its names.
+    for (from, want) in [
+        ("OM_MCP_TEST_FROM_NOT_THERE", "is not set"),
+        ("OM_MCP_TEST_FROM_EMPTY", "is empty"),
+        ("", "no variable can have the name"),
+        ("A=B", "no variable can have the name"),
+    ] {
+        let text = message(EnvFrom::read("TOKEN", from).unwrap_err());
+        assert!(
+            text.contains(want) && text.contains("TOKEN") && text.contains(&format!("{from:?}")),
+            "{from}: {text}"
+        );
+    }
+    // A key that is there twice, or that no variable can have.
+    for (key, want) in [
+        ("ALPHA", "environment variable is given twice"),
+        ("TOKEN", "environment variable is given twice"),
+        ("", "environment entry"),
+        ("A=B", "environment entry"),
+    ] {
+        let mut config = rig.config("honest");
+        config.env = vec![("ALPHA".to_string(), "1".to_string())];
+        config.env_from = vec![
+            EnvFrom::read("TOKEN", "OM_MCP_TEST_FROM_A").unwrap(),
+            EnvFrom::read(key, "OM_MCP_TEST_FROM_B").unwrap(),
+        ];
+        let text = message(McpStdio::start(config).err().expect(key));
+        assert!(
+            text.contains(want) && !text.contains("the-value"),
+            "{key}: {text}"
+        );
+    }
 }
 
 #[test]

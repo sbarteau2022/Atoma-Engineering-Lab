@@ -13,7 +13,8 @@
 
 use super::common::*;
 use super::dispatch::{
-    code, decomposition, dispatch, repo, s, shown, template_with, RoutedPeer, ALPHA, A_SCRIPT,
+    code, decomposition, dispatch, repo, s, says_the_dispatch_s_name_is_lost,
+    says_the_dispatch_was_moved, set_mode, shown, swap, template_with, RoutedPeer, ALPHA, A_SCRIPT,
 };
 use om_coord::{read_tap_chain, CoordLog};
 use om_harness::ir::harness_loop::bus::{BusBody, BusMessage, CoordKind, Trigger, Verdict};
@@ -62,9 +63,14 @@ fn attempt(id: &str, answers: u32, summary: &str) -> String {
 /// proposes, then edits and passes: an empty manifest twice (the second
 /// stalls: limit 1), a proposal, the edit, the clean manifest.
 fn stall_redesign_finish() -> Vec<String> {
+    stall_redesign_finish_after("echo look")
+}
+
+/// The same with the first command chosen by the test.
+fn stall_redesign_finish_after(first: &str) -> Vec<String> {
     vec![
         attempt("f0", 0, "{}"),
-        call("c1", "shell", serde_json::json!({"script": "echo look"})),
+        call("c1", "shell", serde_json::json!({"script": first})),
         attempt("f1", 1, "{}"),
         call(
             "p1",
@@ -794,6 +800,11 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
         &[("t1", TASK)],
         &["--verifier", "engineering_verify", "--stall-limit", "1"],
     );
+    // Review finding JW-5: this arms run is of a version 2 template, so its
+    // children are in the second jail (the arms run of `gate_runs` keeps a
+    // version 1 template and the jail of 2026-12-23).
+    let text = std::fs::read_to_string(&tpl).unwrap();
+    std::fs::write(&tpl, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
     let policy = policy_file(dir.path(), 16, 30_000, "own", "off");
     let out = dir.path().join("out");
     let o = Command::new(recorder_path())
@@ -842,6 +853,21 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     assert!(text.contains("run C2-on t1 exit=0 passed=yes"), "{text}");
     assert!(text.contains("run C0-off t1 exit=0 passed=no"), "{text}");
     assert!(out.join("C2-on/coord/coord.log").is_file());
+    // Review finding HC-2: the folder of an arms run holds every task's
+    // text and the children's output, and no other account can enter it.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o700, "{}", out.display());
+    }
+    // The children of a version 2 template ran in the second jail.
+    let run_txt = std::fs::read_to_string(out.join("C1-off/t1/run.txt")).unwrap();
+    let wants = format!(
+        "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+        closes_word(om_harness::jail::Network::Internet)
+    );
+    assert!(run_txt.contains(&wants), "wants {wants}\n{run_txt}");
+    assert!(!run_txt.contains("--jail-v1-shell"), "{run_txt}");
     // The template must give the gate.
     let bare = template_with(
         dir.path(),
@@ -865,6 +891,65 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
         .unwrap();
     assert_eq!(code(&o), 1, "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stderr).contains("--verifier and --stall-limit"));
+}
+
+/// The same child, whose first command opens the directory above the
+/// dispatch's folder to every account: the folder's name is not safe to use
+/// from then on. The coordinator goes on by the way the dispatcher holds, so
+/// the child's proposal is answered, and the record verifies with the
+/// coordinator's chain in it.
+#[test]
+fn a_coordinated_dispatch_whose_folder_s_name_is_lost_keeps_the_coordinator_s_record() {
+    let dir = TempDir::new("coord-name-lost");
+    let above = dir.path().join("above");
+    std::fs::create_dir(&above).unwrap();
+    let first = format!("chmod 777 {}", s(&above));
+    let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish_after(&first))]);
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &["--verifier", "engineering_verify", "--stall-limit", "1"],
+    );
+    let policy = policy_file(dir.path(), 16, 30_000, "close", "off");
+    let out = above.join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    says_the_dispatch_s_name_is_lost(&above, &out, &o);
+    let (_, log) = read_run(&out.join("slices/packet-a/run"));
+    assert_eq!(outcome(&log), LoopOutcome::Finished);
+    let c = (verify(&out).unwrap().coordinator).expect("a coordinated record");
+    let head = coord_log(&out).head();
+    assert!(c.contains(&format!("replayed to {head}")), "{c}");
+
+    // The folder moved away and another put at its name: what the
+    // coordinator writes goes with the folder, and nothing into the other.
+    let (out, away) = (above.join("moved"), above.join("away"));
+    let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish_after(&swap(&out, &away)))]);
+    std::fs::create_dir(dir.path().join("second")).unwrap();
+    set_mode(&above, 0o700);
+    let tpl = template_with(
+        &dir.path().join("second"),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &[
+            "--verifier",
+            "engineering_verify",
+            "--stall-limit",
+            "1",
+            "--shell-write",
+            s(&above),
+        ],
+    );
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    says_the_dispatch_was_moved(&out, &away, &o);
+    // Read to the head the coordinator left, which went with the folder too.
+    assert!(!coord_log(&away).entries().is_empty());
 }
 
 /// Findings H-01 and H-03 (2026-12-23): `om-loop dispatch recover-coord`

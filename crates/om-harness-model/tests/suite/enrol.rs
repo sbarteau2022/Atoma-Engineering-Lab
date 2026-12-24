@@ -153,6 +153,48 @@ fn the_command_writes_the_atoms_and_refuses_an_old_directory() {
     assert!(said.ends_with(&format!("receipt {}\n", sha256(&receipt))));
     assert_eq!(fs::read_dir(&out).unwrap().count(), 4);
     assert!(!ask().status.success());
+
+    // Second review, finding HV2-12: the atoms are a run's own content, and
+    // their folder is this account's own that no other account can enter.
+    // It was made at the umask before.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |d: &Path| fs::metadata(d).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(&out), 0o700, "{}", out.display());
+    if !super::common::umask_leaves_a_new_folder_open(dir.path()) {
+        super::common::say_the_umask_hides(
+            "that `om-loop mind enrol` closes the folder of the atoms it makes",
+        );
+    }
+    // The rule of before stands, and a refusal changes nothing: a directory
+    // that already stands is refused though it is empty, with its mode as
+    // it was; a link at the name is refused and not followed.
+    let ask_into = |out: &Path| {
+        let o = Command::new(env!("CARGO_BIN_EXE_om-loop"))
+            .args(["mind", "enrol", "--run-dir"])
+            .arg(dir.path())
+            .arg("--accept")
+            .arg(evidence("harness/enrol/c3-s010/verify.txt"))
+            .arg("--out")
+            .arg(out)
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1), "{o:?}");
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    };
+    let empty = dir.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    fs::set_permissions(&empty, fs::Permissions::from_mode(0o755)).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&empty, &link).unwrap();
+    for name in [&empty, &link] {
+        let why = ask_into(name);
+        assert!(
+            why.contains("--out must be a new directory: something already stands at that name"),
+            "{why}"
+        );
+        assert_eq!(mode(&empty), 0o755);
+        assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+    }
 }
 
 /// The shell the plan declares, asked what it does: the status a check has

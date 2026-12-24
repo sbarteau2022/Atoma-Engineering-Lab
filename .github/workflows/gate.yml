@@ -16,6 +16,15 @@ name: gate
 # to the implementations .. over night reviewer can run the suite e2e or if we
 # have issues with the implementations integrating". A newer push to a pull
 # request stops the run it replaces; other runs are never stopped.
+#
+# What a run costs (2026-12-24, ONE_MIND §3.3.1 Result 11). Which jobs run is
+# decided in one place, JOBS in scripts/ci/scope.py; a job's `if` looks its own
+# name up there. An edit of this file runs the jobs whose text it changes, and
+# everything only when it changes the lines above `jobs:` or the scope job down
+# to its `id: scope` step; so a new check belongs at the end of a job. When a
+# green pull request run has tested the very change that lands on main
+# (scripts/ci/tested.py), main's run stops after the scope job, but for the jobs
+# whose saved cache the change makes useless.
 on:
   push:
     branches: [main]
@@ -36,6 +45,9 @@ jobs:
     name: scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # tested.py asks for the runs of the same change
     outputs:
       crates: ${{ steps.scope.outputs.crates }}
       touched: ${{ steps.scope.outputs.touched }}
@@ -45,6 +57,8 @@ jobs:
       mlx_packages: ${{ steps.scope.outputs.mlx_packages }}
       mlx_features: ${{ steps.scope.outputs.mlx_features }}
       spec_s1_mutants: ${{ steps.scope.outputs.spec_s1_mutants }}
+      jobs: ${{ steps.scope.outputs.jobs }}
+      whole: ${{ steps.scope.outputs.whole }}
       full: ${{ steps.scope.outputs.full }}
     steps:
       # SHA-256 repository: see the first step of the gate job. Full history: a
@@ -54,13 +68,39 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: scope.py tests
-        run: python3 -I -B scripts/ci/tests/test_scope.py
+      # A pull_request run checks out the merge ref, whose first parent is the
+      # main it was built on.
+      - name: Name the change, and on main look for a green run of it
+        id: tested
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$EVENT" in
+            pull_request) python3 -I -B scripts/ci/tested.py --base 'HEAD^1' ;;
+            push) python3 -I -B scripts/ci/tested.py --base "$BEFORE" --look ;;
+          esac | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
 
-      # The reader of a run's job and step times (ONE_MIND §3.3.1, Result 8).
-      - name: step_times.py tests
-        run: python3 -I -B scripts/ci/tests/test_step_times.py
+      - name: Name the jobs to run and the crates to test
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          TESTED: ${{ steps.tested.outputs.run }}
+        run: |
+          case "$EVENT" in
+            pull_request) python3 -I -B scripts/ci/scope.py --base 'HEAD^1' ;;
+            push) python3 -I -B scripts/ci/scope.py --base "$BEFORE" ${TESTED:+--tested} ;;
+            *) python3 -I -B scripts/ci/scope.py --full ;;
+          esac | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
 
+      # The steps from here on move no other job: they fail this one, and then no job runs. A
+      # minute is billed for each one begun, and this job runs in every run: keep it under one
+      # (the tests of the scripts it runs are at the end of the gate job).
       # A crate many crates depend on stays small, and gains a dependent only
       # where the change says so (ONE_MIND.md §3.3, owner's rule of 2026-12-23).
       - name: Base crates keep to their size and dependents
@@ -69,9 +109,6 @@ jobs:
       # The crate map: a SITREP per crate and the code graph, generated from the tree (ONE_MIND
       # §3.3.1). Not committed (a copy would be stale after the next edit and would conflict
       # between open pull requests); each run's summary and artifact hold the map of its own tree.
-      - name: crate_map.py tests
-        run: python3 -I -B scripts/checks/tests/test_crate_map.py
-
       - name: Crate map
         run: |
           python3 -I -B scripts/checks/crate_map.py >> "$GITHUB_STEP_SUMMARY"
@@ -82,30 +119,21 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: crate-map
+          # Under this name a run of the same change finds this one (tested.py).
+          name: crate-map-${{ steps.tested.outputs.change || github.sha }}
           path: crate-map.json
           if-no-files-found: error
-
-      # A pull_request run checks out the merge ref, whose first parent is the
-      # main it was built on.
-      - name: Name the crates to test
-        id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          case "$EVENT" in
-            pull_request) python3 -I -B scripts/ci/scope.py --base 'HEAD^1' ;;
-            push) python3 -I -B scripts/ci/scope.py --base "$BEFORE" ;;
-            *) python3 -I -B scripts/ci/scope.py --full ;;
-          esac | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "${PIPESTATUS[0]}"
 
   gate:
     name: fmt / clippy / test / freeze
     needs: scope
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'gate')
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # No debug information, for the reason the om-memory job gives below. A full run of this job on
+      # pull request 220 passed every test and then filled the disk (run 51662091640).
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       # This repository's objects are SHA-256 (`git init --object-format=sha256`).
       # actions/checkout before v7 fetches as SHA-1 and the server refuses
@@ -173,8 +201,15 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      # A change that selects no crate (documents, evidence, scripts) leaves nothing for clippy to
+      # judge that main's last run did not: the two steps over the whole workspace are left out.
+      # Such a run builds little, so its cache is saved only by a run on main, which then builds
+      # what is missing: an exact hit is never saved again (see the om-mind job).
       - name: Cache the Cargo registry and the target directory
+        id: cache
         uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ needs.scope.outputs.packages != '' || github.ref == 'refs/heads/main' }}
 
       - name: Format check (cargo fmt --all -- --check)
         run: cargo fmt --all -- --check
@@ -182,12 +217,13 @@ jobs:
       # --locked: a Cargo.lock that does not match the manifests fails here. The scope job's
       # crate_map.py reads the lock for edges that leave the workspace and come back.
       - name: Clippy, warnings denied
+        if: needs.scope.outputs.packages != '' || contains(fromJSON(needs.scope.outputs.whole), 'gate') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # The relay's TLS client is behind a feature the workspace build leaves
       # off; a feature CI never compiles rots (packet RELAY-1).
       - name: Clippy and the relay tests with upstream-tls, warnings denied
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-server')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-server') || contains(fromJSON(needs.scope.outputs.whole), 'gate')
         run: |
           cargo clippy --package om-server --features upstream-tls --all-targets -- -D warnings
           cargo test --package om-server --features upstream-tls --test relay
@@ -199,6 +235,7 @@ jobs:
       # kind that links stops at the linker by name; the MLX C++ and the
       # tests that run it are the M1's (ONE_MIND.md §8.4.19).
       - name: Clippy on the mlx feature's Rust (type check only, no MLX here)
+        if: needs.scope.outputs.packages != '' || contains(fromJSON(needs.scope.outputs.whole), 'gate') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         env:
           OM_MLX_RUST_CHECK_ONLY: "1"
         run: >-
@@ -211,7 +248,7 @@ jobs:
       # takes: an empty struct inside extern "C" passed every job here and
       # failed the M1 gate of packet RES (2026-12-22). Same warnings, no link.
       - name: The portable C++ runtime and its tests under clang, warnings denied
-        if: needs.scope.outputs.native == 'true'
+        if: needs.scope.outputs.native == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'gate')
         run: |
           set -euo pipefail
           # test_qmv_rows_emulated compiles the Metal body of rt_qmv_rows.h as C++; take the raw string out of the
@@ -239,11 +276,26 @@ jobs:
           RUSTDOC: ${{ github.workspace }}/scripts/ci/rustdoc-codes
         run: cargo test $PACKAGES
 
+      # Packet HARDEN-1 (ONE_MIND.md 8.4.48), review gap G3. The step above runs as an ordinary user, where a case
+      # only root can make (a folder of another account, a command that keeps root's capabilities) prints
+      # NOT CHECKED (not root) and passes. This step runs those test programs as root and fails if one still says
+      # so. A case this machine cannot show at all (a kernel before Landlock 6, a missing tool) is listed at the
+      # end of the step and raised as a warning on the run's summary.
+      - name: The jail, private folder and token tests that need root, as root
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-jail') || contains(fromJSON(needs.scope.outputs.crates), 'om-private') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness') || contains(fromJSON(needs.scope.outputs.crates), 'om-server') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'gate')
+        env:
+          # Empty when this job's own steps changed, which the script reads as every crate it knows.
+          CRATES: ${{ !contains(fromJSON(needs.scope.outputs.whole), 'gate') && needs.scope.outputs.crates || '' }}
+          # The test step's list, so that its programs are the ones run here and none is built again. The script adds
+          # a crate of its own that the list leaves out.
+          PACKAGES: ${{ needs.scope.outputs.packages }}
+        run: bash scripts/ci/root_tests.sh
+
       # Packet KIT-3 (ONE_MIND.md 8.4.43): the pinned TypeScript 7.1 beta
       # compiler and the loop's own type gate give one corpus of work calls
       # the same verdicts, over the TypeScript generated from the Rust types.
       - name: TypeScript 7.1 beta and the Rust gate agree on the work call's type
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'gate')
         run: |
           cargo build --package om-harness-model --bin om-loop
           python3 -I -B scripts/checks/ts_types.py target/debug/om-loop
@@ -251,7 +303,7 @@ jobs:
       # Packet EDGE-6 (ONE_MIND.md 3.4.2.1): the same compiler takes every value
       # the app edge writes and refuses the bodies its reader refuses for shape.
       - name: TypeScript 7.1 beta and the app edge agree on the view types
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-ares')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-ares') || contains(fromJSON(needs.scope.outputs.whole), 'gate')
         run: python3 -I -B scripts/checks/ts_views.py
 
       - name: om-freeze verify
@@ -293,7 +345,7 @@ jobs:
       # every full run: scripts/ci/scope.py, MUTANT_INPUTS.
       - name: "SPEC-S1 reader: tests and mutants"
         env:
-          MUTANTS: ${{ needs.scope.outputs.spec_s1_mutants }}
+          MUTANTS: ${{ needs.scope.outputs.spec_s1_mutants == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'gate') }}
         run: |
           bash scripts/bench/tests/test_spec_s1_read.sh
           if [ "$MUTANTS" = false ]; then
@@ -324,6 +376,24 @@ jobs:
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh
 
+      # The scripts the scope job runs, the reader of a run's job and step times (ONE_MIND §3.3.1,
+      # Results 8 and 11), and the script of the root step above, held by stand-ins for cargo, sudo
+      # and the test programs (§8.4.48).
+      - name: "The CI's own scripts: tests"
+        run: |
+          python3 -I -B scripts/ci/tests/test_scope.py
+          python3 -I -B scripts/ci/tests/test_tested.py
+          python3 -I -B scripts/ci/tests/test_step_times.py
+          python3 -I -B scripts/ci/tests/test_root_tests.py
+          python3 -I -B scripts/checks/tests/test_crate_map.py
+      # A new check goes here, below the tests of the crates and every step with a condition of the
+      # scope's: then the pull request that adds it runs this job for its own crates, and not
+      # everything.
+
+      - name: Size of the runner and the disk left on it
+        if: always()
+        run: nproc && free -m && df -h / && du -sm target
+
   native:
     # The C++ engine's own suites under ASan + UBSan (native/rt/tests/run_tests.sh): every portable suite, then the
     # MLX executor suites against MLX's Linux CPU library at the version the server proves against (the mlx-cpu
@@ -334,7 +404,7 @@ jobs:
     # that touched documents alone included. The two halves share nothing, so each has its runner.
     name: native engine suites (${{ matrix.half }})
     needs: scope
-    if: needs.scope.outputs.native_suites == 'true'
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'native')
     strategy:
       fail-fast: false
       matrix:
@@ -368,7 +438,7 @@ jobs:
   memory:
     name: om-memory with the edge feature
     needs: scope
-    if: contains(fromJSON(needs.scope.outputs.crates), 'om-memory') || contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'memory')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -424,13 +494,7 @@ jobs:
   system:
     name: system gate
     needs: scope
-    if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
-      contains(fromJSON(needs.scope.outputs.touched), 'om-server') ||
-      contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model') ||
-      contains(fromJSON(needs.scope.outputs.touched), 'om-seal') ||
-      contains(fromJSON(needs.scope.outputs.touched), 'om-sched') ||
-      contains(fromJSON(needs.scope.outputs.touched), 'om-drive')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'system')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -463,7 +527,7 @@ jobs:
   mind:
     name: om-mind with the surreal feature
     needs: scope
-    if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'mind')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -558,7 +622,7 @@ jobs:
 
       # om-mind's own tests, and with them om-harness-model's unit tests: `--lib` holds for both.
       - name: Test om-mind with the surreal feature
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || contains(fromJSON(needs.scope.outputs.whole), 'mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo test $MIND --lib --test gates
 
       # Packet CIRC (ONE_MIND.md §8.4.52, gate G-CIRC-1): the tests that need
@@ -567,7 +631,7 @@ jobs:
       # a named recall store, run B's lane R drafts from it, B's tokens equal
       # the lane off, and each admitted draft is read back to run A.
       - name: Test the first circuit with the mind feature
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'mind')
         run: "cargo test $MIND --test suite -- enrols_its_atoms circuit::"
 
       # LIB-H and OBS-3: the hosted library client and the OTLP export, with
@@ -576,11 +640,11 @@ jobs:
       # a real OpenTelemetry Collector is #[ignore]d here (no server binaries
       # in CI): scripts/hosted/live.sh.
       - name: Clippy om-hosted with tls and edge, warnings denied
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || contains(fromJSON(needs.scope.outputs.whole), 'mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings
 
       - name: Test om-hosted with tls and edge
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || contains(fromJSON(needs.scope.outputs.whole), 'mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo test -p om-hosted --features tls,edge
 
       - name: Size of the runner and the disk left on it
@@ -596,7 +660,7 @@ jobs:
   code-c-family:
     name: om-code with the c-family feature
     needs: scope
-    if: contains(fromJSON(needs.scope.outputs.crates), 'om-code') || contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'code-c-family')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -620,11 +684,11 @@ jobs:
         run: cargo fetch --locked
 
       - name: Clippy om-code with the c-family feature, warnings denied
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-code')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-code') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')
         run: cargo clippy -p om-code --features c-family --all-targets -- -D warnings
 
       - name: Test om-code with the c-family feature
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-code')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-code') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')
         run: cargo test -p om-code --features c-family
 
       # Packet CODE-4: `om-loop` passes the feature through to om-code, and
@@ -646,7 +710,7 @@ jobs:
   mlx-cpu:
     name: MLX executor on the CPU backend (PORT-0)
     needs: scope
-    if: needs.scope.outputs.native == 'true' || contains(fromJSON(needs.scope.outputs.crates), 'om-engine-sys') || contains(fromJSON(needs.scope.outputs.crates), 'om-core') || contains(fromJSON(needs.scope.outputs.crates), 'om-drive') || contains(fromJSON(needs.scope.outputs.crates), 'om-server')
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'mlx-cpu')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -700,7 +764,7 @@ jobs:
   metal-text:
     name: Metal kernel text (captured on Linux)
     needs: scope
-    if: ${{ needs.scope.outputs.native == 'true' && !github.event.repository.private }}
+    if: ${{ contains(fromJSON(needs.scope.outputs.jobs), 'metal-text') && !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -727,7 +791,8 @@ jobs:
 
   metal-compile:
     name: Metal kernels compile (Apple's compiler)
-    needs: metal-text
+    needs: [scope, metal-text]
+    if: contains(fromJSON(needs.scope.outputs.jobs), 'metal-compile')
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:

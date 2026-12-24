@@ -1603,3 +1603,571 @@ fn a_template_that_gives_the_executor_label_is_refused_before_any_copy() {
     );
     assert!(!out.exists());
 }
+
+/// HARDEN-1 finding H-7 (2026-12-24): a template's version is the jail of
+/// its children. The same template under each header: a version 1 dispatch,
+/// registered before the second jail, starts its children with the option
+/// for the jail of 2026-12-23 and records it among their arguments; a
+/// version 2 dispatch runs them in the second jail with the internet open.
+/// The approach digests of the two differ, and both records verify.
+#[test]
+fn a_template_s_version_is_the_jail_its_children_run_in() {
+    let dir = TempDir::new("dispatch-jail-version");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
+    let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
+    let one = template(
+        dir.path(),
+        "one.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let text = std::fs::read_to_string(&one).unwrap();
+    let two = dir.path().join("two.template");
+    std::fs::write(&two, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
+
+    // The plan's lines `slice NAME RESOLVED TASK APPROACH run`.
+    let approaches = |rec: &str| -> Vec<String> {
+        rec.lines()
+            .filter(|l| l.starts_with("slice packet-"))
+            .map(|l| l.split(' ').nth(4).unwrap().to_string())
+            .collect()
+    };
+    let mut seen = Vec::new();
+    let second = format!(
+        "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){}",
+        closes_word(om_harness::jail::Network::Internet)
+    );
+    for (tpl, name, given, confinement) in [
+        (
+            &one,
+            "v1",
+            true,
+            "os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23)",
+        ),
+        (&two, "v2", false, second.as_str()),
+    ] {
+        let out = dir.path().join(name);
+        let o = dispatch(&root, &decomp, tpl, &out, &["--parallel", "1"]);
+        assert_eq!(code(&o), 0, "{name}: {}", shown(&o));
+        let rec = record(&out);
+        assert_eq!(
+            rec.matches("arg --jail-v1-shell\n").count(),
+            if given { 2 } else { 0 },
+            "{name}: {rec}"
+        );
+        for slice in ["packet-a", "packet-b"] {
+            let run = out.join("slices").join(slice).join("run");
+            let text = std::fs::read_to_string(run.join("run.txt")).unwrap();
+            let line = format!(
+                "shell-confinement: plan-arguments=unconfined {confinement} process-tree=ended-with-each-call\n"
+            );
+            assert!(text.contains(&line), "{name} {slice}: wants {line}\n{text}");
+        }
+        verify(&out).unwrap_or_else(|e| panic!("{name}: {e}"));
+        seen.push(approaches(&rec));
+        // Review finding HC-2: the dispatch's folder holds each slice's
+        // task, the template and the merged result, and no other account
+        // can enter it.
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode, 0o700, "{name}: {}", out.display());
+        }
+    }
+    // A link at the folder's name is refused and not followed: nothing is
+    // written where it points.
+    let (target, link) = (dir.path().join("target"), dir.path().join("link"));
+    std::fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let o = dispatch(&root, &decomp, &two, &link, &["--parallel", "1"]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("the name is a link"),
+        "{}",
+        shown(&o)
+    );
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+    assert_eq!(seen[0].len(), 2, "{seen:?}");
+    assert_eq!(seen[1].len(), 2, "{seen:?}");
+    assert!(
+        seen[0].iter().all(|a| !seen[1].contains(a)),
+        "the two versions share an approach digest: {seen:?}"
+    );
+
+    // A version 1 template may not pick a jail: it has the one it was
+    // registered with.
+    let picks = dir.path().join("picks.template");
+    std::fs::write(
+        &picks,
+        text.replacen(
+            "arg --tokens-unlimited\n",
+            "arg --tokens-unlimited\narg --offline-shell\n",
+            1,
+        ),
+    )
+    .unwrap();
+    let out = dir.path().join("picks");
+    let o = dispatch(&root, &decomp, &picks, &out, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        e.contains("--offline-shell") && e.contains("om-loop dispatch template v2"),
+        "{e}"
+    );
+    assert!(!out.exists());
+}
+
+fn mode_of(dir: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777
+}
+
+/// The lines of a record that speak of a folder or of a credential.
+fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
+    text.lines().filter(|l| l.starts_with(prefix)).collect()
+}
+
+const FOLDER_OPENED: &str = "opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.";
+
+/// Second review, findings HV2-4 and HV2-5. A dispatch closes its folder
+/// when it begins, and a child's command can open it while the children
+/// run: no jail governs a mode. The folder is closed again when the
+/// children ended, and the summary says that it stood open. The control is
+/// the same dispatch without that command: its summary has no such line.
+/// Each child's own run folder is made closed by the dispatcher, so no
+/// child records that its folder stood open before the run.
+///
+/// Review of the second round's fixes, finding H4-1: the dispatcher now
+/// closes its folder before each child it starts as well. The child that
+/// opens the folder here is therefore the last one started, so the folder
+/// is still open when the children ended and the end check's line is
+/// shown. The test below has the first child open it.
+#[test]
+fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
+    let dir = TempDir::new("dispatch-folder-end");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let opened = dir.path().join("opened");
+    let opens = format!("chmod 755 {} && {B_SCRIPT}", s(&opened));
+    let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
+    let b = [edits(&opens), edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
+    let one = template(
+        dir.path(),
+        "one.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    // Version 2: the children run in the second jail, the default.
+    let tpl = dir.path().join("two.template");
+    let text = std::fs::read_to_string(&one).unwrap();
+    std::fs::write(&tpl, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
+
+    for (out, wanted) in [(opened.clone(), 1), (dir.path().join("control"), 0)] {
+        let name = out.file_name().unwrap().to_string_lossy().into_owned();
+        let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
+        assert_eq!(code(&o), 0, "{name}: {}", shown(&o));
+        assert_eq!(mode_of(&out), 0o700, "{name}");
+        let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+        let folder = lines_with(&txt, "run-folder");
+        let want = format!("run-folder: {FOLDER_OPENED}");
+        assert_eq!(folder, vec![want.as_str(); wanted], "{name}: {txt}");
+        // The summary is what the command prints.
+        assert_eq!(String::from_utf8_lossy(&o.stdout), txt, "{name}");
+        assert!(
+            lines_with(&txt, "credential-reach").is_empty(),
+            "{name}: {txt}"
+        );
+        for slice in ["packet-a", "packet-b"] {
+            let run = out.join("slices").join(slice).join("run");
+            assert_eq!(mode_of(&run), 0o700, "{name} {slice}");
+            let text = std::fs::read_to_string(run.join("run.txt")).unwrap();
+            assert!(
+                lines_with(&text, "run-folder").is_empty(),
+                "{name} {slice}: {text}"
+            );
+        }
+        verify(&out).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    if !umask_leaves_a_new_folder_open(dir.path()) {
+        say_the_umask_hides(
+            "that the dispatcher makes each child's run folder closed, so that no child \
+             records that its folder stood open",
+        );
+    }
+}
+
+const FOLDER_CLOSED_BEFORE_A_CHILD: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.";
+
+/// A template of version 2 (the children in the second jail, the default)
+/// for the two packets, whose children also take `more`.
+pub(super) fn two_packets_v2(dir: &Path, file: &str, endpoint: &str, more: &[&str]) -> PathBuf {
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let one = template_with(dir, "one.template", endpoint, 120, &tasks, more);
+    let tpl = dir.join(file);
+    let text = std::fs::read_to_string(&one).unwrap();
+    std::fs::write(&tpl, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
+    tpl
+}
+
+/// Review of the second round's fixes, finding H4-1, on a real dispatch
+/// whose children start one after the other (`--parallel 1`, in the order
+/// of their names). The first child's command opens the dispatch's folder
+/// to every account (`chmod 777` on its path; no jail governs a mode). The
+/// second child's run folder is made under it by a rule that refuses a
+/// directory every account can write, and the second slice failed at its
+/// spawn. Now the dispatcher closes its folder before it starts the second
+/// child: that slice runs and succeeds, no slice fails at its spawn, the
+/// folder ends closed and the summary says it was open meanwhile. The
+/// control is the same dispatch without that command: both slices succeed
+/// and its summary has no run-folder line.
+///
+/// The first child itself ends with exit 1 and says why in its own record:
+/// when it ended, its folder stood under a directory every account could
+/// write. So its slice fails at its exit, and the dispatcher's look at its
+/// run folder says the same. Both are the second round's rule and true of
+/// that moment.
+#[test]
+fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_next_at_its_spawn() {
+    let dir = TempDir::new("dispatch-folder-777");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let opened = dir.path().join("opened");
+    let opens = format!("chmod 777 {} && {A_SCRIPT}", s(&opened));
+    let a = [edits(&opens), edits(A_SCRIPT)].concat();
+    let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
+    let tpl = two_packets_v2(dir.path(), "two.template", &peer.base(), &[]);
+
+    let o = dispatch(&root, &decomp, &tpl, &opened, &["--parallel", "1"]);
+    let txt = std::fs::read_to_string(opened.join("dispatch.txt")).unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), txt);
+    assert!(!txt.contains(" at=spawn "), "{txt}");
+    assert!(
+        txt.contains("\nslice packet-a: failed at=") && txt.contains("\nslice packet-b: ok "),
+        "{txt}"
+    );
+    let folder = lines_with(&txt, "run-folder");
+    assert_eq!(folder.len(), 2, "{txt}");
+    assert!(
+        folder[0].starts_with("run-folder of slices/packet-a/run: closed to other accounts (mode 0700), but its name is not safe to use: ")
+            && folder[0].contains("can be written by every account (mode 777, no sticky bit)"),
+        "{txt}"
+    );
+    assert_eq!(folder[1], FOLDER_CLOSED_BEFORE_A_CHILD, "{txt}");
+    // The summary stands with the lines in it: none is said a second time
+    // on standard error.
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!err.contains("om-loop dispatch: run-folder"), "{err}");
+    assert_eq!(mode_of(&opened), 0o700);
+    for slice in ["packet-a", "packet-b"] {
+        assert_eq!(
+            mode_of(&opened.join("slices").join(slice).join("run")),
+            0o700,
+            "{slice}"
+        );
+    }
+    let first = std::fs::read_to_string(opened.join("slices/packet-a/run/run.txt")).unwrap();
+    assert!(
+        lines_with(&first, "run-folder").len() == 1
+            && lines_with(&first, "run-folder")[0]
+                .starts_with("run-folder: closed to other accounts (mode 0700), but its name is not safe to use: "),
+        "{first}"
+    );
+    // A slice failed, so the dispatch reports a failure and merges nothing.
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+
+    let control = dir.path().join("control");
+    let o = dispatch(&root, &decomp, &tpl, &control, &["--parallel", "1"]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let txt = std::fs::read_to_string(control.join("dispatch.txt")).unwrap();
+    assert!(lines_with(&txt, "run-folder").is_empty(), "{txt}");
+    assert!(
+        txt.contains("\nslice packet-a: ok ") && txt.contains("\nslice packet-b: ok "),
+        "{txt}"
+    );
+}
+
+/// The last child's command opens the directory above the dispatch's folder
+/// to every account, so the folder's name is not safe to use when the
+/// children have ended. The dispatch goes on by the way it holds: its record
+/// and its summary stand and verify, and its error says that the folder is
+/// closed (it said that it was not). `coord_runs` holds the same case with a
+/// coordinator, whose files take the same way.
+#[test]
+fn a_dispatch_whose_folder_s_name_is_lost_keeps_its_record_and_says_what_was_lost() {
+    let dir = TempDir::new("dispatch-name-lost");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let above = dir.path().join("above");
+    std::fs::create_dir(&above).unwrap();
+    let out = above.join("out");
+    let last = format!("chmod 777 {} && {B_SCRIPT}", s(&above));
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&last))]);
+    let tpl = two_packets_v2(dir.path(), "two.template", &peer.base(), &[]);
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
+    says_the_dispatch_s_name_is_lost(&above, &out, &o);
+    verify(&out).unwrap();
+
+    // The last child's command moves the folder away and puts another at its
+    // name: the record goes with the folder, and nothing into the other one.
+    let (out, away) = (above.join("moved"), above.join("away"));
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&swap(&out, &away)))]);
+    let grant = ["--shell-write", s(&above)];
+    set_mode(&above, 0o700);
+    let tpl = two_packets_v2(dir.path(), "moved.template", &peer.base(), &grant);
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
+    let txt = says_the_dispatch_was_moved(&out, &away, &o);
+    assert!(txt.contains("\nslice packet-a: ok "), "{txt}");
+    verify(&away).unwrap();
+}
+
+/// A command that moves `out` away and makes another directory at its name.
+pub(super) fn swap(out: &Path, away: &Path) -> String {
+    format!("mv {0} {1} && mkdir -m 700 {0}", s(out), s(away))
+}
+
+pub(super) fn set_mode(dir: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Every file under `dir`. Directories are not listed: the look at a run's
+/// folder makes one again, empty and closed, where nothing stands at its name.
+pub(super) fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let path = e.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_under(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// What a dispatch leaves whose folder was moved from `out` to `away`; gives
+/// its summary.
+pub(super) fn says_the_dispatch_was_moved(out: &Path, away: &Path, o: &Output) -> String {
+    assert!(matches!(code(o), 1 | 3), "{}", shown(o));
+    let txt = std::fs::read_to_string(away.join("dispatch.txt"))
+        .unwrap_or_else(|e| panic!("{e}: {}", shown(o)));
+    assert!(
+        txt.contains("the name holds another directory than the one this process was given"),
+        "{txt}"
+    );
+    assert_eq!(files_under(out), Vec::<PathBuf>::new(), "{}", shown(o));
+    assert_eq!([mode_of(out), mode_of(away)], [0o700; 2]);
+    says_the_loss_once(&String::from_utf8_lossy(&o.stderr));
+    txt
+}
+
+/// What such a dispatch leaves: its exit code, the modes, the one line of
+/// its summary and the error.
+pub(super) fn says_the_dispatch_s_name_is_lost(above: &Path, out: &Path, o: &Output) {
+    assert_eq!(code(o), 1, "{}", shown(o));
+    assert_eq!((mode_of(above), mode_of(out)), (0o777, 0o700));
+    let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+    let folder = lines_with(&txt, "run-folder:");
+    assert!(
+        folder.len() == 1
+            && folder[0].starts_with("run-folder: closed to other accounts (mode 0700), but its name is not safe to use: "),
+        "{txt}"
+    );
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        err.contains("om-loop dispatch: the dispatch's folder is closed to other accounts, but its name is not safe to use (see dispatch.txt): ")
+            && !err.contains("is not closed"),
+        "{err}"
+    );
+    says_the_loss_once(&err);
+}
+
+/// A loss the record holds is said by the command's error once.
+pub(super) fn says_the_loss_once(err: &str) {
+    let said = err.matches("its name is not safe to use").count();
+    assert_eq!(said, 1, "{err}");
+}
+
+/// Finding H4-1, the way out after the end check. The last child's command
+/// opens the dispatch's folder and makes a directory at the name of the
+/// summary (the template grants it the folder to write). The end check
+/// closes the folder; the summary then cannot be written. The dispatch
+/// ended there with the end check's line lost. Now the line is printed on
+/// standard error before the error.
+#[test]
+fn a_dispatch_whose_summary_cannot_be_written_still_says_what_its_end_check_found() {
+    let dir = TempDir::new("dispatch-no-summary");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let out = dir.path().join("out");
+    let last = format!(
+        "chmod 755 {0} && mkdir {0}/dispatch.txt && {B_SCRIPT}",
+        s(&out)
+    );
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&last))]);
+    let tpl = two_packets_v2(
+        dir.path(),
+        "two.template",
+        &peer.base(),
+        &["--shell-write", s(&out)],
+    );
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let said =
+        (err.lines()).position(|l| l == format!("om-loop dispatch: run-folder: {FOLDER_OPENED}"));
+    let error = format!(
+        "om-loop dispatch: cannot write {}: ",
+        out.join("dispatch.txt").display()
+    );
+    let failed = err.lines().position(|l| l.starts_with(&error));
+    assert!(
+        matches!((said, failed), (Some(said), Some(failed)) if said < failed),
+        "{err}"
+    );
+    assert_eq!(mode_of(&out), 0o700);
+    assert!(out.join("dispatch.txt").is_dir());
+}
+
+/// Second review, finding HV2-4. A child stopped at its wall never reaches
+/// its own end check, so the dispatcher closes the child's run folder and
+/// says in its summary what it found. The child's command opens the run
+/// folder and the child then waits for a reply that does not come.
+///
+/// The wall is 4 seconds of the real clock, as in the other wall tests of
+/// this file: the child must have started and run its one command by then.
+/// On a machine too slow for that the test fails with no `run-folder` line;
+/// it does not pass wrongly.
+#[test]
+fn a_child_stopped_at_its_wall_has_its_folder_closed_by_the_dispatcher() {
+    let dir = TempDir::new("dispatch-wall-folder");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let peer = RoutedPeer::start(&[
+        (ALPHA, vec![shell("c1", "chmod 755 .."), "hold".to_string()]),
+        (BRAVO, edits(B_SCRIPT)),
+    ]);
+    let tpl = template(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        4,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let out = dir.path().join("wall");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+    // The slice's line may end with how many other processes of the child's
+    // tree were still alive when it was ended (` strays-ended=N`, finding
+    // H-04). That number is a matter of the moment, and the summary alone
+    // carries it; the words before it are the same every time.
+    let stopped =
+        "slice packet-a: failed at=child-wall cause=stopped at the template's wall of 4 s";
+    assert!(
+        txt.lines()
+            .any(|l| l == stopped || l.starts_with(&format!("{stopped} strays-ended="))),
+        "{txt}"
+    );
+    assert_eq!(
+        lines_with(&txt, "run-folder"),
+        [format!(
+            "run-folder of slices/packet-a/run: {FOLDER_OPENED}"
+        )],
+        "{txt}"
+    );
+    assert_eq!(mode_of(&out.join("slices/packet-a/run")), 0o700);
+    // The control: the slice that ended by itself, whose folder stood.
+    assert_eq!(mode_of(&out.join("slices/packet-b/run")), 0o700);
+    verify(&out).unwrap();
+}
+
+/// Second review, finding HV2-8. Each child of a dispatch holds the token
+/// the template names, and each child's own warning goes to a file under
+/// the dispatch's folder. The dispatcher says it once on its own standard
+/// error when its children would, and its summary carries the line the
+/// children's records carry, word for word. With `--unjailed-shell` the
+/// shell is a reader, for root and for an ordinary user (finding HV2-2). The
+/// control is the default jail: the line is there and nothing is warned.
+#[test]
+fn a_dispatch_says_once_who_can_read_the_token_its_children_hold() {
+    let dir = TempDir::new("dispatch-token");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
+    let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
+    let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let v2 = |file: &str, more: &[&str]| {
+        let path = template_with(dir.path(), file, &peer.base(), 120, &tasks, more);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
+        path
+    };
+    let unjailed = v2(
+        "unjailed.template",
+        &["--api-key-env", "OM_T_KEY", "--unjailed-shell"],
+    );
+    let jailed = v2("jailed.template", &["--api-key-env", "OM_T_KEY"]);
+    for (tpl, name, warned) in [(&unjailed, "unjailed", true), (&jailed, "jailed", false)] {
+        let out = dir.path().join(name);
+        let o = Command::new(recorder_path())
+            .args([
+                "dispatch",
+                "--workspace",
+                s(&root),
+                "--workspace-commit",
+                COMMIT,
+            ])
+            .args([
+                "--decomposition",
+                s(&decomp),
+                "--template",
+                s(tpl),
+                "--out",
+                s(&out),
+            ])
+            .args(["--parallel", "1"])
+            .env("OM_T_KEY", "a-token-of-the-test")
+            .output()
+            .expect("om-loop did not start");
+        assert_eq!(code(&o), 0, "{name}: {}", shown(&o));
+        let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+        let said = lines_with(&txt, "credential-reach: ");
+        assert_eq!(said.len(), 1, "{name}: {txt}");
+        assert!(
+            said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: "),
+            "{name}: {txt}"
+        );
+        assert_eq!(
+            said[0].contains("the shell (--unjailed-shell)"),
+            warned,
+            "{name}: {txt}"
+        );
+        for slice in ["packet-a", "packet-b"] {
+            let run = out.join("slices").join(slice).join("run/run.txt");
+            let text = std::fs::read_to_string(run).unwrap();
+            assert_eq!(
+                lines_with(&text, "credential-reach: "),
+                said,
+                "{name} {slice}"
+            );
+        }
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let warnings = lines_with(&err, "om-loop dispatch: warning: its runs: ");
+        let want = format!("om-loop dispatch: warning: its runs: {}", said[0]);
+        assert_eq!(
+            warnings,
+            vec![want.as_str(); usize::from(warned)],
+            "{name}: {err}"
+        );
+        assert!(!txt.contains("a-token-of-the-test") && !err.contains("a-token-of-the-test"));
+    }
+}
