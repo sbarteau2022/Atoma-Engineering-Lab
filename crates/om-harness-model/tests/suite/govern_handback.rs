@@ -257,6 +257,11 @@ fn a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point() {
         assert_eq!(std::fs::read_to_string(out.join(path)).unwrap(), text);
     }
 
+    // The folder holds the whole workspace: closed to every other account.
+    let mode = std::os::unix::fs::PermissionsExt::mode;
+    let of = std::fs::metadata(&out).unwrap().permissions();
+    assert_eq!(mode(&of) & 0o777, 0o700);
+
     // H1: the claim binds the contract each child was started with.
     let rec = bodies(&out);
     for n in ["packet-a", "packet-b"] {

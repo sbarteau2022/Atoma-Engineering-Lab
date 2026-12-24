@@ -325,6 +325,7 @@ use om_ir::digest::Digest32;
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
@@ -1848,6 +1849,10 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     fs::create_dir_all(&req.out)
         .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
+    // The whole workspace is copied in, and a handback quotes it line by line:
+    // no other account of the machine reads it (packet GOVERN-2).
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("cannot close {} to other accounts: {e}", out.display()))?;
     if let (Some(claim), Some(g)) = (&claim, &governing) {
         crate::govern::open_record(&out, claim, &g.issued)?;
     }
