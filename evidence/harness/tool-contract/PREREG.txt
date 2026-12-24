@@ -1,0 +1,30 @@
+TOOL-CONTRACT count: what the JSON in a tool prompt costs in ids, and whether a value can break in it
+(2026-12-24, written before count.py was run)
+
+Question. ONE_MIND.md §8.4.43, "Tool calls without JSON in the model". Before anyone changes what a
+model is shown or writes, how many ids are the JSON writing and how many the contract?
+
+Inputs, all real. The tool list that om-loop sent in probe 2 of KIT-3 (finish, file_read, work; request
+000079 of relay-exchanges.tar.gz, sha256 d635917c...), every call of `work` in the recorded replies of
+probe 2 whose arguments are the contract's JSON, and the tokenizer of Qwen3.5-0.8B (branch
+fixtures/qwen35-tokenizer). No model runs. Counts are exact and the same on every machine.
+
+Counted.
+  List, four writings of the same facts (names, descriptions, bounds, which members are required):
+    json    as the checkpoint's template writes it (json.dumps with ensure_ascii=False)
+    types   TypeScript types in the form ts-rs gives, bounds and descriptions as doc comments
+    call    the checkpoint's own call form with each slot holding the member's type and description
+  Calls, two writings of the same value:
+    json    what the template writes today: a list member is JSON text inside <parameter=solutions>
+    flat    one <parameter=PATH> for each text of the value, the text raw
+  Text: how many of the recorded scripts, and how many tracked files of this repository, hold the
+  line that ends a raw slot ("\n</parameter>\n").
+
+Predictions.
+  P1. types needs at most 60% of the ids of json for the list. Wrong above 75%.
+  P2. call needs more ids than types and fewer than json.
+  P3. flat needs MORE ids than json for a call with many short steps, because a path costs more than a
+      brace, and fewer for a call with a long script. Over all calls together within 10% of json.
+  P4. No recorded script holds the ending line; fewer than 10 tracked files do.
+
+What it cannot show. Whether a model calls as well from another writing. That is a trial with a model.
