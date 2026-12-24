@@ -495,6 +495,39 @@ fn a_check_that_ran_out_of_time_on_the_untouched_workspace_decides_nothing() {
     assert!(report.contains(shown), "{report}");
 }
 
+/// In a run without a kit nothing under `../kit-draft` is kept, so a plan that
+/// names it is told so and does not start.
+#[test]
+fn a_plan_that_names_the_draft_of_a_kit_there_is_none_of_does_not_start() {
+    let mut b = Bench::new("work-no-kit");
+    let before = b.tree();
+    let fix = || edit("total.sh", "b=1", "b=2");
+    let named = [
+        (
+            one(&["total.sh", "../kit-draft"], vec![fix(), three()]),
+            "../kit-draft",
+        ),
+        (
+            one(
+                &["total.sh", "../kit-draft/tools"],
+                vec![fix(), edit("../kit-draft/tools/a", "", "x"), three()],
+            ),
+            "../kit-draft/tools",
+        ),
+    ];
+    for (plan, path) in named {
+        let (passed, report) = b.call(plan);
+        assert!(!passed, "{report}");
+        let says = format!(
+            "not started: {path} is in the draft of a kit, and this run has no kit; nothing \
+             under ../kit-draft is kept\n"
+        );
+        assert!(report.ends_with(&says), "{report}");
+        assert_eq!(b.tree(), before);
+    }
+    assert!(!b.out.join("kit-draft").exists());
+}
+
 /// Constraint 4: only what is in scope is carried over, and the rest is
 /// named; nothing under a `.git` is in scope.
 #[test]

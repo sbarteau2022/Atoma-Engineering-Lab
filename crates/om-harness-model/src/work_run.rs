@@ -381,8 +381,17 @@ impl Call<'_> {
         Ok((passed, self.report(first, &fates, &dids)))
     }
 
-    /// The workspace and the kit's draft, or why they cannot be copied.
+    /// The workspace and the kit's draft, or why the plan does not start: they
+    /// cannot be copied, or it names a draft in a run without a kit. The type
+    /// takes the name in either run, and an edit's path is in scope.
     fn start(&self) -> Result<Result<Tree, String>, Fault> {
+        let draft = |path: &&String| path.starts_with(DRAFT);
+        if let Some(path) = self.plan.scope.iter().find(draft).filter(|_| !self.on.kit) {
+            return Ok(Err(format!(
+                "{path} is in the draft of a kit, and this run has no kit; nothing under {DRAFT} \
+                 is kept"
+            )));
+        }
         let mut bytes = tree::size(&self.work).map_err(underneath)?;
         if self.on.kit {
             bytes += tree::size(&at(&self.work, DRAFT.as_bytes())).map_err(underneath)?;
