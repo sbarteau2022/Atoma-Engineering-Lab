@@ -6877,9 +6877,9 @@ read_by       Claude (cloud session), 2026-12-15
 
 Four things hold across the twenty. (1) The servers that lead on throughput do not make the host faster; they remove it from the step: the next step's tokens stay on the device and the host's inputs are replayed or patched rather than rebuilt. On Apple no one has done this yet. (2) Hybrid recurrent models force one rule on every cache: a prefix is usable only where every recurrent group holds a checkpoint, so where checkpoints come from (block-keyed slabs, forced chunk cuts, strides, agent divergence points) decides reuse. (3) The hardware key has converged on the platform's own architecture string, and the newest kernel selectors attach a contract to each kernel and refuse with reasons. (4) Bit identity between decode and verify is achievable inside one kernel family on one machine (oMLX, MAX); nobody claims it across machines, and nobody chains step receipts. Decisions drawn from this are in ONE_MIND §3.4.4 and §8.4.9, not here.
 
-### A-SERVE.5 Addendum (2026-12-23): transport security and packet numbers (for ONE_MIND §3.4.2.1, packet XPORT)
+### A-SERVE.5 Addendum (2026-12-23): transport security and packet numbers (for ONE_MIND §3.4.2.2, packet XPORT)
 
-Search record: opened on 2026-12-23 by an R22 research agent of the cloud session; the three entries below are the ones §3.4.2.1's position rests on. The card (`evidence/review/xport-r22.txt`, part 4.4) lists all thirty-two sources and what was named and not opened. The session that wrote this section reopened the first two and read again only what is claimed here.
+Search record: opened on 2026-12-23 by an R22 research agent of the cloud session; the three entries below are the ones §3.4.2.2's position rests on. The card (`evidence/review/xport-r22.txt`, part 4.4) lists all thirty-two sources and what was named and not opened. The session that wrote this section reopened the first two and read again only what is claimed here.
 
 ```text
 id            LIT-A-SERVE-21
