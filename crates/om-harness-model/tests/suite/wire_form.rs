@@ -845,12 +845,14 @@ fn an_account_of_a_refused_call_is_read_strictly() {
     let e = wire::parse_reply(&none, TYPED).unwrap_err();
     assert!(e.detail.contains("at=om.tool_calls"), "{}", e.detail);
     // A call may lack its first mark.
-    let text = r#"{"content":"é <function=f>x"}"#;
-    let r = wire::parse_reply(&said(om, text), TYPED).unwrap();
-    assert_eq!(
-        (&r.text[..], &r.calls[0].call.name[..]),
-        ("é ".as_bytes(), &b"<function="[..])
-    );
+    for mark in ["<function=", "<parameter=", "</tool_call>"] {
+        let text = format!(r#"{{"content":"é {mark}x"}}"#);
+        let r = wire::parse_reply(&said(om, &text), TYPED).unwrap();
+        assert_eq!(
+            (&r.text[..], &r.calls[0].call.name[..]),
+            ("é ".as_bytes(), mark.as_bytes())
+        );
+    }
     let both = r#"{"content":"é <tool_call>x","tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]}"#;
     let e = wire::parse_reply(&said(om, both), TYPED).unwrap_err();
     assert!(

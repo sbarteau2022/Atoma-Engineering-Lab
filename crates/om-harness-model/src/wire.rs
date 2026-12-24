@@ -748,7 +748,7 @@ fn read_left_form(root: &Node, text: &[u8]) -> Result<Option<(usize, NativeCall)
     let at = field(account, "at", AT)?;
     let mark = |n: usize| {
         let from = text.get(n..)?;
-        let mut marks = [CALL_MARK, FUNCTION_MARK].into_iter();
+        let mut marks = [CALL_MARK].into_iter().chain(LEFT_OPEN);
         Some((n, marks.find(|m| from.starts_with(m))?))
     };
     let (opens, mark) = at
@@ -773,7 +773,7 @@ fn read_left_form(root: &Node, text: &[u8]) -> Result<Option<(usize, NativeCall)
 /// What a call opens with in the text `om-server` reads.
 const CALL_MARK: &[u8] = b"<tool_call>";
 /// What it opens with when the model left that mark out.
-const FUNCTION_MARK: &[u8] = b"<function=";
+const LEFT_OPEN: [&[u8]; 3] = [b"<function=", b"<parameter=", b"</tool_call>"];
 
 /// Reads a `2xx` body as one reply (see the module docs).
 pub fn parse_reply(body: &[u8], how: Reading) -> Result<ModelReply, ModelError> {

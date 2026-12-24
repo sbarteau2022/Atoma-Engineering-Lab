@@ -36,15 +36,16 @@
 //! ```
 //!
 //! any number of them, with nothing but white space between and after them.
-//! Text before the first is the reply's `content`. A mark that is quoted, or
-//! named in the model's thought, opens no call ([`opens`]). A value ends at the
-//! first closing mark, and one that holds a mark of the form at the start of a
-//! line is refused: it may be the rest of the reply behind a parameter that was
-//! not closed. A reply that opens a call, with its first mark or without it,
-//! and does not keep to the form has no calls: its whole text is the content,
-//! `om.tool_calls.refused` says what was wrong and `at` the byte of the
-//! content where the first call opens, so that a client can keep a malformed
-//! call out of what it holds the model to have said. Nothing is repaired.
+//! Text before the first is the reply's `content`. A mark that is quoted opens
+//! no call ([`opens`]). A value ends at the first closing mark, and one with a
+//! line that starts or ends as the lines of a call do is refused: it may be the
+//! rest of the reply behind a parameter that was not closed. Behind other text
+//! on its line a closing mark is let through, because XML has the same ones.
+//! A reply that opens a call, with its first mark or without it, and does not
+//! keep to the form has no calls: its whole text is the content,
+//! `om.tool_calls.refused` says what was wrong and `at` the byte of the content
+//! where the first call opens, so that a client can keep a malformed call out
+//! of what it holds the model to have said. Nothing is repaired.
 //!
 //! A value is text. It becomes the JSON type the offered tool declares for
 //! that parameter when the text spells one; otherwise it stays a string, and
@@ -312,9 +313,11 @@ pub(crate) struct Calls {
 }
 
 const CALL_OPEN: &str = "<tool_call>";
-const FUNCTION_OPEN: &str = "<function=";
-/// What a value that was not closed runs into.
-const MARKS: [&str; 4] = [CALL_OPEN, "</tool_call>", FUNCTION_OPEN, "<parameter="];
+/// The marks that nothing but a call uses, its first apart. A line of a reply
+/// that starts with one is a call that lost its first mark.
+const LEFT_OPEN: [&str; 3] = ["<function=", "<parameter=", "</tool_call>"];
+/// The other closing marks. They are ordinary XML too, so they open nothing.
+const CLOSINGS: [&str; 2] = ["</parameter>", "</function>"];
 /// Longest name of a function or a parameter, in bytes; a reply with a longer
 /// one has no encoding in `om-harness`.
 const MAX_NAME_BYTES: usize = 256;
@@ -332,33 +335,27 @@ pub(crate) struct LeftForm {
     pub name: Option<String>,
 }
 
-/// Where the first call of `text` opens: at its first mark that is not a word
-/// of the text, or at a function that has the start of a line without one.
-/// A mark is a word when it is quoted, or when it stands in the model's
-/// thought and no function follows it. Any other one opens a call, so an
-/// answer that names the mark without quotes is refused as one: a malformed
-/// call must not pass for words.
+/// Where the first call of `text` opens: at its first `<tool_call>` that is
+/// not quoted, or at a line that starts with another mark of a call
+/// ([`LEFT_OPEN`]), whichever comes first. So an answer that names a mark
+/// without quotes is refused as a call: a malformed one must not pass for
+/// words. The template closes the model's thought before the reply starts, so
+/// no part of a reply is a thought.
 pub(crate) fn opens(text: &str) -> Option<usize> {
-    // The template opens the thought, so the text holds its end alone.
-    let thought = text.find("</think>").unwrap_or(0);
-    let word = |at: usize| {
+    let quoted = |at: usize| {
         let next = &text[at + CALL_OPEN.len()..];
-        let quoted = |q: &char| text[..at].ends_with(*q) && next.starts_with(*q);
-        ['`', '"', '\''].iter().any(quoted) || (at < thought && !next.starts_with("\n<function="))
+        let by = |q: &char| text[..at].ends_with(*q) && next.starts_with(*q);
+        ['`', '"', '\''].iter().any(by)
     };
-    let function = |at: usize| {
-        let line = text[..at].rsplit('\n').next().unwrap_or_default();
-        let next = &text[at..];
-        let whole = match next.split('\n').next().unwrap_or_default().split_once('>') {
-            Some((_, rest)) => rest.trim().is_empty() || rest.starts_with('<'),
-            None => !next.contains('\n'),
-        };
-        at >= thought && line.trim().is_empty() && whole
-    };
-    let places = |mark| text.match_indices(mark).map(|(at, _)| at);
-    let call = places(CALL_OPEN).find(|at| !word(*at));
-    let bare = places(FUNCTION_OPEN).find(|at| function(*at));
-    call.into_iter().chain(bare).min()
+    let mut calls = text.match_indices(CALL_OPEN).map(|(at, _)| at);
+    let mut start = 0;
+    let line = text.split_inclusive('\n').find_map(|line| {
+        let at = start + line.len() - line.trim_start().len();
+        start += line.len();
+        let left = LEFT_OPEN.iter().any(|m| text[at..].starts_with(m));
+        left.then_some(at)
+    });
+    calls.find(|at| !quoted(*at)).into_iter().chain(line).min()
 }
 
 /// Reads the calls of `text` (see the module docs). `Ok(None)` when it opens
@@ -412,11 +409,11 @@ fn read_call<'a>(
             return Err(format!("a parameter is given twice (call={k}, name={key})"));
         }
         let value = until(rest, "\n</parameter>\n", k)?;
-        let mut lines = value.split('\n');
-        if let Some(mark) = lines.find_map(|l| MARKS.iter().find(|m| l.starts_with(**m))) {
+        if let Some(line) = value.split('\n').find(|line| runs_on(line)) {
+            let line: String = line.chars().take(80).collect();
             return Err(format!(
-                "a value holds a mark of the form at the start of a line, so where it ends would \
-                 be a guess (call={k}, name={key}, mark={mark})"
+                "a value holds a mark of the form at the start or the end of a line, so where it \
+                 ends would be a guess (call={k}, name={key}, line={line:?})"
             ));
         }
         let ty = types.iter().find(|(n, _)| n == key).map(|(_, t)| &**t);
@@ -430,6 +427,18 @@ fn read_call<'a>(
         name: name.to_string(),
         arguments: Json::Object(members).compact(),
     })
+}
+
+/// Whether this line of a value may be the rest of the reply behind a
+/// parameter that was not closed: it starts with a mark of the form, or ends
+/// with one that only a call uses, as the lines of a call do.
+fn runs_on(line: &str) -> bool {
+    let own = |s: &str| s.starts_with(CALL_OPEN) || LEFT_OPEN.iter().any(|m| s.starts_with(m));
+    let last = line
+        .trim_end()
+        .rfind('<')
+        .map_or("", |at| line[at..].trim_end());
+    own(line) || CLOSINGS.iter().any(|m| line.starts_with(m)) || (own(last) && last.ends_with('>'))
 }
 
 fn can_be_name(whose: &str, name: &str, call: usize) -> Result<(), String> {
@@ -572,17 +581,15 @@ mod tests {
         assert_eq!(read_calls("no call <function=a>", &[]), Ok(None));
     }
 
-    /// A mark that is quoted, or that stands in a thought, is a word, and does
-    /// not hide the call after it.
+    /// A mark that is quoted is a word, and does not hide the call after it.
     #[test]
     fn a_mark_that_opens_no_call_is_text() {
         const CALL: &str = "<tool_call>\n<function=shell>\n</function>\n</tool_call>";
         for text in [
             "A call opens with `<tool_call>` and closes with `</tool_call>`.",
             "The marks are \"<tool_call>\" and '<tool_call>'",
-            "I do not need a <tool_call> here.</think>\n\nThe answer is 42.",
-            "Calls go in <tool_call></tool_call>.\n<function=NAME>\n</think>\nYes.",
-            "The line\n<function=NAME> names the tool.",
+            "The line `<function=NAME>` names the tool, </parameter> ends a value.",
+            "In XML:\n<parameter name=\"n\">\n5\n</parameter>\n</function>",
         ] {
             assert_eq!(read_calls(text, &shell()), Ok(None), "{text}");
             let before = format!("{text}\n");
@@ -607,6 +614,7 @@ mod tests {
             "<tool_call> {\"name\": \"shell\"}</tool_call>",
             "<tool_call>\n<parameter=script>\nls\n</parameter>\n</function>\n</tool_call>",
             "<tool_call>\n<func",
+            "<tool_call>\n{\"script\": \"grep '</think>' log\"}\n</tool_call>",
         ] {
             for before in [
                 "",
@@ -626,6 +634,77 @@ mod tests {
         }
     }
 
+    /// Two calls with one or two of their marks or line breaks left out, given
+    /// twice, or moved: what is read is what was meant, or nothing is, and no
+    /// text that holds a mark is taken for words.
+    #[test]
+    fn a_damaged_reply_is_refused_or_read_as_it_was_meant() {
+        let marks = |of: &str| -> Vec<String> {
+            of.split_inclusive(['\n', '>'])
+                .flat_map(|p| match p.strip_suffix('\n') {
+                    Some(text) if !text.is_empty() => vec![text.to_string(), "\n".to_string()],
+                    _ => vec![p.to_string()],
+                })
+                .collect()
+        };
+        let whole = marks(
+            "<tool_call>\n<function=shell>\n<parameter=script>\nrm a\n</parameter>\n\
+             <parameter=n>\n5\n</parameter>\n</function>\n</tool_call>\n\
+             <tool_call>\n<function=shell>\n<parameter=script>\nrm b\n</parameter>\n\
+             </function>\n</tool_call>",
+        );
+        let damaged = |of: &[String]| -> Vec<Vec<String>> {
+            let mut out = Vec::new();
+            for at in 0..of.len() {
+                let mut less = of.to_vec();
+                let part = less.remove(at);
+                let (mut more, mut moved) = (of.to_vec(), less.clone());
+                more.insert(at, part.clone());
+                moved.insert((at + 1).min(less.len()), part);
+                out.extend([less, more, moved]);
+            }
+            out
+        };
+        // With one fault a value holds nothing of the form. With two it may
+        // hold a closing mark that is ordinary XML where it stands: behind
+        // other text on its line.
+        let meant = |value: &str, faults: usize| {
+            let own = [CALL_OPEN].into_iter().chain(LEFT_OPEN);
+            let closes = |l: &str| CLOSINGS.iter().any(|m| l.starts_with(m));
+            match faults {
+                1 => !value.contains(['<', '>']),
+                _ => !own.into_iter().any(|m| value.contains(m)) && !value.lines().any(closes),
+            }
+        };
+        let (mut read, mut refused) = (0, 0);
+        let mut look = |text: String, faults: usize| match read_calls(&text, &shell()) {
+            Err(_) => refused += 1,
+            Ok(Some(c)) => {
+                assert!(!c.before.contains(['<', '>']), "{text}\n{c:?}");
+                for call in &c.calls {
+                    let arguments: Json = serde_json::from_str(&call.arguments).unwrap();
+                    let Json::Object(members) = arguments else {
+                        panic!("{text}\n{c:?}");
+                    };
+                    for (key, value) in members {
+                        let value = value.as_str().map_or(value.compact(), String::from);
+                        let known = ["script", "n"].contains(&&*key);
+                        assert!(known && meant(&value, faults), "{text}\n{c:?}");
+                    }
+                }
+                read += 1;
+            }
+            Ok(None) => panic!("taken for words: {text}"),
+        };
+        for once in damaged(&whole) {
+            for twice in damaged(&once) {
+                look(twice.concat(), 2);
+            }
+            look(once.concat(), 1);
+        }
+        assert!(read > 0 && refused > read, "read={read}, refused={refused}");
+    }
+
     /// A call whose first mark the model left out did not keep to the form
     /// either.
     #[test]
@@ -635,6 +714,14 @@ mod tests {
             "<function=shell>",
             "  <function=shell>",
             "<function=shell><x>",
+            "<function=shell> <parameter=n>\n5\n</parameter>",
+            "<function=shell>{\"script\": \"ls\"}</function>",
+            "<function=shell>ls</function>",
+            "<function=shell\n<parameter=n>\n5\n</parameter>",
+            "<function=shell>\ngrep '</think>' log",
+            "<function=NAME> names the tool.",
+            "<parameter=script>",
+            "</tool_call>",
         ] {
             let at = 4 + function.find('<').unwrap();
             for rest in [REST, ""] {
@@ -683,6 +770,10 @@ mod tests {
             format!("rm -r build\n{NEXT}"),
             "ls\n<parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
             "<function=shell>\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "ls\n</parameter><parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "ls\n</function>\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "ls</parameter><parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "ls\n</function></tool_call><tool_call><function=shell><parameter=script>\nls\n</parameter>\n</function>\n</tool_call>".to_string(),
         ] {
             let text = format!("<tool_call>\n<function=shell>\n<parameter=script>\n{left}");
             let e = read_calls(&text, &shell()).unwrap_err();
@@ -692,8 +783,8 @@ mod tests {
             );
             assert_eq!((e.at, e.call), (0, 0));
         }
-        // Not at the start of a line, it is text of the value.
-        let said = "echo '<tool_call>' \"</tool_call>\"";
+        // Inside a line it is text of the value.
+        let said = "echo '<tool_call>' \"</tool_call>\" '<p>5</parameter>' | grep '<parameter=n>'";
         let text = format!("<tool_call>\n<function=shell>\n<parameter=script>\n{said}\n</parameter>\n</function>\n</tool_call>");
         assert_eq!(
             json(&one(&text)),
