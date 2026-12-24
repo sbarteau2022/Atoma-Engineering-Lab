@@ -34,7 +34,7 @@ S2  An answer can depend on another request: KILLED (stated at 65%).
 S3  Changing engine code without reloading the weights: HOLDS (stated at 50%).
     Medians of five, 4-core cloud processor, Qwen3.5-0.8B 8-bit (s3-restart.txt):
     build after touching one engine source 97.7 s, start to ready 28.7 s, then 17.3 s to the first token of a
-    512-token prompt (that last part is the CPU computing, and says nothing of a GPU).
+    16-token prompt (that last part is the CPU computing, and says nothing of a GPU).
     Dropped if start to ready was under 5 s; it is not. The build is the larger part and a swap in place still pays it.
     Deviation: om-server refuses the MLX CPU device (no certified row for its kernels), so the process timed is om-drive's
     step stream: the same discovery, weight hashing, engine and driver, without the HTTP edge. The build is om-server's.
