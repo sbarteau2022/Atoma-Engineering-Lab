@@ -1,0 +1,34 @@
+Crate audit, om-engine-ir: results of the checks in PREREG.txt (2026-12-24, cloud container, 4 CPUs, main 0d9f4d89; E3 on
+a Kaggle T4)
+
+E1. Holds, for the cache only (e1-precision.txt). The two kinds do want different precisions, by far more than was said:
+      cache  state   nats/token   same top token   bytes against today
+        4     f32      0.011          96.6%             48%
+       f32     8       0.078          90.5%             80%
+       f32     4       8.68            8.7%             77%
+        4      8       0.092          90.4%             28%
+    The kill lines do not fire: a 4-bit cache beside a full-precision state is under 0.03 nats at under half the bytes, and
+    a 4-bit state loses 800 times what a 4-bit cache loses. Half of what was said is wrong: 4/8 was expected under 0.03
+    nats and is at 0.092. At 8 bits the loss grows along the text (0.124 nats over the last 64 tokens, 0.078 over all), as an
+    error that is rounded into the state again at every token would. The paper's 4-bit state loses about one nat, ours
+    8.7; it keeps an error term that our arm has not, and its rounding is not described in the abstract.
+    What follows: a memory description with one element type for both is the wrong shape for this model. The packet it
+    opens is a second type for the cache beside the state's; it is lossy, so it waits for the owner's decision on that
+    class (Q12) and no field is added before something uses it.
+E2. Killed. 99th percentile of the first token, 2 GB, 8 sessions at once: 5.095 s with cache and checkpoint moved
+    together, 5.095 s with checkpoints in a tier of their own: 1.000 (1.3 asked), and 1.000 to 1.001 in every other
+    setting (e2-tiers.txt). The longest waits are new text, which no tier shortens. Both arms keep only a session's newest
+    checkpoint; the paper gains where sessions go back, and none of 3,574 recorded turns does.
+    Seen on the way: with nothing kept on disk the same number is 26.5 s. The restore points om-drive has (opt-in) are
+    worth 5.2 times at 2 GB in this replay, and nothing at 4 GB, where all fits. That is a replay with a stated disk speed, not a
+    measurement of the server; it is a reason to settle what keeps them opt-in.
+E4. Killed as written: 284 of 302 fields equal, and all were asked (e4-derive.txt). The one field that misses, on each of the 18
+    recurrent layers, is the size of the state: 286,720 derived, 262,144 + 18,432 = 280,576 ours. The reference keeps the
+    last 4 inputs of its convolution where 3 are ever read, so watching what a model stores gives what it stores, not what it
+    needs. A test added after seeing this (change each place, look at the next token) finds the place that is never read.
+    What was expected to miss did not: the update rule of the recurrence was named from its effect on the state alone.
+    Run 1 (e4-derive-run1.txt) also missed the rotary fields: the script looked for turned dimensions at offset 1,000,
+    where the slowest have not turned enough to be seen. Corrected to the farthest offset; nothing else of it changed.
+    No packet: discovery stays as it is. The script is a check of om-discover against the reference code that shares no
+    table with it, and on this model it found om-discover right in every field, with the smaller state proved enough on
+    layer 0.

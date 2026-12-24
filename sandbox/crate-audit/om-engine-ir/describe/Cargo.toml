@@ -1,0 +1,12 @@
+# Provenance: written in this repository, 2026-12-24 (check E4 of evidence/crate-audit/om-engine-ir/PREREG.txt).
+# Its own workspace, so the repository's workspace never builds it.
+[workspace]
+
+[package]
+name = "sandbox-describe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+om-discover = { path = "../../../../crates/om-discover" }

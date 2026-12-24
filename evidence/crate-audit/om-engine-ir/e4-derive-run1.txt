@@ -1,0 +1,58 @@
+MISS layer 0 state_elems: derived 286720, om-discover 280576
+MISS layer 1 state_elems: derived 286720, om-discover 280576
+MISS layer 2 state_elems: derived 286720, om-discover 280576
+MISS layer 3 rope.dims: derived None, om-discover 64
+MISS layer 3 rope.fraction: derived None, om-discover 1048576000
+MISS layer 3 rope.freq_dims: derived None, om-discover 64
+MISS layer 3 rope.kind: derived None, om-discover Default
+MISS layer 3 rope.partner_offset: derived None, om-discover 32
+MISS layer 3 rope.theta: derived None, om-discover 1259902592
+MISS layer 4 state_elems: derived 286720, om-discover 280576
+MISS layer 5 state_elems: derived 286720, om-discover 280576
+MISS layer 6 state_elems: derived 286720, om-discover 280576
+MISS layer 7 rope.dims: derived 52, om-discover 64
+MISS layer 7 rope.fraction: derived 1045430272, om-discover 1048576000
+MISS layer 7 rope.freq_dims: derived 256, om-discover 64
+MISS layer 7 rope.kind: derived Proportional, om-discover Default
+MISS layer 7 rope.theta: derived 1845575481, om-discover 1259902592
+layer 7: rotation rates within 8.7e-08 of the power law
+MISS layer 8 state_elems: derived 286720, om-discover 280576
+MISS layer 9 state_elems: derived 286720, om-discover 280576
+MISS layer 10 state_elems: derived 286720, om-discover 280576
+MISS layer 11 rope.dims: derived None, om-discover 64
+MISS layer 11 rope.fraction: derived None, om-discover 1048576000
+MISS layer 11 rope.freq_dims: derived None, om-discover 64
+MISS layer 11 rope.kind: derived None, om-discover Default
+MISS layer 11 rope.partner_offset: derived None, om-discover 32
+MISS layer 11 rope.theta: derived None, om-discover 1259902592
+MISS layer 12 state_elems: derived 286720, om-discover 280576
+MISS layer 13 state_elems: derived 286720, om-discover 280576
+MISS layer 14 state_elems: derived 286720, om-discover 280576
+MISS layer 15 rope.dims: derived None, om-discover 64
+MISS layer 15 rope.fraction: derived None, om-discover 1048576000
+MISS layer 15 rope.freq_dims: derived None, om-discover 64
+MISS layer 15 rope.kind: derived None, om-discover Default
+MISS layer 15 rope.partner_offset: derived None, om-discover 32
+MISS layer 15 rope.theta: derived None, om-discover 1259902592
+MISS layer 16 state_elems: derived 286720, om-discover 280576
+MISS layer 17 state_elems: derived 286720, om-discover 280576
+MISS layer 18 state_elems: derived 286720, om-discover 280576
+MISS layer 19 rope.dims: derived None, om-discover 64
+MISS layer 19 rope.fraction: derived None, om-discover 1048576000
+MISS layer 19 rope.freq_dims: derived None, om-discover 64
+MISS layer 19 rope.kind: derived None, om-discover Default
+MISS layer 19 rope.partner_offset: derived None, om-discover 32
+MISS layer 19 rope.theta: derived None, om-discover 1259902592
+MISS layer 20 state_elems: derived 286720, om-discover 280576
+MISS layer 21 state_elems: derived 286720, om-discover 280576
+MISS layer 22 state_elems: derived 286720, om-discover 280576
+MISS layer 23 rope.dims: derived 52, om-discover 64
+MISS layer 23 rope.fraction: derived 1045430272, om-discover 1048576000
+MISS layer 23 rope.freq_dims: derived 256, om-discover 64
+MISS layer 23 rope.kind: derived Proportional, om-discover Default
+MISS layer 23 rope.theta: derived 1845575481, om-discover 1259902592
+layer 23: rotation rates within 8.7e-08 of the power law
+layer 0 derived: {'ffn': 'Dense', 'kv_source': 'None', 'experts': 'NotApplicable', 'state_elems': 286720, 'kind': 'GatedDelta', 'kv_heads': 0, 'head_dim': 0, 'window': 0, 'q_heads': 'NotApplicable', 'attn_scale': 'NotApplicable', 'position': 'NotApplicable'}
+layer 3 derived: {'ffn': 'Dense', 'kv_source': 'None', 'experts': 'NotApplicable', 'state_elems': 0, 'kind': 'FullAttention', 'kv_heads': 2, 'head_dim': 256, 'window': 0, 'q_heads': 8, 'attn_scale': 1031798784}
+model derived: {'vocab_size': 248320, 'dtype': 'Bf16', 'hidden_size': 1024, 'norm_eps': 897988541, 'logit_softcap': 'Absent', 'tied_embeddings': 'true', 'rope_scaling': 'None', 'weights': 'Dense(Bf16)'}
+250 of 302 fields equal over 24 layers and the model
