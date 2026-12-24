@@ -1,0 +1,25 @@
+[transformers] Token indices sequence length is longer than the specified maximum sequence length for this model (516279 > 262144). Running this sequence through the model will result in indexing errors
+{"kind": "run", "model": "/tmp/k0/models/8bit", "mlx": "0.32.5", "mlx_lm": "0.32.2", "device": "gpu", "tokens": 16384, "page": 64, "sparse_from": 12288, "attention_layers": 6, "query_heads": 8, "kv_heads": 2, "head_dim": 256, "rotary_dims": 64, "rotary_base": 10000000, "scale": 0.0625, "block_rows": 256, "reference": "none", "arms": []}
+{"kind": "text", "text": "ONE_MIND.md", "sha256_of_bytes_read": "31b9885bbe1368b44795b49664780ea9196a484392ab31e7476fefb0e98d0e81", "offset": 0}
+Traceback (most recent call last):
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 656, in <module>
+    main()
+    ~~~~^^
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 650, in main
+    run_text(model, plan, ids, arms, n_attn, emit, path.split("/")[-1], untouched)
+    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 383, in run_text
+    ref = log_probs(model, ids, plan.sparse_from)
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 360, in log_probs
+    h = lm.model(mx.array([ids]))[:, sparse_from:-1]
+        ~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/k0/pylib-lm/mlx_lm/models/qwen3_5.py", line 296, in __call__
+    hidden_states = layer(hidden_states, mask=mask, cache=c)
+  File "/tmp/k0/pylib-lm/mlx_lm/models/qwen3_5.py", line 237, in __call__
+    r = self.self_attn(self.input_layernorm(x), mask, cache)
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 337, in __call__
+    out = attend(q[0].astype(F32), k[0].astype(F32), v[0].astype(F32), a.scale, a.rope.dims, self._ordinal, self._plan)
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 246, in attend
+    mx.eval(out[-1])
+    ~~~~~~~^^^^^^^^^
+RuntimeError: cudaMallocAsync(&data, size, stream) failed: out of memory

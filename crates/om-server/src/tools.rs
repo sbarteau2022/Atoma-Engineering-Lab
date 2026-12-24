@@ -36,9 +36,16 @@
 //! ```
 //!
 //! any number of them, with nothing but white space between and after them.
-//! Text before the first is the reply's `content`. A reply that opens a call
-//! and does not keep to the form has no calls: its whole text is the content
-//! and `om.tool_calls.refused` says what was wrong. Nothing is repaired.
+//! Text before the first is the reply's `content`. A mark that is quoted opens
+//! no call ([`opens`]). A value ends at the first closing mark, and one with a
+//! line that starts or ends as the lines of a call do is refused: it may be the
+//! rest of the reply behind a parameter that was not closed. Behind other text
+//! on its line a closing mark is let through, because XML has the same ones.
+//! A reply that opens a call, with its first mark or without it, and does not
+//! keep to the form has no calls: its whole text is the content,
+//! `om.tool_calls.refused` says what was wrong and `at` the byte of the content
+//! where the first call opens, so that a client can keep a malformed call out
+//! of what it holds the model to have said. Nothing is repaired.
 //!
 //! A value is text. It becomes the JSON type the offered tool declares for
 //! that parameter when the text spells one; otherwise it stays a string, and
@@ -306,56 +313,145 @@ pub(crate) struct Calls {
 }
 
 const CALL_OPEN: &str = "<tool_call>";
+/// The marks that nothing but a call uses, its first apart. A line of a reply
+/// that starts with one is a call that lost its first mark.
+const LEFT_OPEN: [&str; 3] = ["<function=", "<parameter=", "</tool_call>"];
+/// The other closing marks. They are ordinary XML too, so they open nothing.
+const CLOSINGS: [&str; 2] = ["</parameter>", "</function>"];
+/// Longest name of a function or a parameter, in bytes; a reply with a longer
+/// one has no encoding in `om-harness`.
+const MAX_NAME_BYTES: usize = 256;
+
+/// A text that opened a call and did not keep to the form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LeftForm {
+    /// What was wrong, and in which call.
+    pub why: String,
+    /// The byte of the text where its first call opens.
+    pub at: usize,
+    /// The call that left the form, from 0.
+    pub call: usize,
+    /// Its name, when that much was read.
+    pub name: Option<String>,
+}
+
+/// Where the first call of `text` opens: at its first `<tool_call>` that is
+/// not quoted, or at a line that starts with another mark of a call
+/// ([`LEFT_OPEN`]), whichever comes first. So an answer that names a mark
+/// without quotes is refused as a call: a malformed one must not pass for
+/// words. The template closes the model's thought before the reply starts, so
+/// no part of a reply is a thought.
+pub(crate) fn opens(text: &str) -> Option<usize> {
+    let quoted = |at: usize| {
+        let next = &text[at + CALL_OPEN.len()..];
+        let by = |q: &char| text[..at].ends_with(*q) && next.starts_with(*q);
+        ['`', '"', '\''].iter().any(by)
+    };
+    let mut calls = text.match_indices(CALL_OPEN).map(|(at, _)| at);
+    let mut start = 0;
+    let line = text.split_inclusive('\n').find_map(|line| {
+        let at = start + line.len() - line.trim_start().len();
+        start += line.len();
+        let left = LEFT_OPEN.iter().any(|m| text[at..].starts_with(m));
+        left.then_some(at)
+    });
+    calls.find(|at| !quoted(*at)).into_iter().chain(line).min()
+}
 
 /// Reads the calls of `text` (see the module docs). `Ok(None)` when it opens
 /// none; `Err` says where it left the form.
-pub(crate) fn read_calls(text: &str, offered: &[Offered]) -> Result<Option<Calls>, String> {
-    let Some(first) = text.find(CALL_OPEN) else {
+pub(crate) fn read_calls(text: &str, offered: &[Offered]) -> Result<Option<Calls>, LeftForm> {
+    let Some(at) = opens(text) else {
         return Ok(None);
     };
-    let mut rest = &text[first..];
+    let mut rest = &text[at..];
     let mut calls = Vec::new();
     loop {
-        let k = calls.len();
-        rest = after(rest, "<tool_call>\n<function=", k)?;
-        let name = until(&mut rest, ">\n", k)?;
-        if name.is_empty() || name.contains('\n') {
-            return Err(format!("the function's name is not one line (call={k})"));
-        }
-        let types = offered
-            .iter()
-            .find(|o| o.name == name)
-            .map_or(&[][..], |o| &o.types);
-        let mut members: Vec<(String, Json)> = Vec::new();
-        while rest.starts_with("<parameter=") {
-            rest = after(rest, "<parameter=", k)?;
-            let key = until(&mut rest, ">\n", k)?;
-            if key.is_empty() || key.contains('\n') {
-                return Err(format!("a parameter's name is not one line (call={k})"));
-            }
-            if members.iter().any(|(had, _)| had == key) {
-                return Err(format!("a parameter is given twice (call={k}, name={key})"));
-            }
-            let value = until(&mut rest, "\n</parameter>\n", k)?;
-            let ty = types.iter().find(|(n, _)| n == key).map(|(_, t)| &**t);
-            members.push((key.to_string(), typed(value, ty)));
-        }
-        rest = after(rest, "</function>\n</tool_call>", k)?;
-        calls.push(Called {
-            name: name.to_string(),
-            arguments: Json::Object(members).compact(),
-        });
-        rest = rest.trim_start();
+        let (call, mut name) = (calls.len(), None);
+        calls.push(
+            read_call(&mut rest, offered, call, &mut name).map_err(|why| LeftForm {
+                why,
+                at,
+                call,
+                name: name.map(str::to_string),
+            })?,
+        );
         if rest.is_empty() {
             return Ok(Some(Calls {
-                before: text[..first].to_string(),
+                before: text[..at].to_string(),
                 calls,
             }));
         }
-        if !rest.starts_with(CALL_OPEN) {
-            return Err(format!("text follows a call (call={k})"));
-        }
     }
+}
+
+/// Reads call `k` off the front of `rest`, and the white space after it.
+fn read_call<'a>(
+    rest: &mut &'a str,
+    offered: &[Offered],
+    k: usize,
+    named: &mut Option<&'a str>,
+) -> Result<Called, String> {
+    *rest = after(rest, "<tool_call>\n<function=", k)?;
+    let name = until(rest, ">\n", k)?;
+    can_be_name("the function's", name, k)?;
+    *named = Some(name);
+    let types = offered
+        .iter()
+        .find(|o| o.name == name)
+        .map_or(&[][..], |o| &o.types);
+    let mut members: Vec<(String, Json)> = Vec::new();
+    while rest.starts_with("<parameter=") {
+        *rest = after(rest, "<parameter=", k)?;
+        let key = until(rest, ">\n", k)?;
+        can_be_name("a parameter's", key, k)?;
+        if members.iter().any(|(had, _)| had == key) {
+            return Err(format!("a parameter is given twice (call={k}, name={key})"));
+        }
+        let value = until(rest, "\n</parameter>\n", k)?;
+        if let Some(line) = value.split('\n').find(|line| runs_on(line)) {
+            let line: String = line.chars().take(80).collect();
+            return Err(format!(
+                "a value holds a mark of the form at the start or the end of a line, so where it \
+                 ends would be a guess (call={k}, name={key}, line={line:?})"
+            ));
+        }
+        let ty = types.iter().find(|(n, _)| n == key).map(|(_, t)| &**t);
+        members.push((key.to_string(), typed(value, ty)));
+    }
+    *rest = after(rest, "</function>\n</tool_call>", k)?.trim_start();
+    if !rest.is_empty() && !rest.starts_with(CALL_OPEN) {
+        return Err(format!("text follows a call (call={k})"));
+    }
+    Ok(Called {
+        name: name.to_string(),
+        arguments: Json::Object(members).compact(),
+    })
+}
+
+/// Whether this line of a value may be the rest of the reply behind a
+/// parameter that was not closed: it starts with a mark of the form, or ends
+/// with one that only a call uses, as the lines of a call do.
+fn runs_on(line: &str) -> bool {
+    let own = |s: &str| s.starts_with(CALL_OPEN) || LEFT_OPEN.iter().any(|m| s.starts_with(m));
+    let last = line
+        .trim_end()
+        .rfind('<')
+        .map_or("", |at| line[at..].trim_end());
+    own(line) || CLOSINGS.iter().any(|m| line.starts_with(m)) || (own(last) && last.ends_with('>'))
+}
+
+fn can_be_name(whose: &str, name: &str, call: usize) -> Result<(), String> {
+    if name.is_empty() || name.contains('\n') {
+        return Err(format!("{whose} name is not one line (call={call})"));
+    }
+    if name.contains(['<', '>']) || name.len() > MAX_NAME_BYTES {
+        let len = name.len();
+        return Err(format!(
+            "what stands for {whose} name cannot be a name (call={call}, bytes={len})"
+        ));
+    }
+    Ok(())
 }
 
 fn after<'a>(rest: &'a str, want: &str, call: usize) -> Result<&'a str, String> {
@@ -485,11 +581,223 @@ mod tests {
         assert_eq!(read_calls("no call <function=a>", &[]), Ok(None));
     }
 
+    /// A mark that is quoted is a word, and does not hide the call after it.
+    #[test]
+    fn a_mark_that_opens_no_call_is_text() {
+        const CALL: &str = "<tool_call>\n<function=shell>\n</function>\n</tool_call>";
+        for text in [
+            "A call opens with `<tool_call>` and closes with `</tool_call>`.",
+            "The marks are \"<tool_call>\" and '<tool_call>'",
+            "The line `<function=NAME>` names the tool, </parameter> ends a value.",
+            "In XML:\n<parameter name=\"n\">\n5\n</parameter>\n</function>",
+        ] {
+            assert_eq!(read_calls(text, &shell()), Ok(None), "{text}");
+            let before = format!("{text}\n");
+            let c = read_calls(&format!("{before}{CALL}"), &shell())
+                .unwrap()
+                .unwrap();
+            assert_eq!((c.before, c.calls.len()), (before, 1));
+        }
+        let c = read_calls(&format!("Now: {CALL}"), &shell())
+            .unwrap()
+            .unwrap();
+        assert_eq!((&*c.before, c.calls.len()), ("Now: ", 1));
+    }
+
+    /// Every other mark opens a call, wherever it stands, and a good call
+    /// after it does not make it one.
+    #[test]
+    fn a_mark_opens_a_call_wherever_it_stands() {
+        for open in [
+            "<tool_call>",
+            "<tool_call>shell(ls)</tool_call>",
+            "<tool_call> {\"name\": \"shell\"}</tool_call>",
+            "<tool_call>\n<parameter=script>\nls\n</parameter>\n</function>\n</tool_call>",
+            "<tool_call>\n<func",
+            "<tool_call>\n{\"script\": \"grep '</think>' log\"}\n</tool_call>",
+        ] {
+            for before in [
+                "",
+                "Now: ",
+                "So `<tool_call>` it is.\n",
+                "Hm.\n</think>\n\nNow: ",
+            ] {
+                for after in [
+                    "",
+                    "\n<tool_call>\n<function=shell>\n</function>\n</tool_call>",
+                ] {
+                    let text = format!("{before}{open}{after}");
+                    let e = read_calls(&text, &shell()).unwrap_err();
+                    assert_eq!((e.at, e.call), (before.len(), 0), "{text:?}");
+                }
+            }
+        }
+    }
+
+    /// Two calls with one or two of their marks or line breaks left out, given
+    /// twice, or moved: what is read is what was meant, or nothing is, and no
+    /// text that holds a mark is taken for words.
+    #[test]
+    fn a_damaged_reply_is_refused_or_read_as_it_was_meant() {
+        let marks = |of: &str| -> Vec<String> {
+            of.split_inclusive(['\n', '>'])
+                .flat_map(|p| match p.strip_suffix('\n') {
+                    Some(text) if !text.is_empty() => vec![text.to_string(), "\n".to_string()],
+                    _ => vec![p.to_string()],
+                })
+                .collect()
+        };
+        let whole = marks(
+            "<tool_call>\n<function=shell>\n<parameter=script>\nrm a\n</parameter>\n\
+             <parameter=n>\n5\n</parameter>\n</function>\n</tool_call>\n\
+             <tool_call>\n<function=shell>\n<parameter=script>\nrm b\n</parameter>\n\
+             </function>\n</tool_call>",
+        );
+        let damaged = |of: &[String]| -> Vec<Vec<String>> {
+            let mut out = Vec::new();
+            for at in 0..of.len() {
+                let mut less = of.to_vec();
+                let part = less.remove(at);
+                let (mut more, mut moved) = (of.to_vec(), less.clone());
+                more.insert(at, part.clone());
+                moved.insert((at + 1).min(less.len()), part);
+                out.extend([less, more, moved]);
+            }
+            out
+        };
+        // With one fault a value holds nothing of the form. With two it may
+        // hold a closing mark that is ordinary XML where it stands: behind
+        // other text on its line.
+        let meant = |value: &str, faults: usize| {
+            let own = [CALL_OPEN].into_iter().chain(LEFT_OPEN);
+            let closes = |l: &str| CLOSINGS.iter().any(|m| l.starts_with(m));
+            match faults {
+                1 => !value.contains(['<', '>']),
+                _ => !own.into_iter().any(|m| value.contains(m)) && !value.lines().any(closes),
+            }
+        };
+        let (mut read, mut refused) = (0, 0);
+        let mut look = |text: String, faults: usize| match read_calls(&text, &shell()) {
+            Err(_) => refused += 1,
+            Ok(Some(c)) => {
+                assert!(!c.before.contains(['<', '>']), "{text}\n{c:?}");
+                for call in &c.calls {
+                    let arguments: Json = serde_json::from_str(&call.arguments).unwrap();
+                    let Json::Object(members) = arguments else {
+                        panic!("{text}\n{c:?}");
+                    };
+                    for (key, value) in members {
+                        let value = value.as_str().map_or(value.compact(), String::from);
+                        let known = ["script", "n"].contains(&&*key);
+                        assert!(known && meant(&value, faults), "{text}\n{c:?}");
+                    }
+                }
+                read += 1;
+            }
+            Ok(None) => panic!("taken for words: {text}"),
+        };
+        for once in damaged(&whole) {
+            for twice in damaged(&once) {
+                look(twice.concat(), 2);
+            }
+            look(once.concat(), 1);
+        }
+        assert!(read > 0 && refused > read, "read={read}, refused={refused}");
+    }
+
+    /// A call whose first mark the model left out did not keep to the form
+    /// either.
+    #[test]
+    fn a_call_without_its_first_mark_is_refused() {
+        const REST: &str = "\n<parameter=script>\nls\n</parameter>\n</function>\n</tool_call>";
+        for function in [
+            "<function=shell>",
+            "  <function=shell>",
+            "<function=shell><x>",
+            "<function=shell> <parameter=n>\n5\n</parameter>",
+            "<function=shell>{\"script\": \"ls\"}</function>",
+            "<function=shell>ls</function>",
+            "<function=shell\n<parameter=n>\n5\n</parameter>",
+            "<function=shell>\ngrep '</think>' log",
+            "<function=NAME> names the tool.",
+            "<parameter=script>",
+            "</tool_call>",
+        ] {
+            let at = 4 + function.find('<').unwrap();
+            for rest in [REST, ""] {
+                let e = read_calls(&format!("So.\n{function}{rest}"), &shell()).unwrap_err();
+                assert_eq!((e.at, e.call, e.name.as_deref()), (at, 0, None), "{e:?}");
+                assert!(e.why.contains("<tool_call>"), "{e:?}");
+            }
+        }
+        assert_eq!(
+            read_calls("So.\n<function=she", &shell()).unwrap_err().at,
+            4
+        );
+    }
+
+    /// What stands where a name goes and cannot be one is not given as one.
+    #[test]
+    fn a_name_that_cannot_be_one_is_refused() {
+        let line = "<tool_call>\n<function=shell><parameter=script>ls</parameter></function></tool_call>\n";
+        let long = |of: &str| of.replace('*', &"a".repeat(257));
+        for text in [
+            line.to_string(),
+            long("<tool_call>\n<function=*>\n</function>\n</tool_call>"),
+        ] {
+            let e = read_calls(&text, &shell()).unwrap_err();
+            assert_eq!((e.at, e.name.as_deref()), (0, None), "{e:?}");
+            assert!(e.why.contains("cannot be a name"), "{e:?}");
+        }
+        for text in [
+            "<tool_call>\n<function=shell>\n<parameter=script>ls</parameter>\n<parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
+            long("<tool_call>\n<function=shell>\n<parameter=*>\n5\n</parameter>\n</function>\n</tool_call>"),
+        ] {
+            let e = read_calls(&text, &shell()).unwrap_err();
+            assert_eq!(e.name.as_deref(), Some("shell"), "{e:?}");
+            assert!(e.why.contains("cannot be a name"), "{e:?}");
+        }
+    }
+
+    /// A parameter that is not closed does not take what follows it into its
+    /// value, be it the next parameter or the next call.
+    #[test]
+    fn a_value_that_holds_a_mark_is_refused() {
+        const NEXT: &str = "<tool_call>\n<function=shell>\n<parameter=script>\nls\n</parameter>\n</function>\n</tool_call>";
+        for left in [
+            format!("rm -r build\n</function>\n</tool_call>\n{NEXT}"),
+            format!("rm -r build</parameter>\n</function></tool_call>\n{NEXT}"),
+            format!("rm -r build\n{NEXT}"),
+            "ls\n<parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "<function=shell>\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "ls\n</parameter><parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "ls\n</function>\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "ls</parameter><parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "ls\n</function></tool_call><tool_call><function=shell><parameter=script>\nls\n</parameter>\n</function>\n</tool_call>".to_string(),
+        ] {
+            let text = format!("<tool_call>\n<function=shell>\n<parameter=script>\n{left}");
+            let e = read_calls(&text, &shell()).unwrap_err();
+            assert!(
+                e.why.contains("holds a mark of the form"),
+                "{left:?}: {e:?}"
+            );
+            assert_eq!((e.at, e.call), (0, 0));
+        }
+        // Inside a line it is text of the value.
+        let said = "echo '<tool_call>' \"</tool_call>\" '<p>5</parameter>' | grep '<parameter=n>'";
+        let text = format!("<tool_call>\n<function=shell>\n<parameter=script>\n{said}\n</parameter>\n</function>\n</tool_call>");
+        assert_eq!(
+            json(&one(&text)),
+            json(&format!("{{\"script\":{:?}}}", said))
+        );
+    }
+
     #[test]
     fn a_call_that_leaves_the_form_is_refused_with_the_place() {
         let bad = |text: &str, why: &str| {
             let e = read_calls(text, &shell()).unwrap_err();
-            assert!(e.contains(why), "{text:?}: {e}");
+            assert!(e.why.contains(why), "{text:?}: {e:?}");
+            assert_eq!(e.at, 0, "{text:?}: {e:?}");
         };
         bad("<tool_call>", "<function=");
         bad(
@@ -525,6 +833,16 @@ mod tests {
             "<tool_call>\n<function=shell>\n<parameter=a\nb>\nx\n</parameter>\n</function>\n</tool_call>",
             "a parameter's name is not one line (call=0)",
         );
+        // Where the first call opens, and which one left the form, by its
+        // name when that much was read.
+        let first = "<tool_call>\n<function=shell>\n</function>\n</tool_call>\n";
+        for (rest, name) in [
+            ("<tool_call>\n<function=b>\n<", Some("b")),
+            ("<tool_call>\n<function=b", None),
+        ] {
+            let e = read_calls(&format!("So.\n{first}{rest}"), &shell()).unwrap_err();
+            assert_eq!((e.at, e.call, e.name.as_deref()), (4, 1, name), "{e:?}");
+        }
     }
 
     #[test]
