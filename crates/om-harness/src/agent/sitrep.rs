@@ -291,11 +291,11 @@ use crate::ir::harness_loop::bus::{
 use crate::ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
     CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition, EntryKind, GateResult,
-    GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, MemoryAnswer,
-    MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, OnSilence,
-    ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling,
-    ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext, MAX_SYMBOL_READ_BYTES,
-    REPORT_BYTES_PER_TOKEN,
+    GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, LoopPoint,
+    MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
+    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause, SummaryLabel,
+    TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
+    MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::OmError;
@@ -1075,19 +1075,12 @@ fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
 fn hex_digest(text: &[u8], path: &Path) -> Result<Digest32, OmError> {
     let bad = || {
         refuse(
-            "a head file does not hold one SHA-256 in hex",
+            "a head file does not hold one SHA-256 in lowercase hex",
             format!("path={}", path.display()),
         )
     };
     let text = std::str::from_utf8(text).map_err(|_| bad())?.trim();
-    if text.len() != 64 || !text.is_ascii() {
-        return Err(bad());
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
-    }
-    Ok(Digest32(out))
+    om_ir::digest::unhex(text).map(Digest32).ok_or_else(bad)
 }
 
 /// The log and head files of a run folder: a finished run's or an error
@@ -2342,6 +2335,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         | EntryKind::Close { .. }
         | EntryKind::Attempt(_)
         | EntryKind::Served { .. }
+        | EntryKind::Sealed { .. }
+        | EntryKind::Governed { .. }
         | EntryKind::Reset(_)
         | EntryKind::Handed(_)
         | EntryKind::UserTurn(_)
@@ -2512,6 +2507,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 | EntryKind::Close { .. }
                 | EntryKind::Attempt(_)
                 | EntryKind::Served { .. }
+                | EntryKind::Sealed { .. }
+                | EntryKind::Governed { .. }
                 | EntryKind::Reset(_)
                 | EntryKind::UserTurn(_)
                 | EntryKind::TextYield(_)
@@ -2852,6 +2849,53 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                     request_id: *request_id,
                     at,
                 });
+            }
+            EntryKind::Governed {
+                turn,
+                point,
+                default,
+                proposed,
+                ..
+            } => {
+                // Packet GOV: only a version 22 plan mints one; a reset point
+                // only under a reset policy, a recall point only under a
+                // memory; values within the point's range.
+                let fits = match point {
+                    LoopPoint::Reset => policy.reset.is_some() && *default <= 1 && *proposed <= 1,
+                    LoopPoint::Recall => policy.memory.is_some(),
+                    LoopPoint::Nudge => false,
+                };
+                if !parts.policy.governed || !fits {
+                    return Err(refuse(
+                        "a governed point under a plan that is not governed, or that the plan's policy cannot have",
+                        format!(
+                            "entry={}, turn={turn}, point={point:?}, default={default}, proposed={proposed}",
+                            at.seq
+                        ),
+                    ));
+                }
+            }
+            EntryKind::Sealed { turn, attempt, .. } => {
+                // Packet SEAL: only a version 21 plan mints one, after its
+                // attempt's reading when the plan has hooks.
+                if !parts.policy.sealed {
+                    return Err(refuse(
+                        "a sealed call under a plan that is not sealed",
+                        format!("entry={}, turn={turn}", at.seq),
+                    ));
+                }
+                let follows = !policy.hooks
+                    || matches!(
+                        previous,
+                        Some(EntryKind::Input { turn: t, point: InputPoint::AfterModel(a), .. })
+                            if t == turn && a == attempt
+                    );
+                if !follows {
+                    return Err(refuse(
+                        "a sealed call does not follow the reading after its model attempt",
+                        format!("entry={}, turn={turn}, attempt={attempt}", at.seq),
+                    ));
+                }
             }
             EntryKind::Attempt(a) => {
                 let (Some(limit), Some(gate)) = (policy.stall_limit, gate) else {
@@ -7272,18 +7316,7 @@ pub struct CutRef {
 
 /// Lowercase hex of 32 bytes, or `None`.
 fn parse_hex32(text: &str) -> Option<Digest32> {
-    if text.len() != 64
-        || !text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(Digest32(out))
+    om_ir::digest::unhex(text).map(Digest32)
 }
 
 /// Reads a cut reference, exactly: no space but the one after the digest,

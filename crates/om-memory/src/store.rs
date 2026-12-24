@@ -267,19 +267,19 @@ fn read_point(
         None => return Err(bad("the point has no receipt digest")),
         Some(Value::String(s)) => parse_hex32(s)
             .filter(|d| *d != Digest32::ZERO)
-            .ok_or_else(|| bad("the receipt digest is not 64 hex digits or is zero"))?,
+            .ok_or_else(|| bad("the receipt digest is not 64 lowercase hex digits or is zero"))?,
         Some(_) => return Err(bad("the receipt digest is not a string")),
     };
     let summary = text(KEY_SUMMARY)?.to_string();
     let stored_text_digest = parse_hex32(text(KEY_TEXT_SHA256)?)
-        .ok_or_else(|| bad("the stored text digest is not 64 hex digits"))?;
+        .ok_or_else(|| bad("the stored text digest is not 64 lowercase hex digits"))?;
     let sources = match map.get(KEY_SOURCES) {
         Some(Value::Array(items)) => items
             .iter()
             .map(|v| {
                 v.as_str()
                     .and_then(parse_hex32)
-                    .ok_or_else(|| bad("a source digest is not 64 hex digits"))
+                    .ok_or_else(|| bad("a source digest is not 64 lowercase hex digits"))
             })
             .collect::<Result<Vec<_>, _>>()?,
         Some(_) => return Err(bad("payload key `sources` is not an array")),

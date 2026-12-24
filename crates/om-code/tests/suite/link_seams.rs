@@ -8,9 +8,9 @@
 //! Provenance: written in this repository, packet CODE-2, 2026-12-19.
 
 use crate::common::{link_files, unit_path};
+use om_code::code_graph::SymbolKind;
+use om_code::code_link::CodeGraph;
 use om_code::seams::{enum_seams, find_symbols, symbol_seams, Seam, SeamClass};
-use om_harness::ir::code_graph::SymbolKind;
-use om_harness::ir::code_link::CodeGraph;
 
 const A: &str = "[package]\nname = \"a\"\n";
 

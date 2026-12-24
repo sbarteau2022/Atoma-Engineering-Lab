@@ -11,8 +11,10 @@
 
 mod common;
 use common::*;
-use om_drive::journal::{read_checkpoints, CHECKPOINT_LEN, FILE_CHECKPOINTS, FILE_FAULT};
-use om_drive::run::{verify_unclosed, FILE_CORE, FILE_INPUTS, FILE_MANIFEST};
+use om_drive::journal::{
+    read_checkpoints, read_journal, CHECKPOINT_LEN, FILE_CHECKPOINTS, FILE_FAULT, RECORD_PREFIX_LEN,
+};
+use om_drive::run::{verify_unclosed, FILE_INPUTS, FILE_MANIFEST};
 use om_drive::{verify_run, DriveError, Driver, ShutdownMode};
 use om_regulator::ir::regulator::Mode;
 use std::fs;
@@ -73,32 +75,59 @@ fn a_journaled_run_that_closes_verifies_and_its_last_checkpoint_is_its_manifest(
         let mut d = journaled(&f, depth, &run, 8);
         d.run_until_idle().unwrap();
         d.shutdown(ShutdownMode::Drain).unwrap();
+        // The open run before it closes: only the journal and the files
+        // fixed at open; no log file is written before the close.
+        assert!(run.join(FILE_CHECKPOINTS).is_file());
+        assert!(!run.join(FILE_INPUTS).exists());
+        let open_copy = dir.file("open");
+        copy_dir(&run, &open_copy);
         let rec = d.finish(&run).unwrap();
         let v = verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
         assert!(v.plans_rerun > 0);
-        let cps = read_checkpoints(&run).unwrap();
-        assert_eq!(cps.torn_bytes, 0);
-        let last = cps.all.last().unwrap();
-        assert_eq!(
-            last.manifest, rec.manifest,
-            "the last checkpoint is the manifest"
-        );
-        // Each file is exactly what the manifest counts.
-        for (k, n) in rec.bytes[..5].iter().enumerate() {
-            assert_eq!(last.lengths[k], *n);
+        // Closed: the journal is gone and the files are the ones a run
+        // without a journal writes.
+        assert!(!run.join(FILE_CHECKPOINTS).exists());
+        let plain = dir.file("plain");
+        let mut p = Driver::open(
+            {
+                let mut c = drive_config(&f, ahead_shape(), Mode::Shadow);
+                c.pipeline_depth = depth;
+                c
+            },
+            &f.spec,
+            f.identity.clone(),
+        )
+        .unwrap();
+        for r in workload().into_iter().take(8) {
+            p.submit(r).unwrap();
         }
+        p.run_until_idle().unwrap();
+        p.shutdown(ShutdownMode::Drain).unwrap();
+        p.finish(&plain).unwrap();
+        let names = |d: &Path| {
+            let mut n: Vec<_> = fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&run), names(&plain));
         // A closed run is verified with its digest, not as unclosed.
         let e = verify_unclosed(&run, &f.spec, None).unwrap_err();
         assert!(e.to_string().contains("the run closed"), "{e}");
-        // The same files without the manifest are an unclosed run whose last
-        // checkpoint is the whole run.
-        let cut = dir.file("cut");
-        copy_dir(&run, &cut);
-        fs::remove_file(cut.join(FILE_MANIFEST)).unwrap();
-        let u = verify_unclosed(&cut, &f.spec, None).unwrap();
-        assert_eq!(u.verified.manifest, rec.manifest);
-        assert_eq!(u.bytes_past_checkpoint, [0; 5]);
+        // The journal as it stood before the close is an unclosed run whose
+        // logs are a prefix of the closed run's.
+        let cps = read_checkpoints(&open_copy).unwrap();
+        assert_eq!(cps.torn_bytes, 0);
+        let u = verify_unclosed(&open_copy, &f.spec, None).unwrap();
         assert_eq!(u.fault, None);
+        let j = read_journal(&open_copy).unwrap();
+        for (k, file) in om_drive::journal::LOG_FILES.iter().enumerate() {
+            let closed = fs::read(run.join(file)).unwrap();
+            assert!(closed.starts_with(&j.logs[k]), "{file}");
+            assert!(u.checkpoint.lengths[k] <= rec.bytes[k]);
+        }
     }
 }
 
@@ -126,30 +155,29 @@ fn a_run_cut_at_any_checkpoint_verifies_up_to_it() {
             assert!(d.stats().ahead_planned > 10, "{:?}", d.stats());
         }
         d.shutdown(ShutdownMode::Drain).unwrap();
+        // The journal before the close (the close removes it).
+        let open_run = dir.file("open");
+        copy_dir(&run, &open_run);
         let rec = d.finish(&run).unwrap();
-        let cps = read_checkpoints(&run).unwrap().all;
-        assert!(cps.len() > 10, "checkpoints={}", cps.len());
-        for k in 0..cps.len() {
+        let cps = read_checkpoints(&open_run).unwrap();
+        assert!(cps.all.len() > 10, "checkpoints={}", cps.all.len());
+        let bytes = fs::read(open_run.join(FILE_CHECKPOINTS)).unwrap();
+        for k in 0..cps.all.len() {
             let cut = dir.file(&format!("cut{k}"));
-            copy_dir(&run, &cut);
-            fs::remove_file(cut.join(FILE_MANIFEST)).unwrap();
-            let bytes = fs::read(cut.join(FILE_CHECKPOINTS)).unwrap();
-            fs::write(
-                cut.join(FILE_CHECKPOINTS),
-                &bytes[..(k + 1) * CHECKPOINT_LEN],
-            )
-            .unwrap();
+            copy_dir(&open_run, &cut);
+            let end = cps.ends[k] as usize;
+            fs::write(cut.join(FILE_CHECKPOINTS), &bytes[..end]).unwrap();
             let u = verify_unclosed(&cut, &f.spec, None)
-                .unwrap_or_else(|e| panic!("checkpoint {k} of {}: {e}", cps.len()));
-            assert_eq!(u.checkpoint, cps[k]);
-            assert_eq!(u.verified.inputs as u64, cps[k].manifest.counts.inputs);
-            // Frames past the cut are there and are not verified.
-            if k + 1 < cps.len() && cps[k + 1].lengths != cps[k].lengths {
-                assert!(u.bytes_past_checkpoint.iter().any(|n| *n > 0));
-            }
+                .unwrap_or_else(|e| panic!("checkpoint {k} of {}: {e}", cps.all.len()));
+            assert_eq!(u.checkpoint, cps.all[k]);
+            assert_eq!(u.verified.inputs as u64, cps.all[k].manifest.counts.inputs);
+            assert_eq!(u.torn_checkpoint_bytes, 0);
             fs::remove_dir_all(&cut).unwrap();
         }
-        assert_eq!(cps.last().unwrap().manifest, rec.manifest);
+        // The last checkpoint before the close counts no more than the run.
+        let last = cps.all.last().unwrap().manifest.counts;
+        assert!(last.inputs <= rec.manifest.counts.inputs);
+        assert!(last.core_entries <= rec.manifest.counts.core_entries);
     }
 }
 
@@ -226,24 +254,27 @@ fn a_run_that_stops_with_no_word_verifies_and_torn_writes_past_the_checkpoint_ar
     let clean = verify_unclosed(&run, &f.spec, None).unwrap();
     assert_eq!(clean.fault, None);
     assert_eq!(clean.checkpoints, 10);
-    // Half a checkpoint, and frames past it in two logs.
-    append(&run.join(FILE_CHECKPOINTS), &vec![7u8; CHECKPOINT_LEN / 2]);
-    append(&run.join(FILE_INPUTS), &[1, 2, 3, 4, 5]);
-    append(&run.join(FILE_CORE), &[9u8; 40]);
+    // Half a record: its tail lengths and part of its frames.
+    let mut half = Vec::new();
+    for n in [5u64, 0, 40, 0, 0] {
+        half.extend_from_slice(&n.to_le_bytes());
+    }
+    half.extend_from_slice(&[9u8; 30]);
+    append(&run.join(FILE_CHECKPOINTS), &half);
     let torn = verify_unclosed(&run, &f.spec, None).unwrap();
-    assert_eq!(torn.torn_checkpoint_bytes, CHECKPOINT_LEN / 2);
+    assert_eq!(torn.torn_checkpoint_bytes, half.len());
     assert_eq!(torn.checkpoint, clean.checkpoint);
-    assert_eq!(torn.bytes_past_checkpoint[0], 5);
-    assert_eq!(torn.bytes_past_checkpoint[2], 40);
-    // A whole last checkpoint that is garbage: a block that reached the disk
-    // in part. Dropped too.
-    let cps = fs::read(run.join(FILE_CHECKPOINTS)).unwrap();
-    let whole = cps.len() / CHECKPOINT_LEN * CHECKPOINT_LEN;
-    let mut garbage = cps[..whole].to_vec();
+    // A whole last record whose checkpoint is garbage: a block that reached
+    // the disk in part. Dropped too.
+    let cps = read_checkpoints(&run).unwrap();
+    let mut bytes = fs::read(run.join(FILE_CHECKPOINTS)).unwrap();
+    bytes.truncate(*cps.ends.last().unwrap() as usize);
+    let mut garbage = vec![0u8; RECORD_PREFIX_LEN];
     garbage.extend(vec![3u8; CHECKPOINT_LEN]);
-    fs::write(run.join(FILE_CHECKPOINTS), &garbage).unwrap();
+    bytes.extend_from_slice(&garbage);
+    fs::write(run.join(FILE_CHECKPOINTS), &bytes).unwrap();
     let t2 = verify_unclosed(&run, &f.spec, None).unwrap();
-    assert_eq!(t2.torn_checkpoint_bytes, CHECKPOINT_LEN);
+    assert_eq!(t2.torn_checkpoint_bytes, garbage.len());
     assert_eq!(t2.checkpoint, clean.checkpoint);
 }
 
@@ -259,39 +290,65 @@ fn an_edit_before_the_last_checkpoint_is_refused_by_name() {
     drop(d);
     verify_unclosed(&run, &f.spec, None).unwrap();
 
-    // A log cut below its checkpoint.
+    let cps = read_checkpoints(&run).unwrap();
+    let journal = fs::read(run.join(FILE_CHECKPOINTS)).unwrap();
+    let u64_at = |at: usize| u64::from_le_bytes(journal[at..at + 8].try_into().unwrap());
+
+    // A tail length that no longer adds up to its checkpoint's.
     let a = dir.file("short");
     copy_dir(&run, &a);
-    let core = fs::read(a.join(FILE_CORE)).unwrap();
-    fs::write(a.join(FILE_CORE), &core[..core.len() - 1]).unwrap();
+    let mut j = journal.clone();
+    let start = cps.starts[1] as usize;
+    let k = (0..5).find(|k| u64_at(start + 8 * k) > 0).unwrap();
+    let n = u64_at(start + 8 * k) - 1;
+    j[start + 8 * k..start + 8 * k + 8].copy_from_slice(&n.to_le_bytes());
+    fs::write(a.join(FILE_CHECKPOINTS), &j).unwrap();
     let e = verify_unclosed(&a, &f.spec, None).unwrap_err().to_string();
-    assert!(e.contains("fewer bytes than its last checkpoint"), "{e}");
+    assert!(e.contains("drive.checkpoint"), "{e}");
 
     // A byte of an earlier checkpoint.
     let b = dir.file("cp");
     copy_dir(&run, &b);
-    let mut cps = fs::read(b.join(FILE_CHECKPOINTS)).unwrap();
-    cps[CHECKPOINT_LEN + 40] ^= 1;
-    fs::write(b.join(FILE_CHECKPOINTS), &cps).unwrap();
+    let mut j = journal.clone();
+    j[cps.ends[1] as usize - CHECKPOINT_LEN + 40] ^= 1;
+    fs::write(b.join(FILE_CHECKPOINTS), &j).unwrap();
     let e = verify_unclosed(&b, &f.spec, None).unwrap_err().to_string();
     assert!(e.contains("drive.checkpoint"), "{e}");
 
-    // A byte inside a log frame the checkpoint counts.
+    // A byte inside a frame a checkpoint counts: the inputs log's first
+    // frames, in the first record that has some.
     let c = dir.file("frame");
     copy_dir(&run, &c);
-    let mut inputs = fs::read(c.join(FILE_INPUTS)).unwrap();
-    let at = inputs.len() / 2;
-    inputs[at] ^= 1;
-    fs::write(c.join(FILE_INPUTS), &inputs).unwrap();
+    let mut j = journal.clone();
+    let start = (0..cps.starts.len())
+        .map(|r| cps.starts[r] as usize)
+        .find(|s| u64_at(*s) > 0)
+        .unwrap();
+    j[start + RECORD_PREFIX_LEN] ^= 1;
+    fs::write(c.join(FILE_CHECKPOINTS), &j).unwrap();
     let e = verify_unclosed(&c, &f.spec, None).unwrap_err().to_string();
     assert!(e.contains(FILE_INPUTS), "{e}");
 
-    // No checkpoint at all.
+    // No checkpoint at all: the headers and nothing after.
     let g = dir.file("none");
     copy_dir(&run, &g);
-    fs::write(g.join(FILE_CHECKPOINTS), [0u8; 10]).unwrap();
+    fs::write(g.join(FILE_CHECKPOINTS), &journal[..cps.starts[0] as usize]).unwrap();
     let e = verify_unclosed(&g, &f.spec, None).unwrap_err().to_string();
     assert!(e.contains("no whole checkpoint"), "{e}");
+
+    // Not a journal, and a revision 1 file, are refused by name.
+    let h = dir.file("v1");
+    copy_dir(&run, &h);
+    fs::write(h.join(FILE_CHECKPOINTS), [0u8; 10]).unwrap();
+    let e = verify_unclosed(&h, &f.spec, None).unwrap_err().to_string();
+    assert!(e.contains("not a journal"), "{e}");
+    fs::write(
+        h.join(FILE_CHECKPOINTS),
+        &journal[cps.ends[0] as usize - CHECKPOINT_LEN..cps.ends[0] as usize],
+    )
+    .unwrap();
+    let e = verify_unclosed(&h, &f.spec, None).unwrap_err().to_string();
+    assert!(e.contains("revision 1"), "{e}");
 }
 
 #[test]
@@ -465,11 +522,11 @@ fn a_process_killed_mid_run_leaves_a_record_that_verifies_up_to_its_last_checkpo
         .spawn()
         .unwrap();
     // Kill it once it has written some checkpoints, mid-step as it falls.
-    let want = 40 * CHECKPOINT_LEN as u64;
     let start = std::time::Instant::now();
     loop {
-        let len = fs::metadata(run.join(FILE_CHECKPOINTS)).map_or(0, |m| m.len());
-        if len >= want {
+        // Read while the child writes: a torn last record is dropped.
+        let len = read_checkpoints(&run).map_or(0, |c| c.all.len());
+        if len >= 40 {
             break;
         }
         if let Some(status) = child.try_wait().unwrap() {
@@ -477,7 +534,7 @@ fn a_process_killed_mid_run_leaves_a_record_that_verifies_up_to_its_last_checkpo
         }
         assert!(
             start.elapsed() < std::time::Duration::from_secs(120),
-            "the child wrote {len} bytes of checkpoints in 120 s"
+            "the child wrote {len} checkpoints in 120 s"
         );
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -491,11 +548,7 @@ fn a_process_killed_mid_run_leaves_a_record_that_verifies_up_to_its_last_checkpo
     assert!(u.checkpoints >= 40, "checkpoints={}", u.checkpoints);
     assert!(u.verified.inputs > 10, "inputs={}", u.verified.inputs);
     eprintln!(
-        "killed: checkpoints={} torn_checkpoint_bytes={} bytes_past={:?} inputs={} plans_rerun={}",
-        u.checkpoints,
-        u.torn_checkpoint_bytes,
-        u.bytes_past_checkpoint,
-        u.verified.inputs,
-        u.verified.plans_rerun
+        "killed: checkpoints={} torn_checkpoint_bytes={} inputs={} plans_rerun={}",
+        u.checkpoints, u.torn_checkpoint_bytes, u.verified.inputs, u.verified.plans_rerun
     );
 }

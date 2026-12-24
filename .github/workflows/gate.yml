@@ -125,6 +125,9 @@ jobs:
       - name: README block editor tests
         run: python3 -I -B scripts/docs/tests/test_readme_block.py
 
+      - name: edge_table.py tests
+        run: python3 -I -B scripts/docs/tests/test_edge_table.py
+
       # PR-HAR-1 adapter: the tests that need no suite download and no network
       # (split vectors, the offer table, canonical JSON, the adapter log, the
       # Clopper-Pearson bound, the relay on loopback, the report). The
@@ -245,6 +248,12 @@ jobs:
           cargo build --package om-harness-model --bin om-loop
           python3 -I -B scripts/checks/ts_types.py target/debug/om-loop
 
+      # Packet EDGE-6 (ONE_MIND.md 3.4.2.1): the same compiler takes every value
+      # the app edge writes and refuses the bodies its reader refuses for shape.
+      - name: TypeScript 7.1 beta and the app edge agree on the view types
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-ares')
+        run: python3 -I -B scripts/checks/ts_views.py
+
       - name: om-freeze verify
         run: cargo run --quiet --package om-freeze -- verify
 
@@ -262,6 +271,13 @@ jobs:
 
       - name: om-freeze check claims
         run: cargo run --quiet --package om-freeze -- check claims
+
+      # Packet EDGE-8 (R-4): the facts sheet is generated from the claims
+      # that pass G-CLAIM, at this commit.
+      - name: facts sheet (R-4)
+        run: |
+          scripts/release/facts.sh "$RUNNER_TEMP/facts.md"
+          cat "$RUNNER_TEMP/facts.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: om-freeze check wiring
         run: cargo run --quiet --package om-freeze -- check wiring
@@ -394,6 +410,44 @@ jobs:
       - name: Test om-harness-model with the edge feature
         run: cargo test -p om-harness-model --features edge
 
+  # Packet SYS (ONE_MIND.md §8.4.50, gate G-SYS-0, task SYS-6): the system gate. Every night, by
+  # hand, and on any change to a crate the gate enters through (the server, the harness, the seal)
+  # or to the scheduler and driver beneath them. scripts/ci/system_gate.sh prints a report leg by
+  # leg; the archived PR-HAR-1-API passes take hours on the CPU oracle and run only by hand
+  # (`system_gate.sh --archived`).
+  system:
+    name: system gate
+    needs: scope
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-server') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-seal') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-sched') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-drive')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the gate job.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      # The suite builds the om-server binary with --offline (see the memory job).
+      - name: Fetch every crate of the lock
+        run: cargo fetch --locked
+
+      - name: System gate
+        run: |
+          set -o pipefail
+          scripts/ci/system_gate.sh 2>&1 | tee system-gate.txt
+          { echo '## System gate'; echo '```'; sed -n '/== system gate report/,$p' system-gate.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   # The persistent embedded mind's engine (SurrealDB 4.1.2 with SurrealKV,
   # ~345 packages) sits behind the non-default `surreal` feature of om-mind
   # (MIND-1, ONE_MIND.md §3.5.4), as Qdrant Edge sits behind `edge`. This job
@@ -406,6 +460,9 @@ jobs:
     if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model')
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # The patched geo's directory, written once for the steps that read it.
+      GEO_SRC: third_party/geo-0.32.0
     steps:
       # SHA-256 repository: see the first step of the job above.
       - name: Check out
@@ -416,54 +473,93 @@ jobs:
         with:
           components: clippy
 
-      # One cache for each set of steps this job can run. An exact hit is never saved again, so a
-      # single cache would hold only what the first run after a change of the lock happened to
-      # build, and every run that builds more would build it again each time.
+      # The patched geo is named by its tree: its directory's names, modes and bytes. The cache key
+      # below and the path of the copy two steps down both take this one value, so nothing can
+      # move the copy and leave the key as it was.
+      - name: Name the patched geo by its tree
+        id: geo
+        run: |
+          tree=$(git rev-parse "HEAD:$GEO_SRC")
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      # One cache for this job, saved only on main; every other run restores main's and saves
+      # nothing. A cache saved by a pull request's run can be read by that pull request alone, and
+      # each is 0.9 to 2.2 GB of the repository's 10 GB. An exact hit is never saved again, so a
+      # cache holds what the run that saved it built: a run on main that does not restore by the
+      # exact key therefore builds everything the job can build (the `cache-hit` conditions of the
+      # steps below), and what it saves is whole. One key and not one for each set of steps: a key
+      # has no fallback to another (ONE_MIND §3.3.1, Result 8). On a restore that is not an exact
+      # hit the action first drops what was compiled more than a week before. That is left as it is:
+      # nothing else takes a package's old builds out of the cache, and on main the run that meets
+      # the drop builds what is gone and saves it. The key names the tree of the
+      # patched geo because the lock's hash does not see it (geo 0.32.0 has neither a source nor a
+      # checksum there): a change to it changes the copy's path below, every fingerprint of the
+      # chain with it, and an exact hit would then build the chain again in every run and never
+      # save it.
       - name: Cache the Cargo registry and the target directory
+        id: cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: geo-outside-${{ contains(fromJSON(needs.scope.outputs.crates), 'om-mind') && 'mind' || 'no-mind' }}-${{ contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') && 'hosted' || 'no-hosted' }}
+          key: geo-${{ steps.geo.outputs.tree }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The patched geo (root Cargo.toml, [patch.crates-io]) is a path crate inside the workspace.
       # Cargo judges a path crate by the times of its files, and each run's checkout gives them
       # new ones, so every run checked geo again and with it the whole SurrealDB chain: 173 to
       # 283 s of the om-harness-model step below over the 17 harness pull request runs read, the
       # same with a cache hit as without, and three times over in a full run (ONE_MIND §3.3.1,
-      # Result 8). The cache action also drops what it takes for the workspace's own crates, the
-      # packages whose manifest is under the workspace root. So this job builds geo from a copy
-      # outside the workspace: the same bytes, at a path that names the tree they came from, with
-      # fixed file times. Cargo takes a patch in its configuration file over the one in the
-      # manifest, and the last line fails the step if it does not. The manifest's patch is still
-      # what the gate job's `--locked` clippy resolves. A change to the patch changes the path,
-      # so nothing built from the old bytes is used.
+      # Result 8). So this job builds geo from a copy outside the workspace: the same bytes, at a
+      # path that names the tree they came from, with fixed file times. Cargo takes a patch in
+      # its configuration file over the one in the manifest, and the last line fails the step if
+      # it does not. The manifest's patch is still what the gate job's `--locked` clippy resolves.
+      # A change to the patch changes the path, so nothing built from the old bytes is used.
+      # The patch goes into the runner's own Cargo configuration and so holds for every Cargo
+      # command of this job: a second workspace built here would be given it too. The step
+      # refuses a configuration with a line that starts `[patch`, to which it would add a second
+      # table; a patch table spelled any other way stops the step at its last line, where Cargo
+      # cannot read the file.
       - name: Build the patched geo from a copy outside the workspace
+        env:
+          GEO_TREE: ${{ steps.geo.outputs.tree }}
         run: |
-          src=third_party/geo-0.32.0
+          src=$GEO_SRC
           grep -qxF "geo = { path = \"$src\" }" Cargo.toml || { echo "the root Cargo.toml no longer patches geo with $src: change this step with it"; exit 1; }
           test -z "$(git status --porcelain -- "$src")" || { echo "$src differs from the commit, so its tree hash would not name its bytes"; exit 1; }
           tree=$(git rev-parse "HEAD:$src")
+          test "$tree" = "$GEO_TREE" || { echo "the cache key was given the tree '$GEO_TREE' and $src is $tree"; exit 1; }
           dst="$HOME/patched/geo-0.32.0-$tree"
+          cfg="${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          if grep -qs '^\[patch' "$cfg"; then echo "$cfg already has a patch table, and this step would add a second one: give geo's line to that table here"; exit 1; fi
           rm -rf "$dst"
-          mkdir -p "$HOME/patched"
+          mkdir -p "$HOME/patched" "$(dirname "$cfg")"
           cp -R "$src" "$dst"
           find "$dst" -exec touch -h -d '2020-01-01T00:00:00Z' {} +
-          printf '[patch.crates-io]\ngeo = { path = "%s" }\n' "$dst" >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          printf '\n[patch.crates-io]\ngeo = { path = "%s" }\n' "$dst" >> "$cfg"
           got=$(cargo pkgid --locked geo@0.32.0)
           test "$got" = "path+file://$dst#geo@0.32.0" || { echo "cargo resolves geo 0.32.0 to $got, not to the copy at $dst"; exit 1; }
 
-      - name: Clippy om-mind with the surreal feature, warnings denied
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind')
-        run: cargo clippy -p om-mind --features surreal --all-targets -- -D warnings
+      # om-mind with its engine, and `om-loop mind` with the engine on (om-harness-model's `mind`
+      # forwards om-mind's `surreal`), linted in one command. Apart, the second brought in
+      # om-harness-model's dev-dependency om-server, whose features (tokio `signal`, serde_json
+      # `float_roundtrip`, hyper `server`) change the SurrealDB chain's fingerprints, so nothing
+      # the first built was reused (192 s against 6 s). Together both resolve to the one set the
+      # first circuit's test step below builds.
+      - name: Clippy om-mind (surreal) and om-harness-model (mind), warnings denied
+        run: cargo clippy -p om-mind -p om-harness-model --features om-mind/surreal,om-harness-model/mind --all-targets -- -D warnings
 
       - name: Test om-mind with the surreal feature
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo test -p om-mind --features surreal
 
-      # `om-loop mind` with the engine on (om-harness-model's `mind` forwards
-      # om-mind's `surreal`): it must compile and lint; its behaviour is the
-      # command test in om-mind's gates.
-      - name: Clippy om-harness-model with the mind feature, warnings denied
-        run: cargo clippy -p om-harness-model --features mind --bins -- -D warnings
+
+      # Packet CIRC (ONE_MIND.md §8.4.52, gate G-CIRC-1): the tests that need
+      # the mind's engine. A run its gate passed enrols at close (CIRC-1), and
+      # the first circuit end to end (CIRC-5): run A mints, the export builds
+      # a named recall store, run B's lane R drafts from it, B's tokens equal
+      # the lane off, and each admitted draft is read back to run A.
+      - name: Test the first circuit with the mind feature
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
+        run: "cargo test -p om-harness-model --features mind --test suite -- enrols_its_atoms circuit::"
 
       # LIB-H and OBS-3: the hosted library client and the OTLP export, with
       # TLS (rustls, already in the lock through om-server's upstream-tls) and
@@ -471,11 +567,11 @@ jobs:
       # a real OpenTelemetry Collector is #[ignore]d here (no server binaries
       # in CI): scripts/hosted/live.sh.
       - name: Clippy om-hosted with tls and edge, warnings denied
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo clippy -p om-hosted --features tls,edge --all-targets -- -D warnings
 
       - name: Test om-hosted with tls and edge
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted')
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo test -p om-hosted --features tls,edge
 
   # The C-family unit facts of om-code (tree-sitter and its C++ grammar, four

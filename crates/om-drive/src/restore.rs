@@ -30,7 +30,7 @@
 //! bundled, packet OBS-1).
 
 use crate::policy::refuse;
-use om_ir::digest::hex;
+use om_ir::digest::{hex, unhex};
 use om_ir::OmError;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -113,17 +113,6 @@ pub struct RestoreStats {
     pub restored_page_bytes: u64,
     /// Index rows dropped at open because their file was gone or disagreed.
     pub dropped_rows: u64,
-}
-
-fn unhex32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
-    }
-    Some(out)
 }
 
 fn now_ms() -> i64 {
@@ -222,7 +211,7 @@ impl RestoreStore {
             let Some(hash) = name
                 .strip_suffix(kind.ext())
                 .and_then(|n| n.strip_suffix('.'))
-                .and_then(unhex32)
+                .and_then(unhex)
             else {
                 continue;
             };
@@ -522,6 +511,16 @@ mod tests {
         assert_eq!(s.stats.dropped_rows, 0);
         assert_eq!(s.restore_page(&[4; 32], page.len()).unwrap(), page);
         assert_eq!(s.restore(&[4; 32], snap.len()).unwrap(), snap);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_named_in_upper_case_is_not_a_restore_point() {
+        let dir = tmp();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.snap", "AB".repeat(32))), [1u8; 64]).unwrap();
+        let s = RestoreStore::open(&dir).unwrap();
+        assert_eq!(s.rows().unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
