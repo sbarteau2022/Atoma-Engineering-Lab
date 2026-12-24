@@ -35,7 +35,12 @@ fn the_gate_gives_every_call_of_the_corpus_its_verdict() {
     assert_eq!(said.lines().count(), cases.len());
     for (case, line) in cases.iter().zip(said.lines()) {
         let typed = case["verdict"] == "typed";
-        assert_eq!(line.starts_with("typed "), typed, "{}: {line}", case["name"]);
+        assert_eq!(
+            line.starts_with("typed "),
+            typed,
+            "{}: {line}",
+            case["name"]
+        );
         assert_eq!(line.starts_with("untyped "), !typed, "{line}");
     }
     let typed: Vec<String> = cases
