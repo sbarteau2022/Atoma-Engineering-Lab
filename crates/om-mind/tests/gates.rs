@@ -415,3 +415,76 @@ fn the_command_mints_shows_opens_and_withdraws() {
     assert!(run("write-behind", &args(&["--dir", &mind_dir])).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Packets CIRC-2 and CIRC-4: `export` writes every text atom the mind
+/// serves, each file the atom's bytes and named by its id, with a manifest
+/// in id order; a withdrawn run's atoms are absent from the next export,
+/// and an export never writes over an older one.
+#[test]
+fn circ_export_writes_the_served_text_atoms_and_drops_a_withdrawn_run() {
+    use om_mind::command::{parse, run};
+    let root = scratch("circ-export");
+    let dir = root.join("mind");
+    let cfg = MindConfig {
+        dir: dir.clone(),
+        home: None,
+    };
+    let (a, b) = {
+        let (mut m, _) = Mind::open(&cfg).unwrap();
+        let a = m.mint(d(1), d(11), &batch("run-a", 2), false).unwrap();
+        let b = m.mint(d(2), d(12), &batch("run-b", 1), false).unwrap();
+        (a, b)
+    };
+    let export = |name: &str| {
+        let out = root.join(name);
+        let args: Vec<String> = [
+            "--dir",
+            dir.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        (out, run("export", &parse(&args).unwrap()))
+    };
+    let (out, said) = export("first");
+    let said = said.unwrap();
+    assert_eq!(said[0], "exported 3");
+    let manifest = std::fs::read_to_string(out.join("atoms.txt")).unwrap();
+    assert_eq!(
+        said[1],
+        format!("manifest {}", om_mind::sha256(manifest.as_bytes()))
+    );
+    let mut ids: Vec<Digest32> = a.iter().chain(b.iter()).copied().collect();
+    ids.sort_by_key(|x| x.0);
+    let listed: Vec<&str> = manifest.lines().map(|l| &l[5..69]).collect();
+    assert_eq!(
+        listed,
+        ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()
+    );
+    let text = std::fs::read_to_string(out.join(format!("{}.txt", b[0]))).unwrap();
+    assert_eq!(text, "run-b-0");
+    assert!(manifest.contains(&format!("atom {} run {} receipt {}", b[0], d(2), d(12))));
+    // A second export to the same directory is refused.
+    assert!(export("first").1.unwrap_err().contains("new directory"));
+
+    // Run A withdrawn: its atoms are gone from the next export.
+    {
+        let (mut m, _) = Mind::open(&cfg).unwrap();
+        m.withdraw(Withdrawal {
+            run: d(1),
+            receipt: d(11),
+        })
+        .unwrap();
+    }
+    let (out, said) = export("after-withdraw");
+    assert_eq!(said.unwrap()[0], "exported 1");
+    let manifest = std::fs::read_to_string(out.join("atoms.txt")).unwrap();
+    assert_eq!(manifest.lines().count(), 1);
+    assert!(manifest.starts_with(&format!("atom {} ", b[0])));
+    for id in &a {
+        assert!(!out.join(format!("{id}.txt")).exists());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

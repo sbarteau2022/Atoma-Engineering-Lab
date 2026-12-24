@@ -1169,3 +1169,45 @@ fn every_decide_receipt_replays_to_the_same_verdict() {
     assert!(n > 50, "{n}");
     assert_eq!(replay(&run.log).unwrap(), run.reg);
 }
+
+/// Packet GOV (ONE_MIND.md §8.4.51): the agent loop's three points decide in
+/// Shadow, return the default, receipt the proposal, replay to the same
+/// regulator through the log's bytes, and are refused in Acting.
+#[test]
+fn the_loop_points_decide_in_shadow_replay_and_are_never_acted_on() {
+    const LOOP: [DecisionPoint; 3] = [
+        DecisionPoint::ContextReset,
+        DecisionPoint::RecallCount,
+        DecisionPoint::Nudge,
+    ];
+    let mut reg = Regulator::new(policy(Mode::Shadow, ThrottleRule::StrainedBand));
+    let mut log = RegulatorLog::new(*reg.policy());
+    let mut rng = Rng(0x5EED_0B00);
+    let mut moved = 0;
+    for i in 0..300 {
+        let point = LOOP[i % 3];
+        let d = decision(&mut rng, point);
+        let out = reg.decide(Subject::Engine, &d).unwrap();
+        assert_eq!(out.verdict.chosen(), d.default_index(), "{point:?}");
+        if out.verdict.proposed() != Some(d.default_index()) {
+            moved += 1;
+        }
+        log.append(out.receipt.expect("Shadow writes the receipt"))
+            .unwrap();
+    }
+    assert!(moved > 30, "shadow would choose otherwise often: {moved}");
+    let bytes = log.encode();
+    let back = RegulatorLog::decode_verified(&bytes, reg.head()).unwrap();
+    assert_eq!(back.encode(), bytes);
+    assert_eq!(replay(&back).unwrap(), reg);
+
+    let mut acting = Regulator::new(policy(Mode::Acting, ThrottleRule::StrainedBand));
+    for point in LOOP {
+        let d = decision(&mut rng, point);
+        let e = msg(acting.decide(Subject::Engine, &d));
+        assert!(
+            e.contains("agent-loop action") && e.contains("rule=Q12"),
+            "{e}"
+        );
+    }
+}

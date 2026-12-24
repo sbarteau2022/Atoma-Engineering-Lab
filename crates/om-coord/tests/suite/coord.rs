@@ -336,3 +336,140 @@ fn a_proposal_sent_on_the_in_process_bus_is_answered_during_the_wait() {
     )
     .unwrap();
 }
+
+/// A regulator port for the tests: it proposes the option of fewest tokens
+/// and names each verdict by its count.
+struct Least(u64);
+
+impl om_harness::agent::RegulatorPort for Least {
+    fn decide(
+        &mut self,
+        point: om_harness::ir::harness_loop::LoopPoint,
+        _turn: u32,
+        default: u16,
+        options: &[om_harness::agent::LoopOption],
+    ) -> Result<om_harness::agent::LoopVerdict, om_ir::OmError> {
+        assert_eq!(point, om_harness::ir::harness_loop::LoopPoint::Nudge);
+        assert_eq!(default, 1);
+        self.0 += 1;
+        let best = options.iter().min_by_key(|o| (o.tokens, o.value)).unwrap();
+        Ok(om_harness::agent::LoopVerdict {
+            proposed: best.value,
+            receipt: sha256(&self.0.to_le_bytes()),
+        })
+    }
+}
+
+/// Packet GOV-5: a governed coordinator mints a `Governed` entry right
+/// before each nudge's `Sent`; the nudges' bytes are the ungoverned
+/// coordinator's; the record replays; recovery from the journal asks a
+/// fresh regulator again and reaches the same chain, and is refused without
+/// one; a coordinator is governed from its first message or not at all.
+#[test]
+fn a_governed_coordinator_records_a_verdict_before_each_nudge() {
+    let (rig, log) = thrashing_run("coord-governed");
+    let policy = CoordinatorPolicy::with_defaults(4);
+    let run = |governed: bool, journal: Option<&std::path::Path>| {
+        let store = DirStore::open(rig.dir.path().join(format!("store-{governed}"))).unwrap();
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut a = bus.endpoint(b"a").unwrap();
+        let mut port = Least(0);
+        let mut c = match journal {
+            None => Coordinator::open(policy, &agents(), store, None).unwrap(),
+            Some(j) => Coordinator::open_journaled(policy, &agents(), store, None, j).unwrap(),
+        };
+        if governed {
+            c.govern(&mut port).unwrap();
+        }
+        for turn in 3..=4 {
+            a.publish(&log.prefix(through_turn(&log, turn)).unwrap())
+                .unwrap();
+            c.pump(&mut bus).unwrap();
+        }
+        let got = a.poll().unwrap();
+        let closed = c.close().unwrap();
+        (got, closed)
+    };
+    let (plain, _) = run(false, None);
+    let (governed, closed) = run(true, None);
+    assert_eq!(plain.len(), 2);
+    assert_eq!(plain, governed, "the nudges' bytes do not change");
+    let kinds: Vec<_> = closed
+        .log
+        .entries()
+        .iter()
+        .map(|e| e.body().kind.clone())
+        .collect();
+    let at: Vec<usize> = kinds
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| matches!(k, CoordKind::Governed { .. }))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(at.len(), plain.len());
+    for i in &at {
+        assert!(matches!(kinds[i + 1], CoordKind::Sent { body: 0x11, .. }));
+        assert!(matches!(
+            kinds[*i],
+            CoordKind::Governed { nudge: false, .. }
+        ));
+    }
+    let record = CoordLog::decode_verified(&closed.log.encode(), closed.log.head()).unwrap();
+    let cut = log.prefix(through_turn(&log, 4)).unwrap();
+    let replayed = replay_coordinator(&record, &policy, &closed.store, &[(b"a", &cut)]).unwrap();
+    assert_eq!(replayed.head, record.head());
+
+    // Recovery: a journal left open, recovered with a fresh regulator.
+    let journal = rig.dir.path().join("coord-governed.log");
+    {
+        let store = DirStore::open(rig.dir.path().join("store-journal")).unwrap();
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut a = bus.endpoint(b"a").unwrap();
+        let mut port = Least(0);
+        let mut c = Coordinator::open_journaled(policy, &agents(), store, None, &journal).unwrap();
+        c.govern(&mut port).unwrap();
+        for turn in 3..=4 {
+            a.publish(&log.prefix(through_turn(&log, turn)).unwrap())
+                .unwrap();
+            c.pump(&mut bus).unwrap();
+        }
+        // Dies here: never closed.
+    }
+    let store = || DirStore::open(rig.dir.path().join("store-journal")).unwrap();
+    let e = Coordinator::recover(&journal, policy, &agents(), store(), None, &[(b"a", &cut)])
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("recover_governed"), "{e}");
+    let mut fresh = Least(0);
+    let (c, found) = Coordinator::recover_governed(
+        &journal,
+        policy,
+        &agents(),
+        store(),
+        None,
+        &[(b"a", &cut)],
+        &mut fresh,
+    )
+    .unwrap();
+    assert_eq!(found.completed, 0);
+    assert_eq!(found.entries_on_disk, c.log().len());
+    drop(c);
+    assert_eq!(
+        fresh.0,
+        at.len() as u64,
+        "every journaled nudge was decided again"
+    );
+
+    // Governed after a message went down: refused.
+    let store = DirStore::open(rig.dir.path().join("store-late")).unwrap();
+    let mut bus = MemBus::new(&agents()).unwrap();
+    let mut a = bus.endpoint(b"a").unwrap();
+    let mut late = Least(0);
+    let mut c = Coordinator::open(policy, &agents(), store, None).unwrap();
+    a.publish(&log.prefix(through_turn(&log, 3)).unwrap())
+        .unwrap();
+    c.pump(&mut bus).unwrap();
+    let e = c.govern(&mut late).err().unwrap().to_string();
+    assert!(e.contains("first message"), "{e}");
+}

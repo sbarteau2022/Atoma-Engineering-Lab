@@ -77,10 +77,99 @@ use crate::digest::sha256;
 use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use crate::ir::code_graph::SymbolKind;
-
 /// The domain of [`outside_digest_of`].
 pub const OUTSIDE_DOMAIN: &[u8] = b"om-code-outside-v1";
+
+/// What kind of item a symbol is (D2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SymbolKind {
+    /// A module: `mod m;` or `mod m { .. }`.
+    Module,
+    /// A function: a free function, a method, an associated function, a
+    /// trait's function declaration.
+    Function,
+    /// A struct (a union is recorded as a struct; its digests start with
+    /// the `union` keyword, so the two never share a digest).
+    Struct,
+    Enum,
+    /// An enum variant; its parent is the enum.
+    Variant,
+    /// A trait (a trait alias is recorded as a trait).
+    Trait,
+    /// An impl block. Its name is `<impl T>` or `<impl Tr for T>` (`!Tr` for
+    /// a negative impl), with `T` and `Tr` in the token rendering of
+    /// `om-code` (whitespace-free between punctuation, one space between two
+    /// words).
+    Impl,
+    /// A constant, also an associated one.
+    Const,
+    /// A static, also one in an `extern` block.
+    Static,
+    /// A type alias, an associated type, or an opaque type in an `extern`
+    /// block.
+    TypeAlias,
+    /// A `macro_rules!` definition.
+    MacroDef,
+    /// A function declared in an `extern` block.
+    ExternFn,
+}
+
+const SYMBOL_KINDS: [SymbolKind; 12] = [
+    SymbolKind::Module,
+    SymbolKind::Function,
+    SymbolKind::Struct,
+    SymbolKind::Enum,
+    SymbolKind::Variant,
+    SymbolKind::Trait,
+    SymbolKind::Impl,
+    SymbolKind::Const,
+    SymbolKind::Static,
+    SymbolKind::TypeAlias,
+    SymbolKind::MacroDef,
+    SymbolKind::ExternFn,
+];
+
+impl SymbolKind {
+    /// The tag byte of this kind in the encoding and in a symbol identity.
+    pub fn tag(self) -> u8 {
+        match self {
+            SymbolKind::Module => 0x01,
+            SymbolKind::Function => 0x02,
+            SymbolKind::Struct => 0x03,
+            SymbolKind::Enum => 0x04,
+            SymbolKind::Variant => 0x05,
+            SymbolKind::Trait => 0x06,
+            SymbolKind::Impl => 0x07,
+            SymbolKind::Const => 0x08,
+            SymbolKind::Static => 0x09,
+            SymbolKind::TypeAlias => 0x0a,
+            SymbolKind::MacroDef => 0x0b,
+            SymbolKind::ExternFn => 0x0c,
+        }
+    }
+
+    pub fn from_tag(tag: u8) -> Option<SymbolKind> {
+        SYMBOL_KINDS.iter().copied().find(|k| k.tag() == tag)
+    }
+
+    /// The word `om-code` prints for this kind.
+    pub fn name(self) -> &'static str {
+        match self {
+            SymbolKind::Module => "module",
+            SymbolKind::Function => "function",
+            SymbolKind::Struct => "struct",
+            SymbolKind::Enum => "enum",
+            SymbolKind::Variant => "variant",
+            SymbolKind::Trait => "trait",
+            SymbolKind::Impl => "impl",
+            SymbolKind::Const => "const",
+            SymbolKind::Static => "static",
+            SymbolKind::TypeAlias => "type_alias",
+            SymbolKind::MacroDef => "macro_def",
+            SymbolKind::ExternFn => "extern_fn",
+        }
+    }
+}
 
 /// How sure a seam is, as `om-code` defines the classes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1118,6 +1207,16 @@ mod tests {
 
     const KIND_RS: &str = "pub enum Kind {\n    A,\n    B,\n}\n\nimpl Kind {\n    pub fn tag(&self) -> u8 {\n        match self {\n            Kind::A => 1,\n            Kind::B => 2,\n        }\n    }\n}\n";
     const USE_RS: &str = "use crate::kind::Kind;\n\npub fn hard(k: Kind) -> u8 {\n    match k {\n        Kind::A => 1,\n        Kind::B => 2,\n    }\n}\n\npub fn soft(k: Kind) -> u8 {\n    match k {\n        Kind::A => 1,\n        _ => 0,\n    }\n}\n\npub fn calls(k: Kind) -> u8 {\n    k.tag()\n}\n";
+
+    #[test]
+    fn kind_tags_are_distinct_and_round_trip() {
+        for (i, k) in SYMBOL_KINDS.iter().enumerate() {
+            assert_eq!(k.tag() as usize, i + 1);
+            assert_eq!(SymbolKind::from_tag(k.tag()), Some(*k));
+        }
+        assert_eq!(SymbolKind::from_tag(0), None);
+        assert_eq!(SymbolKind::from_tag(13), None);
+    }
 
     fn graph() -> MemoryCode {
         let mut g = MemoryCode::new(&[7; 20], false);
