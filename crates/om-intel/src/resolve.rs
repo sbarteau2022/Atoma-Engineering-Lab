@@ -410,12 +410,15 @@ pub fn device_budget(
 }
 
 /// Rules AI-M1 to AI-M4, AI-P1 to AI-P5, AI-Q1 to AI-Q3 and AI-V1.
-/// `storage` is the element type of the chosen kernel set (AI-K3).
+/// `storage` is the element type of the chosen kernel set (AI-K3). `model` is
+/// validated here: its fields are public, and the bound on its element counts
+/// is what keeps the byte counts below from wrapping.
 pub fn size_memory(
     model: &ModelFacts,
     storage: Dtype,
     op: &Operator,
 ) -> Result<MemoryPlan, OmError> {
+    model.validate()?;
     if op.context_tokens == 0 {
         return Err(refuse("intel.memory: context_tokens is zero".into()));
     }
@@ -481,11 +484,7 @@ pub fn size_memory(
         snapshot_bytes,
         snapshots_per_running.saturating_add(outside),
     );
-    if per_sequence == 0 {
-        return Err(refuse(
-            "intel.memory: the model holds neither K/V pages nor recurrent state".into(),
-        ));
-    }
+    // Not zero: a valid model has a layer that owns K/V pages or holds state.
     let fits = fit(usable, per_sequence);
     if fits == 0 {
         return Err(refuse(format!(

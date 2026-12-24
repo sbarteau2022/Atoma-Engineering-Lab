@@ -2042,7 +2042,7 @@ mod tests {
         match kind {
             AcceleratorKind::Metal => "applegpu_g13g",
             AcceleratorKind::MlxCpu => "mlx-cpu:x86_64",
-            AcceleratorKind::Cuda => "sm_75",
+            AcceleratorKind::Cuda => "mlx-cuda:sm_75",
         }
     }
 

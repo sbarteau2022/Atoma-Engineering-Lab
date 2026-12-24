@@ -25,3 +25,19 @@ impl<T> Fact<T> {
         matches!(self, Fact::NotApplicable)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Fact;
+
+    #[test]
+    fn a_fact_is_exactly_one_of_known_unknown_and_not_applicable() {
+        for (at, fact) in [Fact::Known(0), Fact::Unknown, Fact::NotApplicable]
+            .iter()
+            .enumerate()
+        {
+            let is = [fact.is_known(), fact.is_unknown(), fact.is_not_applicable()];
+            assert_eq!(is, [at == 0, at == 1, at == 2], "{fact:?}");
+        }
+    }
+}
