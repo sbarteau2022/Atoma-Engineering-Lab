@@ -10,7 +10,8 @@
 
 use om_freeze::{
     check_boundary, check_claims, check_doc, check_holes, check_intake_parity, check_prov_syn,
-    check_wiring, enter, facts_sheet, find_root, hole_rows, utc_date, verify_root, DOCUMENT,
+    check_wiring, document_at, enter, facts_sheet, find_root, hole_rows, utc_date, verify_root,
+    DOCUMENT,
 };
 use std::env;
 use std::fs;
@@ -191,11 +192,10 @@ fn dispatch(command: Command) -> Result<String, String> {
         Command::CheckIntakeParity => findings("intake parity", check_intake_parity(&root)?),
         Command::CheckClaims => findings("claims", check_claims(&root)?),
         Command::CheckWiring => findings("wiring", check_wiring(&root)?),
-        Command::Facts { commit } => {
-            let doc = fs::read_to_string(root.join(DOCUMENT))
-                .map_err(|e| format!("{}: {e}", root.join(DOCUMENT).display()))?;
-            facts_sheet(&doc, &commit)
-        }
+        // The document is read from the commit itself, never the working tree,
+        // so the sheet holds exactly what the commit it names holds (a runner
+        // that folded §11 rows into its copy changes nothing here).
+        Command::Facts { commit } => facts_sheet(&document_at(&root, &commit)?, &commit),
     }
 }
 
