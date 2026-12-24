@@ -135,7 +135,7 @@ fn library_decisions(out: &Path) -> Vec<(om_telemetry::DecisionKind, String, Opt
 
 /// The headline: with `--library`, the model's query is sent once as two
 /// reads, the answer is shown with each hit's source, date read and
-/// receipt, the plan is version 16 with the library's identity and host,
+/// receipt, the plan has the library's identity and host,
 /// `run.txt` names the variable of the key and never its value, the run
 /// replays from its files with no library, and a replay whose stored
 /// answer is gone is an error naming the entry.
@@ -221,7 +221,7 @@ fn a_query_is_answered_shown_recorded_and_replayed_with_no_network() {
 
     // The plan, the chain and the replay from the files alone.
     let (plan, log) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[16, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     let policy = plan.parts().policy.library.as_ref().unwrap();
     assert_eq!(policy.host, format!("127.0.0.1:{port}").into_bytes());
     assert_eq!((policy.max_hits, policy.max_shown_bytes), (8, 8192));
@@ -489,7 +489,7 @@ fn the_hit_and_byte_bounds_are_the_plan_s() {
 }
 
 /// Without `--library` no request offers the tool, a call to it is a call
-/// to a tool the plan does not hold, the plan is not version 16 and names
+/// to a tool the plan does not hold, the plan has no library and names
 /// no library, and `run.txt` has no library line.
 #[test]
 fn without_the_flag_the_tool_is_absent() {
@@ -506,7 +506,6 @@ fn without_the_flag_the_tool_is_absent() {
     }
     let (plan, log) = read_run(&out);
     let bytes = std::fs::read(out.join("plan.bin")).unwrap();
-    assert_ne!(&bytes[12..14], &[16, 0]);
     assert!(!bytes.windows(13).any(|w| w == b"library_query"));
     assert!(plan.parts().policy.library.is_none());
     assert!(plan.tool(b"library_query").is_none());
@@ -756,7 +755,6 @@ fn a_dispatched_child_has_the_library_tool_only_when_the_template_names_it() {
     for plan in plans(&out) {
         assert!(plan.parts().policy.library.is_none());
         assert!(plan.tool(b"library_query").is_none());
-        assert_ne!(&plan.encode()[12..14], &[16, 0]);
     }
 
     let peer = d::RoutedPeer::start(&[
@@ -789,7 +787,7 @@ fn a_dispatched_child_has_the_library_tool_only_when_the_template_names_it() {
             plan.tool(b"library_query").unwrap().1.target,
             ToolTarget::LibraryQuery
         ));
-        assert_eq!(&plan.encode()[12..14], &[16, 0]);
+        assert_eq!(&plan.encode()[12..14], &[20, 0]);
     }
     om_harness_model::dispatch::verify(&out).unwrap();
 }

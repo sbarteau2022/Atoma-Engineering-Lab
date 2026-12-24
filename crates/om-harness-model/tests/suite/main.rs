@@ -13,6 +13,7 @@
 
 mod common;
 
+mod call_check;
 mod code4_symbols;
 mod coord_runs;
 mod ctx1b_options;
@@ -27,6 +28,7 @@ mod har_live;
 mod http_client;
 mod hw1_options;
 mod index_command;
+mod kit;
 mod later_tools;
 mod library_tool;
 mod loop2_options;
@@ -42,3 +44,6 @@ mod text_yield;
 mod turn_options;
 mod typed_schema;
 mod wire_form;
+mod work_plans;
+mod work_recall;
+mod work_run;
