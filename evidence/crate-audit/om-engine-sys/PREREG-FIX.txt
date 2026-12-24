@@ -29,16 +29,14 @@ C. The library underneath and the rest.
   From crate 2: products of head counts, sizes and expert counts in the MLX executor are taken in 64 bits and refused by
          name when they do not fit; an attention layer that reads another's pages must match its kind and window, in the
          reference executor and in the words of rt_abi.h.
-  ESY-11 (found by check S4) MLX's CUDA matrix product takes a slow path from 8 rows on where the GPU is older than sm_80
-         (mlx v0.32.5, backend/cuda/quantized/quantized.cpp lines 129 to 145): 9 to 15 times the time of 4 rows on the T4.
-         Measured before the build (esy11-sevens-t4.txt, products alone): it is the count of rows that costs, not of
-         positions. 8 rows of one position take 171 ms in the output head whole and 23 ms in pieces of seven, and in
-         pieces every row has the bits it has alone, up to 512 rows; whole, none does from 8 rows on. A prompt (one row
-         of many positions) is not slow whole, and from 256 positions on it is up to twice as slow in pieces.
-         So: our executor makes that product in one place, and there a step of 8 or more rows of one position goes to
-         MLX seven rows at a time, on such a GPU only. Prompts and every other device stay as they are.
-         Held if on the T4 the engine's own 8-stream decode step takes at most 2.5 times its 4-stream step and each of the
-         8 streams has the tokens it has alone. Killed otherwise.
+  ESY-11 (found by check S4) WITHDRAWN before any code was written. MLX's CUDA matrix product takes a slow path from 8 rows
+         on where the GPU is older than sm_80 (mlx v0.32.5, backend/cuda/quantized/quantized.cpp lines 129 to 145). That is
+         what check E3 of crate 2 saw in stock MLX. Our executor never sends it 8 rows: library_rows() has split them since
+         00e042f9 (2026-12-23), for the bits, and esy11-sevens-t4.txt shows what that is worth in time. Its bound is the
+         library's own switch of kernels, not a cap chosen to dodge a cost. What is owed is a row kernel of our own for
+         CUDA, as rt_qmv_rows.h is for Metal, with the rows of a launch chosen from measured cost.
+         Still to be measured, no change behind it: on the T4 the engine's 8-stream decode step takes at most 2.5 times its
+         4-stream step, and each of the 8 streams has the tokens it has alone.
   ESY-10 Comments that describe a past state say what is so now, or go.
 Not now: ESY-8 (sampling sorts the whole vocabulary, 27 to 30 ms a token) waits until seeded sampling is served; greedy
   decoding does not reach it.
