@@ -360,3 +360,43 @@ arithmetic on those; EXTERNAL is a published claim not reproduced here; DESIGN i
        preprints not read, three sources read as abstracts or search passages; no claim in part 10 rests on
        them now. (vii) Two retractions in one audit (10.4, 10.6) came from claims made on one quick check each;
        the summary sent to the owner stated both as findings. That is the pattern to distrust in parts 7 to 9.
+
+11. TPPE READ AS A SPIRAL ON THE LORENTZ SHEET (owner, 2026-12-24 11:57Z, his words: "The tppe should spiral,
+    harmonic resonance amplitude accumulation over the rotation ( lift) and outward. It is like the light ray
+    that comes from the point of the Lorentz upper sheet at an angle and hugs the light cone boundary. If you do
+    both of these against Euclidean tppe will fail, we're not in eucledian in the mind space".)
+  11.1 He is right about both tests so far. READ: R-055 (scripts/verify/tppe_swap.py) used the radius only as a
+       gain 1 + 0.05 rho on a rotated pair, with rho under 0.06 at 1,024 positions, inside a Euclidean dot
+       product; part B of this card dropped the radius altogether. Both also ran with zero drives. Neither
+       judged TPPE in the metric its source defines.
+  11.2 What the source defines (READ, PLE-Harness runtime/globalmind-runtime, read-only): a TPPE state is two
+       unwrapped phases and a rapidity u = start + span (0.35 w + 0.65 ln(1 + w)), w the turns made; the point
+       sits on the upper sheet at (cosh u, sinh u n) (ONE_MIND 3.7.1 G1: it nears the light cone, never reaches
+       it). The mind-space metric there (src/whitehead.rs) is hyperbolic_distance on the sheet, the torus term
+       (1 - cos Dfast) + (1 - cos Dslow), and joint_well_cost = d_H + 0.25 torus. Constants: span 0.01, rates 0.1
+       and 0.05, couplings 0.3 and 0.15; positional drives 0.017 and 0.009 times (step + 1) in tppe_page.rs.
+       The source does not say which way n points for a position (G4, OPEN). Two readings are tested, and
+       neither is his ruling: R, the radius alone on the sheet (cost |Du| + 0.25 torus); S, the fast phase turns
+       n in a plane, the spiral of his sentence (cost d_H + 0.25 torus).
+  11.3 PREDICTIONS, written before scripts/verify/tppe_lorentz_address.py was run, and committed WITH the script
+       before its first run (the fault of 10.7 (i) not repeated). DERIVED by hand from 11.2; zero drives unless
+       said; targets at positions 2,000 to 16,383.
+       The arithmetic behind them: one position moves the fast phase 0.1 rad and the slow 0.05; both return
+       after 40 pi = 125.7 positions; over those the rapidity rises by 0.0106 x (span / 0.01).
+       T-P1  flat2 (no radius, no ladder): the least-cost wrong position is a cycle away (120 to 132) for at
+             least 40 of 48 targets, at under 0.2 of the cost of the nearest neighbour. This is W4's closed orbit.
+       T-P2  ruler (reading R), span 0.01: the lift opens the orbit. The nearest wrong position is a NEIGHBOUR
+             (offset 1) for at least 40 of 48 targets, and far/near is between 3 and 12 (hand value 6.7).
+       T-P3  spiral (reading S), span 0.01: the nearest wrong position is again a cycle away for at least 40 of
+             48 targets, with far/near under 0.25. Reason: the angular term is multiplied by sinh u_a sinh u_b,
+             so along the turn a step costs about 0.1 sinh u, while one turn out costs only the 0.0106 of lift.
+       T-P4  spiral, span 0.1 and 1: far/near stays under 1 (a far position stays nearer than any neighbour) and
+             rises toward 1 with the span (hand value about 0.9 at span 1), because near the cone every two
+             points at different angles are about 2u apart.
+       T-P5  spiral, span 1, beta = 1: the share on the target itself is above 0.99 and the mass within 8 is the
+             target alone (within 0.01): near the cone the sheet has room for every position, and no locality.
+       T-P6  the lift taken away (part C): far/near falls by 10 times or more against the same span with lift.
+       Reported, no prediction: flat32, targets under 500, and the source's positional drives.
+       Kill line for "the Lorentz reading gives TPPE a clean position address at the coded constants": T-P3
+       holding. Kill line for my own derivation: T-P2 or T-P3 failing means I do not understand the metric and
+       nothing in 11.4 is to be trusted until I do.
