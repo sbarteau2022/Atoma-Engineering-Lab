@@ -95,7 +95,7 @@
 //!   open. `finish` still ends the whole run whatever turns are left.
 //! - **A failing source.** A port that refuses, answers another index (a
 //!   turn given twice or out of order), an empty text, a text over
-//!   [`om_ir::harness_loop::MAX_USER_TURN_BYTES`] or not UTF-8 is a fault
+//!   [`crate::ir::harness_loop::MAX_USER_TURN_BYTES`] or not UTF-8 is a fault
 //!   at `TurnSource`; the call is `Yielded { SourceFailed }` and the run
 //!   ends `TurnSourceFailed`. A listed source never fails.
 //! - **At open.** A port source with no port, or a port with an all-zero
@@ -145,7 +145,7 @@
 //!
 //! # Prefix-stable history (packets HAR-ARGS and HAR-NOTICE, plan version 9)
 //!
-//! Under [`om_ir::harness_loop::RunPolicy::prefix_stable`] nothing the loop
+//! Under [`crate::ir::harness_loop::RunPolicy::prefix_stable`] nothing the loop
 //! appends inside a tool chain is a message of its own: each request's
 //! messages are the previous request's, unchanged, with the reply and what
 //! answers it added at the end. A chat template may re-render earlier turns
@@ -193,11 +193,11 @@
 //! # Tools offered from a later user turn (packet HAR-LATE, plan version 14)
 //!
 //! A plan's turn policy may name tools offered only from a later user turn
-//! ([`om_ir::harness_loop::TurnPolicy::later_tools`]). A request's tool
-//! list is [`om_ir::harness_loop::LoopPlan::offers_at`] the user turn being
+//! ([`crate::ir::harness_loop::TurnPolicy::later_tools`]). A request's tool
+//! list is [`crate::ir::harness_loop::LoopPlan::offers_at`] the user turn being
 //! answered: until the `UserTurn` entry of turn N is minted no request carries the tool, and a
 //! call of it is refused with
-//! [`om_ir::harness_loop::CallRefusal::NotYetOffered`] naming N, its
+//! [`crate::ir::harness_loop::CallRefusal::NotYetOffered`] naming N, its
 //! result a line saying so ([`shown::not_yet_offered_text`]), and nothing
 //! runs. From the first request after that entry the tool is offered.
 //!
@@ -217,12 +217,12 @@
 //! # A session with no finish tool (packet HAR-SUITE-TOOLS, plan version 17)
 //!
 //! A plan whose turn policy says so
-//! ([`om_ir::harness_loop::TurnPolicy::no_finish`]) declares no finish
+//! ([`crate::ir::harness_loop::TurnPolicy::no_finish`]) declares no finish
 //! tool, and the loop has no rule of its own for it: every rule above that
 //! names `finish` asks the plan which declared tool is the finish, and with
 //! none declared no call is one. A call the model names `finish` is then a
 //! call of a name the plan does not declare: refused
-//! [`om_ir::harness_loop::CallRefusal::UnknownTool`], its result the line
+//! [`crate::ir::harness_loop::CallRefusal::UnknownTool`], its result the line
 //! every unknown name gets, nothing run, and the session goes on. The run
 //! closes `TurnsDone` when the turn source ends, or at a budget, the wall,
 //! the context stop, the idle limit or a cancel, never `Finished`. The
@@ -282,14 +282,14 @@ use super::workspace::{self, WorkspaceFault, WorkspacePort};
 pub use crate::digest::argv_digest;
 use crate::digest::sha256;
 use crate::executor::CallLimits;
-use crate::store::DeliverableStore;
-use crate::tool::args_digest;
-use om_ir::harness::{Budget, Command, Digest32, Dispatch, Ended, GrantUse, RefusalKind, ToolCall};
-use om_ir::harness_loop::bus::{
+use crate::ir::harness::{
+    Budget, Command, Digest32, Dispatch, Ended, GrantUse, RefusalKind, ToolCall,
+};
+use crate::ir::harness_loop::bus::{
     Ask, AskKind, BusBody, BusMessage, CallAt, Proposal, Trigger, Verdict, MAX_FAILED_CALLS,
     MAX_PROPOSAL_LIST,
 };
-use om_ir::harness_loop::{
+use crate::ir::harness_loop::{
     decode_span, encode_note, encode_span, note_fields, tool_dispatch, ArchivePolicy, ArgValue,
     AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, CodeFault, Confinement,
     CoordPolicy, Disposition, EntryKind, GateResult, GraphFault, HandedBody, InputPoint,
@@ -300,6 +300,8 @@ use om_ir::harness_loop::{
     TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES,
     MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
 };
+use crate::store::DeliverableStore;
+use crate::tool::args_digest;
 use om_ir::OmError;
 
 /// Packet HAR-ARGS: the arguments a prefix-stable plan's history shows for
@@ -672,6 +674,17 @@ pub fn approach_digest(
 }
 
 /// The text of a string argument the schema check has passed, or `None`.
+/// The record of a refused call, and of what the model was told of it.
+fn refusal(native: &NativeCall, reason: CallRefusal, text: &str) -> CallRecord {
+    CallRecord {
+        id: sha256(&native.call.id),
+        name: sha256(&native.call.name),
+        args: sha256(&native.call.raw_arguments),
+        disposition: Disposition::Refused(reason),
+        shown: sha256(text.as_bytes()),
+    }
+}
+
 fn text_arg<'v>(values: &'v [(Vec<u8>, ArgValue)], name: &[u8]) -> Option<&'v [u8]> {
     values.iter().find_map(|(n, v)| match v {
         ArgValue::Str(s) if n.as_slice() == name => Some(s.as_slice()),
@@ -1910,7 +1923,11 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if !reply.text.is_empty() {
             self.last_text = reply.text.clone();
         }
-        let assistant = self.assistant_message(reply);
+        // Packet KIT-3: under typed calls, a call that does not pass its type
+        // is not a call: it is refused here and never enters the history.
+        let misfits = shown::misfits(plan, reply);
+        let untyped: Vec<String> = misfits.iter().flatten().map(|(_, t)| t.clone()).collect();
+        let assistant = self.assistant_message(reply, &misfits);
         self.messages.push(assistant);
         let ceiling_hit = match parts.budget.tokens {
             TokenCeiling::Unlimited => false,
@@ -1918,18 +1935,26 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         };
 
         let mut finished = false;
-        if reply.truncated {
-            // The reply was cut by the output limit: nothing in it is trusted.
-            for native in &reply.calls {
+        // A finish or a yield beside other calls refuses them all, the ones
+        // that did not pass their types counted among them.
+        let several = !reply.truncated && reply.calls.len() > 1;
+        let finish_beside = several && self.holds_finish(&reply.calls);
+        let yield_beside = several && !finish_beside && self.holds_yield(&reply.calls);
+        for ((index, native), misfit) in reply.calls.iter().enumerate().zip(misfits) {
+            if let Some((reason, text)) = misfit {
+                let record = refusal(native, reason, &text);
+                self.count_failed(native, &record, body);
+                body.calls.push(record);
+            } else if reply.truncated {
+                // The reply was cut by the output limit: nothing in it is
+                // trusted.
                 self.refuse_call(
                     native,
                     CallRefusal::ReplyTruncated,
                     shown::truncated_call_text().to_string(),
                     body,
                 );
-            }
-        } else if reply.calls.len() > 1 && self.holds_finish(&reply.calls) {
-            for native in &reply.calls {
+            } else if finish_beside {
                 let text = if self.is_finish(native) {
                     shown::finish_beside_text()
                 } else {
@@ -1941,9 +1966,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     text.to_string(),
                     body,
                 );
-            }
-        } else if reply.calls.len() > 1 && self.holds_yield(&reply.calls) {
-            for native in &reply.calls {
+            } else if yield_beside {
                 let text = if self.is_yield(native) {
                     shown::yield_beside_text()
                 } else {
@@ -1955,9 +1978,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     text.to_string(),
                     body,
                 );
-            }
-        } else {
-            for (index, native) in reply.calls.iter().enumerate() {
+            } else {
                 if ceiling_hit {
                     self.refuse_call(
                         native,
@@ -2035,6 +2056,15 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             // Packet HAR-YIELD: a text yield is not idle and earns no
             // notice; the count starts over, as after a yield call.
             self.idle = 0;
+        } else if !untyped.is_empty() {
+            // Packet KIT-3: a reply with no typed call made none.
+            if untyped.len() == reply.calls.len() {
+                self.idle += 1;
+            } else {
+                self.idle = 0;
+            }
+            let text = shown::untyped_text(&untyped);
+            tail = Some((NoticeRole::Untyped, text.into_bytes()));
         } else if reply.calls.is_empty() {
             self.idle += 1;
             if self.idle < parts.budget.idle_turn_limit {
@@ -2234,14 +2264,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         text: String,
         body: &mut TurnBody,
     ) {
-        let record = CallRecord {
-            id: sha256(&native.call.id),
-            name: sha256(&native.call.name),
-            args: sha256(&native.call.raw_arguments),
-            disposition: Disposition::Refused(reason),
-            shown: sha256(text.as_bytes()),
-        };
-        self.feed(native, record, text, body);
+        self.feed(native, refusal(native, reason, &text), text, body);
     }
 
     /// True for a prefix-stable plan (packets HAR-ARGS and HAR-NOTICE, plan
@@ -2262,7 +2285,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// with the message itself: an archive moves it into the archived span
     /// and a reset into the dropped one, and neither the pointer nor the
     /// situation report repeats it.
-    fn assistant_message(&self, reply: &ModelReply) -> Message {
+    ///
+    /// Packet KIT-3: a call with a misfit is left out.
+    fn assistant_message(
+        &self,
+        reply: &ModelReply,
+        misfits: &[Option<(CallRefusal, String)>],
+    ) -> Message {
         let stable = self.prefix_stable();
         Message::Assistant {
             reasoning: match self.live() {
@@ -2273,7 +2302,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             calls: reply
                 .calls
                 .iter()
-                .map(|c| match c.args {
+                .zip(misfits)
+                .filter(|(_, misfit)| misfit.is_none())
+                .map(|(c, _)| match c.args {
                     CallArgs::Malformed(_) if stable => CallRef {
                         id: c.call.id.clone(),
                         name: c.call.name.clone(),
@@ -2304,6 +2335,16 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
             _ => text,
         };
+        self.count_failed(native, &record, body);
+        body.calls.push(record);
+        self.messages.push(Message::ToolResult {
+            call_id: native.call.id.clone(),
+            text: text.into_bytes(),
+        });
+    }
+
+    /// Adds a failed call to the ones a proposal lists.
+    fn count_failed(&mut self, native: &NativeCall, record: &CallRecord, body: &TurnBody) {
         // Packet COORD-1: the failed calls a proposal lists. The refusals
         // of the redesign itself and the propose tool's answers are not
         // failures of the work, and the call of an attempt that moved (which
@@ -2339,11 +2380,6 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 });
             }
         }
-        body.calls.push(record);
-        self.messages.push(Message::ToolResult {
-            call_id: native.call.id.clone(),
-            text: text.into_bytes(),
-        });
     }
 
     /// Puts a notice into the history. Under a prefix-stable plan (packet
@@ -2385,8 +2421,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// reply puts exactly one result into the history, in the reply's
     /// order. Checked, not assumed.
     fn reshown(&self, at: usize, body: &mut TurnBody) -> Result<(), OmError> {
-        let (Some(record), Message::ToolResult { call_id, text }) =
-            (body.calls.last_mut(), &self.messages[at])
+        // Under typed calls (packet KIT-3) a call that did not pass its type
+        // has no result.
+        let typed = self.plan.parts().policy.typed_calls;
+        let has_result = |c: &&mut CallRecord| !(typed && c.disposition.is_untyped());
+        let last = body.calls.iter_mut().rev().find(has_result);
+        let (Some(record), Message::ToolResult { call_id, text }) = (last, &self.messages[at])
         else {
             return Err(refuse(
                 "a notice rode in a message that is not the reply's last tool result",
@@ -2476,6 +2516,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     | ToolTarget::Yield
                     | ToolTarget::Process(_)
                     | ToolTarget::Tool(_)
+                    | ToolTarget::Work { .. }
                     | ToolTarget::MemoryCommit
             );
             if closed {
@@ -2498,17 +2539,20 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
             CallArgs::Parsed { values, forward } => (values, forward),
         };
-        if let Err((field, why)) = shown::check_schema(&decl.offer, values) {
-            return Ok(refused(
-                CallRefusal::Schema {
-                    field: sha256(&field),
-                    why,
-                },
-                raw,
-                shown::schema_text(&call.name, &field, why),
-            ));
-        }
         let parts = plan.parts();
+        // Under typed calls [`shown::misfits`] has passed the call.
+        if !parts.policy.typed_calls {
+            if let Err((field, why)) = shown::check_schema(&decl.offer, values) {
+                return Ok(refused(
+                    CallRefusal::Schema {
+                        field: sha256(&field),
+                        why,
+                    },
+                    raw,
+                    shown::schema_text(&call.name, &field, why),
+                ));
+            }
+        }
         if let Some(phases) = &parts.policy.phases {
             let build = phases.build_tools.contains(&call.name);
             let hypothesis = matches!(decl.target, ToolTarget::Hypothesis);
@@ -3567,9 +3611,17 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     process.max_output_bytes,
                 )
             }
-            ToolTarget::Tool(tool_id) => {
-                let args_len = forward.len() as u64;
-                let digest = args_digest(forward);
+            ToolTarget::Tool(tool_id) | ToolTarget::Work { tool: tool_id, .. } => {
+                // A work tool's executor gets the plan's own encoding, not
+                // the model's text (packet KIT-3).
+                let bytes = match &decl.target {
+                    ToolTarget::Work { form, .. } => form
+                        .call_bytes(values)
+                        .map_err(|e| refuse("a call passed its type and has no encoding", e))?,
+                    _ => forward.clone(),
+                };
+                let args_len = bytes.len() as u64;
+                let digest = args_digest(&bytes);
                 let gated = |kind: RefusalKind| {
                     let dispatch = tool_dispatch(*tool_id, digest, args_len, None);
                     let text = shown::gated_text(kind);
@@ -3621,9 +3673,18 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 };
                 let tool_call = ToolCall {
                     tool: *tool_id,
-                    args: forward.clone(),
+                    args: bytes,
                 };
-                let dispatched = self.tools.call_tool(executor, &tool_call, &limits);
+                let mut dispatched = self.tools.call_tool(executor, &tool_call, &limits);
+                // A plan's own failure is an answer. No answer means the
+                // harness failed, which ends the run: it is not the model's
+                // to work around (as a finish verifier's failure).
+                if matches!(decl.target, ToolTarget::Work { .. }) {
+                    dispatched = match dispatched {
+                        Dispatched::Failed(e) => return Err(e),
+                        done => done,
+                    };
+                }
                 self.after_tool(index)?;
                 self.after_dispatch(
                     index,
@@ -4619,12 +4680,12 @@ mod tests {
     //! `tests/suite`.
 
     use super::*;
-    use crate::store::DirStore;
-    use om_ir::harness::{Budget, Capability, CapabilitySet, Command, RefusalKind, ToolCall};
-    use om_ir::harness_loop::{
+    use crate::ir::harness::{Budget, Capability, CapabilitySet, Command, RefusalKind, ToolCall};
+    use crate::ir::harness_loop::{
         LoopBudget, LoopPlanParts, LoopTexts, ParamDecl, RetryPolicy, Sampling, ToolOffer,
         MAX_MESSAGES,
     };
+    use crate::store::DirStore;
 
     /// A model port that must not be asked.
     struct NeverAsked;

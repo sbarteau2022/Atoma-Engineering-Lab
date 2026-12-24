@@ -7,6 +7,7 @@
 // The inputs are chosen for the rounding. On the served model's activations eight neighbouring bfloat16 values
 // nearly always add up exactly in float32, so a kernel that adds them in another order passes
 // crates/om-server/tests/rows.rs. Here the values spread over 24 powers of two, and the order shows.
+#include "../rt_mlx_device.h"
 #include "../rt_qmv_rows.h"
 #include "../rt_qmv_rows_ru.h"
 #include "rt_test.h"
@@ -46,7 +47,7 @@ int order_dependent(const mx::array& x) {
 // H-ROWS-SPILL (2026-12-21): a launch takes any number of rows, and every row keeps the bits MLX gives it alone.
 void rows_equal_mlx_alone(int bits) {
     constexpr int cols = 1536;
-    const mx::Device gpu(mx::Device::gpu);
+    const mx::Device gpu = rt::mlx_device();
     const mx::Stream s = mx::default_stream(gpu);
     auto key = [](uint64_t n) { return mx::random::key(n); };
     const auto q = mx::quantize(mx::astype(mx::random::normal({kOut, cols}, mx::float32, key(1)), mx::bfloat16), 64, bits);
@@ -80,7 +81,7 @@ void rows_equal_mlx_alone(int bits) {
 // RU, 1 to 32 rows, on a matrix of several blocks (cols 1,024: two blocks at 4 bits, four at 8).
 void ru_rows_equal_mlx_alone(int bits) {
     constexpr int cols = 1024;
-    const mx::Device gpu(mx::Device::gpu);
+    const mx::Device gpu = rt::mlx_device();
     const mx::Stream s = mx::default_stream(gpu);
     auto key = [](uint64_t n) { return mx::random::key(n); };
     const auto q = mx::quantize(mx::astype(mx::random::normal({kOut, cols}, mx::float32, key(2)), mx::bfloat16), 64, bits);
@@ -108,7 +109,7 @@ void ru_rows_equal_mlx_alone(int bits) {
 
 // The planted faults of the sweep, refused by the launcher before anything is launched.
 void ru_refuses_before_launch(int bits) {
-    const mx::Stream s = mx::default_stream(mx::Device(mx::Device::gpu));
+    const mx::Stream s = mx::default_stream(rt::mlx_device());
     const auto q = mx::quantize(mx::astype(mx::random::normal({kOut, kCols}, mx::float32, mx::random::key(3)), mx::bfloat16),
                                 64, bits);
     auto refused = [&](const mx::array& x, const mx::array& w, const mx::array& sc, const mx::array& bi,

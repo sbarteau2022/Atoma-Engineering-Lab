@@ -17,15 +17,15 @@ use super::agent_kit::*;
 use super::agent_reset::{dispositions, get, kinds_of, rechain};
 use om_harness::agent::sitrep::{self, facts};
 use om_harness::agent::{LibraryError, LibraryPort, ShelfLibrary};
-use om_harness::{
-    replay_loop, run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun,
-};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     ArgValue, CallRefusal, Disposition, EntryKind, LibraryAnswer, LibraryFault, LibraryItem,
     LibraryPolicy, LoopOutcome, LoopPlan, LoopPlanParts, ParamDecl, ParamType, SchemaWhy, ToolDecl,
     ToolOffer, ToolTarget,
 };
+use om_harness::{
+    replay_loop, run_loop, run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun,
+};
+use om_ir::digest::Digest32;
 
 // ------------------------------------------------------------------- plans
 
@@ -92,7 +92,7 @@ fn with_library(
     p
 }
 
-fn ask(id: &str, query: &str) -> om_ir::harness_loop::NativeCall {
+fn ask(id: &str, query: &str) -> om_harness::ir::harness_loop::NativeCall {
     native(id, "library_query", &[("query", s(query))])
 }
 
@@ -751,8 +751,8 @@ fn the_tool_is_absent_without_the_policy() {
 /// output.
 #[test]
 fn the_step_trace_carries_a_library_answer_as_the_call_s_output() {
+    use om_harness::ir::trace::OutcomeClass;
     use om_harness::trace::{attached, read_verified};
-    use om_ir::trace::OutcomeClass;
     let tool = sha256(b"library_query");
 
     let mut rig = Rig::new("library-trace");

@@ -10,7 +10,7 @@
 mod common;
 use common::*;
 use om_drive::verify_run;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::record::InputEvent;
 use om_sched::types::{Lane, LaneClass, Request};
 use std::num::NonZeroU64;
@@ -65,7 +65,7 @@ fn mixed_lanes_are_recorded_and_a_run_replays_to_the_same_decisions() {
     // runs' input logs are not compared: a step result carries the engine's
     // measured times.)
     for run in [&a, &b] {
-        let v = verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+        let v = verify_run(&run.record.dir, run.record.digest, &f.spec, None).unwrap();
         assert_eq!(v.plans_rerun as u64, run.steps);
         assert_eq!(v.inputs as u64, run.record.manifest.counts.inputs);
     }

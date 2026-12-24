@@ -89,7 +89,7 @@
 //! (`om_harness::replay`'s recorded verifier).
 
 use om_harness::{sha256, VerifierPort, VerifyAnswer};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::ffi::OsString;
 use std::io::Read;

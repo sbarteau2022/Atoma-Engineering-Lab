@@ -69,13 +69,14 @@ use super::log::LoopLog;
 use super::sitrep::{self, At, CallOutcome, OpenItem, SitrepFacts};
 use super::workspace;
 use crate::digest::sha256;
-use crate::store::DeliverableStore;
-use om_ir::harness::{put_bytes, Digest32};
-use om_ir::harness_loop::{
+use crate::ir::harness::{put_bytes, Digest32};
+use crate::ir::harness_loop::{
     CallRefusal, CodeFault, Disposition, EntryKind, FilePin, GraphPolicy, LoopPlan, MemoryAnswer,
     ModelReply, PinRule, ResetMemory, SliceRole, SymbolPin, ToolTarget, WholeWhy,
     MAX_SLICE_SYMBOLS, REPORT_BYTES_PER_TOKEN,
 };
+use crate::store::DeliverableStore;
+use om_ir::digest::hex;
 use om_ir::OmError;
 
 /// The graph encoding's magic and version.
@@ -115,10 +116,6 @@ pub enum Node {
     /// A user turn of the session, from 1 (packet HAR-TURN; only under a
     /// turn policy).
     UserTurn(u32),
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {

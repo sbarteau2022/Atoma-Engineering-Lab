@@ -4,11 +4,11 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
+use om_harness::ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
 use om_harness::{
     check_label, Executor, ProcessConfig, ProcessExecutor, MAX_OUTPUT_LIMIT,
     PROCESS_EXECUTOR_LABEL_SCHEME, PROCESS_EXECUTOR_SCHEME,
 };
-use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
@@ -481,4 +481,192 @@ fn a_label_that_is_empty_absolute_dotdot_or_nul_is_refused() {
     bad.max_output_bytes = 0;
     let e = refusal(ProcessExecutor::labelled(bad, b"good").unwrap_err());
     assert!(e.contains("the output limit is outside its range"), "{e}");
+}
+
+/// Finding F-C1: a jailed executor runs commands confined to its working
+/// directory and its jail's paths, and its identity binds the jail.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_jailed_executor_confines_its_commands_and_its_identity_binds_the_jail() {
+    use om_harness::{Jail, PROCESS_EXECUTOR_JAIL_SCHEME};
+    let dir = TempDir::new("jail");
+    let work = dir.path().join("work");
+    let tmp = dir.path().join("shell-tmp");
+    let host = dir.path().join("host");
+    for d in [&work, &tmp, &host] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::write(host.join("fix.txt"), "the answer\n").unwrap();
+
+    let plain = ProcessExecutor::new(config(&work)).unwrap();
+    let jailed = ProcessExecutor::new(config(&work))
+        .unwrap()
+        .jailed(
+            Jail::new(vec![], vec![])
+                .unwrap()
+                .with_tmp(tmp.clone())
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(plain.jail().is_none());
+
+    // In the workspace and the granted temporary directory: as before.
+    let ok = format!(
+        "echo a > a && cat a && echo b > {}/b && cat {}/b",
+        tmp.display(),
+        tmp.display()
+    );
+    assert_eq!(run(&plain, &sh(&ok)), run(&jailed, &sh(&ok)));
+    // The temporary directory is the command's TMPDIR.
+    let (ended, out) = run(
+        &jailed,
+        &sh("f=$(mktemp) && echo t > $f && cat $f && echo $TMPDIR"),
+    );
+    assert_eq!(ended, Ended::Exited(0));
+    assert_eq!(out, format!("t\n{}\n", tmp.display()).into_bytes());
+    assert_eq!(
+        run(&jailed, &sh(&ok)),
+        (Ended::Exited(0), b"a\nb\n".to_vec())
+    );
+
+    // Outside: the plain executor reaches the host file, the jailed one not.
+    let peek = sh("cat ../host/fix.txt");
+    assert_eq!(
+        run(&plain, &peek),
+        (Ended::Exited(0), b"the answer\n".to_vec())
+    );
+    let (ended, out) = run(&jailed, &peek);
+    assert_ne!(ended, Ended::Exited(0));
+    assert!(out.is_empty());
+    let (ended, _) = run(&jailed, &sh("echo edit >> ../host/fix.txt"));
+    assert_ne!(ended, Ended::Exited(0));
+    assert_eq!(
+        std::fs::read_to_string(host.join("fix.txt")).unwrap(),
+        "the answer\n"
+    );
+
+    // The identity: the scheme, the identity of before, the handled rights,
+    // the read paths, then the write paths, a path under the working
+    // directory's parent bound relative to it.
+    let jail = jailed.jail().unwrap();
+    let mut h = Sha256::new();
+    h.update(PROCESS_EXECUTOR_JAIL_SCHEME.as_bytes());
+    h.update([0u8]);
+    h.update(plain.identity().0);
+    h.update(jail.handled().to_le_bytes());
+    h.update(0u32.to_le_bytes());
+    h.update(0u32.to_le_bytes());
+    h.update(1u32.to_le_bytes());
+    h.update(12u32.to_le_bytes());
+    h.update(b"../shell-tmp");
+    assert_eq!(jailed.identity(), Digest32(h.finalize().into()));
+    assert_ne!(jailed.identity(), plain.identity());
+
+    // Under the label scheme the identity holds no absolute path: the same
+    // label in another directory gives the same identity.
+    let other = TempDir::new("jail-other");
+    let work2 = other.path().join("work");
+    let tmp2 = other.path().join("shell-tmp");
+    for d in [&work2, &tmp2] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let labelled = |w: &std::path::Path, t: &std::path::Path| {
+        ProcessExecutor::labelled(config(w), b"slices/a")
+            .unwrap()
+            .jailed(
+                Jail::new(vec![], vec![])
+                    .unwrap()
+                    .with_tmp(t.to_path_buf())
+                    .unwrap(),
+            )
+            .unwrap()
+            .identity()
+    };
+    assert_eq!(labelled(&work, &tmp), labelled(&work2, &tmp2));
+
+    // Jailed twice is refused.
+    let twice = jailed
+        .jailed(Jail::new(vec![], vec![]).unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(twice.contains("already jailed"), "{twice}");
+}
+
+/// Finding H-04: a supervised call ends what the command left running.
+/// Unsupervised, a background writer that let go of stdout outlives the call
+/// and writes into the workspace after the call's result is out; supervised,
+/// the writer is gone before it can write.
+#[test]
+fn a_supervised_call_ends_the_background_processes_its_command_started() {
+    use om_harness::PROCESS_EXECUTOR_TREE_SCHEME;
+    let dir = TempDir::new("tree");
+    let budget = Budget {
+        tool_calls: 1,
+        wall_millis: 3_000,
+    };
+    // A descendant that lets go of stdout and writes a file after 1 s.
+    let script = "(sleep 1; echo late > late.txt) >/dev/null & echo started";
+
+    let plain = executor(dir.path());
+    let done = plain.execute(&sh(script), &budget).unwrap();
+    assert_eq!(done.ended, Ended::Exited(0));
+    assert!(!dir.path().join("late.txt").exists());
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(
+        dir.path().join("late.txt").exists(),
+        "the unsupervised writer wrote after its call ended"
+    );
+    std::fs::remove_file(dir.path().join("late.txt")).unwrap();
+
+    let supervised = executor(dir.path()).supervised().unwrap();
+    let t = Instant::now();
+    let done = supervised.execute(&sh(script), &budget).unwrap();
+    assert_eq!(
+        (done.ended, done.output),
+        (Ended::Exited(0), b"started\n".to_vec())
+    );
+    assert!(
+        t.elapsed() < Duration::from_millis(1_000),
+        "returned after {:?}",
+        t.elapsed()
+    );
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(
+        !dir.path().join("late.txt").exists(),
+        "a descendant of a supervised call wrote after the call ended"
+    );
+
+    // A descendant that holds stdout does not hold the call open.
+    let t = Instant::now();
+    let done = supervised
+        .execute(&sh("sleep 30 & echo held"), &budget)
+        .unwrap();
+    assert_eq!(done.ended, Ended::Exited(0));
+    assert!(
+        t.elapsed() < Duration::from_millis(1_000),
+        "{:?}",
+        t.elapsed()
+    );
+
+    // At the deadline the whole tree goes, not only the shell.
+    let short = Budget {
+        tool_calls: 1,
+        wall_millis: 200,
+    };
+    let done = supervised
+        .execute(&sh("(sleep 1; echo late > late2.txt) & sleep 10"), &short)
+        .unwrap();
+    assert_eq!(done.ended, Ended::TimedOut);
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(!dir.path().join("late2.txt").exists());
+
+    // The identity: the tree scheme over the identity before.
+    let mut h = Sha256::new();
+    h.update(PROCESS_EXECUTOR_TREE_SCHEME.as_bytes());
+    h.update([0u8]);
+    h.update(plain.identity().0);
+    assert_eq!(supervised.identity(), Digest32(h.finalize().into()));
+    assert!(supervised.is_supervised() && !plain.is_supervised());
+    let twice = supervised.supervised().unwrap_err().to_string();
+    assert!(twice.contains("already supervised"), "{twice}");
 }

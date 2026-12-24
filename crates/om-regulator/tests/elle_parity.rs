@@ -17,7 +17,7 @@
 //! (never an error on this fixture, whose prices are guarded finite), and the
 //! trim floor is this file's own constant pinned equal to the law's.
 
-use om_ir::regulator::ConvState;
+use om_regulator::ir::regulator::ConvState;
 use om_regulator::law::{
     kappa_f64, status_of, step_asymmetric_z, Dir, Status, KAPPA_NEUTRAL,
     TRIM_MIN_FRACTION as LAW_TRIM_MIN_FRACTION,

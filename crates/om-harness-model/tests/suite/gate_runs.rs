@@ -10,11 +10,11 @@
 
 use super::common::*;
 use super::dispatch::{code, s, shown, RoutedPeer, ALPHA, A_SCRIPT, BRAVO, B_SCRIPT};
+use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
 use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
 use om_harness_model::dispatch::digest_from_hex;
 use om_harness_model::task_set::tree_digest;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
+use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -25,7 +25,7 @@ const TASK_B: &str = "MARKER-BRAVO: b() must return twenty; the test command che
 
 /// A gate that passes when `file` holds `text` (grep exits 1 when it does
 /// not), run by its argument list.
-fn gate_text(text: &str, file: &str) -> String {
+pub(super) fn gate_text(text: &str, file: &str) -> String {
     format!(
         "om-loop gate v1\nprogram grep\narg -n\narg {text}\narg {file}\nwall-seconds 30\nexpect-output {text}\n"
     )
@@ -40,7 +40,7 @@ fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }
 
-fn attempt(id: &str, answers: u32) -> String {
+pub(super) fn attempt(id: &str, answers: u32) -> String {
     call(
         id,
         "finish",

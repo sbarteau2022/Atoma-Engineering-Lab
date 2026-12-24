@@ -14,11 +14,11 @@
 use super::common::om_loop_args as om_loop;
 use super::common::*;
 use om_harness::agent::slice::Manifest;
-use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
-use om_harness_model::DirWorkspace;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, Exclusion, LoopPlan, PathFault, SliceRef,
 };
+use om_harness::{replay_loop, DirStore, LoopLog, WorkspaceFault, WorkspacePort};
+use om_harness_model::DirWorkspace;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -349,10 +349,10 @@ fn h_sl_5_a_run_under_slice_reads_only_its_slice() {
     assert!(text.contains("outcome: Finished"), "{text}");
     assert!(text.contains("replay: the same chain"), "{text}");
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    // Version 7's scope, in a version 11 plan: every plan `om-loop` builds
-    // is prefix-stable since packets HAR-ARGS and HAR-NOTICE, and has the
-    // live policy since packet HAR-LIVE.
-    assert_eq!(&plan.encode()[12..14], &[11, 0]);
+    // Version 7's scope, in a version 20 plan: every plan `om-loop` builds
+    // is prefix-stable since packets HAR-ARGS and HAR-NOTICE, has the live
+    // policy since packet HAR-LIVE and typed calls since packet KIT-3.
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     assert!(plan.parts().policy.prefix_stable);
     let slice: &SliceRef = plan.parts().policy.slice.as_ref().unwrap();
     assert_eq!(slice.name, b"packet-b");

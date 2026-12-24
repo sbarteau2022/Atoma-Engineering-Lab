@@ -26,7 +26,7 @@ use crate::identity::{
     parse_hex32, Identity, BM25_AVG_LEN, BM25_B, BM25_K, IDENTITY_FILE, LANGUAGE, SCHEMA_VERSION,
     SHARD_DIR, TEXT_VECTOR,
 };
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use qdrant_edge::bm25_embed::{EdgeBm25, EdgeBm25Config};
 use qdrant_edge::external::ordered_float::NotNan;

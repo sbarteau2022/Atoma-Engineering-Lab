@@ -78,9 +78,9 @@ use crate::pages::{key as pkey, BlockHash, BlockManager};
 use crate::policy::{
     buckets_of, calibrated_probability, policy_digest, reuse_probability, Admission,
     AdmissionPreemptView, AdmissionView, DraftView, EvictionView, PageMeta, Phase, Placement,
-    Policy, PreemptView, Ratio, ReuseCalibration, RunView, SeqView, Settled, ShrinkView, Take,
-    TakeEntry, TakeOrderView, WaitingEntry, WaitingView, WidthCost, WidthObservation, WidthView,
-    MAX_ADMISSION_WINDOW,
+    Policy, PreemptView, Ratio, ReuseCalibration, RowCost, RowKind, RunView, SeqView, Settled,
+    ShrinkView, Take, TakeEntry, TakeOrderView, WaitingEntry, WaitingView, WidthCost,
+    WidthObservation, WidthView, MAX_ADMISSION_WINDOW,
 };
 use crate::record::{
     CancelState, Decision, EvictStop, InputEvent, NoPlanReason, PlanEntry, PlanLimit, Release,
@@ -92,7 +92,7 @@ use crate::types::{
     SchedStats, SchedulerConfig, MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS, MAX_SALT_BYTES,
     MAX_STOP_TOKENS,
 };
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::text::Span;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -476,6 +476,10 @@ pub struct SchedulerCore {
     /// Packet SC-4. The steps measured since the width was last asked, at
     /// most `MAX_WIDTH_OBSERVED`.
     width_new: Vec<WidthObservation>,
+    /// Packet INT-7. Per kind and row count, the steps measured and the sum
+    /// of their nanoseconds per row: bounded by the kinds times the rows a
+    /// plan can hold.
+    step_costs: BTreeMap<(RowKind, u32), (u64, u128)>,
     fault: Option<Refusal>,
     /// The text of the error behind `fault`, when an index gave one. Not in
     /// the log, which holds the typed refusal.
@@ -722,6 +726,7 @@ impl SchedulerCore {
             overtaken: BTreeMap::new(),
             width: max_running,
             width_costs: vec![(0, 0); max_running as usize],
+            step_costs: BTreeMap::new(),
             width_new: Vec::new(),
             fault: None,
             fault_cause: None,
@@ -816,6 +821,20 @@ impl SchedulerCore {
     /// Ids of running sequences, in admission order.
     pub fn running_ids(&self) -> Vec<u64> {
         self.running.iter().map(|s| s.req.id).collect()
+    }
+
+    /// Packet INT-7. What the measured steps so far cost, by kind and rows:
+    /// a function of the input log, like every number the core holds.
+    pub fn row_costs(&self) -> Vec<RowCost> {
+        self.step_costs
+            .iter()
+            .map(|(&(kind, rows), &(count, sum))| RowCost {
+                kind,
+                rows,
+                count,
+                mean_ns_per_row: u64::try_from(sum / u128::from(count)).unwrap_or(u64::MAX),
+            })
+            .collect()
     }
 
     /// Nothing waiting, running or in flight.
@@ -2296,14 +2315,25 @@ impl SchedulerCore {
 
     // ------------------------------------------------------------ planning
 
-    /// Packet SC-4. Records one measured step for the width rule: the
-    /// result's `encode_ns` (a logged input) over the rows of its plan.
+    /// Packets SC-4 and INT-7. Records one measured step, the result's
+    /// `encode_ns` (a logged input) over the rows of its plan, under the
+    /// plan's kind, and a decode step for the width rule as well.
     fn observe_width(&mut self, flight: &InFlight, result: &StepResult) {
-        let rows = flight.entries.len();
-        if rows == 0 || result.encode_ns == 0 || rows > self.width_costs.len() {
+        let sequences = flight.entries.len();
+        if sequences == 0 || result.encode_ns == 0 {
             return;
         }
+        let drafts: usize = flight.entries.iter().map(|e| e.drafts.len()).sum();
+        let kind = RowKind::of(flight.entries.iter().map(|e| e.query_len), drafts as u32);
+        let rows = kind.rows(sequences as u32, drafts as u32) as usize;
         let ns_per_row = (result.encode_ns / rows as u64).max(1);
+        let c = self.step_costs.entry((kind, rows as u32)).or_default();
+        c.0 += 1;
+        c.1 += u128::from(ns_per_row);
+        // The width rule reads decode steps and no others (packet INT-7).
+        if kind != RowKind::Decode || rows > self.width_costs.len() {
+            return;
+        }
         let c = &mut self.width_costs[rows - 1];
         c.0 += 1;
         c.1 += u128::from(ns_per_row);
@@ -3023,6 +3053,12 @@ impl SchedulerCore {
             self.pending.push(Decision::Granted {
                 seq: seq_id,
                 pages: granted,
+            });
+        }
+        if !drafts.is_empty() {
+            self.pending.push(Decision::Drafted {
+                seq: seq_id,
+                drafts: drafts.len() as u32,
             });
         }
         Ok(drafts)

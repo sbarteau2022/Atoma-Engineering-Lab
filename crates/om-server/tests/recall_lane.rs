@@ -15,8 +15,8 @@ mod common;
 use common::*;
 use hyper::{StatusCode, Version};
 use om_drive::{DraftLane, DraftLength, DraftSource, EngineSpec, LaneTables, RecallLane};
-use om_ir::proposal::{ProposalKind, ProposalVerdict};
-use om_ir::regulator::EventBody;
+use om_regulator::ir::proposal::{ProposalKind, ProposalVerdict};
+use om_regulator::ir::regulator::EventBody;
 use om_regulator::RegulatorLog;
 use om_sched::InputLog;
 use om_server::reference::ReferenceConfig;
@@ -149,10 +149,10 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             draft: Some(lane.clone()),
             ..spec.clone()
         };
-        let v = om_drive::verify_run(&dir.0, rec.digest, &served).unwrap();
+        let v = verify(&dir.0, rec.digest, &served).unwrap();
         assert!(v.plans_rerun > 0);
         assert!(
-            om_drive::verify_run(&dir.0, rec.digest, &spec).is_err(),
+            verify(&dir.0, rec.digest, &spec).is_err(),
             "{rule:?}: no lane"
         );
         let another_store = EngineSpec {
@@ -166,7 +166,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             }),
             ..spec.clone()
         };
-        let e = om_drive::verify_run(&dir.0, rec.digest, &another_store)
+        let e = verify(&dir.0, rec.digest, &another_store)
             .unwrap_err()
             .to_string();
         assert!(e.contains("scheduler policy"), "{rule:?}: {e}");
@@ -185,7 +185,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             }),
             ..spec.clone()
         };
-        assert!(om_drive::verify_run(&dir.0, rec.digest, &another_rule).is_err());
+        assert!(verify(&dir.0, rec.digest, &another_rule).is_err());
         if rule == Rule::Scope {
             // The same streams without the byte table are another store.
             let untabled = EngineSpec {
@@ -199,7 +199,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
                 }),
                 ..spec.clone()
             };
-            assert!(om_drive::verify_run(&dir.0, rec.digest, &untabled).is_err());
+            assert!(verify(&dir.0, rec.digest, &untabled).is_err());
         }
         let session = EngineSpec {
             draft: Some(DraftLane {
@@ -209,7 +209,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             }),
             ..spec
         };
-        assert!(om_drive::verify_run(&dir.0, rec.digest, &session).is_err());
+        assert!(verify(&dir.0, rec.digest, &session).is_err());
     }
 }
 

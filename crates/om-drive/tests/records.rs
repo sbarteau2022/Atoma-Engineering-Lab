@@ -11,9 +11,9 @@
 
 mod common;
 use common::*;
+use om_core::ir::{NotReportedReason, Reported};
 use om_drive::DriveError;
-use om_ir::core::{NotReportedReason, Reported};
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::record::{CancelState, Decision, InputEvent};
 use om_sched::types::FinishReason;
 use om_sched::RefusalKind;
@@ -145,7 +145,7 @@ fn a_refused_input_is_a_decision_before_it_is_an_error() {
     run_checked(&mut d).unwrap();
     let dir = Dir::new("rec-refused");
     let rec = d.finish(&dir.file("run")).unwrap();
-    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
 }
 
 #[test]

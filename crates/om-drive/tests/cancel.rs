@@ -7,9 +7,9 @@
 
 mod common;
 use common::*;
+use om_core::ir::StopReason;
 use om_drive::{DriveError, Driver, Outcome};
-use om_ir::core::StopReason;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::types::FinishReason;
 use om_sched::RefusalKind;
 use std::collections::BTreeMap;
@@ -93,7 +93,7 @@ fn a_queued_request_cancels_without_touching_the_pool() {
     all_pages_back(&d);
     let dir = Dir::new("cancel-queued");
     let rec = d.finish(&dir.file("run")).unwrap();
-    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn a_running_request_cancels_and_its_pages_return_at_once() {
     all_pages_back(&d);
     let dir = Dir::new("cancel-running");
     let rec = d.finish(&dir.file("run")).unwrap();
-    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     // The core log closed the cancelled attempt as cancelled.
     let l = read_logs(&rec);
     assert!(l.core.entries().iter().any(
@@ -170,7 +170,7 @@ fn cancels_scattered_through_a_workload_never_break_the_accounting() {
     all_pages_back(&d);
     let dir = Dir::new("cancel-scatter");
     let rec = d.finish(&dir.file("run")).unwrap();
-    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn a_deadline_is_a_tick_and_ends_the_request_typed() {
     all_pages_back(&d);
     let dir = Dir::new("deadline");
     let rec = d.finish(&dir.file("run")).unwrap();
-    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     let l = read_logs(&rec);
     assert!(l.core.entries().iter().any(
         |e| matches!(e, om_core::Entry::Request(r) if r.body().request_id == 1 && r.body().stop == StopReason::Time)

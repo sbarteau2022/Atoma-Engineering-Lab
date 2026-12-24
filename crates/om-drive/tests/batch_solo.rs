@@ -41,7 +41,7 @@ mod common;
 use common::*;
 use om_drive::{Driver, Outcome};
 use om_engine_sys::engine::PageId;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::abi::PageRef;
 use om_sched::record::Decision;
 use om_sched::types::{FinishReason, Request, RequestSampling};
@@ -214,7 +214,7 @@ fn widths(recurrent: bool) {
         );
         let dir = Dir::new(&format!("batch-solo-{recurrent}-{w}"));
         let rec = d.finish(&dir.file("run")).unwrap();
-        om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     }
 }
 

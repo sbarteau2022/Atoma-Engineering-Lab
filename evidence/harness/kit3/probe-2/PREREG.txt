@@ -1,0 +1,20 @@
+KIT-3 probe 2: typed plans with a real model, after the hole of probe 1 (2026-12-24, written before
+any model call of this probe; probe 1's last run was still going)
+
+1. What it is for. Probe 1 found a hole: every call to `work` it had recorded when this was written
+   (8 of 8) was refused, and all 8 wrote a solution as {"steps":[...]}, where the type said a bare
+   list of steps. Commit 0f9d79e makes that object the type and makes the refusal say what was sent
+   beside what is wanted. This probe reads whether calls now typecheck and what the plans then do.
+   It compares nothing with the shell, and nothing is pooled with probe 1.
+2. Build: om-loop --release from commit 0f9d79e. om-server is probe 1's (no change under it).
+3. Command, task set, model, settings, confinement and what makes it void: probe 1's sections 3 to 6
+   and 8. template.txt and coord.txt are byte for byte the same.
+4. Predictions. (a) More than half of the first calls to `work` of a run typecheck. (b) The refusals
+   left are mostly `solutions` or `scope` sent as a string of JSON, and a plan whose class is `change`
+   with no write in it or the other way round. (c) At least one run reaches a plan that runs its
+   steps. (d) Replies cut at the 4096 output tokens with nothing but thinking happen again, since
+   nothing here changes them.
+5. What would end the probe's line of work: if fewer than half of all calls typecheck, the type is
+   still not the one the model writes, and the next change is to the type or to how it is shown to
+   the model, not to the text of the refusal.
+6. Read: probe 1's section 7.

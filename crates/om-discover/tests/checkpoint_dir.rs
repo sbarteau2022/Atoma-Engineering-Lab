@@ -20,9 +20,9 @@ use om_discover::{
     discover, discover_weights, family_of, from_config_json, identity_bytes, manifest_fingerprint,
     DtypeTotal,
 };
+use om_engine_ir::fact::Fact;
+use om_engine_ir::model::{Convention, Dtype, WeightFormat};
 use om_engine_sys::weights::ConvLayout;
-use om_ir::core::Fact;
-use om_ir::model::{Convention, Dtype, WeightFormat};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs;

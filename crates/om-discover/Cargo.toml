@@ -11,10 +11,11 @@ workspace = true
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-engine-ir = { path = "../om-engine-ir" }
 om-engine-sys = { path = "../om-engine-sys" }
 serde = "1"
 # float_roundtrip: a decimal in config.json is read as the f64 nearest to its
-# text, which is rule F32-1 of om_ir::model (the default parser is best effort).
+# text, which is rule F32-1 of om_engine_ir::model (the default parser is best effort).
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10.9"
 

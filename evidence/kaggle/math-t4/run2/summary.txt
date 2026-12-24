@@ -1,0 +1,7 @@
+KAGGLE-0 step 1, ref claude/project-thread-xk6xsc, commit baef3e1fa0595121bdacc3733861e61d6cf2d407477964b86488abbfbf723cd6
+0-machine	exit 0	1 s
+1-rust	exit 0	13 s
+1-mlx	exit 0	121 s
+2-clone	exit 0	9 s
+4-math-cuda	exit 1	114 s
+4-math-twin	exit 0	14 s

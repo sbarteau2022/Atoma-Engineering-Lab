@@ -21,10 +21,10 @@
 //!   does not cover it; and it orders frames of different requests, which
 //!   the per-request chains do not.
 //!
-//! # The log file, `om-core-log` version 1
+//! # The log file, `om-core-log` versions 1 and 2
 //!
 //! ```text
-//! log   = "om-core-log" (11 bytes)  version:u16 (=1)
+//! log   = "om-core-log" (11 bytes)  version:u16 (1 | 2)
 //!         identity_len:u32  identity record  frame*
 //! frame = kind:u8 (0x01 step | 0x02 request)
 //!         body_len:u32 (<= 67108864)  body  digest:32
@@ -33,6 +33,12 @@
 //!
 //! `body` is the deterministic canonical encoding and `digest` its SHA-256;
 //! `measured` is the measured part's own encoding.
+//!
+//! The version says how the states named in the steps were digested
+//! ([`StateScheme`]): one hash over the whole snapshot in version 1, a hash
+//! over the digests of its leaves in version 2. Nothing else differs. The
+//! first link is another one in version 2, so the held head binds the version.
+//! This build writes version 2 and reads both.
 //!
 //! # What is verified at read
 //!
@@ -50,17 +56,18 @@
 
 use crate::digest::{
     log_link, log_start, outputs_digest, request_open_digest, request_receipt_digest, sha256,
-    step_digest, RequestOpen,
+    step_digest, RequestOpen, StateScheme,
 };
 use crate::identity::Identity;
-use crate::receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};
-use om_ir::core::{
-    BandId, KernelChoice, Launch, NotReportedReason, PageRef, Phase, Reported,
-    RequestDeterministic, RequestField, RequestMeasured, RowOutput, SamplingRule,
-    StepDeterministic, StepMeasured, StepRefusal, StopReason,
+use crate::ir::{
+    KernelChoice, Launch, NotReportedReason, PageRef, Reported, RequestDeterministic, RequestField,
+    RequestMeasured, RowOutput, SamplingRule, StepDeterministic, StepMeasured, StepRefusal,
+    StopReason,
 };
-use om_ir::harness::Digest32;
-use om_ir::kernel::{Band, KernelVariant, Operation};
+use crate::receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};
+use om_engine_ir::ids::{BandId, Phase};
+use om_engine_ir::kernel::{Band, KernelVariant, Operation};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -69,8 +76,10 @@ use std::path::Path;
 
 /// First bytes of a log file.
 pub const LOG_MAGIC: &[u8; 11] = b"om-core-log";
-/// The log file version this build writes and reads.
-pub const LOG_VERSION: u16 = 1;
+/// The log file version this build writes.
+pub const LOG_VERSION: u16 = 2;
+/// The version before states were digested by leaves; still read.
+pub const LOG_VERSION_1: u16 = 1;
 /// The longest body or measured part a frame may hold, in bytes.
 pub const MAX_FRAME_BYTES: usize = 1 << 26;
 
@@ -455,20 +464,34 @@ pub struct CoreLog {
     head: Digest32,
     /// The kernels the run bound, if it bound any (K-R3).
     kernels: Option<KernelBinding>,
+    /// How the states named in the steps were digested.
+    states: StateScheme,
 }
 
 impl CoreLog {
     /// An empty log for a session under `identity`.
     pub fn new(identity: &Identity) -> CoreLog {
+        CoreLog::with_states(identity, StateScheme::default())
+    }
+
+    /// An empty log whose states are digested by `states`: the scheme of the
+    /// recorded log when a replay is to be compared with it.
+    pub fn with_states(identity: &Identity, states: StateScheme) -> CoreLog {
         CoreLog {
-            head: log_start(identity.digest()),
+            head: log_start(states, identity.digest()),
             identity: identity.clone(),
             entries: Vec::new(),
             open: BTreeMap::new(),
             closed: BTreeSet::new(),
             last_request: Digest32::ZERO,
             kernels: None,
+            states,
         }
+    }
+
+    /// How the states named in the steps are digested.
+    pub fn states(&self) -> StateScheme {
+        self.states
     }
 
     /// From now on every step names the kernels of its band (K-R3). Refused
@@ -549,7 +572,7 @@ impl CoreLog {
             ("pages_restored", open.pages_restored.len()),
             ("snapshots_restored", open.snapshots_restored.len()),
         ] {
-            if len > om_ir::core::MAX_LIST {
+            if len > crate::ir::MAX_LIST {
                 return Err(refuse(
                     "a list is longer than the limit",
                     format!("request_id={}, field={field}, len={len}", open.request_id),
@@ -701,7 +724,7 @@ impl CoreLog {
             ("pages_published", close.pages_published.len()),
             ("snapshots_published", close.snapshots_published.len()),
         ] {
-            if len > om_ir::core::MAX_LIST {
+            if len > crate::ir::MAX_LIST {
                 return Err(refuse(
                     "a list is longer than the limit",
                     format!("request_id={request_id}, field={field}, len={len}"),
@@ -768,13 +791,35 @@ impl CoreLog {
                 format!("request_id={id}, open={}", self.open.len()),
             ));
         }
+        let mut out = self.encode_header();
+        out.extend_from_slice(&self.encode_frames(0));
+        Ok(out)
+    }
+
+    /// The file's header alone (magic, version, identity): what a log
+    /// written as it grows starts with.
+    pub fn encode_header(&self) -> Vec<u8> {
         let identity = self.identity.encode();
         let mut out = Vec::new();
         out.extend_from_slice(LOG_MAGIC);
-        out.extend_from_slice(&LOG_VERSION.to_le_bytes());
+        let version = match self.states {
+            StateScheme::Whole => LOG_VERSION_1,
+            StateScheme::Leaves => LOG_VERSION,
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         out.extend_from_slice(&(identity.len() as u32).to_le_bytes());
         out.extend_from_slice(&identity);
-        for entry in &self.entries {
+        out
+    }
+
+    /// The frames of entries `from..`, as they stand in the file; empty when
+    /// `from` is at or past the end. Unlike [`CoreLog::encode`] this does not
+    /// refuse an open request: a log written as it grows holds the steps of
+    /// requests that have not closed yet, and
+    /// [`CoreLog::decode_verified_unclosed`] reads it back.
+    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for entry in self.entries.iter().skip(from) {
             let (kind, body, digest, measured, link) = match entry {
                 Entry::Step(s) => (
                     KIND_STEP,
@@ -799,12 +844,27 @@ impl CoreLog {
             out.extend_from_slice(&measured);
             out.extend_from_slice(&link.0);
         }
-        Ok(out)
+        out
     }
 
     /// Reads a log back and accepts it only if everything in the module
     /// documentation holds.
     pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<CoreLog, OmError> {
+        Self::decode(bytes, expected_head, false)
+    }
+
+    /// As [`CoreLog::decode_verified`], for a log cut where a run stopped
+    /// unclosed (a fault or a kill): a request may have steps and no request
+    /// receipt yet. Every other check holds; the open requests stay open in
+    /// the log returned.
+    pub fn decode_verified_unclosed(
+        bytes: &[u8],
+        expected_head: Digest32,
+    ) -> Result<CoreLog, OmError> {
+        Self::decode(bytes, expected_head, true)
+    }
+
+    fn decode(bytes: &[u8], expected_head: Digest32, unclosed: bool) -> Result<CoreLog, OmError> {
         let mut at = Cursor { bytes, pos: 0 };
         let magic = at.take(LOG_MAGIC.len(), "kind tag", None)?;
         if magic != LOG_MAGIC {
@@ -815,17 +875,24 @@ impl CoreLog {
         }
         let version_at = at.pos;
         let version = at.u16("version")?;
-        if version != LOG_VERSION {
-            return Err(refuse(
-                "unknown log version",
-                format!("offset={version_at}, version={version}, supported={LOG_VERSION}"),
-            ));
-        }
+        let states = match version {
+            LOG_VERSION_1 => StateScheme::Whole,
+            LOG_VERSION => StateScheme::Leaves,
+            _ => {
+                return Err(refuse(
+                    "unknown log version",
+                    format!(
+                        "offset={version_at}, version={version}, \
+                         supported={LOG_VERSION_1} and {LOG_VERSION}"
+                    ),
+                ))
+            }
+        };
         let len = at.u32("identity length")? as usize;
         let identity_at = at.pos;
         let identity_bytes = at.take(len, "identity record", None)?;
         let identity = Identity::decode(identity_bytes, identity_at)?;
-        let mut log = CoreLog::new(&identity);
+        let mut log = CoreLog::with_states(&identity, states);
         let mut frame = 0usize;
         // Whether the steps so far name their kernels: a log never mixes
         // steps that do with steps that do not (`bind_kernels`).
@@ -940,7 +1007,7 @@ impl CoreLog {
             log.head = link;
             frame += 1;
         }
-        if let Some((id, state)) = log.open.iter().next() {
+        if let Some((id, state)) = log.open.iter().next().filter(|_| !unclosed) {
             return Err(refuse(
                 "a request has steps and no request receipt",
                 format!(

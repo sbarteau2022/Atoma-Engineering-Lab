@@ -22,7 +22,7 @@
 //! one checked way to make it.
 
 use crate::abi;
-use om_ir::model::{FfnKind, LayerKind, ModelDescription, Supplied};
+use om_engine_ir::model::{FfnKind, LayerKind, ModelDescription, Supplied};
 use om_ir::OmError;
 use std::ffi::{c_char, CString};
 use std::path::PathBuf;
@@ -599,8 +599,8 @@ mod tests {
             Some(("gated_delta".into(), "present".into(), "absent".into()))
         );
     }
-    use om_ir::core::Fact;
-    use om_ir::model::{FamilyStatus, LayerDescription, Mixer, ModelNumerics};
+    use om_engine_ir::fact::Fact;
+    use om_engine_ir::model::{FamilyStatus, LayerDescription, Mixer, ModelNumerics};
 
     fn desc() -> WeightsDesc {
         WeightsDesc {
@@ -678,7 +678,7 @@ mod tests {
         let raw = desc().to_raw().unwrap();
         let moved = raw; // heap buffers survive a move
         let d = moved.raw();
-        assert_eq!((d.abi_version, d.tensor_naming), (3, 1));
+        assert_eq!((d.abi_version, d.tensor_naming), (4, 1));
         assert_eq!((d.shard_count, d.quant_rule_count), (1, 1));
         assert_eq!(
             (d.quant_group_size, d.quant_bits, d.norm_eps),
@@ -734,7 +734,7 @@ mod tests {
                 c.gd_conv_layout,
                 c.gd_l2_eps
             ),
-            (3, 1, 1, 1, 2, 1e-6)
+            (4, 1, 1, 1, 2, 1e-6)
         );
         assert_eq!(c.norm_offset, [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
     }

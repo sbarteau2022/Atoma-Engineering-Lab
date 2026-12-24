@@ -28,6 +28,7 @@ import tomllib
 LAB = pathlib.Path(__file__).resolve().parents[2]
 ENTRY = LAB / "crates" / "om-ple" / "entry"
 KEPT = {".git", "artifacts"}
+INCLUDE = re.compile(r'\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"\s*,?\s*\)')
 # Tables of a crate manifest that name things a packed copy does not hold.
 DEV_TABLE = re.compile(
     r"\[dev-dependencies(\..*)?\]|\[target\..*\.dev-dependencies(\..*)?\]"
@@ -68,6 +69,16 @@ def closure(root):
         manifests[name] = without_dev_tables(text)
         todo += path_crates(manifests[name])
     return dict(sorted(manifests.items()))
+
+
+def compiled_in(crates):
+    """The lab's files outside crates/ that a packed crate's source compiles in."""
+    for name in crates:
+        for source in sorted((LAB / "crates" / name / "src").rglob("*.rs")):
+            for path in INCLUDE.findall(source.read_text(encoding="utf-8")):
+                file = (source.parent / path).resolve()
+                if file.is_relative_to(LAB) and not file.is_relative_to(LAB / "crates"):
+                    yield file.relative_to(LAB)
 
 
 def workspace_manifest(crates):
@@ -128,6 +139,9 @@ def main():
         shutil.copytree(crate, out / "crates" / name, ignore=ignore)
         (out / "crates" / name / "Cargo.toml").write_text(manifest, encoding="utf-8")
     shutil.copytree(LAB / "third_party", out / "third_party")
+    for file in set(compiled_in(crates)):
+        (out / file).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(LAB / file, out / file)
     (out / "Cargo.toml").write_text(workspace_manifest(crates), encoding="utf-8")
 
     # Cargo itself cuts the lockfile down; what it leaves must be the lab's.

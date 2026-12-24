@@ -16,7 +16,7 @@
 //!
 //! `--coord-agent` and `--coord-spool` come together; every other
 //! `--coord-*` option needs them. The plan then carries a coordination
-//! policy (plan version 19, `om_ir::harness_loop::CoordPolicy`) and declares
+//! policy (`om_harness::ir::harness_loop::CoordPolicy`) and declares
 //! the tool `propose` ([`propose_tool`]); the run's bus is the spool
 //! endpoint of NAME under DIR (`om_harness::coord::SpoolEndpoint`), which
 //! must be empty. `--coord-wait-ms` (0 ..= 86400000) is how long the pause
@@ -30,17 +30,29 @@
 //! (and after each tool under `--hooks`); without it they are taken in only
 //! during a pause.
 //!
-//! Refused, naming the options: a run with no trigger that could ever start
+//! The spool of NAME is `DIR/NAME/up`, `down` and `tap`, each file named by
+//! its place and the SHA-256 of its bytes. The loop writes every chain entry
+//! to `tap/` as it is minted, sends its proposals and its done message to
+//! `up/`, and reads the coordinator's nudges, orders, answers and cancels
+//! from `down/`. A hard trigger (the stall limit, same-approach refusals, or
+//! an order) pauses the run in a redesign: build tools are refused until a
+//! `propose` call is taken. The record holds what the run took in (`Inbox`
+//! entries), so the replay check answers from it and reads no spool. A
+//! trigger past the redesigns closes the run `Stalled`.
+//!
+//! Refused, naming the options, before anything is written: a `--coord-*`
+//! setting without `--coord-agent`; a spool that already holds files for
+//! NAME; a run with no trigger that could ever start
 //! a redesign (neither `--stall-limit`, whose stall limit and same-approach
 //! refusals are the hard triggers, nor `--coord-nudges`, which lets an order
-//! in); `--legacy-history` and `--pre-live-plan` (each asks for an older
-//! plan than version 19); and `--build-tool propose` (a redesign refuses
+//! in); `--legacy-history` and `--pre-live-plan` (each asks for a plan
+//! older than that policy); and `--build-tool propose` (a redesign refuses
 //! build tools until the proposal is taken, so the tool that takes it
 //! cannot be one).
 
 use om_harness::coord::SpoolEndpoint;
-use om_ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
+use om_harness::ir::harness_loop::{
     CoordPolicy, OnSilence, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget, MAX_REDESIGNS,
     MAX_STALL_LIMIT,
 };
@@ -53,7 +65,7 @@ pub const DEFAULT_SAME_APPROACH: u32 = 2;
 /// The longest answer wait, in milliseconds (one day).
 pub const MAX_WAIT_MILLIS: u64 = 86_400_000;
 /// The longest text of a proposal's field.
-const PROPOSE_TEXT_BYTES: u32 = om_ir::harness_loop::bus::MAX_BUS_TEXT_BYTES as u32;
+const PROPOSE_TEXT_BYTES: u32 = om_harness::ir::harness_loop::bus::MAX_BUS_TEXT_BYTES as u32;
 
 /// The run options this module reads, with or without a value.
 pub const VALUE_OPTIONS: &[&str] = &[

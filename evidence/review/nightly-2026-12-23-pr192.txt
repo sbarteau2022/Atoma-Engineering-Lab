@@ -1,0 +1,20 @@
+Night run 2026-12-23 (02:17 Central routine), PR 192 "ONE_MIND: row kernel rows state the rebuild; independent review of it"
+Reviewer: night run (wrote none of the PR). Cloud x86-64 Linux, no Metal.
+
+Main merged up to: a45568b2ac0b6a2bf888b377cf3d41b478c04b5853dd525d03820260497a8f25 (already contained; merge was a no-op)
+Change: docs and evidence only (ONE_MIND.md 8 lines, adjustment-log/2026-12-23-row-kernel-rows.row,
+evidence/review/rows-rebuild-R15.txt). No code, so no crate tests and no mutants apply.
+
+Claims checked against the repo:
+- evidence/m1/unp/rows-probe-6cd7de00.log line 807-808: served 4-bit gate_up first ROWS with stack_store = 5 (matches
+  "spill code first appears at 5 ... rows"). Commits b6880a8, c0af1b2, 659464b exist.
+- The rejected default is recorded as an open owner decision; nothing in the PR changes code or a frozen block.
+- "8 and 16-row passes are not measured on Metal": stated as such, no Metal result claimed.
+
+Checks run (cargo +1.100.1, om-freeze):
+- python3 -I -B scripts/docs/fold_log.py --check-pr origin/main -> rc 0
+- om-freeze verify -> 24 entries ok; check holes|boundary|doc|prov syn|claims|wiring|intake parity -> ok (all eight)
+- python3 -I -B scripts/docs/check_readme.py -> README OK
+Findings: none.
+
+CERTIFIED: PR 192 at c73e1b20df99bdfa85dbafae3aebdecb069aa6a47aef77399f173dff6b8318bc

@@ -43,9 +43,9 @@ use om_harness::agent::judges::{
     AdmissionError, Calls, CampaignReceipt, ConfigValue, Exit, HarnessId, Latency, Memory, ModelId,
     NullOr, Process, Timing, Tokens, Tools,
 };
+use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopOutcome, LoopPlan};
 use om_harness::LoopLog;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{Disposition, EntryKind, LoopOutcome, LoopPlan};
+use om_ir::digest::Digest32;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A judge `om-loop` can ask of its run.
@@ -142,7 +142,7 @@ fn is_loopback(host: &str) -> bool {
 /// The `id` member of a response body, when it is a JSON object with a
 /// string `id`.
 fn response_id(body: &[u8]) -> Option<String> {
-    let node = om_harness_mcp::json::parse(body).ok()?;
+    let node = om_json::parse(body).ok()?;
     node.get("id")
         .and_then(|m| m.value.as_str())
         .map(str::to_string)

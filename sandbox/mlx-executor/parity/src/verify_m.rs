@@ -83,7 +83,7 @@ struct PageMap {
 }
 
 impl PageMap {
-    fn new(ck: &om_ir::model::ModelDescription, page_bytes: u64, elem: usize) -> PageMap {
+    fn new(ck: &om_engine_ir::model::ModelDescription, page_bytes: u64, elem: usize) -> PageMap {
         let mut layers = Vec::new();
         let mut at = 0;
         for (i, l) in ck.layers.iter().enumerate() {
@@ -524,6 +524,7 @@ pub fn main(args: &[String]) -> ! {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: TestArm::Verify,
+        math: om_engine_sys::engine::Math::Library,
         ignored_prefixes: ignored.clone(),
     };
     let pool = PoolConfig {
@@ -545,8 +546,8 @@ pub fn main(args: &[String]) -> ! {
     let (engine, answer) = make(false);
     let caps = engine.caps();
     let elem = match caps.page_dtype {
-        om_ir::model::Dtype::F32 => 4,
-        om_ir::model::Dtype::Bf16 | om_ir::model::Dtype::F16 => 2,
+        om_engine_ir::model::Dtype::F32 => 4,
+        om_engine_ir::model::Dtype::Bf16 | om_engine_ir::model::Dtype::F16 => 2,
     };
     let map = PageMap::new(&ck.description, caps.page_bytes, elem);
     let vocab = ck.description.vocab_size as usize;

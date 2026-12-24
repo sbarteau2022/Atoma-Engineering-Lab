@@ -11,7 +11,7 @@
 //! (§3.5.1 rule 4: hashes authorize).
 
 use crate::canon::sha256;
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::fs;
 use std::io::Write;

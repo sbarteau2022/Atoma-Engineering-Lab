@@ -12,15 +12,18 @@
 //! adds on a schedule is plan data instead (C12 b).
 
 use super::code::{CodeSeam, SeamClass, SymbolFact};
-use om_ir::harness::Digest32;
-use om_ir::harness::{Ended, RefusalKind};
-use om_ir::harness_loop::bus::{Signal, Trigger};
-use om_ir::harness_loop::{
-    ArgFault, ArgValue, AttemptFault, GraphFault, LibraryAnswer, LibraryFault, MemoryAnswer,
-    MemoryOp, Message, NoteKind, NoticeRole, PathFault, SchemaWhy, ToolOffer,
+use crate::digest::sha256;
+use crate::ir::harness::{Ended, RefusalKind};
+use crate::ir::harness_loop::bus::{Signal, Trigger};
+use crate::ir::harness_loop::{
+    ArgFault, ArgValue, AttemptFault, CallArgs, CallRefusal, GraphFault, LibraryAnswer,
+    LibraryFault, LoopPlan, MemoryAnswer, MemoryOp, Message, ModelReply, NativeCall, NoteKind,
+    NoticeRole, ParamDecl, ParamType, PathFault, SchemaWhy, ToolOffer, ToolTarget,
     MAX_WORKSPACE_FILE_BYTES,
 };
-use om_ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
+use crate::ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
+use crate::ir::work_plan::WorkForm;
+use om_ir::digest::Digest32;
 
 fn lossy(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
@@ -30,13 +33,13 @@ fn lossy(bytes: &[u8]) -> String {
 /// arguments are checked first, in name order, then required parameters in
 /// declaration order. The refusal names the field, or for a value inside a
 /// list or an object its path (`points[2].x`, packet HAR-OFFER) (C24 b). The
-/// check is [`om_ir::tool_args::check_arguments`], the one a plan's defaults
+/// check is [`crate::ir::tool_args::check_arguments`], the one a plan's defaults
 /// pass too.
 pub(crate) fn check_schema(
     offer: &ToolOffer,
     values: &[(Vec<u8>, ArgValue)],
 ) -> Result<(), (Vec<u8>, SchemaWhy)> {
-    om_ir::tool_args::check_arguments(&offer.params, values)
+    crate::ir::tool_args::check_arguments(&offer.params, values)
 }
 
 fn why_text(why: SchemaWhy) -> &'static str {
@@ -58,6 +61,65 @@ fn why_text(why: SchemaWhy) -> &'static str {
     }
 }
 
+/// The type a tool declares at `path`: a parameter's, or that of a member
+/// (`box.h`) or an item (`points[1]`) inside it, as [`check_schema`] writes
+/// the path.
+fn type_at<'p>(params: &'p [ParamDecl], path: &[u8]) -> Option<&'p ParamType> {
+    params.iter().find_map(|p| {
+        let mut rest = path.strip_prefix(&p.name[..])?;
+        let mut ty = &p.ty;
+        while let (Some(b'['), ParamType::Array { items, .. }) = (rest.first(), ty) {
+            rest = &rest[rest.iter().position(|b| *b == b']')? + 1..];
+            ty = items;
+        }
+        match (rest.first(), ty) {
+            (None, _) => Some(ty),
+            (Some(b'.'), ParamType::Object { props }) => type_at(props, &rest[1..]),
+            _ => None,
+        }
+    })
+}
+
+/// [`why_text`], and what the tool declares there.
+fn wanted_text(offer: &ToolOffer, field: &[u8], why: SchemaWhy) -> String {
+    let names = |params: &[ParamDecl]| {
+        let names: Vec<String> = params.iter().map(|p| lossy(&p.name)).collect();
+        names.join(", ")
+    };
+    let wanted = match type_at(&offer.params, field) {
+        Some(ParamType::Str { max_bytes }) => format!("a string of at most {max_bytes} bytes"),
+        Some(ParamType::Int { lo, hi }) => format!("a whole number from {lo} to {hi}"),
+        Some(ParamType::Bool) => "true or false".to_string(),
+        Some(ParamType::Number { min, max }) => {
+            let bound = |word, b: &Option<Vec<u8>>| match b {
+                Some(b) => format!(" {word} {}", String::from_utf8_lossy(b)),
+                None => String::new(),
+            };
+            format!("a number{}{}", bound("from", min), bound("to", max))
+        }
+        Some(ParamType::StrEnum { values }) => {
+            let shown: Vec<String> = values.iter().take(16).map(|v| lossy(v)).collect();
+            format!("one of its listed texts ({})", shown.join(", "))
+        }
+        Some(ParamType::IntEnum { values }) => {
+            let shown: Vec<String> = values.iter().take(16).map(i64::to_string).collect();
+            format!("one of its listed whole numbers ({})", shown.join(", "))
+        }
+        Some(ParamType::Array {
+            min_items,
+            max_items,
+            ..
+        }) => format!("a list of {min_items} to {max_items} items"),
+        Some(ParamType::Object { props }) => format!("an object with {}", names(props)),
+        Some(ParamType::UncheckedObject) => "an object".to_string(),
+        None if why == SchemaWhy::Unknown && !field.contains(&b'.') => {
+            return format!("{}; it takes {}", why_text(why), names(&offer.params))
+        }
+        None => return why_text(why).to_string(),
+    };
+    format!("{}; it must be {wanted}", why_text(why))
+}
+
 pub(crate) fn schema_text(tool: &[u8], field: &[u8], why: SchemaWhy) -> String {
     format!(
         "refused: the arguments do not match the declared schema (tool={}, field={}, why={})",
@@ -68,12 +130,82 @@ pub(crate) fn schema_text(tool: &[u8], field: &[u8], why: SchemaWhy) -> String {
 }
 
 pub(crate) fn malformed_text(fault: ArgFault) -> String {
-    let what = match fault {
-        ArgFault::NotJson => "the arguments are not one strict JSON document",
-        ArgFault::NotObject => "the arguments are JSON but not an object",
-        ArgFault::DuplicateName => "the arguments name one member twice",
+    format!("refused: tool arguments were not valid ({})", fault.says())
+}
+
+/// Packet KIT-3: for each call of a reply, whether it passes its type under
+/// a policy of typed calls: the refusal of one that does not, and what did
+/// not fit, for the model. It reads the plan and the reply only, so the loop,
+/// a replay and [`super::sitrep`] say the same of one call. Every call passes
+/// under any other policy.
+pub(crate) fn misfits(plan: &LoopPlan, reply: &ModelReply) -> Vec<Option<(CallRefusal, String)>> {
+    let typed = plan.parts().policy.typed_calls;
+    let one = |native| match (typed, reply.truncated) {
+        (false, _) => None,
+        (true, true) => Some((
+            CallRefusal::ReplyTruncated,
+            truncated_call_text().to_string(),
+        )),
+        (true, false) => misfit(plan, native),
     };
-    format!("refused: tool arguments were not valid ({what})")
+    reply.calls.iter().map(one).collect()
+}
+
+fn misfit(plan: &LoopPlan, native: &NativeCall) -> Option<(CallRefusal, String)> {
+    let name = quoted(&native.call.name[..cut_at(&native.call.name, SHOWN_NAME_BYTES)]);
+    let Some((_, decl)) = plan.tool(&native.call.name) else {
+        let text = format!("{name} is not a tool you have");
+        return Some((CallRefusal::UnknownTool, text));
+    };
+    let values = match &native.args {
+        CallArgs::Malformed(fault) => {
+            let text = format!("{name}: {}", fault.says());
+            return Some((CallRefusal::ArgsMalformed(*fault), text));
+        }
+        CallArgs::Parsed { values, .. } => values,
+    };
+    let schema = |field: &[u8], why, says: &str| {
+        let shown = lossy(&field[..cut_at(field, SHOWN_NAME_BYTES)]);
+        let field = sha256(field);
+        Some((
+            CallRefusal::Schema { field, why },
+            format!("{name}: {shown}: {says}"),
+        ))
+    };
+    // A plan's own reading names the member, what it must be and what it
+    // was; the schema's is what every other tool has.
+    let work = match decl.target {
+        ToolTarget::Work { form, .. } => Some(form),
+        _ => None,
+    };
+    if work != Some(WorkForm::Sent) {
+        if let Err((field, why)) = check_schema(&decl.offer, values) {
+            return schema(&field, why, &wanted_text(&decl.offer, &field, why));
+        }
+    }
+    let m = work?.call_bytes(values).err()?;
+    schema(m.path.as_bytes(), m.why, &m.says)
+}
+
+/// Packet KIT-3: the notice that ends a reply with calls that did not pass
+/// their types.
+pub(crate) fn untyped_text(misfits: &[String]) -> String {
+    let mut text = String::from("Not run: ");
+    if misfits.len() == 1 {
+        text.push_str("a call did not typecheck.");
+    } else {
+        text.push_str(&format!("{} calls did not typecheck.", misfits.len()));
+    }
+    for m in misfits {
+        text.push_str("\n- ");
+        text.push_str(m);
+    }
+    text.push_str(if misfits.len() == 1 {
+        "\nIt did not run, so it has no output to use or describe, and it is not kept in this conversation. Send the whole call again with this fixed."
+    } else {
+        "\nThey did not run, so they have no output to use or describe, and they are not kept in this conversation. Send each whole call again with this fixed."
+    });
+    text
 }
 
 /// Packet HAR-ARGS: most bytes of a held call's arguments shown in its
@@ -88,7 +220,7 @@ pub(crate) const HELD_ARGUMENT_BYTES: usize = 512;
 /// boundary and its length stated. The edge's own bound on a name or call
 /// id is `MAX_CALL_ID_BYTES` (256): a reply with a longer one has no
 /// encoding and is refused at intake.
-pub(crate) const SHOWN_NAME_BYTES: usize = om_ir::harness_loop::MAX_NAME_BYTES;
+pub(crate) const SHOWN_NAME_BYTES: usize = crate::ir::harness_loop::MAX_NAME_BYTES;
 
 /// `bytes` as one quoted string the model cannot read as framing: invalid
 /// UTF-8 becomes U+FFFD, and `\`, `"`, every control character (C0, DEL,
@@ -184,6 +316,7 @@ fn notice_word(role: NoticeRole) -> String {
         NoticeRole::Nudge(i) => format!("nudge {i}"),
         NoticeRole::Redesign(i) => format!("redesign {i}"),
         NoticeRole::Answer(i) => format!("answer {i}"),
+        NoticeRole::Untyped => "untyped".to_string(),
     }
 }
 
@@ -940,7 +1073,7 @@ mod tests {
     fn a_recalled_assistant_message_shows_its_reasoning_first() {
         let message = |reasoning: Option<&[u8]>| Message::Assistant {
             text: b"said".to_vec(),
-            calls: vec![om_ir::harness_loop::CallRef {
+            calls: vec![crate::ir::harness_loop::CallRef {
                 id: b"c1".to_vec(),
                 name: b"echo".to_vec(),
                 raw_arguments: b"{}".to_vec(),
@@ -988,7 +1121,7 @@ mod tests {
         let long = "t".repeat(200);
         let span = vec![Message::Assistant {
             text: Vec::new(),
-            calls: vec![om_ir::harness_loop::CallRef {
+            calls: vec![crate::ir::harness_loop::CallRef {
                 id: b"c".to_vec(),
                 name: long.clone().into_bytes(),
                 raw_arguments: b"{}".to_vec(),
@@ -1067,7 +1200,7 @@ mod tests {
     /// longer than the bound, the line of what was left out included.
     #[test]
     fn the_library_text_fits_every_bound_and_is_whole_at_its_own_length() {
-        use om_ir::harness_loop::{LibraryAnswer, LibraryItem};
+        use crate::ir::harness_loop::{LibraryAnswer, LibraryItem};
         let hit = |n: u8, text: &str| LibraryItem {
             source: format!("https://example.org/{n}").into_bytes(),
             date_read: b"2026-11-02".to_vec(),

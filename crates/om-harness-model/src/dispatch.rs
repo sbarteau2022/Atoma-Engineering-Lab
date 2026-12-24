@@ -306,11 +306,13 @@ use om_harness::agent::code::CodePort;
 use om_harness::agent::slice::{Decomposition, Manifest, Merged};
 use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::coord::{
-    read_tap_chain, replay_coordinator, CoordLog, Coordinator, SpoolCoordinator,
+    read_journal, read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState,
+    SpoolCoordinator,
 };
+use om_harness::ir::harness_loop::bus::CoordKind;
+use om_harness::ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
 use om_harness::{replay_loop, sha256, DirStore, LoopLog, WorkspacePort};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
+use om_ir::digest::Digest32;
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -388,6 +390,11 @@ pub const VALUE_OPTIONS: &[&str] = &[
     "--library-bytes",
     "--library-timeout-ms",
     "--key-env",
+    // Finding F-C1: paths a child's jailed shell may also read or change
+    // (a toolchain); every child gets the same.
+    "--shell-read",
+    "--shell-write",
+    "--work-seconds",
 ];
 
 /// Run options with no value that a dispatched run may take.
@@ -398,7 +405,11 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--hooks",
     "--legacy-history",
     "--pre-live-plan",
+    "--pre-typed-calls",
     "--pre-pipefail-shell",
+    "--unjailed-shell",
+    "--work-plans",
+    "--rerun-checks",
     "--code",
 ];
 
@@ -693,7 +704,7 @@ fn tasks_cover(d: &Decomposition, t: &Template) -> Result<(), String> {
 
 // -------------------------------------------------------------------- record
 
-fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
+pub(crate) fn entry_digest_in(domain: &[u8], n: u32, prev: Digest32, body: &[u8]) -> Digest32 {
     let mut b = Vec::with_capacity(body.len() + 96);
     put_bytes(&mut b, domain);
     b.extend_from_slice(&n.to_le_bytes());
@@ -977,6 +988,23 @@ struct SliceRun {
     args: Vec<String>,
     copy: Option<Digest32>,
     fate: Option<Fate>,
+    /// Processes besides the child that were still alive when its tree was
+    /// ended (finding H-04); reported in the summary, not in the record.
+    strays: u32,
+}
+
+/// The fate of a slice whose process tree could not be ended: a failure, so
+/// no slice is judged or merged while something of it may still write.
+fn tree_failed(exit: Option<i32>, why: &str) -> Fate {
+    Fate::Failed {
+        status: "failed",
+        site: "process-tree",
+        cause: cause_line(why),
+        exit,
+        outcome: None,
+        log_head: None,
+        content: None,
+    }
 }
 
 impl SliceRun {
@@ -1344,7 +1372,17 @@ impl Judge<'_> {
 struct Running {
     index: usize,
     child: Child,
+    /// Finding H-04: the child leads its own process group; everything it
+    /// starts is recorded here and ended with it.
+    tree: om_jail::tree::Tree,
     deadline: Instant,
+}
+
+impl Running {
+    /// Ends the child's whole tree and checks it gone (`om_jail::tree`).
+    fn end(&mut self) -> Result<om_jail::tree::Ended, String> {
+        self.tree.end(&mut self.child, om_jail::tree::END_BOUND)
+    }
 }
 
 /// Runs the slices of `slices` that have no fate yet, at most `parallel`
@@ -1360,6 +1398,10 @@ fn run_children(
     mut pump: Option<&mut dyn FnMut() -> Result<(), String>>,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
+    // Finding H-04: orphans a child leaves become this process's children,
+    // so the sweep below finds what left a child's group unobserved.
+    // Off Linux there is no subreaper; the groups are still ended.
+    let subreaper = om_jail::tree::become_subreaper().is_ok();
     let mut pending: VecDeque<usize> = (0..slices.len())
         .filter(|i| slices[*i].fate.is_none())
         .collect();
@@ -1383,18 +1425,22 @@ fn run_children(
                     .map_err(|e| format!("cannot create the child's stdout file: {e}"))?;
                 let stderr = fs::File::create(dir.join("child.stderr"))
                     .map_err(|e| format!("cannot create the child's stderr file: {e}"))?;
-                Command::new(&exe)
+                let mut command = Command::new(&exe);
+                command
                     .args(&s.args)
                     .current_dir(judge.out)
                     .stdin(Stdio::null())
                     .stdout(stdout)
-                    .stderr(stderr)
+                    .stderr(stderr);
+                om_jail::tree::prepare(&mut command);
+                command
                     .spawn()
                     .map_err(|e| format!("cannot start the child: {e}"))
             })();
             match started {
                 Ok(child) => running.push(Running {
                     index: i,
+                    tree: om_jail::tree::Tree::of(&child),
                     child,
                     deadline: Instant::now() + Duration::from_secs(wall),
                 }),
@@ -1422,8 +1468,8 @@ fn run_children(
             if let Err(why) = pump() {
                 for mut r in running.drain(..) {
                     // The coordinator's fault is the one returned; a child
-                    // that cannot be stopped is named beside it.
-                    if let Err(e) = r.child.kill().and_then(|_| r.child.wait().map(|_| ())) {
+                    // whose tree cannot be ended is named beside it.
+                    if let Err(e) = r.end() {
                         return Err(format!(
                             "{why}; and slice {} could not be stopped: {e}",
                             slices[r.index].name()
@@ -1436,29 +1482,37 @@ fn run_children(
         let mut k = 0;
         while k < running.len() {
             let r = &mut running[k];
+            r.tree.observe();
             let ended = r
                 .child
                 .try_wait()
                 .map_err(|e| format!("cannot wait for a child: {e}"))?;
             let fate = match ended {
-                Some(status) => Some(judge.judge(&slices[r.index].name, status.code())),
-                None if Instant::now() >= r.deadline => {
-                    r.child
-                        .kill()
-                        .map_err(|e| format!("cannot stop a child at its wall: {e}"))?;
-                    r.child
-                        .wait()
-                        .map_err(|e| format!("cannot reap a child: {e}"))?;
-                    Some(Fate::Failed {
-                        status: "failed",
-                        site: "child-wall",
-                        cause: format!("stopped at the template's wall of {wall} s"),
-                        exit: None,
-                        outcome: None,
-                        log_head: None,
-                        content: None,
-                    })
-                }
+                // Finding H-04: what the child left running is ended and
+                // checked gone before the slice is judged, so nothing writes
+                // into its copy after the judge read it.
+                Some(status) => Some(match r.end() {
+                    Ok(e) => {
+                        slices[r.index].strays = e.strays;
+                        judge.judge(&slices[r.index].name, status.code())
+                    }
+                    Err(why) => tree_failed(status.code(), &why),
+                }),
+                None if Instant::now() >= r.deadline => Some(match r.end() {
+                    Ok(e) => {
+                        slices[r.index].strays = e.strays;
+                        Fate::Failed {
+                            status: "failed",
+                            site: "child-wall",
+                            cause: format!("stopped at the template's wall of {wall} s"),
+                            exit: None,
+                            outcome: None,
+                            log_head: None,
+                            content: None,
+                        }
+                    }
+                    Err(why) => tree_failed(None, &why),
+                }),
                 None => None,
             };
             match fate {
@@ -1475,12 +1529,10 @@ fn run_children(
         }
         if let Some(who) = &stop {
             for mut r in running.drain(..) {
-                r.child
-                    .kill()
-                    .map_err(|e| format!("cannot stop a child: {e}"))?;
-                r.child
-                    .wait()
-                    .map_err(|e| format!("cannot reap a child: {e}"))?;
+                let e = r
+                    .end()
+                    .map_err(|why| format!("cannot stop a child: {why}"))?;
+                slices[r.index].strays = e.strays;
                 slices[r.index].fate = Some(Fate::Failed {
                     status: "stopped",
                     site: "stopped",
@@ -1506,6 +1558,12 @@ fn run_children(
             });
         }
     }
+    if subreaper {
+        // Every child is reaped here: any child of this process left is an
+        // orphan of a slice. None may outlive the dispatch's judgement.
+        om_jail::tree::sweep_orphans(&[], om_jail::tree::END_BOUND)
+            .map_err(|why| format!("the slices left processes that cannot be ended: {why}"))?;
+    }
     Ok(())
 }
 
@@ -1520,6 +1578,9 @@ struct Request {
     repeat: bool,
     /// `--coord FILE` (packet COORD-3): the file's bytes and what they say.
     coord: Option<(Vec<u8>, DispatchCoord)>,
+    /// `--prereg ID` (packet GOVERN-1): the governed claim, opened in OUT
+    /// before any copy or child.
+    govern: Option<crate::govern::Claim>,
 }
 
 /// What a dispatch starts from: a first attempt's inputs, or a verified
@@ -1573,6 +1634,11 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     }
     tasks_cover(&d, &template)?;
     empty_out(&req.out)?;
+    // Packet GOVERN-1: a governed dispatch records its frozen predictions
+    // and its authors before anything else is written or started.
+    if let Some(claim) = &req.govern {
+        crate::govern::open_record(&req.out, claim)?;
+    }
     // Packet COORD-3: the children's coordination is held to the rules a
     // run holds it to, against the template's arguments, before any copy.
     if let Some((_, dc)) = &req.coord {
@@ -1669,6 +1735,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             args,
             copy: None,
             fate,
+            strays: 0,
         });
     }
     if slices.iter().all(|s| s.fate.is_some()) {
@@ -1740,8 +1807,17 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             let mut side =
                 SpoolCoordinator::open(&out.join(DISPATCH_SPOOL), &agents).map_err(coord_err)?;
             let store = DirStore::open(out.join(COORD_STORE)).map_err(coord_err)?;
-            let mut coordinator =
-                Coordinator::open(dc.coordinator, &agents, store, None).map_err(coord_err)?;
+            // Findings H-01/H-03: each entry is on disk before it is acted
+            // on; `dispatch recover-coord OUT` finishes a coordinator that
+            // died.
+            let mut coordinator = Coordinator::open_journaled(
+                dc.coordinator,
+                &agents,
+                store,
+                None,
+                &out.join(COORD_LOG),
+            )
+            .map_err(coord_err)?;
             {
                 let mut pump = || -> Result<(), String> {
                     coordinator.pump(&mut side).map(|_| ()).map_err(coord_err)
@@ -1758,10 +1834,9 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             // What the last children sealed after the last look.
             coordinator.pump(&mut side).map_err(coord_err)?;
             let closed = coordinator.close().map_err(coord_err)?;
-            let head = closed
-                .log
-                .write_new(&out.join(COORD_LOG))
-                .map_err(coord_err)?;
+            // The journal is the chain's log file: every entry, `Close`
+            // last, is on disk.
+            let head = closed.log.head();
             write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
             let mut body = format!(
                 "kind coordinator\nfile {}\npolicy {}\n",
@@ -1890,7 +1965,12 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             }) => format!("{status} at={site} cause={cause}"),
             None => "not-started".to_string(),
         };
-        summary.push_str(&format!("slice {}: {line}\n", s.name()));
+        let strays = if s.strays > 0 {
+            format!(" strays-ended={}", s.strays)
+        } else {
+            String::new()
+        };
+        summary.push_str(&format!("slice {}: {line}{strays}\n", s.name()));
     }
     if let Some((body, faults)) = &coord_body {
         summary.push_str(&format!(
@@ -2392,7 +2472,8 @@ fn usage(why: &str) -> ExitCode {
          --template FILE --out OUT [--parallel N] [--stop-on-failure] [--coord FILE]\n       \
          om-loop dispatch --retry-failed PREV --workspace DIR --out OUT [--template FILE] [--parallel N] \
          [--stop-on-failure] [--repeat-same-plan] [--coord FILE]\n       \
-         om-loop dispatch verify OUT"
+         om-loop dispatch verify OUT\n       \
+         om-loop dispatch recover-coord OUT"
     );
     ExitCode::from(2)
 }
@@ -2481,8 +2562,111 @@ fn earlier(prev: &Path) -> Result<Start, String> {
     })
 }
 
+/// `om-loop dispatch recover-coord OUT` (findings H-01 and H-03): the
+/// coordinator of a dispatch whose dispatcher died, finished from what is on
+/// disk. Its journal (`coord/coord.log`, a torn last frame dropped), its
+/// store and the agents' taps rebuild every decision; the operation the dead
+/// process began runs to its end; every persisted message whose place in
+/// its agent's down queue is empty is written there, none twice; the chain
+/// is closed and its head written to `coord/coord.head`. `coord/recovery.txt`
+/// says what was found and the state each message reached (persisted,
+/// delivered, acknowledged by the agent's chain). Refused when the head file
+/// exists: that coordinator closed.
+fn recover_coord(out: &Path) -> Result<String, String> {
+    let at = |why: String| format!("recover-coord: {why}");
+    if out.join(COORD_HEAD).exists() {
+        return Err(at(format!(
+            "{COORD_HEAD} exists: this coordinator closed, and there is nothing to recover"
+        )));
+    }
+    let bytes =
+        fs::read(out.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
+    let dc = parse_dispatch_coord(&bytes).map_err(at)?;
+    let journal = out.join(COORD_LOG);
+    let opened = read_journal(&journal).map_err(|e| at(e.to_string()))?;
+    let agents: Vec<Vec<u8>> = match opened.log.entries().first().map(|e| &e.body().kind) {
+        Some(CoordKind::Open { agents, .. }) => agents.clone(),
+        _ => {
+            return Err(at(format!(
+                "{COORD_LOG} holds no open entry: the coordinator died before it began, and no \
+                 message can have gone down"
+            )))
+        }
+    };
+    let spool = out.join(DISPATCH_SPOOL);
+    let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
+    for a in &agents {
+        if let Some(t) = read_tap_chain(&spool, a).map_err(|e| at(e.to_string()))? {
+            taps.push((a.clone(), t));
+        }
+    }
+    let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, l)| (a.as_slice(), l)).collect();
+    let store = DirStore::open(out.join(COORD_STORE)).map_err(|e| at(e.to_string()))?;
+    let (mut c, found) =
+        Coordinator::recover(&journal, dc.coordinator, &agents, store, None, &chains)
+            .map_err(|e| at(e.to_string()))?;
+    let (mut side, stale) =
+        SpoolCoordinator::reopen(&spool, &c.positions()).map_err(|e| at(e.to_string()))?;
+    let reconciled = c.reconcile(&mut side).map_err(|e| at(e.to_string()))?;
+    let mut on_disk = |agent: &[u8], seq: u32, message: Digest32| -> Result<bool, om_ir::OmError> {
+        Ok(spool
+            .join(String::from_utf8_lossy(agent).as_ref())
+            .join("down")
+            .join(om_harness::coord::spool::file_name(
+                u64::from(seq),
+                &message,
+            ))
+            .is_file())
+    };
+    let states = c
+        .delivery(&chains, &mut on_disk)
+        .map_err(|e| at(e.to_string()))?;
+    let closed = c.close().map_err(|e| at(e.to_string()))?;
+    let head = closed.log.head();
+    let mut report = format!(
+        "recovered {COORD_LOG}\nentries_on_disk {}\ntorn_bytes {}\ncompleted {}\n\
+         stale_tmp_removed {stale}\nsent_again {}\nalready_there {}\nhead {head}\n",
+        found.entries_on_disk,
+        found.torn_bytes,
+        found.completed,
+        reconciled.sent_again,
+        reconciled.already_there,
+    );
+    for m in &states {
+        let state = match m.state {
+            DeliveryState::Persisted => "persisted",
+            DeliveryState::Delivered => "delivered",
+            DeliveryState::Acknowledged => "acknowledged",
+        };
+        report.push_str(&format!(
+            "message {} {} {} {state}\n",
+            String::from_utf8_lossy(&m.agent),
+            m.seq,
+            m.message
+        ));
+    }
+    write(&out.join("coord/recovery.txt"), report.as_bytes())?;
+    write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
+    Ok(report)
+}
+
 /// `om-loop dispatch ...` (the arguments after `dispatch`).
 pub fn dispatch_command(args: &[String]) -> ExitCode {
+    if args.first().map(String::as_str) == Some("recover-coord") {
+        let [_, dir] = args else {
+            return usage("recover-coord takes one directory");
+        };
+        return match recover_coord(Path::new(dir)) {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("om-loop dispatch {why}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("verify") {
         let [_, dir] = args else {
             return usage("verify takes one directory");
@@ -2517,6 +2701,9 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     let mut retry: Option<PathBuf> = None;
     let mut repeat = false;
     let mut coord: Option<PathBuf> = None;
+    let mut prereg: Option<String> = None;
+    let mut prereg_root: Option<PathBuf> = None;
+    let mut author: Option<String> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
@@ -2554,6 +2741,9 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
                 Ok(())
             }
             "--coord" => value(a).map(|v| coord = Some(v.into())),
+            "--prereg" => value(a).map(|v| prereg = Some(v)),
+            "--prereg-root" => value(a).map(|v| prereg_root = Some(v.into())),
+            "--author" => value(a).map(|v| author = Some(v)),
             other => Err(format!("unknown argument {other:?}")),
         };
         if let Err(why) = step {
@@ -2621,6 +2811,30 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             }
         },
     };
+    // Packet GOVERN-1: the governed claim, checked before anything is
+    // written. All three flags or none.
+    let govern = match (prereg, prereg_root, author) {
+        (None, None, None) => None,
+        (Some(id), Some(root), Some(author)) => {
+            match crate::govern::claim_for(
+                &id,
+                &root,
+                &author,
+                &start.template_bytes,
+                &start.decomposition_bytes,
+            ) {
+                Ok(c) => Some(c),
+                Err(why) => {
+                    eprintln!("om-loop dispatch: {why}");
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        _ => {
+            return usage("a governed dispatch needs --prereg, --prereg-root and --author together")
+        }
+    };
+    let governed = govern.is_some();
     let req = Request {
         out,
         workspace,
@@ -2628,8 +2842,19 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
         stop_on_failure,
         repeat,
         coord,
+        govern,
     };
-    match dispatch(&req, start) {
+    let result = dispatch(&req, start);
+    // Packet GOVERN-1: the dispatch's head and outcome close the claim. A
+    // dispatch refused before its record leaves the claim open, and
+    // `govern verify` says so.
+    if governed && result.is_ok() {
+        if let Err(why) = crate::govern::record_dispatched(&req.out) {
+            eprintln!("om-loop dispatch: the governed record: {why}");
+            return ExitCode::from(1);
+        }
+    }
+    match result {
         Ok((true, summary)) => {
             print!("{summary}");
             ExitCode::SUCCESS
@@ -2645,6 +2870,46 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             eprintln!("om-loop dispatch: {why}");
             ExitCode::from(1)
         }
+    }
+}
+
+/// What packet GOVERN-1 needs of a verified dispatch to integrate it: its
+/// head, its base and merged manifests, and the scope that builds the
+/// manifest of a live directory the same way.
+pub(crate) struct Landing {
+    pub head: Digest32,
+    pub merge: String,
+    pub base: Manifest,
+    pub merged: Option<Manifest>,
+    scope: Scope,
+}
+
+/// Verifies OUT (the whole of [`verify`]) and reads what integration needs.
+pub(crate) fn landing(out: &Path) -> Result<Landing, String> {
+    let v = verify(out)?;
+    let (bodies, _) = parse_record(&read(&out.join("dispatch.record"), "record")?)?;
+    let scope = Scope::from_body(&Body::parse(&bodies[0]))?;
+    let base = Manifest::parse(&read(&out.join("plan/base.manifest"), "base manifest")?)
+        .map_err(|e| e.to_string())?;
+    let merged = if v.merge == "merged" {
+        Some(scope.manifest(&out.join("merged"))?)
+    } else {
+        None
+    };
+    Ok(Landing {
+        head: v.head,
+        merge: v.merge,
+        base,
+        merged,
+        scope,
+    })
+}
+
+impl Landing {
+    /// The manifest of a live directory under the dispatch's commit and
+    /// exclusions.
+    pub(crate) fn live(&self, dir: &Path) -> Result<Manifest, String> {
+        self.scope.manifest(dir)
     }
 }
 

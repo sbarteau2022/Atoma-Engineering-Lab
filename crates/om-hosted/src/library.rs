@@ -39,11 +39,11 @@
 use crate::endpoint::scrub;
 use crate::entry::{check_payload, hex, LibraryHit, PointId, ResearchEntry, PAYLOAD_SCHEMA};
 use crate::http::{Client, Fault};
+use om_harness::ir::harness_loop::LibraryFault;
 use om_harness::sha256;
-use om_harness_mcp::json::{self, write_string, Node};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::LibraryFault;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
+use om_json::{self as json, write_string, Node};
 use sha2::{Digest, Sha256};
 
 /// The sparse vector the text is indexed under.

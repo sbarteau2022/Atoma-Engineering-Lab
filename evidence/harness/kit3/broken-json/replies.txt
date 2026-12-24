@@ -1,0 +1,67 @@
+request 35 sha256 6e413f479d81e6067258786872cede5e544382b5035b41efc277d3a18a1a7b46
+request 36 sha256 a6f1fb78be592a2cd89387ba9dc87598a8d96ac019e2a241cdbe6ff002313f0c
+request 47 sha256 c7c654484ca4f82b19ac5fd9ca542c22326f3dd44dd056d9399108c58cf0c95f
+request 48 sha256 03ed6574a49d9146a61ce2c8ef11f0c432d2657a48b2ae339caf126d21fa2ec9
+request 57 sha256 b62660e44f9061909718a6435519d00fd27547a097485d5b38d2346140e0529c
+request 58 sha256 9bd8da873cdc563947a9617a4af0588f4a7efece71dc3dd7f65f5c89758b5dad
+request 61 sha256 e11008115bf086a9430cdf68fb9788ee74f6b044c549cdcd5a9bb6ef430b379a
+request 62 sha256 8ce37040ba60b874a69c0be6074d2822f6644edb9d84d8f9d75de8b9f606db52
+request 63 sha256 c1e0a6718b375ff3ea7274bc8bd490c78b76f0ee44443d7e1e24a7310add833c
+request 71 sha256 c60f04c7bf941b01a3e91f68d8d4ac67bf4f2ae9e6e4f2229d53489b30ee7d07
+request 72 sha256 b9dd97ecbdd8a6a1c46c12ff52d3a402bf440afa0fb993d593a2fa58bf654676
+R 36 as-was 1 typed | typed look 8c4733ebf1c7dd84c2af4f25e258658d5c4f62b8bbc74abd90352012422bf3a9
+R 36 as-was 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 36 changed 1 cut | 
+R 36 changed 2 cut | 
+R 48 as-was 1 typed | typed look 185838baec9ecf855da302d0d82a3148d1cb34ba6526fba1c9ad24f18dbce606
+R 48 as-was 2 typed | typed look 19166012752f634a7699e352a9cf9390fa2e35b4c218815f29b2919dce2711f7
+R 48 changed 1 cut | 
+R 48 changed 2 cut | 
+R 58 as-was 1 typed | typed look f458f5957a3d50f9ea7546f0ad1554112b044a4715cf31471167e2834e2f9488
+R 58 as-was 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 58 changed 1 typed | typed look 87bc3ac7459147c465bf284c61d4d2c062f965b64caac490c35f387478eb4aa5
+R 58 changed 2 typed | typed look d07628f76de3ea80b962a66e8dbc196e9474913b0c7a6296a9fee4aa4f61726c
+R 62 as-was 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 62 as-was 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 62 changed 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 62 changed 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 63 as-was 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 63 as-was 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 63 changed 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 63 changed 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 72 as-was 1 other call | file_read
+R 72 as-was 2 other call | file_read
+R 72 changed 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+R 72 changed 2 untyped | untyped scope: must be empty: this plan has no edit and no change
+S 35 as-was 1 typed | typed look 8c4733ebf1c7dd84c2af4f25e258658d5c4f62b8bbc74abd90352012422bf3a9
+S 35 as-was 2 typed | typed look 1b145f6f157e9cc37e117e6974ffd5e7b62ba4091d64e6f79e6f8ea16a6f1026
+S 35 changed 1 typed | typed look 1b145f6f157e9cc37e117e6974ffd5e7b62ba4091d64e6f79e6f8ea16a6f1026
+S 35 changed 2 typed | typed look 787023072e19f6b98b6589d2f8c357f21e1ebdd91f0347e862a99d1780f33e9a
+S 47 as-was 1 typed | typed look 68c3b27d0297bb1b15168402c29b3a442555d8c144c086a7785aff88150063ae
+S 47 as-was 2 untyped | untyped solutions[0].steps[0].path: is not a member here; the members of read are kind, run
+S 47 changed 1 typed | typed look 1b145f6f157e9cc37e117e6974ffd5e7b62ba4091d64e6f79e6f8ea16a6f1026
+S 47 changed 2 typed | typed look 7327fc0e7eea53bbc41c8faadc6fc52724d321a447216a63679a2aa0aa71eb2b
+S 57 as-was 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 57 as-was 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 57 changed 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 57 changed 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 61 as-was 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 61 as-was 2 typed | typed look 6ff728223d5030833f6e0b12030bdfa55c6d37722185bcba4f255d4e98bdc829
+S 61 changed 1 typed | typed look d7c42b2048de26267d972450e8d020c12c90408c37aa069df13264a38ee4ab66
+S 61 changed 2 typed | typed look d7c42b2048de26267d972450e8d020c12c90408c37aa069df13264a38ee4ab66
+S 62 as-was 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 62 as-was 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 62 changed 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 62 changed 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 63 as-was 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 63 as-was 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 63 changed 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 63 changed 2 typed | typed look 3b76e9e734dd51871f8c6b251469530f5c6d455fa59b4cad2f8025cf2b5b6234
+S 71 as-was 1 untyped | untyped solutions[0].steps[1].run: cuts what the check prints with `| head`; leave that out and name the text that decides in `expect`. All of the out
+S 71 as-was 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 71 changed 1 broken | untyped solutions: must be a list of solutions, and a string was sent
+S 71 changed 2 broken | untyped solutions: must be a list of solutions, and a string was sent
+total R as-was {'broken': 6, 'other call': 2, 'typed': 4}
+total R changed {'broken': 5, 'cut': 4, 'typed': 2, 'untyped': 1}
+total S as-was {'broken': 8, 'typed': 4, 'untyped': 2}
+total S changed {'broken': 7, 'typed': 7}

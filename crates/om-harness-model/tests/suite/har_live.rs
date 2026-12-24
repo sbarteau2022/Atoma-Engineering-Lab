@@ -10,7 +10,9 @@
 
 use super::common::om_loop_ceiling as om_loop;
 use super::common::*;
-use om_ir::harness_loop::{CallRefusal, Disposition, LoopPlan, NoticeRole, SkipCause, TurnShape};
+use om_harness::ir::harness_loop::{
+    CallRefusal, Disposition, LoopPlan, NoticeRole, SkipCause, TurnShape,
+};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -77,7 +79,7 @@ fn f_l1_reasoning_is_sent_back_to_an_endpoint_that_requires_it() {
     // The request is the request before it with messages added at its end.
     assert_eq!(messages(&bodies[1])[..], m[..messages(&bodies[1]).len()]);
     let (plan, _) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[11, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
 
     let peer = requiring_peer();
     let old = dir.path().join("pre-live");
@@ -144,7 +146,7 @@ fn the_pre_live_plan_is_the_default_plan_without_the_live_policy() {
             "90",
         ],
     );
-    assert_eq!(&live.encode()[12..14], &[11, 0]);
+    assert_eq!(&live.encode()[12..14], &[20, 0]);
     assert_eq!(&pre.encode()[12..14], &[9, 0]);
     assert_eq!(
         live.parts().policy.live.unwrap().summary_grace_millis,
@@ -152,6 +154,7 @@ fn the_pre_live_plan_is_the_default_plan_without_the_live_policy() {
     );
     let mut parts = live.parts().clone();
     parts.policy.live = None;
+    parts.policy.typed_calls = false;
     assert_eq!(LoopPlan::new(parts).unwrap().encode(), pre.encode());
     assert_eq!(
         graced.parts().policy.live.unwrap().summary_grace_millis,

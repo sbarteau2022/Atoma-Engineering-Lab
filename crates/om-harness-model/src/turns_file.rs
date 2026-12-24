@@ -15,19 +15,19 @@
 //!   is one more.
 //! - `len` is the text's length in bytes, in decimal, with no sign and no
 //!   leading zero, at least 1 and at most
-//!   [`om_ir::harness_loop::MAX_USER_TURN_BYTES`].
+//!   [`om_harness::ir::harness_loop::MAX_USER_TURN_BYTES`].
 //! - `text` is exactly `len` bytes of UTF-8. It may hold any byte a UTF-8
 //!   text may hold, line feeds included; the length, not a delimiter, ends
 //!   it. The line feed after it is required.
 //! - Nothing may follow the last turn's line feed. At least one turn, and at
-//!   most [`om_ir::harness_loop::MAX_USER_TURNS`] minus one (the task is
+//!   most [`om_harness::ir::harness_loop::MAX_USER_TURNS`] minus one (the task is
 //!   one of them).
 //!
 //! Every refusal names the byte offset and the turn it found the fault at.
 //! The parser does not trim, guess or skip: a carriage return, a trailing
 //! blank line or a missing final line feed is refused.
 
-use om_ir::harness_loop::{MAX_USER_TURNS, MAX_USER_TURN_BYTES};
+use om_harness::ir::harness_loop::{MAX_USER_TURNS, MAX_USER_TURN_BYTES};
 
 /// The first line of a turns file.
 pub const TURNS_HEADER: &[u8] = b"om-loop turns v1\n";

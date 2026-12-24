@@ -10,7 +10,7 @@ mod common;
 use common::*;
 use om_drive::{DriveError, Driver, Outcome, StepKind};
 use om_engine_sys::engine::PageId;
-use om_ir::regulator::Mode;
+use om_regulator::ir::regulator::Mode;
 use om_sched::abi::{PageRef, SnapRef, StepPlan, RT_INVALID_ARGUMENT, RT_OK, RT_STALE_REF};
 use om_sched::record::Decision;
 use om_sched::types::FinishReason;
@@ -184,7 +184,7 @@ fn a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone() {
     // applied as logged, everything else is run again.
     let dir = Dir::new("iso-serial");
     let rec = d.finish(&dir.file("run")).unwrap();
-    let v = om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    let v = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_failed_as_logged, 1);
     // The regulator wrote a Skip with EngineError for the refused step.
     let l = read_logs(&rec);
@@ -192,7 +192,7 @@ fn a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone() {
         .regulator
         .receipts()
         .iter()
-        .filter(|r| matches!(&r.body().event, om_ir::regulator::EventBody::Skip(s) if s.why == om_ir::regulator::SkipReason::EngineError))
+        .filter(|r| matches!(&r.body().event, om_regulator::ir::regulator::EventBody::Skip(s) if s.why == om_regulator::ir::regulator::SkipReason::EngineError))
         .count();
     assert_eq!(errors, 1);
     // And the core log closed request 1 with a refusal and recorded no step for it.
@@ -207,7 +207,7 @@ fn a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone() {
             _ => None,
         })
         .collect();
-    assert_eq!(stops, vec![om_ir::core::StopReason::Refusal]);
+    assert_eq!(stops, vec![om_core::ir::StopReason::Refusal]);
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_
     );
     let dir = Dir::new("iso-batch");
     let rec = d.finish(&dir.file("run")).unwrap();
-    let v = om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    let v = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
     assert_eq!(v.plans_failed_as_logged, t.failed_plans.len());
 }
 
@@ -389,12 +389,13 @@ fn a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing() {
     // Refusals are inputs: they are in the log, and the log replays.
     let dir = Dir::new("iso-refused");
     let rec = d.finish(&dir.file("run")).unwrap();
-    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
 }
 
 #[test]
 fn a_fault_stops_the_driver_and_every_live_request_gets_exactly_one_typed_outcome() {
-    use om_ir::regulator::{Weights, Q32_31};
+    use om_ir::q32::Q32_31;
+    use om_regulator::ir::regulator::Weights;
     let f = Fixture::new(false);
     let mut cfg = drive_config(&f, batch_shape(), Mode::Shadow);
     // A weight no cost can be multiplied by: the regulator refuses the first

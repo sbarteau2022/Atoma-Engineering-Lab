@@ -2,7 +2,7 @@
 //! that picks one per operation per band (ONE_MIND.md §3.4.5, K-R1 to K-R3,
 //! K-R6, K-R7; packet P2-34).
 //!
-//! Provenance: ours. The vocabulary is `om_ir::kernel`.
+//! Provenance: ours. The vocabulary is `om_engine_ir::kernel`.
 //!
 //! # What is registered
 //!
@@ -77,15 +77,16 @@
 
 use crate::registry::{KernelClass, SubstrateClass};
 use crate::resolve::Purpose;
-use om_ir::core::{Fact, Phase};
-use om_ir::kernel::{
+use om_engine_ir::fact::Fact;
+use om_engine_ir::ids::Phase;
+use om_engine_ir::kernel::{
     AffineAccept, Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant,
     KindSet, Operation, RowInvariance, RowSpan, WeightAccept,
 };
-use om_ir::model::{
+use om_engine_ir::model::{
     Dtype, FfnKind, LayerKind, ModelFacts, ModelNumerics, PositionFacts, WeightFormat,
 };
-use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Os, Substrate};
+use om_engine_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Os, Substrate};
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -807,6 +808,20 @@ impl NoVariant {
                 )
             })
             .collect();
+        // An entry of another device than the machine's says nothing about
+        // what is missing here: when some entry got past the device check,
+        // the device reasons are left out (PORT-1 put MLX entries on two
+        // devices). With no entry past it, the missing device is the hole.
+        let past_device: Vec<&Unfit> = in_band
+            .iter()
+            .copied()
+            .filter(|why| !matches!(why, Unfit::NoDevice(_)))
+            .collect();
+        let in_band = if past_device.is_empty() {
+            in_band
+        } else {
+            past_device
+        };
         if !self.unranked.is_empty() || !self.tied.is_empty() {
             HoleId::Calib01
         } else if !in_band.is_empty() && in_band.iter().all(|why| **why == Unfit::WeightsUnknown) {
@@ -1314,7 +1329,10 @@ pub fn check(registry: &[Entry]) -> Result<(), OmError> {
                     "two entries of one variant state two dequantization forms",
                 ));
             }
-            let overlap = other.operations.iter().any(|o| e.operations.contains(o))
+            // Entries on two devices never tie: `fit` keeps only the
+            // machine's own device (PORT-1 put MLX entries on two devices).
+            let overlap = other.device == e.device
+                && other.operations.iter().any(|o| e.operations.contains(o))
                 && other.phases.iter().any(|p| e.phases.contains(p))
                 && rows_overlap(other.rows, e.rows)
                 && contexts_overlap(other.context, e.context);
@@ -1628,7 +1646,7 @@ pub fn bind_bands<'r>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::substrate::Backends;
+    use om_engine_ir::substrate::Backends;
 
     /// The cloud host of ledger row R-001.
     fn linux() -> Substrate {
@@ -2018,7 +2036,7 @@ mod tests {
 
     #[test]
     fn an_accelerator_entry_needs_the_device_in_the_hardware_record() {
-        use om_ir::substrate::AcceleratorKind;
+        use om_engine_ir::substrate::AcceleratorKind;
         let s = linux();
         let reg = [Entry {
             device: Device::Accelerator(AcceleratorKind::Metal),

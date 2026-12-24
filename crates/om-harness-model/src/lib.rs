@@ -7,7 +7,7 @@
 //!
 //! `om-ir` and `om-harness` have no JSON and no network in them. This crate
 //! is where an OpenAI-compatible `/v1/chat/completions` endpoint's bytes
-//! become a typed [`om_ir::harness_loop::ModelReply`] (or a typed failure),
+//! become a typed [`om_harness::ir::harness_loop::ModelReply`] (or a typed failure),
 //! and where a typed request becomes bytes. Strict hand-written JSON (the
 //! reader and writer of `om-harness-mcp`), no retries here (the loop retries,
 //! by policy, contract C54), a wall budget on every call.
@@ -53,6 +53,7 @@
 //!   `Malformed`.
 
 pub mod arms;
+pub mod call_command;
 pub mod campaign;
 pub mod clock;
 pub mod code_command;
@@ -60,14 +61,22 @@ pub mod coord_run;
 pub mod dispatch;
 pub mod enrol;
 pub mod gate;
+pub mod govern;
 pub mod http;
+pub mod kit;
+pub mod kit_trial;
 pub mod memory;
 pub mod port;
 pub mod shell;
 pub mod slice_command;
 pub mod task_set;
+pub mod tree;
 pub mod turns_file;
 pub mod wire;
+pub mod work_core;
+pub mod work_recall;
+pub mod work_run;
+pub mod work_tool;
 pub mod workspace;
 
 pub use clock::WallClock;

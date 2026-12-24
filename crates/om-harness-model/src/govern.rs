@@ -1,0 +1,1598 @@
+//! `om-loop govern` (packet GOVERN-1, ONE_MIND.md §8.4.36): governed work.
+//! The owner's audit of 2026-12-23, Priority 2: predictions recorded and
+//! frozen before a run, a challenge by someone who did not build the work,
+//! no self-approval, and the reviewer's findings and their disposition in
+//! the evidence chain. This module makes those acceptance conditions a
+//! record the harness checks, separate from "the child finished and its
+//! verifier passed".
+//!
+//! ```text
+//! om-loop govern check --root DIR ID
+//! om-loop dispatch ... --prereg ID --prereg-root DIR --author NAME
+//! om-loop govern review OUT FILE
+//! om-loop govern integrate OUT --into DIR
+//! om-loop govern verify OUT [--root DIR]
+//! ```
+//!
+//! # The four stages
+//!
+//! 1. **Predict.** A governed dispatch names a preregistration block of
+//!    ONE_MIND.md (`<!-- PREREG:ID:BEGIN -->` .. `END`) that has a line in
+//!    `preregistrations.freeze` whose SHA-256 is the block's, and whose
+//!    text has the governed shape ([`parse_governed_block`]): a
+//!    `**Design.**` paragraph and a `**Predictions.**` table with a
+//!    `Falsified if` column. A dispatch whose block is missing, not frozen,
+//!    changed since it was frozen, or not of that shape is refused before
+//!    anything is written. Otherwise the first entry of OUT/govern's record
+//!    (the claim) is written before any copy or child: the block's digest,
+//!    each prediction's row digest, and the authors.
+//! 2. **Build.** The dispatch runs as it always does. Its head and outcome
+//!    are the record's second entry.
+//! 3. **Challenge.** `govern review` takes a review file written by the
+//!    challenger ([`parse_review`]): a verdict, one outcome per prediction,
+//!    at least one attempt to break the work, and findings with their
+//!    disposition, each line citing an evidence file. The reviewer may not
+//!    be an author: not the dispatch's `--author`, not a slice agent
+//!    (`slice:NAME`), and its model may not be a model the template gave
+//!    the children. An `accept` needs every prediction decided (held or
+//!    failed, not untested), an attempt, no blocking finding left open, and
+//!    a dispatch that merged. The review file and every evidence file are
+//!    copied into OUT/govern by content digest and bound in the entry.
+//! 4. **Integrate.** `govern integrate` is the only path from OUT/merged
+//!    into a workspace: it needs the latest review to be an independent
+//!    `accept` of the recorded dispatch head, and the live directory to be
+//!    the dispatch's base. It writes an `integrating` entry, applies the
+//!    merge (the files that differ, the files removed), checks the live
+//!    manifest is the merged one, and writes `integrated`. Killed between
+//!    the two, a second call finds the intent and finishes it.
+//!
+//! # The record
+//!
+//! `govern/govern.record`, `govern/govern.head`, in the dispatch record's
+//! layout with its own header and domain:
+//!
+//! ```text
+//! record = "om-govern record v1" LF entry+
+//! entry  = "entry " n " " prev-hex " " len LF body LF
+//! digest = SHA-256("om-govern-entry-v1" 0 n:u32le prev:32 len:u32le body)
+//! ```
+//!
+//! Each write replaces the file through a synced temporary file and a
+//! rename, and syncs the directory. `govern verify` proves the chain, the
+//! stored block and its shape, the dispatch (the whole of `dispatch
+//! verify`) against the recorded head, every stored review and evidence
+//! file by digest, the independence rules again, and an integration's
+//! digests; with `--root`, that the block is still frozen there with the
+//! same digest.
+//!
+//! # The frontier, read 2026-12-23, and what is taken
+//!
+//! - GitHub protected branches, "Require approval of the most recent
+//!   reviewable push"
+//!   (<https://docs.github.com/en/enterprise-server@3.20/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches>):
+//!   the last push must be approved by someone other than its pusher, and a
+//!   merge commit pushed by hand is refused unless it is exactly the
+//!   reviewed merge. Taken: the approver is not an author, and integration
+//!   writes exactly the reviewed merge (the head the review names) or
+//!   nothing.
+//! - Separation of duties (NIST SP 800-53 control AC-5) and registered
+//!   reports (predictions and analysis fixed before the data): taken as the
+//!   two other halves, the challenge authority apart from the builder, and
+//!   predictions frozen by digest before the run.
+//!
+//! Left out, and stated: identities are declared names, not
+//! authenticated (no keys). The record makes a self-approval visible and
+//! refuses the declared one; it cannot stop an author who lies about its
+//! name. A review's evidence is checked to exist and to be bound by
+//! digest, not to prove what it says.
+//!
+//! Provenance: written in this repository (packet GOVERN-1, 2026-12-23).
+//! No code from other repositories.
+
+use crate::dispatch::{digest_from_hex, entry_digest_in, landing, parse_template};
+use om_harness::agent::slice::Decomposition;
+use om_harness::sha256;
+use om_ir::digest::Digest32;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// The first line of a governed record.
+pub const RECORD_HEADER: &str = "om-govern record v1";
+const ENTRY_DOMAIN: &[u8] = b"om-govern-entry-v1";
+/// The first line of a review file.
+pub const REVIEW_HEADER: &str = "om-govern review v1";
+/// The directory under a dispatch's OUT.
+pub const DIR: &str = "govern";
+/// At most this many predictions in one block.
+pub const MAX_PREDICTIONS: usize = 64;
+/// A review file and each evidence file are at most this many bytes.
+pub const MAX_FILE: u64 = 16 << 20;
+
+// ---------------------------------------------------------------- the block
+
+/// One row of a governed block's prediction table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prediction {
+    pub id: String,
+    pub prediction: String,
+    pub falsified_if: String,
+}
+
+impl Prediction {
+    /// The digest a claim binds: id, prediction and falsifier, each with
+    /// its length.
+    pub fn digest(&self) -> Digest32 {
+        let mut b = Vec::new();
+        for f in [&self.id, &self.prediction, &self.falsified_if] {
+            b.extend_from_slice(&(f.len() as u32).to_le_bytes());
+            b.extend_from_slice(f.as_bytes());
+        }
+        sha256(&b)
+    }
+}
+
+/// What a governed block says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Governed {
+    pub design: String,
+    pub predictions: Vec<Prediction>,
+}
+
+fn cells(line: &str) -> Option<Vec<String>> {
+    let t = line.trim();
+    let inner = t.strip_prefix('|')?.strip_suffix('|')?;
+    Some(inner.split('|').map(|c| c.trim().to_string()).collect())
+}
+
+fn prediction_id(id: &str) -> bool {
+    let Some(n) = id.strip_prefix('P') else {
+        return false;
+    };
+    (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) && !n.starts_with('0')
+}
+
+/// The governed shape of a preregistration block (ONE_MIND.md §8.4.36):
+/// a line that starts `**Design.** ` followed by text; a line
+/// `**Predictions.**`; then, after blank lines only, the table
+///
+/// ```text
+/// | Id | Prediction | Falsified if |
+/// |---|---|---|
+/// | P1 | ... | ... |
+/// ```
+///
+/// with 1 to 64 rows, ids `P1`, `P2`, ... (no leading zero, each once) and
+/// no empty cell. The table ends at the first line that is not a row. Every
+/// refusal names what is missing.
+pub fn parse_governed_block(block: &str) -> Result<Governed, String> {
+    let lines: Vec<&str> = block.lines().collect();
+    let design = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("**Design.**"))
+        .collect::<Vec<_>>();
+    let design = match design.as_slice() {
+        [d] if !d.trim().is_empty() => d.trim().to_string(),
+        [_] => return Err("the block's **Design.** line has no text".to_string()),
+        [] => return Err("the block has no line starting **Design.**".to_string()),
+        _ => return Err("the block has two **Design.** lines".to_string()),
+    };
+    let heads: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim() == "**Predictions.**")
+        .map(|(i, _)| i)
+        .collect();
+    let at = match heads.as_slice() {
+        [i] => *i,
+        [] => return Err("the block has no **Predictions.** line".to_string()),
+        _ => return Err("the block has two **Predictions.** lines".to_string()),
+    };
+    let mut rest = lines[at + 1..].iter().skip_while(|l| l.trim().is_empty());
+    let header = rest.next().and_then(|l| cells(l));
+    if header.as_deref()
+        != Some(&[
+            "Id".to_string(),
+            "Prediction".to_string(),
+            "Falsified if".to_string(),
+        ])
+    {
+        return Err(
+            "the **Predictions.** table must start `| Id | Prediction | Falsified if |`"
+                .to_string(),
+        );
+    }
+    let rule = rest.next().and_then(|l| cells(l));
+    let ruled = rule.as_ref().is_some_and(|c| {
+        c.len() == 3
+            && c.iter().all(|x| {
+                !x.is_empty() && x.bytes().all(|b| matches!(b, b'-' | b':')) && x.contains('-')
+            })
+    });
+    if !ruled {
+        return Err("the **Predictions.** table has no `|---|---|---|` line".to_string());
+    }
+    let mut predictions: Vec<Prediction> = Vec::new();
+    for line in rest {
+        let Some(c) = cells(line) else { break };
+        let [id, prediction, falsified_if] = c.as_slice() else {
+            return Err(format!(
+                "the prediction row {line:?} does not have three cells"
+            ));
+        };
+        if !prediction_id(id) {
+            return Err(format!(
+                "the prediction id {id:?} is not P followed by 1 to 3 digits"
+            ));
+        }
+        if predictions.iter().any(|p| &p.id == id) {
+            return Err(format!("the prediction {id} is listed twice"));
+        }
+        if prediction.is_empty() {
+            return Err(format!("the prediction {id} has no text"));
+        }
+        if falsified_if.is_empty() {
+            return Err(format!("the prediction {id} says nothing would falsify it"));
+        }
+        predictions.push(Prediction {
+            id: id.clone(),
+            prediction: prediction.clone(),
+            falsified_if: falsified_if.clone(),
+        });
+    }
+    if predictions.is_empty() {
+        return Err("the **Predictions.** table has no row".to_string());
+    }
+    if predictions.len() > MAX_PREDICTIONS {
+        return Err(format!(
+            "the block has {} predictions, more than {MAX_PREDICTIONS}",
+            predictions.len()
+        ));
+    }
+    Ok(Governed {
+        design,
+        predictions,
+    })
+}
+
+/// The block of `id` in `root`'s ONE_MIND.md, checked: frozen in
+/// `root`'s preregistrations.freeze with the block's digest, and of the
+/// governed shape. Returns the block's bytes and what it says. This checks
+/// the files as they stand; the freeze commit and the history of the
+/// freeze file are `om-freeze verify`'s (the repository's gate).
+pub fn frozen_block(root: &Path, id: &str) -> Result<(String, Governed), String> {
+    let doc = fs::read_to_string(root.join(om_prereg::DOCUMENT)).map_err(|e| {
+        format!(
+            "cannot read {}: {e}",
+            root.join(om_prereg::DOCUMENT).display()
+        )
+    })?;
+    let freeze = fs::read_to_string(root.join(om_prereg::FREEZE_FILE)).map_err(|e| {
+        format!(
+            "cannot read {}: {e}",
+            root.join(om_prereg::FREEZE_FILE).display()
+        )
+    })?;
+    let entries = om_prereg::parse_freeze(&freeze)?;
+    let block = om_prereg::block(&doc, id)?;
+    let Some(entry) = entries.iter().find(|e| e.id == id) else {
+        return Err(format!(
+            "the preregistration {id} is not frozen: {} has no line for it; freeze it before the run",
+            om_prereg::FREEZE_FILE
+        ));
+    };
+    let got = sha256(block.as_bytes()).to_string();
+    if got != entry.sha256 {
+        return Err(format!(
+            "the preregistration {id} changed after it was frozen: recorded {} now {got}",
+            entry.sha256
+        ));
+    }
+    let governed =
+        parse_governed_block(block).map_err(|e| format!("the preregistration {id}: {e}"))?;
+    Ok((block.to_string(), governed))
+}
+
+// ---------------------------------------------------------------- names
+
+fn valid_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@' | b':'))
+}
+
+pub(crate) fn check_name(what: &str, name: &str) -> Result<(), String> {
+    if valid_name(name) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what} {name:?} is not 1 to 64 bytes of [A-Za-z0-9._@:-]"
+        ))
+    }
+}
+
+// ---------------------------------------------------------------- the record
+
+/// The record's text and head from its bodies (public so a test can forge
+/// a record whole, which only the checks behind the chain can refuse).
+pub fn record_text(bodies: &[String]) -> (String, Digest32) {
+    record_text_in(RECORD_HEADER, ENTRY_DOMAIN, bodies)
+}
+
+/// Reads a governed record and proves its chain.
+pub fn parse_record(text: &[u8]) -> Result<(Vec<String>, Digest32), String> {
+    parse_record_in(RECORD_HEADER, ENTRY_DOMAIN, "the governed record", text)
+}
+
+/// A record of this layout under its own header line and digest domain
+/// (`om-loop kit` keeps its ledger in it too).
+pub(crate) fn record_text_in(header: &str, domain: &[u8], bodies: &[String]) -> (String, Digest32) {
+    let mut text = format!("{header}\n");
+    let mut prev = Digest32([0; 32]);
+    for (i, body) in bodies.iter().enumerate() {
+        let n = i as u32 + 1;
+        text.push_str(&format!("entry {n} {prev} {}\n{body}\n", body.len()));
+        prev = entry_digest_in(domain, n, prev, body.as_bytes());
+    }
+    (text, prev)
+}
+
+/// Reads a record of this layout and proves its chain; `what` names it in
+/// a refusal.
+pub(crate) fn parse_record_in(
+    header: &str,
+    domain: &[u8],
+    what: &str,
+    text: &[u8],
+) -> Result<(Vec<String>, Digest32), String> {
+    let fault = |why: &str, at: usize| format!("{what}: {why} (offset={at})");
+    let header = format!("{header}\n");
+    if !text.starts_with(header.as_bytes()) {
+        return Err(fault("it does not begin with its header line", 0));
+    }
+    let mut at = header.len();
+    let mut prev = Digest32([0; 32]);
+    let mut bodies = Vec::new();
+    while at < text.len() {
+        let n = bodies.len() as u32 + 1;
+        let Some(len) = text[at..].iter().position(|b| *b == b'\n') else {
+            return Err(fault("an entry line does not end in a line feed", at));
+        };
+        let line = std::str::from_utf8(&text[at..at + len])
+            .map_err(|_| fault("an entry line is not UTF-8", at))?;
+        let parts: Vec<&str> = line.split(' ').collect();
+        let ["entry", k, p, l] = parts.as_slice() else {
+            return Err(fault("a line is not `entry N PREV LEN`", at));
+        };
+        if *k != n.to_string() {
+            return Err(fault(&format!("entry {n} is not numbered {n}"), at));
+        }
+        if digest_from_hex(p) != Some(prev) {
+            return Err(fault(
+                &format!("entry {n} does not name the digest of the entry before it"),
+                at,
+            ));
+        }
+        let Ok(l) = l.parse::<usize>() else {
+            return Err(fault(&format!("entry {n}'s length is not a decimal"), at));
+        };
+        let start = at + len + 1;
+        let end = start.saturating_add(l);
+        if end >= text.len() || text[end] != b'\n' {
+            return Err(fault(
+                &format!("entry {n}'s body is cut short or not followed by a line feed"),
+                start,
+            ));
+        }
+        let body = std::str::from_utf8(&text[start..end])
+            .map_err(|_| fault(&format!("entry {n}'s body is not UTF-8"), start))?;
+        prev = entry_digest_in(domain, n, prev, body.as_bytes());
+        bodies.push(body.to_string());
+        at = end + 1;
+    }
+    if bodies.is_empty() {
+        return Err(fault("it holds no entry", at));
+    }
+    Ok((bodies, prev))
+}
+
+/// Writes `bytes` to `path` through a synced temporary file and a rename,
+/// then syncs the directory.
+pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("{} has no directory", path.display()))?;
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| format!("{} has no file name", path.display()))?;
+    let tmp = dir.join(format!(".tmp-{}", name.to_string_lossy()));
+    let mut f =
+        fs::File::create(&tmp).map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
+    f.write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("cannot rename onto {}: {e}", path.display()))?;
+    fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| format!("cannot sync {}: {e}", dir.display()))
+}
+
+fn gdir(out: &Path) -> PathBuf {
+    out.join(DIR)
+}
+
+fn read_bodies(out: &Path) -> Result<Vec<String>, String> {
+    let g = gdir(out);
+    let text = fs::read(g.join("govern.record")).map_err(|e| {
+        format!(
+            "{} is not a governed dispatch: cannot read {DIR}/govern.record: {e}",
+            out.display()
+        )
+    })?;
+    let (bodies, head) = parse_record(&text)?;
+    let head_text = fs::read_to_string(g.join("govern.head"))
+        .map_err(|e| format!("cannot read {DIR}/govern.head: {e}"))?;
+    if digest_from_hex(head_text.trim()) != Some(head) {
+        return Err(format!(
+            "the governed record's head {head} is not the one {DIR}/govern.head holds"
+        ));
+    }
+    Ok(bodies)
+}
+
+/// Appends one entry: the record is written, then its head.
+fn append(out: &Path, body: String) -> Result<Digest32, String> {
+    let g = gdir(out);
+    let mut bodies = if g.join("govern.record").exists() {
+        read_bodies(out)?
+    } else {
+        Vec::new()
+    };
+    bodies.push(body);
+    let (text, head) = record_text(&bodies);
+    write_durable(&g.join("govern.record"), text.as_bytes())?;
+    write_durable(&g.join("govern.head"), format!("{head}\n").as_bytes())?;
+    Ok(head)
+}
+
+/// The `key value` lines of a body.
+fn lines<'a>(body: &'a str, key: &str) -> Vec<&'a str> {
+    body.lines()
+        .filter_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix(' ')))
+        .collect()
+}
+
+fn one<'a>(body: &'a str, key: &str) -> Result<&'a str, String> {
+    match lines(body, key).as_slice() {
+        [v] => Ok(v),
+        [] => Err(format!("a governed entry holds no `{key}` line")),
+        _ => Err(format!("a governed entry holds two `{key}` lines")),
+    }
+}
+
+fn kind(body: &str) -> Result<&str, String> {
+    one(body, "kind")
+}
+
+// ---------------------------------------------------------------- the claim
+
+/// A governed dispatch's claim: what the first entry says, and the block it
+/// binds.
+#[derive(Clone, Debug)]
+pub struct Claim {
+    pub id: String,
+    pub block: String,
+    pub governed: Governed,
+    pub author: String,
+    pub models: Vec<String>,
+    pub agents: Vec<String>,
+}
+
+impl Claim {
+    fn body(&self) -> String {
+        let mut b = format!(
+            "kind claim\nprereg {}\nblock {}\ndesign {}\n",
+            self.id,
+            sha256(self.block.as_bytes()),
+            sha256(self.governed.design.as_bytes())
+        );
+        for p in &self.governed.predictions {
+            b.push_str(&format!("prediction {} {}\n", p.id, p.digest()));
+        }
+        b.push_str(&format!("author {}\n", self.author));
+        for m in &self.models {
+            b.push_str(&format!("implementer-model {m}\n"));
+        }
+        for a in &self.agents {
+            b.push_str(&format!("implementer-agent {a}\n"));
+        }
+        b.pop();
+        b
+    }
+
+    /// Everyone who built the work: the author and each slice's agent.
+    fn authors(&self) -> Vec<String> {
+        let mut v = vec![self.author.clone()];
+        v.extend(self.agents.iter().cloned());
+        v
+    }
+}
+
+/// The claim of a governed dispatch, refused when the block is not frozen
+/// or not of the governed shape, or a name is not valid. The children's
+/// models are the template's `--model` values; their agents are
+/// `slice:NAME` for each slice of the decomposition.
+pub fn claim_for(
+    id: &str,
+    root: &Path,
+    author: &str,
+    template: &[u8],
+    decomposition: &[u8],
+) -> Result<Claim, String> {
+    check_name("the author", author)?;
+    if author.starts_with("slice:") {
+        return Err("the author may not be a slice agent's name".to_string());
+    }
+    let (block, governed) = frozen_block(root, id)?;
+    let t = parse_template(template)?;
+    let mut models: Vec<String> = t
+        .args
+        .windows(2)
+        .filter(|w| w[0] == "--model")
+        .map(|w| w[1].clone())
+        .collect();
+    models.sort();
+    models.dedup();
+    for m in &models {
+        check_name("the template's model", m)?;
+    }
+    let d = Decomposition::parse(decomposition).map_err(|e| e.to_string())?;
+    let mut agents: Vec<String> = d
+        .slices
+        .iter()
+        .map(|s| format!("slice:{}", String::from_utf8_lossy(&s.name)))
+        .collect();
+    agents.sort();
+    Ok(Claim {
+        id: id.to_string(),
+        block,
+        governed,
+        author: author.to_string(),
+        models,
+        agents,
+    })
+}
+
+/// Entry 1, written in an empty OUT before any copy or child: the block
+/// itself (`govern/prereg.txt`) and the claim.
+pub fn open_record(out: &Path, claim: &Claim) -> Result<(), String> {
+    if gdir(out).join("govern.record").exists() {
+        return Err(format!("{} already holds a governed record", out.display()));
+    }
+    write_durable(&gdir(out).join("prereg.txt"), claim.block.as_bytes())?;
+    append(out, claim.body()).map(|_| ())
+}
+
+/// Entry 2: the dispatch's head and outcome, after the dispatch wrote its
+/// record. The dispatch is verified first.
+pub fn record_dispatched(out: &Path) -> Result<(), String> {
+    let bodies = read_bodies(out)?;
+    if bodies.len() != 1 || kind(&bodies[0])? != "claim" {
+        return Err("the governed record does not end at its claim".to_string());
+    }
+    let l = landing(out)?;
+    let merged = match &l.merged {
+        Some(m) => m.digest().to_string(),
+        None => "none".to_string(),
+    };
+    append(
+        out,
+        format!(
+            "kind dispatched\ndispatch-head {}\nmerge {}\nmerged {merged}",
+            l.head, l.merge
+        ),
+    )
+    .map(|_| ())
+}
+
+/// Rebuilds the claim from its stored block and its entry, refusing a block
+/// that is not the bound one.
+fn stored_claim(out: &Path, body: &str) -> Result<Claim, String> {
+    if kind(body)? != "claim" {
+        return Err("the governed record's first entry is not the claim".to_string());
+    }
+    let block = fs::read_to_string(gdir(out).join("prereg.txt"))
+        .map_err(|e| format!("cannot read {DIR}/prereg.txt: {e}"))?;
+    let governed = parse_governed_block(&block)?;
+    let claim = Claim {
+        id: one(body, "prereg")?.to_string(),
+        block,
+        governed,
+        author: one(body, "author")?.to_string(),
+        models: lines(body, "implementer-model")
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+        agents: lines(body, "implementer-agent")
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+    };
+    if claim.body() != body {
+        return Err(format!(
+            "{DIR}/prereg.txt is not the block the claim binds (or the claim is malformed)"
+        ));
+    }
+    Ok(claim)
+}
+
+// ---------------------------------------------------------------- reviews
+
+/// An outcome of one prediction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Held,
+    Failed,
+    Untested,
+}
+
+impl Outcome {
+    fn parse(s: &str) -> Option<Outcome> {
+        match s {
+            "held" => Some(Outcome::Held),
+            "failed" => Some(Outcome::Failed),
+            "untested" => Some(Outcome::Untested),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Outcome::Held => "held",
+            Outcome::Failed => "failed",
+            Outcome::Untested => "untested",
+        }
+    }
+}
+
+/// A review file, parsed. Paths are as written, relative to the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub reviewer: String,
+    pub reviewer_model: Option<String>,
+    pub dispatch_head: Digest32,
+    pub accept: bool,
+    /// id, outcome, evidence path.
+    pub predictions: Vec<(String, Outcome, String)>,
+    /// evidence path, what was tried.
+    pub attempts: Vec<(String, String)>,
+    /// id, blocking, disposition, evidence path, text.
+    pub findings: Vec<(String, bool, String, String, String)>,
+}
+
+const DISPOSITIONS: [&str; 4] = ["open", "fixed", "accepted", "declined"];
+
+fn evidence_path(p: &str) -> Result<(), String> {
+    let path = Path::new(p);
+    if p.is_empty()
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(format!(
+            "the evidence path {p:?} is not a relative path of plain names"
+        ));
+    }
+    Ok(())
+}
+
+/// The review file:
+///
+/// ```text
+/// om-govern review v1
+/// reviewer NAME
+/// reviewer-model MODEL | none
+/// dispatch-head HEX
+/// verdict accept | reject
+/// prediction ID held|failed|untested EVIDENCE     one per prediction
+/// attempt EVIDENCE TEXT                           what was tried to break it
+/// finding ID blocking|minor open|fixed|accepted|declined EVIDENCE TEXT
+/// ```
+///
+/// Lines in that order of kind; LF only. EVIDENCE is a path relative to the
+/// review file, plain names only. Every refusal names the line.
+pub fn parse_review(text: &str) -> Result<Review, String> {
+    if text.contains('\r') || !text.ends_with('\n') {
+        return Err("a review file uses LF line endings and ends with one".to_string());
+    }
+    if text.lines().next() != Some(REVIEW_HEADER) {
+        return Err(format!("a review file starts with `{REVIEW_HEADER}`"));
+    }
+    let mut it = text.lines().enumerate().skip(1);
+    let mut next = |key: &str| -> Result<String, String> {
+        match it.next() {
+            Some((_, l)) => l
+                .strip_prefix(key)
+                .and_then(|r| r.strip_prefix(' '))
+                .map(str::to_string)
+                .ok_or_else(|| format!("the review's line {l:?} should be `{key} ...`")),
+            None => Err(format!("the review ends before its `{key}` line")),
+        }
+    };
+    let reviewer = next("reviewer")?;
+    check_name("the reviewer", &reviewer)?;
+    let model = next("reviewer-model")?;
+    let reviewer_model = if model == "none" {
+        None
+    } else {
+        check_name("the reviewer's model", &model)?;
+        Some(model)
+    };
+    let head = next("dispatch-head")?;
+    let dispatch_head = digest_from_hex(&head)
+        .ok_or_else(|| format!("the review's dispatch-head {head:?} is not a digest"))?;
+    let accept = match next("verdict")?.as_str() {
+        "accept" => true,
+        "reject" => false,
+        v => {
+            return Err(format!(
+                "the review's verdict {v:?} is not accept or reject"
+            ))
+        }
+    };
+    let mut predictions = Vec::new();
+    let mut attempts = Vec::new();
+    let mut findings: Vec<(String, bool, String, String, String)> = Vec::new();
+    let mut stage = 0;
+    for (n, line) in it {
+        let at = |why: String| format!("the review's line {}: {why}", n + 1);
+        let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let order = match key {
+            "prediction" => 0,
+            "attempt" => 1,
+            "finding" => 2,
+            _ => return Err(at(format!("{key:?} is not prediction, attempt or finding"))),
+        };
+        if order < stage {
+            return Err(at("predictions, then attempts, then findings".to_string()));
+        }
+        stage = order;
+        match key {
+            "prediction" => {
+                let [id, outcome, path] = rest.split(' ').collect::<Vec<_>>()[..] else {
+                    return Err(at("`prediction ID OUTCOME EVIDENCE`".to_string()));
+                };
+                let o = Outcome::parse(outcome)
+                    .ok_or_else(|| at(format!("{outcome:?} is not held, failed or untested")))?;
+                evidence_path(path).map_err(at)?;
+                if predictions.iter().any(|(p, _, _)| p == id) {
+                    return Err(at(format!("the prediction {id} is decided twice")));
+                }
+                predictions.push((id.to_string(), o, path.to_string()));
+            }
+            "attempt" => {
+                let Some((path, what)) = rest.split_once(' ') else {
+                    return Err(at("`attempt EVIDENCE TEXT`".to_string()));
+                };
+                evidence_path(path).map_err(at)?;
+                if what.trim().is_empty() {
+                    return Err(at("an attempt says what was tried".to_string()));
+                }
+                attempts.push((path.to_string(), what.to_string()));
+            }
+            _ => {
+                let parts: Vec<&str> = rest.splitn(5, ' ').collect();
+                let [id, severity, disposition, path, what] = parts[..] else {
+                    return Err(at(
+                        "`finding ID SEVERITY DISPOSITION EVIDENCE TEXT`".to_string()
+                    ));
+                };
+                check_name("the finding id", id).map_err(at)?;
+                let blocking = match severity {
+                    "blocking" => true,
+                    "minor" => false,
+                    s => return Err(at(format!("{s:?} is not blocking or minor"))),
+                };
+                if !DISPOSITIONS.contains(&disposition) {
+                    return Err(at(format!(
+                        "{disposition:?} is not open, fixed, accepted or declined"
+                    )));
+                }
+                evidence_path(path).map_err(at)?;
+                if what.trim().is_empty() {
+                    return Err(at("a finding says what it found".to_string()));
+                }
+                if findings.iter().any(|f| f.0 == id) {
+                    return Err(at(format!("the finding {id} is listed twice")));
+                }
+                findings.push((
+                    id.to_string(),
+                    blocking,
+                    disposition.to_string(),
+                    path.to_string(),
+                    what.to_string(),
+                ));
+            }
+        }
+    }
+    Ok(Review {
+        reviewer,
+        reviewer_model,
+        dispatch_head,
+        accept,
+        predictions,
+        attempts,
+        findings,
+    })
+}
+
+/// The rules a review is held to against its claim and the dispatch:
+/// independence, coverage of the predictions, and what an accept needs.
+fn judge(review: &Review, claim: &Claim, head: Digest32, merge: &str) -> Result<(), String> {
+    if review.dispatch_head != head {
+        return Err(format!(
+            "the review is of the dispatch {}, and this dispatch's head is {head}",
+            review.dispatch_head
+        ));
+    }
+    if claim.authors().contains(&review.reviewer) {
+        return Err(format!(
+            "self-approval refused: the reviewer {} is an author of this work ({})",
+            review.reviewer,
+            claim.authors().join(", ")
+        ));
+    }
+    if let Some(m) = &review.reviewer_model {
+        if claim.models.contains(m) {
+            return Err(format!(
+                "self-approval refused: the reviewer's model {m} is a model that built this work"
+            ));
+        }
+    }
+    for p in &claim.governed.predictions {
+        if !review.predictions.iter().any(|(id, _, _)| id == &p.id) {
+            return Err(format!(
+                "the review does not decide the prediction {}",
+                p.id
+            ));
+        }
+    }
+    for (id, _, _) in &review.predictions {
+        if !claim.governed.predictions.iter().any(|p| &p.id == id) {
+            return Err(format!(
+                "the review decides {id}, which the preregistration does not predict"
+            ));
+        }
+    }
+    if review.accept {
+        if merge != "merged" {
+            return Err(format!(
+                "an accept needs a dispatch that merged; this one's merge is {merge}"
+            ));
+        }
+        if let Some((id, _, _)) = review
+            .predictions
+            .iter()
+            .find(|(_, o, _)| *o == Outcome::Untested)
+        {
+            return Err(format!(
+                "an accept needs every prediction decided; {id} is untested"
+            ));
+        }
+        if review.attempts.is_empty() {
+            return Err("an accept needs at least one attempt to break the work".to_string());
+        }
+        if let Some(f) = review.findings.iter().find(|f| f.1 && f.2 == "open") {
+            return Err(format!(
+                "an accept with the blocking finding {} still open",
+                f.0
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    let meta =
+        fs::symlink_metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > MAX_FILE {
+        return Err(format!(
+            "{} is {} bytes, more than {MAX_FILE}",
+            path.display(),
+            meta.len()
+        ));
+    }
+    fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+fn review_body(review: &Review, file: Digest32, evidence: &[(String, Digest32)]) -> String {
+    let ev = |p: &str| {
+        evidence
+            .iter()
+            .find(|(q, _)| q == p)
+            .map(|(_, d)| *d)
+            .unwrap_or(Digest32([0; 32]))
+    };
+    let mut b = format!(
+        "kind review\nreviewer {}\nreviewer-model {}\ndispatch-head {}\nverdict {}\nreview-file {file}\n",
+        review.reviewer,
+        review.reviewer_model.as_deref().unwrap_or("none"),
+        review.dispatch_head,
+        if review.accept { "accept" } else { "reject" }
+    );
+    for (id, o, p) in &review.predictions {
+        b.push_str(&format!("prediction {id} {} {}\n", o.word(), ev(p)));
+    }
+    for (p, _) in &review.attempts {
+        b.push_str(&format!("attempt {}\n", ev(p)));
+    }
+    for (id, blocking, d, p, _) in &review.findings {
+        b.push_str(&format!(
+            "finding {id} {} {d} {}\n",
+            if *blocking { "blocking" } else { "minor" },
+            ev(p)
+        ));
+    }
+    b.pop();
+    b
+}
+
+pub(crate) fn evidence_paths(r: &Review) -> Vec<&str> {
+    let mut v: Vec<&str> = r
+        .predictions
+        .iter()
+        .map(|(_, _, p)| p.as_str())
+        .chain(r.attempts.iter().map(|(p, _)| p.as_str()))
+        .chain(r.findings.iter().map(|f| f.3.as_str()))
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// The record's claim and dispatched entries, checked against OUT.
+fn claim_and_dispatch(out: &Path, bodies: &[String]) -> Result<(Claim, Digest32, String), String> {
+    let claim = stored_claim(out, &bodies[0])?;
+    let Some(d) = bodies.get(1) else {
+        return Err(
+            "the governed dispatch did not finish: the record ends at its claim".to_string(),
+        );
+    };
+    if kind(d)? != "dispatched" {
+        return Err("the governed record's second entry is not the dispatch".to_string());
+    }
+    let head = digest_from_hex(one(d, "dispatch-head")?)
+        .ok_or_else(|| "the dispatched entry's head is not a digest".to_string())?;
+    let l = landing(out)?;
+    if l.head != head {
+        return Err(format!(
+            "the dispatch's head is {}, and the governed record names {head}",
+            l.head
+        ));
+    }
+    let merge = one(d, "merge")?.to_string();
+    if merge != l.merge {
+        return Err(format!(
+            "the dispatch's merge is {}, and the governed record says {merge}",
+            l.merge
+        ));
+    }
+    let merged = match &l.merged {
+        Some(m) => m.digest().to_string(),
+        None => "none".to_string(),
+    };
+    if one(d, "merged")? != merged {
+        return Err("the governed record's merged digest is not the dispatch's".to_string());
+    }
+    Ok((claim, head, merge))
+}
+
+/// `govern review OUT FILE`: the challenge, held to [`judge`], recorded
+/// with the review file and its evidence copied in by digest.
+pub fn review(out: &Path, file: &Path) -> Result<String, String> {
+    let bodies = read_bodies(out)?;
+    let (claim, head, merge) = claim_and_dispatch(out, &bodies)?;
+    if bodies[2..]
+        .iter()
+        .any(|b| kind(b).is_ok_and(|k| k != "review"))
+    {
+        return Err("the work is already integrated; a review now changes nothing".to_string());
+    }
+    let bytes = read_bounded(file)?;
+    let text =
+        String::from_utf8(bytes.clone()).map_err(|_| format!("{} is not UTF-8", file.display()))?;
+    let r = parse_review(&text)?;
+    judge(&r, &claim, head, &merge)?;
+    let base = file.parent().unwrap_or(Path::new("."));
+    let mut evidence = Vec::new();
+    for p in evidence_paths(&r) {
+        let b = read_bounded(&base.join(p)).map_err(|e| format!("the evidence {p}: {e}"))?;
+        let d = sha256(&b);
+        write_durable(&gdir(out).join("evidence").join(d.to_string()), &b)?;
+        evidence.push((p.to_string(), d));
+    }
+    let fd = sha256(&bytes);
+    write_durable(&gdir(out).join("reviews").join(fd.to_string()), &bytes)?;
+    let n = bodies.len() + 1;
+    let gh = append(out, review_body(&r, fd, &evidence))?;
+    Ok(format!(
+        "review recorded: entry {n}, {} by {}, governed head {gh}\n",
+        if r.accept { "accept" } else { "reject" },
+        r.reviewer
+    ))
+}
+
+/// Re-reads a recorded review: its stored file and evidence, by digest.
+fn stored_review(out: &Path, body: &str) -> Result<Review, String> {
+    let fd = digest_from_hex(one(body, "review-file")?)
+        .ok_or_else(|| "a review entry's review-file is not a digest".to_string())?;
+    let bytes = read_bounded(&gdir(out).join("reviews").join(fd.to_string()))?;
+    if sha256(&bytes) != fd {
+        return Err(format!(
+            "the stored review {fd} is not the bytes it is named by"
+        ));
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|_| format!("the stored review {fd} is not UTF-8"))?;
+    let r = parse_review(&text)?;
+    let mut evidence = Vec::new();
+    for p in evidence_paths(&r) {
+        // The entry binds each evidence file's digest; find it by path.
+        evidence.push((p.to_string(), Digest32([0; 32])));
+    }
+    // Rebuild the body with each path's digest read from the entry.
+    let lines_ev: Vec<Digest32> = body
+        .lines()
+        .filter(|l| {
+            l.starts_with("prediction ") || l.starts_with("attempt ") || l.starts_with("finding ")
+        })
+        .map(|l| digest_from_hex(l.rsplit(' ').next().unwrap_or("")).unwrap_or(Digest32([0; 32])))
+        .collect();
+    let mut i = 0;
+    let mut bind = |p: &str, d: Digest32| {
+        if let Some(e) = evidence.iter_mut().find(|(q, _)| q == p) {
+            e.1 = d;
+        }
+    };
+    for (_, _, p) in &r.predictions {
+        bind(p, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
+        i += 1;
+    }
+    for (p, _) in &r.attempts {
+        bind(p, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
+        i += 1;
+    }
+    for f in &r.findings {
+        bind(&f.3, lines_ev.get(i).copied().unwrap_or(Digest32([0; 32])));
+        i += 1;
+    }
+    if review_body(&r, fd, &evidence) != body {
+        return Err(format!(
+            "the review entry is not the stored review {fd} (or the same evidence path is bound to two digests)"
+        ));
+    }
+    for (p, d) in &evidence {
+        let b = read_bounded(&gdir(out).join("evidence").join(d.to_string()))
+            .map_err(|e| format!("the evidence {p}: {e}"))?;
+        if sha256(&b) != *d {
+            return Err(format!(
+                "the stored evidence {p} ({d}) is not the bytes it is named by"
+            ));
+        }
+    }
+    Ok(r)
+}
+
+// ---------------------------------------------------------------- integrate
+
+/// The accepted review an integration rests on: the last review entry
+/// before any integration entry, which must be an accept.
+fn authorizing(
+    out: &Path,
+    bodies: &[String],
+    claim: &Claim,
+    head: Digest32,
+    merge: &str,
+) -> Result<usize, String> {
+    let reviews: Vec<usize> = (2..bodies.len())
+        .filter(|&i| kind(&bodies[i]).is_ok_and(|k| k == "review"))
+        .collect();
+    let Some(&last) = reviews.last() else {
+        return Err(
+            "no independent review is recorded: integration needs an accept from a reviewer who is not an author (om-loop govern review)"
+                .to_string(),
+        );
+    };
+    let r = stored_review(out, &bodies[last])?;
+    judge(&r, claim, head, merge)?;
+    if !r.accept {
+        return Err(format!(
+            "the latest review (entry {}) by {} rejects the work",
+            last + 1,
+            r.reviewer
+        ));
+    }
+    Ok(last)
+}
+
+fn apply(
+    out: &Path,
+    into: &Path,
+    base: &om_harness::agent::slice::Manifest,
+    merged: &om_harness::agent::slice::Manifest,
+) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let rel = |p: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(p));
+    for e in &base.entries {
+        if merged.get(&e.path).is_none() {
+            let t = into.join(rel(&e.path));
+            match fs::remove_file(&t) {
+                Ok(()) => {}
+                // Removed by an integration that was interrupted.
+                Err(x) if x.kind() == std::io::ErrorKind::NotFound => {}
+                Err(x) => return Err(format!("cannot remove {}: {x}", t.display())),
+            }
+        }
+    }
+    for e in &merged.entries {
+        if base.get(&e.path).map(|b| b.key) == Some(e.key) {
+            continue;
+        }
+        let from = out.join("merged").join(rel(&e.path));
+        let to = into.join(rel(&e.path));
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|x| format!("cannot create {}: {x}", parent.display()))?;
+        }
+        let bytes = fs::read(&from).map_err(|x| format!("cannot read {}: {x}", from.display()))?;
+        if sha256(&bytes) != e.content {
+            return Err(format!("{} is not the merged bytes", from.display()));
+        }
+        fs::write(&to, &bytes).map_err(|x| format!("cannot write {}: {x}", to.display()))?;
+        let mode = fs::metadata(&from)
+            .map_err(|x| format!("cannot read {}: {x}", from.display()))?
+            .permissions();
+        fs::set_permissions(&to, mode)
+            .map_err(|x| format!("cannot set the permissions of {}: {x}", to.display()))?;
+    }
+    Ok(())
+}
+
+/// Whether `live` is a partial application of `base` -> `merged`: each of
+/// its paths is in one of them with that tree's bytes, and each path both
+/// trees hold is still there.
+fn between(
+    live: &om_harness::agent::slice::Manifest,
+    base: &om_harness::agent::slice::Manifest,
+    merged: &om_harness::agent::slice::Manifest,
+) -> bool {
+    let known = live.entries.iter().all(|e| {
+        base.get(&e.path).map(|b| b.key) == Some(e.key)
+            || merged.get(&e.path).map(|m| m.key) == Some(e.key)
+    });
+    let kept = base
+        .entries
+        .iter()
+        .filter(|b| merged.get(&b.path).is_some())
+        .all(|b| live.get(&b.path).is_some());
+    known && kept
+}
+
+/// `govern integrate OUT --into DIR`: the reviewed merge, written into DIR
+/// only on an independent accept of the recorded head, and only onto the
+/// dispatch's base.
+pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {
+    let bodies = read_bodies(out)?;
+    let (claim, head, merge) = claim_and_dispatch(out, &bodies)?;
+    if bodies
+        .last()
+        .is_some_and(|b| kind(b).is_ok_and(|k| k == "integrated"))
+    {
+        return Err("this work is already integrated".to_string());
+    }
+    let l = landing(out)?;
+    let merged = l
+        .merged
+        .as_ref()
+        .ok_or_else(|| format!("the dispatch did not merge ({})", l.merge))?;
+    let pending = bodies
+        .last()
+        .is_some_and(|b| kind(b).is_ok_and(|k| k == "integrating"));
+    let review_at = if pending {
+        let b = bodies.last().map(String::as_str).unwrap_or("");
+        let n: usize = one(b, "review")?
+            .parse()
+            .map_err(|_| "the integrating entry's review is not a number".to_string())?;
+        if authorizing(out, &bodies[..bodies.len() - 1], &claim, head, &merge)? + 1 != n {
+            return Err(
+                "the integrating entry does not name the latest accepted review".to_string(),
+            );
+        }
+        n - 1
+    } else {
+        authorizing(out, &bodies, &claim, head, &merge)?
+    };
+    let live = l.live(into)?;
+    let resumed = if pending && between(&live, &l.base, merged) {
+        // An interrupted integration: every file is its base or its merged
+        // version, so finishing the same writes is safe.
+        apply(out, into, &l.base, merged)?;
+        true
+    } else if live.digest() == l.base.digest() {
+        if !pending {
+            append(
+                out,
+                format!(
+                    "kind integrating\nreview {}\nbase {}\nmerged {}",
+                    review_at + 1,
+                    l.base.digest(),
+                    merged.digest()
+                ),
+            )?;
+        }
+        apply(out, into, &l.base, merged)?;
+        false
+    } else {
+        return Err(format!(
+            "{} is not the dispatch's base (its manifest is {}, the base {}){}; nothing was written",
+            into.display(),
+            live.digest(),
+            l.base.digest(),
+            if pending { ", nor the merge" } else { "" }
+        ));
+    };
+    let after = l.live(into)?;
+    if after.digest() != merged.digest() {
+        return Err(format!(
+            "after integration {} is {}, not the merge {}",
+            into.display(),
+            after.digest(),
+            merged.digest()
+        ));
+    }
+    let gh = append(
+        out,
+        format!(
+            "kind integrated\nreview {}\ntree {}",
+            review_at + 1,
+            after.digest()
+        ),
+    )?;
+    Ok(format!(
+        "integrated{}: {} is the merge {}, on the accept in entry {}; governed head {gh}\n",
+        if resumed {
+            " (finished an interrupted integration)"
+        } else {
+            ""
+        },
+        into.display(),
+        after.digest(),
+        review_at + 1
+    ))
+}
+
+// ---------------------------------------------------------------- verify
+
+/// What `govern verify` found.
+#[derive(Clone, Debug)]
+pub struct Verified {
+    pub head: Digest32,
+    pub prereg: String,
+    pub predictions: usize,
+    pub dispatched: bool,
+    pub reviews: Vec<(String, bool)>,
+    pub integrated: bool,
+}
+
+/// Proves a governed dispatch again (module docs). With `root`, the block is
+/// also still frozen there with the claimed digest.
+pub fn verify_governed(out: &Path, root: Option<&Path>) -> Result<Verified, String> {
+    let bodies = read_bodies(out)?;
+    let text = fs::read(gdir(out).join("govern.record")).map_err(|e| e.to_string())?;
+    let (_, head) = parse_record(&text)?;
+    let claim = stored_claim(out, &bodies[0])?;
+    if let Some(root) = root {
+        let (block, _) = frozen_block(root, &claim.id)?;
+        if block != claim.block {
+            return Err(format!(
+                "the preregistration {} at {} is not the block this run claimed",
+                claim.id,
+                root.display()
+            ));
+        }
+    }
+    let mut v = Verified {
+        head,
+        prereg: claim.id.clone(),
+        predictions: claim.governed.predictions.len(),
+        dispatched: false,
+        reviews: Vec::new(),
+        integrated: false,
+    };
+    if bodies.len() == 1 {
+        return Ok(v);
+    }
+    let (claim, dhead, merge) = claim_and_dispatch(out, &bodies)?;
+    v.dispatched = true;
+    let mut i = 2;
+    while i < bodies.len() {
+        let k = kind(&bodies[i])?;
+        match k {
+            "review" => {
+                let r = stored_review(out, &bodies[i])
+                    .map_err(|e| format!("entry {}: {e}", i + 1))?;
+                judge(&r, &claim, dhead, &merge).map_err(|e| format!("entry {}: {e}", i + 1))?;
+                v.reviews.push((r.reviewer, r.accept));
+            }
+            "integrating" => {
+                let n: usize = one(&bodies[i], "review")?
+                    .parse()
+                    .map_err(|_| format!("entry {}: its review is not a number", i + 1))?;
+                if authorizing(out, &bodies[..i], &claim, dhead, &merge)? + 1 != n {
+                    return Err(format!(
+                        "entry {}: the integration does not rest on the latest accepted review",
+                        i + 1
+                    ));
+                }
+                let next = bodies.get(i + 1);
+                if let Some(b) = next {
+                    if kind(b)? != "integrated" || one(b, "review")? != n.to_string() {
+                        return Err(format!(
+                            "entry {}: an integrating entry is followed by something other than its integrated entry",
+                            i + 1
+                        ));
+                    }
+                    let l = landing(out)?;
+                    let merged = l.merged.as_ref().map(|m| m.digest().to_string());
+                    if Some(one(b, "tree")?.to_string()) != merged {
+                        return Err(format!("entry {}: the integrated tree is not the merge", i + 2));
+                    }
+                    if i + 2 != bodies.len() {
+                        return Err("the governed record goes on after the integration".to_string());
+                    }
+                    v.integrated = true;
+                    i += 1;
+                }
+            }
+            other => {
+                return Err(format!(
+                    "entry {}: the governed record holds a {other} entry where a review or an integration belongs",
+                    i + 1
+                ))
+            }
+        }
+        i += 1;
+    }
+    Ok(v)
+}
+
+// ---------------------------------------------------------------- command
+
+fn usage(why: &str) -> ExitCode {
+    eprintln!("om-loop govern: {why}");
+    eprintln!(
+        "usage: om-loop govern check --root DIR ID\n       om-loop govern review OUT FILE\n       om-loop govern integrate OUT --into DIR\n       om-loop govern verify OUT [--root DIR]"
+    );
+    ExitCode::from(2)
+}
+
+fn finish(r: Result<String, String>, what: &str) -> ExitCode {
+    match r {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("om-loop govern {what}: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `om-loop govern ...`.
+pub fn govern_command(args: &[String]) -> ExitCode {
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    match a.as_slice() {
+        ["check", "--root", root, id] => finish(
+            frozen_block(Path::new(root), id).map(|(block, g)| {
+                let mut s = format!(
+                    "{id} is frozen and governed: block {}, {} predictions\n",
+                    sha256(block.as_bytes()),
+                    g.predictions.len()
+                );
+                for p in &g.predictions {
+                    s.push_str(&format!(
+                        "{} {} | falsified if {}\n",
+                        p.id, p.prediction, p.falsified_if
+                    ));
+                }
+                s
+            }),
+            "check",
+        ),
+        ["review", out, file] => finish(review(Path::new(out), Path::new(file)), "review"),
+        ["integrate", out, "--into", dir] => {
+            finish(integrate(Path::new(out), Path::new(dir)), "integrate")
+        }
+        ["verify", out] | ["verify", out, "--root", _] => {
+            let root = a.get(3).map(Path::new);
+            finish(
+                verify_governed(Path::new(out), root).map(|v| {
+                    let mut s = format!(
+                        "governed record verified: head {} prereg {} ({} predictions)\n",
+                        v.head, v.prereg, v.predictions
+                    );
+                    s.push_str(if v.dispatched {
+                        "dispatch: verified against the recorded head\n"
+                    } else {
+                        "dispatch: not finished (the record ends at its claim)\n"
+                    });
+                    for (who, accept) in &v.reviews {
+                        s.push_str(&format!(
+                            "review: {} by {who}\n",
+                            if *accept { "accept" } else { "reject" }
+                        ));
+                    }
+                    s.push_str(if v.integrated {
+                        "integrated: yes\n"
+                    } else {
+                        "integrated: no\n"
+                    });
+                    s
+                }),
+                "verify",
+            )
+        }
+        _ => usage("unknown form"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BLOCK: &str = "\n**Design.** Two slices raise a() and b().\n\n**Predictions.**\n\n| Id | Prediction | Falsified if |\n|---|---|---|\n| P1 | a() returns 10 | a() returns anything else |\n| P2 | b() returns 20 | b() returns anything else |\n\nText after the table.\n";
+
+    #[test]
+    fn a_governed_block_is_read_and_each_missing_part_is_named() {
+        let g = parse_governed_block(BLOCK).unwrap();
+        assert_eq!(g.design, "Two slices raise a() and b().");
+        assert_eq!(g.predictions.len(), 2);
+        assert_eq!(g.predictions[1].falsified_if, "b() returns anything else");
+        let cases: [(&str, &str); 6] = [
+            ("**Design.** Two", "no line starting **Design.**"),
+            ("**Predictions.**", "no **Predictions.** line"),
+            ("| Id | Prediction | Falsified if |", "must start"),
+            ("|---|---|---|", "no `|---|---|---|` line"),
+            ("| P2 | b() returns 20 | b() returns anything else |", "P2"),
+            ("b() returns anything else |", "three cells"),
+        ];
+        for (cut, want) in cases {
+            let broken = match cut {
+                "| P2 | b() returns 20 | b() returns anything else |" => {
+                    BLOCK.replace("| P2 |", "| P1 |")
+                }
+                "b() returns anything else |" => {
+                    BLOCK.replace("| b() returns anything else |", "|")
+                }
+                c => BLOCK.replacen(c, "", 1),
+            };
+            let e = parse_governed_block(&broken).unwrap_err();
+            assert!(
+                e.contains(want) || (want == "P2" && e.contains("listed twice")),
+                "cutting {cut:?}: {e}"
+            );
+        }
+        let empty_falsifier = BLOCK.replace("| a() returns anything else |", "|  |");
+        assert!(parse_governed_block(&empty_falsifier)
+            .unwrap_err()
+            .contains("nothing would falsify"));
+    }
+
+    fn review_text(reviewer: &str, verdict: &str, p2: &str) -> String {
+        format!(
+            "{REVIEW_HEADER}\nreviewer {reviewer}\nreviewer-model other-model\ndispatch-head {}\nverdict {verdict}\nprediction P1 held ev/p1.txt\nprediction P2 {p2} ev/p2.txt\nattempt ev/try.txt ran the tests on the merge\nfinding F1 blocking fixed ev/f1.txt the ledger line was missing\n",
+            Digest32([7; 32])
+        )
+    }
+
+    fn claim() -> Claim {
+        Claim {
+            id: "PR-X-1".into(),
+            block: BLOCK.into(),
+            governed: parse_governed_block(BLOCK).unwrap(),
+            author: "builder".into(),
+            models: vec!["peer-model".into()],
+            agents: vec!["slice:packet-a".into()],
+        }
+    }
+
+    #[test]
+    fn the_review_rules_refuse_self_approval_and_an_unfinished_accept() {
+        let head = Digest32([7; 32]);
+        let ok = parse_review(&review_text("challenger", "accept", "failed")).unwrap();
+        judge(&ok, &claim(), head, "merged").unwrap();
+        for who in ["builder", "slice:packet-a"] {
+            let r = parse_review(&review_text(who, "accept", "held")).unwrap();
+            let e = judge(&r, &claim(), head, "merged").unwrap_err();
+            assert!(e.starts_with("self-approval refused"), "{e}");
+        }
+        let same_model = parse_review(
+            &review_text("challenger", "accept", "held").replace("other-model", "peer-model"),
+        )
+        .unwrap();
+        assert!(judge(&same_model, &claim(), head, "merged")
+            .unwrap_err()
+            .contains("model that built"));
+        let untested = parse_review(&review_text("challenger", "accept", "untested")).unwrap();
+        assert!(judge(&untested, &claim(), head, "merged")
+            .unwrap_err()
+            .contains("P2 is untested"));
+        // A reject may leave a prediction untested.
+        let reject = parse_review(&review_text("challenger", "reject", "untested")).unwrap();
+        judge(&reject, &claim(), head, "refused").unwrap();
+        let open = parse_review(
+            &review_text("challenger", "accept", "held").replace("blocking fixed", "blocking open"),
+        )
+        .unwrap();
+        assert!(judge(&open, &claim(), head, "merged")
+            .unwrap_err()
+            .contains("F1 still open"));
+        let no_attempt = parse_review(
+            &review_text("challenger", "accept", "held")
+                .replace("attempt ev/try.txt ran the tests on the merge\n", ""),
+        )
+        .unwrap();
+        assert!(judge(&no_attempt, &claim(), head, "merged")
+            .unwrap_err()
+            .contains("attempt"));
+        assert!(judge(&ok, &claim(), Digest32([8; 32]), "merged")
+            .unwrap_err()
+            .contains("is of the dispatch"));
+        assert!(judge(&ok, &claim(), head, "refused")
+            .unwrap_err()
+            .contains("merged"));
+        let missing = parse_review(
+            &review_text("challenger", "reject", "held")
+                .replace("prediction P2 held ev/p2.txt\n", ""),
+        )
+        .unwrap();
+        assert!(judge(&missing, &claim(), head, "merged")
+            .unwrap_err()
+            .contains("does not decide the prediction P2"));
+    }
+
+    #[test]
+    fn a_review_file_is_parsed_strictly() {
+        let good = review_text("challenger", "accept", "held");
+        assert!(parse_review(&good).is_ok());
+        for (from, to, want) in [
+            ("ev/p1.txt", "../p1.txt", "plain names"),
+            ("ev/p1.txt", "/etc/passwd", "plain names"),
+            ("verdict accept", "verdict maybe", "accept or reject"),
+            (
+                "held ev/p1.txt",
+                "sure ev/p1.txt",
+                "held, failed or untested",
+            ),
+            ("blocking fixed", "blocking ignored", "open, fixed"),
+        ] {
+            let e = parse_review(&good.replace(from, to)).unwrap_err();
+            assert!(e.contains(want), "{from}->{to}: {e}");
+        }
+        let swapped = good.replace(
+            "attempt ev/try.txt ran the tests on the merge\nfinding F1 blocking fixed ev/f1.txt the ledger line was missing\n",
+            "finding F1 blocking fixed ev/f1.txt the ledger line was missing\nattempt ev/try.txt ran the tests on the merge\n",
+        );
+        assert!(parse_review(&swapped)
+            .unwrap_err()
+            .contains("then attempts"));
+    }
+}

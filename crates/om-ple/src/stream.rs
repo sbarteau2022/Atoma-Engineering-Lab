@@ -14,9 +14,9 @@
 //! call with no name) is a failure of the endpoint, to be asked again: never
 //! a reply.
 
+use om_harness::ir::harness_loop::{ModelFailureKind, MAX_CALL_ARGUMENT_BYTES, MAX_REPLY_CALLS};
 use om_harness::ModelError;
-use om_harness_mcp::json::{self, Node, Value};
-use om_ir::harness_loop::{ModelFailureKind, MAX_CALL_ARGUMENT_BYTES, MAX_REPLY_CALLS};
+use om_json::{Node, Value};
 
 /// The payload of every `data` event of an SSE body, in order.
 pub fn events(body: &[u8]) -> Vec<Vec<u8>> {
@@ -83,7 +83,7 @@ impl Held {
     pub fn write(&self, out: &mut Vec<u8>) {
         match self {
             Held::Raw(bytes) => out.extend_from_slice(bytes),
-            Held::Text(s) => json::write_string(out, s),
+            Held::Text(s) => om_json::write_string(out, s),
             Held::List(items) => {
                 out.push(b'[');
                 for (i, item) in items.iter().enumerate() {
@@ -100,7 +100,7 @@ impl Held {
                     if i > 0 {
                         out.push(b',');
                     }
-                    json::write_string(out, key);
+                    om_json::write_string(out, key);
                     out.push(b':');
                     value.write(out);
                 }
@@ -239,7 +239,7 @@ impl Call {
     fn is_done_before(&self, name: &str) -> bool {
         !self.name.is_empty()
             && (name != self.name
-                || json::parse(self.arguments.as_bytes()).is_ok_and(|n| n.is_object()))
+                || om_json::parse(self.arguments.as_bytes()).is_ok_and(|n| n.is_object()))
     }
 }
 
@@ -509,10 +509,10 @@ pub fn assemble(
         if chunk == b"[DONE]" {
             break;
         }
-        let root = json::parse(&chunk).map_err(|e| {
+        let root = om_json::parse(&chunk).map_err(|e| {
             broken(format!(
                 "a chunk is not strict JSON ({e}, seen={})",
-                json::excerpt(&chunk, e.offset)
+                om_json::excerpt(&chunk, e.offset)
             ))
         })?;
         reply.add(&chunk, &root)?;

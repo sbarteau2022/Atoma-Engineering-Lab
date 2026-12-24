@@ -26,7 +26,7 @@
 //! tokens that followed it: a fixed operator count, or as many as the match
 //! is long, at most the core's cap (16 or fewer).
 //!
-//! The proposal is typed (`om_ir::proposal::Proposal`, kind `Lookup`) and
+//! The proposal is typed (`om_regulator::ir::proposal::Proposal`, kind `Lookup`) and
 //! bound to the attached model's identity digest, to the chain hash of the
 //! prefix the lane saw, to the regulator's policy digest and to the step.
 //! The regulator judges it against the state the core hands the rule (a
@@ -58,13 +58,17 @@
 //! is per sequence on the CPU, outside the engine's step.
 
 use crate::policy::{acting_gate, cost, refuse, RegulatedPolicy, Shared};
-use om_ir::harness::Digest32;
-use om_ir::proposal::{Proposal, ProposalBinding, ProposalFields, ProposalKind, ProposalVerdict};
-use om_ir::regulator::{
-    Calibration, DecisionPoint, EventBody, ObservationSource, PlanAction, ProposerKey, SeqId,
-    Subject, MAX_DRAFTS, Q32_31,
-};
+use om_ir::digest::hex;
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
 use om_ir::OmError;
+use om_regulator::ir::proposal::{
+    Proposal, ProposalBinding, ProposalFields, ProposalKind, ProposalVerdict,
+};
+use om_regulator::ir::regulator::{
+    Calibration, DecisionPoint, EventBody, ObservationSource, PlanAction, ProposerKey, SeqId,
+    Subject, MAX_DRAFTS,
+};
 use om_regulator::proposal::{lane_key, proposal_digest};
 use om_regulator::RegulatorLog;
 use om_sched::abi::pages_needed;
@@ -112,14 +116,10 @@ impl std::fmt::Debug for RecallLane {
         write!(
             f,
             "Recall(store={}, rule={})",
-            hex32(&self.store.digest()),
+            hex(&self.store.digest()),
             self.rule.name()
         )
     }
-}
-
-fn hex32(d: &[u8; 32]) -> String {
-    d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Where a lane's drafts come from.
@@ -212,7 +212,7 @@ impl DraftLane {
                  Hold and Miss draft nothing; \
                  the proposal is bound to the model identity, the prefix chain hash, the regulator policy and the step, \
                  and only a proposal the regulator admits is planned",
-                hex32(&r.store.digest()),
+                hex(&r.store.digest()),
                 p.dims,
                 p.window,
                 p.degree,
@@ -1524,7 +1524,7 @@ mod tests {
         let r = lane(&a, Rule::Torus).rules();
         assert!(
             r.starts_with("lane R (recall)")
-                && r.contains(&hex32(&a.digest()))
+                && r.contains(&hex(&a.digest()))
                 && r.contains("rule torus"),
             "{r}"
         );
@@ -1614,7 +1614,7 @@ mod tests {
             reg: crate::policy::RegSide::live(policy),
             know: crate::policy::Knowledge::new(),
             fault: None,
-            backend: om_ir::substrate::Backend::Reference,
+            backend: om_engine_ir::substrate::Backend::Reference,
             lane: Some(LaneState::new(
                 lane.clone(),
                 digest(1),
@@ -1669,7 +1669,7 @@ mod tests {
         assert_eq!(policy.draft(&v), Vec::<u32>::new());
         assert_eq!(
             last_verdict(&shared),
-            ProposalVerdict::Refused(om_ir::proposal::ProposalRefusal::Prefix)
+            ProposalVerdict::Refused(om_regulator::ir::proposal::ProposalRefusal::Prefix)
         );
         assert!(shared.borrow().fault.is_none());
     }
@@ -1681,7 +1681,7 @@ mod tests {
     /// the same belief; Acting refuses the uncalibrated `β` by name.
     #[test]
     fn with_beta_the_draft_length_is_an_expected_free_energy_decision() {
-        use om_ir::regulator::{DecisionPoint, PlanAction};
+        use om_regulator::ir::regulator::{DecisionPoint, PlanAction};
         let block: Vec<u32> = (1..=12).collect();
         let t: Vec<u32> = [&block[..], &block[..], &block[..3]].concat();
         let chain = core_chain(&t, 4, b"s");
@@ -1743,7 +1743,7 @@ mod tests {
         let bytes = log.receipts().last().unwrap().body().encode();
         assert_eq!(
             u16::from_le_bytes([bytes[20], bytes[21]]),
-            om_ir::regulator::RECEIPT_VERSION_V4,
+            om_regulator::ir::regulator::RECEIPT_VERSION_V4,
             "a decision that carries E[N] is a version-4 receipt"
         );
         assert_eq!(d.options()[1].cost().info_gain, Some(Q32_31::ZERO));
@@ -1771,7 +1771,7 @@ mod tests {
     /// proposal, Acting plans the cut. On a healthy key nothing is asked.
     #[test]
     fn a_throttled_lane_draft_is_cut_to_the_cap_in_acting_and_recorded_in_shadow() {
-        use om_ir::regulator::{DecisionPoint, PlanAction, Subject};
+        use om_regulator::ir::regulator::{DecisionPoint, PlanAction, Subject};
         // A twelve-token block twice and its first three again: the lane
         // proposes the long continuation of the earlier occurrence.
         let block: Vec<u32> = (1..=12).collect();
@@ -2163,7 +2163,7 @@ mod tests {
     // ------------------------------------------- rebuild: planted faults
 
     use crate::config::{regulator_policy, unit_weights};
-    use om_ir::regulator::{Mode, VerifierReceipt, VerifierVerdict};
+    use om_regulator::ir::regulator::{Mode, VerifierReceipt, VerifierVerdict};
     use om_regulator::{policy_digest, Regulator};
 
     const SEQ: SeqId = SeqId(3);
@@ -2282,8 +2282,12 @@ mod tests {
         let (mut reg, mut log, lane) = admitted();
         propose(&mut reg, &mut log, lane, 2);
         log.append(
-            reg.skip(SEQ, lane, om_ir::regulator::SkipReason::EngineError)
-                .unwrap(),
+            reg.skip(
+                SEQ,
+                lane,
+                om_regulator::ir::regulator::SkipReason::EngineError,
+            )
+            .unwrap(),
         )
         .unwrap();
         log.append(reg.release(SEQ).unwrap()).unwrap();
@@ -2309,8 +2313,8 @@ mod record_faults {
     use super::common::{prompt, request, Fixture};
     use crate::map::{engine_plan, engine_plan_with_drafts, AdmittedDrafts};
     use crate::record::Recorder;
+    use om_engine_ir::model::Dtype;
     use om_engine_sys::engine::{Engine, PageId, PoolConfig, StepReport};
-    use om_ir::model::Dtype;
     use om_sched::abi::{PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
     use om_sched::determinism::Mode as DetMode;
 
@@ -2362,8 +2366,8 @@ mod record_faults {
         use crate::config::{lane_regulator_policy, unit_weights, DriveConfig};
         use crate::pipeline::{build_engine, Pipeline};
         use crate::policy::RegSide;
-        use om_ir::regulator::Mode;
-        use om_ir::substrate::Backend;
+        use om_engine_ir::substrate::Backend;
+        use om_regulator::ir::regulator::Mode;
         let f = Fixture::new(false);
         let cfg = DriveConfig {
             sched: super::common::sched_config(&f, super::common::Shape::small()),
@@ -2373,6 +2377,8 @@ mod record_faults {
             length_history: crate::LengthHistory::Withheld,
             sched_policy: crate::SchedPolicy::FcfsLazyLru,
             step_cost: crate::StepCost::Reported,
+            width_seeds: None,
+            activation: None,
         };
         let spec = crate::EngineSpec {
             model: f.spec.model.clone(),
@@ -2548,9 +2554,9 @@ mod open_faults {
     use crate::config::{lane_regulator_policy, unit_weights, DriveConfig};
     use crate::pipeline::{build_engine, served_depth, ForwardEnv, Pipeline, ServedDepth};
     use crate::policy::RegSide;
-    use om_ir::model::Dtype;
-    use om_ir::regulator::Mode;
-    use om_ir::substrate::Backend;
+    use om_engine_ir::model::Dtype;
+    use om_engine_ir::substrate::Backend;
+    use om_regulator::ir::regulator::Mode;
     use om_sched::NoAhead;
 
     #[test]
@@ -2566,6 +2572,8 @@ mod open_faults {
             length_history: crate::LengthHistory::Withheld,
             sched_policy: crate::SchedPolicy::FcfsLazyLru,
             step_cost: crate::StepCost::Reported,
+            width_seeds: None,
+            activation: None,
         };
         let lane = super::DraftLane {
             length: super::DraftLength::MatchLength,

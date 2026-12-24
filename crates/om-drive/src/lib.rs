@@ -30,6 +30,7 @@
 //!
 //! # Map
 //!
+//! - [`activation`]: [`activation::Activation`], what a served run ran under.
 //! - [`config`]: [`config::DriveConfig`], [`config::EngineSpec`].
 //! - [`driver`]: [`driver::Driver`], the synchronous loop.
 //! - [`front`]: [`front::Service`], the thread front: std threads and bounded
@@ -55,8 +56,13 @@
 //!   go. A step refused by the engine writes no core step receipt (the core
 //!   log has no shape for it); the engine's text for it is kept in
 //!   [`driver::Driver::failures`], at most [`MAX_FAILURES_KEPT`] of them.
-//! - **Logs are kept in memory and written at the end** ([`driver::Driver::finish`]).
-//!   A crash before it loses the run; there is no write-ahead log.
+//! - **Without a journal, logs are kept in memory and written at the end**
+//!   ([`driver::Driver::finish`]); a crash before it loses the run. With one
+//!   ([`driver::Driver::attach_journal`], [`front::SpawnOptions::journal`],
+//!   packet WAL-1) each log is appended and synced as the run goes, with a
+//!   chained checkpoint every N steps ([`journal`]); a run that dies keeps
+//!   its record up to the last checkpoint, which [`verify_unclosed`] checks.
+//!   The fsyncs' cost on the step is not measured yet.
 //! - **A chain without a key.** The heads detect edits relative to a manifest
 //!   digest the caller holds; they do not authenticate a writer.
 //! - **Measured values are not reproduced.** Engine timings are inputs to a
@@ -65,9 +71,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod activation;
 pub mod config;
 pub mod driver;
 pub mod front;
+pub mod journal;
 pub mod lane;
 pub mod ledger;
 pub mod map;
@@ -79,6 +87,7 @@ pub mod run;
 pub mod width;
 mod writer;
 
+pub use activation::{Activation, ActivationEntry};
 pub use config::{
     lane_regulator_policy, regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor,
     LengthHistory, MlxSource, SchedPolicy, StepCost,
@@ -86,7 +95,11 @@ pub use config::{
 pub use driver::{
     DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,
 };
-pub use front::{Service, ServiceHandle, ShutdownEnd, SubmitError, SubmitSpec, TokenStream};
+pub use front::{
+    Service, ServiceHandle, ShutdownEnd, SpawnOptions, SubmitError, SubmitSpec, TokenStream,
+};
 pub use lane::{DraftLane, DraftLength, DraftSource, LaneTables, RecallLane};
 pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};
-pub use run::{verify_run, RunHeads, RunManifest, RunRecord, Verified};
+pub use run::{
+    verify_run, verify_unclosed, RunHeads, RunManifest, RunRecord, Verified, VerifiedUnclosed,
+};

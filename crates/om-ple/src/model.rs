@@ -25,14 +25,13 @@ use crate::egress::{Egress, Proxies};
 use crate::session::Session;
 use crate::stream::{assemble, Fields, Held, Kept};
 use crate::tools::{image_keys, Image, ImageShelf};
-use om_harness::{sha256, ModelError, ModelPort};
-use om_harness_mcp::json;
-use om_harness_model::wire;
-use om_hosted::http1::HttpError;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness::Digest32;
+use om_harness::ir::harness_loop::{
     CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
 };
+use om_harness::{sha256, ModelError, ModelPort};
+use om_harness_model::wire;
+use om_hosted::http1::HttpError;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -193,7 +192,7 @@ impl StreamPort {
             }
         }
         let mut out = b"{\"model\":".to_vec();
-        json::write_string(&mut out, &self.settings.model);
+        om_json::write_string(&mut out, &self.settings.model);
         out.extend_from_slice(b",\"messages\":");
         Held::List(messages.into_iter().map(Held::Map).collect()).write(&mut out);
         if !self.offered.is_empty() {
@@ -208,7 +207,7 @@ impl StreamPort {
         );
         if let Some(effort) = &self.settings.effort {
             out.extend_from_slice(b",\"reasoning_effort\":");
-            json::write_string(&mut out, effort);
+            om_json::write_string(&mut out, effort);
         }
         out.extend_from_slice(b",\"stream\":true,\"stream_options\":{\"include_usage\":true}}");
         Ok(out)

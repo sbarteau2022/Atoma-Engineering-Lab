@@ -1178,13 +1178,14 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
                     row: "none",
                     mlx_version: "none",
                     facts: vec![AttachFact {
-                        name: "page_tokens",
+                        name: "page_tokens".into(),
                         value: "64".to_string(),
                         source: "a source".to_string(),
                     }],
                 },
                 regulator: "off",
                 identity: String::new(),
+                activation: "ef".into(),
                 run_dir: String::new(),
                 pages: 1,
                 page_tokens: 64,
@@ -1199,6 +1200,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
                 sched_policy: "fcfs-lazy-lru",
                 ingress: 1,
                 faults: Arc::default(),
+                liveness: Default::default(),
             },
         );
         let srv = start(engine, cfg_with(small_edge().named("tiny"))).await;
@@ -1230,6 +1232,80 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
         );
         srv.shutdown().await.expect("serve result");
     }
+}
+
+/// Packet WAL-1 (audit B1 item 5): `/healthz` answered `ok` after the
+/// engine thread had died. It answers 503 with the stop reason once the
+/// engine has ended, and `/v1/engine` carries `alive` and `stopped_why`.
+/// The engine's end is read through the backend's `Liveness`; that a real
+/// fault sets it is om-drive's test
+/// (`a_service_that_faults_says_why_and_leaves_a_record_that_verifies`).
+#[tokio::test]
+async fn the_health_check_reports_an_engine_that_has_stopped() {
+    async fn get(srv: &Running, path: &str) -> (StatusCode, Bytes) {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://{}{path}", srv.addr))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let resp = client(Version::HTTP_11).request(req).await.unwrap();
+        let status = resp.status();
+        (status, resp.into_body().collect().await.unwrap().to_bytes())
+    }
+    let state: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+    let read = Arc::clone(&state);
+    let (engine, _submissions) = EngineHandle::driven_channel(
+        1,
+        BackendInfo {
+            kind: EngineKind::Reference,
+            regulator: "off",
+            identity: String::new(),
+            activation: "ef".into(),
+            run_dir: String::new(),
+            pages: 1,
+            page_tokens: 16,
+            max_running: 1,
+            max_waiting: 1,
+            token_budget: 16,
+            max_positions: None,
+            prefix: "off",
+            pipeline_depth: 1,
+            pipeline_depth_asked: 1,
+            no_step_ahead: None,
+            sched_policy: "fcfs-lazy-lru",
+            ingress: 1,
+            faults: Arc::default(),
+            liveness: om_server::engine::Liveness::from_fn(move || read.lock().unwrap().clone()),
+        },
+    );
+    let srv = start(engine, cfg_with(small_edge())).await;
+    let (status, body) = get(&srv, "/healthz").await;
+    assert_eq!((status, &body[..]), (StatusCode::OK, &b"ok\n"[..]));
+    let (_, body) = get(&srv, "/v1/engine").await;
+    let j = parse(&body);
+    assert_eq!(j["engine"]["alive"], true);
+    assert!(j["engine"]["stopped_why"].is_null());
+
+    *state.lock().unwrap() = Some("drive.fault: the driver stopped on a fault (why=\"x\")".into());
+    let (status, body) = get(&srv, "/healthz").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        std::str::from_utf8(&body).unwrap(),
+        "engine stopped: drive.fault: the driver stopped on a fault (why=\"x\")\n"
+    );
+    let (_, body) = get(&srv, "/v1/engine").await;
+    let j = parse(&body);
+    assert_eq!(j["engine"]["alive"], false);
+    assert_eq!(
+        j["engine"]["stopped_why"],
+        "drive.fault: the driver stopped on a fault (why=\"x\")"
+    );
+    srv.shutdown().await.expect("serve result");
+    // A server with no engine is as healthy as its edge: its routes fail
+    // with the hole, not the health check.
+    let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+    assert_eq!(get(&srv, "/healthz").await.0, StatusCode::OK);
+    srv.shutdown().await.expect("serve result");
 }
 
 // ---- the real files ------------------------------------------------------------------------------

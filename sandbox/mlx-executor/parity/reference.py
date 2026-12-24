@@ -415,30 +415,51 @@ def main3():
         )
     )
     mx.eval(model32.parameters())
+    import os
+
     body = []
     decided = 0
+    r32_dtype = None
     for name in g.CASES:
         ids = cases[name]
         fed = g.g2.ints(ours[name]["fed32"])
         if len(fed) != FED:
             raise SystemExit("reference: case %s does not hold 32 ids of ours" % name)
-        out32 = model32(mx.array([ids + fed]))
-        r32_dtype = str(out32.dtype)
-        r = out32[0, len(ids) - 1 :, :].astype(mx.float32)
-        mx.eval(r)
-        vocab = r.shape[1]
         body += ["case " + name, "fed32 " + " ".join(map(str, fed))]
         rows = {}
-        for kind, a in (("R32", r), ("S", fed_stepwise(model, ids, fed)), ("O", one_pass(model, ids, fed))):
-            raw, rows[kind] = as_rows(a, vocab)
-            open("%s/%s-%s.%s.f32" % (outdir, label, name, kind), "wb").write(raw)
-            body.append("%s_sha256 %s" % (kind, hashlib.sha256(raw).hexdigest()))
+        paths = {kind: "%s/%s-%s.%s.f32" % (outdir, label, name, kind) for kind in ("R32", "S", "O")}
+        # OM_REFERENCE_RESUME=1: a case whose three arms a killed run already wrote whole is read back, not run
+        # again (each case is its own passes from an empty cache, so its rows do not depend on earlier cases).
+        # Partial or missing files are run. Without the variable a run is written once, as before.
+        if os.environ.get("OM_REFERENCE_RESUME") == "1" and all(
+                os.path.exists(q) and os.path.getsize(q) % (4 * (FED + 1)) == 0 and os.path.getsize(q) > 0
+                for q in paths.values()):
+            import numpy as np
+            for kind in ("R32", "S", "O"):
+                raw = open(paths[kind], "rb").read()
+                vocab = len(raw) // (4 * (FED + 1))
+                rows[kind] = np.frombuffer(raw, dtype="<f4").reshape(FED + 1, vocab)
+                body.append("%s_sha256 %s" % (kind, hashlib.sha256(raw).hexdigest()))
+            r32_dtype = r32_dtype or "float32"
+            print("reference mlx3: case %s read back (resume)" % name, flush=True)
+        else:
+            out32 = model32(mx.array([ids + fed]))
+            r32_dtype = str(out32.dtype)
+            r = out32[0, len(ids) - 1 :, :].astype(mx.float32)
+            mx.eval(r)
+            vocab = r.shape[1]
+            for kind, a in (("R32", r), ("S", fed_stepwise(model, ids, fed)), ("O", one_pass(model, ids, fed))):
+                raw, rows[kind] = as_rows(a, vocab)
+                open(paths[kind], "wb").write(raw)
+                body.append("%s_sha256 %s" % (kind, hashlib.sha256(raw).hexdigest()))
+            del r, out32, a
+            print("reference mlx3: case %s written" % name, flush=True)
         for j in range(FED + 1):
             q, text = g.reference_pos(j, rows["R32"][j], rows["S"][j], rows["O"][j], b_max)
             body.append(text)
             decided += q["decided"]
         body.append("end")
-        del r, out32, rows, raw, a
+        del rows, raw
         mx.clear_cache()
     lines = [
         "PR-MLX-3 reference",

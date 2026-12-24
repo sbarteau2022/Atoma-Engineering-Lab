@@ -1,0 +1,384 @@
+//! `om-loop govern` and `om-loop dispatch --prereg` (packet GOVERN-1,
+//! ONE_MIND.md §8.4.36), driven as the program against the protocol peer,
+//! as the dispatch tests are. The criteria G1 to G7 of §8.4.36 are checked
+//! here, each named where it is.
+//!
+//! Provenance: written in this repository (packet GOVERN-1, 2026-12-23).
+//! No code from other repositories; every file below is written by the
+//! test.
+
+use super::common::*;
+use super::dispatch::{
+    code, decomposition, dispatch, edits, repo, s, shown, template_with, RoutedPeer, ALPHA,
+    A_SCRIPT, BRAVO, B_SCRIPT, SLICES, TASK_A, TASK_B,
+};
+use om_harness_model::govern::{parse_record, record_text, verify_governed};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const ID: &str = "PR-GOV-T";
+
+const BLOCK: &str = "\n**Design.** Two slices raise a() to ten and b() to twenty.\n\n**Predictions.**\n\n| Id | Prediction | Falsified if |\n|---|---|---|\n| P1 | the merge has a() return 10 | a() returns anything else |\n| P2 | the merge has b() return 20 | b() returns anything else |\n";
+
+fn sha_hex(bytes: &[u8]) -> String {
+    om_harness::sha256(bytes).to_string()
+}
+
+/// A preregistration root: ONE_MIND.md holding the block, and a freeze file
+/// with its digest when `frozen`.
+fn prereg_root(dir: &Path, block: &str, frozen: bool) -> PathBuf {
+    let root = dir.join("plan-root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("ONE_MIND.md"),
+        format!("# plan\n\n<!-- PREREG:{ID}:BEGIN -->{block}<!-- PREREG:{ID}:END -->\n"),
+    )
+    .unwrap();
+    let line = if frozen {
+        format!(
+            "{ID} {} 0123456789abcdef0123456789abcdef01234567 2026-12-23\n",
+            sha_hex(block.as_bytes())
+        )
+    } else {
+        "OTHER-1 0000000000000000000000000000000000000000000000000000000000000000 0123456789abcdef0123456789abcdef01234567 2026-12-23\n".to_string()
+    };
+    std::fs::write(root.join("preregistrations.freeze"), line).unwrap();
+    root
+}
+
+fn om_loop(args: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(args)
+        .output()
+        .expect("om-loop did not start")
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+/// A review file and its evidence files in `dir`.
+fn review(
+    dir: &Path,
+    name: &str,
+    who: &str,
+    model: &str,
+    head: &str,
+    verdict: &str,
+    p2: &str,
+) -> PathBuf {
+    let d = dir.join(name);
+    std::fs::create_dir_all(d.join("ev")).unwrap();
+    for (f, text) in [
+        ("p1.txt", "merged/src/a.rs returns 10\n"),
+        ("p2.txt", "merged/src/b.rs returns 20\n"),
+        (
+            "try.txt",
+            "tried: deleted the ledger line and re-ran the merge check\n",
+        ),
+        ("f1.txt", "the ledger line was missing in an early draft\n"),
+    ] {
+        std::fs::write(d.join("ev").join(f), text).unwrap();
+    }
+    let text = format!(
+        "om-govern review v1\nreviewer {who}\nreviewer-model {model}\ndispatch-head {head}\nverdict {verdict}\nprediction P1 held ev/p1.txt\nprediction P2 {p2} ev/p2.txt\nattempt ev/try.txt removed the ledger line and re-ran the merge check\nfinding F1 minor fixed ev/f1.txt the ledger line was missing in a draft\n"
+    );
+    let path = d.join("review.txt");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn head_of(out: &Path) -> String {
+    std::fs::read_to_string(out.join("dispatch.head"))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+/// G1 (no run without frozen predictions), G2 (claim before any child),
+/// G3 (no self-approval), G4 (integration only on an independent accept of
+/// the recorded head, onto the base), G5 (findings, outcomes and evidence
+/// bound in the chain and proven again), G6 (an interrupted integration is
+/// finished, never doubled).
+#[test]
+fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
+    let dir = TempDir::new("govern");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let runs = 2;
+    let peer = RoutedPeer::start(&[
+        (ALPHA, (0..runs).flat_map(|_| edits(A_SCRIPT)).collect()),
+        (BRAVO, (0..runs).flat_map(|_| edits(B_SCRIPT)).collect()),
+    ]);
+    let tpl = template_with(
+        dir.path(),
+        "run.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+        &[],
+    );
+    let gov = |r: &Path| -> Vec<String> {
+        vec![
+            "--prereg".into(),
+            ID.into(),
+            "--prereg-root".into(),
+            s(r).into(),
+            "--author".into(),
+            "builder".into(),
+        ]
+    };
+    let call = |out: &Path, extra: &[String]| {
+        let e: Vec<&str> = extra.iter().map(String::as_str).collect();
+        dispatch(&root, &decomp, &tpl, out, &e)
+    };
+
+    // G1: a block with no freeze line, one changed after its freeze, and
+    // one with no falsifier are each refused before OUT holds anything.
+    let unfrozen = prereg_root(&dir.path().join("u"), BLOCK, false);
+    let out0 = dir.path().join("refused");
+    let o = call(&out0, &gov(&unfrozen));
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(err(&o).contains("is not frozen"), "{}", shown(&o));
+    assert!(!out0.exists(), "a refused governed dispatch wrote {out0:?}");
+    let changed = prereg_root(&dir.path().join("c"), BLOCK, true);
+    let doc = std::fs::read_to_string(changed.join("ONE_MIND.md")).unwrap();
+    std::fs::write(
+        changed.join("ONE_MIND.md"),
+        doc.replace("return 20", "return 21"),
+    )
+    .unwrap();
+    let o = call(&out0, &gov(&changed));
+    assert!(
+        err(&o).contains("changed after it was frozen"),
+        "{}",
+        shown(&o)
+    );
+    let nofalsifier = BLOCK.replace("| b() returns anything else |", "|  |");
+    let nf = prereg_root(&dir.path().join("n"), &nofalsifier, true);
+    let o = call(&out0, &gov(&nf));
+    assert!(err(&o).contains("nothing would falsify"), "{}", shown(&o));
+    assert!(!out0.exists());
+    let o = call(&out0, &gov(&unfrozen)[..2]);
+    assert_eq!(code(&o), 2, "partial governed flags: {}", shown(&o));
+
+    // The governed dispatch.
+    let plan = prereg_root(dir.path(), BLOCK, true);
+    let o = om_loop(&["govern", "check", "--root", s(&plan), ID]);
+    assert!(o.status.success(), "{}", shown(&o));
+    let out = dir.path().join("governed");
+    let o = call(&out, &gov(&plan));
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let head = head_of(&out);
+    // G2: the claim is entry 1 and binds the block and each prediction.
+    let (bodies, _) =
+        parse_record(&std::fs::read(out.join("govern/govern.record")).unwrap()).unwrap();
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies[0].starts_with(&format!(
+        "kind claim\nprereg {ID}\nblock {}",
+        sha_hex(BLOCK.as_bytes())
+    )));
+    assert!(
+        bodies[0].contains("\nimplementer-model peer-model\n"),
+        "{}",
+        bodies[0]
+    );
+    assert!(bodies[0].contains("\nimplementer-agent slice:packet-a\n"));
+    assert!(bodies[1].contains(&format!("dispatch-head {head}\nmerge merged")));
+    let v = verify_governed(&out, Some(&plan)).unwrap();
+    assert!(v.dispatched && !v.integrated && v.reviews.is_empty());
+
+    let before = std::fs::read_to_string(root.join("src/a.rs")).unwrap();
+    // G4: no review, no integration.
+    let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("no independent review"), "{}", shown(&o));
+
+    // G3: the author, a slice agent and the builders' model may not review.
+    let revs = dir.path().join("reviews");
+    for (n, who, model) in [
+        ("self-author", "builder", "none"),
+        ("self-agent", "slice:packet-b", "none"),
+        ("self-model", "challenger", "peer-model"),
+    ] {
+        let f = review(&revs, n, who, model, &head, "accept", "held");
+        let o = om_loop(&["govern", "review", s(&out), s(&f)]);
+        assert_eq!(code(&o), 1, "{n}: {}", shown(&o));
+        assert!(
+            err(&o).contains("self-approval refused"),
+            "{n}: {}",
+            shown(&o)
+        );
+    }
+    // A review of another head, and an accept with an untested prediction.
+    let other = "0".repeat(64);
+    let f = review(
+        &revs,
+        "stale",
+        "challenger",
+        "judge-model",
+        &other,
+        "accept",
+        "held",
+    );
+    assert!(err(&om_loop(&["govern", "review", s(&out), s(&f)])).contains("is of the dispatch"));
+    let f = review(
+        &revs,
+        "untested",
+        "challenger",
+        "judge-model",
+        &head,
+        "accept",
+        "untested",
+    );
+    assert!(err(&om_loop(&["govern", "review", s(&out), s(&f)])).contains("P2 is untested"));
+    assert_eq!(
+        parse_record(&std::fs::read(out.join("govern/govern.record")).unwrap())
+            .unwrap()
+            .0
+            .len(),
+        2
+    );
+
+    // A reject is recorded, and integration follows the latest review.
+    let f = review(
+        &revs,
+        "reject",
+        "challenger",
+        "judge-model",
+        &head,
+        "reject",
+        "untested",
+    );
+    let o = om_loop(&["govern", "review", s(&out), s(&f)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
+    assert!(err(&o).contains("rejects the work"), "{}", shown(&o));
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/a.rs")).unwrap(),
+        before
+    );
+
+    // An independent accept: integration lands exactly the merge.
+    let f = review(
+        &revs,
+        "accept",
+        "challenger",
+        "judge-model",
+        &head,
+        "accept",
+        "held",
+    );
+    let o = om_loop(&["govern", "review", s(&out), s(&f)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    // G4: not onto a directory that moved from the base.
+    let moved = dir.path().join("moved");
+    copy_tree(&root, &moved);
+    std::fs::write(moved.join("src/b.rs"), "moved\n").unwrap();
+    let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&moved)]);
+    assert!(
+        err(&o).contains("is not the dispatch's base"),
+        "{}",
+        shown(&o)
+    );
+    assert_eq!(
+        std::fs::read_to_string(moved.join("src/b.rs")).unwrap(),
+        "moved\n"
+    );
+
+    // G6: an integration killed after its intent and after one file finishes
+    // on the next call. The intent is forged as the program writes it.
+    let mut b2 = parse_record(&std::fs::read(out.join("govern/govern.record")).unwrap())
+        .unwrap()
+        .0;
+    let snapshot = b2.clone();
+    let land = om_harness_model::govern::verify_governed(&out, None).unwrap();
+    assert_eq!(land.reviews.len(), 2);
+    let base_m = std::fs::read(out.join("plan/base.manifest")).unwrap();
+    let base_d = sha_hex(&base_m);
+    let merged_d = bodies[1]
+        .lines()
+        .find_map(|l| l.strip_prefix("merged "))
+        .unwrap()
+        .to_string();
+    b2.push(format!(
+        "kind integrating\nreview {}\nbase {base_d}\nmerged {merged_d}",
+        b2.len()
+    ));
+    let (text, gh) = record_text(&b2);
+    std::fs::write(out.join("govern/govern.record"), text).unwrap();
+    std::fs::write(out.join("govern/govern.head"), format!("{gh}\n")).unwrap();
+    std::fs::copy(out.join("merged/src/a.rs"), root.join("src/a.rs")).unwrap();
+    let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("finished an interrupted integration"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/b.rs")).unwrap(),
+        "pub fn b() -> u32 {\n    20\n}\n"
+    );
+    assert!(root.join("src/a/extra.rs").is_file());
+    assert_eq!(
+        std::fs::read_to_string(root.join(".git/HEAD")).unwrap(),
+        "ref: refs/heads/main\n"
+    );
+    let v = verify_governed(&out, Some(&plan)).unwrap();
+    assert!(v.integrated, "{v:?}");
+    let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
+    assert!(err(&o).contains("already integrated"), "{}", shown(&o));
+    let o = om_loop(&["govern", "verify", s(&out), "--root", s(&plan)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    assert!(String::from_utf8_lossy(&o.stdout)
+        .contains("review: accept by challenger\nintegrated: yes"));
+
+    // G5: stored evidence, a stored review and the bound block are proven
+    // again by digest; a forged accept by the author is refused even with a
+    // valid chain.
+    let ev = std::fs::read_dir(out.join("govern/evidence"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let keep = std::fs::read(&ev).unwrap();
+    std::fs::write(&ev, b"forged\n").unwrap();
+    assert!(verify_governed(&out, None)
+        .unwrap_err()
+        .contains("not the bytes"));
+    std::fs::write(&ev, &keep).unwrap();
+    let keep = std::fs::read(out.join("govern/prereg.txt")).unwrap();
+    std::fs::write(
+        out.join("govern/prereg.txt"),
+        BLOCK.replace("ten", "eleven"),
+    )
+    .unwrap();
+    assert!(verify_governed(&out, None)
+        .unwrap_err()
+        .contains("not the block the claim binds"));
+    std::fs::write(out.join("govern/prereg.txt"), &keep).unwrap();
+    // The forged record: the last accept's reviewer renamed to the author.
+    let mut forged = snapshot;
+    let last = forged.len() - 1;
+    forged[last] = forged[last].replace("reviewer challenger", "reviewer builder");
+    let (text, gh) = record_text(&forged);
+    std::fs::write(out.join("govern/govern.record"), text).unwrap();
+    std::fs::write(out.join("govern/govern.head"), format!("{gh}\n")).unwrap();
+    assert!(verify_governed(&out, None).is_err());
+    let _ = std::fs::remove_dir_all(&moved);
+    assert_ne!(
+        before,
+        std::fs::read_to_string(root.join("src/a.rs")).unwrap()
+    );
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let t = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &t);
+        } else {
+            std::fs::copy(e.path(), &t).unwrap();
+        }
+    }
+}

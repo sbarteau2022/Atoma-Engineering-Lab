@@ -1,0 +1,19 @@
+[package]
+name = "om-jail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Confines a child process to its working directory and named paths with Landlock: the jail of om-loop's shell."
+
+# This crate makes the Landlock system calls and installs the child's
+# restriction between fork and exec, so it cannot inherit the workspace's
+# `unsafe_code = "forbid"`. Unsafe is denied crate-wide and allowed only
+# inside the `sys` module and `confine`, as om-engine-sys does for ffi.
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+# Used on Linux only (the Landlock system calls); a plain dependency so
+# om-code's manifest reader, which reads no target tables, can read this file.
+libc = "0.2.191"

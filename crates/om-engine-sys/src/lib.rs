@@ -17,7 +17,7 @@
 //!
 //! The descriptors a model is attached with: [`abi`] mirrors the header's
 //! model and weights structs, [`raw`] builds the C model descriptor from a
-//! typed [`om_ir::model::ModelDescription`], and [`weights`] holds the
+//! typed [`om_engine_ir::model::ModelDescription`], and [`weights`] holds the
 //! weights descriptor and its C form.
 //!
 //! The engine shell: [`engine`] binds `rt_engine_create` with the CPU
@@ -38,14 +38,23 @@ pub mod engine;
 pub mod file_cache;
 pub mod raw;
 pub mod sha256;
+pub mod sha256_lanes;
 #[cfg(feature = "torus-kernel")]
 pub mod torus_kernel;
 pub mod weights;
 
-use om_ir::substrate::{
+use om_engine_ir::substrate::{
     Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backends, Os, Substrate,
 };
 use om_ir::{HoleId, OmError};
+
+/// What `build.rs` compiled the native engine from, as named byte strings:
+/// the SHA-256 of every compiled file and header (paths from the repository
+/// root) and of MLX's version header when MLX is linked, and the text of the
+/// compile switches (`switch/`).
+/// The calibration store is filed under a digest of it
+/// (`om_intel::EngineDigest::of`; packet INT-3).
+pub const ENGINE_BUILD: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/engine_build.rs"));
 
 /// `RT_SUBSTRATE_KNOWN_*` in `rt_abi.h`.
 const KNOWN_CORES: u32 = 1;
@@ -269,16 +278,25 @@ mod ffi {
     }
 }
 
+/// `RT_ACCEL_*` in `rt_abi.h`, 0 (`RT_ACCEL_NONE`) excepted.
+fn accel_kind(kind: u32) -> Option<AcceleratorKind> {
+    match kind {
+        1 => Some(AcceleratorKind::Metal),
+        2 => Some(AcceleratorKind::MlxCpu),
+        3 => Some(AcceleratorKind::Cuda),
+        _ => None,
+    }
+}
+
 fn typed_accel(raw: &RawAccel) -> Result<Option<Accelerator>, OmError> {
     let kind = match raw.kind {
         0 => return Ok(None),
-        1 => AcceleratorKind::Metal,
-        other => {
-            return Err(OmError::Refused(format!(
+        other => accel_kind(other).ok_or_else(|| {
+            OmError::Refused(format!(
                 "accelerator: the probe named a kind this crate does not know (kind={other}, known={:#x})",
                 raw.known
-            )))
-        }
+            ))
+        })?,
     };
     Ok(Some(Accelerator {
         kind,
@@ -328,12 +346,11 @@ fn typed_accel_arch(raw: &RawAccelArch) -> Result<Option<AcceleratorArch>, OmErr
             }
             return Ok(None);
         }
-        1 => AcceleratorKind::Metal,
-        other => {
-            return Err(OmError::Refused(format!(
+        other => accel_kind(other).ok_or_else(|| {
+            OmError::Refused(format!(
                 "accelerator_arch: the probe named a kind this crate does not know (kind={other})"
-            )))
-        }
+            ))
+        })?,
     };
     let arch_id = if raw.known & ACCEL_ARCH_KNOWN_ID != 0 {
         // The probe said it read one; text that is not an identifier is
@@ -417,7 +434,7 @@ pub fn describe() -> Result<Substrate, OmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::substrate::Backend;
+    use om_engine_ir::substrate::Backend;
 
     /// The record the owner's M1 printed on 2026-12-12 (ONE_MIND.md §9 R-003):
     /// `os=2 arch=2 logical_cores=8 perf_cores=4 memory_bytes=8589934592
@@ -480,7 +497,27 @@ mod tests {
                 }
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        // PORT-1: a build with the MLX executor off macOS states the device
+        // it was compiled for, its working set the bound MLX holds it to.
+        #[cfg(any(om_mlx_cpu, om_mlx_cuda))]
+        {
+            let a = found
+                .expect("an MLX build states its device")
+                .expect("an MLX build has its device");
+            #[cfg(om_mlx_cpu)]
+            {
+                assert_eq!(a.kind, AcceleratorKind::MlxCpu);
+                assert!(a.unified_memory, "MLX's CPU arrays are host memory");
+            }
+            #[cfg(om_mlx_cuda)]
+            assert_eq!(a.kind, AcceleratorKind::Cuda);
+            assert!(a.working_set_bytes.is_some_and(|w| w >= 1 << 28), "{a}");
+            assert_eq!(
+                a.max_buffer_bytes, None,
+                "MLX reports no buffer bound off Metal"
+            );
+        }
+        #[cfg(not(any(target_os = "macos", om_mlx_cpu, om_mlx_cuda)))]
         assert_eq!(found, Err(OmError::hole(HoleId::Accel01)));
     }
 
@@ -530,15 +567,38 @@ mod tests {
             {
                 let a = found.expect("every Apple Silicon Mac has a Metal device");
                 assert_eq!(
-                    a.family(om_ir::substrate::GpuFamily::Apple7),
-                    om_ir::substrate::Probed::Yes,
+                    a.family(om_engine_ir::substrate::GpuFamily::Apple7),
+                    om_engine_ir::substrate::Probed::Yes,
                     "every Apple Silicon GPU is Apple7 or later"
                 );
             }
             #[cfg(not(target_arch = "aarch64"))]
             let _ = found;
         }
-        #[cfg(not(target_os = "macos"))]
+        // PORT-1: the key is the MLX device and the architecture MLX states.
+        #[cfg(om_mlx_cpu)]
+        {
+            let a = found
+                .expect("an MLX build states its device")
+                .expect("has one");
+            assert_eq!(a.kind, AcceleratorKind::MlxCpu);
+            assert_eq!(
+                a.arch_id.as_ref().map(|id| id.as_str().to_owned()),
+                Some(format!("mlx-cpu:{}", std::env::consts::ARCH))
+            );
+        }
+        #[cfg(om_mlx_cuda)]
+        {
+            let a = found
+                .expect("an MLX build states its device")
+                .expect("has one");
+            assert_eq!(a.kind, AcceleratorKind::Cuda);
+            assert!(a
+                .arch_id
+                .as_ref()
+                .is_some_and(|id| id.as_str().starts_with("mlx-cuda:")));
+        }
+        #[cfg(not(any(target_os = "macos", om_mlx_cpu, om_mlx_cuda)))]
         assert_eq!(found, Err(OmError::hole(HoleId::Accel01)));
     }
 
@@ -661,5 +721,87 @@ mod tests {
             typed(&raw).unwrap_err().to_string(),
             "substrate.backends: unknown backend bit (got=0x9, known=0x3)"
         );
+    }
+}
+
+#[cfg(test)]
+mod engine_build_tests {
+    use super::ENGINE_BUILD;
+    use sha2::{Digest, Sha256};
+    use std::path::Path;
+
+    fn part(name: &str) -> Option<&'static [u8]> {
+        ENGINE_BUILD.iter().find(|(n, _)| *n == name).map(|p| p.1)
+    }
+
+    fn text(name: &str) -> &'static str {
+        std::str::from_utf8(part(name).unwrap_or_else(|| panic!("no part {name}"))).unwrap()
+    }
+
+    /// Every file of the manifest holds the digest of the bytes on disk, every
+    /// source `build.rs` lists for the engine is listed, and so is every file
+    /// a listed file includes by quotes, so none can change the engine and
+    /// keep its digest.
+    #[test]
+    fn the_engine_build_holds_every_file_it_compiles_and_every_header_of_them() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let files = ENGINE_BUILD
+            .iter()
+            .filter(|(n, _)| n.starts_with("native/") || n.starts_with("crates/"));
+        for (name, digest) in files {
+            let bytes = std::fs::read(repo.join(name)).unwrap();
+            assert_eq!(Sha256::digest(&bytes).as_slice(), *digest, "{name}");
+            let dir = name.rsplit_once('/').unwrap().0;
+            for line in std::str::from_utf8(&bytes).unwrap().lines() {
+                if !name.ends_with(".rs") && line.starts_with("#include \"rt_") {
+                    let header = line.split('"').nth(1).unwrap();
+                    assert!(
+                        part(&format!("{dir}/{header}")).is_some()
+                            || part(&format!("native/rt/{header}")).is_some(),
+                        "{name} includes {header}, which the manifest does not hold"
+                    );
+                }
+            }
+        }
+        // The engine's sources, as `build.rs` lists them.
+        let build = std::str::from_utf8(include_bytes!("../build.rs")).unwrap();
+        let (_, list) = build.split_once("const ENGINE: &[&str] = &[").unwrap();
+        let (list, _) = list.split_once("];").unwrap();
+        let engine: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert!(engine.contains(&"rt_engine.cpp"), "{engine:?}");
+        for source in engine.iter().chain(&["rt_substrate.cpp"]) {
+            let name = format!("native/rt/{source}");
+            assert!(part(&name).is_some(), "{name}");
+        }
+        for compiled in [
+            "crates/om-engine-sys/build.rs",
+            "crates/om-engine-sys/native/abi_layout.cpp",
+        ] {
+            assert!(part(compiled).is_some(), "{compiled}");
+        }
+        assert_eq!(
+            part("native/rt/rt_mlx_model_executor.cpp").is_some(),
+            cfg!(feature = "mlx")
+        );
+    }
+
+    /// The switches: what was compiled for, by which compiler, with which
+    /// arguments, and no path of this checkout among them.
+    #[test]
+    fn the_engine_build_holds_its_switches_without_this_checkouts_path() {
+        assert!(!text("switch/target").is_empty());
+        assert!(!text("switch/compiler").is_empty());
+        let args = text("switch/compiler-args");
+        assert!(args.lines().any(|a| a.starts_with("-O")), "{args}");
+        assert!(args.lines().any(|a| a == "-std=c++20"), "{args}");
+        assert!(!args.contains(env!("CARGO_MANIFEST_DIR")), "{args}");
+        // A debug build checks libstdc++'s bounds whatever its opt-level; a release build does not.
+        assert_eq!(
+            args.contains("-D_GLIBCXX_ASSERTIONS"),
+            cfg!(debug_assertions),
+            "{args}"
+        );
+        assert_eq!(args.contains("RT_HAVE_MLX_EXECUTOR"), cfg!(feature = "mlx"));
+        assert_eq!(part("mlx/version.h").is_some(), cfg!(feature = "mlx"));
     }
 }

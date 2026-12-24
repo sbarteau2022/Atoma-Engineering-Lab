@@ -38,8 +38,8 @@ use crate::determinism::Mode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// `RT_ABI_VERSION`.
-pub const RT_ABI_VERSION: u32 = 3;
+/// `RT_ABI_VERSION` (4 since packet FX-5a: `rt_mlx_settings` gained `math`).
+pub const RT_ABI_VERSION: u32 = 4;
 
 /// `RT_OK`.
 pub const RT_OK: i32 = 0;

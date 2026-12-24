@@ -34,8 +34,8 @@ use crate::endpoint::{Endpoint, Secret};
 use crate::http::Client;
 use crate::library::{Library, KEY_HEADER};
 use om_harness::agent::{LibraryError, LibraryPort};
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{LibraryAnswer, LibraryFault, LibraryItem};
+use om_harness::ir::harness_loop::{LibraryAnswer, LibraryFault, LibraryItem};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::path::Path;
 use std::time::Duration;
@@ -128,7 +128,7 @@ impl LibraryPort for HostedLibrary {
 mod tests {
     use crate::entry::{MAX_SOURCE_BYTES, MAX_TEXT_BYTES};
     use crate::library::MAX_K;
-    use om_ir::harness_loop::{
+    use om_harness::ir::harness_loop::{
         MAX_LIBRARY_HITS, MAX_LIBRARY_QUERY_BYTES, MAX_LIBRARY_SOURCE_BYTES, MAX_LIBRARY_TEXT_BYTES,
     };
 

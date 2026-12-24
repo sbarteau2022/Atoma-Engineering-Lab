@@ -129,6 +129,23 @@ mlx::core::array paged_sdpa_rows(const mlx::core::array& q, const mlx::core::arr
                                  const std::string& arch, const PagedSdpaRowsConfig& cfg = {},
                                  mlx::core::StreamOrDevice s = {});
 
+// Packet ATT: one new token of each of M sequences, each with its own block table and cached length.
+struct PagedKvStreams {
+    const mlx::core::array* pool = nullptr;            // [pages, page_floats] bf16
+    std::vector<std::vector<uint32_t>> block_tables;   // [M], pages of each sequence in order
+    std::vector<uint32_t> ctx;                         // [M] cached tokens in pages
+    uint32_t page_tokens = 0;
+    uint32_t page_floats = 0;
+    uint32_t slot_base = 0;
+};
+// q [M, Hq, 1, D], new_k/new_v [M, Hkv, n_new, D]. Returns [M, Hq, 1, D] bf16, row i bitwise equal to paged_sdpa of
+// sequence i alone with the selection paged_sdpa_select gives its key count ctx[i] + n_new. That selection never
+// depends on M: sequences whose selection differs run in separate launches, the others share one. Refuses by name
+// what paged_sdpa refuses, and a block table that names a page outside the pool.
+mlx::core::array paged_sdpa_streams(const mlx::core::array& q, const mlx::core::array& new_k,
+                                    const mlx::core::array& new_v, const PagedKvStreams& kv, float scale,
+                                    const std::string& arch, mlx::core::StreamOrDevice s = {});
+
 // One compiled pipeline. `maximum` is MTLComputePipelineState::maxTotalThreadsPerThreadgroup
 // for that pipeline, read from the pipeline. `kernel` is the Metal function name.
 struct PagedPipelineMax {

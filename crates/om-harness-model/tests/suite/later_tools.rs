@@ -15,8 +15,8 @@ use super::text_yield::{
     indexed, ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
     turns_script, SECOND,
 };
+use om_harness::ir::harness_loop::{CallRefusal, Disposition, EntryKind, LoopOutcome, ToolTarget};
 use om_harness_model::turns_file::write_turns;
-use om_ir::harness_loop::{CallRefusal, Disposition, EntryKind, LoopOutcome, ToolTarget};
 
 /// The names of the tools a recorded request offers.
 fn offered(peer: &Peer, n: usize) -> Vec<String> {
@@ -94,7 +94,7 @@ fn a_server_tool_is_offered_from_a_later_user_turn() {
     assert!(fourth.contains("late"), "{fourth}");
 
     let (plan, log) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[14, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     let policy = plan.parts().policy.turns.as_ref().unwrap();
     assert_eq!(policy.later_tools.len(), 1);
     assert_eq!(policy.later_tools[0].name, b"echo");
@@ -168,7 +168,7 @@ fn a_later_tool_beside_a_turn_tool_and_a_run_that_ends_before_its_turn() {
     assert!(!offered(&peer, 1).contains(&"echo".to_string()));
     assert!(offered(&peer, 1).contains(&"yield_turn".to_string()));
     let (plan, _) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[14, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     let p = om_telemetry::project_folder(&out).unwrap();
     assert!(!p
         .decisions

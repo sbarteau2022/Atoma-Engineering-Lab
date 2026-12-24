@@ -11,9 +11,9 @@
 //! test.
 
 use super::common::*;
+use om_harness::ir::harness_loop::{EntryKind, LoopPlan};
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_model::dispatch::{digest_from_hex, parse_record, record_text, run_content, verify};
-use om_ir::harness_loop::{EntryKind, LoopPlan};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -365,7 +365,7 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
             let mut x = x.body().clone();
             let mut y = y.body().clone();
             for b in [&mut x, &mut y] {
-                b.prev = om_ir::harness::Digest32([0; 32]);
+                b.prev = om_ir::digest::Digest32([0; 32]);
                 if let EntryKind::Input { elapsed_millis, .. } = &mut b.kind {
                     *elapsed_millis = 0;
                 }
@@ -926,12 +926,15 @@ fn a_declared_repeat_runs_the_same_approach_and_is_recorded() {
     ]
     .concat();
     let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, b)]);
-    let tpl = template(
+    // Unjailed: only an unconfined shell can write another slice's tree
+    // (finding F-C1), and the collection check is for that case.
+    let tpl = template_with(
         dir.path(),
         "run.template",
         &peer.base(),
         120,
         &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+        &["--unjailed-shell"],
     );
     let first = dir.path().join("attempt-1");
     let o = dispatch(&root, &decomp, &tpl, &first, &[]);
@@ -1192,7 +1195,8 @@ fn a_decomposition_or_template_that_fails_is_refused_before_any_copy() {
 }
 
 /// A base workspace that changes after the copy is refused at the merge,
-/// recorded as refused with both manifests, and nothing is merged.
+/// recorded as refused with both manifests, and nothing is merged. Only an
+/// unjailed child can move it (finding F-C1).
 #[test]
 fn a_base_that_moved_after_the_copy_is_refused_at_the_merge() {
     let dir = TempDir::new("dispatch-moved");
@@ -1203,13 +1207,34 @@ fn a_base_that_moved_after_the_copy_is_refused_at_the_merge() {
         "{B_SCRIPT} && printf x >> {}",
         root.join("tests/main.rs").display()
     );
+    let before = std::fs::read(root.join("tests/main.rs")).unwrap();
+
+    // Finding F-C1: a jailed child cannot write the base, so the same
+    // script leaves it as it was and the merge goes ahead.
     let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&moving))]);
     let tpl = template(
+        dir.path(),
+        "jailed.template",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    );
+    let jailed = dir.path().join("jailed");
+    let o = dispatch(&root, &decomp, &tpl, &jailed, &[]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    assert_eq!(std::fs::read(root.join("tests/main.rs")).unwrap(), before);
+    assert_eq!(verify(&jailed).unwrap().merge, "merged");
+
+    // Unjailed, as before 2026-12-23, the child moves the base and the merge
+    // refuses it.
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&moving))]);
+    let tpl = template_with(
         dir.path(),
         "run.template",
         &peer.base(),
         120,
         &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+        &["--unjailed-shell"],
     );
     let out = dir.path().join("moved");
     let o = dispatch(&root, &decomp, &tpl, &out, &[]);
@@ -1337,19 +1362,24 @@ fn two_children_run_at_once_under_parallel_two() {
     let dir = TempDir::new("dispatch-together");
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
-    let flag = dir.path().join("bravo-ran");
+    // The children's shells are jailed (finding F-C1); the flag lives in a
+    // directory every child is granted with --shell-write.
+    let sync = dir.path().join("sync");
+    std::fs::create_dir_all(&sync).unwrap();
+    let flag = sync.join("bravo-ran");
     let wait_a = format!(
         "for i in $(seq 100); do [ -f {f} ] && break; sleep 0.1; done; [ -f {f} ] && {A_SCRIPT}",
         f = flag.display()
     );
     let touch_b = format!("touch {} && {B_SCRIPT}", flag.display());
     let peer = RoutedPeer::start(&[(ALPHA, edits(&wait_a)), (BRAVO, edits(&touch_b))]);
-    let tpl = template(
+    let tpl = template_with(
         dir.path(),
         "run.template",
         &peer.base(),
         120,
         &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+        &["--shell-write", s(&sync)],
     );
     let out = dir.path().join("together");
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "2"]);

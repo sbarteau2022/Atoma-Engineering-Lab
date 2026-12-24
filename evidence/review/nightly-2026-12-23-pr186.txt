@@ -1,0 +1,30 @@
+Night review 2026-12-23, PR 186 (om-loop shell jail, finding F-C1), merged by day as d46c4cc7; reviewed at main.
+Fixes on submit/night-fixes-2026-12-23.
+
+Scope reviewed: crates/om-jail (new: Landlock ruleset, confine via pre_exec), its tests/escape.rs. The callers in
+om-harness executor.rs and om-harness-model were read, not mutated.
+Machine: cloud Linux container, Landlock ABI 7 (all filesystem rights handled), running as root.
+
+Checks: cargo +1.100.1 fmt -p om-jail --check ok; clippy -p om-jail --all-targets -D warnings ok;
+cargo test -p om-jail: escape 5 passed (4 before the fix), lib 0, 0 failed.
+
+Mutants (crates/om-jail/src/lib.rs, one at a time, cargo test -p om-jail, file restored after each):
+- J1 the child skips landlock_restrict_self: CAUGHT.
+- J2 a read grant is given every right: CAUGHT.
+- J3 handled_for drops TRUNCATE for ABI >= 3: SURVIVED. Fixed (F1); now CAUGHT.
+- J4 the child skips PR_SET_NO_NEW_PRIVS: SURVIVED. Fixed (F1); now CAUGHT.
+- J5 /dev gets every right instead of DEVICES: SURVIVED. Fixed (F1); now CAUGHT.
+
+Findings:
+F1 crates/om-jail/tests/escape.rs: three holds had no test. (a) With TRUNCATE not handled, truncate(2) by path
+   on a read-granted file (or any file the user may write) outside the workspace is not refused by Landlock;
+   `truncate` the program opens for write first, so the test uses os.truncate by path. (b) A /dev that takes every
+   right lets a command make new files there. (c) Landlock needs no-new-privileges from a process without
+   CAP_SYS_ADMIN; as root the ruleset works without it, so only /proc/self/status shows the flag. Fixed by the test
+   truncation_new_device_entries_and_new_privileges_are_held, which checks all three. No code change: the code
+   was right; nothing held it.
+
+Note, not a defect of this PR: the jail is filesystem only. Network rights (ABI 4) are not handled, so a jailed
+command can still reach the network the container allows; the PR does not claim otherwise.
+
+Not engine, executor or MLX/Metal code.

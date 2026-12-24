@@ -8,14 +8,14 @@
 use crate::common::*;
 use om_harness::{ToolTransport, TransportReply};
 use om_harness_mcp::{file_sha256, McpConfig, McpStdio};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use std::os::unix::fs::PermissionsExt;
 
 fn text_of(reply: TransportReply) -> String {
     let TransportReply::Returned(bytes) = reply else {
         panic!("{reply:?}");
     };
-    let node = om_harness_mcp::json::parse(&bytes).unwrap();
+    let node = om_json::parse(&bytes).unwrap();
     let content = node.get("content").unwrap().value.as_array().unwrap();
     content[0]
         .get("text")

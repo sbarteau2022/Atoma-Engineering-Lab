@@ -14,12 +14,14 @@ om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
 # The command says whether a closed run may open a frontier goal.
 om-frontier = { path = "../om-frontier" }
-# The strict JSON reader and writer of the other edge crate, reused so the
-# workspace has one JSON implementation at its edges.
+# The harness's one strict JSON reader and writer.
+om-json = { path = "../om-json" }
+# The MCP edge: tools served by a program over stdio.
 om-harness-mcp = { path = "../om-harness-mcp" }
+# The process tree of a child and the shell's jail (`om-loop dispatch`).
+om-jail = { path = "../om-jail" }
 # `om-loop index`: the projection of run folders into a SQLite file (OBS-1).
 om-telemetry = { path = "../om-telemetry" }
-sha2 = "0.10.9"
 # The memory port (packet LOOP-2): the embedded short-term memory. Its store is
 # behind its feature `edge`, forwarded below; without it a plan that names a
 # memory is refused at start.
@@ -36,6 +38,9 @@ om-hosted = { path = "../om-hosted" }
 # (SurrealDB with SurrealKV) is behind its feature `surreal`, forwarded below;
 # without it every `om-loop mind` subcommand is refused by name.
 om-mind = { path = "../om-mind" }
+# `om-loop govern` (packet GOVERN-1): a governed run reads its frozen
+# preregistration block the way the freezer does.
+om-prereg = { path = "../om-prereg" }
 
 [features]
 # Off by default, as in om-memory (R22 card, ruling R-2).
@@ -51,6 +56,7 @@ mind = ["om-mind/surreal"]
 mind-ws = ["om-mind/surreal-ws"]
 
 [dev-dependencies]
+sha2 = "0.10.9"
 # Only to check the hand-written request writer and reply reader against an
 # independent implementation in tests.
 serde_json = "1"

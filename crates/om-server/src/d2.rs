@@ -18,13 +18,13 @@
 //!   and exact IEEE operations, and hashes their raw results. That digest is
 //!   one value on every machine.
 
-use om_ir::memory::{Fingerprint, PredictorVersion, Record};
-use om_ir::regulator::Q32_31;
-use om_ir::substrate::Substrate;
+use om_engine_ir::substrate::Substrate;
+use om_ir::q32::Q32_31;
 use om_torus::clock::Clock;
 use om_torus::hold::Hold;
 use om_torus::kernel::{kernel_value, phi, Kernel};
 use om_torus::ledger::{Ledger, LedgerQ};
+use om_torus::memory::{Fingerprint, PredictorVersion, Record};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -815,8 +815,7 @@ pub fn git_commit(dir: &Path) -> String {
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let dig = Sha256::digest(bytes);
-    dig.iter().map(|b| format!("{b:02x}")).collect()
+    om_ir::digest::hex(&Sha256::digest(bytes))
 }
 
 pub fn write_receipt(path: &Path, text: &str) -> Result<(), String> {

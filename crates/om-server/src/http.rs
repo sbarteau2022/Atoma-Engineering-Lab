@@ -49,7 +49,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
-use om_ir::substrate::Substrate;
+use om_engine_ir::substrate::Substrate;
 use om_ir::{HoleId, OmError};
 use serde::Deserialize;
 use std::convert::Infallible;
@@ -207,7 +207,22 @@ async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Bod
     let method = req.method();
     let resp = match path {
         "/healthz" => match *method {
-            Method::GET | Method::HEAD => text(StatusCode::OK, "ok\n"),
+            // Packet WAL-1 (audit B1 item 5): a server whose engine thread
+            // has ended is not healthy, whatever the edge still answers.
+            Method::GET | Method::HEAD => match engine_stopped(&state) {
+                None => text(StatusCode::OK, "ok\n"),
+                Some(why) => {
+                    let mut resp = Response::new(
+                        Full::new(Bytes::from(format!("engine stopped: {why}\n"))).boxed(),
+                    );
+                    *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                    resp.headers_mut().insert(
+                        CONTENT_TYPE,
+                        HeaderValue::from_static("text/plain; charset=utf-8"),
+                    );
+                    resp
+                }
+            },
             _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/engine" => match *method {
@@ -250,6 +265,15 @@ fn labelled(state: &State, mut resp: Response<Body>) -> Response<Body> {
     resp
 }
 
+/// Why the engine behind the server ended, `None` while it runs or when no
+/// engine is linked (an unlinked server's routes fail with the hole).
+fn engine_stopped(state: &State) -> Option<String> {
+    state
+        .engine
+        .backend_info()
+        .and_then(|b| b.liveness.stopped_why())
+}
+
 fn engine_info(state: &State) -> Response<Body> {
     let c = &state.cfg;
     let mut info = serde_json::json!({
@@ -264,7 +288,9 @@ fn engine_info(state: &State) -> Response<Body> {
             "holes": HoleId::ALL.iter().map(|h| h.code()).collect::<Vec<_>>(),
             "machine": c.machine.as_ref().map(crate::intel::machine_json),
             "accelerator": c.accelerator.as_ref().map(crate::intel::accelerator_json),
-            "kernel_sets": c.machine.as_ref().map(crate::intel::kernel_sets_json),
+            "kernel_sets": c.machine.as_ref().map(|m| {
+                crate::intel::kernel_sets_json(m, &om_engine_sys::describe_accelerator_arch())
+            }),
     });
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
@@ -303,6 +329,7 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     };
     engine["regulator"] = r.regulator.into();
     engine["identity"] = r.identity.clone().into();
+    engine["activation_digest"] = r.activation.clone().into();
     engine["run_dir"] = r.run_dir.clone().into();
     engine["pages"] = r.pages.into();
     engine["page_tokens"] = r.page_tokens.into();
@@ -322,6 +349,9 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     engine["cancel_refusals"] = r.faults.cancel_refusals().into();
     engine["pump_faults"] = r.faults.pump_faults().into();
     engine["lost_faults"] = r.faults.lost_faults().into();
+    let stopped = r.liveness.stopped_why();
+    engine["alive"] = stopped.is_none().into();
+    engine["stopped_why"] = stopped.into();
     engine
 }
 
@@ -885,6 +915,26 @@ mod tests {
         assert!(Failure::of_event(&Event::Token(1)).is_none());
     }
 
+    /// GET /v1/engine states each kernel set under the arch the device
+    /// probe answers. Only a build with a device backend tells that answer
+    /// from none: the MLX CPU build does, without a device.
+    #[tokio::test]
+    async fn the_engine_route_keys_the_kernel_sets_by_the_probed_arch() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let arch = om_engine_sys::describe_accelerator_arch();
+        let listed = crate::intel::kernel_sets_json(&machine, &arch);
+        let state = State {
+            engine: EngineHandle::unlinked(),
+            cfg: ServerConfig {
+                machine: Some(machine),
+                ..ServerConfig::default()
+            },
+        };
+        let body = engine_info(&state).into_body().collect().await;
+        let info: serde_json::Value = serde_json::from_slice(&body.unwrap().to_bytes()).unwrap();
+        assert_eq!(info["kernel_sets"], listed);
+    }
+
     #[test]
     fn each_fault_count_is_reported_under_its_own_name() {
         let faults = Arc::new(crate::engine::Faults::default());
@@ -899,6 +949,7 @@ mod tests {
             kind: EngineKind::Reference,
             regulator: "shadow",
             identity: "ab".into(),
+            activation: "cd".into(),
             run_dir: "/r".into(),
             pages: 1,
             page_tokens: 16,
@@ -913,6 +964,7 @@ mod tests {
             sched_policy: "fcfs-lazy-lru",
             ingress: 4,
             faults,
+            liveness: Default::default(),
         };
         let j = backend_json(&info);
         assert_eq!(j["prefix"], "dag");
@@ -930,5 +982,6 @@ mod tests {
         assert_eq!(j["pump_faults"], 2);
         assert_eq!(j["lost_faults"], 3);
         assert_eq!(j["kind"], "reference-executor");
+        assert_eq!(j["activation_digest"], "cd");
     }
 }

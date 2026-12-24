@@ -47,7 +47,7 @@
 //! `path` that names a workspace member is that member's library; any other
 //! dependency is outside the workspace.
 
-use om_ir::code_link::TargetKind;
+use om_harness::ir::code_link::TargetKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 

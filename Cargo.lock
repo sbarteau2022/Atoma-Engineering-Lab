@@ -3540,6 +3540,7 @@ name = "om-core"
 version = "0.1.0"
 dependencies = [
  "om-discover",
+ "om-engine-ir",
  "om-engine-sys",
  "om-ir",
  "sha2 0.10.9",
@@ -3559,6 +3560,7 @@ name = "om-discover"
 version = "0.1.0"
 dependencies = [
  "om-core",
+ "om-engine-ir",
  "om-engine-sys",
  "om-ir",
  "serde",
@@ -3573,6 +3575,7 @@ dependencies = [
  "om-core",
  "om-discover",
  "om-drive",
+ "om-engine-ir",
  "om-engine-sys",
  "om-intel",
  "om-ir",
@@ -3584,11 +3587,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-engine-ir"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+]
+
+[[package]]
 name = "om-engine-sys"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "om-engine-ir",
  "om-ir",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3603,6 +3615,7 @@ name = "om-freeze"
 version = "0.1.0"
 dependencies = [
  "om-ir",
+ "om-prereg",
  "sha2 0.10.9",
 ]
 
@@ -3612,7 +3625,6 @@ version = "0.1.0"
 dependencies = [
  "om-harness",
  "om-ir",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3620,7 +3632,9 @@ name = "om-harness"
 version = "0.1.0"
 dependencies = [
  "om-ir",
+ "om-jail",
  "sha2 0.10.9",
+ "ts-rs",
 ]
 
 [[package]]
@@ -3629,6 +3643,7 @@ version = "0.1.0"
 dependencies = [
  "om-harness",
  "om-ir",
+ "om-json",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -3643,8 +3658,11 @@ dependencies = [
  "om-harness-mcp",
  "om-hosted",
  "om-ir",
+ "om-jail",
+ "om-json",
  "om-memory",
  "om-mind",
+ "om-prereg",
  "om-server",
  "om-telemetry",
  "serde_json",
@@ -3656,8 +3674,8 @@ name = "om-hosted"
 version = "0.1.0"
 dependencies = [
  "om-harness",
- "om-harness-mcp",
  "om-ir",
+ "om-json",
  "om-memory",
  "om-telemetry",
  "rusqlite",
@@ -3671,6 +3689,7 @@ name = "om-intel"
 version = "0.1.0"
 dependencies = [
  "om-discover",
+ "om-engine-ir",
  "om-ir",
  "om-regulator",
  "om-transduce",
@@ -3680,6 +3699,20 @@ dependencies = [
 [[package]]
 name = "om-ir"
 version = "0.1.0"
+
+[[package]]
+name = "om-jail"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "om-json"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "om-memory"
@@ -3706,10 +3739,10 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "om-harness",
- "om-harness-mcp",
  "om-harness-model",
  "om-hosted",
  "om-ir",
+ "om-json",
  "rustls",
  "rustls-native-certs",
  "serde_json",
@@ -3721,9 +3754,14 @@ name = "om-pmath"
 version = "0.1.0"
 
 [[package]]
+name = "om-prereg"
+version = "0.1.0"
+
+[[package]]
 name = "om-regulator"
 version = "0.1.0"
 dependencies = [
+ "om-engine-ir",
  "om-fixed",
  "om-ir",
  "om-regulator",
@@ -3766,6 +3804,7 @@ dependencies = [
  "om-core",
  "om-discover",
  "om-drive",
+ "om-engine-ir",
  "om-engine-sys",
  "om-fixed",
  "om-intel",
@@ -7111,6 +7150,27 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "ts-rs"
+version = "12.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "756050066659291d47a554a9f558125db17428b073c5ffce1daf5dcb0f7231d8"
+dependencies = [
+ "thiserror 2.0.21",
+ "ts-rs-macros",
+]
+
+[[package]]
+name = "ts-rs-macros"
+version = "12.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38d90eea51bc7988ef9e674bf80a85ba6804739e535e9cab48e4bb34a8b652aa"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "tungstenite"

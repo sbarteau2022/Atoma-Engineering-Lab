@@ -30,7 +30,7 @@
 //! # The capability gate
 //!
 //! A tool packet is dispatched only under a grant in the plan's
-//! [`om_ir::harness::CapabilitySet`] (part of the plan's hashed bytes). At the
+//! [`crate::ir::harness::CapabilitySet`] (part of the plan's hashed bytes). At the
 //! moment of dispatch, for every call, the engine checks in this order, and a
 //! failed check mints a receipt with termination `Refused`, outcome `Escalate`,
 //! the refusal kind, no executor identity and zero calls used (and a report
@@ -76,15 +76,15 @@
 
 use crate::digest::{judge_digest, plan_digest, sha256};
 use crate::executor::{CallLimits, Execution, Executor, ExecutorKind};
+use crate::ir::harness::{
+    Action, AttemptBody, Capability, Digest32, Dispatch, Ended, GrantUse, JudgeVerdict, Outcome,
+    Packet, Plan, ReceiptBody, RefusalKind, Termination, ToolCall, Verdict,
+};
 use crate::judge::{evaluate, outcome_of};
 use crate::receipt::{AuditFile, ReceiptLog};
 use crate::replay::{audit_body, paired_with_attempt, Difference};
 use crate::store::DeliverableStore;
 use crate::tool::tool_label;
-use om_ir::harness::{
-    Action, AttemptBody, Capability, Digest32, Dispatch, Ended, GrantUse, JudgeVerdict, Outcome,
-    Packet, Plan, ReceiptBody, RefusalKind, Termination, ToolCall, Verdict,
-};
 use om_ir::{HoleId, OmError};
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {

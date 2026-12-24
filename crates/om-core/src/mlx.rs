@@ -22,24 +22,17 @@
 //! here only for a checkpoint with a passing PR-MLX-3 row (R-030; the list is
 //! `om_server::mlx::PROVEN`).
 
+use crate::ir::Geometry;
 use crate::Identity;
+use om_engine_ir::model::ModelDescription;
 use om_engine_sys::engine::{Engine, MlxSettings, PoolConfig};
 use om_engine_sys::weights::{WeightConventions, WeightsDesc};
-use om_ir::core::Geometry;
-use om_ir::model::ModelDescription;
+use om_ir::digest::hex;
 use om_ir::{HoleId, OmError};
-use std::fmt::Write as _;
 use std::path::Path;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("core.mlx: {what} ({detail})"))
-}
-
-fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
 }
 
 /// What `om-discover` read from the checkpoint folder, as it is now.

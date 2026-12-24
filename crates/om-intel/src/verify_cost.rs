@@ -35,8 +35,9 @@
 //! pass's cost (§6, PR-SPEC-S1 result, DIAGNOSTIC), so a change of kernel
 //! needs a new sitting before this table says anything about it.
 //!
-//! Reader: none on the served path yet. The MLX executor refuses drafts on
-//! the served path (`om-drive`, `drive.lane`), and the decision that would
+//! Reader: `om-server intel --model` prints the cells for the sat
+//! architecture and weights. No decision reads them: the MLX executor refuses
+//! drafts on the served path (`om-drive`, `drive.lane`), and the decision that would
 //! read the table (SPEC-S3, the verify-width governor; the PR-SPEC-1 gain
 //! equation) is not built. ONE_MIND §8.7 has the wiring row.
 
@@ -72,6 +73,17 @@ const PINS: [(&str, &str, &str); 3] = [
 pub const CONTEXTS: [u32; 3] = [128, 512, 1024];
 pub const ROWS: [u8; 4] = [2, 4, 8, 16];
 pub const SITTING_COMMIT: &str = "659464b5e82eff8ce093e77efceeb4c4ff53179adc09f86d8e7ffbc027c4e38e";
+
+/// The device architecture both records name (the sitting's M1).
+pub const SITTING_ARCH: &str = "applegpu_g13g";
+/// What the table does not say, for whoever shows it.
+pub const STATED_LIMITS: [&str; 3] = [
+    "the executor at the sitting's commit, before linear_rows launched the row kernel 4 rows at \
+     a time (2026-12-19, H-ROWS-SPILL): the 8 and 16 row cells are the old launches' cost",
+    "only the sat contexts, rows and arms are answered; nothing is interpolated",
+    "it measures the served MLX executor with that row kernel, not a cost model of the pass; a \
+     changed kernel needs a new sitting",
+];
 
 /// Which draft the pass was given (PR-SPEC-S1, "Cells").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -114,6 +126,11 @@ pub enum CostRefusal {
     CheckpointNotSat {
         weights_digest: String,
     },
+    /// The device is not of the architecture the block sat on, or its
+    /// architecture was not reported.
+    ArchNotSat {
+        arch_id: Option<String>,
+    },
     ContextNotSat {
         context_tokens: u32,
     },
@@ -137,6 +154,12 @@ impl fmt::Display for CostRefusal {
                 f,
                 "intel.verify_cost: weights {weights_digest} were not sat under PR-SPEC-S1 (only \
                  Qwen3.5-0.8B 8-bit and 4-bit by their R-034 digests); no cost is assumed"
+            ),
+            CostRefusal::ArchNotSat { arch_id } => write!(
+                f,
+                "intel.verify_cost: architecture {}: PR-SPEC-S1 sat \
+                 {SITTING_ARCH} only; no cost is assumed",
+                arch_id.as_deref().unwrap_or("not reported")
             ),
             CostRefusal::ContextNotSat { context_tokens } => write!(
                 f,
@@ -195,12 +218,15 @@ fn record_digest(record: &str, label: &str) -> Result<String, String> {
     }
     let mut digest = None;
     let mut commit = None;
+    let mut arch = None;
     let mut found_label = None;
     for line in lines.take(8) {
         if let Some(v) = line.strip_prefix("weights_digest ") {
             digest = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("commit ") {
             commit = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("arch ") {
+            arch = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("checkpoint_label ") {
             found_label = Some(v.to_string());
         }
@@ -212,6 +238,9 @@ fn record_digest(record: &str, label: &str) -> Result<String, String> {
     }
     if commit.as_deref() != Some(SITTING_COMMIT) {
         return Err(format!("the {label} record names commit {commit:?}"));
+    }
+    if arch.as_deref() != Some(SITTING_ARCH) {
+        return Err(format!("the {label} record names arch {arch:?}"));
     }
     match digest {
         Some(d) if d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(d),
@@ -261,10 +290,7 @@ fn parse() -> Result<Vec<Cell>, String> {
 /// that is not is refused by name.
 fn check_pins(pins: &[(&str, &str, &str)]) -> Result<(), String> {
     for &(path, text, pin) in pins {
-        let got: String = Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let got = om_ir::digest::hex(&Sha256::digest(text.as_bytes()));
         if got != pin {
             return Err(format!(
                 "{path} has SHA-256 {got}, not {pin}: it is not the file ledger row R-042 rests on"
@@ -342,6 +368,16 @@ fn table() -> Result<&'static [Cell], CostRefusal> {
         Ok(cells) => Ok(cells),
         Err(why) => Err(CostRefusal::Evidence(why.clone())),
     }
+}
+
+/// Whether the table is about a device of this architecture.
+pub fn check_arch(arch_id: Option<&str>) -> Result<(), CostRefusal> {
+    if arch_id == Some(SITTING_ARCH) {
+        return Ok(());
+    }
+    Err(CostRefusal::ArchNotSat {
+        arch_id: arch_id.map(str::to_string),
+    })
 }
 
 /// The measured cost of one verify pass on the M1, or the reason it was not
@@ -514,6 +550,27 @@ mod tests {
         assert!(parse_from(SUMMARY, RECORD_4BIT, RECORD_4BIT)
             .unwrap_err()
             .contains("names checkpoint"));
+    }
+
+    #[test]
+    fn only_the_architecture_the_sitting_recorded_is_answered() {
+        assert_eq!(check_arch(Some("applegpu_g13g")), Ok(()));
+        for other in [Some("applegpu_g13s"), None] {
+            let e = check_arch(other).unwrap_err();
+            assert_eq!(
+                e,
+                CostRefusal::ArchNotSat {
+                    arch_id: other.map(str::to_string)
+                }
+            );
+            assert!(e.to_string().contains("applegpu_g13g"), "{e}");
+        }
+        // A record whose device reported another architecture is not the
+        // table's.
+        let other = RECORD_4BIT.replacen("arch applegpu_g13g", "arch applegpu_g14g", 1);
+        assert!(parse_from(SUMMARY, RECORD_8BIT, &other)
+            .unwrap_err()
+            .contains("names arch"));
     }
 
     /// The pins hold for the committed files, and a file that is not the

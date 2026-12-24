@@ -10,14 +10,14 @@
 //! repositories.
 
 use super::common::*;
-use om_harness::{replay_loop, DirStore, LoopLog};
-use om_harness_mcp::file_sha256;
-use om_harness_model::turns_file::write_turns;
-use om_ir::harness::Digest32;
-use om_ir::harness_loop::{
+use om_harness::ir::harness_loop::{
     Disposition, EntryKind, LoopOutcome, LoopPlan, TextYieldBody, ToolTarget, TurnFrom, TurnSource,
     YieldNext,
 };
+use om_harness::{replay_loop, DirStore, LoopLog};
+use om_harness_mcp::file_sha256;
+use om_harness_model::turns_file::write_turns;
+use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -191,7 +191,7 @@ fn text_yields_with_a_turns_file_run_a_session_that_replays_and_projects() {
     assert!(!text.contains("turns_tool:"), "{text}");
 
     let (plan, log) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[12, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     let policy = plan.parts().policy.turns.as_ref().unwrap();
     assert!(policy.text_yields);
     assert!(plan
@@ -315,7 +315,7 @@ fn a_turn_tool_serves_the_turns_of_a_text_yield_session() {
     }
 
     let (plan, log) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[12, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     match &plan.parts().policy.turns.as_ref().unwrap().source {
         TurnSource::Port { name } => assert_eq!(name, b"next_turn"),
         other => panic!("{other:?}"),
@@ -384,7 +384,7 @@ fn a_turn_tool_answers_yield_calls() {
     let out = dir.path().join("run");
     ok(&om_loop(&peer, &out, &task, &strs(&flags)));
     let (plan, log) = read_run(&out);
-    assert_eq!(&plan.encode()[12..14], &[11, 0]);
+    assert_eq!(&plan.encode()[12..14], &[20, 0]);
     assert!(!plan.parts().policy.turns.as_ref().unwrap().text_yields);
     assert!(plan.tool(b"yield_turn").is_some());
     assert_eq!(

@@ -683,7 +683,7 @@ fn two_runs_over_the_same_input_log_give_identical_plans_and_digests() {
     let again = replay(f.s.input_log(), default_policy()).unwrap();
     assert_eq!(again.decisions.head(), f.s.decision_head());
     let first = StepPlan::decode(&a[0].0).unwrap();
-    assert_eq!(first.abi_version, 3);
+    assert_eq!(first.abi_version, 4);
     assert_eq!(first.plan_id, 1);
 }
 
@@ -1070,6 +1070,7 @@ fn every_decision() -> Vec<Decision> {
             class: 1,
         },
         Decision::Width { width: 2 },
+        Decision::Drafted { seq: 4, drafts: 3 },
     ];
     for stop in [
         EvictStop::Satisfied,
@@ -1281,7 +1282,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(tags.len(), 25, "every decision tag was written: {tags:?}");
+    assert_eq!(tags.len(), 26, "every decision tag was written: {tags:?}");
     let mut etags = BTreeSet::new();
     for (i, e) in every_event().into_iter().enumerate() {
         let body = InputBody {
@@ -1570,6 +1571,10 @@ fn a_damaged_record_is_refused_with_its_offset() {
 // policy, whose digest SC-1 left as it was, its new `SchedStats` counters are
 // not encoded in any record, and its shrink is never answered by the
 // default. No renewal was needed; none was made.
+// Renewed for packet FX-5a (2026-12-23): RT_ABI_VERSION went from 3 to 4 and
+// every plan's bytes carry it, so the decision head moved and the input head
+// did not. Previous decision head
+// 862f401cb3e157e83656aece51e97eaa8d872564027abcfed74c72dca0410af7.
 #[test]
 fn golden_chain_heads_for_a_fixed_script() {
     let mut c = session(cfg(true, true));
@@ -1588,6 +1593,6 @@ fn golden_chain_heads_for_a_fixed_script() {
     );
     assert_eq!(
         c.decision_head().to_string(),
-        "862f401cb3e157e83656aece51e97eaa8d872564027abcfed74c72dca0410af7"
+        "a4cd78bdba004fe0cf70532c7448db255f4dd5b11ff04e703c025280c4e05723"
     );
 }

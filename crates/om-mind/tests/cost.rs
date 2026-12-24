@@ -15,7 +15,7 @@
 
 #![cfg(feature = "surreal")]
 
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_mind::{Address, AtomClass, Mind, MindConfig, MintAtom};
 use std::time::Instant;
 

@@ -1,0 +1,113 @@
+table 8bit P=512 (hundredths of a step): {0: 100, 1: 163, 3: 216, 7: 1443, 15: 2839}  beta 0.148  bootstrap 10000 seed 0x5eed0c01
+MIXED reply=32 fit=6627 test=13256 test_tokens=424192
+  W   steps/token 1.0470
+  H0  steps/token 1.0436
+  H   steps/token 1.0468
+  C   steps/token 1.0000
+  B   steps/token 1.0354
+  H vs W  -0.01% [-0.06%, +0.03%]
+  H0 vs W -0.32% [-0.37%, -0.27%]
+  H vs H0 +0.31% [+0.27%, +0.34%]
+  H vs C  +4.68% [+4.52%, +4.84%]
+  H vs B  +1.11% [+1.01%, +1.21%]
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0415  L=3: 1.0717  L=7: 3.2409  L=15: 5.5829
+  acting at the end: H0 (carry 16, leak 0.10)  H (carry 16, leak 0.10)  seed from FIT (carry 4, leak 0.10)
+  population after H: mean 0.4766 streams 19883  replay W true H0 true H true
+CODE reply=32 fit=4637 test=9274 test_tokens=296768
+  W   steps/token 1.0429
+  H0  steps/token 1.0276
+  H   steps/token 1.0282
+  C   steps/token 1.0000
+  B   steps/token 1.0334
+  H vs W  -1.41% [-1.51%, -1.32%]
+  H0 vs W -1.47% [-1.57%, -1.37%]
+  H vs H0 +0.06% [+0.03%, +0.09%]
+  H vs C  +2.82% [+2.65%, +2.99%]
+  H vs B  -0.50% [-0.63%, -0.37%]
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0367  L=3: 1.0636  L=7: 3.2409  L=15: 5.5896
+  acting at the end: H0 (carry 16, leak 0.10)  H (carry 16, leak 0.10)  seed from FIT (carry 16, leak 0.10)
+  population after H: mean 0.3784 streams 13911  replay W true H0 true H true
+PROSE reply=32 fit=1955 test=3912 test_tokens=125184
+  W   steps/token 1.0574
+  H0  steps/token 1.0301
+  H   steps/token 1.0507
+  C   steps/token 1.0000
+  B   steps/token 1.0374
+  H vs W  -0.63% [-0.69%, -0.57%]
+  H0 vs W -2.58% [-2.72%, -2.45%]
+  H vs H0 +2.00% [+1.89%, +2.12%]
+  H vs C  +5.07% [+4.88%, +5.26%]
+  H vs B  +1.29% [+1.15%, +1.42%]
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0475  L=3: 1.0836  L=7: 2.7590  L=15: 4.5946
+  acting at the end: H0 (carry 4, leak 0.10)  H (carry 4, leak 0.10)  seed from FIT (carry 4, leak 0.10)
+  population after H: mean 0.4311 streams 5867  replay W true H0 true H true
+JSONL reply=32 fit=35 test=70 test_tokens=2240
+  W   steps/token 0.6641
+  H0  steps/token 0.6626
+  H   steps/token 0.6619
+  C   steps/token 0.6619
+  B   steps/token 0.7434
+  H vs W  -0.33% [-0.75%, +0.00%]
+  H0 vs W -0.22% [-0.55%, +0.00%]
+  H vs H0 -0.11% [-0.34%, +0.00%]
+  H vs C  +0.00% [+0.00%, +0.00%]
+  H vs B  -10.96% [-12.45%, -9.51%]
+  fixed lengths (not arms): L=0: 1.0000  L=1: 0.8679  L=3: 0.6619  L=7: 2.0583  L=15: 2.5604
+  acting at the end: H0 (carry 64, leak 0.00)  H (carry 64, leak 0.00)  seed from FIT (carry 64, leak 0.00)
+  population after H: mean 0.9197 streams 105  replay W true H0 true H true
+MIXED reply=128 fit=1643 test=3286 test_tokens=420608
+  W   steps/token 1.0207
+  H0  steps/token 1.0213
+  H   steps/token 1.0260
+  C   steps/token 1.0000
+  B   steps/token 1.0293
+  H vs W  +0.51% [+0.47%, +0.56%]
+  H0 vs W +0.05% [-0.01%, +0.12%]
+  H vs H0 +0.46% [+0.41%, +0.51%]
+  H vs C  +2.60% [+2.43%, +2.76%]
+  H vs B  -0.32% [-0.44%, -0.21%]
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0381  L=3: 1.0649  L=7: 3.1939  L=15: 5.4864
+  acting at the end: H0 (carry 16, leak 0.10)  H (carry 4, leak 0.10)  seed from FIT (carry 4, leak 0.10)
+  population after H: mean 0.5099 streams 4929  replay W true H0 true H true
+CODE reply=128 fit=1147 test=2295 test_tokens=293760
+  W   steps/token 1.0189
+  H0  steps/token 1.0144
+  H   steps/token 1.0151
+  C   steps/token 1.0000
+  B   steps/token 1.0272
+  H vs W  -0.37% [-0.45%, -0.29%]
+  H0 vs W -0.44% [-0.53%, -0.35%]
+  H vs H0 +0.07% [+0.02%, +0.12%]
+  H vs C  +1.51% [+1.33%, +1.69%]
+  H vs B  -1.18% [-1.32%, -1.03%]
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0329  L=3: 1.0559  L=7: 3.1906  L=15: 5.4866
+  acting at the end: H0 (carry 16, leak 0.10)  H (carry 16, leak 0.10)  seed from FIT (carry 16, leak 0.10)
+  population after H: mean 0.5272 streams 3442  replay W true H0 true H true
+PROSE reply=128 fit=488 test=977 test_tokens=125056
+  W   steps/token 1.0306
+  H0  steps/token 1.0008
+  H   steps/token 1.0006
+  C   steps/token 1.0000
+  B   steps/token 1.0351
+  H vs W  -2.91% [-3.01%, -2.80%]
+  H0 vs W -2.89% [-2.99%, -2.78%]
+  H vs H0 -0.02% [-0.06%, +0.00%]
+  H vs C  +0.06% [+0.05%, +0.07%]
+  H vs B  -3.34% [-3.54%, -3.14%]
+  fixed lengths (not arms): L=0: 1.0000  L=1: 1.0454  L=3: 1.0798  L=7: 2.7317  L=15: 4.5372
+  acting at the end: H0 (carry 64, leak 0.10)  H (carry 16, leak 0.10)  seed from FIT (carry 16, leak 0.10)
+  population after H: mean 0.1895 streams 1465  replay W true H0 true H true
+JSONL reply=128 fit=7 test=15 test_tokens=1920
+  W   steps/token 0.6554
+  H0  steps/token 0.6554
+  H   steps/token 0.6554
+  C   steps/token 0.6554
+  B   steps/token 0.7191
+  H vs W  +0.00% [+0.00%, +0.00%]
+  H0 vs W +0.00% [+0.00%, +0.00%]
+  H vs H0 +0.00% [+0.00%, +0.00%]
+  H vs C  +0.00% [+0.00%, +0.00%]
+  H vs B  -8.85% [-10.32%, -7.53%]
+  fixed lengths (not arms): L=0: 1.0000  L=1: 0.8637  L=3: 0.6554  L=7: 1.9582  L=15: 2.3588
+  acting at the end: H0 (carry 64, leak 0.00)  H (carry 64, leak 0.10)  seed from FIT (carry 64, leak 0.10)
+  population after H: mean 0.9334 streams 22  replay W true H0 true H true

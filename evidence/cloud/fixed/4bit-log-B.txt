@@ -1,0 +1,15 @@
+parity fixed: case chat-b02 done
+parity fixed: case chat-b04 done
+parity fixed: case p1-64 done
+parity fixed: case p1-256 done
+parity fixed: case p1-1024 done
+parity fixed: case one done
+parity fixed: case new-a done
+parity fixed: case new-b done
+parity fixed: case new-c done
+parity fixed: case held-a done
+parity fixed: case held-b done
+parity fixed: case held-c done
+parity fixed: case held-d done
+parity fixed: wrote /root/fx-runs/4bit-cpu-B.txt
+exit 0

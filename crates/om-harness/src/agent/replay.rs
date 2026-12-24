@@ -63,13 +63,13 @@ use super::run::{refuse, run_loop_ports, LoopRun};
 use super::workspace::{ListFault, Listing, WorkspaceFault, WorkspacePort};
 use crate::digest::sha256;
 use crate::executor::{CallLimits, Execution};
-use crate::store::DeliverableStore;
-use om_ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
-use om_ir::harness_loop::{
+use crate::ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
+use crate::ir::harness_loop::{
     CallRefusal, CodeFault, Disposition, EntryKind, Exclusion, InputPoint, LibraryAnswer,
     LibraryFault, MemoryAnswer, ModelFailureKind, ModelReply, PathFault, ResetMemory, TurnFrom,
     TurnSource, YieldNext,
 };
+use crate::store::DeliverableStore;
 use om_ir::OmError;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -99,7 +99,7 @@ impl ModelPort for RecordedModel {
 
     fn complete(
         &mut self,
-        _request: &om_ir::harness_loop::ModelRequest,
+        _request: &crate::ir::harness_loop::ModelRequest,
         _wall_millis: u64,
     ) -> Result<ModelReply, ModelError> {
         self.current = self.served.pop_front().flatten();
@@ -561,7 +561,7 @@ fn load<S: DeliverableStore + ?Sized>(
 /// run the machine reproduces (whose log equals `log`), or refuses, naming
 /// the first difference.
 pub fn replay_loop<S: DeliverableStore + ?Sized>(
-    plan: &om_ir::harness_loop::LoopPlan,
+    plan: &crate::ir::harness_loop::LoopPlan,
     log: &LoopLog,
     store: &mut S,
 ) -> Result<LoopRun, OmError> {

@@ -17,8 +17,9 @@
 //! each hash compared with the object at the pinned commit). Not a workspace
 //! member; builds nothing. Record IR-C-REG-01.".
 
-use om_ir::regulator::{ConvState, SpecState, Q32_31};
+use om_ir::q32::Q32_31;
 use om_regulator::fixed::{kappa_q, status_q, z_q, CHARGED_Z_Q, STRAINED_Z_Q};
+use om_regulator::ir::regulator::{ConvState, SpecState};
 use om_regulator::law::*;
 use om_regulator::observe::{observe_spec, AdapterSkip, MAX_DRAFTS};
 use sha2::{Digest, Sha256};

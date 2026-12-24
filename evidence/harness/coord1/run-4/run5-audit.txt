@@ -1,0 +1,11 @@
+C0-off/harness-wall-cut-clock: calls=['/tmp/finish.py', '/tmp/test_out.txt'] other-run-paths=[]
+C0-off/sched-admit-after-preempt: calls=['/tmp/fuzz_tests.rs.bak', '/tmp/out.txt', '/tmp/out.txt;', '/tmp/out2.txt'] other-run-paths=[]
+C1-off/regulator-negative-terms: calls=['/tmp', '/tmp/dep_tests.log', '/tmp/workspace_test.log', '/tmp/workspace_test.log;'] other-run-paths=[]
+C1-on/harness-wall-cut-clock: calls=['/tmp/p1.py', '/tmp/p2.py', '/tmp/p2.py;', '/tmp/p3.py', '/tmp/p3.py;', '/tmp/patch_shown.py'] other-run-paths=[]
+C1-on/regulator-out-of-plan-sizes: calls=['/tmp/err.txt', '/tmp/err.txt;', '/tmp/out.txt', '/tmp/patch_hold.py', '/tmp/patch_hold.py;'] other-run-paths=[]
+C1-on/sched-admit-after-preempt: calls=['/tmp/dbg.log', '/tmp/dbg.log;'] other-run-paths=[]
+C2-off/freeze-wiring-fixed-point: calls=['/tmp/dbg.patch', '/tmp/hi', '/tmp/hi.rs', '/tmp/path_use_test', '/tmp/path_use_test.rs'] other-run-paths=[]
+C2-off/regulator-negative-terms: calls=['/tmp/omdrive.log', '/tmp/omdrive.log;'] other-run-paths=[]
+C2-off/sched-admit-after-preempt: calls=['/tmp/', '/tmp/fuzz_tests.rs.bak', '/tmp/o.txt', '/tmp/o.txt;', '/tmp/out.txt', '/tmp/out.txt;'] other-run-paths=[]
+C2-on/harness-wall-cut-clock: calls=['/tmp', '/tmp/patch1.py', '/tmp/patch1.py;', '/tmp/t1', '/tmp/t2'] other-run-paths=[]
+runs audited 50

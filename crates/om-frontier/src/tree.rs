@@ -7,7 +7,7 @@
 //! digest does not depend on the directory it sits in.
 
 use crate::codec::{refuse, sha, Dec, Enc};
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
 use std::fs;

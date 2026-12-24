@@ -4,7 +4,7 @@
 //! integer recurrence (splitmix64) so every run reads the same texts.
 #![allow(dead_code)] // each test file uses some of these, none uses all
 
-use om_ir::harness::Digest32;
+use om_ir::digest::Digest32;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

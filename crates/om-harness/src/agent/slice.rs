@@ -61,7 +61,7 @@
 //!
 //! `content` is SHA-256 of the file's bytes and `key` is its file key
 //! ([`super::workspace::file_key`]: path, commit and bytes). A path is the
-//! rest of its line: canonical ([`om_ir::harness_loop::check_workspace_path`])
+//! rest of its line: canonical ([`crate::ir::harness_loop::check_workspace_path`])
 //! with no control byte. The manifest's digest is SHA-256 of that text, so
 //! one workspace state gives one digest wherever its directory lives. A
 //! file over [`super::workspace::READ_LIMIT`] bytes cannot be in a manifest:
@@ -223,11 +223,12 @@
 use super::code::{CodePort, CodeRefusal, CodeSeam, FileLevel, SeamClass, SymbolFact};
 use super::workspace::{self, listable, WorkspacePort};
 use crate::digest::sha256;
-use om_ir::harness::{put_bytes, Digest32};
-use om_ir::harness_loop::{
+use crate::ir::harness::{put_bytes, Digest32};
+use crate::ir::harness_loop::{
     slice_rule_fault, slice_rule_matches, slice_rules_overlap, Exclusion, SliceRef, SymbolRule,
     MAX_SLICE_SYMBOLS,
 };
+use om_ir::digest::hex;
 use om_ir::OmError;
 
 /// The first line of a manifest.
@@ -249,10 +250,6 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 
 fn shown(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Lowercase hex of exactly `n` bytes.

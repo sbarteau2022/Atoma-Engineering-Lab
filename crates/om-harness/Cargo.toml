@@ -12,3 +12,9 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 sha2 = "0.10.9"
+# The shell jail: Landlock, behind the one crate allowed unsafe for it.
+om-jail = { path = "../om-jail" }
+
+[dev-dependencies]
+# Generates bindings/WorkPlan.ts from the work plan's types; tests only.
+ts-rs = { version = "=12.0.1", default-features = false }

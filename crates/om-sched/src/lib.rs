@@ -11,7 +11,7 @@
 //! typed inputs, and the core answers each input with typed decisions and, on
 //! request, one typed step plan. Every input and every decision is a record,
 //! canonically encoded and chained into sealed receipts (the pattern of
-//! `om-harness`, reusing `om_ir::harness::Digest32`), so a run is its input
+//! `om-harness`, reusing `om_ir::digest::Digest32`), so a run is its input
 //! log: [`replay::replay`] reproduces the decision log byte for byte.
 //!
 //! Source: the request scheduler of `sandbox/scheduler/src/rt/` at commit

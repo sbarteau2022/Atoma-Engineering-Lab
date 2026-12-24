@@ -12,7 +12,7 @@
 //! server has forgotten (404) is opened again, once a call.
 
 use crate::session::{Fault, HttpAnswer, McpServer, Session};
-use om_harness_mcp::json::{self, Node};
+use om_json::Node;
 
 /// The protocol version asked for.
 pub const PROTOCOL: &str = "2025-06-18";
@@ -66,14 +66,14 @@ fn message(answer: &HttpAnswer, id: i64) -> Result<(Vec<u8>, Node), Fault> {
         .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
     if !streamed {
         let node =
-            json::parse(&answer.body).map_err(|e| bad(format!("is not strict JSON ({e})")))?;
+            om_json::parse(&answer.body).map_err(|e| bad(format!("is not strict JSON ({e})")))?;
         if !is_it(&node) {
             return Err(bad("answers another request".to_string()));
         }
         return Ok((answer.body.clone(), node));
     }
     for data in crate::stream::events(&answer.body) {
-        if let Ok(node) = json::parse(&data) {
+        if let Ok(node) = om_json::parse(&data) {
             if is_it(&node) {
                 return Ok((data, node));
             }
@@ -187,7 +187,7 @@ impl McpClient {
                 };
                 let mut schema = Vec::new();
                 match tool.get("inputSchema") {
-                    Some(m) => json::canonical(&m.value, &bytes, &mut schema),
+                    Some(m) => om_json::canonical(&m.value, &bytes, &mut schema),
                     None => schema.extend_from_slice(b"{\"type\":\"object\"}"),
                 }
                 self.tools.push(McpTool {
@@ -203,7 +203,7 @@ impl McpClient {
             match result.get("nextCursor").and_then(|m| m.value.as_str()) {
                 Some(cursor) => {
                     let mut p = b"{\"cursor\":".to_vec();
-                    json::write_string(&mut p, cursor);
+                    om_json::write_string(&mut p, cursor);
                     p.push(b'}');
                     params = String::from_utf8_lossy(&p).into_owned();
                 }
@@ -218,7 +218,7 @@ impl McpClient {
     /// Calls `tool` with `arguments`, a JSON object's text.
     pub fn call(&mut self, tool: &str, arguments: &str, timeout_sec: u64) -> Result<Called, Fault> {
         let mut params = b"{\"name\":".to_vec();
-        json::write_string(&mut params, tool);
+        om_json::write_string(&mut params, tool);
         let params = format!(
             "{},\"arguments\":{arguments}}}",
             String::from_utf8_lossy(&params)

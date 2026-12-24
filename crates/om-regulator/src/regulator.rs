@@ -39,22 +39,25 @@ use crate::benefit::{self, score, BenefitRefusal, DraftScores, Scored};
 use crate::drift::{compose, DriftEstimator, Throttle, Widening};
 use crate::free_energy::{argmin, argmin_g, terms_of};
 use crate::holding::{Governor, HoldingRefusal, SERVED_THRESHOLD};
+use crate::ir::proposal::{ProposalBinding, ProposalHeader, ProposalVerdict};
+use crate::ir::regulator::{
+    AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
+    FreeEnergyTerms, Happened, KappaDef, KeyList, Mode, ObsDef, ObservationSource, ObserveBody,
+    OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, Predictor,
+    PredictorScore, ProposeBody, ProposerKey, Reading, ReceiptBody, ReleaseBody, ScoredBody, SeqId,
+    SkipBody, SkipReason, SpecState, Subject, ThrottleRecord, ThrottleRule, Verdict, MAX_DRAFTS,
+    MAX_KEYS_PER_SEQ, MAX_OPTIONS, MAX_PREDICTORS,
+};
 use crate::law::Status;
+use crate::learning::{Candidate, KeyLearning, Learning, StreamLearning};
 use crate::observe::{observe_spec, SpecObservation};
 use crate::operator::{caps_for, not_admitted, reading_of, PredictionOperator};
 use crate::proposal::admission;
 use crate::receipt::{policy_digest, seal, Receipt, RegulatorLog};
 use crate::retired::{self, Level};
-use om_ir::harness::Digest32;
-use om_ir::proposal::{ProposalBinding, ProposalHeader, ProposalVerdict};
-use om_ir::regulator::{
-    AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
-    FreeEnergyTerms, Happened, KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource,
-    ObserveBody, OpDef, OptionTerms, OutcomeBody, OutcomeSurprise, PlanAction, Policy, Predictor,
-    PredictorScore, ProposeBody, ProposerKey, Reading, ReceiptBody, ReleaseBody, ScoredBody, SeqId,
-    SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
-    MAX_DRAFTS, MAX_OPTIONS, MAX_PREDICTORS, Q32_31,
-};
+use om_ir::digest::Digest32;
+use om_ir::q32::Q32_31;
+use om_ir::surprise::{NoSurprise, Surprise};
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
 
@@ -69,10 +72,10 @@ fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
 /// is recorded as [`OutcomeSurprise::OutOfRange`]; `predicted` outside
 /// `0..=1` is refused.
 pub fn outcome_surprise(
-    predicted: om_ir::regulator::Q32_31,
+    predicted: om_ir::q32::Q32_31,
     happened: Happened,
 ) -> Result<OutcomeSurprise, OmError> {
-    use om_ir::regulator::Q32_31;
+    use om_ir::q32::Q32_31;
     if predicted.0 < 0 || predicted.0 > Q32_31::ONE.0 {
         return Err(refuse(
             "regulator.outcome",
@@ -106,9 +109,9 @@ pub fn outcome_surprise(
 /// regulator's `predicted_error` term means, "expected surprise", for an
 /// eviction option: the sum over its victims.
 pub fn expected_outcome_surprise(
-    predicted: om_ir::regulator::Q32_31,
-) -> Result<om_ir::regulator::Q32_31, OmError> {
-    use om_ir::regulator::Q32_31;
+    predicted: om_ir::q32::Q32_31,
+) -> Result<om_ir::q32::Q32_31, OmError> {
+    use om_ir::q32::Q32_31;
     let mut total: i64 = 0;
     for (weight, h) in [
         (predicted, Happened::AskedAgain),
@@ -205,11 +208,19 @@ pub struct Regulator {
     /// that stream with the cap [`MAX_DRAFTS`] and read by the throttle. A
     /// pure function of the stream's Observe events, so replay rebuilds it.
     governors: BTreeMap<(SeqId, ProposerKey), Governor>,
-    /// Packet J-10e. One acceptance belief per admitted (sequence, key),
-    /// updated by every Observe of that stream with the exact conjugate rule
-    /// (`belief.rs`). Like the governors, a pure function of the stream's
-    /// Observe events, so replay rebuilds it.
-    beliefs: BTreeMap<(SeqId, ProposerKey), AcceptanceBelief>,
+    /// Packets J-10e and J-11. Per admitted (sequence, key), the acceptance
+    /// belief of the stream under each candidate in force, updated by every
+    /// Observe with the exact conjugate rule (`belief.rs`, `learning.rs`).
+    /// Dropped at Release.
+    streams: BTreeMap<(SeqId, ProposerKey), StreamLearning>,
+    /// Packet J-11. Per proposer key, what Release does not drop: the
+    /// population belief and each candidate's accumulated surprise. A pure
+    /// function of the seed and the Admit, Observe and Release events, so
+    /// replay rebuilds it.
+    learned: BTreeMap<ProposerKey, KeyLearning>,
+    /// Packet J-11. Whether history is used. Withheld is the regulator
+    /// before the packet.
+    learning: Learning,
     /// The governors' strain threshold: [`SERVED_THRESHOLD`] (unmeasured).
     holding_threshold: Option<Q32_31>,
 }
@@ -228,13 +239,49 @@ pub struct Accumulated {
 impl Accumulated {
     /// The order of two accumulations: more infinite surprises is worse,
     /// then a larger finite sum.
-    fn key(&self) -> (u64, i128) {
+    pub(crate) fn key(&self) -> (u64, i128) {
         (self.out_of_range, self.nats_raw)
     }
 }
 
 impl Regulator {
     pub fn new(policy: Policy) -> Regulator {
+        Regulator::build(policy, Learning::Withheld, BTreeMap::new())
+    }
+
+    /// Packet J-11. A regulator that uses history as `learning` says, and
+    /// starts from `seed`: what an earlier run's regulator had
+    /// [`Regulator::learned`]. An empty seed is a first run.
+    ///
+    /// Audit R15, finding F1: refuses a seed in which the candidates
+    /// `learning` puts in force have not all scored the same steps (a seed
+    /// learned with history withheld, carried into a run that selects).
+    /// Their sums could not be compared, and an unscored candidate's sum of
+    /// zero would win on no evidence.
+    pub fn with_learning(
+        policy: Policy,
+        learning: Learning,
+        seed: &BTreeMap<ProposerKey, KeyLearning>,
+    ) -> Result<Regulator, OmError> {
+        for (key, learned) in seed {
+            if let Some((index, scored, today)) = learned.uneven(learning) {
+                return Err(refuse(
+                    "regulator.seed",
+                    "the seed's candidates have not scored the same steps, so their sums cannot be compared",
+                    format!(
+                        "key={key:?}, learning={learning:?}, candidate={index}, scored={scored}, today_scored={today}"
+                    ),
+                ));
+            }
+        }
+        Ok(Regulator::build(policy, learning, seed.clone()))
+    }
+
+    fn build(
+        policy: Policy,
+        learning: Learning,
+        learned: BTreeMap<ProposerKey, KeyLearning>,
+    ) -> Regulator {
         Regulator {
             policy_digest: policy_digest(&policy),
             op: PredictionOperator::new(policy.bases(), policy.version()),
@@ -243,7 +290,9 @@ impl Regulator {
             next_seq: 0,
             predictors: [Accumulated::default(); MAX_PREDICTORS],
             governors: BTreeMap::new(),
-            beliefs: BTreeMap::new(),
+            streams: BTreeMap::new(),
+            learned,
+            learning,
             holding_threshold: SERVED_THRESHOLD,
         }
     }
@@ -258,8 +307,36 @@ impl Regulator {
     /// Packet J-10e. The acceptance belief of a live (sequence, key): the
     /// Beta posterior the expected free energy of a speculation decision
     /// reads (its mean for `E[N]`, its information gain for `I`).
+    ///
+    /// Packet J-11: of the candidates in force it is the belief of the one
+    /// with the least accumulated surprise for this key now.
     pub fn belief(&self, seq: SeqId, key: ProposerKey) -> Option<&AcceptanceBelief> {
-        self.beliefs.get(&(seq, key))
+        let stream = self.streams.get(&(seq, key))?;
+        Some(stream.belief(self.acting_index(key)))
+    }
+
+    fn acting_index(&self, key: ProposerKey) -> usize {
+        self.learned
+            .get(&key)
+            .map_or(0, |k| k.acting(self.learning))
+    }
+
+    /// Packet J-11. Whether history is used.
+    pub fn learning(&self) -> Learning {
+        self.learning
+    }
+
+    /// Packet J-11. The candidate whose belief a decision for `key` reads
+    /// now. Before anything is scored, and always when history is withheld,
+    /// it is [`crate::learning::TODAY`].
+    pub fn acting(&self, key: ProposerKey) -> Candidate {
+        self.learning.candidates()[self.acting_index(key)]
+    }
+
+    /// Packet J-11. What each proposer key has learned: the seed of the
+    /// next run.
+    pub fn learned(&self) -> &BTreeMap<ProposerKey, KeyLearning> {
+        &self.learned
     }
 
     /// The throttle of a live (sequence, key) as a speculation decision
@@ -302,12 +379,12 @@ impl Regulator {
         block: Digest32,
         buckets: (u8, u8),
         happened: Happened,
-        predictions: &[(Predictor, om_ir::regulator::Q32_31)],
+        predictions: &[(Predictor, om_ir::q32::Q32_31)],
     ) -> Result<Receipt, OmError> {
         self.ensure_seq()?;
         let mut lines = [PredictorScore {
             predictor: Predictor::Laplace,
-            predicted: om_ir::regulator::Q32_31::ZERO,
+            predicted: om_ir::q32::Q32_31::ZERO,
             surprise: OutcomeSurprise::OutOfRange,
         }; MAX_PREDICTORS];
         if predictions.len() > MAX_PREDICTORS {
@@ -325,7 +402,7 @@ impl Regulator {
             };
         }
         let body = ScoredBody::new(
-            om_ir::regulator::DecisionPoint::PageResidency,
+            crate::ir::regulator::DecisionPoint::PageResidency,
             block,
             buckets,
             happened,
@@ -437,8 +514,9 @@ impl Regulator {
                 ),
             ));
         }
+        // Checked for every key before any state changes.
+        let mut opened = Vec::with_capacity(keys.len());
         for &key in keys {
-            self.op.reserve(seq, key);
             let gov = Governor::new(self.holding_threshold).map_err(|r| {
                 refuse(
                     "regulator.admit",
@@ -446,8 +524,24 @@ impl Regulator {
                     r,
                 )
             })?;
+            let stream = StreamLearning::open(
+                self.learned.get(&key).unwrap_or(&KeyLearning::default()),
+                self.learning,
+            )
+            .map_err(|r| {
+                refuse(
+                    "regulator.admit",
+                    "the learned belief of the key is not a belief",
+                    r,
+                )
+            })?;
+            opened.push((key, gov, stream));
+        }
+        for (key, gov, stream) in opened {
+            self.op.reserve(seq, key);
             self.governors.insert((seq, key), gov);
-            self.beliefs.insert((seq, key), AcceptanceBelief::prior());
+            self.streams.insert((seq, key), stream);
+            self.learned.entry(key).or_default();
         }
         Ok(self.seal_event(EventBody::Admit(AdmitBody { seq, keys: list })))
     }
@@ -487,17 +581,23 @@ impl Regulator {
                 format!("seq={}, refusal={r}", seq.0),
             )
         })?;
-        let mut belief = *self
-            .beliefs
+        let mut stream = *self
+            .streams
             .get(&(seq, key))
             .ok_or_else(|| not_admitted("regulator.observe", seq, key))?;
-        belief.observe(drafted, accepted).map_err(|r| {
-            refuse(
-                "regulator.observe",
-                "the acceptance belief refused counts the source type already checked",
-                format!("seq={}, refusal={r}", seq.0),
-            )
-        })?;
+        let mut learned = *self
+            .learned
+            .get(&key)
+            .ok_or_else(|| not_admitted("regulator.observe", seq, key))?;
+        stream
+            .observe(&mut learned, drafted, accepted)
+            .map_err(|r| {
+                refuse(
+                    "regulator.observe",
+                    "the acceptance belief refused counts the source type already checked",
+                    format!("seq={}, refusal={r}", seq.0),
+                )
+            })?;
         let body = ObserveBody {
             seq,
             key,
@@ -512,7 +612,8 @@ impl Regulator {
         };
         self.op.replace(seq, key, obs.state)?;
         self.governors.insert((seq, key), gov);
-        self.beliefs.insert((seq, key), belief);
+        self.streams.insert((seq, key), stream);
+        self.learned.insert(key, learned);
         Ok(self.seal_event(EventBody::Observe(body)))
     }
 
@@ -581,12 +682,12 @@ impl Regulator {
         &mut self,
         block: Digest32,
         buckets: (u8, u8),
-        predicted: om_ir::regulator::Q32_31,
+        predicted: om_ir::q32::Q32_31,
         happened: Happened,
     ) -> Result<Receipt, OmError> {
         self.ensure_seq()?;
         let body = OutcomeBody::new(
-            om_ir::regulator::DecisionPoint::PageResidency,
+            crate::ir::regulator::DecisionPoint::PageResidency,
             block,
             buckets.0,
             buckets.1,
@@ -601,10 +702,30 @@ impl Regulator {
     /// for its k keys. Refuses a sequence that is not live.
     pub fn release(&mut self, seq: SeqId) -> Result<Receipt, OmError> {
         self.ensure_seq()?;
+        // Packet J-11 (U1): each key's stream goes to its population. Worked
+        // out for every key before any state changes.
+        let mut closed = [None; MAX_KEYS_PER_SEQ];
+        let live = self
+            .streams
+            .range((seq, ProposerKey([0; 32]))..=(seq, ProposerKey([0xff; 32])));
+        for (slot, (&(_, key), stream)) in closed.iter_mut().zip(live) {
+            let mut learned = self.learned.get(&key).copied().unwrap_or_default();
+            stream.close(&mut learned).map_err(|r| {
+                refuse(
+                    "regulator.release",
+                    "the stream's counts do not fit the population belief",
+                    format!("seq={}, refusal={r}", seq.0),
+                )
+            })?;
+            *slot = Some((key, learned));
+        }
         let (keys, n) = self.op.release_keys(seq)?;
+        for (key, learned) in closed.into_iter().flatten() {
+            self.learned.insert(key, learned);
+        }
         for key in &keys[..n] {
             self.governors.remove(&(seq, *key));
-            self.beliefs.remove(&(seq, *key));
+            self.streams.remove(&(seq, *key));
         }
         let list = KeyList::new(&keys[..n])?;
         Ok(self.seal_event(EventBody::Release(ReleaseBody { seq, keys: list })))
@@ -659,7 +780,7 @@ impl Regulator {
         let weights = self.policy.weights().value_uncalibrated();
 
         let mut throttle: Option<ThrottleRecord> = None;
-        if decision.point() == om_ir::regulator::DecisionPoint::Speculation {
+        if decision.point() == crate::ir::regulator::DecisionPoint::Speculation {
             let Subject::Stream { seq, key } = subject else {
                 return Err(refuse(
                     "regulator.decide",
@@ -715,6 +836,7 @@ impl Regulator {
             *slot = OptionTerms { admissible, terms };
         }
         let terms = &terms[..options.len()];
+        self.bind_to_belief(subject, decision)?;
         let mode = self.policy.mode();
         if mode == Mode::Acting
             && decision.beta().is_some()
@@ -769,6 +891,76 @@ impl Regulator {
         })
     }
 
+    /// Audit R15, finding F2. A free-energy speculation decision about one
+    /// stream must have read this regulator's belief of that stream: each
+    /// draft option's `I` and posterior `E[N]`, where given, equal what the
+    /// belief the regulator holds now gives for that length. Without this
+    /// a Decide receipt does not show that the decision read the (possibly
+    /// learned) belief, and replay under another learning or seed would
+    /// reproduce the receipts while rebuilding other beliefs. A version-1
+    /// decision carries neither term and is not checked.
+    fn bind_to_belief(&self, subject: Subject, decision: &Decision) -> Result<(), OmError> {
+        let (Some(_), Subject::Stream { seq, key }) = (decision.beta(), subject) else {
+            return Ok(());
+        };
+        if decision.point() != crate::ir::regulator::DecisionPoint::Speculation {
+            return Ok(());
+        }
+        let belief = self
+            .belief(seq, key)
+            .ok_or_else(|| not_admitted("regulator.decide", seq, key))?;
+        for (index, option) in decision.options().iter().enumerate() {
+            let PlanAction::Speculate { draft_len, .. } = option.action() else {
+                continue;
+            };
+            let cost = option.cost();
+            let held = |what: &str, r: crate::belief::BeliefRefusal| {
+                refuse(
+                    "regulator.decide",
+                    "the stream's belief refused a term of a draft option",
+                    format!("option={index}, draft_len={draft_len}, term={what}, refusal={r}"),
+                )
+            };
+            if let Some(given) = cost.info_gain {
+                let own = belief
+                    .information_gain(draft_len)
+                    .map_err(|r| held("info_gain", r))?;
+                if given != own {
+                    return Err(refuse(
+                        "regulator.decide",
+                        "a draft option's information gain is not the stream's belief's",
+                        format!(
+                            "seq={}, option={index}, draft_len={draft_len}, given_raw={}, belief_raw={}, acting={:?}",
+                            seq.0,
+                            given.0,
+                            own.0,
+                            self.acting(key)
+                        ),
+                    ));
+                }
+            }
+            if let Some(given) = cost.expected_accepted {
+                let own = belief
+                    .expected_accepted(draft_len)
+                    .map_err(|r| held("expected_accepted", r))?;
+                if given != own {
+                    return Err(refuse(
+                        "regulator.decide",
+                        "a draft option's expected accepted count is not the stream's belief's",
+                        format!(
+                            "seq={}, option={index}, draft_len={draft_len}, given_raw={}, belief_raw={}, acting={:?}",
+                            seq.0,
+                            given.0,
+                            own.0,
+                            self.acting(key)
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The Shadow benefit report of a speculation decision (§3.6, packet
     /// J-5): F per emitted token of each option, with the stream's level
     /// `mu` as the acceptance (POSTULATE M) and the throttle's caps as the
@@ -785,7 +977,7 @@ impl Regulator {
         if self.policy.mode() == Mode::Off {
             return Err(BenefitRefusal::ModeOff);
         }
-        if decision.point() != om_ir::regulator::DecisionPoint::Speculation {
+        if decision.point() != crate::ir::regulator::DecisionPoint::Speculation {
             return Err(BenefitRefusal::NotSpeculation { option: 0 });
         }
         let Subject::Stream { seq, key } = subject else {
@@ -942,8 +1134,7 @@ impl Regulator {
                 self.outcome(b.block(), b.buckets(), b.predicted(), b.happened())
             }
             EventBody::Scored(b) => {
-                let mut preds =
-                    [(Predictor::Laplace, om_ir::regulator::Q32_31::ZERO); MAX_PREDICTORS];
+                let mut preds = [(Predictor::Laplace, om_ir::q32::Q32_31::ZERO); MAX_PREDICTORS];
                 for (i, l) in b.scores().iter().enumerate() {
                     preds[i] = (l.predictor, l.predicted);
                 }
@@ -973,8 +1164,8 @@ impl Regulator {
 /// uncalibrated. `Calibration` has no measured variant, so this is closed
 /// today; a measured variant has to be named in this match.
 fn uncalibrated(
-    weights: Calibration<om_ir::regulator::Weights>,
-    beta: Option<Calibration<om_ir::regulator::Q32_31>>,
+    weights: Calibration<crate::ir::regulator::Weights>,
+    beta: Option<Calibration<om_ir::q32::Q32_31>>,
 ) -> bool {
     let weights_closed = matches!(weights, Calibration::Uncalibrated { .. });
     let beta_closed = matches!(beta, Some(Calibration::Uncalibrated { .. }));
@@ -986,10 +1177,21 @@ fn uncalibrated(
 /// the logged one. The result is bit-identical to the regulator that wrote the
 /// log (gate G-REG-1). The first divergence is a refusal naming the receipt.
 pub fn replay(log: &RegulatorLog) -> Result<Regulator, OmError> {
-    let mut regulator = Regulator::new(*log.policy());
+    replay_with(log, Learning::Withheld, &BTreeMap::new())
+}
+
+/// [`replay`] for a regulator made by [`Regulator::with_learning`]: the same
+/// `learning` and the same `seed` the run started from. The events do not
+/// say which they were; the run's manifest has to.
+pub fn replay_with(
+    log: &RegulatorLog,
+    learning: Learning,
+    seed: &BTreeMap<ProposerKey, KeyLearning>,
+) -> Result<Regulator, OmError> {
+    let mut regulator = Regulator::with_learning(*log.policy(), learning, seed)?;
     for (index, logged) in log.receipts().iter().enumerate() {
-        if let om_ir::regulator::EventBody::Observe(b) = &logged.body().event {
-            if b.surprise == om_ir::regulator::Surprise::Absent {
+        if let crate::ir::regulator::EventBody::Observe(b) = &logged.body().event {
+            if b.surprise == om_ir::surprise::Surprise::Absent {
                 return Err(refuse(
                     "regulator.replay",
                     "the receipt has no surprise field",
@@ -1027,7 +1229,7 @@ mod holding_wiring {
     //! private field to show what the throttle does once PR-HOLD-θ measures
     //! it.
     use super::*;
-    use om_ir::regulator::{Bases, PolicyVersion, Weights};
+    use crate::ir::regulator::{Bases, PolicyVersion, Weights};
 
     fn policy(mode: Mode) -> Policy {
         Policy::new(
@@ -1098,7 +1300,7 @@ mod holding_wiring {
 
     #[test]
     fn a_stopped_stream_leaks_on_each_empty_speculation_step_and_recovers() {
-        use om_ir::regulator::{DecisionPoint, PlanCost, PlanOption};
+        use crate::ir::regulator::{DecisionPoint, PlanCost, PlanOption};
         let mut reg = Regulator::new(policy(Mode::Acting));
         reg.holding_threshold = Some(Q32_31(Q32_31::ONE.0 / 64));
         reg.admit(SeqId(1), &[K]).unwrap();
@@ -1162,6 +1364,6 @@ mod holding_wiring {
         reg.release(SeqId(1)).unwrap();
         assert!(reg.holding(SeqId(1), K).is_none());
         assert!(reg.governors.is_empty());
-        assert!(reg.beliefs.is_empty());
+        assert!(reg.streams.is_empty());
     }
 }
