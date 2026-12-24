@@ -1,0 +1,21 @@
+TOOL-CONTRACT, hosted model, third round (2026-12-24, written before any call of it)
+
+1. Why. An independent review of the contract (the siege of 03:46Z, on PR 206 at 46e18f8) proposes a shape
+   the first two rounds did not have: the call stays the model's own, with its trained marks, and `work`
+   takes one text, `plan`, in which nothing is escaped. The provider writes and reads the envelope, the
+   model writes no JSON. The review also asks for the output limit to be raised and for requests that
+   were not chosen by how they came out. Both are done here.
+2. Input. All 50 recorded requests of probe 2 (exchanges 30 to 79), each once in each arm, with 16,384
+   output tokens where 4,096 were recorded; everything else as recorded.
+   json   as recorded.
+   text   the parameters of `work` are one string, `plan`. The system message gives the form with one
+          example of a plan that looks and one of a plan that changes; earlier calls of `work` are
+          written in it. The other tools are as recorded.
+3. Read of each reply: as in PREREG.txt, 4. `broken` in text: the plan does not follow the form.
+4. Rule, the review's: the shape is recommended for hosted models if at least 95% of its `work` calls
+   typecheck. Short of that, it is still the better of the two if its share of typed among `work` calls
+   is above json's by more than the 95% interval of the difference.
+5. Predictions. Of its `work` calls json has 50 to 70% typed; text at least 80%, and not 95%. No reply
+   is cut in more than 2 of 50, in either arm.
+6. What it does not show: that more tasks pass. The requests come from four runs and follow each other,
+   so 50 of them say less than 50 separate ones; an interval that treats them as separate is too narrow.

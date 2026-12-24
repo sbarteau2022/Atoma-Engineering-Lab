@@ -153,6 +153,10 @@ pub(crate) fn misfits(plan: &LoopPlan, reply: &ModelReply) -> Vec<Option<(CallRe
 
 fn misfit(plan: &LoopPlan, native: &NativeCall) -> Option<(CallRefusal, String)> {
     let name = quoted(&native.call.name[..cut_at(&native.call.name, SHOWN_NAME_BYTES)]);
+    // The name of a call that left its form may not have been read.
+    if let CallArgs::Malformed(fault @ ArgFault::NotInForm) = native.args {
+        return Some((CallRefusal::ArgsMalformed(fault), fault.says().to_string()));
+    }
     let Some((_, decl)) = plan.tool(&native.call.name) else {
         let text = format!("{name} is not a tool you have");
         return Some((CallRefusal::UnknownTool, text));

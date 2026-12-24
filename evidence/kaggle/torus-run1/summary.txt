@@ -1,0 +1,18 @@
+KAGGLE-0 step 1, ref claude/project-thread-o2fx4p, commit 7a97a1c12e74daedf3c9259aaaaa521bb44389d4f3b31a0493d81cf37bdbb4fc
+0-machine	exit 0	0 s
+1-rust	exit 0	13 s
+1-mlx	exit 0	127 s
+2-clone	exit 0	10 s
+2-weights-8bit	exit 0	6 s
+2-weights-4bit	exit 0	6 s
+1-mlx-lm	exit 0	29 s
+3-texts	exit 0	0 s
+3-self-test	exit 0	58 s
+4-tppe-rope	exit 0	126 s
+4-tppe-rope_f	exit 0	51 s
+4-tppe-tppe	exit 0	51 s
+4-tppe-tppe_a	exit 0	52 s
+4-tppe-none	exit 0	51 s
+5-frozen-1024	exit 0	629 s
+5-probe-1024-4bit	exit 0	104 s
+6-frozen-4096	exit 1	132 s
