@@ -42,12 +42,13 @@ use tokio::sync::mpsc;
 /// scheduler, the driver, the logs), not a model.
 pub const REFERENCE_LABEL: &str = "reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output";
 
-/// The value of the `x-om-engine` header on every response of a server whose
-/// engine is the reference executor.
+/// The value of the `x-om-engine` header on every response the edge makes
+/// (see [`crate::http`]) when the engine is the reference executor.
 pub const REFERENCE_HEADER: &str = "reference-executor; loads-no-weights";
 
-/// The `engine` object that goes into every JSON body and event of a
-/// reference-executor server.
+/// The `engine` object of a reference-executor server: in every JSON body and
+/// event stream a generation route makes of a request it has read, and in
+/// `GET /v1/models` and `GET /v1/engine`.
 pub(crate) fn reference_label_json() -> Value {
     json!({
         "kind": "reference-executor",

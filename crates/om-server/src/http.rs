@@ -8,7 +8,7 @@
 //!
 //! | Method and path | What it does |
 //! |---|---|
-//! | `GET /healthz` | 200 `ok` while the listener is up |
+//! | `GET /healthz` | 200 `ok`; 503 once the engine behind the server has ended |
 //! | `GET /v1/engine` | whether an engine is linked, and the limits this server applies |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
 //! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see [`crate::reply`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
@@ -23,23 +23,30 @@
 //! What every answer and every body is held to (the conformance pass of
 //! packet HARDEN-1, `evidence/review/http-conformance/`): a `GET` route
 //! answers `HEAD` too, with the head of the `GET` and no body, on both
-//! protocols; every answer carries `cache-control: no-store` and
-//! `x-content-type-options: nosniff`; a body whose `Content-Type` is not
-//! `application/json` is answered 415 and not read (a body with no
-//! `Content-Type` is taken as JSON); a body that is not a JSON object is 400;
-//! and a `Transfer-Encoding` other than `chunked` is 501 and ends the
-//! connection, whoever sent it. Over HTTP/2 no `100 Continue` is sent, since
-//! hyper 1.13 sends none there: a client that asks for one waits its own
-//! limit and then sends its body.
+//! protocols; every answer this module makes carries `cache-control:
+//! no-store` and `x-content-type-options: nosniff` (what the HTTP parser
+//! refuses by itself, 400, 414 and 431, carries neither); a body whose
+//! `Content-Type` is not `application/json` is answered 415 and not read (a
+//! body with no `Content-Type` is taken as JSON), and so is one with a
+//! `Content-Encoding`, which this server does not undo; a body whose first
+//! character is not `{` is 400 on every route, and the route reads the rest;
+//! a `Transfer-Encoding` that ends in `chunked` and names another coding is
+//! 501, whoever sent it (one that does not end in `chunked` is the parser's
+//! 400, and over HTTP/2 the field is no request at all); and an
+//! HTTP/1.1 answer made before the request's body was read to its end says
+//! `connection: close`, because the connection ends with it. Over HTTP/2 no
+//! `100 Continue` is sent, since hyper 1.13 sends none there: a client that
+//! asks for one waits its own limit and then sends its body.
 //!
-//! Before anything else, on every server, a request is held to where it was
+//! After the transfer coding and before anything else, on every server, a
+//! request is held to where it was
 //! sent and what sent it ([`crate::origin`], packet HARDEN-1): its host must
 //! be an address, `localhost` or a name the operator gave
 //! ([`ServerConfig::origin`], `--allow-host`), or it is answered 421; its
 //! target and its `Host` field must agree, or 400; and a request a web page
 //! made (an `Origin` field, or a `Sec-Fetch-Site` that is not `none` or
-//! `same-origin`) is answered 403. Such a request reaches no gate, no route
-//! and no engine, and has no frame.
+//! `same-origin`) is answered 403. Such a request, like one refused for its
+//! transfer coding, reaches no gate, no route and no engine, and has no frame.
 //!
 //! With a gate ([`ServerConfig::auth`]) every request is then decided on
 //! and recorded before anything else happens to it: a refused one is
@@ -49,21 +56,25 @@
 //! right credential are recorded at a stated rate and no faster (packet
 //! HARDEN-1): past it a refusal is answered 429 with `retry-after`, counted
 //! and not written, so a caller with no credential cannot fill the disk the
-//! log is on. What the HTTP parser itself refuses (400, 431) reaches no gate
+//! log is on. What the HTTP parser itself refuses (400, 414, 431) reaches no gate
 //! and has no frame.
 //!
 //! Status codes: 400 invalid input, or a target and a `Host` that differ,
 //! 401 no or wrong credential (only with a gate), 403 a request from a web
 //! page, 404 unknown path, 405 wrong method,
-//! 408 a body that did not arrive in time, 413 body too large, 415 a body
-//! that says it is not JSON, 421 a host name this server was not told it is
+//! 408 a body that did not arrive in time, 413 body too large, 414 (the
+//! parser's) a target over 65,534 bytes, 415 a body
+//! that says it is not JSON or is in a content coding, 421 a host name this server was not told it is
 //! reached by, or an `https` target over HTTP/1.1, which this listener does
 //! not speak, 422 a feature
 //! that is not built, 429 engine queue full, as many bytes of bodies held as
 //! may be, or more refusals than the gate records (each with `retry-after`),
 //! 500 the engine's ids could not be written as text,
 //! 501 hole, or a transfer coding that is not built, 503 engine stopped or
-//! faulted.
+//! faulted, or a decision the gate could not record. A relay adds the
+//! upstream's own statuses and, for an exchange with no answer to give, 502,
+//! 503 (it is stopping), 504 (the time limit), 404 `upstream_replay_miss` and
+//! 500 `relay_record` (the exchange could not be recorded).
 //!
 //! When the engine is the reference executor ([`crate::reference`]) every
 //! response carries the header `x-om-engine: reference-executor;
@@ -90,8 +101,9 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Body as _, Incoming};
 use hyper::header::{
-    HeaderValue, ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH,
-    CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE, X_CONTENT_TYPE_OPTIONS,
+    HeaderValue, ACCEPT, ACCEPT_ENCODING, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION,
+    CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Version};
@@ -104,6 +116,7 @@ use serde::Deserialize;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -269,12 +282,32 @@ pub async fn serve(
     }
 }
 
-async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+/// Goes with an HTTP/1.x request that has a body; set by [`read_body`] when
+/// it has read the body to its end.
+#[derive(Clone, Default)]
+struct BodyTaken(Arc<AtomicBool>);
+
+async fn route(
+    state: Arc<State>,
+    mut req: Request<Incoming>,
+) -> Result<Response<Body>, Infallible> {
     // hyper takes the body off an answer to HEAD on HTTP/1.1 and sends it on
     // HTTP/2, where the client then breaks off the stream. Taken off here,
     // once, whatever made the answer.
     let no_body = req.method() == Method::HEAD && req.version() == Version::HTTP_2;
+    let due =
+        (req.version() < Version::HTTP_2 && !req.body().is_end_stream()).then(BodyTaken::default);
+    if let Some(taken) = &due {
+        req.extensions_mut().insert(taken.clone());
+    }
     let mut resp = served(&state, req).await;
+    // hyper closes a connection whose request body was not read to its end,
+    // unless the rest had already come, and does not say so. Told here, once,
+    // whatever made the answer; hyper then always closes (RFC 9112, 9.6).
+    if due.is_some_and(|taken| !taken.0.load(Ordering::Relaxed)) {
+        resp.headers_mut()
+            .insert(CONNECTION, HeaderValue::from_static("close"));
+    }
     if no_body {
         // The length of the body a GET would have had, as on HTTP/1.1.
         let length = resp.body().size_hint().exact();
@@ -325,22 +358,14 @@ fn other_transfer_coding(req: &Request<Incoming>) -> bool {
     }
 }
 
-/// 501 for [`other_transfer_coding`]. The body's length is not known, so
-/// nothing after this request on the connection can be read as one.
+/// 501 for [`other_transfer_coding`]. The body is not read, so the connection
+/// ends with this answer.
 fn transfer_coding() -> Response<Body> {
-    ends_connection(json(
+    json(
         StatusCode::NOT_IMPLEMENTED,
         r#"{"error":{"code":"transfer_coding","message":"the only transfer coding this server reads is chunked"}}"#
             .into(),
-    ))
-}
-
-/// The answer with `connection: close`, which HTTP/1.1 asks of an answer the
-/// connection ends with. hyper drops the field on HTTP/2, which has none.
-fn ends_connection(mut resp: Response<Body>) -> Response<Body> {
-    resp.headers_mut()
-        .insert(CONNECTION, HeaderValue::from_static("close"));
-    resp
+    )
 }
 
 /// One header field's values, for [`crate::origin::judge`].
@@ -445,13 +470,15 @@ fn admit(
 }
 
 /// The challenge of a 401 (RFC 6750, 3): the realm always, and that the
-/// token is not a right one only when one was shown. The body says as much.
+/// token is not a right one only when one token was shown. A credential of
+/// another scheme, or one that cannot be read as a token, gets the realm
+/// alone. The body says which it was.
 fn challenge(cause: DenyCause) -> &'static str {
     match cause {
-        DenyCause::NoCredential => r#"Bearer realm="om-server""#,
-        DenyCause::MalformedCredential
-        | DenyCause::CredentialTooLong
-        | DenyCause::WrongCredential => r#"Bearer realm="om-server", error="invalid_token""#,
+        DenyCause::NoCredential | DenyCause::MalformedCredential => r#"Bearer realm="om-server""#,
+        DenyCause::CredentialTooLong | DenyCause::WrongCredential => {
+            r#"Bearer realm="om-server", error="invalid_token""#
+        }
     }
 }
 
@@ -512,7 +539,7 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
     }
 }
 
-/// What every response carries: that nothing keeps it (each describes the
+/// What every response made here carries: that nothing keeps it (each describes the
 /// state of the moment, or holds a caller's own text), that its type is the
 /// one it states, and, on a reference-executor server, that it is one.
 fn labelled(state: &State, mut resp: Response<Body>) -> Response<Body> {
@@ -554,7 +581,7 @@ fn engine_info(state: &State) -> Response<Body> {
     if let Some(shown) = info["limits"].as_object_mut() {
         shown.extend(c.limits.json());
         // A relay counts no token (it has no tokenizer) and buffers no
-        // event, so it reports none of these three as a limit of its own.
+        // event, and none of its routes applies one of these three.
         if c.relay.is_none() {
             shown.insert("max_prompt_tokens".into(), c.max_prompt_tokens.into());
             shown.insert("max_new_tokens".into(), c.max_new_tokens.into());
@@ -668,17 +695,32 @@ fn other_media_type(req: &Request<Incoming>) -> bool {
     }
 }
 
+/// Whether the request says its body is in a content coding. None is undone
+/// here: compressed JSON was refused as no JSON, which hid the cause.
+fn content_coded(req: &Request<Incoming>) -> bool {
+    req.headers()
+        .get_all(CONTENT_ENCODING)
+        .iter()
+        .flat_map(|v| v.as_bytes().split(|b| *b == b','))
+        .map(<[u8]>::trim_ascii)
+        .any(|c| !c.is_empty() && !c.eq_ignore_ascii_case(b"identity"))
+}
+
 /// The request body, or the response that refuses it: not JSON by its type,
-/// too large, unreadable, or not a JSON object.
+/// coded, too large, unreadable, or not a JSON object.
 async fn read_body(
     state: &State,
     req: Admitted<Request<Incoming>>,
 ) -> Result<HeldBody, Response<Body>> {
     let limit = state.cfg.max_body_bytes;
-    let req = req.into_request();
+    let mut req = req.into_request();
     if other_media_type(&req) {
-        return Err(media_type());
+        return Err(media_type(&req));
     }
+    if content_coded(&req) {
+        return Err(content_coding());
+    }
+    let taken = req.extensions_mut().remove::<BodyTaken>();
     let declared = req
         .headers()
         .get(CONTENT_LENGTH)
@@ -688,21 +730,24 @@ async fn read_body(
     // One clock for the whole body: a byte now and then does not start it
     // again.
     let body = gather(req.into_body(), declared, limit, &state.bodies);
-    match tokio::time::timeout(wait, body).await {
+    let body = tokio::time::timeout(wait, body).await;
+    if let (Ok(Ok(_)), Some(taken)) = (&body, taken) {
+        taken.0.store(true, Ordering::Relaxed);
+    }
+    match body {
         // Asked here, for every route: a reader made from a struct also takes
         // a JSON array, its members by position.
         Ok(Ok(held)) => match held.bytes.iter().find(|b| !b" \t\r\n".contains(b)) {
             Some(b'{') => Ok(held),
-            _ => Err(error_response(&OmError::Invalid(
-                "the body is not a JSON object".into(),
-            ))),
+            _ => Err(fail(
+                state,
+                &OmError::Invalid("the body is not a JSON object".into()),
+            )),
         },
         Ok(Err(Untaken::TooLarge)) => Err(too_large(limit)),
         Ok(Err(Untaken::NoRoom)) => Err(bodies_full()),
-        // hyper closes the connection after a body it could not read, and
-        // says so to the client only when told to.
-        Ok(Err(Untaken::Broken(e))) => Err(ends_connection(error_response(&OmError::Invalid(
-            format!("could not read the request body: {e}"),
+        Ok(Err(Untaken::Broken(e))) => Err(error_response(&OmError::Invalid(format!(
+            "could not read the request body: {e}"
         )))),
         Err(_) => Err(json(
             StatusCode::REQUEST_TIMEOUT,
@@ -766,7 +811,7 @@ async fn text_route(
         Err(resp) => return resp,
     };
     let Some(edge) = cfg.text.as_ref() else {
-        return error_response(&OmError::hole(HoleId::Tokenizer01));
+        return fail(state, &OmError::hole(HoleId::Tokenizer01));
     };
     let prepared = match edge.prepare(route, &bytes, cfg.max_prompt_tokens, cfg.max_new_tokens) {
         Ok(p) => p,
@@ -837,12 +882,9 @@ async fn relay_route(
     let resp = match relayed.outcome {
         Ok(answer) => {
             let mut resp = Response::new(Full::new(Bytes::from(answer.body)).boxed());
-            // A record of an earlier build may hold a status below 200, which
-            // is no final answer and cannot be given as one.
-            let status = StatusCode::from_u16(answer.status)
-                .ok()
-                .filter(|s| !s.is_informational())
-                .unwrap_or(StatusCode::BAD_GATEWAY);
+            // The relay gives no status below 200 as an answer; a record that
+            // was written by hand may hold a number that is no status at all.
+            let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
             *resp.status_mut() = status;
             let headers = resp.headers_mut();
             if let Ok(v) = HeaderValue::from_str(&answer.content_type) {
@@ -981,6 +1023,11 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
         Ok(b) => b,
         Err(resp) => return resp,
     };
+    // A relay has no engine and never will: it says so before it judges the
+    // request by limits it does not list.
+    if cfg.relay.is_some() {
+        return error_response(&OmError::hole(HoleId::Engine01));
+    }
     let body: GenerateBody = match serde_json::from_slice(&bytes) {
         Ok(b) => b,
         Err(e) => {
@@ -1214,14 +1261,37 @@ fn bodies_full() -> Response<Body> {
     resp
 }
 
-fn media_type() -> Response<Body> {
+/// 415, with the type the request named: `curl -d` and others name one of
+/// their own unless told otherwise.
+fn media_type(req: &Request<Incoming>) -> Response<Body> {
+    let named = match field(req, "content-type") {
+        Field::One(v) => {
+            let shown: String = String::from_utf8_lossy(v).chars().take(128).collect();
+            format!("{shown:?}")
+        }
+        _ => "more than one type".into(),
+    };
     let mut resp = json(
         StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        r#"{"error":{"code":"media_type","message":"the request body must be application/json"}}"#
-            .into(),
+        serde_json::json!({"error": {"code": "media_type", "message": format!(
+            "the request body must be application/json, or name no type; its Content-Type is {named}"
+        )}})
+        .to_string(),
     );
     resp.headers_mut()
         .insert(ACCEPT, HeaderValue::from_static("application/json"));
+    resp
+}
+
+/// 415 for [`content_coded`], with what is taken (RFC 9110, 12.5.3).
+fn content_coding() -> Response<Body> {
+    let mut resp = json(
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        r#"{"error":{"code":"content_coding","message":"the request body must be sent as it is: no Content-Encoding is undone"}}"#
+            .into(),
+    );
+    resp.headers_mut()
+        .insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
     resp
 }
 

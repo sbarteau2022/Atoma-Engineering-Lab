@@ -257,6 +257,7 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
     .await;
     assert_eq!(a.status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(a.json()["error"]["hole"], "H-TOKENIZER-01");
+    assert_eq!(a.json()["engine"]["label"], LABEL);
     srv.shutdown().await;
 }
 
@@ -314,8 +315,11 @@ async fn every_response_carries_the_label_and_the_engine_report_says_what_was_as
         srv.run_dir.0.display().to_string()
     );
     // The error bodies of the generation routes carry the label too.
-    let a = post_json(Version::HTTP_11, srv.addr, "/v1/generate", "{").await;
-    assert_eq!(a.json()["engine"]["label"], LABEL);
+    for body in ["{", "[[1,2],2]", ""] {
+        let a = post_json(Version::HTTP_11, srv.addr, "/v1/generate", body).await;
+        assert_eq!(a.status, StatusCode::BAD_REQUEST);
+        assert_eq!(a.json()["engine"]["label"], LABEL, "{body:?}");
+    }
     srv.shutdown().await;
 }
 

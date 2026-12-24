@@ -178,7 +178,7 @@ mod tests {
         std::fs::symlink_metadata(dir).unwrap().permissions().mode() & 0o7777
     }
 
-    /// The rule's own tests are `om-jail/tests/private.rs`. Here: what a
+    /// The rule's own tests are `om-private/tests/private.rs`. Here: what a
     /// record adds, and that the server's three callers reach the rule.
     #[test]
     fn private_a_record_directory_is_made_closed_or_closed_and_must_be_empty() {

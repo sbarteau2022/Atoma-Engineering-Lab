@@ -178,6 +178,32 @@ async fn contract_every_answer_says_that_it_is_not_kept_and_not_to_be_guessed_at
     srv.shutdown().await;
 }
 
+/// Each of the five limits outside [`om_server::limits::EdgeLimits`] is
+/// reported under its own name: here no two are alike.
+#[tokio::test]
+async fn contract_the_engine_route_gives_each_limit_its_own_value() {
+    let cfg = ServerConfig {
+        max_body_bytes: 40_001,
+        max_prompt_tokens: 402,
+        max_new_tokens: 43,
+        event_buffer: 44,
+        drain_timeout: Duration::from_millis(4005),
+        ..ServerConfig::default()
+    };
+    let srv = start(EngineHandle::unlinked(), cfg).await;
+    let ask = request(srv.addr, Method::GET, "/v1/engine", &[], "");
+    let limits = send(BOTH[0], ask).await.json()["limits"].clone();
+    for (name, value) in [
+        ("max_body_bytes", 40_001),
+        ("max_prompt_tokens", 402),
+        ("max_new_tokens", 43),
+        ("event_buffer", 44),
+        ("drain_timeout_ms", 4005),
+    ] {
+        assert_eq!(limits[name], value, "{name}: {limits}");
+    }
+}
+
 /// RFC 9110, 15.5.16. Before, any body was read as JSON whatever it said it
 /// was.
 #[tokio::test]
@@ -202,6 +228,14 @@ async fn contract_a_body_that_says_it_is_not_json_is_refused_before_it_is_read()
                 assert_eq!(a.header("accept"), "application/json");
             }
         }
+        let form = [("content-type", "application/x-www-form-urlencoded")];
+        let a = send(
+            v,
+            request(srv.addr, Method::POST, "/v1/generate", &form, ASK),
+        )
+        .await;
+        let said = a.json()["error"]["message"].to_string();
+        assert!(said.contains("application/x-www-form-urlencoded"), "{said}");
         assert!(
             rx.try_recv().is_err(),
             "{v:?}: a refused body was submitted"
@@ -218,6 +252,113 @@ async fn contract_a_body_that_says_it_is_not_json_is_refused_before_it_is_read()
             assert!(matches!(got, Ok(Some(_))), "{v:?} {fields:?}");
             asked.abort();
         }
+    }
+    // A coding is not undone, and is refused as what it is.
+    for v in BOTH {
+        let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+        for (coding, status) in [
+            ("gzip", 415),
+            ("identity, br", 415),
+            ("Identity", 501),
+            ("", 501),
+        ] {
+            let fields = [("content-encoding", coding)];
+            let ask = request(srv.addr, Method::POST, "/v1/generate", &fields, ASK);
+            let a = send(v, ask).await;
+            assert_eq!(a.status, status, "{v:?} {coding:?}");
+            if status == 415 {
+                assert_eq!(code(&a), "content_coding");
+                assert_eq!(a.header("accept-encoding"), "identity");
+            }
+        }
+    }
+    // Before it is read: none of the body is sent, and the answer comes.
+    let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+    let head = "POST /v1/generate HTTP/1.1\r\nhost: localhost\r\ncontent-type: text/plain\r\n\
+                content-length: 9\r\n\r\n";
+    let out = raw(srv.addr, head).await;
+    assert!(out.starts_with("HTTP/1.1 415 "), "{out}");
+}
+
+fn says_close(answer: &str) -> bool {
+    answer
+        .to_ascii_lowercase()
+        .contains("\r\nconnection: close\r\n")
+}
+
+/// RFC 9112, 9.6. An answer made before the request's body was read to its
+/// end is the connection's last, whatever made it, and says so; before, a
+/// client that kept the connection sent its next request into a closed one.
+#[tokio::test]
+async fn contract_an_answer_before_the_body_was_read_ends_the_connection_and_says_so() {
+    let dir = Dir::new("contract-unread");
+    let mut cfg = gated(&dir);
+    cfg.max_body_bytes = 1000;
+    let srv = start(EngineHandle::unlinked(), cfg).await;
+    let bearer = format!("authorization: Bearer {TOKEN}\r\n");
+    let post = |path: &str, fields: &str, length: usize| {
+        format!(
+            "POST {path} HTTP/1.1\r\nhost: localhost\r\n{fields}content-length: {length}\r\n\r\n"
+        )
+    };
+    let text = format!("{bearer}content-type: text/plain\r\n");
+    let page = format!("{bearer}origin: http://a.example\r\n");
+    let gzip = format!("{bearer}transfer-encoding: gzip, chunked\r\n");
+    for (status, head) in [
+        (401, post("/v1/generate", "", 9)),
+        (403, post("/v1/generate", &page, 9)),
+        (404, post("/no-such-route", &bearer, 9)),
+        (405, post("/healthz", &bearer, 9)),
+        (413, post("/v1/generate", &bearer, 1001)),
+        (415, post("/v1/generate", &text, 9)),
+        (
+            501,
+            format!("POST /v1/generate HTTP/1.1\r\nhost: localhost\r\n{gzip}\r\n"),
+        ),
+    ] {
+        // `raw` sends the head alone and returns when the server has closed.
+        let out = raw(srv.addr, &head).await;
+        assert!(out.starts_with(&format!("HTTP/1.1 {status} ")), "{out}");
+        assert!(says_close(&out), "{status}: {out}");
+    }
+    // The controls: a body read to its end, whatever then became of the
+    // request, and a request with no body leave the connection open.
+    let mut s = TcpStream::connect(srv.addr).await.unwrap();
+    for (status, whole) in [
+        (501, post("/v1/generate", &bearer, ASK.len()) + ASK),
+        (400, post("/v1/generate", &bearer, 2) + "[]"),
+        (404, post("/no-such-route", &bearer, 0)),
+        (
+            401,
+            "GET /v1/engine HTTP/1.1\r\nhost: localhost\r\n\r\n".to_string(),
+        ),
+        (
+            200,
+            "GET /healthz HTTP/1.1\r\nhost: localhost\r\n\r\n".into(),
+        ),
+    ] {
+        s.write_all(whole.as_bytes()).await.unwrap();
+        let out = one_answer(&mut s).await;
+        assert!(out.starts_with(&format!("HTTP/1.1 {status} ")), "{out}");
+        assert!(!says_close(&out), "{status}: {out}");
+    }
+}
+
+/// One answer with a `Content-Length` off a connection that stays open.
+async fn one_answer(s: &mut TcpStream) -> String {
+    let mut got = Vec::new();
+    loop {
+        let text = String::from_utf8(got.clone()).unwrap();
+        if let Some((head, body)) = text.split_once("\r\n\r\n") {
+            let head = head.to_ascii_lowercase();
+            let length = head.split("\r\ncontent-length: ").nth(1).unwrap();
+            let length: usize = length.lines().next().unwrap().parse().unwrap();
+            if body.len() == length {
+                return text;
+            }
+        }
+        let n = tokio::time::timeout(WAIT, s.read_buf(&mut got)).await;
+        assert!(n.expect("an answer").unwrap() > 0, "closed after {got:?}");
     }
 }
 
@@ -281,14 +422,28 @@ async fn contract_a_transfer_coding_other_than_chunked_is_refused_and_ends_the_c
         let out = raw(srv.addr, &post(coding)).await;
         assert!(out.starts_with("HTTP/1.1 501 "), "{coding:?}: {out}");
         assert!(out.contains("\"transfer_coding\""), "{out}");
-        assert!(
-            out.to_ascii_lowercase()
-                .contains("\r\nconnection: close\r\n"),
-            "{out}"
-        );
+        assert!(says_close(&out), "{out}");
         assert_eq!(out.matches("HTTP/1.1 ").count(), 1, "{coding:?}: {out}");
     }
     assert!(rx.try_recv().is_err(), "a refused body was submitted");
+    // One that does not end in chunked is the parser's to refuse. An upgrade
+    // that hands it on is then seen here.
+    let out = raw(srv.addr, &post("transfer-encoding: gzip\r\n")).await;
+    assert!(out.starts_with("HTTP/1.1 400 "), "{out}");
+    // Whoever sent it: a server with a gate says so too, and before it asks
+    // who sent it, so the gate writes nothing.
+    {
+        let dir = Dir::new("contract-coding");
+        let cfg = gated(&dir);
+        let gate = cfg.auth.clone().unwrap();
+        let srv = start(EngineHandle::unlinked(), cfg).await;
+        let before = std::fs::metadata(dir.file("auth.log")).unwrap().len();
+        let out = raw(srv.addr, &post("transfer-encoding: gzip, chunked\r\n")).await;
+        assert!(out.starts_with("HTTP/1.1 501 "), "{out}");
+        assert!(!out.to_ascii_lowercase().contains("x-om-auth-seq"), "{out}");
+        let after = std::fs::metadata(dir.file("auth.log")).unwrap().len();
+        assert_eq!((before, gate.unrecorded()), (after, 0));
+    }
     // The control.
     let mut s = TcpStream::connect(srv.addr).await.unwrap();
     s.write_all(post("Transfer-Encoding: Chunked\r\n").as_bytes())
@@ -310,11 +465,7 @@ async fn contract_a_body_that_cannot_be_read_ends_the_connection_and_says_so() {
     .await;
     assert!(out.starts_with("HTTP/1.1 400 "), "{out}");
     assert!(out.contains("could not read the request body"), "{out}");
-    assert!(
-        out.to_ascii_lowercase()
-            .contains("\r\nconnection: close\r\n"),
-        "{out}"
-    );
+    assert!(says_close(&out), "{out}");
 }
 
 /// RFC 9110, 7.4: this listener speaks no TLS, so a target that asks for it
@@ -360,11 +511,17 @@ async fn contract_a_challenge_says_whether_a_token_was_shown() {
     for v in BOTH {
         let dir = Dir::new("contract-challenge");
         let srv = start(EngineHandle::unlinked(), gated(&dir)).await;
-        let wrong = r#"Bearer realm="om-server", error="invalid_token""#;
+        let (bare, wrong) = (
+            r#"Bearer realm="om-server""#,
+            r#"Bearer realm="om-server", error="invalid_token""#,
+        );
+        let long = format!("Bearer {}", "a".repeat(600));
         for (fields, want) in [
-            (vec![], r#"Bearer realm="om-server""#),
+            (vec![], bare),
             (vec![("authorization", "Bearer nobody")], wrong),
-            (vec![("authorization", "Basic YTpi")], wrong),
+            (vec![("authorization", long.as_str())], wrong),
+            // Another scheme shows no token of this one.
+            (vec![("authorization", "Basic YTpi")], bare),
         ] {
             let a = send(v, request(srv.addr, Method::GET, "/v1/engine", &fields, "")).await;
             assert_eq!(a.status, 401, "{v:?} {fields:?}");

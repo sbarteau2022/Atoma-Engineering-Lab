@@ -54,16 +54,22 @@ fn the_engine_route_reports_every_limit_the_binary_runs_with() {
             "{field:?}"
         );
     }
-    for (name, at_least) in [
-        ("max_body_bytes", 1),
-        ("max_prompt_tokens", 1),
-        ("max_new_tokens", 1),
-        ("event_buffer", 1),
-        ("drain_timeout_ms", 1),
-    ] {
-        assert!(limits[name].as_u64().unwrap() >= at_least, "{name}");
+    let run = om_server::ServerConfig::default();
+    let rest = [
+        ("max_body_bytes", run.max_body_bytes as u64),
+        ("max_prompt_tokens", run.max_prompt_tokens as u64),
+        ("max_new_tokens", u64::from(run.max_new_tokens)),
+        ("event_buffer", run.event_buffer as u64),
+        ("drain_timeout_ms", run.drain_timeout.as_millis() as u64),
+    ];
+    for (name, value) in rest {
+        assert_eq!(limits[name], value, "{name}");
     }
-    assert_eq!(limits.len(), LimitField::ALL.len() + 5, "{limits:?}");
+    assert_eq!(
+        limits.len(),
+        LimitField::ALL.len() + rest.len(),
+        "{limits:?}"
+    );
     ends_clean(srv);
 }
 

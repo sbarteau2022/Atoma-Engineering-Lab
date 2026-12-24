@@ -93,7 +93,8 @@ const USAGE: &str =
                   path.
   --auth-log FILE on serve and relay: one chained record for every decision,
                   written before the answer; what cannot be recorded is not
-                  served (503). FILE must be new or empty, so a supervisor
+                  served (503). Refusals that come faster than a stated rate
+                  are answered 429 and counted, not recorded. FILE must be new or empty, so a supervisor
                   that starts the server again gives it a new one. An empty
                   FILE that another account can read or write (its mode has
                   a group or other bit) is refused, not closed and taken: a
@@ -111,9 +112,14 @@ const USAGE: &str =
                   taken only when its Host (or :authority) is an address
                   written as an address, or localhost; any other name is
                   answered 421, so a web page that points its own name at
-                  this machine reaches nothing. A request that carries Origin
-                  or a cross-site Sec-Fetch-Site is answered 403 on every
-                  server: no web page is a client
+                  this machine reaches nothing. A request that carries
+                  Origin, or a Sec-Fetch-Site other than none or same-origin,
+                  is answered 403 on every server: no web page is a client.
+                  A request body is sent as Content-Type: application/json,
+                  or with no Content-Type, and not compressed; any other
+                  is answered 415.
+                  curl -d names a type of its own: add
+                  -H 'content-type: application/json'
   --edge-threads  worker threads of the HTTP edge; auto (default) takes the
                   value AtomaIntelligence resolves for this machine (rule AI-T1)
   --tokenizer-dir read tokenizer.json, tokenizer_config.json and
@@ -304,16 +310,19 @@ const USAGE: &str =
   relay           serve an API model through this server's HTTP edge (packet
                   RELAY-1). NO ENGINE RUNS IN THIS PROCESS: POST
                   /v1/chat/completions is forwarded to URL/chat/completions
-                  with the model set to ID, and the upstream's status, content
-                  type and body are answered byte for byte, with its
-                  Retry-After and Allow, which are recorded too, and no other
-                  header. A redirect, a 407, a status below 200 or a
-                  compressed body is not passed on: the client is answered 502
-                  and the record says the fault protocol. A 401 of the
-                  upstream comes with the challenge Bearer realm=\"upstream\".
+                  with the model set to ID, and the upstream's status and
+                  body are answered byte for byte, with its Content-Type,
+                  Retry-After and Allow as the record holds them (a tab is a
+                  space there), and no other header. A redirect, a 407, a 101 or a compressed body is
+                  not passed on: the client is answered 502 with the code
+                  upstream_not_passed, and the record holds the fault
+                  not_passed with the upstream's status and the reason. A 401
+                  of the upstream comes with the challenge
+                  Bearer realm=\"upstream\".
                   Every exchange is written under --run-dir and chained before
                   the client is answered. Whole replies only: a body whose
-                  stream is anything but false is refused. GET /v1/models lists
+                  stream is given and is not false or null is refused.
+                  GET /v1/models lists
                   ID with --context-window (the positions the upstream takes,
                   stated by the operator; a harness opens no run without
                   one). --api-key-env names the environment variable that holds
@@ -501,8 +510,12 @@ fn env_name(flag: &str, value: Option<String>) -> Result<String, String> {
 }
 
 /// What is said of an argument the parser does not know. `--flag=value` is no
-/// form it takes, and the value may be a secret given to a flag that names one.
+/// form it takes, and the value may be a secret given to a flag that names one;
+/// so may an argument that is no flag, when the flag before it was forgotten.
 fn flag_of(arg: &str) -> &str {
+    if !arg.starts_with('-') {
+        return "(not shown: it is no flag, and no flag before it takes a value)";
+    }
     arg.split('=').next().unwrap_or(arg)
 }
 
@@ -4027,7 +4040,7 @@ mod tests {
             ),
             (
                 vec!["relay", "--upstream-url", "http://h:99999"],
-                "--upstream-url http://h:99999: port 99999 is not a number from 0 to 65535",
+                "--upstream-url (not shown): what follows the host's colon is no port, a number from 0 to 65535",
             ),
             (
                 vec!["relay", "--replay", "/old", "--timeout-seconds", "5"],

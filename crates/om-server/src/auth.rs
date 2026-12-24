@@ -4,7 +4,8 @@
 //! evidence/review/sec-r22.txt). No source file is carried.
 //!
 //! With a [`Gate`] in the server's configuration, the first thing a request
-//! meets is one pure function, [`decide`], over three typed values: the
+//! meets, once its framing and where it was sent have been looked at
+//! ([`crate::http`], [`crate::origin`]), is one pure function, [`decide`], over three typed values: the
 //! [`EdgePolicy`], the [`RouteClass`] of the path and what the request
 //! [`Presented`]. The verdict is appended to a chained log before anything
 //! acts on it, and only a recorded admission yields an [`Admitted`] request.
@@ -53,7 +54,10 @@
 //!   it is not in the chain. An admission of the operator is always a frame.
 //!   An answer carries its frame's number, which tells a caller how many came
 //!   before.
-//! - A request the HTTP parser refuses (400) never was one: no frame.
+//! - The log is not the record of everything sent here. What the HTTP parser
+//!   refuses (400, 414, 431), a transfer coding that is not built (501) and
+//!   what [`crate::origin`] refuses (400, 403, 421) never reach the gate and
+//!   have no frame.
 //! - A frame is written, not synced, before the answer. A crash can lose the
 //!   frames the operating system had not yet written.
 //! - The variable that held the token stays in the process's environment.

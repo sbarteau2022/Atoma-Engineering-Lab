@@ -6,8 +6,9 @@
 //!
 //! With a relay the server has no engine in the process. `POST
 //! /v1/chat/completions` is forwarded to an OpenAI-compatible upstream
-//! (`<base>/chat/completions`) and the upstream's status, content type and
-//! body are answered byte for byte. What the relay adds is the record: every
+//! (`<base>/chat/completions`) and the upstream's status and body are answered
+//! byte for byte, with its content type as the record holds it (a tab is a
+//! space there, and a value that is not ASCII is left out). What the relay adds is the record: every
 //! exchange is written under the run directory and chained before the client
 //! is answered, so nothing is answered that is not recorded.
 //!
@@ -15,13 +16,18 @@
 //!   on, and only as the record holds them, so a replay gives what the live
 //!   run gave. The rest is dropped: a header the record does not hold would
 //!   be an answer nobody can check.
-//! - **An answer the relay cannot pass on is a `protocol` fault** (502): a
-//!   status below 200; a redirect, which would send the client, with its
-//!   request, past the record; 407, which is about a proxy the client does
-//!   not see; and a body in a content coding, which the relay asks not to
-//!   get and does not undo. A 401 of the upstream is passed with a challenge
-//!   of the relay's own (`Bearer realm="upstream"`), so a client can tell it
-//!   from a 401 of this server's gate.
+//! - **An answer the relay read and does not pass on is the fault
+//!   `not_passed`** (502), and the record holds the upstream's status and
+//!   which [`NotPassed`] it is: a redirect, which would send the client, with
+//!   its request, past the record; 407, which is about a proxy the client
+//!   does not see; a body in a coding, which the relay asks not to get and
+//!   does not undo; and a 101, to an upgrade nobody asked for. The upstream
+//!   would say the same again, so a client that asks again on a 5xx should
+//!   not on the code `upstream_not_passed` (`om-loop` does not). An interim
+//!   answer before the final one (100, 103) is read past and not recorded.
+//! - A 401 of the upstream is passed with a challenge of the relay's own
+//!   (`Bearer realm="upstream"`), so a client can tell it from a 401 of this
+//!   server's gate.
 //! - **Record** ([`Record`]): `exchanges/NNNNNN.request.json` (the client's
 //!   bytes), `NNNNNN.forwarded.json` (what was sent upstream: the same object
 //!   with `model` set to the upstream's id and a `lane` member, this server's
@@ -35,7 +41,9 @@
 //!   recorded outcome is replayed, faults included: the k-th request with the
 //!   same bytes gets the k-th outcome recorded for them, and past the end the
 //!   last one stands. A request the record does not hold is a `replay_miss`,
-//!   never a call. One recorded outcome has no answer to give: `client_gone`
+//!   never a call; a request this build does not forward is refused as on a
+//!   live relay, also when an earlier build forwarded it and the record holds
+//!   it (a `stream` of 1, say). One recorded outcome has no answer to give: `client_gone`
 //!   means the live client left with nothing, so the replay gives nothing
 //!   either and holds the exchange until this client leaves (recorded again
 //!   as `client_gone`) or the relay is stopped.
@@ -59,10 +67,10 @@
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{
-    HeaderValue, ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONNECTION, CONTENT_ENCODING,
-    CONTENT_TYPE, HOST,
+    HeaderValue, ACCEPT, ACCEPT_ENCODING, ALLOW, AUTHORIZATION, CONNECTION, CONTENT_ENCODING,
+    CONTENT_TYPE, HOST, TRANSFER_ENCODING,
 };
-use hyper::{Request, StatusCode};
+use hyper::{HeaderMap, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use om_ir::digest::hex;
 use sha2::{Digest, Sha256};
@@ -130,8 +138,13 @@ impl UpstreamUrl {
         let (host, port) = match authority.rsplit_once(':') {
             Some((h, p)) => (
                 h,
-                p.parse::<u16>()
-                    .map_err(|_| format!("{s}: port {p} is not a number from 0 to 65535"))?,
+                // Not said back: without a host after it, `user:key` reads as
+                // a host and its port.
+                p.parse::<u16>().map_err(|_| {
+                    "(not shown): what follows the host's colon is no port, a number from 0 to \
+                     65535"
+                        .to_string()
+                })?,
             ),
             None => (authority, if tls { 443 } else { 80 }),
         };
@@ -140,16 +153,16 @@ impl UpstreamUrl {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
         if !host_ok {
-            return Err(format!(
-                "{s}: host {host:?} is not a DNS name or an IPv4 address"
-            ));
+            return Err("(not shown): the host is not a DNS name or an IPv4 address".into());
         }
         let prefix = path.trim_end_matches('/').to_string();
         // Read here as it will be sent, so that a path no request can carry
-        // is refused at the start and not at each exchange.
-        if format!("{prefix}{CHAT_PATH}")
-            .parse::<hyper::Uri>()
-            .is_err()
+        // is refused at the start and not at each exchange. The library takes
+        // more than a URL can hold, so the characters are looked at first.
+        if !path_chars_ok(&prefix)
+            || format!("{prefix}{CHAT_PATH}")
+                .parse::<hyper::Uri>()
+                .is_err()
         {
             return Err(format!(
                 "{s:?}: the path holds a character a URL cannot (write it percent-encoded)"
@@ -244,6 +257,18 @@ pub struct RelayConfig {
     pub run_dir: PathBuf,
 }
 
+/// Whether `path` holds only what a URL's path can (RFC 3986, 3.3): the
+/// slash, `pchar`, and `%` before two hex digits.
+fn path_chars_ok(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.iter().enumerate().all(|(i, b)| match b {
+        b'%' => bytes
+            .get(i + 1..i + 3)
+            .is_some_and(|two| two.iter().all(u8::is_ascii_hexdigit)),
+        _ => b.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(b),
+    })
+}
+
 /// One recorded upstream answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
@@ -255,6 +280,61 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
+/// What kind of answer it was that the relay read and did not pass on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotPassed {
+    /// 101, to an upgrade nobody asked for; in a record of an earlier build
+    /// any status below 200, which is no final answer.
+    Interim,
+    /// A 3xx, 304 included: the relay asked for nothing it may have kept.
+    Redirect,
+    /// 407: about a proxy the client does not see.
+    ProxyLogin,
+    /// A `Content-Encoding` other than `identity`, on a body.
+    ContentCoding,
+    /// A `Transfer-Encoding` other than one `chunked`, on a body.
+    TransferCoding,
+}
+
+impl NotPassed {
+    const ALL: [NotPassed; 5] = [
+        NotPassed::Interim,
+        NotPassed::Redirect,
+        NotPassed::ProxyLogin,
+        NotPassed::ContentCoding,
+        NotPassed::TransferCoding,
+    ];
+
+    /// The word in the log's field `not_passed`.
+    pub fn word(self) -> &'static str {
+        match self {
+            NotPassed::Interim => "interim",
+            NotPassed::Redirect => "redirect",
+            NotPassed::ProxyLogin => "proxy_login",
+            NotPassed::ContentCoding => "content_coding",
+            NotPassed::TransferCoding => "transfer_coding",
+        }
+    }
+
+    fn of_word(word: &str) -> Option<NotPassed> {
+        NotPassed::ALL.into_iter().find(|n| n.word() == word)
+    }
+
+    fn text(self) -> &'static str {
+        match self {
+            NotPassed::Interim => "a status below 200 is no answer to this request",
+            NotPassed::Redirect => "the relay follows no redirect; name the place itself as the upstream",
+            NotPassed::ProxyLogin => "it is about a proxy this client does not see",
+            NotPassed::ContentCoding => {
+                "its body is in a content coding, which the relay asked not to get"
+            }
+            NotPassed::TransferCoding => {
+                "its body is in a transfer coding other than chunked, which the relay asked not to get"
+            }
+        }
+    }
+}
+
 /// Why an exchange has no upstream answer. The word is what the log holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -264,6 +344,11 @@ pub enum Fault {
     Timeout,
     Protocol(String),
     TooLarge,
+    /// The upstream answered, and the relay does not pass that on.
+    NotPassed {
+        status: u16,
+        why: NotPassed,
+    },
     /// Replay: the record holds no exchange for these forwarded bytes.
     ReplayMiss,
     /// The client closed its connection before the upstream answered; the
@@ -276,13 +361,14 @@ pub enum Fault {
 }
 
 /// Every fault word a record can hold, as [`Fault::word`] writes them.
-pub const FAULT_WORDS: [&str; 9] = [
+pub const FAULT_WORDS: [&str; 10] = [
     "connect",
     "tls",
     "proxy",
     "timeout",
     "protocol",
     "too_large",
+    "not_passed",
     "replay_miss",
     "client_gone",
     "shutdown",
@@ -316,6 +402,7 @@ impl Fault {
             Fault::Timeout => "timeout",
             Fault::Protocol(_) => "protocol",
             Fault::TooLarge => "too_large",
+            Fault::NotPassed { .. } => "not_passed",
             Fault::ReplayMiss => "replay_miss",
             Fault::ClientGone => "client_gone",
             Fault::Shutdown => "shutdown",
@@ -333,6 +420,10 @@ impl Fault {
             Fault::TooLarge => {
                 format!("the upstream's reply is larger than {MAX_REPLY_BYTES} bytes")
             }
+            Fault::NotPassed { status, why } => format!(
+                "the upstream answered {status}, which is not passed on: {}",
+                why.text()
+            ),
             Fault::ReplayMiss => {
                 "replay: the record holds no exchange for this request; nothing was called".into()
             }
@@ -483,6 +574,13 @@ impl Record {
             }
             Err(f) => {
                 let _ = write!(line, "\toutcome=fault:{}", f.word());
+                if let Fault::NotPassed { status, why } = f {
+                    let _ = write!(
+                        line,
+                        "\tupstream_status={status}\tnot_passed={}",
+                        why.word()
+                    );
+                }
             }
         }
         self.append(&line)?;
@@ -517,6 +615,8 @@ pub struct Exchange {
     pub forwarded: Vec<u8>,
     /// The upstream's answer, or the fault's word.
     pub outcome: Result<Answer, String>,
+    /// Of a `not_passed` fault: the upstream's status, and why it stayed here.
+    pub not_passed: Option<(u16, NotPassed)>,
     /// From `timings.log`, when the record has one for this exchange.
     pub upstream_ms: Option<u64>,
 }
@@ -627,11 +727,27 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
         } else {
             return Err(format!("relay.log line {at}: outcome {outcome}"));
         };
+        let not_passed = if outcome == Err("not_passed".to_string()) {
+            let said = (
+                get(&f, "upstream_status").and_then(|v| v.parse().ok()),
+                get(&f, "not_passed").and_then(NotPassed::of_word),
+            );
+            let (Some(status), Some(why)) = said else {
+                return Err(format!(
+                    "relay.log line {at}: a not_passed fault without the upstream's status and \
+                     a reason this build knows"
+                ));
+            };
+            Some((status, why))
+        } else {
+            None
+        };
         exchanges.push(Exchange {
             seq,
             request,
             forwarded,
             outcome,
+            not_passed,
             upstream_ms: timings.get(&seq).copied(),
         });
     }
@@ -665,7 +781,7 @@ pub struct Relay {
 /// The outcomes a record holds for one request's bytes.
 #[derive(Debug, Default)]
 struct Replayable {
-    outcomes: Vec<Result<Answer, &'static str>>,
+    outcomes: Vec<Result<Answer, Fault>>,
     given: usize,
 }
 
@@ -763,16 +879,27 @@ impl Relay {
                     ));
                 }
                 for e in v.exchanges {
-                    let outcome = match e.outcome {
-                        Ok(a) => Ok(a),
-                        Err(word) => Err(known_fault(&word).ok_or_else(|| {
-                            format!(
+                    let outcome = match (e.outcome, e.not_passed) {
+                        // An earlier build recorded such a status as an
+                        // answer. It is none, so it is the fault it would be
+                        // now, for the client and in this relay's own record.
+                        (Ok(a), _) if a.status < 200 => Err(Fault::NotPassed {
+                            status: a.status,
+                            why: NotPassed::Interim,
+                        }),
+                        (Ok(a), _) => Ok(a),
+                        // Answered in the live answer's own words.
+                        (Err(_), Some((status, why))) => Err(Fault::NotPassed { status, why }),
+                        (Err(word), None) => {
+                            Err(Fault::Replayed(known_fault(&word).ok_or_else(|| {
+                                format!(
                                 "--replay {}: exchange {} ended in the fault {word}, which this \
                                  build does not know and so cannot answer",
                                 from.display(),
                                 e.seq
                             )
-                        })?),
+                            })?))
+                        }
                     };
                     recorded
                         .entry(sha(&e.forwarded))
@@ -816,7 +943,7 @@ impl Relay {
         // Past the end the last recorded outcome stands.
         let at = r.given.min(r.outcomes.len() - 1);
         r.given += 1;
-        r.outcomes[at].clone().map_err(Fault::Replayed)
+        r.outcomes[at].clone()
     }
 
     pub fn config(&self) -> &RelayConfig {
@@ -953,7 +1080,8 @@ pub fn info_json(relay: &Relay) -> serde_json::Value {
     let c = relay.config();
     let mode = match &c.mode {
         Mode::Live { url, timeout, .. } => serde_json::json!({
-            "mode": "live", "upstream": url.display(), "timeout_seconds": timeout.as_secs()}),
+            "mode": "live", "upstream": url.display(), "timeout_seconds": timeout.as_secs(),
+            "max_reply_bytes": MAX_REPLY_BYTES}),
         Mode::Replay { from } => serde_json::json!({
             "mode": "replay", "from": from.display().to_string()}),
     };
@@ -962,7 +1090,6 @@ pub fn info_json(relay: &Relay) -> serde_json::Value {
         "model": c.model,
         "context_window": c.context_window,
         "run_dir": c.run_dir.display().to_string(),
-        "max_reply_bytes": MAX_REPLY_BYTES,
         "exchanges": count,
         "head": hex(&head),
     })
@@ -1140,25 +1267,36 @@ fn bearer_value(key: &str) -> Result<HeaderValue, String> {
     Ok(v)
 }
 
-/// Why an answer with this status and coding cannot be passed on, if so. The
-/// module's text says why for each.
-fn not_passed(status: StatusCode, coding: Option<&HeaderValue>) -> Option<String> {
-    if status.is_informational() || status.is_redirection() {
-        return Some(format!(
-            "it answered {status}, which the relay does not follow"
-        ));
+/// Why an answer with this status and these headers is not passed on, if so.
+/// The module's text says why for each. A coding is looked for on every line
+/// and in every member of the list, and only where there is a body to be in it.
+fn not_passed(status: StatusCode, headers: &HeaderMap, empty: bool) -> Option<NotPassed> {
+    if status.is_informational() {
+        return Some(NotPassed::Interim);
+    }
+    if status.is_redirection() {
+        return Some(NotPassed::Redirect);
     }
     if status == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
-        return Some(format!(
-            "it answered {status}, and this client is no proxy's"
-        ));
+        return Some(NotPassed::ProxyLogin);
     }
-    match coding {
-        Some(c) if !c.as_bytes().trim_ascii().eq_ignore_ascii_case(b"identity") => {
-            Some("its body is in a content coding, which the relay asked not to get".into())
-        }
-        _ => None,
+    if empty {
+        return None;
     }
+    let codings = |name: hyper::header::HeaderName| -> Vec<Vec<u8>> {
+        headers
+            .get_all(name)
+            .iter()
+            .flat_map(|v| v.as_bytes().split(|b| *b == b','))
+            .map(|c| c.trim_ascii().to_ascii_lowercase())
+            .filter(|c| !c.is_empty())
+            .collect()
+    };
+    if codings(CONTENT_ENCODING).iter().any(|c| c != b"identity") {
+        return Some(NotPassed::ContentCoding);
+    }
+    let transfer = codings(TRANSFER_ENCODING);
+    (!transfer.is_empty() && transfer != [b"chunked".to_vec()]).then_some(NotPassed::TransferCoding)
 }
 
 /// One request on a new connection; public so the transport can be checked
@@ -1202,13 +1340,24 @@ pub async fn request(
         .await
         .map_err(|e| Fault::Protocol(e.to_string()))?;
     let status = resp.status();
-    if let Some(why) = not_passed(status, resp.headers().get(CONTENT_ENCODING)) {
-        return Err(Fault::Protocol(why));
+    let empty = hyper::body::Body::is_end_stream(resp.body());
+    if let Some(why) = not_passed(status, resp.headers(), empty) {
+        return Err(Fault::NotPassed {
+            status: status.as_u16(),
+            why,
+        });
     }
-    // As the record will hold it, so that a replay's answer is the same.
+    // As the record will hold it, so that a replay's answer is the same. A
+    // list may come on several lines, and is one list on one line.
     let text = |name: &str| {
-        let v = resp.headers().get(name)?.to_str().ok()?;
-        Some(field(v))
+        let lines = resp.headers().get_all(name).iter();
+        let lines: Option<Vec<&str>> = lines.map(|v| v.to_str().ok()).collect();
+        let lines = lines.filter(|l| !l.is_empty())?;
+        Some(field(&if name == ALLOW.as_str() {
+            lines.join(", ")
+        } else {
+            lines[0].to_string()
+        }))
     };
     let content_type = text(CONTENT_TYPE.as_str()).unwrap_or_default();
     let passed = PASSED_HEADERS
@@ -1254,6 +1403,10 @@ mod tests {
             Fault::Timeout,
             Fault::Protocol(String::new()),
             Fault::TooLarge,
+            Fault::NotPassed {
+                status: 307,
+                why: NotPassed::Redirect,
+            },
             Fault::ReplayMiss,
             Fault::ClientGone,
             Fault::Shutdown,
@@ -1269,7 +1422,7 @@ mod tests {
         let status = |w: &str| fault_status(w).as_u16();
         assert_eq!(
             FAULT_WORDS.map(status),
-            [502, 502, 502, 504, 502, 502, 404, 504, 503]
+            [502, 502, 502, 504, 502, 502, 502, 404, 504, 503]
         );
         assert_eq!(known_fault("novel"), None);
     }
@@ -1312,6 +1465,61 @@ mod tests {
             "{err}"
         );
         assert!(!dst.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A `not_passed` fault is read with the upstream's status and a reason
+    /// this build knows, or the record is refused by its line.
+    #[test]
+    fn a_not_passed_fault_is_read_only_with_its_status_and_reason() {
+        let base = std::env::temp_dir().join(format!("om-relay-passed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for (n, (said, read)) in [
+            (
+                "\tupstream_status=307\tnot_passed=redirect",
+                Some((307, NotPassed::Redirect)),
+            ),
+            ("", None),
+            ("\tnot_passed=redirect", None),
+            ("\tupstream_status=307", None),
+            ("\tupstream_status=3o7\tnot_passed=redirect", None),
+            ("\tupstream_status=307\tnot_passed=novel", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = base.join(n.to_string());
+            let cfg = RelayConfig {
+                mode: Mode::Live {
+                    url: UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+                    bearer: None,
+                    timeout: Duration::from_secs(1),
+                },
+                model: "m".into(),
+                context_window: 8,
+                run_dir: dir.clone(),
+            };
+            let mut r = Record::create(&dir, &cfg).unwrap();
+            for name in ["000001.request.json", "000001.forwarded.json"] {
+                std::fs::write(dir.join("exchanges").join(name), b"{}").unwrap();
+            }
+            let digest = hex(&sha(b"{}"));
+            r.append(&format!(
+                "seq=1\trequest={digest}\tforwarded={digest}\toutcome=fault:not_passed{said}"
+            ))
+            .unwrap();
+            match (verify(&dir), read) {
+                (Ok(v), Some(_)) => assert_eq!(v.exchanges[0].not_passed, read),
+                (Err(e), None) => assert!(
+                    e.starts_with("relay.log line 2: a not_passed fault without the upstream's"),
+                    "{e}"
+                ),
+                (got, want) => panic!(
+                    "{said:?}: {:?} for {want:?}",
+                    got.map(|v| v.exchanges.len())
+                ),
+            }
+        }
         std::fs::remove_dir_all(&base).unwrap();
     }
 

@@ -66,9 +66,11 @@ fn frames(dir: &Dir, gate: &Gate) -> u64 {
     frames
 }
 
-/// One kept connection.
+/// One kept connection. An HTTP/1.1 answer that says `connection: close` (a
+/// request refused before its body was read) ends it, and the next request
+/// opens another, as a client does.
 enum Conn {
-    One(http1::SendRequest<Full<Bytes>>),
+    One(http1::SendRequest<Full<Bytes>>, SocketAddr),
     Two(http2::SendRequest<Full<Bytes>>, SocketAddr),
 }
 
@@ -82,18 +84,18 @@ impl Conn {
         } else {
             let (send, conn) = http1::handshake(io).await.unwrap();
             tokio::spawn(conn);
-            Conn::One(send)
+            Conn::One(send, addr)
         }
     }
 
     /// One request with these `Authorization` fields, and its whole answer.
     async fn ask(&mut self, method: Method, path: &str, auth: &[&str], body: &[u8]) -> Answer {
         let uri = match self {
-            Conn::One(_) => path.to_string(),
+            Conn::One(..) => path.to_string(),
             Conn::Two(_, addr) => format!("http://{addr}{path}"),
         };
         let mut req = Request::builder().method(method).uri(uri);
-        if let Conn::One(_) = self {
+        if let Conn::One(..) = self {
             req = req.header("host", "localhost");
         }
         for a in auth {
@@ -102,7 +104,7 @@ impl Conn {
         let req = req.body(Full::new(Bytes::copy_from_slice(body))).unwrap();
         let answer = async {
             let resp = match self {
-                Conn::One(send) => {
+                Conn::One(send, _) => {
                     send.ready().await.unwrap();
                     send.send_request(req).await.unwrap()
                 }
@@ -115,7 +117,13 @@ impl Conn {
                 body: body.collect().await.unwrap().to_bytes(),
             }
         };
-        tokio::time::timeout(WAIT, answer).await.expect("an answer")
+        let answer = tokio::time::timeout(WAIT, answer).await.expect("an answer");
+        if let Conn::One(_, addr) = *self {
+            if (answer.headers.get("connection")).is_some_and(|v| v == "close") {
+                *self = Conn::open(Version::HTTP_11, addr).await;
+            }
+        }
+        answer
     }
 }
 
@@ -178,7 +186,8 @@ async fn auth_denied_request_reaches_no_engine() {
                 let mut c = Conn::open(v, srv.addr).await;
                 let a = c.ask(method, path, &auth, ASK.as_bytes()).await;
                 assert_eq!(a.status, 401, "{v:?} {what} {path}");
-                let shown = if auth.is_empty() {
+                // Only a token that was read as one and is not right.
+                let shown = if words.contains("Authorization") {
                     ""
                 } else {
                     r#", error="invalid_token""#

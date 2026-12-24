@@ -14,9 +14,10 @@
 //! scheduling, stepping, streaming, cancellation, the logs and their replay),
 //! not a model's numbers. This backend is therefore opt-in
 //! (`om-server --engine reference`) and says so everywhere: the startup line,
-//! `x-om-engine` on every response, an `engine` object in every JSON body and
-//! event stream of the generation routes, and `GET /v1/engine`
-//! ([`crate::engine::REFERENCE_LABEL`]). Without the flag nothing here runs
+//! `x-om-engine` on every response the edge makes, an `engine` object in
+//! every JSON body and event stream a generation route makes of a request it
+//! has read ([`crate::http`] says which refusals come before that), and
+//! `GET /v1/engine` ([`crate::engine::REFERENCE_LABEL`]). Without the flag nothing here runs
 //! and every generation request still answers `H-ENGINE-01`.
 //!
 //! The reference executor refuses a model whose vocabulary is above 4,096

@@ -17,6 +17,7 @@
 //! uses (`hyper-util` 0.1, which serves both protocols on one port) passes no
 //! option for the size of `h2`'s HPACK table and for `hyper`'s 16 KiB of
 //! trailers. `hyper` 1.13 itself has none for its 16 KiB of chunk extensions,
+//! for the 65,534 bytes of a request target (414 above it),
 //! for `h2`'s budget for DATA frames that carry little and for the count and
 //! time for which it remembers a reset stream. The budget and the count follow
 //! from numbers stated here: half of `h2_connection_window_bytes` and twice
