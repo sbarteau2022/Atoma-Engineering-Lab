@@ -7,8 +7,8 @@
 
 use crate::common::*;
 use om_harness::{tool_id, ToolTransport, TransportReply};
-use om_harness_mcp::json;
 use om_harness_mcp::mcp_tool_id;
+use om_json as json;
 
 fn text_of(bytes: &[u8]) -> String {
     let node = json::parse(bytes).unwrap();
