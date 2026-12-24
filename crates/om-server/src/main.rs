@@ -19,7 +19,7 @@ use om_engine_sys::engine::{Math, StepProgram};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::MAX_DRAFTS;
-use om_server::auth::{head_path, verify_log, CredentialDigest, EdgePolicy, Gate};
+use om_server::auth::{head_path, verify_frames, verify_log, CredentialDigest, EdgePolicy, Gate};
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
@@ -61,7 +61,7 @@ const USAGE: &str =
                  [--api-key-env VAR] [--timeout-seconds S]
                  [--listen ADDR:PORT] [--edge-threads auto|N]
                  [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
-       om-server auth-verify FILE [--auth-token-env NAME] [--head HEX]
+       om-server auth-verify FILE [--auth-token-env NAME] [--head HEX | --without-head]
        om-server relay-verify DIR
        om-server relay-report DIR [--tokenizer-dir DIR]
                  [--recall-store FILE [--recall-rule R]] [--harness-run DIR]
@@ -87,7 +87,9 @@ const USAGE: &str =
                   the token can be read on the path.
   --auth-log FILE on serve and relay: one chained record for every decision,
                   written before the answer; what cannot be recorded is not
-                  served (503). FILE must be new or empty. Its head is printed
+                  served (503). FILE must be new or empty, so a supervisor
+                  that starts the server again gives it a new one; a FILE that
+                  is removed, cut or added to stops the serving. Its head is printed
                   and written to FILE.head at shutdown. Without
                   --auth-token-env it records that everyone was served.
   --unauthenticated-listen
@@ -305,7 +307,9 @@ const USAGE: &str =
                   chain, every verdict decided again under the policy (the
                   token in NAME, or an open server without the flag), and the
                   last digest against --head or, without it, FILE.head. Prints
-                  the count and the head. FILE.head lies beside the log, so
+                  the count and the head. After a crash there is no head:
+                  --without-head checks the frames alone, says so, and cannot
+                  see that the end is missing. FILE.head lies beside the log, so
                   whoever can rewrite one can rewrite both: to rule that out,
                   give the head the server printed.
   relay-verify    check a relay record: every file against its digest in
@@ -556,8 +560,7 @@ enum Command {
     AuthVerify {
         log: PathBuf,
         token_env: Option<String>,
-        /// `None`: the head written beside the log.
-        head: Option<Digest32>,
+        head: Head,
     },
     /// `relay-verify`: check a relay record.
     RelayVerify {
@@ -1503,9 +1506,20 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
     }))
 }
 
-/// The arguments after `auth-verify`.
+/// What the last digest of a decision log is held against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Head {
+    /// The head written beside the log.
+    Beside,
+    Given(Digest32),
+    /// Nothing: the server crashed and left none.
+    Unchecked,
+}
+
+/// The arguments after `auth-verify`. What it does not know is not repeated:
+/// it may be the token.
 fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let (mut log, mut token_env, mut head) = (None, None, None);
+    let (mut log, mut token_env, mut head) = (None, None, Head::Beside);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--auth-token-env" => token_env = Some(env_name(&a, args.next())?),
@@ -1513,14 +1527,15 @@ fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, 
                 let v = args
                     .next()
                     .ok_or("--head needs 64 hexadecimal characters")?;
-                head = Some(parse_head(&v).map_err(|e| format!("--head {v}: {e}"))?);
+                head = Head::Given(parse_head(&v).map_err(|e| format!("--head: {e}"))?);
             }
+            "--without-head" => head = Head::Unchecked,
             other if other.starts_with("--") => {
-                return Err(format!("auth-verify: unknown argument {other}"))
+                return Err(format!("auth-verify: unknown argument {}", flag_of(other)))
             }
             other => {
                 if log.is_some() {
-                    return Err(format!("auth-verify: a second log {other}"));
+                    return Err("auth-verify: a second FILE (not printed)".into());
                 }
                 log = Some(PathBuf::from(other));
             }
@@ -1620,7 +1635,10 @@ fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
                     Ok(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
                     Ok(_) => return Err(format!("--api-key-env {name}: the variable is empty")),
                     Err(std::env::VarError::NotPresent) => {
-                        return Err(format!("--api-key-env {name}: the variable is not set"))
+                        // Not the name: a key given in its place can be one.
+                        return Err("--api-key-env: no variable of the name given is set; the \
+                                    name is not printed"
+                            .into());
                     }
                     Err(std::env::VarError::NotUnicode(_)) => {
                         return Err(format!("--api-key-env {name}: the value is not UTF-8"))
@@ -1652,26 +1670,35 @@ fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
 }
 
 /// `auth-verify`: the log's policy, count and head, or why it fails.
-fn auth_verify(
-    log: &Path,
-    token_env: Option<&str>,
-    head: Option<Digest32>,
-) -> Result<String, String> {
+fn auth_verify(log: &Path, token_env: Option<&str>, head: Head) -> Result<String, String> {
     let policy = edge_policy(token_env)?;
+    let read = || std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"));
     let (head, from) = match head {
-        Some(h) => (h, "--head".to_string()),
-        None => {
+        Head::Given(h) => (h, "--head".to_string()),
+        Head::Unchecked => {
+            let (frames, last) = verify_frames(&read()?, &policy).map_err(|e| e.to_string())?;
+            return Ok(format!(
+                "auth log {}\npolicy: {} {}\ndecisions: {frames}\nlast digest: {last}\nhead: not \
+                 checked, so frames may be missing at the end\nPASS, FRAMES ONLY\n",
+                log.display(),
+                policy_word(&policy),
+                policy.digest()
+            ));
+        }
+        Head::Beside => {
             let path = head_path(log);
             let from = path.display().to_string();
             let text = std::fs::read_to_string(&path).map_err(|e| {
-                format!("{from}: {e}; give --head HEX, which the server printed when it stopped")
+                format!(
+                    "{from}: {e}; give --head HEX, which the server printed when it stopped. One \
+                     that was killed printed none: --without-head checks the frames alone"
+                )
             })?;
             let head = parse_head(text.trim_end()).map_err(|e| format!("{from}: {e}"))?;
             (head, from)
         }
     };
-    let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
-    let frames = verify_log(&bytes, &policy, &head).map_err(|e| e.to_string())?;
+    let frames = verify_log(&read()?, &policy, &head).map_err(|e| e.to_string())?;
     Ok(format!(
         "auth log {}\npolicy: {} {}\ndecisions: {frames}\nhead: {head} (from {from})\nPASS\n",
         log.display(),
@@ -4014,7 +4041,7 @@ mod tests {
             Ok(Command::AuthVerify {
                 log: "/a.log".into(),
                 token_env: None,
-                head: None
+                head: Head::Beside
             })
         );
         let head = "ab".repeat(32);
@@ -4030,15 +4057,15 @@ mod tests {
             Ok(Command::AuthVerify {
                 log: "/a.log".into(),
                 token_env: Some("T".into()),
-                head: Some(Digest32([0xab; 32]))
+                head: Head::Given(Digest32([0xab; 32]))
             })
         );
         for (args, words) in [
             (&["auth-verify"][..], "auth-verify needs FILE"),
-            (&["auth-verify", "/a", "/b"], "a second log /b"),
+            (&["auth-verify", "/a", "/b"], "a second FILE"),
             (&["auth-verify", "/a", "--fast"], "unknown argument --fast"),
             (&["auth-verify", "/a", "--head"], "--head needs 64"),
-            (&["auth-verify", "/a", "--head", "abc"], "--head abc: "),
+            (&["auth-verify", "/a", "--head", "abc"], "--head: "),
             (
                 &["auth-verify", "/a", "--auth-token-env", "a.b"],
                 "never the",
@@ -4047,6 +4074,27 @@ mod tests {
             let e = parse(args).unwrap_err();
             assert!(e.contains(words), "{args:?}: {e}");
         }
+        let alone = parse(&["auth-verify", "/a", "--without-head"]);
+        assert!(matches!(
+            alone,
+            Ok(Command::AuthVerify {
+                head: Head::Unchecked,
+                ..
+            })
+        ));
+        // R15, finding 2: a key given in the wrong place.
+        let key = "a3f0a3f0a3f0a3f0a3f0a3f0a3f0a3f0";
+        let glued = format!("--auth-token-env={key}");
+        for args in [
+            &["auth-verify", "/a", key][..],
+            &["auth-verify", "/a", &glued],
+            &["auth-verify", "/a", "--head", key],
+        ] {
+            let e = parse(args).unwrap_err();
+            assert!(!e.contains(key), "{e}");
+        }
+        let e = auth_verify(Path::new("/a"), Some(key), Head::Beside).unwrap_err();
+        assert!(!e.contains(key) && e.contains("no variable"), "{e}");
     }
 
     #[test]

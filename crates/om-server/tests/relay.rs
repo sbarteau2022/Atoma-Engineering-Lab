@@ -934,7 +934,7 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         (
             with(&["--upstream-url", "http://127.0.0.1:1", "--api-key-env", "OM_RELAY_UNSET_VAR"]),
             1,
-            "--api-key-env OM_RELAY_UNSET_VAR: the variable is not set",
+            "--api-key-env: no variable of the name given is set",
         ),
         (
             vec!["relay", "--upstream-url", "http://127.0.0.1:1", "--upstream-model", "m", "--run-dir", dir],
