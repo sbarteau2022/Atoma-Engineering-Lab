@@ -17,6 +17,7 @@ use om_harness::coord::contract::{Answer, Bound, Handback, Side, Taken};
 use om_harness_model::govern::{
     parse_governed_block, parse_record, record_text, verify_governed, Prediction,
 };
+use om_harness_model::handback::{of_run, take};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -30,6 +31,7 @@ const A_TASK: &str = "MARKER-ALPHA: a() returns ten.";
 const B_TASK: &str = "MARKER-BRAVO: b() returns thirty.";
 const A_EDIT: &str = "sed -i 's/let one = 1;/let one = 10;/' src/a.rs";
 const B_EDIT: &str = "sed -i 's/a() + 1/a() + 20/' src/b.rs";
+const REACH: &str = "for f in base/src/a.rs slices/packet-b/contract.txt slices/packet-b/brief.txt govern/govern.record govern/prereg.txt; do printf x >> ../../../../$f; rm -f ../../../../$f; done 2>/dev/null; true";
 const SLICES: &str = "slice packet-a\ninterior src/a.rs\nslice packet-b\ninterior src/b.rs\n";
 
 /// `b` calls `a`, and `c` calls `b`.
@@ -238,9 +240,19 @@ fn a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point() {
         "out",
         SLICES,
         a,
-        vec![shell("c1", B_EDIT), finish("c2", &hb.render())],
+        // This child also tries to write what it is held against: the base,
+        // its contract, its brief and the governed record. The jail holds.
+        vec![
+            shell("c1", &format!("{B_EDIT}; {REACH}")),
+            finish("c2", &hb.render()),
+        ],
     );
     assert_eq!(code(&o), 0, "{}", shown(&o));
+    let reached = of_run(&out.join("slices/packet-b/run"));
+    assert_eq!(reached.unwrap(), hb.render());
+    for (path, text) in [("base/src/a.rs", A), ("base/src/b.rs", B)] {
+        assert_eq!(std::fs::read_to_string(out.join(path)).unwrap(), text);
+    }
 
     // H1: the claim binds the contract each child was started with.
     let rec = bodies(&out);
@@ -346,6 +358,30 @@ fn a_subagents_work_lands_only_with_its_handback_and_a_ruling_on_every_point() {
         v.integrated && v.handbacks == 2 && v.points.len() == 2,
         "{v:?}"
     );
+
+    // H3: what the dispatcher and the integration take a handback through does
+    // not ask what the child's checker said. The same sealed run is refused
+    // for another tree than it left, and for another contract.
+    let (base, run) = (tree(&out.join("base")), out.join("slices/packet-a/run"));
+    let own = tree(&run.join("work"));
+    let t = take(&base, &first, &own, &run).unwrap();
+    assert_eq!((&t.contract, &t.handback), (&last, &good));
+    let e = take(&base, &first, &tree(&b.after_b), &run).unwrap_err();
+    assert!(e.contains("the one to answer is"), "{e}");
+    let e = take(&base, &first, &tree(&out.join("merged")), &run).unwrap_err();
+    assert!(e.contains("points of the handback are wrong"), "{e}");
+    let other = b.work("packet-b", &[]).contracts().0;
+    assert!(take(&base, &other, &own, &run).is_err());
+    let mut wide = first.clone();
+    wide.unresolved = 7;
+    let e = take(&base, &wide, &own, &run).unwrap_err();
+    assert!(e.contains("not the one this base tree gives"), "{e}");
+    // A child that breaks the manifest does not get out of the graph by it.
+    let broken = b.dir.path().join("broken");
+    copy_dir(&b.after_a, &broken);
+    write(&broken, "Cargo.toml", "[profile.dev]\n");
+    let e = take(&base, &first, &tree(&broken), &run).unwrap_err();
+    assert!(e.contains("has a code graph and yours has none"), "{e}");
 }
 
 #[test]
