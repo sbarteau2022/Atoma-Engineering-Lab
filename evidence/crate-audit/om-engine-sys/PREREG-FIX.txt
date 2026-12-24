@@ -1,0 +1,46 @@
+Crate audit, om-engine-sys: what the fixes must show (2026-12-24, written before any of them; findings ESY-1 to ESY-10 of the
+Master SITREP). The crate stays whole. Built by subagents on separate files, then judged by a reviewer who built none of it.
+
+A. The engine shell (rt_engine.cpp, rt_page_pool.cpp, rt_snapshot_store.cpp, native/rt/tests).
+  ESY-1  The worker and the caller no longer touch a page's record at the same time.
+         Must fail before: the existing C++ engine suites and the page-shadowing checker under ThreadSanitizer report a race
+         (11 of 12 runs in the audit). Must hold after: 12 of 12 runs clean, and the checker's 100,000 calls clean.
+         Killed, and another design sought, if a 4-sequence reference step takes over 1% longer (median of 5 pairs of runs,
+         order alternated), or if content checking then hashes pages while the caller waits.
+  ESY-2  Continuous integration runs those suites and a short run of the checker under ThreadSanitizer, and fails on a report.
+         Must hold: under 3 minutes of runner time, and red when the ESY-1 fix is taken out.
+  ESY-9  The C++ is built with the library's own bounds checks and the compiler's stack and buffer checks, in what ships.
+         Each flag that costs over 1% of a reference step is dropped and named.
+B. The Rust side (crates/om-engine-sys/src, tests).
+  ESY-3  A step that never ends cannot hang the caller for ever. First a test that makes a step hang and shows teardown
+         hanging today; if that cannot be shown the finding is withdrawn. After: the wait is refused by name at the
+         deadline, teardown returns, the process says on its error stream what it left behind, and no memory the hung step
+         may still write is freed.
+  ESY-7  The caller is woken by the completed step and does not poll. Number: wake-up after the step is done, 114 us today
+         (sleeps of 50 us); must be under 30 us in the median. Killed if it is not.
+  ESY-6  The constants, struct layouts and signatures copied by hand from rt_abi.h are compared with it by a test that
+         reads the header. Must fail when any one constant, field offset or argument count is changed on one side.
+  Tests  213 of 538 viable mutants survive today; at most 80 may. Tests are added only for a rule somebody relies on.
+C. The library underneath and the rest.
+  ESY-4  The MLX library a build links is identified by the digest of its bytes, not only by its version text, and CI's
+         download is pinned by hash. Must fail: a library with one byte changed.
+  ESY-5  The embedding pool, which nothing reaches, goes, with its seven calls. The fields of the step plan that name it
+         stay and must be zero, so that no receipt changes. Killed if any receipt, digest or parity trace changes.
+  From crate 2: products of head counts, sizes and expert counts in the MLX executor are taken in 64 bits and refused by
+         name when they do not fit; an attention layer that reads another's pages must match its kind and window, in the
+         reference executor and in the words of rt_abi.h.
+  ESY-11 (found by check S4) MLX's CUDA matrix product takes a slow path from 8 rows on where the GPU is older than sm_80
+         (mlx v0.32.5, backend/cuda/quantized/quantized.cpp lines 129 to 145): 9 to 15 times the time of 4 rows on the T4.
+         Measured before the build (esy11-sevens-t4.txt, products alone): it is the count of rows that costs, not of
+         positions. 8 rows of one position take 171 ms in the output head whole and 23 ms in pieces of seven, and in
+         pieces every row has the bits it has alone, up to 512 rows; whole, none does from 8 rows on. A prompt (one row
+         of many positions) is not slow whole, and from 256 positions on it is up to twice as slow in pieces.
+         So: our executor makes that product in one place, and there a step of 8 or more rows of one position goes to
+         MLX seven rows at a time, on such a GPU only. Prompts and every other device stay as they are.
+         Held if on the T4 the engine's own 8-stream decode step takes at most 2.5 times its 4-stream step and each of the
+         8 streams has the tokens it has alone. Killed otherwise.
+  ESY-10 Comments that describe a past state say what is so now, or go.
+Not now: ESY-8 (sampling sorts the whole vocabulary, 27 to 30 ms a token) waits until seeded sampling is served; greedy
+  decoding does not reach it.
+Always   no receipt, digest or token changes; tests of the crate and its four direct dependents pass, with and without the
+         mlx feature; clippy on the toolchain CI uses is clean; the crate stays inside its line limit.

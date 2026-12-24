@@ -1,0 +1,56 @@
+Crate audit, om-engine-sys: the four predictions checked (2026-12-24; PREREG.txt was written before any of it was built).
+
+S1  Shadow books find a page fault: KILLED (stated at 70%).
+    1,001,943 calls to the C interface on the reference executor, four model shapes, under AddressSanitizer and
+    UndefinedBehaviorSanitizer (s1-reference-seed1000000.txt, s1-reference-seed2000000.txt), and 101,317 on the MLX
+    executor on the CPU with the small checkpoint of tests/test_mlx_step_program.cpp (s1-mlx-cpu.txt). 320 MB of pages,
+    snapshots and captures compared byte for byte, 242,772 refusals foretold. No disagreement with rt_abi.h, no report.
+    Can it see? 14 faults planted by hand (sandbox/crate-audit/om-engine-sys/plant.py; planted.txt): 11 are caught, most
+    within 3,000 calls. A spill slot handed out twice was caught at call 125,846 of one run and not in 200,000 calls of
+    another: spills are too rare in the checker. Two are never seen: a freed page keeping its generation (the next
+    allocation moves it on as well, so only a page retired at the end of its 32-bit count differs) and a step run ahead
+    that ignores which snapshot it began from (every change of pages or snapshots already throws such steps away).
+    What the plants changed in the checker: a relay that skips a position, a page that one row writes and another reads,
+    an import that keeps the next token and a caller who goes on with a token of its own were not tried at first and let
+    three faults through. The first two came before the counted runs, the last two after them; with those the checker ran
+    clean again for 201,412 calls (reference, sanitizers on) and 60,799 (MLX on the CPU).
+    Its own mistakes, corrected before the counted runs and no findings: it read a page before learning the rows of a
+    refused draft; it foretold a refusal for a relay after an import, which the engine rightly resolves; it read the
+    engine's pin count before its own books, so a step that ended in between looked like a leak.
+    Deviation: on MLX the history is fed in the same chunks as the engine got, not one token at a time as PREREG.txt says,
+    because MLX's bits depend on the chunk. MLX seeded sampling and drafts are refused by design and were not tried.
+    Kept anyway: under ThreadSanitizer it is the race check of fix ESY-2.
+
+S2  An answer can depend on another request: KILLED (stated at 65%).
+    20,000 requests to om-server's reference engine in 100 rounds (s2-traffic.txt): two model shapes, reuse off, by page
+    and by typed graph, three policies, depth 1 and 2, drafts, too few pages, clients hanging up. 10,564 were refused as
+    busy, 89 hung up at once, 9,347 answered (241,000 tokens): every one equal to the same request alone on a fresh
+    server. No crash, no hang, every server closed cleanly.
+    Can it see? A page hash that leaves out the last token: 9 wrong answers in 2,211. A typed reuse point one token too
+    far: no wrong answer; the server's own check stopped it by name after 6,000 requests. A draft accepted wrongly: not
+    seen in 4,000 requests, since the reference engine's output is close to random and its drafts are hardly ever right.
+    So S2 says nothing about drafts; S1 does (it catches that fault at call 7,008).
+
+S3  Changing engine code without reloading the weights: HOLDS (stated at 50%).
+    Medians of five, 4-core cloud processor, Qwen3.5-0.8B 8-bit (s3-restart.txt):
+    build after touching one engine source 97.7 s, start to ready 28.7 s, then 17.3 s to the first token of a
+    512-token prompt (that last part is the CPU computing, and says nothing of a GPU).
+    Dropped if start to ready was under 5 s; it is not. The build is the larger part and a swap in place still pays it.
+    Deviation: om-server refuses the MLX CPU device (no certified row for its kernels), so the process timed is om-drive's
+    step stream: the same discovery, weight hashing, engine and driver, without the HTTP edge. The build is om-server's.
+
+S4  The processor, not the GPU, limits the next speed-up: HOLDS as written (stated at 55%).
+    One Kaggle T4, 512-token prompts, 128 new tokens, three rounds (s4-wait-t4.txt). Share of a decode step in which the
+    GPU has no work from us, counted as PREREG.txt says (gap + build + encode), overlap on: 69% at 1 stream, 80% at 4.
+    Encoding is most of it, and MLX starts the GPU while it encodes, so that part is not all waiting. What certainly is:
+    the gap between two steps, 1.6 to 2.0 ms of 25 ms (7%) at 1 stream and 7.3 to 7.5 ms of 75 ms (10%) at 4. Both are over
+    the 2% that would have dropped it. The gap is the driver's work between steps and belongs to om-core and om-drive.
+    Deviation: om-server refuses CUDA for the same reason as in S3, so the steps were driven by om-drive's step stream with
+    the step profile on.
+    The 8-row slowdown of crate 2's check E3 is explained. MLX 0.32.5 sends a quantized product of 8 rows or more to
+    another kernel on GPUs older than sm_80 (backend/cuda/quantized/quantized.cpp, lines 129 to 145), and that kernel takes
+    each row of a batch in turn: every weight shape takes 9 to 15 times as long at 8 rows as at 4, norms and
+    convolutions do not. Handed over seven rows at a time the output head takes 23 ms instead of 171 at 8 rows, and every
+    row then has the bits it has alone (esy11-sevens-t4.txt). That is fix ESY-11.
+
+Not measured: Metal. GPU time used: about 0.25 h of the 0.5 h planned.

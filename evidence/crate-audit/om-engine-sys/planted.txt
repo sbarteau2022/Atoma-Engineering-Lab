@@ -1,0 +1,7 @@
+Provenance: sandbox/crate-audit/om-engine-sys/plant_all.sh on main 0d9f4d89's native/rt, 2026-12-24, the checker as committed.
+CAUGHT free-ignores-pins call 199 | copy-drops-last-float call 98 | relay-skips-position call 417
+CAUGHT relay-keeps-old-source call 2753 | short-buffer-eats-ticket call 228 | shared-write-allowed call 283
+CAUGHT draft-one-too-many call 2238 | snapshot-pin-leaks call 2103 (seed numbers restart each round; calls count within the run)
+CAUGHT mlx-write-keeps-ahead call 29695 | mlx-ahead-ignores-token call 2200 | mlx-restore-low-bit call 104
+CAUGHT ONCE host-slot-reused: call 125846 with an earlier version of the checker, not in 200000 calls with this one
+MISSED free-keeps-generation in 200000 calls (earlier version) | mlx-ahead-ignores-snapshot in 60000 calls
