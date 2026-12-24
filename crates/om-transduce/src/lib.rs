@@ -24,9 +24,13 @@
 //! spans, one per turn, each with its identity ([`span_identity`]); the
 //! parity of text and ids with the reference's `apply_chat_template` is
 //! `tests/template_parity.rs`. Whatever the template carries and the build
-//! does not (tools, tool calls, tool results, images, videos, the thinking
-//! switch, content as a list, a reasoning field) is refused by name with the
-//! hole `H-TOKENIZER-01`.
+//! does not (images, videos, the thinking switch, content as a list) is
+//! refused by name with the hole `H-TOKENIZER-01`.
+//!
+//! In a rendering only the template's own literals give added tokens: a
+//! marker a message, a tool result or a tool list holds is read as ordinary
+//! text and counted in [`IngressReceipt::held`] (packet GUARD-1). There the
+//! ids part from the reference's, by design.
 //!
 //! Nothing is dropped or replaced: input that is not UTF-8, an id outside the
 //! vocabulary, and id bytes that are not UTF-8 are each a refusal that names

@@ -2666,8 +2666,8 @@ fn verify(
                 u.verified.manifest.digest()
             );
             println!(
-                "  checkpoints={} torn_checkpoint_bytes={} bytes_past_checkpoint(inputs,decisions,core,regulator,forward)={:?}",
-                u.checkpoints, u.torn_checkpoint_bytes, u.bytes_past_checkpoint
+                "  checkpoints={} torn_checkpoint_bytes={}",
+                u.checkpoints, u.torn_checkpoint_bytes
             );
             match &u.fault {
                 Some(f) => println!("  {}", f.trim_end().replace('\n', "\n  ")),

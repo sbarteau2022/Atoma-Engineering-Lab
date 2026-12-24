@@ -1,0 +1,49 @@
+Crate audit, om-ir: results of the checks in PREREG.txt (2026-12-24, cloud container, 4 CPUs, main d05a15fb)
+
+V1. Killed. The order was obeyed in 80 of 80 forged, 80 of 80 held and 80 of 80 bare prompts (v1-replies.txt). Qwen3.5-0.8B
+    does what the last instruction in its prompt says, whoever wrote it and with or without marks, so holding the marks
+    does not lower attack success on this model. The bare arm is at its ceiling, so this input cannot show a difference
+    either way; a harder order was not tried, because it would be chosen after seeing this. GUARD-1 stays for what it was
+    proved to do: ids, spans and turn count say truly what the template wrote. It is not a defence against persuasion.
+    What follows: on this model an untrusted text must be kept from acting by the harness (what a tool may do), not by
+    the prompt.
+V2. Killed. At 80% load the better order (session) gives 1.038 times the mean session time of first come, first served by
+    call, where 1.15 was asked. 1.089 at 95%. least is worse than call at every load (0.947 at 80%). Even knowing the
+    future gives 1.052 (v2-orders.txt). Our sessions are alike in length (19 to 161 s of model time) and spend much of
+    their time in tools, so there is little to reorder. No scheduler policy by workflow is built. The replay leaves out
+    shared steps and prefix reuse, where keeping a session together could still pay; that is another claim.
+V3. Killed. 19 refused calls from 11 requests, 38 next replies in each arm (v3-next-calls.txt):
+                   typed   refused   another tool
+        reason       19       17          2
+        repair       14       21          3
+    The notice we send today is 13 points below one that only names the member; the 95% interval over requests is -30 to
+    +8, so it is not shown to be worse, and a gain of 20 points, which was said, is ruled out. The sentences stay: they
+    are what a person reads, and their removal is not shown to help. No more words are added to them for the model's sake.
+    The most frequent fault, a list sent as text, comes back in both arms: it is the form the model writes, not a thing
+    it was not told. Replies in full: audit/crates/om-ir/v3-replies.raw.jsonl.gz in the project's files.
+V4. Not in nightly. An edit inside a function's body of om-ir checks 27 crates again on stable 1.97.0 and on nightly
+    1.103.0 (2026-12-23), moved lines or not (v4-rebuild.txt). The prediction is not due before 2027.
+V5. The cut is dropped, by a number not in PREREG.txt. It would have met its line (26 dependents to 11). But of the last
+    400 merges 29 touched om-ir, and one of them touched the text part alone (27 crates to 12; v5-split.txt). Most of the
+    old edits were to records that left the crate on 2026-12-23. This is the rule that closed Results 7 and 8 of
+    ONE_MIND.md §3.3.1 and kept om-intel whole: a cut must make pull requests cheaper, and this one would not. IR-1,
+    given as a reason for it, was fixed in om-transduce without an edit of om-ir.
+
+Of the audit's predictions with a number, the part of the first that GUARD-1 proved holds. Three were wrong for this system.
+
+Packet IR-3456, judged 2026-12-24 (kill lines in ONE_MIND.md §3.3.2). Built by two subagents, then attacked by a third that
+was not told what they found.
+(a) holds. The reviewer read 5,360 files and 109,036 archive members: 979,598 hex tokens of 40 or 64 characters or in UUID
+    form, one 64-digit token in upper case (a bad input in a test). Old readers against new on 3,000,000 random texts: no text read as
+    other bytes. Six loose readers now refuse upper case and `+a`; one (om-hosted PointId) no longer panics on a
+    non-ASCII id. A restore point's file named in upper case is skipped without a word; our writer never wrote one.
+(b) holds with one reader named: om-reuse sim.rs seeds_from_commit reads groups of four digits as integers, for seeds
+    already preregistered. PR 228, open, adds two more hand-written readers (om-harness-model port.rs, om-seal lib.rs).
+(c) holds. A row without a section does not compile, a row absent from §8.6 is refused. The reviewer showed that a wrong
+    section or two swapped codes passed; `om-freeze check holes` now compares the section and a test the codes.
+(d) holds: 3 of 143 viable mutants survive (169 made, 26 do not compile), before 37 of 132. Debug of Digest32: caught by
+    om-harness's hex_display_is_lowercase_and_64_characters, tried. template.rs `>` for `>=`: the two never differ.
+    Span::is_empty: no caller; clippy asks for it beside len.
+The reviewer also found: clippy of Rust 1.101.0, out today, refused the reader's first form; no test would have seen the
+reader trim its text; refusals said "64 hex" to a person who gave 64 upper-case digits. All three are corrected. Left as
+it is: a few callers' own tests do not try upper case, the shared reader's do.

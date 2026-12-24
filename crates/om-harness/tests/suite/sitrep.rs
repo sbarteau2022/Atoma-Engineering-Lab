@@ -1565,6 +1565,16 @@ fn a_chain_that_does_not_verify_builds_nothing_and_returns_its_own_error() {
         why.contains("the log's head is not the head the caller holds"),
         "{why}"
     );
+
+    // The chain's own head, in upper case.
+    let folder = clean(&dir.path().join("c"));
+    let head = fs::read_to_string(folder.join("loop.head")).unwrap();
+    fs::write(folder.join("loop.head"), head.to_uppercase()).unwrap();
+    let why = facts_from_folder(&folder).unwrap_err().to_string();
+    assert!(
+        why.contains("does not hold one SHA-256 in lowercase hex"),
+        "{why}"
+    );
 }
 
 #[test]

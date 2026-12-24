@@ -16,6 +16,10 @@ use sha2::{Digest, Sha256};
 ///
 /// 2: NFC from the reference's own tables (Unicode 9.0.0). Version 1 used
 /// newer tables and reordered 188 later-assigned marks; it was never merged.
+///
+/// Not bumped by packet GUARD-1: `ingress` gives the same ids as before. What
+/// a chat rendering hands it as the request's own bytes belongs to the
+/// renderer, which was never part of this digest.
 pub const COMPILER_VERSION: u64 = 2;
 
 /// The name of the scheme of [`TransducerProgram::digest`]:
@@ -236,7 +240,7 @@ impl TransducerProgram {
     /// The added token whose content starts at `text[at..]`, the longest if
     /// several do.
     pub(crate) fn added_at(&self, text: &[u8], at: usize) -> Option<TokenId> {
-        let b = text[at] as usize;
+        let b = *text.get(at)? as usize;
         let row = &self.added_order[self.added_row[b] as usize..self.added_row[b + 1] as usize];
         row.iter().copied().find(|&id| {
             self.bytes_of(id)

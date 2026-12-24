@@ -10,7 +10,7 @@
 
 use om_freeze::{
     check_boundary, check_claims, check_doc, check_holes, check_intake_parity, check_prov_syn,
-    check_wiring, enter, find_root, hole_codes, utc_date, verify_root, DOCUMENT,
+    check_wiring, enter, find_root, hole_rows, utc_date, verify_root, DOCUMENT,
 };
 use std::env;
 use std::fs;
@@ -167,8 +167,7 @@ fn dispatch(command: Command) -> Result<String, String> {
         Command::CheckHoles => {
             let doc = fs::read_to_string(root.join(DOCUMENT))
                 .map_err(|e| format!("{}: {e}", root.join(DOCUMENT).display()))?;
-            let codes = hole_codes();
-            check_holes(&doc, &codes)?;
+            check_holes(&doc, &hole_rows())?;
             Ok("check holes: ok\n".to_string())
         }
         Command::CheckBoundary => findings("boundary", check_boundary(&root)?),

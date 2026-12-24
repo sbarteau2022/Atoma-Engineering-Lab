@@ -34,6 +34,7 @@ fn every_case_gives_the_references_ids_or_is_refused_as_stated() {
     let edge = TextEdge::load(&dir).unwrap();
     let (cases, reference) = (lines("cases.jsonl"), lines("darwin-arm64/reference.jsonl"));
     assert_eq!((cases.len(), reference.len()), (38, 38));
+    let held = held_ids("tool");
     let refusals = [
         ("x01", "a tool result is the first message (index=0)"),
         ("x02", "(message=2, tool_call_id=2, call_there=1)"),
@@ -53,11 +54,16 @@ fn every_case_gives_the_references_ids_or_is_refused_as_stated() {
             body["tools"] = t.clone();
         }
         // Not `body`: `serde_json` sorts members, and their order is under test.
-        let raw = raw_body(name);
+        let raw = raw_body("tool-parity/cases.jsonl", name);
         assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), body, "{name}");
         let got = edge.prepare(TextRoute::ChatCompletions, raw.as_bytes(), 100_000, 10);
         if c["expect"] == "render" {
-            let want: Vec<u32> = serde_json::from_value(r["ids"].clone()).unwrap();
+            // A case whose text holds a marker has the ids of the guard's own
+            // reference (packet GUARD-1); every other case the reference's.
+            let want: Vec<u32> = match &held[name] {
+                Some(ids) => ids.clone(),
+                None => serde_json::from_value(r["ids"].clone()).unwrap(),
+            };
             match got {
                 Ok(p) if p.request.prompt_tokens == want => {
                     // The spans go to the scheduler as a typed submit under
@@ -131,10 +137,61 @@ fn every_case_gives_the_references_ids_or_is_refused_as_stated() {
     println!("{rendered} cases equal the reference's ids, {refused} refused as stated");
 }
 
-/// The case's line as it stands in the file, made into a request body.
-fn raw_body(name: &str) -> String {
+/// For each case of `set` in the guard's reference
+/// (`sandbox/tokenizer/content-guard/reference.py`, packet GUARD-1): its ids
+/// where they are written out, `None` where they are the reference's own and
+/// only named so.
+fn held_ids(set: &str) -> std::collections::BTreeMap<String, Option<Vec<u32>>> {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../evidence/intake/tokenizer/tool-parity/cases.jsonl");
+        .join("../../evidence/intake/tokenizer/content-guard/linux-x86_64/reference.txt");
+    let text = std::fs::read_to_string(p).unwrap();
+    text.lines()
+        .map(|l| l.split(' ').collect::<Vec<_>>())
+        .filter(|w| w[0] == set)
+        .map(|w| {
+            let ids = (w.len() > 3).then(|| w[3..].iter().map(|x| x.parse().unwrap()).collect());
+            (w[1].to_string(), ids)
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
+fn generated_bodies_made_of_marker_pieces_give_the_ids_of_the_guards_reference() {
+    // Packet GUARD-1 on the served path: 400 bodies written by
+    // `sandbox/tokenizer/content-guard/generate.py`, their ids computed in
+    // Python with every marker of the request held.
+    let dir = std::env::var_os("OM_TOKENIZER_DIR")
+        .map(PathBuf::from)
+        .expect("set OM_TOKENIZER_DIR to the folder with Qwen3.5-0.8B's tokenizer files");
+    let edge = TextEdge::load(&dir).unwrap();
+    let want = held_ids("generated");
+    assert_eq!(want.len(), 400);
+    let mut wrong = Vec::new();
+    for (name, ids) in &want {
+        let raw = raw_body("content-guard/generated.jsonl", name);
+        match edge.prepare(TextRoute::ChatCompletions, raw.as_bytes(), 100_000, 10) {
+            Ok(p) => {
+                if Some(&p.request.prompt_tokens) != ids.as_ref() {
+                    wrong.push(format!("{name}: other ids"));
+                }
+            }
+            Err(e) => wrong.push(format!("{name}: {e}")),
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// The case's line as it stands in the file, made into a request body.
+fn raw_body(file: &str, name: &str) -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../evidence/intake/tokenizer")
+        .join(file);
     let all = std::fs::read_to_string(p).unwrap();
     let head = format!("{{\"name\": \"{name}\", ");
     let line = all.lines().find(|l| l.starts_with(&head)).unwrap();

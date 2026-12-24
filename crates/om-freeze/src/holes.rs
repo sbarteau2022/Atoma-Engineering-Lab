@@ -4,22 +4,28 @@
 //! The hole checker of packet P0-04 was never built, so this is its first
 //! implementation. No source file is carried.
 //!
-//! Only the first cell of the §8.6 table counts. Later cells name other ids
-//! in prose, and a heading after §8.6 closes the section.
+//! The first cell of a §8.6 row is the id and the second names the section that
+//! specifies it, first; `HoleId::section` must be that one. Later cells name
+//! other ids in prose, and a heading after §8.6 closes the section.
 
 use om_ir::HoleId;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Registry codes, in `HoleId::ALL` order.
-pub fn hole_codes() -> Vec<&'static str> {
-    HoleId::ALL.iter().map(|id| id.code()).collect()
+/// Code and section of every registered hole, in `HoleId::ALL` order.
+pub fn hole_rows() -> Vec<(&'static str, &'static str)> {
+    HoleId::ALL
+        .iter()
+        .map(|id| (id.code(), id.section()))
+        .collect()
 }
 
-/// Fail unless `codes` and the §8.6 rows are the same set.
-pub fn check_holes(doc: &str, codes: &[&str]) -> Result<(), String> {
-    let rows = table_ids(section_8_6(doc)?)?;
+/// Fail unless `holes` (code, section) and the §8.6 rows are the same set and
+/// each hole's section is the first its row names.
+pub fn check_holes(doc: &str, holes: &[(&str, &str)]) -> Result<(), String> {
+    let table = table_rows(section_8_6(doc)?)?;
+    let rows: BTreeSet<_> = table.keys().cloned().collect();
     let mut have = BTreeSet::new();
-    for code in codes {
+    for (code, _) in holes {
         if !have.insert((*code).to_string()) {
             return Err(format!("repeated hole id {code}"));
         }
@@ -27,6 +33,14 @@ pub fn check_holes(doc: &str, codes: &[&str]) -> Result<(), String> {
     let only_code: BTreeSet<_> = have.difference(&rows).cloned().collect();
     let only_rows: BTreeSet<_> = rows.difference(&have).cloned().collect();
     if only_code.is_empty() && only_rows.is_empty() {
+        for (code, section) in holes {
+            let named = table[*code].split(',').next().unwrap_or_default();
+            if named != format!("§{section}") {
+                return Err(format!(
+                    "check holes: {code} is specified in §{section} in om_ir::HoleId and in {named} in §8.6"
+                ));
+            }
+        }
         return Ok(());
     }
     Err(format!(
@@ -69,8 +83,8 @@ fn section_8_6(doc: &str) -> Result<&str, String> {
     }
 }
 
-fn table_ids(section: &str) -> Result<BTreeSet<String>, String> {
-    let mut rows = BTreeSet::new();
+fn table_rows(section: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut rows = BTreeMap::new();
     let mut header_cols = None;
     let mut saw_separator = false;
     let mut table_ended = false;
@@ -123,7 +137,11 @@ fn table_ids(section: &str) -> Result<BTreeSet<String>, String> {
                 "§8.6 row {line_no} cannot be read (invalid hole id {cell:?}): {line}"
             ));
         }
-        if !rows.insert(cell.to_string()) {
+        let specified_in = cells.get(1).copied().unwrap_or_default();
+        if rows
+            .insert(cell.to_string(), specified_in.to_string())
+            .is_some()
+        {
             return Err(format!("§8.6 lists {cell} on more than one row"));
         }
     }

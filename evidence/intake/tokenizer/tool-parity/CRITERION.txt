@@ -36,3 +36,7 @@ Change to the older set, stated here before the run
 Pass: every case behaves as its expect says. One failing case fails the run.
 Not compared: how a reply is read for calls (that has no counterpart in transformers; unit tests in om-server/src/tools.rs),
 a stream, other checkpoints.
+
+Amendment, 2026-12-24 (packet GUARD-1; ONE_MIND.md section 3.4.6, written before the code)
+  Text of the request can no longer become an added token. 26 render cases keep the reference's ids; s07, c10, r04 and l04,
+  whose text holds added tokens, have the ids of ../content-guard/. The set and the reference output are unchanged.
