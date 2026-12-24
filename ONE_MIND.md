@@ -6529,6 +6529,7 @@ These are bounds, not results. One finding decides the design: of the 137 repeat
 - **Built under a contract** (R24, §3.6.5 on the branch of packet WHY): 128 places, 125 said to hold with a quote and a reason, 3 changed (`evidence/review/sec-1-contract.txt`, `sec-1-handback.txt`, form version 1). The check refused three places, `route,`, `Page,` and `T1,`, whose whole line is shorter than the quote that version asked for: a fault of the form and not of the work, mended in version 2. What the contract did not list, the builder found by hand: the tests and scripts that use the binary as a process.
 - **For the owner** (card part 8, the first four). (1) Which frameworks must be met, and by when? (2) One tenant and local first, or hosted and many? (3) Is the changed default for `--listen` accepted? (4) HEAD on HTTP/2 answers with a body on a server with no gate, an older defect; may that be mended in a packet of its own?
 - **Not built, said now.** Any grant, class, signature or TLS; rotation of the log; a check of Host or Origin, so an open server on loopback can be posted to by a web page.
+
 ### 8.4.49 Packet SEAL: one record binds a harness run to the server runs that served it (2026-12-24)
 
 Design 1 of the five signature implementations (audit "Atoma architecture audit and five signature implementations", tasks SEAL-1 to SEAL-6). Security and compliance as first principles: the shape of the signature list, the record id's source and the header exposure were settled with the security thread before the format was fixed.
