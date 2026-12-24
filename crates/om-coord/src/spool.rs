@@ -65,7 +65,7 @@ use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
 use om_harness::agent::ports::BusPort;
 use om_harness::agent::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION};
 use om_harness::digest::sha256;
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use std::collections::BTreeMap;
 use std::fs;
@@ -108,15 +108,8 @@ pub fn parse_name(text: &str) -> Option<(u64, Digest32)> {
     if seq.len() != SEQ_DIGITS || !seq.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let hb = hex.as_bytes();
-    if hb.len() != 64 || !hb.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some((seq.parse().ok()?, Digest32(out)))
+    let digest = Digest32(unhex(hex)?);
+    Some((seq.parse().ok()?, digest))
 }
 
 /// One queue: its directory and the place of the next file to take or

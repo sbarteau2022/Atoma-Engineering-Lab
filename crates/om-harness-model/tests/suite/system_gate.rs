@@ -153,8 +153,9 @@ fn edge_frames(run_dir: &Path) -> u64 {
 }
 
 fn checkpoints(run_dir: &Path) -> u64 {
-    file_len(&run_dir.join(om_drive::journal::FILE_CHECKPOINTS))
-        / om_drive::journal::CHECKPOINT_LEN as u64
+    // Packet WAL-2: the journal holds frames and checkpoints, so count the
+    // whole checkpoints it holds (none before it exists).
+    om_drive::journal::read_checkpoints(run_dir).map_or(0, |c| c.all.len() as u64)
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -348,13 +349,12 @@ fn the_system_gate_survives_a_server_kill_and_every_log_verifies() {
     let bytes = seal.encode();
     let v = verify(&bytes, &run, &servers, Requirement::Unsigned).unwrap();
     println!(
-        "system gate: killed at edge_frames={} checkpoints={}; unclosed run verified to checkpoint {} ({} checkpoints, torn {} bytes, past {:?}); seal calls={} served={} closed={}; loop entries={}",
+        "system gate: killed at edge_frames={} checkpoints={}; unclosed run verified to checkpoint {} ({} checkpoints, torn {} bytes); seal calls={} served={} closed={}; loop entries={}",
         killed_at.0,
         killed_at.1,
         ua.checkpoint.seq,
         ua.checkpoints,
         ua.torn_checkpoint_bytes,
-        ua.bytes_past_checkpoint,
         v.calls,
         v.served,
         v.closed,
@@ -393,9 +393,24 @@ fn the_system_gate_survives_a_server_kill_and_every_log_verifies() {
     println!("planted edge log fault: {e}");
     // Input log of the killed run, inside its last checkpoint.
     let f = plant("inputs", &run_a);
-    let inputs = f.join(om_drive::run::FILE_INPUTS);
-    let len = ua.checkpoint.lengths[0] as usize;
-    flip(&inputs, len - 9);
+    // Packet WAL-2: an unclosed run's input frames live in the journal. A
+    // record is five u64 tails, then each log's new frames (inputs first),
+    // then its checkpoint; flip a byte inside the input frames of the last
+    // record that has any.
+    let journal = f.join(om_drive::journal::FILE_CHECKPOINTS);
+    let found = om_drive::journal::read_checkpoints(&f).unwrap();
+    let bytes = std::fs::read(&journal).unwrap();
+    let at = found
+        .starts
+        .iter()
+        .rev()
+        .find_map(|&s| {
+            let s = s as usize;
+            let tail = u64::from_le_bytes(bytes[s..s + 8].try_into().unwrap()) as usize;
+            (tail > 0).then_some(s + 40 + tail - 9)
+        })
+        .expect("a record with input frames");
+    flip(&journal, at);
     let e = refused(om_drive::verify_unclosed(&f, &spec, attached));
     assert!(e.contains("file=inputs.log"), "{e}");
     println!("planted input log fault: {e}");

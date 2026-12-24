@@ -40,7 +40,7 @@ pub use freeze::{
     parse_freeze, sha256_hex, utc_date, verify_root, verify_text, workspace_root, Entry, DOCUMENT,
     FREEZE_FILE,
 };
-pub use holes::{check_holes, hole_codes};
+pub use holes::{check_holes, hole_rows};
 pub use intake::{
     check_intake_parity, check_intake_parity_with_doc, extract_section_4, find_manifest_references,
     find_parity_references, Finding as IntakeFinding,

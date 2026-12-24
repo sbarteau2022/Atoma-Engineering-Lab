@@ -363,18 +363,11 @@ fn hex_digest(text: &str, path: &Path) -> Result<Digest32, OmError> {
     let text = text.trim();
     let bad = || {
         refuse(
-            "a head file does not hold one SHA-256 in hex",
+            "a head file does not hold one SHA-256 in lowercase hex",
             format!("path={}", path.display()),
         )
     };
-    if text.len() != 64 || !text.is_ascii() {
-        return Err(bad());
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
-    }
-    Ok(Digest32(out))
+    om_ir::digest::unhex(text).map(Digest32).ok_or_else(bad)
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {

@@ -24,6 +24,7 @@ use crate::cfg::refuse;
 use crate::describe::{describe, FamilyNote};
 use crate::safetensors::{read_header, Header};
 use om_engine_ir::model::ModelDescription;
+use om_ir::digest::unhex;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -190,31 +191,21 @@ pub fn discover(dir: &Path) -> Result<Checkpoint, OmError> {
     })
 }
 
-/// Decode a 64-character hexadecimal SHA-256 identity.
+/// Decode a 64-character hexadecimal SHA-256 identity, of either case.
 pub fn identity_bytes(hex: &str) -> Result<[u8; 32], OmError> {
     let bytes = hex.as_bytes();
-    if bytes.len() != 64 {
-        return Err(refuse(
+    match bytes.iter().position(|b| !b.is_ascii_hexdigit()) {
+        Some(at) if bytes.len() == 64 => Err(refuse(
             "identity",
-            "must be 64 hexadecimal characters",
-            format!("characters={}", bytes.len()),
-        ));
-    }
-    let nibble = |at: usize| -> Result<u8, OmError> {
-        match bytes[at] {
-            c @ b'0'..=b'9' => Ok(c - b'0'),
-            c @ b'a'..=b'f' => Ok(c - b'a' + 10),
-            c @ b'A'..=b'F' => Ok(c - b'A' + 10),
-            c => Err(refuse(
+            "holds a byte that is not a hexadecimal digit",
+            format!("byte={:#04x}, at={at}", bytes[at]),
+        )),
+        _ => unhex(&hex.to_ascii_lowercase()).ok_or_else(|| {
+            refuse(
                 "identity",
-                "holds a byte that is not a hexadecimal digit",
-                format!("byte={c:#04x}, at={at}"),
-            )),
-        }
-    };
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = (nibble(2 * i)? << 4) | nibble(2 * i + 1)?;
+                "must be 64 hexadecimal characters",
+                format!("characters={}", bytes.len()),
+            )
+        }),
     }
-    Ok(out)
 }

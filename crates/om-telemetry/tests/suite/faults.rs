@@ -244,7 +244,7 @@ fn a_chain_that_does_not_verify_indexes_nothing_and_returns_the_chains_error() {
     let before = fs::read(&db).unwrap();
     let bad = root.path().join("bad");
     type Edit = fn(&Path);
-    let tamper: [(&str, Edit); 4] = [
+    let tamper: [(&str, Edit); 5] = [
         ("an entry's byte changed", |f| {
             let mut b = fs::read(f.join("loop.log")).unwrap();
             let at = b.len() - 50;
@@ -260,6 +260,10 @@ fn a_chain_that_does_not_verify_indexes_nothing_and_returns_the_chains_error() {
         }),
         ("a head that is not hex", |f| {
             fs::write(f.join("loop.head"), "not a digest\n").unwrap();
+        }),
+        ("the head in upper case", |f| {
+            let head = fs::read_to_string(f.join("loop.head")).unwrap();
+            fs::write(f.join("loop.head"), head.to_uppercase()).unwrap();
         }),
     ];
     for (what, edit) in tamper {

@@ -772,15 +772,16 @@ async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_det
         om_drive::run::FILE_FORWARD,
         om_drive::run::FILE_MANIFEST,
         om_drive::run::FILE_ACTIVATION,
-        // Packet WAL-1: the server writes its record as it goes.
-        om_drive::journal::FILE_CHECKPOINTS,
         // Packet SEAL: the record's id and the edge's admission log.
         om_server::edge_log::FILE_RECORD_ID,
         om_server::edge_log::FILE_EDGE_LOG,
     ] {
         assert!(rec.dir.join(f).is_file(), "{f}");
     }
-    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 10);
+    // Packet WAL-1: the server journals its record as it goes; a closed run
+    // keeps the logs and no journal (revision 2).
+    assert!(!rec.dir.join(om_drive::journal::FILE_CHECKPOINTS).exists());
+    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 9);
     assert_eq!(rec.manifest.regulator_mode, Mode::Shadow);
     assert!(rec.manifest.counts.regulator_receipts > 0);
     let (_, core) = read_logs(&rec);

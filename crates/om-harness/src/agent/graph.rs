@@ -76,7 +76,7 @@ use crate::ir::harness_loop::{
     MAX_SLICE_SYMBOLS, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::DeliverableStore;
-use om_ir::digest::hex;
+use om_ir::digest::{hex, unhex};
 use om_ir::OmError;
 
 /// The graph encoding's magic and version.
@@ -116,21 +116,6 @@ pub enum Node {
     /// A user turn of the session, from 1 (packet HAR-TURN; only under a
     /// turn policy).
     UserTurn(u32),
-}
-
-fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
-    if text.len() != 2 * N
-        || !text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return None;
-    }
-    let mut out = [0u8; N];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(out)
 }
 
 impl Node {

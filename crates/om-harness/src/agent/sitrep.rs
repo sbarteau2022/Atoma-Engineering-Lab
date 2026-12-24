@@ -1075,19 +1075,12 @@ fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
 fn hex_digest(text: &[u8], path: &Path) -> Result<Digest32, OmError> {
     let bad = || {
         refuse(
-            "a head file does not hold one SHA-256 in hex",
+            "a head file does not hold one SHA-256 in lowercase hex",
             format!("path={}", path.display()),
         )
     };
     let text = std::str::from_utf8(text).map_err(|_| bad())?.trim();
-    if text.len() != 64 || !text.is_ascii() {
-        return Err(bad());
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
-    }
-    Ok(Digest32(out))
+    om_ir::digest::unhex(text).map(Digest32).ok_or_else(bad)
 }
 
 /// The log and head files of a run folder: a finished run's or an error
@@ -7322,18 +7315,7 @@ pub struct CutRef {
 
 /// Lowercase hex of 32 bytes, or `None`.
 fn parse_hex32(text: &str) -> Option<Digest32> {
-    if text.len() != 64
-        || !text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(Digest32(out))
+    om_ir::digest::unhex(text).map(Digest32)
 }
 
 /// Reads a cut reference, exactly: no space but the one after the digest,

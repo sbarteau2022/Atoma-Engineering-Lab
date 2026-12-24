@@ -1,0 +1,22 @@
+Criterion for packet GUARD-1: content cannot write a control token (ONE_MIND.md section 3.4.6)
+The rule and the kill lines K1 to K4 are in ONE_MIND.md, committed (e17f54ed) before any code of the rule.
+Provenance: ours, 2026-12-24. The reference side was written after the Rust side and shares no code with it.
+
+Reference: transformers' apply_chat_template and tokenizers on the Qwen3.5-0.8B tokenizer folder, as described at the top of
+  sandbox/tokenizer/content-guard/reference.py: every `<` of the request is replaced before rendering, the rendering is cut at
+  the added tokens left (all the template's), and the text between them is encoded by the same tokenizer.json with no added
+  tokens. Checked on every case: putting the characters back gives the reference's own text, so the held rendering took the
+  same branches; the ids decode to the reference's text in normal form C.
+
+Files
+  generated.jsonl            400 chat bodies made of pieces of markers, by generate.py (seed 20261224), in the form of
+                             ../tool-parity/cases.jsonl
+  linux-x86_64/reference.txt a line for each case that renders of ../template-parity, ../tool-parity and generated.jsonl:
+                             `same` where the ids are the reference's own, `held` and the ids where they are not;
+                             the generated set has its ids in both cases
+  linux-x86_64/identities.txt what ../../../../sandbox/tokenizer/template-parity/identity.py gives when the ids of the held
+                             cases stand in reference.txt; only the two lines of case r05 differ from the older file
+  linux-x86_64/receipt.txt   commands, versions and results
+
+Pass: the ids of om-transduce and of om-server's chat route equal this file's in every case, and the reference's in every
+  case it calls `same`.

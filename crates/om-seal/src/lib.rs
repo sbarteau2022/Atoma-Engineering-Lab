@@ -492,7 +492,7 @@ impl ServerRun {
     /// checked against that checkpoint's heads. A closed run is refused: it
     /// is opened with [`ServerRun::open`].
     pub fn open_unclosed(dir: &Path) -> Result<ServerRun, OmError> {
-        use om_drive::run::{FILE_CORE, FILE_INPUTS, FILE_MANIFEST};
+        use om_drive::run::FILE_MANIFEST;
         if dir.join(FILE_MANIFEST).exists() {
             return Err(refuse(
                 "the server run closed: seal it with its manifest (`ServerRun::open`)",
@@ -512,7 +512,10 @@ impl ServerRun {
                 ),
             ));
         }
-        let found = om_drive::journal::read_checkpoints(dir)?;
+        // Packet WAL-2: an unclosed run's frames live in the journal, which
+        // rebuilds the five logs as they stood at its last whole checkpoint.
+        let journal = om_drive::journal::read_journal(dir)?;
+        let found = &journal.checkpoints;
         let Some(last) = found.all.last().copied() else {
             return Err(refuse(
                 "the unclosed server run has no whole checkpoint",
@@ -531,26 +534,10 @@ impl ServerRun {
                 ),
             ));
         }
-        // The log order of a checkpoint's lengths: inputs, decisions, core,
-        // regulator, forward (om_drive::journal).
-        let cut = |name: &str, k: usize| -> Result<Vec<u8>, OmError> {
-            let mut bytes = read(dir, name)?;
-            let len = usize::try_from(last.lengths[k]).unwrap_or(usize::MAX);
-            if bytes.len() < len {
-                return Err(refuse(
-                    "a log holds fewer bytes than the last checkpoint states",
-                    format!(
-                        "dir={}, file={name}, bytes={}, checkpoint={len}",
-                        dir.display(),
-                        bytes.len()
-                    ),
-                ));
-            }
-            bytes.truncate(len);
-            Ok(bytes)
-        };
-        let core = CoreLog::decode_verified_unclosed(&cut(FILE_CORE, 2)?, manifest.heads.core)?;
-        let inputs = InputLog::decode_verified(&cut(FILE_INPUTS, 0)?, manifest.heads.input)?;
+        // The order of the journal's logs: inputs, decisions, core,
+        // regulator, forward (om_drive::journal::LOG_FILES).
+        let core = CoreLog::decode_verified_unclosed(&journal.logs[2], manifest.heads.core)?;
+        let inputs = InputLog::decode_verified(&journal.logs[0], manifest.heads.input)?;
         Ok(ServerRun {
             dir: dir.to_path_buf(),
             id,
