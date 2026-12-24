@@ -1,6 +1,9 @@
 //! Run seal (packet SEAL, ONE_MIND.md §8.4): one record that binds a harness
 //! run to the server run records that served its model calls.
 //!
+//! Provenance: written in this repository (2026-12-24, packet SEAL). No
+//! source file is carried.
+//!
 //! # What it binds
 //!
 //! A run made with `om-loop --seal` (loop plan version 21) records, for every

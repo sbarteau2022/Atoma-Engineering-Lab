@@ -1,6 +1,9 @@
 //! `om-seal`: make, check and read a run seal (packet SEAL; see the crate
 //! docs).
 //!
+//! Provenance: written in this repository (2026-12-24, packet SEAL). No
+//! source file is carried.
+//!
 //! ```text
 //! om-seal seal   --loop DIR --server DIR... --out FILE
 //! om-seal verify --seal FILE --loop DIR --server DIR... --require unsigned|signed
