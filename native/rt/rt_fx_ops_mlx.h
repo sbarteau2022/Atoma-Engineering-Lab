@@ -19,6 +19,7 @@
 #pragma once
 
 #include "rt_fx_kernels.h"
+#include "rt_mlx_kernel.h"
 #include "rt_fx_qmv_mlx.h"
 
 #include <mlx/allocator.h>
@@ -37,8 +38,9 @@ namespace rt {
 
 namespace fx_ops_detail {
 
-inline std::string header() {
-    return std::string(rtfx_metal_header()) + rtfxo_metal_header() + "#define RTFX_BAD (-2147483647 - 1)\n";
+// The header for Metal, or for CUDA behind rt::kCudaMetalShim (only the FX-0 prelude differs).
+inline std::string header(bool cuda = false) {
+    return std::string(cuda ? rtfx_cuda_header() : rtfx_metal_header()) + rtfxo_metal_header() + "#define RTFX_BAD (-2147483647 - 1)\n";
 }
 
 inline const char* norm_body() { return RTFXK_NORM(RTFX_EMIT_TEXT); }
@@ -136,7 +138,7 @@ public:
         }
     }
     void eval_gpu(const std::vector<mlx::core::array>&, std::vector<mlx::core::array>&) override {
-        throw std::logic_error("rt fx ops: FxOpsCpu is built only on a CPU stream (a GPU stream takes the Metal kernels)");
+        throw std::logic_error("rt fx ops: FxOpsCpu is built only on a CPU stream (a GPU stream takes the GPU kernels)");
     }
     const char* name() const override { return "RtFxOps"; }
     bool is_equivalent(const mlx::core::Primitive& other) const override {
@@ -203,8 +205,8 @@ inline FxArr fx_norm(const mlx::core::array& xm, const mlx::core::array& xe, con
     std::vector<mx::array> in = {x2, e1, wb};
     std::vector<mx::array> res;
     if (pinned_detail::on_gpu(s)) {
-        static const auto kernel = mx::fast::metal_kernel("rt_fx_norm", {"xm", "xe", "w"}, {"ym", "ye"},
-                                                          fx_ops_detail::norm_body(), fx_ops_detail::header());
+        static const auto kernel = rt::gpu_kernel("rt_fx_norm", {"xm", "xe", "w"}, {"ym", "ye"},
+                                                          fx_ops_detail::norm_body(), fx_ops_detail::header(), fx_ops_detail::header(true));
         res = kernel(in, {mx::Shape{m, n}, mx::Shape{m}}, {mx::int32, mx::int32}, {256, m, 1}, {256, 1, 1},
                      {{"N", n}, {"HAS_W", bool(w)}, {"MEAN", mean}, {"EPS", int(eps_bits)}}, std::nullopt, false, s);
     } else {
@@ -229,8 +231,8 @@ inline FxArr fx_swiglu(const FxArr& g, const FxArr& u, const mlx::core::Stream& 
     std::vector<mx::array> res;
     if (pinned_detail::on_gpu(s)) {
         static const auto kernel =
-            mx::fast::metal_kernel("rt_fx_swiglu", {"gm", "ge", "um", "ue"}, {"ym", "ye", "scr"},
-                                   fx_ops_detail::swiglu_body(), fx_ops_detail::header());
+            rt::gpu_kernel("rt_fx_swiglu", {"gm", "ge", "um", "ue"}, {"ym", "ye", "scr"},
+                                   fx_ops_detail::swiglu_body(), fx_ops_detail::header(), fx_ops_detail::header(true));
         res = kernel(in, {mx::Shape{m, n}, mx::Shape{m}, mx::Shape{m, n, 2}}, {mx::int32, mx::int32, mx::uint64},
                      {256, m, 1}, {256, 1, 1}, {{"N", n}}, std::nullopt, false, s);
     } else {
@@ -255,8 +257,8 @@ inline FxArr fx_residual_add(const FxArr& r, const FxArr& d, const mlx::core::St
     std::vector<mx::array> in = {r2, re, d2, de};
     std::vector<mx::array> res;
     if (pinned_detail::on_gpu(s)) {
-        static const auto kernel = mx::fast::metal_kernel("rt_fx_resid", {"rm", "re", "dm", "de"}, {"om", "oe"},
-                                                          fx_ops_detail::resid_body(), fx_ops_detail::header());
+        static const auto kernel = rt::gpu_kernel("rt_fx_resid", {"rm", "re", "dm", "de"}, {"om", "oe"},
+                                                          fx_ops_detail::resid_body(), fx_ops_detail::header(), fx_ops_detail::header(true));
         res = kernel(in, {mx::Shape{m, n}, mx::Shape{m}}, {mx::int64, mx::int32}, {256, m, 1}, {256, 1, 1},
                      {{"N", n}}, std::nullopt, false, s);
     } else {
