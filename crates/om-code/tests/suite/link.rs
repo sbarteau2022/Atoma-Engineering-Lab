@@ -8,9 +8,9 @@
 //! Provenance: written in this repository, packet CODE-2, 2026-12-19.
 
 use crate::common::{link_files, link_repo, listed_files, repo_graph, root, sym, unit_path};
+use om_code::code_graph::SymbolKind;
+use om_code::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, REEXPORT_DEPTH};
 use om_code::link::graph_digest;
-use om_harness::ir::code_graph::SymbolKind;
-use om_harness::ir::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, REEXPORT_DEPTH};
 
 const WS: &str = "[workspace]\nmembers = [\"a\", \"b\"]\n";
 const A: &str = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";

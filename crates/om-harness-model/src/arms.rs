@@ -110,6 +110,7 @@
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
 use crate::dispatch::{parse_template, parse_template_settings, Template};
 use crate::gate::{parse_gate, TEST_COMMAND};
+use crate::regulate::{verify_coord_governed, ShadowRegulator};
 use crate::task_set::{copy_tree, materialize, parse_task_set, read_pinned, TaskSet};
 use crate::work_recall::checks_of;
 use om_coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
@@ -765,6 +766,18 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
                     &out.join(&cname).join("coord/coord.log"),
                 )
                 .map_err(err)?;
+                // Packet GOV-5: a governed coordinator (`governed on` in the
+                // coord file) shows each nudge to a Shadow regulator first;
+                // its log sits beside the chain.
+                let coord_dir = out.join(&cname).join("coord");
+                let mut regulator = if dc.governed {
+                    Some(ShadowRegulator::create(&coord_dir).map_err(err)?)
+                } else {
+                    None
+                };
+                if let Some(r) = regulator.as_mut() {
+                    c.govern(r).map_err(err)?;
+                }
                 let exits = {
                     let mut pump =
                         || -> Result<(), String> { c.pump(&mut side).map(|_| ()).map_err(err) };
@@ -798,10 +811,25 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
                 let replayed =
                     replay_coordinator(&closed.log, &dc.coordinator, &closed.store, &chains)
                         .map_err(|e| format!("{cname}: the coordinator does not replay: {e}"))?;
+                // The regulator log is bound to the chain before the table
+                // names the cell governed.
+                let governed = if dc.governed {
+                    let kinds: Vec<_> = closed
+                        .log
+                        .entries()
+                        .iter()
+                        .map(|e| &e.body().kind)
+                        .collect();
+                    let g = verify_coord_governed(&coord_dir, &kinds)
+                        .map_err(|e| format!("{cname}: the coordinator's regulator log: {e}"))?;
+                    format!(",governed={},moved={}", g.verdicts, g.moved)
+                } else {
+                    String::new()
+                };
                 (
                     exits,
                     format!(
-                        "rule(head={head},sent={},took={})",
+                        "rule(head={head},sent={},took={}{governed})",
                         replayed.sent, replayed.took
                     ),
                 )

@@ -11,75 +11,62 @@
 
 use std::fmt;
 
-/// Every unbuilt capability that code can reach. One variant per row of the
-/// hole registry in ONE_MIND.md §8.6; gate G-HOLE keeps the two in step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum HoleId {
-    /// No execution engine is linked into the process.
-    Engine01,
-    /// Text in, text out: tokenizer and chat template at the server edge.
-    Tokenizer01,
-    /// Model facts read from a checkpoint directory (model discovery).
-    Discover01,
-    /// No throughput kernel set is registered for this build and machine.
-    Kernel01,
-    /// The accelerator half of the hardware record (GPU device, memory budget).
-    Accel01,
-    /// Measured calibration at attach (working memory, step costs).
-    Calib01,
-    /// No executor is attached to the harness engine, so no packet can run.
-    Harness01,
-    /// The drift estimator of Amendment A1.5 (the only widening of the
-    /// regulator's admissible set) has no formula in any available text.
-    Regulator01,
-    /// Surprise retired on a committed, checked outcome. The regulator does
-    /// not emit it, so the ledger has no gain from a source.
-    Ledger01,
-    /// A recurrent kernel of MLX other than the one a parity row judged.
-    KernelPin01,
+/// Declares [`HoleId`] and all that is known of each hole from one row, so a
+/// hole cannot be in the enum and missing from [`HoleId::ALL`], or have no
+/// code or section.
+macro_rules! holes {
+    ($($(#[$doc:meta])+ $hole:ident: $code:literal, $section:literal;)+) => {
+        /// Every unbuilt capability that code can reach. One variant per row of the
+        /// hole registry in ONE_MIND.md §8.6; gate G-HOLE keeps the two in step.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum HoleId {
+            $($(#[$doc])+ $hole,)+
+        }
+
+        impl HoleId {
+            /// Every hole, in registry order.
+            pub const ALL: &'static [HoleId] = &[$(HoleId::$hole,)+];
+
+            /// Registry id, as written in ONE_MIND.md §8.6.
+            pub const fn code(self) -> &'static str {
+                match self {
+                    $(HoleId::$hole => $code,)+
+                }
+            }
+
+            /// The ONE_MIND.md section that specifies the missing capability.
+            pub const fn section(self) -> &'static str {
+                match self {
+                    $(HoleId::$hole => $section,)+
+                }
+            }
+        }
+    };
 }
 
-impl HoleId {
-    /// Every hole, in registry order.
-    pub const ALL: &'static [HoleId] = &[
-        HoleId::Engine01,
-        HoleId::Tokenizer01,
-        HoleId::Discover01,
-        HoleId::Kernel01,
-        HoleId::Accel01,
-        HoleId::Calib01,
-        HoleId::Harness01,
-        HoleId::Regulator01,
-        HoleId::Ledger01,
-        HoleId::KernelPin01,
-    ];
-
-    /// Registry id, as written in ONE_MIND.md §8.6.
-    pub const fn code(self) -> &'static str {
-        match self {
-            HoleId::Engine01 => "H-ENGINE-01",
-            HoleId::Tokenizer01 => "H-TOKENIZER-01",
-            HoleId::Discover01 => "H-DISCOVER-01",
-            HoleId::Kernel01 => "H-KERNEL-01",
-            HoleId::Accel01 => "H-ACCEL-01",
-            HoleId::Calib01 => "H-CALIB-01",
-            HoleId::Harness01 => "H-HARNESS-01",
-            HoleId::Regulator01 => "H-REGULATOR-01",
-            HoleId::Ledger01 => "H-LEDGER-01",
-            HoleId::KernelPin01 => "H-KERNEL-PIN-01",
-        }
-    }
-
-    /// The ONE_MIND.md section that specifies the missing capability.
-    pub const fn section(self) -> &'static str {
-        match self {
-            HoleId::Engine01 | HoleId::KernelPin01 => "3.4",
-            HoleId::Tokenizer01 => "3.4.2",
-            HoleId::Discover01 | HoleId::Kernel01 | HoleId::Accel01 | HoleId::Calib01 => "3.4.4",
-            HoleId::Harness01 | HoleId::Regulator01 => "3.6",
-            HoleId::Ledger01 => "3.7.4",
-        }
-    }
+holes! {
+    /// No execution engine is linked into the process.
+    Engine01: "H-ENGINE-01", "3.4";
+    /// Text in, text out: tokenizer and chat template at the server edge.
+    Tokenizer01: "H-TOKENIZER-01", "3.4.2";
+    /// Model facts read from a checkpoint directory (model discovery).
+    Discover01: "H-DISCOVER-01", "3.4.4";
+    /// No throughput kernel set is registered for this build and machine.
+    Kernel01: "H-KERNEL-01", "3.4.4";
+    /// The accelerator half of the hardware record (GPU device, memory budget).
+    Accel01: "H-ACCEL-01", "3.4.4";
+    /// Measured calibration at attach (working memory, step costs).
+    Calib01: "H-CALIB-01", "3.4.4";
+    /// No executor is attached to the harness engine, so no packet can run.
+    Harness01: "H-HARNESS-01", "3.6";
+    /// The drift estimator of Amendment A1.5 (the only widening of the
+    /// regulator's admissible set) has no formula in any available text.
+    Regulator01: "H-REGULATOR-01", "3.6";
+    /// Surprise retired on a committed, checked outcome. The regulator does
+    /// not emit it, so the ledger has no gain from a source.
+    Ledger01: "H-LEDGER-01", "3.7.4";
+    /// A recurrent kernel of MLX other than the one a parity row judged.
+    KernelPin01: "H-KERNEL-PIN-01", "3.4";
 }
 
 impl fmt::Display for HoleId {
@@ -142,8 +129,9 @@ mod tests {
         let codes: BTreeSet<_> = HoleId::ALL.iter().map(|h| h.code()).collect();
         assert_eq!(codes.len(), HoleId::ALL.len());
         for h in HoleId::ALL {
-            assert!(h.code().starts_with("H-"));
-            assert!(!h.section().is_empty());
+            // Kernel01 is H-KERNEL-01, so two rows cannot swap their codes.
+            let name = h.code().strip_prefix("H-").unwrap().replace('-', "");
+            assert_eq!(format!("{h:?}").to_uppercase(), name);
         }
     }
 

@@ -1,0 +1,18 @@
+[package]
+name = "om-ares"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The app edge (packet EDGE, ONE_MIND.md §3.4.2.1): the view types a front end reads, their strict JSON, and the route table. The listener waits for the gate crate om-gate."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-json = { path = "../om-json" }
+sha2 = "0.10.9"
+
+[dev-dependencies]
+# Generates bindings/ares/view.ts from the view types; tests only (G-BND-2).
+ts-rs = { version = "=12.0.1", default-features = false }

@@ -8,9 +8,11 @@
 //! A [`Lane`] tells the scheduler which requests are related and how urgent
 //! each is, so that a harness's sub-agents are not ten strangers. It is
 //! recorded with every submit and hashed into the scheduler's input receipt
-//! (`om_sched::record`, input version 3). Nothing in the scheduler acts on it
-//! yet: the victim order (packet SC-1) and admission with class quotas
-//! (packet SC-2) are its first readers.
+//! (`om_sched::record`, input version 3). `om-server` reads it from a request's
+//! body. The scheduler hands the class rank to its policy: the `fcfs-lane`
+//! policies (packet SC-2) order admissions, the step's budget and preemption
+//! victims by it, and the others ignore it. The agent and workflow are recorded
+//! and no decision reads them.
 //!
 //! # The class is a rank, not a closed set
 //!
@@ -73,15 +75,6 @@ impl LaneClass {
     /// The rank, 0 to [`LaneClass::MAX`].
     pub const fn rank(self) -> u8 {
         self.0
-    }
-
-    /// The name of a named rank, `None` for an unnamed one.
-    pub const fn name(self) -> Option<&'static str> {
-        match self.0 {
-            0 => Some("interactive"),
-            1 => Some("background"),
-            _ => None,
-        }
     }
 }
 
@@ -215,7 +208,7 @@ mod tests {
         assert_eq!(LaneClass::BACKGROUND.rank(), 1);
         assert!(LaneClass::INTERACTIVE < LaneClass::BACKGROUND);
         assert_eq!(LaneClass::from_rank(7).unwrap(), LaneClass::MAX);
-        assert_eq!(LaneClass::from_rank(3).unwrap().name(), None);
+        assert_eq!(LaneClass::from_rank(3).unwrap().rank(), 3);
         let e = LaneClass::from_rank(8).unwrap_err().to_string();
         assert!(e.contains("class=8") && e.contains("max=7"), "{e}");
     }

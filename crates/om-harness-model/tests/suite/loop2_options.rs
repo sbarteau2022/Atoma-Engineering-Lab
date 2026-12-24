@@ -30,6 +30,52 @@ fn json_call(id: &str, tool: &str, args: serde_json::Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }
 
+/// Packet SEAL: `--seal` makes a version 21 plan whose every model attempt
+/// records the request id and, when the answer names both, om-server's
+/// record and ticket; an answer that names neither (or one malformed) is
+/// recorded as absent. Replay gives the same chain and `om-loop index`
+/// projects the request id as `--hooks` does.
+#[test]
+fn the_seal_option_records_the_record_and_ticket_of_every_model_attempt() {
+    let record = "ab".repeat(32);
+    let peer = Peer::start(&[
+        &format!(
+            "served\t77\theader\tx-om-ticket\t5\theader\tx-om-record\t{record}\t{}",
+            json_call("c1", "shell", serde_json::json!({"script": "echo hi"}))
+        ),
+        "served\t78\theader\tx-om-ticket\t6\theader\tx-om-record\tnot-hex\tfinish-call",
+    ]);
+    let dir = TempDir::new("loop2-seal");
+    let out = dir.path().join("run");
+    ok(&om_loop(&peer, &out, &task_file(&dir), &["--seal"]));
+    assert!(run_txt(&out).contains("replay: the same chain"));
+    let (plan, log) = read_run(&out);
+    assert!(plan.parts().policy.sealed && !plan.parts().policy.hooks);
+    assert_eq!(&plan.encode()[12..14], &[21, 0]);
+    let sealed: Vec<_> = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Sealed {
+                turn,
+                attempt,
+                request_id,
+                at,
+            } => Some((*turn, *attempt, *request_id, *at)),
+            EntryKind::Served { .. } => panic!("a sealed run records no Served entry"),
+            _ => None,
+        })
+        .collect();
+    let r = om_ir::digest::Digest32([0xab; 32]);
+    assert_eq!(
+        sealed,
+        vec![(1, 1, Some(77), Some((r, 5))), (2, 1, Some(78), None)]
+    );
+    let p = om_telemetry::project_folder(&out).unwrap();
+    let ids: Vec<_> = p.model_calls.iter().map(|m| m.request_id).collect();
+    assert_eq!(ids, vec![Some(77), Some(78)]);
+}
+
 #[test]
 fn the_hooks_option_records_the_readings_and_the_servers_request_id() {
     let peer = Peer::start(&[

@@ -1,0 +1,319 @@
+//! Packet GOV (ONE_MIND.md §8.4.51): a governed plan (version 22) shows its
+//! loop decision points to a regulator port, records each shadow verdict as
+//! a `Governed` entry, and runs its default whatever the verdict says.
+//!
+//! The worker sees nothing of it: the same script run with and without the
+//! port sends byte-identical requests and writes the same reset reports
+//! (which are also what `report_recall` reads and what the memory is given).
+//! Replay gives each recorded verdict back and rebuilds the same chain.
+//!
+//! Provenance: the regulator here is a hand-built port (least tokens, its
+//! own counter as the receipt); the real one over om-regulator is
+//! `om_harness_model::regulate`, tested in om-harness-model. The replies,
+//! verifier and memory are the hand-built ports of `agent_kit`,
+//! `agent_policy` and `agent_reset`.
+
+use super::agent_kit::*;
+use super::agent_policy::{commit, recall, with_memory, Notebook};
+use super::agent_reset::{big, kinds_of, rechain, resets_of, restate, with_reset, GOAL};
+use om_harness::agent::sitrep::facts;
+use om_harness::agent::{LoopOption, LoopVerdict, RegulatorPort};
+use om_harness::ir::harness_loop::{
+    EntryKind, LoopOutcome, LoopPlan, LoopPlanParts, LoopPoint, Message, ModelReply,
+};
+use om_harness::{run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, MemoryPort};
+use om_ir::OmError;
+
+/// Proposes the option with the fewest tokens (the lowest value on a tie)
+/// and names its own count as the receipt. Records every point it was shown.
+struct Least {
+    shown: Vec<(u32, LoopPoint, u16, Vec<LoopOption>)>,
+}
+
+impl RegulatorPort for Least {
+    fn decide(
+        &mut self,
+        point: LoopPoint,
+        turn: u32,
+        default: u16,
+        options: &[LoopOption],
+    ) -> Result<LoopVerdict, OmError> {
+        self.shown.push((turn, point, default, options.to_vec()));
+        let best = options
+            .iter()
+            .min_by_key(|o| (o.tokens, o.value))
+            .expect("a point has an option");
+        Ok(LoopVerdict {
+            proposed: best.value,
+            receipt: sha256(&(self.shown.len() as u64).to_le_bytes()),
+        })
+    }
+}
+
+fn governed(mut p: LoopPlanParts) -> LoopPlanParts {
+    p.policy.governed = true;
+    p
+}
+
+/// Two resets, a commit and a recall between them, then a finish.
+fn script() -> Vec<ModelReply> {
+    vec![
+        calling(vec![commit("c1", "the parser fails on tabs")]),
+        big(vec![echo("e1", "one")]),
+        calling(vec![restate("r1", GOAL, "", "")]),
+        calling(vec![recall("m1", "parser")]),
+        big(vec![echo("e2", "two")]),
+        calling(vec![restate("r2", GOAL, "", "")]),
+        calling(vec![finish("f1", "done")]),
+    ]
+}
+
+fn run(
+    rig: &mut Rig,
+    plan: &LoopPlan,
+    model: &mut HandBuilt,
+    regulator: Option<&mut Least>,
+) -> Result<LoopRun, String> {
+    let mut tools = EnginePort::new(&rig.engine);
+    let mut notebook = Notebook::new();
+    let ports = LoopPorts {
+        memory: Some(&mut notebook as &mut dyn MemoryPort),
+        regulator: regulator.map(|r| r as &mut dyn RegulatorPort),
+        ..LoopPorts::default()
+    };
+    run_loop_ports(
+        plan,
+        model,
+        &mut tools,
+        &mut Clock::ticking(5),
+        &mut rig.store,
+        ports,
+    )
+    .map_err(|e| e.error.to_string())
+}
+
+/// The text with every hex run of 32 or more digits and every entry
+/// number and count replaced by `#`: what is left is what a reset report
+/// says, without its citations.
+fn blank(text: &[u8]) -> String {
+    let t = String::from_utf8_lossy(text);
+    let mut out = String::new();
+    let mut hex = String::new();
+    for c in t.chars().chain(std::iter::once(' ')) {
+        if c.is_ascii_hexdigit() {
+            hex.push(c);
+            continue;
+        }
+        out.push_str(if hex.len() >= 32 { "#" } else { &hex });
+        hex.clear();
+        out.push(c);
+    }
+    // Entry numbers: the digits after "entry ", the count before
+    // " entries)", and a report's length.
+    let mut kept = String::new();
+    let mut rest = out.as_str();
+    while let Some(c) = rest.chars().next() {
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        // A report's own length, "(N of M bytes", moves with its citations.
+        let length = kept.ends_with('(') && rest[digits..].starts_with(" of ");
+        if digits > 0
+            && (kept.ends_with("entry ") || rest[digits..].starts_with(" entries)") || length)
+        {
+            kept.push('#');
+            rest = &rest[digits..];
+        } else {
+            kept.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    kept
+}
+
+/// No result is clipped: a clip falls where the citations' lengths put it,
+/// which the governed entries shift.
+fn base() -> LoopPlanParts {
+    let mut p = with_memory(with_reset(parts(), 500, 100, 2));
+    p.result_clip_bytes = 1 << 16;
+    p
+}
+
+#[test]
+fn a_governed_run_sends_what_the_ungoverned_run_sends_and_records_each_verdict() {
+    let mut rig = Rig::new("gov-plain");
+    let plain = plan(base());
+    let mut model = HandBuilt::replies(script());
+    let ran = run(&mut rig, &plain, &mut model, None).unwrap();
+    assert_eq!(ran.outcome, LoopOutcome::Finished, "{:?}", ran.faults);
+
+    let mut rig_g = Rig::new("gov-governed");
+    let gov = plan(governed(base()));
+    let mut model_g = HandBuilt::replies(script());
+    let mut least = Least { shown: Vec::new() };
+    let ran_g = run(&mut rig_g, &gov, &mut model_g, Some(&mut least)).unwrap();
+    assert_eq!(ran_g.outcome, LoopOutcome::Finished, "{:?}", ran_g.faults);
+
+    // Nothing of the governor reaches the worker: every request is the
+    // same, and so is every reset report (what report_recall and the
+    // memory are given).
+    // A reset report cites the chain by entry number and digest, and the
+    // plan by digest; those citations differ (the chain holds the Governed
+    // entries, the plan is version 22). With them blanked every request is
+    // the same: no verdict, point or option is rendered.
+    assert_eq!(model.requests.len(), model_g.requests.len());
+    for (i, (a, b)) in model.requests.iter().zip(&model_g.requests).enumerate() {
+        assert_eq!(a.tools, b.tools, "request {i}");
+        assert_eq!(a.messages.len(), b.messages.len(), "request {i}");
+        for (j, (x, y)) in a.messages.iter().zip(&b.messages).enumerate() {
+            match (x, y) {
+                (Message::Notice { role: r, text: t }, Message::Notice { role: q, text: u }) => {
+                    assert_eq!(r, q, "request {i} message {j}");
+                    assert_eq!(blank(t), blank(u), "request {i} message {j}");
+                }
+                (
+                    Message::ToolResult {
+                        call_id: c,
+                        text: t,
+                    },
+                    Message::ToolResult {
+                        call_id: d,
+                        text: u,
+                    },
+                ) => {
+                    assert_eq!(c, d, "request {i} message {j}");
+                    assert_eq!(blank(t), blank(u), "request {i} message {j}");
+                }
+                _ => assert_eq!(x, y, "request {i} message {j}"),
+            }
+        }
+    }
+    let texts = |r: &LoopRun| {
+        resets_of(r)
+            .iter()
+            .map(|b| (b.number, b.turn))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(&ran), texts(&ran_g));
+    assert_eq!(texts(&ran).len(), 2);
+
+    // Each point the port was shown is one Governed entry, in order, with
+    // the port's verdict; the reset points ran their default.
+    let entries: Vec<_> = ran_g
+        .log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Governed {
+                turn,
+                point,
+                default,
+                proposed,
+                receipt,
+            } => Some((*turn, *point, *default, *proposed, *receipt)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(entries.len(), least.shown.len());
+    for (i, ((turn, point, default, _, receipt), shown)) in
+        entries.iter().zip(&least.shown).enumerate()
+    {
+        assert_eq!((*turn, *point, *default), (shown.0, shown.1, shown.2));
+        assert_eq!(*receipt, sha256(&(i as u64 + 1).to_le_bytes()));
+    }
+    let resets: Vec<_> = entries.iter().filter(|g| g.1 == LoopPoint::Reset).collect();
+    assert!(resets.iter().any(|g| g.2 == 1), "a reset point that reset");
+    assert!(
+        resets.iter().any(|g| g.2 == 0),
+        "a reset point that went on"
+    );
+    // Least tokens would keep no recalled entry: a verdict that differs
+    // from the default, and the default ran (the recall answer was shown).
+    assert!(
+        entries
+            .iter()
+            .any(|g| g.1 == LoopPoint::Recall && g.2 == 2 && g.3 == 0),
+        "{entries:?}"
+    );
+    // The recall point: one option per count of hits kept, 0 to all, and
+    // the default is all.
+    let recalls: Vec<_> = least
+        .shown
+        .iter()
+        .filter(|s| s.1 == LoopPoint::Recall)
+        .collect();
+    assert_eq!(recalls.len(), 1);
+    let (_, _, default, options) = recalls[0];
+    // The commit and the first reset's report both hold "parser".
+    assert_eq!(*default, 2);
+    assert_eq!(
+        options.iter().map(|o| o.value).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    assert_eq!(options[0].tokens, 0);
+    assert!(options[0].tokens < options[1].tokens && options[1].tokens < options[2].tokens);
+
+    // The governed run replays from its record alone (the verdicts are given
+    // back from the log); the ungoverned plan refuses its chain.
+    replays(&mut rig_g, &gov, &ran_g);
+    // The audit refuses a Governed entry in the chain of an ungoverned plan,
+    // and a reset point under a plan with no reset policy.
+    let mut kinds = kinds_of(&ran.log);
+    let at = kinds
+        .iter()
+        .position(|k| matches!(k, EntryKind::Input { turn: 2, .. }))
+        .unwrap();
+    kinds.insert(
+        at + 1,
+        EntryKind::Governed {
+            turn: 2,
+            point: LoopPoint::Reset,
+            default: 0,
+            proposed: 0,
+            receipt: sha256(b"a receipt"),
+        },
+    );
+    let (bytes, head) = rechain(&ran.log, &kinds);
+    let forged = LoopLog::decode_verified(&bytes, head).unwrap();
+    let e = facts(&forged, &plain, &rig.store).unwrap_err().to_string();
+    assert!(
+        e.contains("a governed point under a plan that is not governed"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_governed_plan_needs_a_regulator_and_no_other_plan_takes_one() {
+    let mut rig = Rig::new("gov-ports");
+    let gov = plan(governed(base()));
+    let mut model = HandBuilt::replies(script());
+    let e = run(&mut rig, &gov, &mut model, None).unwrap_err();
+    assert!(
+        e.contains("the plan is governed (version 22) and no regulator port was given"),
+        "{e}"
+    );
+    let plain = plan(base());
+    let mut model = HandBuilt::replies(script());
+    let mut least = Least { shown: Vec::new() };
+    let e = run(&mut rig, &plain, &mut model, Some(&mut least)).unwrap_err();
+    assert!(
+        e.contains("a regulator port was given and the plan is not governed"),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_governed_plan_is_version_22_and_round_trips_with_its_seal_option() {
+    for sealed in [false, true] {
+        let mut p = governed(base());
+        p.policy.sealed = sealed;
+        let g = plan(p);
+        let bytes = g.encode();
+        assert_eq!(bytes[12], 22);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert!(back.parts().policy.governed);
+        assert_eq!(back.parts().policy.sealed, sealed);
+        assert_eq!(back.encode(), bytes);
+    }
+    // A plan without the port keeps its bytes: the ungoverned plan's
+    // version is not 22 and its bytes do not change with this packet.
+    assert_ne!(plan(base()).encode()[12], 22);
+}
