@@ -2,7 +2,7 @@
 //! `BlockRunningQ` alone.
 //!
 //! Provenance: written in this repository (packet BLOCK-1, 2026-12-23,
-//! ONE_MIND.md §3.7.11 and §8.4.36). Caller: `cargo test -p om-torus --test
+//! ONE_MIND.md §3.7.11 and §8.4.45). Caller: `cargo test -p om-torus --test
 //! block_vectors`. It follows `tests/kernel_vectors.rs` (packet T-B).
 //!
 //! The script below is the vector protocol. It is not a default of the
