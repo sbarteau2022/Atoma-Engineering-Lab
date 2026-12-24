@@ -1072,6 +1072,11 @@ pub fn judge(review: &Review, p: &Proposal, governed: &Governed) -> Result<(), S
             p.author_model
         ));
     }
+    if let Some((id, _, _, _)) = review.points.first() {
+        return Err(format!(
+            "the review rules on the point {id}, and a kit proposal leaves none (they come from a governed dispatch's handbacks)"
+        ));
+    }
     for q in &governed.predictions {
         if !review.predictions.iter().any(|(id, _, _)| id == &q.id) {
             return Err(format!(

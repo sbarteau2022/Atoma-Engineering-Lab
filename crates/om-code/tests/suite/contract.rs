@@ -5,7 +5,8 @@
 //! Provenance: written in this repository, packet WHY-1, 2026-12-23; no
 //! source carried. Every file of the trees is written in this file.
 
-use om_code::contract::{issue, moved, seen, Ask};
+use om_code::contract::{check as check_trees, crossings, issue, issue_over, moved, seen};
+use om_code::contract::{Ask, Crossing, Tree};
 use om_code::port::LinkedCode;
 use om_harness::coord::contract::{
     check_handback, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback, Place, Seen,
@@ -1751,4 +1752,183 @@ fn a_thin_line_is_thin_and_evidence_is_of_the_submitted_tree() {
         &check_handback(&c, &h, &run, &base, &seen),
         "evidence run.txt is not a file",
     );
+}
+
+/// A tree of this file with its graph.
+struct Held(Files, LinkedCode, BTreeSet<String>);
+
+fn held(files: Files) -> Held {
+    let paths = files.iter().map(|(p, _)| p.to_string()).collect();
+    let code = build(&files);
+    Held(files, code, paths)
+}
+
+impl Tree for Held {
+    fn code(&self) -> &LinkedCode {
+        &self.1
+    }
+    fn paths(&self) -> &BTreeSet<String> {
+        &self.2
+    }
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        read(&self.0, path)
+    }
+    fn runs(&self, path: &str) -> Option<bool> {
+        read(&self.0, path).map(|_| false)
+    }
+}
+
+const ROUND: (&str, &str) = ("a/src/unit.rs", "round");
+
+/// `round` changed, as the first of two siblings changes it.
+fn rounded() -> Files {
+    with(tree(), ROUND.0, "x - x % 2", "x - x % 4")
+}
+
+#[test]
+fn the_contract_grows_with_what_was_changed() {
+    let base = build(&tree());
+    // Whole files were given and no symbol: nothing is tied to nothing.
+    let none = issue(&base, &ask(&[])).unwrap();
+    assert!(none.places.is_empty() && none.touched.is_empty());
+    assert_eq!(Contract::parse(&none.render()).unwrap(), none);
+    let did = moved(&base, &build(&rounded()));
+    let grown = issue_over(&base, &ask(&[]), &did).unwrap();
+    assert_eq!(grown, issue(&base, &ask(&[ROUND])).unwrap());
+    assert_eq!(
+        shape(&grown),
+        [
+            (Side::Caller, "a/src/pool.rs", "-", vec![1]),
+            (Side::Caller, "a/src/pool.rs", "<impl Pool>::push", vec![9]),
+        ]
+    );
+    // What stands inside a named symbol names nothing new, and what did not
+    // change is not asked for.
+    let same = issue_over(&base, &ask(&[ROUND]), &did).unwrap();
+    assert_eq!(same, grown);
+    let of = [("a/src/pool.rs".to_string(), "<impl Pool>".to_string())];
+    let whole = Ask {
+        touched: of.to_vec(),
+        ..ask(&[])
+    };
+    let push = [(PUSH.0.to_string(), PUSH.1.to_string())];
+    assert_eq!(
+        issue_over(&base, &whole, &push).unwrap(),
+        issue(&base, &whole).unwrap()
+    );
+
+    // A handback of the contract that names nothing: nothing changed needs a
+    // bound, and any change answers it, a document's too.
+    let (was, h) = (held(tree()), |c: &Contract| Handback {
+        contract: c.digest(),
+        places: vec![],
+        context: vec![(Taken::Uses, "the count is read as it was".into())],
+        also: vec![],
+        untouched: vec![],
+        bounds: vec![],
+    });
+    let (v, _) = check_trees(&none, &h(&none), &was, &held(tree())).unwrap();
+    refused(&v, "no bound says why");
+    let toml = held(with(tree(), "Cargo.toml", "\"b\"", "\"b\" "));
+    let mut said = h(&none);
+    said.also = vec![("Cargo.toml".into(), "a space for the reader".into())];
+    let (v, seen) = check_trees(&none, &said, &was, &toml).unwrap();
+    assert!(v.wrong.is_empty(), "{v:?}");
+    assert_eq!(seen.also, ["Cargo.toml"]);
+    // And a changed symbol is still one whose neighbourhood was never read.
+    let (v, _) = check_trees(&none, &h(&none), &was, &held(rounded())).unwrap();
+    refused(&v, "ask for the contract again");
+}
+
+#[test]
+fn what_a_sibling_changes_under_an_answer_is_a_crossing() {
+    let (base, own) = (held(tree()), held(rounded()));
+    let c = issue(&base.1, &ask(&[ROUND])).unwrap();
+    let cross = |merged: Files| crossings(&c, &base, &own, &held(merged)).unwrap();
+    // The merge is this submission alone, or changes what is tied to nothing.
+    assert_eq!(cross(rounded()), []);
+    assert_eq!(
+        cross(with(rounded(), "b/src/main.rs", "\"b\"", "\"c\"")),
+        []
+    );
+    let idle = with(rounded(), ROUND.0, "    7", "    8");
+    assert_eq!(cross(idle), [], "a neighbour in the same file is no place");
+    // The caller this handback left standing is another one now.
+    let push = with(
+        rounded(),
+        PUSH.0,
+        "self.sum += round(x)",
+        "self.sum -= round(x)",
+    );
+    assert_eq!(cross(push), [Crossing::Moved { place: 2 }]);
+    // Outside every symbol, the line of the site; a line beside it is not it.
+    let used = with(
+        rounded(),
+        PUSH.0,
+        "use crate::unit::round;",
+        "use crate::unit::{idle, round};",
+    );
+    assert_eq!(cross(used), [Crossing::Moved { place: 1 }]);
+    let beside = with(
+        rounded(),
+        PUSH.0,
+        "use crate::unit::round;",
+        "use crate::unit::round;\nuse std::fmt;",
+    );
+    assert_eq!(cross(beside), []);
+    // A caller a sibling wrote, that no tree of this subagent ever held.
+    let calls = "pub fn apart(v: &mut Vec<u64>) {\n    v.push(a::unit::round(5));\n}\n";
+    let mut added = rounded();
+    added
+        .iter_mut()
+        .find(|f| f.0 == "b/src/apart.rs")
+        .unwrap()
+        .1 = calls.into();
+    assert_eq!(
+        cross(added.clone()),
+        [Crossing::Added {
+            side: Side::Caller,
+            path: "b/src/apart.rs".into(),
+            within: "apart".into()
+        }]
+    );
+    // The same caller of a function this change took away.
+    let gone = with(
+        tree(),
+        ROUND.0,
+        "pub fn round(x: u64) -> u64 {\n    x - x % 2\n}\n",
+        "",
+    );
+    for f in &mut added {
+        if f.0 == ROUND.0 {
+            f.1 = read(&gone, ROUND.0)
+                .map(|b| String::from_utf8(b).unwrap())
+                .unwrap();
+        }
+    }
+    let was = held(gone);
+    let found = crossings(&c, &base, &was, &held(added)).unwrap();
+    assert_eq!(
+        found,
+        [Crossing::Gone {
+            path: "b/src/apart.rs".into(),
+            name: "round".into()
+        }]
+    );
+}
+
+#[test]
+fn a_whole_file_and_a_dependency_cross_too() {
+    // `push` is tied to two whole files and leans on `round`.
+    let own = held(with(tree(), PUSH.0, "+= round(x)", "+= round(x) + 1"));
+    let (base, c) = (held(tree()), issued(&tree(), &[PUSH]));
+    let merged = |path: &str, from: &str, to: &str| {
+        let both = with(own.0.clone(), path, from, to);
+        crossings(&c, &base, &own, &held(both)).unwrap()
+    };
+    let at = |n| [Crossing::Moved { place: n }];
+    assert_eq!(merged("b/src/chain.rs", "p.push(4)", "p.push(6)"), at(1));
+    assert_eq!(merged("b/src/user.rs", "sum: 0", "sum: 2"), at(2));
+    assert_eq!(merged(ROUND.0, "x - x % 2", "x"), at(3));
+    assert_eq!(merged(ROUND.0, "    7", "    9"), []);
 }

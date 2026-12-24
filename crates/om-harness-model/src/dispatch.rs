@@ -17,6 +17,12 @@
 //! om-loop dispatch verify OUT
 //! ```
 //!
+//! Both dispatch forms take `--prereg ID --prereg-root DIR --author NAME`
+//! (packets GOVERN-1 and GOVERN-2: [`crate::govern`], [`crate::handback`]):
+//! the claim is recorded first, each child is given the contract of its slice
+//! and finishes with a handback, and a slice whose handback the dispatcher
+//! does not take fails at `handback`.
+//!
 //! Both dispatch forms take `--coord FILE` (packet COORD-3, below).
 //!
 //! Exit codes: 0, every slice finished and the merge was written; 3, the
@@ -296,15 +302,18 @@
 //! No code from other repositories.
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
+use crate::handback::{ask_for, before, brief, take, HeldTree, HANDBACK};
 use crate::slice_command::{
     canonical_exclusions, check_tree, commit_hex, exclusion_flag, manifest_of, merge_trees,
     submit_tree, tree_graph, TreeSubmission, WORKSPACE_NAME,
 };
 use crate::workspace::DirWorkspace;
+use om_code::contract::{issue, Tree};
 use om_code::port::LinkedCode;
 use om_harness::agent::code::CodePort;
 use om_harness::agent::slice::{Decomposition, Manifest, Merged};
 use om_harness::agent::workspace::READ_LIMIT;
+use om_harness::coord::contract::Contract;
 use om_harness::coord::{
     read_journal, read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState,
     SpoolCoordinator,
@@ -1283,12 +1292,35 @@ fn child_head(run: &Path) -> Result<(Digest32, Digest32), String> {
 }
 
 /// Everything a dispatch needs to judge a slice once its child ended.
+/// What a governed dispatch holds its slices to (packet GOVERN-2).
+struct Governing {
+    /// The base tree as the dispatcher read it, never as a child left it.
+    base: HeldTree,
+    /// Each slice's contract, as issued.
+    issued: Vec<(String, Contract)>,
+}
+
+impl Governing {
+    /// The dispatcher's own check of a slice's handback: the text its sealed
+    /// log ends with, against both trees.
+    fn check(&self, name: &str, run: &Path, sent: &Manifest) -> Result<(), String> {
+        let (_, issued) = self
+            .issued
+            .iter()
+            .find(|(n, _)| n == name)
+            .ok_or_else(|| "no contract was issued for it".to_string())?;
+        let own = HeldTree::open(&run.join("work"), sent.clone())?;
+        take(&self.base, issued, &own, run).map(|_| ())
+    }
+}
+
 struct Judge<'a> {
     out: &'a Path,
     d: &'a Decomposition,
     base: &'a Manifest,
     code: Option<&'a LinkedCode>,
     scope: &'a Scope,
+    govern: Option<&'a Governing>,
 }
 
 impl Judge<'_> {
@@ -1354,17 +1386,25 @@ impl Judge<'_> {
             Ok(m) => m,
             Err(why) => return fail("submission", why, Some((head, content))),
         };
-        match submit_tree(self.d, self.base, self.code, name, &submitted, Some(&work)) {
-            Ok((_, set)) => Fate::Ok {
-                exit: 0,
-                outcome: "Finished".to_string(),
-                log_head: head,
-                content,
-                plan,
-                submission: submitted.digest(),
-                changes: sha256(set.text().as_bytes()),
-            },
-            Err(why) => fail("submission", why, Some((head, content))),
+        let set = match submit_tree(self.d, self.base, self.code, name, &submitted, Some(&work)) {
+            Ok((_, set)) => set,
+            Err(why) => return fail("submission", why, Some((head, content))),
+        };
+        // Packet GOVERN-2: the child's own checker passed its finish, or the
+        // run would not have ended Finished. That is the child's word.
+        if let Some(g) = self.govern {
+            if let Err(why) = g.check(&String::from_utf8_lossy(name), &run, &submitted) {
+                return fail("handback", why, Some((head, content)));
+            }
+        }
+        Fate::Ok {
+            exit: 0,
+            outcome: "Finished".to_string(),
+            log_head: head,
+            content,
+            plan,
+            submission: submitted.digest(),
+            changes: sha256(set.text().as_bytes()),
         }
     }
 }
@@ -1632,13 +1672,32 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                 .to_string(),
         );
     }
+    // Packet GOVERN-2: a governed slice's finish is its handback, and its
+    // shell runs in the jail; without a claim there is no contract to answer.
+    let gives = |flag: &str| template.args.iter().any(|a| a == flag);
+    if req.govern.is_some() && gives("--verifier") {
+        return Err(
+            "the run template gives --verifier, and a governed slice's finish is checked by its handback: leave it out"
+                .to_string(),
+        );
+    }
+    if req.govern.is_some() && gives("--unjailed-shell") {
+        return Err(
+            "the run template gives --unjailed-shell, and a governed slice's shell runs in the jail: a child that can write beside its copy can write what it is held against"
+                .to_string(),
+        );
+    }
+    if template
+        .args
+        .windows(2)
+        .any(|w| w[0] == "--verifier" && w[1] == HANDBACK)
+    {
+        return Err(format!(
+            "the run template gives --verifier {HANDBACK}: a contract is issued by a governed dispatch (--prereg, --prereg-root, --author), which gives it to each child"
+        ));
+    }
     tasks_cover(&d, &template)?;
     empty_out(&req.out)?;
-    // Packet GOVERN-1: a governed dispatch records its frozen predictions
-    // and its authors before anything else is written or started.
-    if let Some(claim) = &req.govern {
-        crate::govern::open_record(&req.out, claim)?;
-    }
     // Packet COORD-3: the children's coordination is held to the rules a
     // run holds it to, against the template's arguments, before any copy.
     if let Some((_, dc)) = &req.coord {
@@ -1651,6 +1710,34 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     let base = start.scope.manifest(&req.workspace)?;
     let code = tree_graph(&d, &base, Some(&req.workspace))?;
     let checked = check_tree(&d, &base, code.as_ref())?;
+    // Packet GOVERN-2: every slice's contract is issued before anything is
+    // written, and packet GOVERN-1's claim, which binds them with the frozen
+    // predictions and the authors, is the first thing that is.
+    let mut briefs: Vec<(String, String)> = Vec::new();
+    let mut governing = match &req.govern {
+        None => None,
+        Some(claim) => Some(govern_slices(
+            &req.workspace,
+            claim,
+            &d,
+            &base,
+            &start,
+            &mut briefs,
+        )?),
+    };
+    let claim = req
+        .govern
+        .as_ref()
+        .zip(governing.as_ref())
+        .map(|(claim, g)| {
+            let mut claim = claim.clone();
+            claim.contracts = g
+                .issued
+                .iter()
+                .map(|(n, c)| (n.clone(), c.digest()))
+                .collect();
+            claim
+        });
     // Fail forward: a slice that failed may not run again unchanged.
     let mut slices: Vec<SliceRun> = Vec::new();
     let mut names: Vec<&Vec<u8>> = d.slices.iter().map(|s| &s.name).collect();
@@ -1726,6 +1813,19 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         if let Some((_, dc)) = &req.coord {
             args.extend(dc.child_args(&n, Path::new(DISPATCH_SPOOL)));
         }
+        // Packet GOVERN-2: the child's finish is its handback.
+        if governing.is_some() {
+            args.extend([
+                "--verifier".to_string(),
+                HANDBACK.to_string(),
+                "--contract".to_string(),
+                format!("slices/{n}/contract.txt"),
+                "--contract-base".to_string(),
+                "base".to_string(),
+                "--contract-brief".to_string(),
+                format!("slices/{n}/brief.txt"),
+            ]);
+        }
         args.push(format!("slices/{n}/task.txt"));
         slices.push(SliceRun {
             name: name.clone(),
@@ -1748,6 +1848,9 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     fs::create_dir_all(&req.out)
         .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
+    if let (Some(claim), Some(g)) = (&claim, &governing) {
+        crate::govern::open_record(&out, claim, &g.issued)?;
+    }
     write(
         &out.join("plan/decomposition.txt"),
         &start.decomposition_bytes,
@@ -1772,6 +1875,20 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             write(&out.join("slices").join(s.name()).join("task.txt"), task)?;
         }
     }
+    if let Some(g) = governing.take() {
+        for (n, brief) in &briefs {
+            let dir = out.join("slices").join(n);
+            write(&dir.join("brief.txt"), brief.as_bytes())?;
+            if let Some((_, c)) = g.issued.iter().find(|(of, _)| of == n) {
+                write(&dir.join("contract.txt"), c.render().as_bytes())?;
+            }
+        }
+        // From here on the base is read from its proven copy.
+        governing = Some(Governing {
+            base: g.base.at(&out.join("base")),
+            issued: g.issued,
+        });
+    }
     let program = std::env::current_exe()
         .and_then(fs::read)
         .map(|b| sha256(&b))
@@ -1782,6 +1899,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         base: &base,
         code: code.as_ref(),
         scope: &start.scope,
+        govern: governing.as_ref(),
     };
     // Packet COORD-3: the coordinator over the slices that run here, on
     // the spool under OUT, pumped at every look at the children.
@@ -1993,8 +2111,91 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             .collect::<Vec<_>>()
             .join(" ")
     ));
+    // Packet GOVERN-1: the dispatch's head and outcome close the claim, and
+    // packet GOVERN-2's answers and open points with them.
+    if let Some(claim) = &claim {
+        summary.push_str(
+            &crate::govern::record_dispatched(&out, claim)
+                .map_err(|e| format!("the governed record: {e}"))?,
+        );
+    }
     write(&out.join("dispatch.txt"), summary.as_bytes())?;
     Ok((merged && failed.is_empty(), summary))
+}
+
+/// The contracts of a governed dispatch (packet GOVERN-2), and the brief of
+/// every slice that runs here. A slice's named symbols are what is to change;
+/// one of whole files names none yet. A slice that failed before answers for
+/// that run too; one that is carried brings the contract it was issued.
+fn govern_slices(
+    workspace: &Path,
+    claim: &crate::govern::Claim,
+    d: &Decomposition,
+    base: &Manifest,
+    start: &Start,
+    briefs: &mut Vec<(String, String)>,
+) -> Result<Governing, String> {
+    let tree = HeldTree::open(workspace, base.clone())?;
+    let mut issued = Vec::new();
+    for s in &d.slices {
+        let n = String::from_utf8_lossy(&s.name).into_owned();
+        let at = |why: String| format!("slice {n}: {why}");
+        let earlier = start.earlier.iter().find(|(name, _, _)| *name == s.name);
+        let prev = start.previous.as_ref().map(|p| p.1.as_path());
+        let mut nodes = Vec::new();
+        let mut text = String::new();
+        match (earlier, prev) {
+            (Some((_, Fate::Ok { .. } | Fate::Carried { .. }, _)), Some(prev)) => {
+                let c = crate::govern::issued_before(prev, claim, &n).map_err(at)?;
+                issued.push((n, c));
+                continue;
+            }
+            (Some((_, Fate::Failed { status, cause, .. }, _)), Some(prev))
+                if *status != "not-started" =>
+            {
+                nodes.push(format!("attempt:{}:{n}", start.attempt - 1));
+                let (more, report) = before(&prev.join("slices").join(&n).join("run"));
+                nodes.extend(more);
+                text = format!(
+                    "attempt:{}:{n} failed. {cause}\n\n{report}",
+                    start.attempt - 1
+                );
+            }
+            _ => {}
+        }
+        let mut touched = Vec::new();
+        for rule in &s.interior_symbols {
+            let utf8 = |b: &[u8]| {
+                String::from_utf8(b.to_vec())
+                    .map_err(|_| at("a symbol rule is not UTF-8".to_string()))
+            };
+            touched.push((utf8(&rule.path)?, utf8(&rule.name)?));
+        }
+        let predictions = &claim.governed.predictions;
+        let ask = ask_for(
+            &n,
+            &claim.id,
+            &hex(&base.commit),
+            touched,
+            predictions,
+            nodes,
+        );
+        let c = issue(tree.code(), &ask).map_err(at)?;
+        briefs.push((
+            n.clone(),
+            brief(
+                &c,
+                tree.no_graph(),
+                &claim.id,
+                &claim.governed.design,
+                predictions,
+                &text,
+            ),
+        ));
+        issued.push((n, c));
+    }
+    issued.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(Governing { base: tree, issued })
 }
 
 /// A succeeded slice's submitted manifest and tree: its own copy when it
@@ -2142,6 +2343,9 @@ pub struct Verified {
     /// Packet COORD-3: the coordinator's head and what its replay counted,
     /// for a coordinated dispatch.
     pub coordinator: Option<String>,
+    /// Each slice that succeeded: its name, its submitted manifest and the
+    /// tree it is of, here or in an earlier attempt (packet GOVERN-2).
+    pub trees: Vec<(String, Manifest, PathBuf)>,
 }
 
 /// Proves a dispatch directory again (the module docs). Every refusal
@@ -2373,6 +2577,10 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
         slices: report,
         merge: merge_status,
         coordinator,
+        trees: subs
+            .into_iter()
+            .map(|(n, m, dir)| (String::from_utf8_lossy(&n).into_owned(), m, dir))
+            .collect(),
     })
 }
 
@@ -2537,7 +2745,8 @@ fn earlier(prev: &Path) -> Result<Start, String> {
             _ => Fate::Failed {
                 status: "failed",
                 site: "",
-                cause: String::new(),
+                // Packet GOVERN-2: what the next attempt is told of it.
+                cause: format!("At {}: {}", b.get("failed-at")?, b.get("cause")?),
                 exit: None,
                 outcome: None,
                 log_head: None,
@@ -2834,7 +3043,6 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             return usage("a governed dispatch needs --prereg, --prereg-root and --author together")
         }
     };
-    let governed = govern.is_some();
     let req = Request {
         out,
         workspace,
@@ -2845,15 +3053,6 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
         govern,
     };
     let result = dispatch(&req, start);
-    // Packet GOVERN-1: the dispatch's head and outcome close the claim. A
-    // dispatch refused before its record leaves the claim open, and
-    // `govern verify` says so.
-    if governed && result.is_ok() {
-        if let Err(why) = crate::govern::record_dispatched(&req.out) {
-            eprintln!("om-loop dispatch: the governed record: {why}");
-            return ExitCode::from(1);
-        }
-    }
     match result {
         Ok((true, summary)) => {
             print!("{summary}");
@@ -2881,6 +3080,7 @@ pub(crate) struct Landing {
     pub merge: String,
     pub base: Manifest,
     pub merged: Option<Manifest>,
+    pub trees: Vec<(String, Manifest, PathBuf)>,
     scope: Scope,
 }
 
@@ -2901,6 +3101,7 @@ pub(crate) fn landing(out: &Path) -> Result<Landing, String> {
         merge: v.merge,
         base,
         merged,
+        trees: v.trees,
         scope,
     })
 }

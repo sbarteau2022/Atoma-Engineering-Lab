@@ -39,6 +39,10 @@
 //!   handback in which *nothing* that was to be touched did change needs a
 //!   bound besides.
 //!
+//! - A contract may name nothing to be touched: the work is given whole files,
+//!   and is held to the contract issued again over what it changed (packet
+//!   GOVERN-2). A handback of it in which nothing changed needs a bound.
+//!
 //! None of it proves that a reason is right, or that a line was understood. A
 //! program that opens the files can still fetch every quote. The reason beside
 //! the line is the reviewer's to judge (R15), who is also told how many
@@ -1145,6 +1149,23 @@ fn lines_went(p: &Place, before: &[u8], after: &[u8]) -> bool {
         .any(|l| count(&now, &l) < count(&was, &l))
 }
 
+/// Whether a line of one of the place's sites stands another number of times
+/// in `one` than in `other`: two trees that both came from `base`, the tree
+/// the sites are of.
+pub fn site_lines_differ(p: &Place, base: &[u8], one: &[u8], other: &[u8]) -> bool {
+    let (one, other) = (lines_of(one), lines_of(other));
+    let count = |of: &[String], l: &String| of.iter().filter(|x| *x == l).count();
+    let sites = p.sites.iter();
+    sites
+        .flat_map(|s| lines_at(base, s.start as usize, s.end as usize))
+        .any(|l| count(&one, &l) != count(&other, &l))
+}
+
+/// Whether `text` says something: [`MIN_WORDS`] words with a letter in them.
+pub fn is_a_reason(text: &str) -> bool {
+    words(text) >= MIN_WORDS
+}
+
 /// What is wrong with the quotes of a place said to hold.
 fn quotes_wrong(p: &Place, base: &[u8], quotes: &[String]) -> Option<String> {
     let solid = |q: &str| q.chars().filter(|c| !c.is_whitespace()).count() >= MIN_QUOTE;
@@ -1266,7 +1287,13 @@ pub fn check_handback(
     if h.untouched.len() > v.untouched.len() {
         v.wrong.push("an `untouched` line is said twice".into());
     }
-    if v.untouched.len() == c.touched.len() && h.bounds.is_empty() {
+    // A contract that names nothing to change (packet GOVERN-2: a slice of
+    // whole files before its first change) is answered by any change.
+    let nothing = match c.touched.as_slice() {
+        [] => seen.also.is_empty(),
+        _ => v.untouched.len() == c.touched.len(),
+    };
+    if nothing && h.bounds.is_empty() {
         v.wrong
             .push("nothing that was to be changed was, and no bound says why".into());
     }

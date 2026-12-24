@@ -9,10 +9,11 @@
 
 use super::common::*;
 use super::dispatch::{
-    code, decomposition, dispatch, edits, repo, s, shown, template_with, RoutedPeer, ALPHA,
+    code, decomposition, dispatch, repo, s, shell, shown, template_with, write, RoutedPeer, ALPHA,
     A_SCRIPT, BRAVO, B_SCRIPT, SLICES, TASK_A, TASK_B,
 };
-use om_harness_model::govern::{parse_record, record_text, verify_governed};
+use super::handbacks::{finish, Work};
+use om_harness_model::govern::{parse_governed_block, parse_record, record_text, verify_governed};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -80,8 +81,14 @@ fn review(
     ] {
         std::fs::write(d.join("ev").join(f), text).unwrap();
     }
+    // The tree has no Cargo package, so nobody could say what else uses the
+    // files: an accept rules on that (packet GOVERN-2).
+    let graph = match verdict {
+        "accept" => "point graph:1 settled ev/try.txt no other file of the tree names a or b\n",
+        _ => "",
+    };
     let text = format!(
-        "om-govern review v1\nreviewer {who}\nreviewer-model {model}\ndispatch-head {head}\nverdict {verdict}\nprediction P1 held ev/p1.txt\nprediction P2 {p2} ev/p2.txt\nattempt ev/try.txt removed the ledger line and re-ran the merge check\nfinding F1 minor fixed ev/f1.txt the ledger line was missing in a draft\n"
+        "om-govern review v1\nreviewer {who}\nreviewer-model {model}\ndispatch-head {head}\nverdict {verdict}\nprediction P1 held ev/p1.txt\nprediction P2 {p2} ev/p2.txt\nattempt ev/try.txt removed the ledger line and re-ran the merge check\nfinding F1 minor fixed ev/f1.txt the ledger line was missing in a draft\n{graph}"
     );
     let path = d.join("review.txt");
     std::fs::write(&path, text).unwrap();
@@ -105,10 +112,45 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     let dir = TempDir::new("govern");
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
-    let runs = 2;
+    // Each child hands back what its slice asks for (packet GOVERN-2).
+    let after = |name: &str, files: &[(&str, &str)]| -> PathBuf {
+        let at = dir.path().join(name);
+        copy_tree(&root, &at);
+        for (path, text) in files {
+            write(&at, path, text);
+        }
+        at
+    };
+    let after_a = after(
+        "after-a",
+        &[
+            ("src/a.rs", "pub fn a() -> u32 {\n    10\n}\n"),
+            ("src/a/extra.rs", "pub fn extra() {}\n"),
+            ("ledger.md", "# ledger\n- packet zero\n- packet a\n"),
+        ],
+    );
+    let after_b = after(
+        "after-b",
+        &[("src/b.rs", "pub fn b() -> u32 {\n    20\n}\n")],
+    );
+    let predictions = parse_governed_block(BLOCK).unwrap().predictions;
+    let replies = |slice: &str, script: &str, after: &Path| {
+        let work = Work {
+            id: ID,
+            slice,
+            predictions: &predictions,
+            touched: &[],
+            earlier: &[],
+            base: &root,
+            after,
+        };
+        let (_, last) = work.contracts();
+        let text = work.answers(&last).render();
+        vec![shell("c1", script), finish("c2", &text)]
+    };
     let peer = RoutedPeer::start(&[
-        (ALPHA, (0..runs).flat_map(|_| edits(A_SCRIPT)).collect()),
-        (BRAVO, (0..runs).flat_map(|_| edits(B_SCRIPT)).collect()),
+        (ALPHA, replies("packet-a", A_SCRIPT, &after_a)),
+        (BRAVO, replies("packet-b", B_SCRIPT, &after_b)),
     ]);
     let tpl = template_with(
         dir.path(),

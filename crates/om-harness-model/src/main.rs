@@ -119,8 +119,10 @@
 //!   PH-2. `finish` is then a request: its summary is the engineering
 //!   manifest (JSON), the checker (`om_harness_mcp::EngineeringVerifier`)
 //!   must pass it before the run ends, and its findings are shown to the
-//!   model otherwise. The loop is `run_loop_verified`. It is the one checker
-//!   built; any other name is refused.
+//!   model otherwise. The loop is `run_loop_verified`.
+//! - `--verifier handback --contract FILE --contract-base DIR
+//!   --contract-brief FILE` (packet GOVERN-2, `handback`): the child of a
+//!   governed dispatch. Its finish is the handback of its contract.
 //! - `--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...`: tools of
 //!   an MCP stdio server (`om_harness_mcp::McpStdio`). The program is pinned
 //!   by the SHA-256 of its file, runs in `DIR/work` with only `PATH` in its
@@ -687,6 +689,7 @@ use om_harness_model::coord_run::{self, CoordFlags, CoordRun};
 use om_harness_model::gate::{
     gate_line, parse_gate, ready, Gate, ReadyGate, TestCommandVerifier, TEST_COMMAND,
 };
+use om_harness_model::handback::{HandbackVerifier, HANDBACK, MAX_HANDBACK_BYTES};
 use om_harness_model::http::Url;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
@@ -705,6 +708,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
+
+/// The files of `--verifier handback`, given by the dispatcher.
+struct ContractArgs {
+    contract: PathBuf,
+    base: PathBuf,
+    brief: PathBuf,
+}
 
 struct Args {
     /// `--kit KIT` (packet KIT-1): the agent's own skills and tools, checked
@@ -743,6 +753,10 @@ struct Args {
     /// `--gate FILE` (packet COORD-4): the test command of the verifier
     /// `test_command`, read and checked.
     gate: Option<Gate>,
+    /// `--contract FILE --contract-base DIR --contract-brief FILE` (packet
+    /// GOVERN-2): what the verifier `handback` holds a finish against, and
+    /// the text put behind the task.
+    contract: Option<ContractArgs>,
     mcp: Option<McpArgs>,
     judges: Vec<Judge>,
     campaign: Option<String>,
@@ -926,7 +940,7 @@ fn turn_port_name_ok(name: &str) -> bool {
 
 /// The checkers built: packet PH-2's, and the test command of packet
 /// COORD-4.
-const VERIFIERS: [&str; 2] = ["engineering_verify", TEST_COMMAND];
+const VERIFIERS: [&str; 3] = ["engineering_verify", TEST_COMMAND, HANDBACK];
 
 fn digest_hex(name: &str, text: &str) -> Result<Digest32, String> {
     let bytes = text.as_bytes();
@@ -993,6 +1007,7 @@ fn usage(why: &str) -> ExitCode {
          --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
          --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)\n  \
          --verifier test_command    the finish check runs the command of --gate FILE (om-loop gate v1: program, arg, wall-seconds, env, inherit, expect-output lines) in the workspace, by its argument list, never a shell; a pass is status 0 within its wall (needs --workspace)\n  \
+         --verifier handback        a governed child: the finish is its handback, held against --contract FILE and --contract-base DIR; --contract-brief FILE is put behind the task (om-loop dispatch --prereg gives all four)\n  \
          --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n\
          \n\
          om-loop context RUN [--depth N]   what a finished run hands the contract of the work that goes on from it\n\
@@ -1026,6 +1041,7 @@ fn parse_args() -> Result<Args, String> {
     let mut archive_keep: Option<u32> = None;
     let mut verifier = None;
     let mut gate_file: Option<PathBuf> = None;
+    let mut contract_files: [Option<PathBuf>; 3] = [None, None, None];
     let mut mcp_server: Option<PathBuf> = None;
     let mut mcp_sha256 = None;
     let mut mcp_tools: Vec<String> = Vec::new();
@@ -1139,12 +1155,17 @@ fn parse_args() -> Result<Args, String> {
                 let name = value("--verifier")?;
                 if !VERIFIERS.contains(&name.as_str()) {
                     return Err(format!(
-                        "no finish checker is called {name:?}; the ones built are engineering_verify and test_command"
+                        "no finish checker is called {name:?}; the ones built are engineering_verify and test_command, and {HANDBACK} for a governed dispatch"
                     ));
                 }
                 verifier = Some(name.into_bytes());
             }
             "--gate" => gate_file = Some(PathBuf::from(value("--gate")?)),
+            "--contract" => contract_files[0] = Some(PathBuf::from(value("--contract")?)),
+            "--contract-base" => contract_files[1] = Some(PathBuf::from(value("--contract-base")?)),
+            "--contract-brief" => {
+                contract_files[2] = Some(PathBuf::from(value("--contract-brief")?))
+            }
             "--mcp-server" => mcp_server = Some(PathBuf::from(value("--mcp-server")?)),
             "--mcp-server-sha256" => {
                 mcp_sha256 = Some(digest_hex(
@@ -1410,6 +1431,28 @@ fn parse_args() -> Result<Args, String> {
             let bytes = fs::read(&file)
                 .map_err(|e| format!("cannot read the gate file {}: {e}", file.display()))?;
             Some(parse_gate(&bytes)?)
+        }
+    };
+    // Packet GOVERN-2: the handback checker and what it reads go together.
+    let handback = verifier.as_deref() == Some(HANDBACK.as_bytes());
+    let contract = match (contract_files, handback) {
+        ([None, None, None], false) => None,
+        ([Some(contract), Some(base), Some(brief)], true) => {
+            if workspace_dir.is_none() {
+                return Err(format!(
+                    "--verifier {HANDBACK} needs --workspace: the tree the handback is of"
+                ));
+            }
+            Some(ContractArgs {
+                contract,
+                base,
+                brief,
+            })
+        }
+        _ => {
+            return Err(format!(
+                "--verifier {HANDBACK}, --contract, --contract-base and --contract-brief go together (om-loop dispatch --prereg gives them)"
+            ))
         }
     };
     if stall_limit.is_some() && verifier.is_none() {
@@ -1701,6 +1744,7 @@ fn parse_args() -> Result<Args, String> {
         archive,
         verifier,
         gate,
+        contract,
         mcp,
         judges,
         campaign,
@@ -2087,6 +2131,11 @@ fn plan_for(
             b"End the task. Call it alone, after you have changed the workspace as the task asks. Before the run ends the task's test command is run in the workspace; if it fails you are shown its exit status and the end of its output, and the task goes on.",
             b"What you changed and why the test command should now pass. It is not what is checked: the test command is.",
         ),
+        // Packet GOVERN-2: the summary answers the task's contract.
+        Some(name) if name.as_slice() == HANDBACK.as_bytes() => (
+            b"End the task. Call it alone, when the work is done. Its summary is your handback, written as the task says: it is held against the tree you were given and the one you leave. If a point is wrong you are shown it and the task goes on.",
+            b"The handback: the lines from `om-handback v3` to `end`, as the task says.",
+        ),
         Some(_) => (
             b"End the task. Call it alone, after you have seen the results you need. Its summary is checked before the run ends; if the check finds faults you are shown them and the task goes on.",
             b"The engineering manifest you built, as one JSON object.",
@@ -2094,7 +2143,12 @@ fn plan_for(
     };
     let summary_param = ParamDecl {
         name: b"summary".to_vec(),
-        ty: ParamType::Str { max_bytes: 8192 },
+        ty: ParamType::Str {
+            max_bytes: match args.contract {
+                None => 8192,
+                Some(_) => MAX_HANDBACK_BYTES,
+            },
+        },
         description: summary_description.to_vec(),
         required: false,
         default: None,
@@ -3002,6 +3056,18 @@ fn run(args: Args) -> Result<(), String> {
         (Some(g), Some((dir, _, _))) => Some(ready(g.clone(), dir, &|k| std::env::var_os(k))?),
         (Some(_), None) => return Err("--verifier test_command needs --workspace".to_string()),
     };
+    // Packet GOVERN-2: the contract must be the one the base tree gives, and
+    // both are read before anything is written.
+    let mut handback: Option<HandbackVerifier> = match (&args.contract, &args.workspace) {
+        (Some(c), Some((dir, commit, exclusions))) => Some(HandbackVerifier::open(
+            &c.contract,
+            &c.base,
+            dir,
+            commit,
+            exclusions,
+        )?),
+        _ => None,
+    };
     // Packet COORD-3: the spool endpoint, whose queues must be empty, before
     // the run's own files are written.
     let mut bus = match &args.coord {
@@ -3081,10 +3147,15 @@ fn run(args: Args) -> Result<(), String> {
             ));
         }
     }
-    let task = fs::read(&args.task)
+    let mut task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;
     if std::str::from_utf8(&task).is_err() {
         return Err("the task file is not UTF-8".to_string());
+    }
+    if let Some(c) = &args.contract {
+        let brief = fs::read_to_string(&c.brief)
+            .map_err(|e| format!("cannot read the brief {}: {e}", c.brief.display()))?;
+        task.extend_from_slice(brief.as_bytes());
     }
     // Packet HAR-TURN: the later turns are read and checked before anything
     // is written.
@@ -3299,9 +3370,12 @@ fn run(args: Args) -> Result<(), String> {
     let started = SystemTime::now();
     // The checker the plan names: the test command when a gate is given,
     // otherwise the one of packet PH-2.
-    let mut checker: Box<dyn VerifierPort> = match &gate {
-        Some(g) => Box::new(TestCommandVerifier { gate: g.clone() }),
-        None => Box::new(EngineeringVerifier),
+    let contract_line = handback.as_ref().map(HandbackVerifier::line);
+    let contract_line = contract_line.unwrap_or_default();
+    let mut checker: Box<dyn VerifierPort> = match (&gate, handback.take()) {
+        (_, Some(h)) => Box::new(h),
+        (Some(g), None) => Box::new(TestCommandVerifier { gate: g.clone() }),
+        (None, None) => Box::new(EngineeringVerifier),
     };
     let ran = if memory.is_some()
         || workspace.is_some()
@@ -3385,6 +3459,7 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
             text.push_str(&work_lines(&args));
             text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
+            text.push_str(&contract_line);
             text.push_str(&coord_lines(&args));
             text.push_str(&builtin_lines(&args, &plan, &engine));
             text.push_str(&model_end_lines(&plan));
@@ -3453,6 +3528,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
     text.push_str(&work_lines(&args));
     text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
+    text.push_str(&contract_line);
     text.push_str(&coord_lines(&args));
     text.push_str(&builtin_lines(&args, &plan, &engine));
     text.push_str(&model_end_lines(&plan));

@@ -18,7 +18,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+pub(super) const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 pub(super) const ALPHA: &str = "MARKER-ALPHA";
 pub(super) const BRAVO: &str = "MARKER-BRAVO";
 
@@ -75,7 +75,7 @@ impl Drop for RoutedPeer {
     }
 }
 
-fn shell(id: &str, script: &str) -> String {
+pub(super) fn shell(id: &str, script: &str) -> String {
     format!(
         "call\t{id}\tshell\t{}",
         serde_json::json!({ "script": script })
@@ -87,7 +87,7 @@ pub(super) fn edits(script: &str) -> Vec<String> {
     vec![shell("c1", script), "finish-call".to_string()]
 }
 
-fn write(root: &Path, path: &str, text: &str) {
+pub(super) fn write(root: &Path, path: &str, text: &str) {
     let full = root.join(path);
     std::fs::create_dir_all(full.parent().unwrap()).unwrap();
     std::fs::write(full, text).unwrap();
@@ -97,7 +97,7 @@ pub(super) fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(super) fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();

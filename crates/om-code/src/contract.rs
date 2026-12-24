@@ -24,7 +24,9 @@ use om_harness::agent::code::{
     impl_names_type, last_name, parent_name, CodePort, CodeSeam, FileLevel, SeamClass, SymbolFact,
     SymbolKind,
 };
-use om_harness::coord::contract::{writes, Contract, Place, Seen, Side, Site};
+use om_harness::coord::contract::{
+    check_handback, site_lines_differ, writes, Contract, Handback, Place, Seen, Side, Site, Verdict,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn text(b: &[u8]) -> String {
@@ -204,6 +206,200 @@ fn members(code: &LinkedCode, own: &[SymbolFact]) -> Vec<(Vec<u8>, Vec<u8>)> {
         }
     }
     out
+}
+
+/// The contract over what was to change and what did (packet GOVERN-2): the
+/// one asked for, issued again with every symbol of `moved` that does not
+/// stand inside one it names already. The same contract when there is none.
+pub fn issue_over(
+    code: &LinkedCode,
+    ask: &Ask,
+    moved: &[(String, String)],
+) -> Result<Contract, String> {
+    let mut ask = ask.clone();
+    let named = ask.touched.clone();
+    let inside = |(path, name): &(String, String)| {
+        named.iter().any(|(p, n)| {
+            p == path
+                && name
+                    .strip_prefix(n.as_str())
+                    .is_some_and(|r| r.is_empty() || r.starts_with("::"))
+        })
+    };
+    ask.touched
+        .extend(moved.iter().filter(|m| !inside(m)).cloned());
+    issue(code, &ask)
+}
+
+/// One tree as a check reads it.
+pub trait Tree {
+    fn code(&self) -> &LinkedCode;
+    /// The paths its list names.
+    fn paths(&self) -> &BTreeSet<String>;
+    /// The bytes of a listed regular file; `None` for anything else.
+    fn read(&self, path: &str) -> Option<Vec<u8>>;
+    /// Whether the file may be run; `None` where `read` answers nothing.
+    fn runs(&self, path: &str) -> Option<bool>;
+}
+
+/// Everything in which two trees differ, by their bytes, by what kind of file
+/// a path is, by whether it may be run, and by their graphs.
+pub fn differences(base: &dyn Tree, sent: &dyn Tree) -> Seen {
+    let of = |is_sent: bool| if is_sent { sent } else { base };
+    let read = |is_sent: bool, p: &str| of(is_sent).read(p);
+    // A path that is listed and is no regular file has no bytes to compare, so
+    // it counts as a difference, in one tree or in both.
+    let same = |p: &String| {
+        let kind = |is_sent| of(is_sent).paths().contains(p).then(|| of(is_sent).runs(p));
+        let (was, is) = (read(false, p), read(true, p));
+        was.is_some() && was == is && kind(false) == kind(true)
+    };
+    let all = base.paths().union(sent.paths());
+    let differ: BTreeSet<String> = all.filter(|p| !same(p)).cloned().collect();
+    // Where the bytes are the same and the kind or the mode is not, the graph
+    // has nothing to say of it and the file is named.
+    let mut out = seen(base.code(), sent.code(), &differ, &read);
+    let bytes_same = |p: &&String| read(false, p) == read(true, p);
+    out.also.extend(differ.iter().filter(bytes_same).cloned());
+    out.also.sort();
+    out.also.dedup();
+    out
+}
+
+/// The orchestrator's check of a handback by its own reading of both trees.
+/// Refused before anything is judged when the contract is not the one this
+/// base tree gives for its symbols.
+pub fn check(
+    contract: &Contract,
+    handback: &Handback,
+    base: &dyn Tree,
+    sent: &dyn Tree,
+) -> Result<(Verdict, Seen), String> {
+    if issue(base.code(), &ask_of(contract))? != *contract {
+        return Err("the contract is not the one this base tree gives for its symbols".into());
+    }
+    let seen = differences(base, sent);
+    let v = check_handback(
+        contract,
+        handback,
+        &|p| base.read(p),
+        // Of the submitted tree only what its list names is kept.
+        &|p| sent.read(p),
+        &seen,
+    );
+    Ok((v, seen))
+}
+
+/// What a contract was asked for with.
+pub fn ask_of(contract: &Contract) -> Ask {
+    Ask {
+        packet: contract.packet.clone(),
+        base: contract.base.clone(),
+        touched: contract.touched.clone(),
+        context: contract.context.clone(),
+        may_leave: contract.may_leave,
+    }
+}
+
+/// Where a merge is not what a handback was written over (packet GOVERN-2).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Crossing {
+    /// The place of this number (from 1), which the handback answered as its
+    /// own tree had it, is another in the merge.
+    Moved { place: u32 },
+    /// The merge holds a place of the change that its own tree did not.
+    Added {
+        side: Side,
+        path: String,
+        within: String,
+    },
+    /// A sibling's file names, in more lines than before, a symbol the change
+    /// took away.
+    Gone { path: String, name: String },
+}
+
+/// The crossings of one submission: what the merge changed under a handback
+/// that was true of `own`, the submitted tree. `own` and `merged` both came
+/// from `base`. A place is held by its symbol; outside every symbol, by the
+/// lines of its sites; a whole file, by its bytes.
+pub fn crossings(
+    contract: &Contract,
+    base: &dyn Tree,
+    own: &dyn Tree,
+    merged: &dyn Tree,
+) -> Result<Vec<Crossing>, String> {
+    let between = moved(own.code(), merged.code());
+    let mut out = BTreeSet::new();
+    for (n, p) in contract.places.iter().enumerate() {
+        let (one, other) = (own.read(&p.path), merged.read(&p.path));
+        let text = |b: &Option<Vec<u8>>| b.clone().unwrap_or_default();
+        let lines = || {
+            let was = base.read(&p.path).unwrap_or_default();
+            site_lines_differ(p, &was, &text(&one), &text(&other))
+        };
+        let of_place = |exact: bool| {
+            between.iter().any(|(path, name)| {
+                let rest = name.strip_prefix(p.within.as_str());
+                *path == p.path
+                    && rest.is_some_and(|r| r.is_empty() || (!exact && r.starts_with("::")))
+            })
+        };
+        let crossed = if p.sites.is_empty() {
+            one != other
+        } else if p.within == "-" {
+            lines()
+        } else {
+            of_place(true) || (of_place(false) && lines())
+        };
+        if crossed {
+            let place = u32::try_from(n + 1).unwrap_or(u32::MAX);
+            out.insert(Crossing::Moved { place });
+        }
+    }
+    // The places of the change as each tree has them now. A symbol the change
+    // took away has none, and is looked for by its name.
+    let has = |t: &dyn Tree, (path, name): &(String, String)| {
+        t.code().symbol(path.as_bytes(), name.as_bytes()).is_ok()
+    };
+    let (stand, gone): (Vec<_>, Vec<_>) = contract
+        .touched
+        .iter()
+        .cloned()
+        .partition(|t| has(own, t) && has(merged, t));
+    let places = |t: &dyn Tree| -> Result<BTreeSet<(Side, String, String)>, String> {
+        let ask = Ask {
+            touched: stand.clone(),
+            ..Ask::default()
+        };
+        let c = issue(t.code(), &ask)?;
+        Ok(c.places
+            .into_iter()
+            .map(|p| (p.side, p.path, p.within))
+            .collect())
+    };
+    let known = places(own)?;
+    let more = places(merged)?;
+    out.extend(
+        more.difference(&known)
+            .cloned()
+            .map(|(side, path, within)| Crossing::Added { side, path, within }),
+    );
+    for (path, name) in gone {
+        let last = text(last_name(name.as_bytes()));
+        for file in merged.paths() {
+            let (Some(is), was) = (merged.read(file), own.read(file).unwrap_or_default()) else {
+                continue;
+            };
+            let count = |b: &[u8]| text(b).lines().filter(|l| writes(l, &last)).count();
+            if *file != path && count(&is) > count(&was) {
+                out.insert(Crossing::Gone {
+                    path: file.clone(),
+                    name: name.clone(),
+                });
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
 }
 
 /// How two trees differ, as [`om_harness::coord::contract::check_handback`]

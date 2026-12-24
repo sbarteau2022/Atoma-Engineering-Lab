@@ -15,12 +15,12 @@
 //! Exit status: 0 when taken, 1 when not or on an error, 2 on a usage error.
 
 use super::{read_list, Fail};
-use om_code::contract::{issue, seen, Ask};
+use om_code::contract::{check, issue, Ask, Tree};
 use om_code::port::LinkedCode;
 use om_harness::agent::code::CodePort;
 use om_harness::coord::contract::{
-    check_handback, digest_of, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback,
-    Side, MAX_EVIDENCE,
+    digest_of, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback, Side,
+    MAX_EVIDENCE,
 };
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -187,6 +187,40 @@ fn mode(root: &str, path: &str) -> Option<bool> {
     }
 }
 
+/// A folder with the list of its files.
+struct Listed<'a> {
+    root: &'a str,
+    paths: BTreeSet<String>,
+    code: LinkedCode,
+}
+
+impl<'a> Listed<'a> {
+    fn open(root: &'a str, list: &str, commit: &str) -> Result<Listed<'a>, Fail> {
+        Ok(Listed {
+            root,
+            paths: read_list(list)?,
+            code: build(root, list, commit)?,
+        })
+    }
+}
+
+impl Tree for Listed<'_> {
+    fn code(&self) -> &LinkedCode {
+        &self.code
+    }
+    fn paths(&self) -> &BTreeSet<String> {
+        &self.paths
+    }
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        self.paths
+            .contains(path)
+            .then(|| in_tree(self.root, path))?
+    }
+    fn runs(&self, path: &str) -> Option<bool> {
+        mode(self.root, path)
+    }
+}
+
 fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
     let contract = Contract::parse(&read(need(&a.contract, "--contract")?)?).map_err(refused)?;
     let issued = need(&a.digest, "--digest")?;
@@ -203,60 +237,9 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
         )));
     }
     let handback = Handback::parse(&read(need(&a.handback, "--handback")?)?).map_err(refused)?;
-    let (list, sent_list) = (need(&a.list, "--list")?, need(&a.sent_list, "--sent-list")?);
-    let base = build(base_root, list, &a.commit)?;
-    let sent = build(sent_root, sent_list, &a.commit)?;
-    let ask = Ask {
-        packet: contract.packet.clone(),
-        base: contract.base.clone(),
-        touched: contract.touched.clone(),
-        context: contract.context.clone(),
-        may_leave: contract.may_leave,
-    };
-    let again = issue(&base, &ask).map_err(Fail::Error)?;
-    if again != contract {
-        return Err(Fail::Error(
-            "the contract is not the one this base tree gives for its symbols".to_string(),
-        ));
-    }
-    let (listed, sent_listed) = (read_list(list)?, read_list(sent_list)?);
-    let of = |sent: bool| {
-        if sent {
-            (sent_root, &sent_listed)
-        } else {
-            (base_root, &listed)
-        }
-    };
-    let both = |sent: bool, p: &str| {
-        let (root, listed) = of(sent);
-        listed.contains(p).then(|| in_tree(root, p))?
-    };
-    // A path that is listed and is no regular file has no bytes to compare, so
-    // it counts as a difference, in one tree or in both.
-    let same = |p: &String| {
-        let kind = |sent| of(sent).1.contains(p).then(|| mode(of(sent).0, p));
-        let read = (both(false, p), both(true, p));
-        read.0.is_some() && read.0 == read.1 && kind(false) == kind(true)
-    };
-    let all = listed.union(&sent_listed);
-    let differ: BTreeSet<String> = all.filter(|p| !same(p)).cloned().collect();
-    // Where the bytes are the same and the kind or the mode is not, the graph
-    // has nothing to say of it and the file is named.
-    let mut differs = seen(&base, &sent, &differ, &both);
-    let bytes_same = |p: &&String| both(false, p) == both(true, p);
-    differs
-        .also
-        .extend(differ.iter().filter(bytes_same).cloned());
-    differs.also.sort();
-    differs.also.dedup();
-    let v = check_handback(
-        &contract,
-        &handback,
-        &|p| in_tree(base_root, p),
-        // Of the submitted tree only what its list names is kept.
-        &|p| both(true, p),
-        &differs,
-    );
+    let base = Listed::open(base_root, need(&a.list, "--list")?, &a.commit)?;
+    let sent = Listed::open(sent_root, need(&a.sent_list, "--sent-list")?, &a.commit)?;
+    let (v, differs) = check(&contract, &handback, &base, &sent).map_err(Fail::Error)?;
     println!(
         "packet {} base {} may-leave {} contract {issued}",
         contract.packet, contract.base, contract.may_leave
@@ -279,7 +262,7 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
         differs.reworded.len(),
         differs.also.len(),
         handback.bounds.len(),
-        base.graph_digest()
+        base.code.graph_digest()
     );
     for (n, (p, a)) in contract.places.iter().zip(&handback.places).enumerate() {
         if let Answer::Unread { because } = a {

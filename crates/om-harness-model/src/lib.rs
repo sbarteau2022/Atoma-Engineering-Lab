@@ -63,6 +63,7 @@ pub mod dispatch;
 pub mod enrol;
 pub mod gate;
 pub mod govern;
+pub mod handback;
 pub mod http;
 pub mod kit;
 pub mod kit_trial;

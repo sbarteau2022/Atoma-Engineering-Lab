@@ -628,3 +628,55 @@ pub fn h(k: Kind) -> u8 { f(); g(); match k { Kind::Z => 0 } }\n";
     want.sort_unstable();
     assert_eq!(calls, want, "f from the glob, g from the named import");
 }
+
+#[test]
+fn a_package_at_the_root_is_a_member_with_or_without_a_workspace() {
+    use om_code::port::LinkedCode;
+    use om_harness::agent::code::CodePort;
+    let build = |root: &str| {
+        let files = [
+            ("Cargo.toml", root),
+            ("src/lib.rs", "pub mod a;\npub mod b;\n"),
+            ("src/a.rs", "pub fn one() -> u32 {\n    1\n}\n"),
+            (
+                "src/b.rs",
+                "pub fn two() -> u32 {\n    crate::a::one() + 1\n}\n",
+            ),
+            (
+                "k/Cargo.toml",
+                "[package]\nname = \"k\"\n[dependencies]\nr = { path = \"..\" }\n",
+            ),
+            (
+                "k/src/lib.rs",
+                "pub fn three() -> u32 {\n    r::a::one() + 2\n}\n",
+            ),
+        ];
+        let paths = files.iter().map(|f| f.0.to_string()).collect();
+        LinkedCode::build(&paths, b"c0", &mut |p| {
+            let f = files.iter().find(|f| f.0 == p).ok_or("not listed")?;
+            Ok(f.1.as_bytes().to_vec())
+        })
+    };
+    let callers = |root: &str| -> Vec<String> {
+        let code = build(root).unwrap_or_else(|e| panic!("{e}"));
+        let of = [(b"src/a.rs".to_vec(), b"one".to_vec())];
+        let (seams, _) = code.seams_of(&of, true).unwrap();
+        assert!(code.symbol(b"src/a.rs", b"one").is_ok());
+        let path = |p: &[u8]| String::from_utf8_lossy(p).into_owned();
+        let mut out: Vec<String> = seams.iter().map(|s| path(&s.path)).collect();
+        out.dedup();
+        out
+    };
+    let package = "[package]\nname = \"r\"\n";
+    // Alone, the folder `k` is no member, and its call is not linked.
+    assert_eq!(callers(package), ["src/b.rs"]);
+    // Cargo makes the root package a member whether it is listed or not.
+    for members in ["[\"k\"]", "[\".\", \"k\"]"] {
+        let root = format!("{package}\n[workspace]\nmembers = {members}\n");
+        assert_eq!(callers(&root), ["k/src/lib.rs", "src/b.rs"], "{members}");
+    }
+    let none = build("[profile.dev]\nopt-level = 1\n").err().unwrap();
+    assert!(none
+        .to_string()
+        .contains("no [workspace] table and no [package] table"));
+}
