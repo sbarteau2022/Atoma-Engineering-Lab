@@ -1885,6 +1885,114 @@ These are observations about the literature. They are inputs to the novelty deci
 - No source found: a published prefill attention kernel for Apple GPUs with measurements against MLX's (only an unreviewed package, 37); any paper that requires bitwise equality between a paged kernel and a reference, as the engine's S1 gate does (the closest are 21 at full coverage, within one bf16 ulp, and 05, within FP16 tolerance); Mamba2 decode kernels on Metal; multi-sequence varlen decode that is bitwise equal to per-sequence results.
 - Full-text reading still owed before any decision rests on them: 08 (kernel and calibration details), 13 (appendix with hardware and limits), 33 (appendix), and every block whose `date` is marked unknown.
 
+### A-ATTN.6 Addendum (2026-12-23): fewer keys, other kernels and other positions with the weights fixed
+
+Read for the owner's question of 2026-12-23, how toroidal attention and TPPE could be used on the served checkpoint without retraining it (ONE_MIND §8.4.32, `evidence/review/toroidal-frozen-r22.txt`). Records 21 to 27 above already cover page selection at decode time; these six add the baseline they all measure against, the far field, the lossless drafter form, and the two published limits (replacing softmax, removing RoPE). Search: a research paper index, queried 2026-12-23 for page and cluster selection with frozen weights, training-free linearization of softmax attention, and removing or replacing positional encodings after pretraining. Nothing here is reproduced by us.
+
+```text
+id            LIT-A-ATTN-37
+aspect        A-ATTN
+title         Quest: Query-Aware Sparsity for Efficient Long-Context LLM Inference
+authors       Jiaming Tang, Yilong Zhao, Kan Zhu, Guangxuan Xiao, Baris Kasikci, Song Han (author list from memory of the paper, not shown in the passages read: confirm before citing)
+venue         arXiv 2406.10774v2 (ICML 2024 per later papers' citations)
+date          2024-06 (outside the 2025-01 window; kept because every later page selector measures against it)
+links         https://arxiv.org/abs/2406.10774
+evidence      paper with kernel measurements
+claims        Which keys matter depends on the query, so eviction by history loses them. Keep the whole KV cache in pages; per page keep the channel-wise minimum and maximum key; for a query take, per channel, max(q_i m_i, q_i M_i) and sum: an upper bound on every score in the page. Attend the top K pages only. "apart from the first two layers, less than 10% of the tokens are needed to achieve similar accuracy" (Llama-2-7B, their Fig. 3), so the first two layers are left dense. With pages of 16 the estimate reads 1/16 of the cache. At 32K and a budget of 2048 tokens: self-attention 7.03x faster than FlashInfer, end to end 2.23x with 4-bit weights. Top-k over pages costs 5 to 10 microseconds.
+value_to_us   The baseline page selector, and it is page-table shaped like the engine. Two things do not transfer untested: its bound is over raw keys, and Qwen3.5's keys are RMS-normed in 256 coordinates, where a per-channel min-max bound may be nearly the same for every page; and "under 10%" is for a model whose 32 layers all attend, where ours has 6 attention layers doing all the exact retrieval. It selects per head; the engine's block table is per layer.
+disposition   baseline arm `quest` in TORUS-FROZEN (ONE_MIND 8.4.32); predicted weakest content selector there (H2)
+repro         not reproduced; the bound is implemented from this text in scripts/verify/frozen_attn.py
+conflicts     LIT-A-ATTN-39 reports Quest below hybrid methods at 1 to 2% budgets at 128K
+read_by       Claude cloud session for Stewart, 2026-12-23. Read: the passages a research index returned for one question (four passages, not the whole paper); arxiv.org is not reachable from the session.
+```
+
+```text
+id            LIT-A-ATTN-38
+aspect        A-ATTN
+title         Multipole Attention for Efficient Long Context Reasoning
+authors       Coleman Hooper, Sebastian Zhao, Luca Manolache, Sehoon Kim, Michael W. Mahoney, Yakun Sophia Shao, Kurt Keutzer, Amir Gholami
+venue         arXiv 2506.13059v2
+date          2025-06 (from the arXiv id; the page read shows no date)
+links         https://arxiv.org/abs/2506.13059; https://github.com/SqueezeAILab/MultipoleAttention
+evidence      paper with Triton kernels
+claims        Cluster keys by k-means; score a cluster by its centroid, S_i = exp(q K_c,i) / sum_j N_j exp(q K_c,j); exact attention for the keys of the top clusters; every other cluster stays in the sum as N_i exp(q K_c,i) V_c,i with V_c,i the mean value. A hierarchy of coarser centroids further from the query. Clusters are rebuilt blockwise as tokens are generated. RoPE moves like keys apart, so centroids are computed with a fixed relative offset ("Windowed RoPE"). For grouped-query attention the estimate is averaged over the query heads that share a key head. Abstract: accuracy kept on reasoning tasks at aggressive sparsity; up to 4.5x attention speedup. Models: Qwen-8B, DeepSeek-R1-Distil-Qwen2.5-14B. No retraining.
+value_to_us   The far field. A page's first-harmonic toroidal state is the page's key sum, so equations 1 and 2 with pages as the clusters are the D-2 state used as selector and as stand-in for unread pages. Pages are positional blocks, not k-means clusters, so their centroids are worse summaries; the RoPE remark is the reason.
+disposition   challenger arm `:far` in TORUS-FROZEN (ONE_MIND 8.4.32), with pages in place of clusters
+repro         code public; not reproduced; equations 1 and 2 implemented from this text
+conflicts     none found
+read_by       Claude cloud session for Stewart, 2026-12-23. Read: the passages a research index returned for one question (four passages, not the whole paper); arxiv.org is not reachable from the session.
+```
+
+```text
+id            LIT-A-ATTN-39
+aspect        A-ATTN
+title         PQ-HSA: Reusing Product-Quantized Scores for Hybrid Sparse-Approximate Attention
+authors       Kunming Shao, Jierun Chen, Yanli Wang, Ruoyu Wang, Haoli Bai, Kwang-Ting Cheng, Chi Ying Tsui
+venue         arXiv 2609.33746v1
+date          2026-09-27
+links         https://arxiv.org/abs/2609.33746; https://github.com/KunmingSHAO/pqhsa_release
+evidence      paper with a vLLM plugin
+claims        Selection methods normalise softmax over the selected tokens and give the rest zero weight ("truncation"); "accuracy drops at small budgets, most on tasks that aggregate information across the context". An IVF-PQ scan gives an approximate score for every key: the top ones are attended exactly, the others stay in the same softmax through those scores, summed per list and multiplied by the list's mean value. At 128K and a 1 to 2% budget: more accurate than Quest and SnapKV on Llama-3.1-8B and Qwen3-30B-A3B; "with the same selector, the background term raises macro accuracy on the 8B model from 0.71 to 0.83". Decode attention 1.6x faster than FlashAttention-3 at 128K on one H20. Exact set always holds 4 sink tokens and a 128-token local window; budgets rounded to pages of 16.
+value_to_us   The measured size of what zero weight costs, and that a mean-value background recovers much of it with frozen weights. Also the reason TORUS-FROZEN pins the first page and the newest pages in every arm.
+disposition   evidence for prediction H5 of TORUS-FROZEN
+repro         code public; not reproduced
+conflicts     none found
+read_by       Claude cloud session for Stewart, 2026-12-23. Read: the passages a research index returned for one question (four passages, not the whole paper); arxiv.org is not reachable from the session.
+```
+
+```text
+id            LIT-A-ATTN-40
+aspect        A-ATTN, A-SPEC
+title         Vegas: Self-Speculative Decoding with Verification-Guided Sparse Attention
+authors       Yikang Yue, Yuqi Xue, Jian Huang
+venue         arXiv 2602.07223v2; ICML 2026 (PMLR 306) per the page
+date          2026-05-29 (v2 read)
+links         https://arxiv.org/abs/2602.07223; https://github.com/platformxlab/vegas
+evidence      paper, implemented in vLLM
+claims        Sparse attention "inherently risk[s] degrading output quality". Self-speculative decoding removes the risk: the same model drafts gamma tokens with a subset of the KV cache, then one pass with the full cache verifies them, so "the final output has the same distribution as vanilla full-attention decoding". The verify pass computes every key's weight anyway, so its weights choose the keys for the next draft at no extra selection cost. 1.25x to 2.81x over vLLM, 1.15x to 1.29x over MagicDec. With Quest as the drafter's selector, selection inflates an iteration by 23% and loses to a sliding window on throughput despite better acceptance. For gpt-oss-20b, where half the blocks use full attention, a draft step only falls to 48% of a dense step. H100, batch up to 128, long reasoning outputs.
+value_to_us   The lossless way to use a page picker: it drafts, the full read verifies, which is the shape of the lab's draft lanes and U-1 verify. Its limits are ours squared: only 6 of our 24 layers attend, and at 4k on the M1 attention is not what a step waits for, so the draft step would be barely cheaper than a full one. It pays only where K/V reads dominate.
+disposition   idea only: the first wiring of any page picker is as a verified draft read (TORUS-FROZEN part 6), not a lossy mode
+repro         code public; not reproduced
+conflicts     none found
+read_by       Claude cloud session for Stewart, 2026-12-23. Read: the passages a research index returned for one question (four passages, not the whole paper); arxiv.org is not reachable from the session.
+```
+
+```text
+id            LIT-A-ATTN-41
+aspect        A-ATTN, D-ARCH
+title         Can We Linearize Transformers without Training? An Analysis of Random Feature Approximation for Attention Maps
+authors       Hikari Otsuka, Daiki Chijiwa, Daichi Fujiki, Susumu Takeuchi, Masato Motomura
+venue         arXiv 2612.18631v1
+date          2026-12-11 (as listed by the index)
+links         https://arxiv.org/abs/2612.18631
+evidence      theory with experiments on pretrained LLMs
+claims        Replacing exp(q.k) by an inner product of feature maps would make attention's state constant in the sequence length with no training. They prove that for any unbiased random-feature construction "the optimal worst-case MSE over norm-bounded inputs grows exponentially with the square of the input norm bound", and that an exponential lower bound holds for input configurations "observed in pretrained LLMs". Lemma 1: max MSE >= (||K||_*^2 / D - ||K||_F^2) / n^2 for the kernel matrix K and D features. Measured on real attention maps. In training-free hybrid decoding, "restoring exact kernel computation for a small fraction of query-key pairs with the largest analytical MSE brings accuracy close to the original softmax baseline". Stated limits: the analysis is of the exponential kernel, softmax only empirically; large error is shown to accompany failure, not proven to cause it.
+value_to_us   The published answer to "toroidal attention in softmax's place without retraining" for the fixed-size-state form. The D-2 kernel is a deterministic positive feature map, not an unbiased estimator of exp, so the theorem does not apply to it word for word; the obstacle it names does: a state of fixed size cannot reproduce a kernel as sharp as this model's. Its remedy, exact computation for the few pairs that matter, is the far-field hybrid.
+disposition   grounds prediction H6 of TORUS-FROZEN; the swap arms measure it on our checkpoint
+repro         not reproduced
+conflicts     none found
+read_by       Claude cloud session for Stewart, 2026-12-23. Read: the passages a research index returned for one question (four passages, not the whole paper); arxiv.org is not reachable from the session.
+```
+
+```text
+id            LIT-A-ATTN-42
+aspect        A-ATTN, D-ARCH
+title         Gordian: Cutting the Knot to Upcycle Transformers into Position-Free Long-Context Hybrids
+authors       Vansh Bhatia, Mehdi Rezagholizadeh, Aref Jafari, Vikram Appia, Zhenyu Gu, Emad Barsoum (Advanced Micro Devices)
+venue         arXiv 2612.18111v1
+date          2026-12-11 (as listed by the index)
+links         https://arxiv.org/abs/2612.18111
+evidence      paper; code and models announced, not released at reading
+claims        Hybrids pretrained without positional encodings work (Jamba, Kimi Linear, Nemotron-H, Granite 4.0); Qwen3-Next and Qwen3.5 keep RoPE. Converting a RoPE model needs training: RoPE removed on random steps early in distillation costs 0.6 to 2.3 points inside the window; "removed late in distillation, RoPE costs 7.3 points that the model never recovers". Appendix E, natively pretrained Qwen3.5-2B and 4B: 24 and 32 layers, gated softmax attention in every fourth layer from layer 3, "RoPE on 64 of the 256 query-key dimensions of each attention head"; they distil 2.62B tokens at 8k and 1.05B at 64k from Qwen3.5-9B to remove it. The gated-delta layers before the first attention layer write position; past the trained length the failure is in those layers, not in attention.
+value_to_us   Bears on TPPE in RoPE's place on the frozen checkpoint. On our model family a change of position scheme was made to work only with billions of distillation tokens and the right timing; nothing in it supports a swap with no training. It also says why a swap might hurt less than on a dense transformer: only a quarter of each head rotates and the recurrent layers carry position too. The throughput thread's run (tppe_swap.py) measures which.
+disposition   grounds the TPPE prediction of TORUS-FROZEN; no build
+repro         not reproduced; no code at reading
+conflicts     none found
+read_by       Claude cloud session for Stewart, 2026-12-23. Read: the passages a research index returned for one question (four passages, not the whole paper); arxiv.org is not reachable from the session.
+```
+
+Found by the same searches, abstract only, no record: Squeezed Attention (arXiv 2411.09688), Tactic (2502.12216), RetrievalAttention (2409.10516), MagicPIG (2410.16179), TokenSelect (2411.02886), RocketKV (2502.14051), LServe (2502.14866), ClusterAttention (2608.26965), AVQ-Attention-2 (2611.32989), MuSe (2509.10406), RefineKV (2611.28171), Hedgehog (2402.04347), "The Key to Going Linear" (2607.07706), ET (2611.31770), DroPE (2512.12167), "Where Position Matters" (2610.39223), "Two Principles for Autoregressive Language Modeling" (2609.02986). An abstract is not evidence for a decision; each is to be read in full before it is cited for one.
+
 ---
 
 ## A-KERN — Kernel engineering per backend
