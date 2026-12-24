@@ -105,6 +105,7 @@ use super::answer::{
 };
 use super::log::{read_journal, CoordLog, Journal};
 use super::monitor::{fired, nudge_text, read_chain, Grace, Planned};
+use super::seat::{SeatAct, SeatKind};
 use om_harness::agent::LoopLog;
 use om_harness::agent::LoopReceipt;
 use om_harness::agent::{LoopOption, RegulatorPort};
@@ -152,6 +153,9 @@ pub trait CoordinatorBus {
     fn send_down(&mut self, agent: &[u8], seq: u32, message: &[u8]) -> Result<Delivery, OmError>;
     fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError>;
     fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError>;
+    /// Packet EDGE-4: the seat queue's new acts, in order, each once. Asked
+    /// only by a coordinator whose policy has the seat on.
+    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError>;
 }
 
 /// The tap frame of one sealed entry: `body_len:u32 body digest:32`.
@@ -217,6 +221,11 @@ struct Agent {
     up: u32,
     done: bool,
     closed: Option<ClosedRun>,
+    /// Packet EDGE-4: the nudges sent to this agent (a seat order must
+    /// follow one), and its proposals taken in and not yet answered (a seat
+    /// answer must answer one).
+    nudges: Vec<Digest32>,
+    open_proposals: Vec<Digest32>,
 }
 
 impl Agent {
@@ -230,6 +239,8 @@ impl Agent {
             up: 0,
             done: false,
             closed: None,
+            nudges: Vec::new(),
+            open_proposals: Vec::new(),
         }
     }
 }
@@ -246,6 +257,9 @@ enum Answers<'m> {
     Live(ModelAnswerer<'m>),
     /// Replay: every answer is a recorded one.
     Replay,
+    /// Packet EDGE-4: the person on the seat answers; the coordinator sends
+    /// no answer of its own below the redesign bound.
+    Seat,
 }
 
 /// Where an agent's bus reading stands, by its chain: the agent's chain
@@ -312,6 +326,8 @@ pub struct Pumped {
     pub took: u32,
     /// Down messages sent.
     pub sent: u32,
+    /// Seat acts taken (packet EDGE-4).
+    pub seat: u32,
 }
 
 /// What a closed coordinator hands back.
@@ -358,6 +374,8 @@ pub struct Coordinator<'m, S: DeliverableStore> {
     /// In replay: the `Governed` entries the record holds, in order, which
     /// answer each nudge in place of a regulator.
     recorded_governed: Option<VecDeque<CoordKind>>,
+    /// Packet EDGE-4: the seat acts taken in so far.
+    seat_acts: u32,
 }
 
 /// An epoch of concurrent arrivals being taken (finding H-02).
@@ -431,6 +449,13 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 }
                 Answers::Live(m)
             }
+            (AnswererPolicy::Seat, None) => Answers::Seat,
+            (AnswererPolicy::Seat, Some(_)) => {
+                return Err(refuse(
+                    "a model answerer was given under a policy whose seat answers",
+                    "answerer=seat",
+                ))
+            }
         })
     }
 
@@ -469,6 +494,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             took: 0,
             regulator: None,
             recorded_governed: None,
+            seat_acts: 0,
         };
         c.commit(CoordKind::Open {
             policy: policy_digest,
@@ -631,6 +657,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             took: 0,
             regulator,
             recorded_governed: None,
+            seat_acts: 0,
         };
         let policy_digest = c.store.put(&c.policy.encode()?)?;
         c.commit(CoordKind::Open {
@@ -686,6 +713,12 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
 
     /// Where each agent's bus reading stands by the chain: what a reopened
     /// bus reads from ([`super::spool::SpoolCoordinator::reopen`]).
+    /// Packet EDGE-4: the seat acts taken so far (to reopen a spool's seat
+    /// queue after a crash).
+    pub fn seat_taken(&self) -> u32 {
+        self.seat_acts
+    }
+
     pub fn positions(&self) -> Vec<BusPosition> {
         self.agents
             .iter()
@@ -1011,6 +1044,10 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         })?;
         let seq = a.down + 1;
         let tag = body.tag();
+        let answered = match &body {
+            BusBody::Answer { proposal, .. } => Some(*proposal),
+            _ => None,
+        };
         let bytes = BusMessage {
             agent: agent.to_vec(),
             run,
@@ -1025,7 +1062,14 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             body: tag,
             seq,
         })?;
-        self.agent_mut(agent)?.down = seq;
+        let a = self.agent_mut(agent)?;
+        a.down = seq;
+        if tag == 0x11 {
+            a.nudges.push(digest);
+        }
+        if let Some(p) = answered {
+            a.open_proposals.retain(|x| *x != p);
+        }
         self.sent += 1;
         if let Some(bus) = bus {
             bus.send_down(agent, seq, &bytes)?;
@@ -1142,6 +1186,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             BusBody::Proposal(p) => p,
             _ => unreachable!("is_up holds only proposals and done"),
         };
+        a.open_proposals.push(digest);
         a.grace.redesigned();
         let approach = sha256(&proposal.approach);
         let found = precedent(
@@ -1156,6 +1201,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             Some(Verdict::Stop(stop_text(total, bound)))
         } else if matches!(self.answers, Answers::Rule) {
             Some(rule_verdict(found.as_ref()))
+        } else if matches!(self.answers, Answers::Seat) {
+            None
         } else {
             let user = render_proposal(agent, digest, &proposal, found.as_ref(), total, bound);
             self.ask(agent, digest, user)?
@@ -1191,7 +1238,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     ) -> Result<Option<Verdict>, OmError> {
         let recorded = self.recorded.get(&proposal).copied();
         let (request, reply): (Digest32, Option<ModelReply>) = match (&mut self.answers, recorded) {
-            (Answers::Rule, _) => unreachable!("the rule answerer asks no model"),
+            (Answers::Rule | Answers::Seat, _) => {
+                unreachable!("the rule and the seat answerers ask no model")
+            }
             (Answers::Live(m), None) => {
                 if self.expect.is_some() {
                     self.asked_again += 1;
@@ -1300,17 +1349,105 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 batch.push((agent.clone(), message));
             }
         }
-        if batch.is_empty() {
-            return Ok(done);
+        if !batch.is_empty() {
+            self.accept(&batch)?;
+            for (agent, message) in &batch {
+                done.took += 1;
+                if self.take(bus, agent, message)?.is_some() {
+                    done.sent += 1;
+                }
+            }
         }
-        self.accept(&batch)?;
-        for (agent, message) in &batch {
-            done.took += 1;
-            if self.take(bus, agent, message)?.is_some() {
+        // Packet EDGE-4: the seat's acts, after the agents' messages, only
+        // under a policy with the seat on (a bus is not asked otherwise).
+        if self.policy.seat {
+            for act in bus.take_seat()? {
+                self.seat(bus, &act)?;
+                done.seat += 1;
                 done.sent += 1;
             }
         }
         Ok(done)
+    }
+
+    /// Takes in one act of the seat (packet EDGE-4, [`super::seat`]): it
+    /// must be the seat's next, under a policy with the seat on, for an
+    /// agent whose chain was read and that has not closed or sent `Done`;
+    /// an order must follow a nudge sent to that agent, an answer must
+    /// answer one of its open proposals under a policy whose seat answers.
+    /// The act is stored, a `Seat` entry names it, and the message it
+    /// causes is sent like the coordinator's own. Returns the message's
+    /// digest.
+    pub fn seat(
+        &mut self,
+        bus: &mut dyn CoordinatorBus,
+        bytes: &[u8],
+    ) -> Result<Digest32, OmError> {
+        self.seat_inner(Some(bus), bytes)
+    }
+
+    fn seat_inner(
+        &mut self,
+        bus: Option<&mut dyn CoordinatorBus>,
+        bytes: &[u8],
+    ) -> Result<Digest32, OmError> {
+        self.no_open_epoch("seat")?;
+        if !self.policy.seat {
+            return Err(refuse(
+                "a seat act came to a coordinator whose policy has the seat off",
+                "seat=off",
+            ));
+        }
+        let act = SeatAct::decode(bytes)?;
+        if act.seq != self.seat_acts + 1 {
+            return Err(refuse(
+                "a seat act is not the seat's next",
+                format!("seq={}, expected={}", act.seq, self.seat_acts + 1),
+            ));
+        }
+        let a = self.agent(&act.agent)?;
+        if a.run.is_none() || a.done || a.closed.is_some() {
+            return Err(refuse(
+                "a seat act names an agent whose chain was not read, or that has closed or sent done",
+                format!(
+                    "agent={}, read={}, done={}, closed={}",
+                    name(&act.agent),
+                    a.run.is_some(),
+                    a.done,
+                    a.closed.is_some()
+                ),
+            ));
+        }
+        match &act.kind {
+            SeatKind::Order { nudge } if !a.nudges.contains(nudge) => {
+                return Err(refuse(
+                    "a seat order names no nudge this coordinator sent to the agent",
+                    format!("agent={}, nudge={nudge}", name(&act.agent)),
+                ))
+            }
+            SeatKind::Answer { .. } if !matches!(self.answers, Answers::Seat) => {
+                return Err(refuse(
+                    "a seat answer came to a coordinator whose policy's answerer is not the seat",
+                    format!("agent={}", name(&act.agent)),
+                ))
+            }
+            SeatKind::Answer { proposal, .. } if !a.open_proposals.contains(proposal) => {
+                return Err(refuse(
+                    "a seat answer names no open proposal of the agent",
+                    format!("agent={}, proposal={proposal}", name(&act.agent)),
+                ))
+            }
+            _ => {}
+        }
+        let body = act.body();
+        let digest = self.store.put(bytes)?;
+        self.commit(CoordKind::Seat {
+            agent: act.agent.clone(),
+            act: digest,
+            seq: act.seq,
+        })?;
+        self.seat_acts = act.seq;
+        self.emit(bus, &act.agent, body)
     }
 
     /// Opens an epoch over `batch` (agents in name order, each agent's
@@ -1425,6 +1562,7 @@ pub fn replay_coordinator<S: DeliverableStore + ?Sized>(
     let answers = match policy.answerer {
         AnswererPolicy::Rule => Answers::Rule,
         AnswererPolicy::Model { .. } => Answers::Replay,
+        AnswererPolicy::Seat => Answers::Seat,
     };
     let mut coord: Coordinator<'_, ReplayStore<'_, S>> =
         Coordinator::start(*policy, agents, ReplayStore::over(store), answers, None)
@@ -1542,6 +1680,15 @@ fn drive<S: DeliverableStore>(
                     batch.push((agent.clone(), bytes));
                 }
                 coord.accept(&batch).map_err(at)?;
+            }
+            CoordKind::Seat { act, .. } => {
+                let bytes = coord.store.get(act)?.ok_or_else(|| {
+                    refuse(
+                        "the store does not hold a seat act the record took",
+                        format!("entry={i}, act={act}"),
+                    )
+                })?;
+                coord.seat_inner(None, &bytes).map_err(at)?;
             }
             CoordKind::Close { .. } => coord.mint_close().map_err(at)?,
             other => {
@@ -1989,6 +2136,213 @@ mod tests {
             &[(b"a", &la), (b"b", &lb)],
         )
         .unwrap();
+    }
+
+    fn seat_act(seq: u32, agent: &[u8], kind: SeatKind) -> Vec<u8> {
+        SeatAct {
+            principal: d(200),
+            seq,
+            agent: agent.to_vec(),
+            kind,
+        }
+        .encode()
+        .unwrap()
+    }
+
+    #[test]
+    fn the_seat_nudges_orders_answers_and_cancels_through_the_chain_and_replays() {
+        let (_dir, s) = store("seat");
+        let policy = CoordinatorPolicy {
+            answerer: AnswererPolicy::Seat,
+            seat: true,
+            ..CoordinatorPolicy::with_defaults(3)
+        };
+        // The seat's policy is version 2 and reads back; one without the
+        // seat keeps version 1's bytes.
+        let bytes = policy.encode().unwrap();
+        assert_eq!(&bytes[15..17], &2u16.to_le_bytes());
+        assert_eq!(CoordinatorPolicy::decode(&bytes).unwrap(), policy);
+        assert_eq!(
+            &CoordinatorPolicy::with_defaults(3).encode().unwrap()[15..17],
+            &1u16.to_le_bytes()
+        );
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut ea = bus.endpoint(b"a").unwrap();
+        let mut eb = bus.endpoint(b"b").unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+        let la = loop_log(vec![opened(1)]);
+        let lb = loop_log(vec![opened(2)]);
+        c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
+        c.step(&mut bus, b"b", &frames(&lb, 0..)).unwrap();
+        let ra = la.entries()[0].digest();
+
+        // A nudge in the person's words: the seat signal, no evidence.
+        bus.put_seat(&seat_act(
+            1,
+            b"a",
+            SeatKind::Nudge {
+                text: b"check the empty input first".to_vec(),
+            },
+        ));
+        let p = c.pump(&mut bus).unwrap();
+        assert_eq!((p.seat, p.sent), (1, 1));
+        let got = ea.poll().unwrap();
+        let nudge = om_harness::digest::sha256(&got[0]);
+        match decode_down(&got[0]).body {
+            BusBody::Nudge {
+                signal,
+                evidence,
+                text,
+            } => {
+                assert_eq!(signal, Signal::Seat);
+                assert!(evidence.is_empty());
+                assert_eq!(text, b"check the empty input first");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // An order must follow a nudge sent to that agent.
+        let e = c
+            .seat(
+                &mut bus,
+                &seat_act(2, b"a", SeatKind::Order { nudge: d(9) }),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("names no nudge this coordinator sent"), "{e}");
+        c.seat(&mut bus, &seat_act(2, b"a", SeatKind::Order { nudge }))
+            .unwrap();
+        assert!(matches!(
+            decode_down(&ea.poll().unwrap()[0]).body,
+            BusBody::Order {
+                signal: Signal::Seat,
+                ..
+            }
+        ));
+
+        // A proposal is not answered by the coordinator under the seat; the
+        // seat answers it, once.
+        let p1 = up(
+            b"a",
+            ra,
+            1,
+            BusBody::Proposal(Box::new(proposal(9, 1, "approach X"))),
+        );
+        let d1 = om_harness::digest::sha256(&p1);
+        assert_eq!(c.take(&mut bus, b"a", &p1).unwrap(), None);
+        assert!(ea.poll().unwrap().is_empty());
+        let amend = Verdict::Amend(b"keep the parser as it is".to_vec());
+        c.seat(
+            &mut bus,
+            &seat_act(
+                3,
+                b"a",
+                SeatKind::Answer {
+                    proposal: d1,
+                    verdict: amend.clone(),
+                },
+            ),
+        )
+        .unwrap();
+        assert_eq!(verdict_of(&ea.poll().unwrap()[0], d1), amend);
+        let e = c
+            .seat(
+                &mut bus,
+                &seat_act(
+                    4,
+                    b"a",
+                    SeatKind::Answer {
+                        proposal: d1,
+                        verdict: Verdict::Approve,
+                    },
+                ),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("names no open proposal"), "{e}");
+
+        // Out of its sequence, or to an agent not watched: refused.
+        let e = c
+            .seat(&mut bus, &seat_act(9, b"b", SeatKind::Cancel))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not the seat's next"), "{e}");
+        let e = c
+            .seat(&mut bus, &seat_act(4, b"z", SeatKind::Cancel))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("does not watch"), "{e}");
+        c.seat(&mut bus, &seat_act(4, b"b", SeatKind::Cancel))
+            .unwrap();
+        assert!(matches!(
+            decode_down(&eb.poll().unwrap()[0]).body,
+            BusBody::Cancel
+        ));
+
+        let closed = c.close().unwrap();
+        let seats = closed
+            .log
+            .entries()
+            .iter()
+            .filter(|e| matches!(e.body().kind, CoordKind::Seat { .. }))
+            .count();
+        assert_eq!(seats, 4);
+        // The chain reads back verified, and replay rebuilds every send from
+        // the stored acts.
+        let read = CoordLog::decode_verified(&closed.log.encode(), closed.log.head()).unwrap();
+        assert_eq!(read.len(), closed.log.len());
+        let r = replay_coordinator(
+            &closed.log,
+            &policy,
+            &closed.store,
+            &[(b"a", &la), (b"b", &lb)],
+        )
+        .unwrap();
+        assert_eq!(r.head, closed.log.head());
+    }
+
+    #[test]
+    fn the_seat_is_refused_where_the_policy_has_it_off() {
+        let (_dir, s) = store("seat-off");
+        let policy = CoordinatorPolicy::with_defaults(3);
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+        let la = loop_log(vec![opened(1)]);
+        c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
+        let e = c
+            .seat(&mut bus, &seat_act(1, b"a", SeatKind::Cancel))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("seat off"), "{e}");
+        // A seat answer needs the seat as the answerer, not only the seat.
+        let (_dir2, s2) = store("seat-rule");
+        let policy = CoordinatorPolicy {
+            seat: true,
+            ..CoordinatorPolicy::with_defaults(3)
+        };
+        let mut c = Coordinator::open(policy, &agents(), s2, None).unwrap();
+        c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
+        let e = c
+            .seat(
+                &mut bus,
+                &seat_act(
+                    1,
+                    b"a",
+                    SeatKind::Answer {
+                        proposal: d(5),
+                        verdict: Verdict::Approve,
+                    },
+                ),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("answerer is not the seat"), "{e}");
+        // The seat as the answerer with the seat off is not a policy.
+        let bad = CoordinatorPolicy {
+            answerer: AnswererPolicy::Seat,
+            ..CoordinatorPolicy::with_defaults(3)
+        };
+        assert!(bad.encode().unwrap_err().to_string().contains("seat off"));
     }
 
     /// Finding H-02: one race, run with the failing agent named `failer`
@@ -2675,6 +3029,10 @@ mod tests {
 
         fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
             self.inner.tap(agent)
+        }
+
+        fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+            self.inner.take_seat()
         }
     }
 

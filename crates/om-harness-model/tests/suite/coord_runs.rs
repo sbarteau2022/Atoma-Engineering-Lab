@@ -555,6 +555,124 @@ fn the_coordinator_nudges_a_child_that_repeats_a_call() {
     assert!(v.coordinator.unwrap().contains("sent 1"));
 }
 
+/// Packet EDGE-4: a person on the seat nudges a running child. The test
+/// plays the edge: once the child's chain is on the tap, it writes one seat
+/// act to `spool/.seat/in/`. The coordinator takes it in as a `Seat` entry
+/// right before the nudge's `Sent`; the nudge carries the seat signal and no
+/// evidence; the child's next request shows the person's words; and
+/// `dispatch verify` replays the coordinator's chain from the stored act.
+#[test]
+fn a_person_on_the_seat_nudges_a_running_child() {
+    let lines = vec![
+        call("c1", "shell", serde_json::json!({"script": "echo one"})),
+        // A slow reply: the seat's act is written and taken while it waits.
+        "slow\t3000".to_string(),
+        call("c2", "shell", serde_json::json!({"script": "echo two"})),
+        call("c5", "shell", serde_json::json!({"script": A_SCRIPT})),
+        "finish-call".to_string(),
+    ];
+    let peer = RoutedPeer::start(&[(ALPHA, lines)]);
+    let dir = TempDir::new("coord-seat");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &[],
+    );
+    let policy = policy_file(dir.path(), 3, 0, "own", "on");
+    let mut text = std::fs::read_to_string(&policy).unwrap();
+    text.push_str("governed off\nseat on\n");
+    std::fs::write(&policy, text).unwrap();
+    let out = dir.path().join("out");
+    let spool = out.join("spool");
+    let edge = std::thread::spawn(move || {
+        let tap = spool.join("packet-a/tap");
+        let start = std::time::Instant::now();
+        while std::fs::read_dir(&tap)
+            .map(|d| {
+                d.filter_map(Result::ok)
+                    .all(|e| e.file_name().to_string_lossy().starts_with(".tmp-"))
+            })
+            .unwrap_or(true)
+        {
+            assert!(
+                start.elapsed().as_secs() < 60,
+                "the child's tap never filled"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut w = om_coord::SeatWriter::open(&spool).unwrap();
+        w.write(&om_coord::SeatAct {
+            principal: Digest32([7; 32]),
+            seq: w.next_seq(),
+            agent: b"packet-a".to_vec(),
+            kind: om_coord::SeatKind::Nudge {
+                text: b"check the empty input first".to_vec(),
+            },
+        })
+        .unwrap()
+    });
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    let act = edge.join().unwrap();
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+
+    let clog = coord_log(&out);
+    let kinds: Vec<_> = clog.entries().iter().map(|e| &e.body().kind).collect();
+    let at = kinds
+        .iter()
+        .position(|k| matches!(k, CoordKind::Seat { .. }))
+        .expect("a seat entry");
+    let CoordKind::Seat {
+        agent,
+        act: named,
+        seq,
+    } = kinds[at]
+    else {
+        unreachable!()
+    };
+    assert_eq!((agent.as_slice(), *named, *seq), (&b"packet-a"[..], act, 1));
+    assert!(matches!(kinds[at + 1], CoordKind::Sent { body: 0x11, .. }));
+    let sent = sent_bodies(&out, &clog);
+    let BusBody::Nudge {
+        signal,
+        evidence,
+        text,
+    } = &sent[0]
+    else {
+        panic!("not a nudge: {sent:?}")
+    };
+    assert_eq!(*signal, om_harness::ir::harness_loop::bus::Signal::Seat);
+    assert!(evidence.is_empty());
+    assert_eq!(text, b"check the empty input first");
+
+    let run = out.join("slices/packet-a/run");
+    let (_, log) = read_run(&run);
+    assert_eq!(outcome(&log), LoopOutcome::Finished);
+    assert_eq!(
+        inbox_bodies(&log).len(),
+        1,
+        "the seat's nudge, taken in once"
+    );
+    let shown_in = std::fs::read_dir(run.join("transcript"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with("-request.json"))
+        .filter(|p| {
+            std::fs::read_to_string(p)
+                .unwrap()
+                .contains("Nudge from a person on the run's seat")
+        })
+        .count();
+    assert!(shown_in >= 1, "no request shows the seat's nudge");
+
+    let v = verify(&out).unwrap();
+    assert!(v.coordinator.unwrap().contains("sent 1"));
+}
+
 /// Packet GOV-5: the same nudge under `governed on`. The coordinator shows
 /// the nudge to its Shadow regulator first: a `Governed` entry comes right
 /// before the nudge's `Sent`, the nudge's bytes are the ungoverned run's,

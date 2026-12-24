@@ -1801,6 +1801,10 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             let coord_err = |e: om_ir::OmError| format!("the coordinator: {e}");
             let mut side =
                 SpoolCoordinator::open(&out.join(DISPATCH_SPOOL), &agents).map_err(coord_err)?;
+            // Packet EDGE-4: the seat queue, for a policy with the seat on.
+            if dc.coordinator.seat {
+                side = side.with_seat().map_err(coord_err)?;
+            }
             let store = DirStore::open(out.join(COORD_STORE)).map_err(coord_err)?;
             // Packet GOV-5: the Shadow regulator of a governed coordinator,
             // its log beside the chain.
@@ -2657,6 +2661,11 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     .map_err(|e| at(e.to_string()))?;
     let (mut side, stale) =
         SpoolCoordinator::reopen(&spool, &c.positions()).map_err(|e| at(e.to_string()))?;
+    if dc.coordinator.seat {
+        side = side
+            .reopen_seat(c.seat_taken())
+            .map_err(|e| at(e.to_string()))?;
+    }
     let reconciled = c.reconcile(&mut side).map_err(|e| at(e.to_string()))?;
     let mut on_disk = |agent: &[u8], seq: u32, message: Digest32| -> Result<bool, om_ir::OmError> {
         Ok(spool

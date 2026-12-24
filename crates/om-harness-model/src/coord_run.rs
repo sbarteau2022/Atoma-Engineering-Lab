@@ -344,14 +344,15 @@ pub const POLICY_HEADER: &str = "om-loop dispatch coord v1";
 ///        "failing-streak " n LF     failing calls in a row that nudge
 ///        "grace-turns " n LF        turns a nudge may go unheeded before an order
 ///        "envelope none" LF         the spend signal: not built for a dispatch
-///        "answerer rule" LF         the rule answerer (a model answerer is not built here)
+///        "answerer " ("rule" | "seat") LF   the rule, or a person on the seat (a model answerer is not built here)
 ///        "redesign-bound " n LF     the brigade's redesigns past which a proposal is stopped
 ///        "wait-ms " n LF            each child's --coord-wait-ms
 ///        "on-silence " ("own" | "close") LF
 ///        "max-redesigns " n LF      each child's --coord-max-redesigns
 ///        "same-approach " n LF      each child's --coord-same-approach
 ///        "nudges " ("on" | "off") LF
-///        [ "governed " ("on" | "off") LF ]
+///        [ "governed " ("on" | "off") LF
+///          [ "seat " ("on" | "off") LF ] ]
 /// ```
 ///
 /// Every line exactly once, in this order; `n` a decimal. No JSON. Every
@@ -359,7 +360,11 @@ pub const POLICY_HEADER: &str = "om-loop dispatch coord v1";
 /// `governed on` shows each of the coordinator's nudges to a Shadow
 /// regulator before it is sent (packet GOV-5, ONE_MIND.md §8.4.51); its
 /// verdicts are in `coord/regulator.log` and the chain's `Governed`
-/// entries, and nothing the children see changes.
+/// entries, and nothing the children see changes. `seat on` (packet
+/// EDGE-4, ONE_MIND.md §3.4.2.1) opens the spool's seat queue
+/// `spool/.seat/in/`, where the edge writes a person's nudges, orders,
+/// answers and cancels; each is a `Seat` entry of the coordinator's chain
+/// before the message it causes. `answerer seat` needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DispatchCoord {
     pub coordinator: CoordinatorPolicy,
@@ -433,12 +438,18 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         ));
     }
     let (n, v) = field("answerer")?;
-    if v != "rule" {
-        return Err(fault(
-            n,
-            "the answerer is `rule`: a model answerer needs a model port in the dispatcher, which is not built",
-        ));
-    }
+    let answerer_line = n;
+    let answerer = match v.as_str() {
+        "rule" => AnswererPolicy::Rule,
+        // Packet EDGE-4: a person on the seat answers (needs `seat on`).
+        "seat" => AnswererPolicy::Seat,
+        _ => {
+            return Err(fault(
+                n,
+                "the answerer is `rule` or `seat`: a model answerer needs a model port in the dispatcher, which is not built",
+            ))
+        }
+    };
     let (n, v) = field("redesign-bound")?;
     let redesign_bound: u32 = num(n, "redesign-bound", &v)?;
     let (n, v) = field("wait-ms")?;
@@ -480,8 +491,27 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
             ))
         }
     };
+    // Packet EDGE-4: the seat, after `governed` (which must then be
+    // written out).
+    let seat = match lines.next() {
+        None => false,
+        Some((_, "seat on")) => true,
+        Some((_, "seat off")) => false,
+        Some((n, line)) => {
+            return Err(fault(
+                n,
+                &format!("the line after `governed` is `seat on` or `seat off`, got {line:?}"),
+            ))
+        }
+    };
     if let Some((n, line)) = lines.next() {
-        return Err(fault(n, &format!("a line after `governed`: {line:?}")));
+        return Err(fault(n, &format!("a line after `seat`: {line:?}")));
+    }
+    if matches!(answerer, AnswererPolicy::Seat) && !seat {
+        return Err(fault(
+            answerer_line,
+            "the answerer is `seat` and the file has no `seat on` line",
+        ));
     }
     let coordinator = CoordinatorPolicy {
         repeat_window,
@@ -489,8 +519,9 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         failing_streak,
         grace_turns,
         envelope: None,
-        answerer: AnswererPolicy::Rule,
+        answerer,
         redesign_bound,
+        seat,
     };
     coordinator
         .check()
