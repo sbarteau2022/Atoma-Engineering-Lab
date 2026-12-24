@@ -19,20 +19,25 @@ use om_engine_sys::engine::{Math, StepProgram};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::MAX_DRAFTS;
+use om_server::auth::{
+    head_path, plain_name, verify_frames, verify_log, CredentialDigest, EdgePolicy, Gate,
+};
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
-use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamUrl};
+use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamKey, UpstreamUrl};
 use om_server::tap::{self, TapArgs};
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
 const USAGE: &str =
     "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N] [--tokenizer-dir DIR]
+                 [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+                 [--allow-host NAME]...
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
@@ -58,6 +63,9 @@ const USAGE: &str =
                  --upstream-model ID --context-window TOKENS --run-dir DIR
                  [--api-key-env VAR] [--timeout-seconds S]
                  [--listen ADDR:PORT] [--edge-threads auto|N]
+                 [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+                 [--allow-host NAME]...
+       om-server auth-verify FILE [--auth-token-env NAME] [--head HEX | --without-head]
        om-server relay-verify DIR
        om-server relay-load RECORD --engine reference|mlx --model DIR --run-dir DIR
                  --tokenizer-dir DIR [engine flags]
@@ -72,7 +80,50 @@ const USAGE: &str =
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
                        [--max-running N] [--checkpoint-stride PAGES] [--hash-weights]]
-  --listen        address to serve on (default 127.0.0.1:4800)
+  --listen        address to serve on (default 127.0.0.1:4800). One that is
+                  not loopback is refused unless a token is asked for
+                  (--auth-token-env) or --unauthenticated-listen is said.
+  --auth-token-env NAME
+                  on serve and relay: every path but /healthz answers 401,
+                  its body unread, unless the request carries
+                  Authorization: Bearer with the token in the environment
+                  variable NAME (32 to 512 printable ASCII characters).
+                  /healthz is answered without the token (GET and HEAD;
+                  other methods get 405). The token is read once, kept as a
+                  digest and written nowhere. Needs --auth-log. The listener
+                  is clear text: off loopback the token can be read on the
+                  path.
+  --auth-log FILE on serve and relay: one chained record for every decision,
+                  written before the answer; what cannot be recorded is not
+                  served (503). Refusals that come faster than a stated rate
+                  are answered 429 and counted, not recorded. FILE must be new or empty, so a supervisor
+                  that starts the server again gives it a new one. An empty
+                  FILE that another account can read or write (its mode has
+                  a group or other bit) is refused, not closed and taken: a
+                  mode closes a file only to those who open it afterwards.
+                  Remove it, or name a file that is not there. A FILE that
+                  is removed, cut or added to stops the serving. Its head is printed
+                  and written to FILE.head at shutdown. Without
+                  --auth-token-env it records that everyone was served.
+  --unauthenticated-listen
+                  serve whoever reaches the listener with no token, where
+                  that must be said: a --listen address that is not loopback
+                  (from 2026-12-23), and a relay that holds an upstream key,
+                  on loopback too (from 2026-12-24)
+  --allow-host NAME
+                  on serve and relay, any number of times: also answer
+                  requests sent to this host name. Without it a request is
+                  taken only when its Host (or :authority) is an address
+                  written as an address, or localhost; any other name is
+                  answered 421, so a web page that points its own name at
+                  this machine reaches nothing. A request that carries
+                  Origin, or a Sec-Fetch-Site other than none or same-origin,
+                  is answered 403 on every server: no web page is a client.
+                  A request body is sent as Content-Type: application/json,
+                  or with no Content-Type, and not compressed; any other
+                  is answered 415.
+                  curl -d names a type of its own: add
+                  -H 'content-type: application/json'
   --edge-threads  worker threads of the HTTP edge; auto (default) takes the
                   value AtomaIntelligence resolves for this machine (rule AI-T1)
   --tokenizer-dir read tokenizer.json, tokenizer_config.json and
@@ -157,7 +208,14 @@ const USAGE: &str =
                   pool is written to DIR (one file each, indexed in
                   DIR/index.sqlite) instead of dropped, and read back when a
                   later prompt reuses it. A file whose bytes differ from what
-                  was written stops the run by name. Never inside --run-dir.
+                  was written stops the run by name. Never inside --run-dir,
+                  nor --run-dir inside DIR (the two names are compared made
+                  absolute from the current directory; `..` and links are
+                  not resolved). DIR is this account's own folder,
+                  mode 0700 (made so, or closed at start), under directories
+                  no other account can write. What DIR already holds must be
+                  this account's own files: a link, a file with a second
+                  name or another account's file there refuses the start.
                   Off by default.
   --checkpoint-every STEPS
                   with --engine: the run record is written into --run-dir as
@@ -256,16 +314,27 @@ const USAGE: &str =
   relay           serve an API model through this server's HTTP edge (packet
                   RELAY-1). NO ENGINE RUNS IN THIS PROCESS: POST
                   /v1/chat/completions is forwarded to URL/chat/completions
-                  with the model set to ID, and the upstream's status, content
-                  type and body are answered byte for byte. Every exchange is
-                  written under --run-dir and chained before the client is
-                  answered. Whole replies only: a body with stream true is
-                  refused. GET /v1/models lists ID with --context-window (the
-                  positions the upstream takes, stated by the operator; a
-                  harness opens no run without one). --api-key-env names the
-                  environment variable that holds the bearer token; the token
-                  is read once and written nowhere. --timeout-seconds bounds
-                  one whole exchange (default 600). An https URL needs a build
+                  with the model set to ID, and the upstream's status and
+                  body are answered byte for byte, with its Content-Type,
+                  Retry-After and Allow as the record holds them (a tab is a
+                  space there), and no other header. A redirect, a 407, a 101 or a compressed body is
+                  not passed on: the client is answered 502 with the code
+                  upstream_not_passed, and the record holds the fault
+                  not_passed with the upstream's status and the reason. A 401
+                  of the upstream comes with the challenge
+                  Bearer realm=\"upstream\".
+                  Every exchange is written under --run-dir and chained before
+                  the client is answered. Whole replies only: a body whose
+                  stream is given and is not false or null is refused.
+                  GET /v1/models lists
+                  ID with --context-window (the positions the upstream takes,
+                  stated by the operator; a harness opens no run without
+                  one). --api-key-env names the environment variable that holds
+                  the upstream's key; it is read once and written nowhere, and
+                  with it the relay needs --auth-token-env and --auth-log, or
+                  --unauthenticated-listen, on loopback too.
+                  --timeout-seconds bounds one whole exchange (default 600).
+                  An https URL needs a build
                   with the cargo feature upstream-tls; HTTPS_PROXY and
                   NO_PROXY are honoured. An exchange whose client leaves, or
                   that is still waiting when the server is stopped, ends
@@ -281,6 +350,15 @@ const USAGE: &str =
                   is held until this client leaves too or the server is
                   stopped. A request the record does not hold is a 404
                   replay_miss.
+  auth-verify     check a decision log: every frame against its digest, the
+                  chain, every verdict decided again under the policy (the
+                  token in NAME, or an open server without the flag), and the
+                  last digest against --head or, without it, FILE.head. Prints
+                  the count and the head. After a crash there is no head:
+                  --without-head checks the frames alone, says so, and cannot
+                  see that the end is missing. FILE.head lies beside the log, so
+                  whoever can rewrite one can rewrite both: to rule that out,
+                  give the head the server printed.
   relay-verify    check a relay record: every file against its digest in
                   relay.log, the chain, and relay.head. Prints the head.
   relay-report    what a relay record says about this server and the harness
@@ -323,10 +401,174 @@ const USAGE: &str =
                   machine and model have one
                   BYTES is a whole number, or one followed by MiB or GiB";
 
+/// Who may ask (packet SEC-1): the same three flags on serve and on relay.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AuthArgs {
+    /// The NAME of the environment variable that holds the token.
+    token_env: Option<String>,
+    log: Option<PathBuf>,
+    unauthenticated_listen: bool,
+    /// The host names, beside addresses and localhost, requests may be sent
+    /// to (packet HARDEN-1).
+    hosts: om_server::origin::HostPolicy,
+}
+
+impl AuthArgs {
+    /// Takes `flag`, and its value from `args`, if it is one of the three.
+    fn take(
+        &mut self,
+        flag: &str,
+        args: &mut impl Iterator<Item = String>,
+    ) -> Result<bool, String> {
+        match flag {
+            "--auth-token-env" => self.token_env = Some(env_name(flag, args.next())?),
+            "--auth-log" => {
+                let v = args.next().ok_or("--auth-log needs a file")?;
+                self.log = Some(PathBuf::from(v));
+            }
+            "--unauthenticated-listen" => self.unauthenticated_listen = true,
+            "--allow-host" => {
+                let v = args.next().ok_or("--allow-host needs a host name")?;
+                self.hosts
+                    .allow(&v)
+                    .map_err(|why| format!("--allow-host {v}: {why}"))?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// The three read together, and with the run directory beside them.
+    fn checked(self, run_dir: Option<&Path>) -> Result<AuthArgs, String> {
+        if self.token_env.is_some() && self.log.is_none() {
+            return Err(
+                "--auth-token-env needs --auth-log FILE: no decision is made without a record"
+                    .into(),
+            );
+        }
+        if self.token_env.is_some() && self.unauthenticated_listen {
+            return Err(
+                "--unauthenticated-listen and --auth-token-env were both given: one serves \
+                 everyone, the other does not; one only"
+                    .into(),
+            );
+        }
+        if let (Some(log), Some(run_dir)) = (&self.log, run_dir) {
+            if log.starts_with(run_dir) {
+                return Err(format!(
+                    "--auth-log {}: inside --run-dir {}; the run record's directory holds only the record",
+                    log.display(),
+                    run_dir.display()
+                ));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Opens the gate the flags ask for and says on stderr what it is. The
+    /// log is named as the gate keeps it, not as the flag gave it (fourth
+    /// review, finding S4-5): for `--auth-log FILE/` the gate writes `FILE`
+    /// and `FILE.head`, and the line said `FILE/`.
+    fn open(&self) -> Result<Option<Arc<Gate>>, String> {
+        let Some(log) = &self.log else {
+            eprintln!("om-server: auth: open");
+            return Ok(None);
+        };
+        let policy = edge_policy(self.token_env.as_deref())?;
+        let gate = Gate::open(policy, log).map_err(|e| e.to_string())?;
+        eprintln!(
+            "om-server: auth: {} policy {:.16} log -> {}",
+            policy_word(gate.policy()),
+            gate.policy_digest().to_string(),
+            gate.path().display()
+        );
+        Ok(Some(Arc::new(gate)))
+    }
+}
+
+/// The policy a server given (or not given) `--auth-token-env` runs under.
+fn edge_policy(token_env: Option<&str>) -> Result<EdgePolicy, String> {
+    match token_env {
+        None => Ok(EdgePolicy::open()),
+        Some(name) => CredentialDigest::from_env(name)
+            .map(EdgePolicy::token)
+            .map_err(|e| format!("--auth-token-env: {e}")),
+    }
+}
+
+fn policy_word(policy: &EdgePolicy) -> &'static str {
+    if policy.is_open() {
+        "open"
+    } else {
+        "token"
+    }
+}
+
+/// The value of a flag that names an environment variable. What was given is
+/// not printed: it may be the secret itself.
+fn env_name(flag: &str, value: Option<String>) -> Result<String, String> {
+    let v = value.ok_or(format!("{flag} needs the NAME of an environment variable"))?;
+    let name_ok = v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && v.bytes().next().is_some_and(|b| !b.is_ascii_digit());
+    if !name_ok {
+        return Err(format!(
+            "{flag}: need the NAME of an environment variable (letters, digits, _), never the \
+             key itself; the value given is not printed"
+        ));
+    }
+    Ok(v)
+}
+
+/// What is said of an argument the parser does not know. `--flag=value` is no
+/// form it takes, and the value may be a secret given to a flag that names one;
+/// so may an argument that is no flag, when the flag before it was forgotten.
+fn flag_of(arg: &str) -> &str {
+    if !arg.starts_with('-') {
+        return "(not shown: it is no flag, and no flag before it takes a value)";
+    }
+    arg.split('=').next().unwrap_or(arg)
+}
+
+/// An address other machines can reach is served only with a token, or by a
+/// named choice.
+fn check_listen(listen: SocketAddr, token: bool, waived: bool) -> Result<(), String> {
+    if listen.ip().is_loopback() || token || waived {
+        return Ok(());
+    }
+    Err(format!(
+        "--listen {listen}: not a loopback address, and no token is asked for. Whoever reaches it \
+         could run the engine, or on a relay spend the upstream key, and read GET /v1/engine. \
+         Give --auth-token-env NAME with --auth-log FILE, or say --unauthenticated-listen"
+    ))
+}
+
+/// A relay that holds the upstream's key asks for a token on loopback too,
+/// or says by name that it does not (packet HARDEN-1, gap G6). Every program
+/// of this machine reaches a loopback listener, and the commands of an
+/// agent's run do since its jail has the internet open (2026-12-24): what
+/// they post spends the operator's key and adds exchanges that no transcript
+/// of a run holds. A relay with no key of its own and a replay stay as they
+/// were. That is not the same as spending nothing: where the way to the
+/// upstream is a proxy that signs what it passes on, a relay with no key
+/// spends the proxy's, and this check does not see it.
+fn check_key_holder(holds_key: bool, auth: &AuthArgs) -> Result<(), String> {
+    if !holds_key || auth.token_env.is_some() || auth.unauthenticated_listen {
+        return Ok(());
+    }
+    Err(
+        "relay: --api-key-env gives it the upstream's key and no token is asked for, so any \
+         program on this machine, an agent's command included, could spend the key. Give \
+         --auth-token-env NAME with --auth-log FILE (om-loop sends that token with its own \
+         --api-key-env NAME), or say --unauthenticated-listen"
+            .into(),
+    )
+}
+
 /// What `om-server relay` was asked for, before anything is opened.
 #[derive(Debug, PartialEq, Eq)]
 struct RelayArgs {
     listen: SocketAddr,
+    auth: AuthArgs,
     edge_threads: EdgeThreads,
     source: RelaySource,
     model: String,
@@ -363,6 +605,7 @@ enum Command {
     Intel(Option<intel::ModelRequest>),
     Serve {
         listen: SocketAddr,
+        auth: AuthArgs,
         edge_threads: EdgeThreads,
         tokenizer_dir: Option<PathBuf>,
         engine: Option<EngineArgs>,
@@ -405,6 +648,12 @@ enum Command {
     },
     /// `relay`: an API model behind the edge, every exchange recorded.
     Relay(RelayArgs),
+    /// `auth-verify`: check a decision log of the gate.
+    AuthVerify {
+        log: PathBuf,
+        token_env: Option<String>,
+        head: Head,
+    },
     /// `relay-verify`: check a relay record.
     RelayVerify {
         run_dir: PathBuf,
@@ -652,12 +901,87 @@ fn parse_count(flag: &str, v: &str) -> Result<u32, String> {
     }
 }
 
+/// The directory a flag of the serving command names. An empty value is
+/// refused here, by the flag's name (fourth review, finding S4-4). It names
+/// no directory, and every name begins with the empty name
+/// ([`Path::starts_with`]), so it was refused further on as a folder that
+/// sits inside another, which is not what is wrong with it. `holds` says
+/// what the directory is for.
+fn named_dir(flag: &str, value: String, holds: &str) -> Result<PathBuf, String> {
+    if value.is_empty() {
+        return Err(format!(
+            "{flag}: its value is empty; name the directory {holds}"
+        ));
+    }
+    Ok(PathBuf::from(value))
+}
+
+/// Holds the run directory and the folder of restore points apart: neither
+/// is the other, and neither sits inside the other. The run record is
+/// written once into its own directory, and restore points live beside it.
+/// With the run directory inside the folder of restore points (third
+/// review, finding R3-6) the start made that folder as a directory above
+/// the run directory, open at the umask, closed it a moment later and said
+/// that it had stood open, and the run directory then stood among the
+/// restore points.
+///
+/// Fourth review, finding S4-4. The two names were compared as written, so
+/// another spelling passed: `p/run` under `./p`, or a relative name under
+/// the same directory given absolute. Each name is made absolute (a
+/// relative one is joined to the current directory, `current`) before the
+/// two are compared, part by part: a `.` after the first part and a doubled
+/// or trailing separator are no parts and never told two names apart. A `..`
+/// part and a link are not resolved: only the file system can, and the
+/// start holds both folders to the rule for private folders whatever they
+/// are called. A relative name is refused when the current directory
+/// cannot be read, because nothing says where it is. The refusals print the
+/// names as they were given.
+fn folders_apart(
+    run_dir: &Path,
+    points: &Path,
+    current: std::io::Result<PathBuf>,
+) -> Result<(), String> {
+    let placed = |flag: &str, name: &Path| -> Result<PathBuf, String> {
+        if name.is_absolute() {
+            return Ok(name.components().collect());
+        }
+        match &current {
+            Ok(at) => Ok(at.join(name).components().collect()),
+            Err(e) => Err(format!(
+                "{flag} {}: a relative name, and the current directory cannot be read ({e}), so \
+                 it cannot be told whether one folder is inside the other; give an absolute name",
+                name.display()
+            )),
+        }
+    };
+    let (run, kept) = (
+        placed("--run-dir", run_dir)?,
+        placed("--restore-points", points)?,
+    );
+    if kept.starts_with(&run) {
+        return Err(format!(
+            "--restore-points {}: inside --run-dir {}; the run record's directory holds only the record",
+            points.display(),
+            run_dir.display()
+        ));
+    }
+    if run.starts_with(&kept) {
+        return Err(format!(
+            "--run-dir {}: inside --restore-points {}; the folder of restore points holds only restore points",
+            run_dir.display(),
+            points.display()
+        ));
+    }
+    Ok(())
+}
+
 /// What `--sched-policy` accepts (packet SC-7).
 const SCHED_POLICY_NEEDS: &str =
     "need fcfs-lazy-lru (the default), fcfs-reuse, fcfs-lane or fcfs-lane+width";
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
+    let mut auth = AuthArgs::default();
     let mut edge_threads = EdgeThreads::Auto;
     let mut tokenizer_dir = None;
     let mut engine = None;
@@ -719,6 +1043,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         args.next();
         return parse_relay(args);
     }
+    if args.peek().map(String::as_str) == Some("auth-verify") {
+        args.next();
+        return parse_auth_verify(args);
+    }
     if args.peek().map(String::as_str) == Some("relay-verify") {
         args.next();
         return parse_relay_verify(args);
@@ -735,6 +1063,15 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         let rest: Vec<String> = args.collect();
         let serve = parse_args(rest)?;
         match &serve {
+            // Nothing listens, so a flag on who may ask would change nothing:
+            // refused, not taken and dropped.
+            Command::Serve { auth, .. } if *auth != AuthArgs::default() => {
+                return Err(
+                    "relay-load listens on nothing, so --auth-token-env, --auth-log, \
+                            --unauthenticated-listen and --allow-host have no place on it"
+                        .into(),
+                )
+            }
             Command::Serve {
                 tokenizer_dir: Some(_),
                 engine: Some(_),
@@ -777,7 +1114,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             "--run-dir" => {
                 let v = args.next().ok_or("--run-dir needs a directory")?;
-                run_dir = Some(PathBuf::from(v));
+                run_dir = Some(named_dir(
+                    "--run-dir",
+                    v,
+                    "the run record is written into, new or empty",
+                )?);
                 engine_flags.push(("--run-dir", None));
             }
             "--regulator" => {
@@ -936,7 +1277,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             "--restore-points" => {
                 let v = args.next().ok_or("--restore-points needs a directory")?;
-                let dir = PathBuf::from(v);
+                let dir = named_dir("--restore-points", v, "the restore points are kept in")?;
                 config.restore_points = Some(dir.clone());
                 mlx_config.restore_points = Some(dir);
                 engine_flags.push(("--restore-points", None));
@@ -976,7 +1317,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 engine_flags.push(("--recall-rule", Some(EngineName::Reference)));
             }
             "--help" | "-h" => return Ok(Command::Help),
-            other => return Err(format!("unknown argument {other}")),
+            other => {
+                if !auth.take(other, &mut args)? {
+                    return Err(format!("unknown argument {}", flag_of(other)));
+                }
+            }
         }
     }
     config.draft = draft.lane()?;
@@ -992,6 +1337,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             scope_table_matches(&r.store, dir)?;
         }
     }
+    let auth = auth.checked(run_dir.as_deref())?;
     let engine = match engine {
         Some(chosen) => {
             let named = chosen.name();
@@ -1013,16 +1359,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             let model = model.ok_or(format!("--engine {named} needs --model DIR"))?;
             let run_dir = run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?;
-            // The run record is written once into its own directory; restore
-            // points live beside it, never inside it.
             if let Some(dir) = &config.restore_points {
-                if dir.starts_with(&run_dir) {
-                    return Err(format!(
-                        "--restore-points {}: inside --run-dir {}; the run record's directory holds only the record",
-                        dir.display(),
-                        run_dir.display()
-                    ));
-                }
+                folders_apart(&run_dir, dir, std::env::current_dir())?;
             }
             Some(EngineArgs {
                 model,
@@ -1045,6 +1383,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     };
     Ok(Command::Serve {
         listen,
+        auth,
         edge_threads,
         tokenizer_dir,
         engine,
@@ -1324,6 +1663,7 @@ fn parse_edge_threads(v: &str) -> Result<EdgeThreads, String> {
 /// The arguments after `relay`.
 fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
+    let mut auth = AuthArgs::default();
     let mut edge_threads = EdgeThreads::Auto;
     let (mut url, mut replay, mut model, mut window, mut run_dir) = (None, None, None, None, None);
     let (mut api_key_env, mut timeout) = (None, None);
@@ -1353,26 +1693,26 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
                 window = Some(parse_count("--context-window", &value("a token count")?)?)
             }
             "--run-dir" => run_dir = Some(PathBuf::from(value("a directory")?)),
-            "--api-key-env" => {
-                let v = value("the NAME of an environment variable")?;
-                let name_ok = !v.is_empty()
-                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    && !v.as_bytes()[0].is_ascii_digit();
-                if !name_ok {
-                    return Err(
-                        "--api-key-env: need the NAME of an environment variable (letters, \
-                         digits, _), never the key itself; the value given is not printed"
-                            .into(),
-                    );
-                }
-                api_key_env = Some(v);
-            }
+            "--api-key-env" => api_key_env = Some(env_name(&a, args.next())?),
             "--timeout-seconds" => {
                 timeout = Some(parse_count("--timeout-seconds", &value("seconds")?)?)
             }
-            other => return Err(format!("relay: unknown argument {other}")),
+            other => {
+                if !auth.take(other, &mut args)? {
+                    return Err(format!("relay: unknown argument {}", flag_of(other)));
+                }
+            }
         }
     }
+    if auth.token_env.is_some() && auth.token_env == api_key_env {
+        return Err(
+            "relay: --auth-token-env and --api-key-env name the same variable: every client \
+             would hold the upstream's key"
+                .into(),
+        );
+    }
+    let auth = auth.checked(run_dir.as_deref())?;
+    check_key_holder(api_key_env.is_some() && url.is_some(), &auth)?;
     let source = match (url, replay) {
         (Some(_), Some(_)) => {
             return Err("relay: --upstream-url and --replay were both given; one only".into())
@@ -1402,6 +1742,7 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
     };
     Ok(Command::Relay(RelayArgs {
         listen,
+        auth,
         edge_threads,
         source,
         model: model.ok_or("relay needs --upstream-model ID (the model id the upstream expects)")?,
@@ -1410,6 +1751,54 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
         )?,
         run_dir: run_dir.ok_or("relay needs --run-dir DIR (where every exchange is recorded)")?,
     }))
+}
+
+/// What the last digest of a decision log is held against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Head {
+    /// The head written beside the log.
+    Beside,
+    Given(Digest32),
+    /// Nothing: the server crashed and left none.
+    Unchecked,
+}
+
+/// The arguments after `auth-verify`. What it does not know is not repeated:
+/// it may be the token.
+fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut log, mut token_env, mut head) = (None, None, Head::Beside);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--auth-token-env" => token_env = Some(env_name(&a, args.next())?),
+            "--head" => {
+                let v = args
+                    .next()
+                    .ok_or("--head needs 64 hexadecimal characters")?;
+                head = Head::Given(parse_head(&v).map_err(|e| format!("--head: {e}"))?);
+            }
+            "--without-head" => head = Head::Unchecked,
+            other if other.starts_with("--") => {
+                return Err(format!("auth-verify: unknown argument {}", flag_of(other)))
+            }
+            other => {
+                if log.is_some() {
+                    return Err("auth-verify: a second FILE (not printed)".into());
+                }
+                log = Some(PathBuf::from(other));
+            }
+        }
+    }
+    Ok(Command::AuthVerify {
+        log: log.ok_or("auth-verify needs FILE (a decision log)")?,
+        token_env,
+        head,
+    })
+}
+
+fn parse_head(v: &str) -> Result<Digest32, String> {
+    om_discover::identity_bytes(v)
+        .map(Digest32)
+        .map_err(|e| e.to_string())
 }
 
 /// The arguments after `relay-verify`: the record's directory.
@@ -1478,7 +1867,9 @@ fn parse_relay_report(mut args: impl Iterator<Item = String>) -> Result<Command,
 
 /// Opens the relay `om-server relay` asked for: reads the bearer token from
 /// the named variable, opens (and for a replay verifies) the records.
-fn open_relay(args: RelayArgs) -> Result<Relay, String> {
+///
+/// With a gate, the token a client shows may not be the upstream's own key.
+fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
     let mode = match args.source {
         RelaySource::Live {
             url,
@@ -1488,16 +1879,28 @@ fn open_relay(args: RelayArgs) -> Result<Relay, String> {
             let bearer = match api_key_env {
                 None => None,
                 Some(name) => match std::env::var(&name) {
-                    Ok(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
+                    Ok(v) if !v.trim().is_empty() => Some(UpstreamKey::new(v.trim().to_string())),
                     Ok(_) => return Err(format!("--api-key-env {name}: the variable is empty")),
                     Err(std::env::VarError::NotPresent) => {
-                        return Err(format!("--api-key-env {name}: the variable is not set"))
+                        // Not the name: a key given in its place can be one.
+                        return Err("--api-key-env: no variable of the name given is set; the \
+                                    name is not printed"
+                            .into());
                     }
                     Err(std::env::VarError::NotUnicode(_)) => {
                         return Err(format!("--api-key-env {name}: the value is not UTF-8"))
                     }
                 },
             };
+            let same =
+                |b: &UpstreamKey| EdgePolicy::token(CredentialDigest::of(b.expose().as_bytes()));
+            if gate.is_some_and(|g| bearer.as_ref().map(same).as_ref() == Some(g.policy())) {
+                return Err(
+                    "--auth-token-env and --api-key-env hold the same value: every client would \
+                     hold the upstream's key"
+                        .into(),
+                );
+            }
             RelayMode::Live {
                 url,
                 bearer,
@@ -1512,6 +1915,51 @@ fn open_relay(args: RelayArgs) -> Result<Relay, String> {
         context_window: args.context_window,
         run_dir: args.run_dir,
     })
+}
+
+/// `auth-verify`: the log's policy, count and head, or why it fails.
+///
+/// The name is taken the way the gate takes it ([`plain_name`]) before the
+/// log and its head are read (fourth review, finding S4-5). A server
+/// started with `--auth-log FILE/` writes `FILE` and `FILE.head`, and
+/// `auth-verify FILE/` looked for the head at `FILE/.head` and failed with
+/// "Not a directory".
+fn auth_verify(log: &Path, token_env: Option<&str>, head: Head) -> Result<String, String> {
+    let log = &plain_name(log);
+    let policy = edge_policy(token_env)?;
+    let read = || std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"));
+    let (head, from) = match head {
+        Head::Given(h) => (h, "--head".to_string()),
+        Head::Unchecked => {
+            let (frames, last) = verify_frames(&read()?, &policy).map_err(|e| e.to_string())?;
+            return Ok(format!(
+                "auth log {}\npolicy: {} {}\ndecisions: {frames}\nlast digest: {last}\nhead: not \
+                 checked, so frames may be missing at the end\nPASS, FRAMES ONLY\n",
+                log.display(),
+                policy_word(&policy),
+                policy.digest()
+            ));
+        }
+        Head::Beside => {
+            let path = head_path(log);
+            let from = path.display().to_string();
+            let text = std::fs::read_to_string(&path).map_err(|e| {
+                format!(
+                    "{from}: {e}; give --head HEX, which the server printed when it stopped. One \
+                     that was killed printed none: --without-head checks the frames alone"
+                )
+            })?;
+            let head = parse_head(text.trim_end()).map_err(|e| format!("{from}: {e}"))?;
+            (head, from)
+        }
+    };
+    let frames = verify_log(&read()?, &policy, &head).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "auth log {}\npolicy: {} {}\ndecisions: {frames}\nhead: {head} (from {from})\nPASS\n",
+        log.display(),
+        policy_word(&policy),
+        policy.digest()
+    ))
 }
 
 /// `relay-verify`: the record's header, counts and head, or why it fails.
@@ -1913,7 +2361,19 @@ fn d2_verify(
     }
 }
 
+/// Second review, finding SP-9: before anything else (the arguments, a
+/// thread, a child) this process's memory and environment are closed to the
+/// other processes of its user ([`om_private::hide_from_other_processes`]).
+/// The server holds the sign-in token (`--auth-token-env`) and, as a relay,
+/// the upstream key (`--api-key-env`) in its environment; without this any
+/// process of the same user reads them from `/proc/PID/environ`. It is not
+/// a boundary against root. A system that refuses ends the start; one that
+/// has no such switch is served as before, and nothing is said.
 fn main() -> ExitCode {
+    if let Err(why) = om_private::hide_from_other_processes() {
+        eprintln!("om-server: {why}");
+        return ExitCode::from(1);
+    }
     let command = match parse_args(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
@@ -1995,6 +2455,23 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::AuthVerify {
+        log,
+        token_env,
+        head,
+    } = &command
+    {
+        return match auth_verify(log, token_env.as_deref(), *head) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: auth-verify {}: {e}\nFAIL", log.display());
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Command::RelayVerify { run_dir } = &command {
         return match relay_verify(run_dir) {
             Ok(text) => {
@@ -2061,6 +2538,28 @@ fn main() -> ExitCode {
             }
         };
     }
+    // Who may ask is settled before anything is read, loaded or bound.
+    let hosts = match &command {
+        Command::Serve { auth, .. } | Command::Relay(RelayArgs { auth, .. }) => auth.hosts.clone(),
+        _ => om_server::origin::HostPolicy::local(),
+    };
+    let gate = match &command {
+        Command::Serve { listen, auth, .. } | Command::Relay(RelayArgs { listen, auth, .. }) => {
+            let token = auth.token_env.is_some();
+            if let Err(e) = check_listen(*listen, token, auth.unauthenticated_listen) {
+                eprintln!("om-server: {e}");
+                return ExitCode::from(2);
+            }
+            match auth.open() {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("om-server: cannot start the gate: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        _ => None,
+    };
     // Everything past this point runs on an identified machine or not at all.
     let machine = match om_engine_sys::describe() {
         Ok(m) => m,
@@ -2082,6 +2581,7 @@ fn main() -> ExitCode {
         | Command::RecallStore { .. }
         | Command::Readout { .. }
         | Command::Decisions { .. }
+        | Command::AuthVerify { .. }
         | Command::RelayVerify { .. }
         | Command::RelayReport { .. }
         | Command::Ids { .. }
@@ -2092,7 +2592,7 @@ fn main() -> ExitCode {
         // record does not start.
         Command::Relay(args) => {
             let (listen, edge_threads) = (args.listen, args.edge_threads);
-            match open_relay(args) {
+            match open_relay(args, gate.as_deref()) {
                 Ok(r) => relay = Some(Arc::new(r)),
                 Err(e) => {
                     eprintln!("om-server: cannot start the relay: {e}");
@@ -2123,6 +2623,7 @@ fn main() -> ExitCode {
         }
         Command::Serve {
             listen,
+            auth: _,
             edge_threads,
             tokenizer_dir,
             engine,
@@ -2130,6 +2631,7 @@ fn main() -> ExitCode {
         Command::RelayLoad { record, serve } => match *serve {
             Command::Serve {
                 listen,
+                auth: _,
                 edge_threads,
                 tokenizer_dir,
                 engine,
@@ -2204,7 +2706,15 @@ fn main() -> ExitCode {
     if let Some(record) = relay_load {
         return runtime.block_on(run_relay_load(record, accelerator, text, engine));
     }
-    runtime.block_on(run(listen, machine, accelerator, text, engine, relay))
+    runtime.block_on(run(
+        listen,
+        machine,
+        accelerator,
+        text,
+        engine,
+        relay,
+        (gate, hosts),
+    ))
 }
 
 /// `om-server relay-load` (packet SYS-1): starts the engine as `serve`
@@ -2519,6 +3029,7 @@ async fn run(
     text: Option<Arc<TextEdge>>,
     engine: Option<(PathBuf, AttachedEngine)>,
     relay: Option<Arc<Relay>>,
+    (gate, hosts): (Option<Arc<Gate>>, om_server::origin::HostPolicy),
 ) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
@@ -2527,7 +3038,7 @@ async fn run(
             return ExitCode::FAILURE;
         }
     };
-    let (engine, label, backend) = match engine {
+    let (engine, label, backend, start_lines) = match engine {
         None if relay.is_some() => {
             let r = relay.as_ref().expect("checked by the guard");
             let c = r.config();
@@ -2547,20 +3058,21 @@ async fn run(
                     format!("replay of {} (nothing is called)", from.display())
                 }
             };
-            eprintln!(
+            let line = format!(
                 "om-server: listening on {bound} (HTTP/1.1 and h2c); no engine in this process; \
                  relay: {source}; model {}; context_window {}; record -> {}",
                 c.model,
                 c.context_window,
                 c.run_dir.display()
             );
-            (EngineHandle::unlinked(), String::new(), None)
+            (EngineHandle::unlinked(), String::new(), None, vec![line])
         }
         None => {
-            eprintln!(
-                "om-server: listening on {listen} (HTTP/1.1 and h2c); engine not linked (hole H-ENGINE-01)"
+            let bound = listener.local_addr().unwrap_or(listen);
+            let line = format!(
+                "om-server: listening on {bound} (HTTP/1.1 and h2c); engine not linked (hole H-ENGINE-01)"
             );
-            (EngineHandle::unlinked(), String::new(), None)
+            (EngineHandle::unlinked(), String::new(), None, vec![line])
         }
         Some((run_dir, attached)) => {
             let device = match &accelerator {
@@ -2576,20 +3088,24 @@ async fn run(
             };
             let (backend, engine) = started;
             let bound = listener.local_addr().unwrap_or(listen);
-            if let Some(i) = engine.backend_info() {
-                for line in start_lines(bound, &label, i) {
-                    eprintln!("{line}");
-                }
-            }
-            (engine, label, Some(backend))
+            let lines = engine
+                .backend_info()
+                .map_or(Vec::new(), |i| start_lines(bound, &label, i));
+            (engine, label, Some(backend), lines)
         }
     };
+    // Taken before the start line is said: whoever waits for that line may
+    // stop the server at once, and its records must still be closed.
+    #[cfg(unix)]
+    let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
+    for line in start_lines {
+        eprintln!("{line}");
+    }
     let shutdown = async {
         // Stop on ctrl-c or on SIGTERM (what a process manager sends).
         #[cfg(unix)]
         {
-            use tokio::signal::unix::{signal, SignalKind};
-            match signal(SignalKind::terminate()) {
+            match term {
                 Ok(mut term) => {
                     tokio::select! {
                         r = tokio::signal::ctrl_c() => {
@@ -2617,6 +3133,8 @@ async fn run(
         accelerator: Some(accelerator),
         text,
         relay: relay.clone(),
+        auth: gate.clone(),
+        origin: hosts,
         ..ServerConfig::default()
     };
     let served = serve(listener, engine, cfg, shutdown).await;
@@ -2634,6 +3152,25 @@ async fn run(
             ExitCode::FAILURE
         }
     };
+    // The gate shuts with its log: a connection that outlived the drain is
+    // refused from here on, so the head stays the last decision's.
+    if let Some(gate) = &gate {
+        let finished = gate.finish();
+        let (decisions, head) = gate.head();
+        eprintln!("om-server: auth: {decisions} decisions, head {head}");
+        let unrecorded = gate.unrecorded();
+        if unrecorded > 0 {
+            eprintln!(
+                "om-server: auth: {unrecorded} more requests with no right credential came \
+                 faster than {} a second and were counted, not recorded",
+                gate.rate().per_second
+            );
+        }
+        if let Err(e) = finished {
+            eprintln!("om-server: {e}");
+            code = ExitCode::FAILURE;
+        }
+    }
     // The record is written whether or not the drain timed out: what ran is
     // what the record says.
     if let Some(backend) = backend {
@@ -2785,6 +3322,7 @@ mod tests {
             parse(&[]),
             Ok(Command::Serve {
                 listen: default,
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Auto,
                 tokenizer_dir: None,
                 engine: None
@@ -2794,6 +3332,7 @@ mod tests {
             parse(&["--edge-threads", "3", "--listen", "0.0.0.0:9000"]),
             Ok(Command::Serve {
                 listen: "0.0.0.0:9000".parse().unwrap(),
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Fixed(3),
                 tokenizer_dir: None,
                 engine: None
@@ -2803,6 +3342,7 @@ mod tests {
             parse(&["--tokenizer-dir", "/m/q"]),
             Ok(Command::Serve {
                 listen: default,
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Auto,
                 tokenizer_dir: Some("/m/q".into()),
                 engine: None
@@ -3585,9 +4125,14 @@ mod tests {
                 "/r",
                 "--api-key-env",
                 "MODEL_KEY",
+                "--unauthenticated-listen",
             ]),
             Ok(Command::Relay(RelayArgs {
                 listen: "127.0.0.1:4800".parse().unwrap(),
+                auth: AuthArgs {
+                    unauthenticated_listen: true,
+                    ..AuthArgs::default()
+                },
                 edge_threads: EdgeThreads::Auto,
                 source: RelaySource::Live {
                     url: UpstreamUrl {
@@ -3622,6 +4167,7 @@ mod tests {
             ]),
             Ok(Command::Relay(RelayArgs {
                 listen: "127.0.0.1:0".parse().unwrap(),
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Fixed(2),
                 source: RelaySource::Replay("/old".into()),
                 model: "m-1".into(),
@@ -3701,7 +4247,7 @@ mod tests {
             ),
             (
                 vec!["relay", "--upstream-url", "http://h:99999"],
-                "--upstream-url http://h:99999: port 99999 is not a number from 0 to 65535",
+                "--upstream-url (not shown): what follows the host's colon is no port, a number from 0 to 65535",
             ),
             (
                 vec!["relay", "--replay", "/old", "--timeout-seconds", "5"],
@@ -3739,6 +4285,269 @@ mod tests {
         ] {
             assert_eq!(parse(&args), Err(message.to_string()), "{args:?}");
         }
+    }
+
+    /// The smallest relay the parser takes.
+    const RELAY: [&str; 9] = [
+        "relay",
+        "--upstream-url",
+        "http://127.0.0.1:9",
+        "--upstream-model",
+        "m",
+        "--context-window",
+        "8",
+        "--run-dir",
+        "/r",
+    ];
+
+    fn auth_of(args: &[&str]) -> Result<AuthArgs, String> {
+        match parse(args)? {
+            Command::Serve { auth, .. } | Command::Relay(RelayArgs { auth, .. }) => Ok(auth),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn auth_flags_parse_alike_on_serve_and_on_relay() {
+        let long = "x".repeat(40);
+        for base in [&[][..], &RELAY] {
+            let with = |more: &[&str]| auth_of(&[base, more].concat());
+            assert_eq!(with(&[]), Ok(AuthArgs::default()));
+            assert_eq!(
+                with(&["--auth-token-env", "OM_TOKEN", "--auth-log", "/a.log"]),
+                Ok(AuthArgs {
+                    token_env: Some("OM_TOKEN".into()),
+                    log: Some("/a.log".into()),
+                    unauthenticated_listen: false,
+                    hosts: Default::default(),
+                })
+            );
+            // A log alone records an open server; the waiver stands alone.
+            assert_eq!(
+                with(&["--unauthenticated-listen", "--auth-log", "/a.log"]),
+                Ok(AuthArgs {
+                    token_env: None,
+                    log: Some("/a.log".into()),
+                    unauthenticated_listen: true,
+                    hosts: Default::default(),
+                })
+            );
+            // A host name is taken on both commands, any number of times.
+            let mut hosts = om_server::origin::HostPolicy::local();
+            hosts.allow("a.example").unwrap();
+            hosts.allow("b.example").unwrap();
+            assert_eq!(
+                with(&["--allow-host", "a.example", "--allow-host", "B.example"]),
+                Ok(AuthArgs {
+                    hosts,
+                    ..AuthArgs::default()
+                })
+            );
+            for (more, words) in [
+                (&["--auth-token-env", "T"][..], "needs --auth-log FILE"),
+                (
+                    &[
+                        "--unauthenticated-listen",
+                        "--auth-log",
+                        "/a",
+                        "--auth-token-env",
+                        "T",
+                    ],
+                    "were both given",
+                ),
+                (&["--auth-log"], "--auth-log needs a file"),
+                (&["--auth-token-env"], "--auth-token-env needs the NAME"),
+                (&["--auth-token"], "unknown argument --auth-token"),
+                (
+                    &["--auth-token-env=s3cret"],
+                    "unknown argument --auth-token-env",
+                ),
+            ] {
+                let e = with(more).unwrap_err();
+                assert!(e.contains(words), "{more:?}: {e}");
+                assert!(!e.contains("s3cret"), "{e}");
+            }
+            // A value that is a token and not a name is not repeated.
+            for value in ["sk-live.abc/123", "", "9LIVES", "a b", "\u{e9}", "A=B"] {
+                let e = with(&["--auth-token-env", value, "--auth-log", "/a"]).unwrap_err();
+                assert!(e.contains("never the key itself"), "{value:?}: {e}");
+                assert!(value.is_empty() || !e.contains(value), "{value:?}: {e}");
+            }
+            assert!(with(&["--auth-token-env", &long, "--auth-log", "/a"]).is_ok());
+        }
+        let inside = [&RELAY[..], &["--auth-log", "/r/auth.log"]].concat();
+        let e = parse(&inside).unwrap_err();
+        assert!(e.contains("inside --run-dir /r"), "{e}");
+        let e = parse(&["--auth-log", "/r/a", "--run-dir", "/r"]).unwrap_err();
+        assert!(e.contains("inside --run-dir /r"), "{e}");
+    }
+
+    /// `relay-load` starts an engine and listens on nothing: a flag on who
+    /// may ask it would be read and do nothing.
+    #[test]
+    fn relay_load_takes_no_flag_on_who_may_ask() {
+        const LOAD: [&str; 10] = [
+            "relay-load",
+            "/record",
+            "--engine",
+            "reference",
+            "--model",
+            "/m",
+            "--run-dir",
+            "/r",
+            "--tokenizer-dir",
+            "/m",
+        ];
+        assert!(matches!(parse(&LOAD), Ok(Command::RelayLoad { .. })));
+        for more in [
+            &["--auth-token-env", "T", "--auth-log", "/a"][..],
+            &["--unauthenticated-listen"],
+            &["--allow-host", "a.example"],
+        ] {
+            let e = parse(&[&LOAD[..], more].concat()).unwrap_err();
+            assert!(e.contains("listens on nothing"), "{more:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn auth_token_and_upstream_key_are_two_variables() {
+        let with = |token: &str| {
+            let more = ["--api-key-env", "KEY", "--auth-log", "/a"];
+            parse(&[&RELAY[..], &more, &["--auth-token-env", token]].concat())
+        };
+        assert!(with("TOKEN").is_ok());
+        let e = with("KEY").unwrap_err();
+        assert!(e.contains("name the same variable"), "{e}");
+    }
+
+    /// Packet HARDEN-1, gap G6: the listen address is the default one,
+    /// loopback, in every case.
+    #[test]
+    fn a_relay_that_holds_a_key_asks_for_a_token_or_says_that_it_does_not() {
+        let with = |more: &[&str]| parse(&[&RELAY[..], more].concat());
+        let e = with(&["--api-key-env", "KEY"]).unwrap_err();
+        for words in [
+            "--api-key-env",
+            "an agent's command included",
+            "--auth-token-env NAME with --auth-log FILE",
+            "om-loop sends that token with its own --api-key-env NAME",
+            "--unauthenticated-listen",
+        ] {
+            assert!(e.contains(words), "{words}: {e}");
+        }
+        // A log alone records that everyone was served: not a token.
+        let e = with(&["--api-key-env", "KEY", "--auth-log", "/a"]).unwrap_err();
+        assert!(e.contains("no token is asked for"), "{e}");
+        for held in [
+            &["--api-key-env", "KEY", "--unauthenticated-listen"][..],
+            &[
+                "--api-key-env",
+                "KEY",
+                "--auth-token-env",
+                "TOKEN",
+                "--auth-log",
+                "/a",
+            ],
+            // With no key there is nothing to spend.
+            &[],
+        ] {
+            assert!(with(held).is_ok(), "{held:?}");
+        }
+        // A replay with a key is refused for what it is, not for this.
+        let e = parse(&["relay", "--replay", "x", "--api-key-env", "K"]).unwrap_err();
+        assert!(e.contains("a replay calls nothing"), "{e}");
+    }
+
+    #[test]
+    fn auth_listens_to_other_machines_only_with_a_token_or_by_name() {
+        for (listen, loopback) in [
+            ("127.0.0.1:4800", true),
+            ("127.9.9.9:1", true),
+            ("[::1]:4800", true),
+            ("0.0.0.0:4800", false),
+            ("[::]:4800", false),
+            ("192.168.1.20:4800", false),
+            ("[::ffff:192.168.1.20]:4800", false),
+        ] {
+            let at: SocketAddr = listen.parse().unwrap();
+            assert_eq!(check_listen(at, true, false), Ok(()), "{listen}");
+            assert_eq!(check_listen(at, false, true), Ok(()), "{listen}");
+            let bare = check_listen(at, false, false);
+            assert_eq!(bare.is_ok(), loopback, "{listen}");
+            if let Err(e) = bare {
+                for words in [
+                    listen,
+                    "upstream key",
+                    "--auth-token-env NAME with --auth-log FILE",
+                    "--unauthenticated-listen",
+                ] {
+                    assert!(e.contains(words), "{words}: {e}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn auth_verify_parses_and_says_what_is_missing() {
+        assert_eq!(
+            parse(&["auth-verify", "/a.log"]),
+            Ok(Command::AuthVerify {
+                log: "/a.log".into(),
+                token_env: None,
+                head: Head::Beside
+            })
+        );
+        let head = "ab".repeat(32);
+        assert_eq!(
+            parse(&[
+                "auth-verify",
+                "--auth-token-env",
+                "T",
+                "/a.log",
+                "--head",
+                &head
+            ]),
+            Ok(Command::AuthVerify {
+                log: "/a.log".into(),
+                token_env: Some("T".into()),
+                head: Head::Given(Digest32([0xab; 32]))
+            })
+        );
+        for (args, words) in [
+            (&["auth-verify"][..], "auth-verify needs FILE"),
+            (&["auth-verify", "/a", "/b"], "a second FILE"),
+            (&["auth-verify", "/a", "--fast"], "unknown argument --fast"),
+            (&["auth-verify", "/a", "--head"], "--head needs 64"),
+            (&["auth-verify", "/a", "--head", "abc"], "--head: "),
+            (
+                &["auth-verify", "/a", "--auth-token-env", "a.b"],
+                "never the",
+            ),
+        ] {
+            let e = parse(args).unwrap_err();
+            assert!(e.contains(words), "{args:?}: {e}");
+        }
+        let alone = parse(&["auth-verify", "/a", "--without-head"]);
+        assert!(matches!(
+            alone,
+            Ok(Command::AuthVerify {
+                head: Head::Unchecked,
+                ..
+            })
+        ));
+        // R15, finding 2: a key given in the wrong place.
+        let key = "a3f0a3f0a3f0a3f0a3f0a3f0a3f0a3f0";
+        let glued = format!("--auth-token-env={key}");
+        for args in [
+            &["auth-verify", "/a", key][..],
+            &["auth-verify", "/a", &glued],
+            &["auth-verify", "/a", "--head", key],
+        ] {
+            let e = parse(args).unwrap_err();
+            assert!(!e.contains(key), "{e}");
+        }
+        let e = auth_verify(Path::new("/a"), Some(key), Head::Beside).unwrap_err();
+        assert!(!e.contains(key) && e.contains("no variable"), "{e}");
     }
 
     #[test]
@@ -3782,5 +4591,235 @@ mod tests {
             parse(&["--restore-points", "/points"]),
             Err("--restore-points belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".to_string())
         );
+    }
+
+    /// Third review, finding R3-6: the other direction. A run directory
+    /// inside the folder of restore points is refused by the parser, on
+    /// both engines. Control: the two folders side by side are taken, also
+    /// when one name begins with the other's letters.
+    #[test]
+    fn the_run_dir_never_sits_inside_the_restore_points() {
+        for engine in ["reference", "mlx"] {
+            let with = |run_dir: &str, points: &str| {
+                parse(&[
+                    "--engine",
+                    engine,
+                    "--model",
+                    "/m",
+                    "--run-dir",
+                    run_dir,
+                    "--restore-points",
+                    points,
+                ])
+            };
+            for inside in ["/points/run", "/points/a/run", "/points/run/"] {
+                assert_eq!(
+                    with(inside, "/points").map(|_| ()),
+                    Err(format!(
+                        "--run-dir {inside}: inside --restore-points /points; the folder of restore points holds only restore points"
+                    )),
+                    "{engine}"
+                );
+            }
+            for (run_dir, points) in [("/a/run", "/a/points"), ("/points-run", "/points")] {
+                let Ok(Command::Serve {
+                    engine: Some(args), ..
+                }) = with(run_dir, points)
+                else {
+                    panic!("--engine {engine}: {run_dir} beside {points} was not taken");
+                };
+                assert_eq!(args.run_dir, PathBuf::from(run_dir), "{engine}");
+            }
+        }
+    }
+
+    /// Fourth review, finding S4-4, the empty value. An empty `--run-dir`
+    /// or `--restore-points` is refused as empty, by its flag. Every name
+    /// begins with the empty name, so `--restore-points ""` was refused as
+    /// "--run-dir /r: inside --restore-points ;" and `--run-dir ""` the
+    /// other way round, and with a sign-in log as "--auth-log /a.log: inside
+    /// --run-dir ;". Control: the same flags with a name are taken.
+    #[test]
+    fn an_empty_run_dir_or_restore_points_is_refused_as_empty() {
+        let no_run_dir =
+            "--run-dir: its value is empty; name the directory the run record is written into, \
+             new or empty";
+        let no_points =
+            "--restore-points: its value is empty; name the directory the restore points are \
+             kept in";
+        for engine in ["reference", "mlx"] {
+            let with = |more: &[&str]| {
+                parse(&[&["--engine", engine, "--model", "/m"], more].concat()).map(|_| ())
+            };
+            for (more, said) in [
+                (&["--run-dir", "", "--restore-points", "/p"][..], no_run_dir),
+                (&["--run-dir", "/r", "--restore-points", ""], no_points),
+                (&["--restore-points", "", "--run-dir", "/r"], no_points),
+                (&["--run-dir", ""], no_run_dir),
+                (&["--auth-log", "/a.log", "--run-dir", ""], no_run_dir),
+            ] {
+                assert_eq!(with(more), Err(said.to_string()), "{engine}: {more:?}");
+            }
+            for more in [
+                &["--run-dir", "/r", "--restore-points", "/p"][..],
+                &["--run-dir", "/r"],
+                &["--auth-log", "/a.log", "--run-dir", "/r"],
+            ] {
+                assert_eq!(with(more), Ok(()), "{engine}: {more:?}");
+            }
+        }
+    }
+
+    /// Fourth review, finding S4-4, the names. The run directory and the
+    /// folder of restore points are held apart however they are spelled:
+    /// with `./` before a name, with a doubled or trailing separator, and
+    /// with one name relative and the other the same place given absolute
+    /// (this test's current directory). Each pair is refused both ways
+    /// round, in the names as they were given. Compared as written, every
+    /// pair here passed but the one that differs only by a doubled and a
+    /// trailing separator and a `.` after the first part, which a comparison
+    /// by parts never told apart. Control: two folders side by side, spelled in the
+    /// same ways, are taken. The usage text says what is not resolved.
+    #[test]
+    fn the_run_dir_and_the_restore_points_are_held_apart_however_they_are_spelled() {
+        let here = std::env::current_dir().unwrap();
+        let abs = |name: &str| here.join(name).to_str().unwrap().to_string();
+        let (abs_p, abs_p_in) = (abs("p"), abs("p/in"));
+        // (the folder inside, the folder it is in)
+        let inside: [(&str, &str); 5] = [
+            ("p/in", "./p"),
+            ("./p/in", "p"),
+            ("p/in", &abs_p),
+            (&abs_p_in, "p"),
+            ("p//in/", "p/."),
+        ];
+        let (abs_run, abs_points) = (abs("run"), abs("points"));
+        // (the run directory, the folder of restore points)
+        let beside: [(&str, &str); 5] = [
+            ("p/run", "./p/points"),
+            ("./p/run", "p/points"),
+            ("run", &abs_points),
+            (&abs_run, "points"),
+            ("p-run", "./p"),
+        ];
+        for engine in ["reference", "mlx"] {
+            let with = |run_dir: &str, points: &str| {
+                parse(&[
+                    "--engine",
+                    engine,
+                    "--model",
+                    "/m",
+                    "--run-dir",
+                    run_dir,
+                    "--restore-points",
+                    points,
+                ])
+            };
+            for (inner, outer) in inside {
+                // The folder of restore points inside the run directory.
+                assert_eq!(
+                    with(outer, inner).map(|_| ()),
+                    Err(format!(
+                        "--restore-points {inner}: inside --run-dir {outer}; the run record's directory holds only the record"
+                    )),
+                    "{engine}"
+                );
+                // The run directory inside the folder of restore points.
+                assert_eq!(
+                    with(inner, outer).map(|_| ()),
+                    Err(format!(
+                        "--run-dir {inner}: inside --restore-points {outer}; the folder of restore points holds only restore points"
+                    )),
+                    "{engine}"
+                );
+            }
+            // One folder under two spellings is the first of the two
+            // refusals, as it is under one spelling.
+            for (run_dir, points) in [("./p", "p"), ("p", &abs_p), ("p", "p")] {
+                assert_eq!(
+                    with(run_dir, points).map(|_| ()),
+                    Err(format!(
+                        "--restore-points {points}: inside --run-dir {run_dir}; the run record's directory holds only the record"
+                    )),
+                    "{engine}"
+                );
+            }
+            for (run_dir, points) in beside {
+                let Ok(Command::Serve {
+                    engine: Some(args), ..
+                }) = with(run_dir, points)
+                else {
+                    panic!("--engine {engine}: {run_dir} beside {points} was not taken");
+                };
+                assert_eq!(args.run_dir, PathBuf::from(run_dir), "{engine}");
+            }
+        }
+        let text = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains(
+                "nor --run-dir inside DIR (the two names are compared made absolute from the \
+                 current directory; `..` and links are not resolved)."
+            ),
+            "{text}"
+        );
+    }
+
+    /// Fourth review, finding S4-4: a relative name is placed by the
+    /// current directory, and when that cannot be read the name is refused
+    /// by its flag, with the system's error and what to give. Control: two
+    /// absolute names need no current directory and are compared as they
+    /// are, refused or taken.
+    #[test]
+    fn a_relative_folder_name_needs_a_current_directory_that_can_be_read() {
+        let gone = || Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        let why = std::io::Error::from(std::io::ErrorKind::NotFound).to_string();
+        let said = |flag: &str, name: &str| {
+            Err(format!(
+                "{flag} {name}: a relative name, and the current directory cannot be read \
+                 ({why}), so it cannot be told whether one folder is inside the other; give an \
+                 absolute name"
+            ))
+        };
+        let apart = |run_dir: &str, points: &str| {
+            folders_apart(Path::new(run_dir), Path::new(points), gone())
+        };
+        assert_eq!(apart("p/run", "/points"), said("--run-dir", "p/run"));
+        assert_eq!(apart("/r", "points"), said("--restore-points", "points"));
+        assert_eq!(apart("run", "points"), said("--run-dir", "run"));
+        assert_eq!(apart("/r", "/points"), Ok(()));
+        assert_eq!(
+            apart("/points/run", "/points"),
+            Err("--run-dir /points/run: inside --restore-points /points; the folder of restore points holds only restore points".to_string())
+        );
+        // With a current directory the same relative names are placed.
+        let at = |run_dir: &str, points: &str| {
+            folders_apart(
+                Path::new(run_dir),
+                Path::new(points),
+                Ok(PathBuf::from("/w")),
+            )
+        };
+        assert_eq!(at("p/run", "/points"), Ok(()));
+        assert_eq!(
+            at("p/run", "/w/p"),
+            Err("--run-dir p/run: inside --restore-points /w/p; the folder of restore points holds only restore points".to_string())
+        );
+    }
+
+    /// Third review, finding R3-4: the usage text of `--auth-log` gives the
+    /// advice the refusal gives. It said "give it mode 0600", and a file
+    /// that is given that mode is taken while an account that opened it
+    /// before still reads every decision: the reason for the refusal.
+    #[test]
+    fn auth_log_usage_gives_the_advice_of_the_refusal() {
+        let text = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains(
+                "is refused, not closed and taken: a mode closes a file only to those who open \
+                 it afterwards. Remove it, or name a file that is not there."
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("give it mode"), "{text}");
     }
 }
