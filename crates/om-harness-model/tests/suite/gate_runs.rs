@@ -18,9 +18,9 @@ use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const COMMIT: &str = "1111111111111111111111111111111111111111";
+pub(super) const COMMIT: &str = "1111111111111111111111111111111111111111";
 
-const TASK_A: &str = "MARKER-ALPHA: a() must return ten; the test command checks it.";
+pub(super) const TASK_A: &str = "MARKER-ALPHA: a() must return ten; the test command checks it.";
 const TASK_B: &str = "MARKER-BRAVO: b() must return twenty; the test command checks it.";
 
 /// A gate that passes when `file` holds `text` (grep exits 1 when it does
@@ -31,7 +31,7 @@ pub(super) fn gate_text(text: &str, file: &str) -> String {
     )
 }
 
-fn write(path: &Path, text: &str) {
+pub(super) fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
@@ -53,7 +53,7 @@ pub(super) fn attempt(id: &str, answers: u32) -> String {
     )
 }
 
-fn shell(id: &str, script: &str) -> String {
+pub(super) fn shell(id: &str, script: &str) -> String {
     call(id, "shell", serde_json::json!({ "script": script }))
 }
 
@@ -78,7 +78,7 @@ fn attempts(log: &LoopLog) -> Vec<GateResult> {
         .collect()
 }
 
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+pub(super) fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
     Command::new(recorder_path())
         .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
         .arg(out)

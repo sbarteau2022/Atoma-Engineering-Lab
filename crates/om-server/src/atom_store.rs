@@ -96,3 +96,56 @@ pub fn build(params: Params, atoms: &[ExportedAtom], edge: &TextEdge) -> Result<
         .map_err(|e| e.to_string())?;
     Store::build_named(params, &streams, pieces, names).map_err(|e| e.to_string())
 }
+
+pub use om_drive::recall_source::RecallSource;
+pub use om_torus::recall_store::{Rule, CARD_PARAMS};
+
+/// Packet CIRC-5: which stream (atom) each recalled draft the regulator
+/// admitted in a closed server run came from
+/// ([`om_drive::recall_source::recall_sources`]). The run directory is read
+/// against its own manifest. `replies` holds the tokens each request
+/// generated, in the order the run's input log submitted the requests; the
+/// run's receipts then check them, so a reply given to the wrong request is
+/// refused, never attributed. The caller holds the store the run served: a
+/// store whose reads are not the run's drafts is refused by name.
+pub fn sources(
+    run_dir: &Path,
+    store: &Store,
+    rule: Rule,
+    replies: &[Vec<u32>],
+) -> Result<Vec<RecallSource>, String> {
+    use om_drive::run::{FILE_INPUTS, FILE_MANIFEST, FILE_REGULATOR};
+    let read = |f: &str| {
+        std::fs::read(run_dir.join(f))
+            .map_err(|e| format!("{e} (file={})", run_dir.join(f).display()))
+    };
+    let manifest =
+        om_drive::RunManifest::decode(&read(FILE_MANIFEST)?).map_err(|e| e.to_string())?;
+    let reg = om_regulator::RegulatorLog::decode_verified(
+        &read(FILE_REGULATOR)?,
+        manifest.heads.regulator,
+    )
+    .map_err(|e| format!("{FILE_REGULATOR}: {e}"))?;
+    let inputs =
+        om_sched::log::InputLog::decode_verified(&read(FILE_INPUTS)?, manifest.heads.input)
+            .map_err(|e| format!("{FILE_INPUTS}: {e}"))?;
+    let ids: Vec<u64> = inputs
+        .receipts()
+        .iter()
+        .filter_map(|r| match &r.body().event {
+            om_sched::record::InputEvent::Submit(q)
+            | om_sched::record::InputEvent::SubmitTyped { request: q, .. } => Some(q.id),
+            _ => None,
+        })
+        .collect();
+    if ids.len() != replies.len() {
+        return Err(format!(
+            "{FILE_INPUTS}: the run submitted {} requests and {} replies were given",
+            ids.len(),
+            replies.len()
+        ));
+    }
+    let outputs = ids.into_iter().zip(replies.iter().cloned()).collect();
+    om_drive::recall_source::recall_sources(&reg, &inputs, store, rule, &outputs)
+        .map_err(|e| e.to_string())
+}

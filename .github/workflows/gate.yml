@@ -501,7 +501,16 @@ jobs:
       # om-mind's `surreal`): it must compile and lint; its behaviour is the
       # command test in om-mind's gates.
       - name: Clippy om-harness-model with the mind feature, warnings denied
-        run: cargo clippy -p om-harness-model --features mind --bins -- -D warnings
+        run: cargo clippy -p om-harness-model --features mind --bins --tests -- -D warnings
+
+      # Packet CIRC (ONE_MIND.md §8.4.52, gate G-CIRC-1): the tests that need
+      # the mind's engine. A run its gate passed enrols at close (CIRC-1), and
+      # the first circuit end to end (CIRC-5): run A mints, the export builds
+      # a named recall store, run B's lane R drafts from it, B's tokens equal
+      # the lane off, and each admitted draft is read back to run A.
+      - name: Test the first circuit with the mind feature
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
+        run: cargo test -p om-harness-model --features mind --test suite -- enrols_its_atoms circuit::
 
       # LIB-H and OBS-3: the hosted library client and the OTLP export, with
       # TLS (rustls, already in the lock through om-server's upstream-tls) and

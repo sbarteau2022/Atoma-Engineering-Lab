@@ -14,6 +14,8 @@
 mod common;
 
 mod call_check;
+#[cfg(feature = "mind")]
+mod circuit;
 mod code4_symbols;
 mod coord_runs;
 mod ctx1b_options;
