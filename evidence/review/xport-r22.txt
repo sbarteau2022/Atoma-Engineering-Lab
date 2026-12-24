@@ -849,3 +849,8 @@ ADDED 2026-12-23 BY THE COORDINATOR, after part 3 was run (evidence/xport/atlas/
          the card says.
   1.1    Stands, and was read as an end when it is a direction: 6.2 is taken further in
          ONE_MIND 3.4.2.1, with the two bound reports.
+  2.2    Settled from the locked sources, which the card had not opened: hyper 1.13.1
+         src/proto/h2/server.rs:40 sets the header list to 16 KiB and :41 the local-error resets
+         to 1,024; h2 0.4.21 src/codec/framed_read.rs:22 has 16 MiB as its own default, which is
+         what hyper-util's page repeats. The other defaults of 2.2 stand as printed. X-06 stays
+         as it is: the value is right and nobody here chose it.
