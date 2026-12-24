@@ -125,6 +125,9 @@ jobs:
       - name: README block editor tests
         run: python3 -I -B scripts/docs/tests/test_readme_block.py
 
+      - name: edge_table.py tests
+        run: python3 -I -B scripts/docs/tests/test_edge_table.py
+
       # PR-HAR-1 adapter: the tests that need no suite download and no network
       # (split vectors, the offer table, canonical JSON, the adapter log, the
       # Clopper-Pearson bound, the relay on loopback, the report). The
@@ -390,6 +393,44 @@ jobs:
 
       - name: Test om-harness-model with the edge feature
         run: cargo test -p om-harness-model --features edge
+
+  # Packet SYS (ONE_MIND.md §8.4.50, gate G-SYS-0, task SYS-6): the system gate. Every night, by
+  # hand, and on any change to a crate the gate enters through (the server, the harness, the seal)
+  # or to the scheduler and driver beneath them. scripts/ci/system_gate.sh prints a report leg by
+  # leg; the archived PR-HAR-1-API passes take hours on the CPU oracle and run only by hand
+  # (`system_gate.sh --archived`).
+  system:
+    name: system gate
+    needs: scope
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-server') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-seal') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-sched') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-drive')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the gate job.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      # The suite builds the om-server binary with --offline (see the memory job).
+      - name: Fetch every crate of the lock
+        run: cargo fetch --locked
+
+      - name: System gate
+        run: |
+          set -o pipefail
+          scripts/ci/system_gate.sh 2>&1 | tee system-gate.txt
+          { echo '## System gate'; echo '```'; sed -n '/== system gate report/,$p' system-gate.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # The persistent embedded mind's engine (SurrealDB 4.1.2 with SurrealKV,
   # ~345 packages) sits behind the non-default `surreal` feature of om-mind

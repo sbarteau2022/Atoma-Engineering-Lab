@@ -216,7 +216,7 @@ pub fn tool_template() -> Template {
         call_between: ",".into(),
         result_header: "<x>r".into(),
         result_lead: ":".into(),
-        result_open: "[r".into(),
+        result_open: "<x>[r".into(),
         result_close: "r]".into(),
         result_end: ";".into(),
     });

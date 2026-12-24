@@ -70,6 +70,9 @@ om-server = { path = "../om-server" }
 om-seal = { path = "../om-seal" }
 om-discover = { path = "../om-discover" }
 om-transduce = { path = "../om-transduce" }
+# Packet SYS: the system gate verifies the killed and the closed server runs
+# by replay (`verify_unclosed`, `verify_run`).
+om-drive = { path = "../om-drive" }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 
 # The harness command.

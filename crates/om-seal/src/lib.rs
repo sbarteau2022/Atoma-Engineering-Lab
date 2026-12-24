@@ -54,9 +54,15 @@
 //!   guessable for a known prompt. Fine inside the client's own run
 //!   directories; a seal that leaves that trust domain needs keyed digests
 //!   first (as the history crossing rule says).
-//! - **Closed runs only.** A server directory without `manifest.bin` (a run
-//!   still open, or one that died) is refused by name: its record is
-//!   checked with `om-server verify-run --unclosed`, not sealed.
+//! - **An unclosed run is sealed to its last checkpoint.** [`ServerRun::open`]
+//!   refuses a directory without `manifest.bin` by name; a run that died
+//!   (packet SYS, the system gate's crash leg) is opened with
+//!   [`ServerRun::open_unclosed`], which reads its logs up to the last whole
+//!   checkpoint (`om_drive::journal`) and stands that checkpoint's digest
+//!   where a closed run's manifest digest goes, marked `unclosed`. A call
+//!   whose admission lies past that checkpoint is refused by name: the
+//!   record of it died with the server. Its replay is checked by
+//!   `om-server verify-run --unclosed`, not here.
 
 use om_core::{CoreLog, Entry};
 use om_harness::agent::log::LoopLog;
@@ -97,6 +103,9 @@ pub struct SealedRecord {
     pub activation: Digest32,
     /// The digest of `manifest.bin`, which names every log's head.
     pub manifest: Digest32,
+    /// Packet SYS: the run did not close; `manifest` is the digest of its
+    /// last whole checkpoint (`om_drive::journal::Checkpoint::digest`).
+    pub unclosed: bool,
     pub edge_head: Digest32,
     pub edge_frames: u64,
 }
@@ -184,6 +193,7 @@ fn fields(b: &SealBody) -> Vec<(String, Vec<u8>)> {
         out.push((n("identity"), r.identity.0.to_vec()));
         out.push((n("activation"), r.activation.0.to_vec()));
         out.push((n("manifest"), r.manifest.0.to_vec()));
+        out.push((n("unclosed"), vec![if r.unclosed { 0x02 } else { 0x01 }]));
         out.push((n("edge_head"), r.edge_head.0.to_vec()));
         out.push((n("edge_frames"), r.edge_frames.to_le_bytes().to_vec()));
     }
@@ -272,6 +282,7 @@ impl Seal {
                 identity: r.digest("identity")?,
                 activation: r.digest("activation")?,
                 manifest: r.digest("manifest")?,
+                unclosed: r.tag("unclosed")?,
                 edge_head: r.digest("edge_head")?,
                 edge_frames: r.u64("edge_frames")?,
             });
@@ -412,7 +423,10 @@ pub struct ServerRun {
     pub dir: PathBuf,
     pub id: RecordId,
     pub edge: EdgeLog,
+    /// The run's manifest, or for an unclosed run its last checkpoint's.
     pub manifest: om_drive::RunManifest,
+    /// Packet SYS: the last whole checkpoint of a run that did not close.
+    pub unclosed: Option<om_drive::journal::Checkpoint>,
     pub core: CoreLog,
     pub inputs: InputLog,
 }
@@ -467,9 +481,94 @@ impl ServerRun {
             id,
             edge,
             manifest,
+            unclosed: None,
             core,
             inputs,
         })
+    }
+
+    /// Packet SYS. A server run that did not close (killed, or stopped on a
+    /// fault): its logs read up to the last whole checkpoint, each chain
+    /// checked against that checkpoint's heads. A closed run is refused: it
+    /// is opened with [`ServerRun::open`].
+    pub fn open_unclosed(dir: &Path) -> Result<ServerRun, OmError> {
+        use om_drive::run::{FILE_CORE, FILE_INPUTS, FILE_MANIFEST};
+        if dir.join(FILE_MANIFEST).exists() {
+            return Err(refuse(
+                "the server run closed: seal it with its manifest (`ServerRun::open`)",
+                format!("dir={}", dir.display()),
+            ));
+        }
+        let id = RecordId::read(dir)?;
+        let edge = read_edge_log(dir)?;
+        if edge.record != id.record {
+            return Err(refuse(
+                "edge.log names another record than record-id.bin",
+                format!(
+                    "dir={}, edge={}, record={}",
+                    dir.display(),
+                    edge.record,
+                    id.record
+                ),
+            ));
+        }
+        let found = om_drive::journal::read_checkpoints(dir)?;
+        let Some(last) = found.all.last().copied() else {
+            return Err(refuse(
+                "the unclosed server run has no whole checkpoint",
+                format!("dir={}, torn_bytes={}", dir.display(), found.torn_bytes),
+            ));
+        };
+        let manifest = last.manifest;
+        if manifest.identity != id.identity {
+            return Err(refuse(
+                "record-id.bin names another identity than the run's last checkpoint",
+                format!(
+                    "dir={}, record_id={}, checkpoint={}",
+                    dir.display(),
+                    id.identity,
+                    manifest.identity
+                ),
+            ));
+        }
+        // The log order of a checkpoint's lengths: inputs, decisions, core,
+        // regulator, forward (om_drive::journal).
+        let cut = |name: &str, k: usize| -> Result<Vec<u8>, OmError> {
+            let mut bytes = read(dir, name)?;
+            let len = usize::try_from(last.lengths[k]).unwrap_or(usize::MAX);
+            if bytes.len() < len {
+                return Err(refuse(
+                    "a log holds fewer bytes than the last checkpoint states",
+                    format!(
+                        "dir={}, file={name}, bytes={}, checkpoint={len}",
+                        dir.display(),
+                        bytes.len()
+                    ),
+                ));
+            }
+            bytes.truncate(len);
+            Ok(bytes)
+        };
+        let core = CoreLog::decode_verified_unclosed(&cut(FILE_CORE, 2)?, manifest.heads.core)?;
+        let inputs = InputLog::decode_verified(&cut(FILE_INPUTS, 0)?, manifest.heads.input)?;
+        Ok(ServerRun {
+            dir: dir.to_path_buf(),
+            id,
+            edge,
+            manifest,
+            unclosed: Some(last),
+            core,
+            inputs,
+        })
+    }
+
+    /// The digest the seal stands for this run's record: the manifest's, or
+    /// for an unclosed run its last checkpoint's.
+    pub fn record_digest(&self) -> Digest32 {
+        match &self.unclosed {
+            None => self.manifest.digest(),
+            Some(c) => c.digest(),
+        }
     }
 
     /// The prompt the scheduler admitted under `ticket`.
@@ -581,7 +680,8 @@ pub fn build(run: &LoopRun, servers: &[ServerRun]) -> Result<SealBody, OmError> 
             record: s.id.record,
             identity: s.id.identity,
             activation: s.id.activation,
-            manifest: s.manifest.digest(),
+            manifest: s.record_digest(),
+            unclosed: s.unclosed.is_some(),
             edge_head: s.edge.head(),
             edge_frames: s.edge.frames.len() as u64,
         })
@@ -649,11 +749,15 @@ pub fn build(run: &LoopRun, servers: &[ServerRun]) -> Result<SealBody, OmError> 
                 };
                 let transcript = next_transcript + i;
                 next_transcript = transcript + 1;
-                let prompt = s.admitted_prompt(*ticket).ok_or_else(|| {
-                    refuse(
+                let prompt = s.admitted_prompt(*ticket).ok_or_else(|| match &s.unclosed {
+                    None => refuse(
                         "the server's input log admitted no request under the call's ticket",
                         format!("{place}, ticket={ticket}"),
-                    )
+                    ),
+                    Some(c) => refuse(
+                        "the call was admitted past the last checkpoint of an unclosed server run: its record died with the server",
+                        format!("{place}, ticket={ticket}, dir={}, checkpoint={}", s.dir.display(), c.seq),
+                    ),
                 })?;
                 if prompt_digest(prompt) != frame.prompt
                     || prompt.len() as u32 != frame.prompt_tokens

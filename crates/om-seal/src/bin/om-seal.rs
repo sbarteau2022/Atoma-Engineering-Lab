@@ -5,10 +5,14 @@
 //! source file is carried.
 //!
 //! ```text
-//! om-seal seal   --loop DIR --server DIR... --out FILE
+//! om-seal seal   --loop DIR --server DIR... [--unclosed-server DIR...] --out FILE
 //! om-seal verify --seal FILE --loop DIR --server DIR... --require unsigned|signed
 //! om-seal steps  --seal FILE --loop DIR --server DIR... --turn N
 //! ```
+//!
+//! `--unclosed-server` names a server run that did not close (packet SYS):
+//! it is read to its last whole checkpoint. Servers are matched to calls by
+//! record id, so the order of the two lists does not matter.
 //!
 //! Exit 0 on success, 1 on a refusal (named on standard error), 2 on usage.
 
@@ -16,7 +20,7 @@ use om_seal::{build, steps, verify, LoopRun, Requirement, Seal, ServerRun};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-seal seal --loop DIR --server DIR... --out FILE\n       om-seal verify --seal FILE --loop DIR --server DIR... --require unsigned|signed\n       om-seal steps --seal FILE --loop DIR --server DIR... --turn N";
+const USAGE: &str = "usage: om-seal seal --loop DIR --server DIR... [--unclosed-server DIR...] --out FILE\n       om-seal verify --seal FILE --loop DIR --server DIR... --require unsigned|signed\n       om-seal steps --seal FILE --loop DIR --server DIR... --turn N";
 
 #[derive(Default)]
 struct Args {
@@ -24,6 +28,7 @@ struct Args {
     out: Option<PathBuf>,
     loop_dir: Option<PathBuf>,
     servers: Vec<PathBuf>,
+    unclosed: Vec<PathBuf>,
     require: Option<Requirement>,
     turn: Option<u32>,
 }
@@ -38,6 +43,7 @@ fn parse(rest: &[String]) -> Result<Args, String> {
             "--out" => a.out = Some(val()?.into()),
             "--loop" => a.loop_dir = Some(val()?.into()),
             "--server" => a.servers.push(val()?.into()),
+            "--unclosed-server" => a.unclosed.push(val()?.into()),
             "--require" => {
                 a.require = Some(match val()?.as_str() {
                     "unsigned" => Requirement::Unsigned,
@@ -60,8 +66,8 @@ fn parse(rest: &[String]) -> Result<Args, String> {
 
 fn run(cmd: &str, a: Args) -> Result<(), String> {
     let loop_dir = a.loop_dir.ok_or("--loop is required")?;
-    if a.servers.is_empty() {
-        return Err("at least one --server is required".into());
+    if a.servers.is_empty() && a.unclosed.is_empty() {
+        return Err("at least one --server or --unclosed-server is required".into());
     }
     let e = |x: om_ir::OmError| x.to_string();
     let run = LoopRun::open(&loop_dir).map_err(e)?;
@@ -69,6 +75,7 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
         .servers
         .iter()
         .map(|d| ServerRun::open(d))
+        .chain(a.unclosed.iter().map(|d| ServerRun::open_unclosed(d)))
         .collect::<Result<Vec<_>, _>>()
         .map_err(e)?;
     match cmd {

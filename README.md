@@ -35,6 +35,18 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Regulator | Receipts and replay built; shadow mode; drift estimator is a named hole. Learning from history, counted in replay (not served): learning within a run drafts better than history withheld in 5 of 8 cells (0.3 to 2.9% fewer steps per token, none worse); a seed carried across runs adds nothing; a curve fitted once beats it. | regulator-R15, R-053 |
 | Persistent embedded mind | Built, empty: embedded SurrealDB copy cloned bucket by bucket from a home, a bad bucket refused by name, cold start with no server, withdrawal that syncs, reads served from memory. Cloud CPU: 100,000 atoms mint in 218 s and reopen in 1.06 s. Nothing minted yet. | ONE_MIND §3.5.4 |
 
+<!-- edge-table:begin -->
+The five edges between the engine and the harness, and what closes each (generated from [edges.toml](evidence/system/edges.toml) by `scripts/docs/edge_table.py`).
+
+| Edge | Connects | Closed by | State | Receipts |
+|---|---|---|---|---|
+| 1 | Loop log and the server's run logs | Run seal | Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. Signing and the step-timing projection (SEAL-5) are owed. | [seal_e2e.rs](crates/om-harness-model/tests/suite/seal_e2e.rs) |
+| 2 | Agent loop to step loop | System gate | Built on the reference oracle (proves the path, not a model): recorded sessions served by our engine with replies forced; `om-loop --seal` against a server process killed mid-request, restarted, every log replayed, four planted faults refused. Nightly in CI. Not run: two-slice `dispatch --coord`; the M1 leg (held, no-Mac order). | [relay_load.rs](crates/om-server/tests/relay_load.rs), [system_gate.rs](crates/om-harness-model/tests/suite/system_gate.rs) |
+| 3 | Regulator to agent loop | One governor | Not built: the trace's regulator slot is always empty. | none yet |
+| 4 | Finished run to mind to a later step | First circuit | Not built: each part exists; hand steps sit between them. | none yet |
+| 5 | App and site to the agent loop | Typed edge | Not built: no route and no generated type. | none yet |
+<!-- edge-table:end -->
+
 Full ledger: ONE_MIND §9. Preregistrations: §6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
 <!-- /block:status -->
 

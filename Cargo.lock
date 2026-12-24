@@ -3665,6 +3665,7 @@ dependencies = [
  "om-code",
  "om-coord",
  "om-discover",
+ "om-drive",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
