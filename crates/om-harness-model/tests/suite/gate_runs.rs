@@ -9,7 +9,9 @@
 //! file below is written by the test.
 
 use super::common::*;
-use super::dispatch::{code, s, shown, RoutedPeer, ALPHA, A_SCRIPT, BRAVO, B_SCRIPT};
+use super::dispatch::{
+    code, files_under, s, shown, swap, RoutedPeer, ALPHA, A_SCRIPT, BRAVO, B_SCRIPT,
+};
 use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
 use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
 use om_harness_model::dispatch::digest_from_hex;
@@ -817,6 +819,78 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
     for run in ["C0-off/t1", "C0-off/t2"] {
         assert_eq!(mode_of(&out.join(run)), 0o700, "{run}");
     }
+
+    // One directory lower, the cell's: the next run's folder was refused
+    // under it, and the arms run ended with no results. The last run's
+    // command opens it as well, for the end check to close.
+    let dir = TempDir::new("gate-arms-777-cell");
+    let out = dir.path().join("out");
+    let cell = out.join("C0-off");
+    let [first, last] =
+        [A_SCRIPT, B_SCRIPT].map(|script| format!("chmod 777 {} && {script}", s(&cell)));
+    let o = arms_of_two(dir.path(), "C0-off", &first, &last, &[]);
+    assert_eq!(code(&o), code(&control), "{}", shown(&o));
+    let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
+    assert_eq!(table(&text), table(&control_text), "{text}");
+    let both_exits: Vec<String> = (runs(&control_text).iter())
+        .map(|l| l.replace(" exit=0 ", " exit=1 "))
+        .collect();
+    assert_eq!(runs(&text), both_exits, "{text}");
+    let folders = lines_with(&text, "run-folder");
+    assert!(
+        folders.len() == 4
+            && folders[0].starts_with("run-folder of C0-off/t1: closed to other accounts")
+            && folders[1].starts_with("run-folder of C0-off/t2: closed to other accounts"),
+        "{text}"
+    );
+    let of_the_cell = |line: &str| line.replace("run-folder:", "run-folder of C0-off:");
+    assert_eq!(
+        folders[2..],
+        [
+            of_the_cell(CLOSED_BEFORE_A_RUN),
+            of_the_cell(CLOSED_AT_THE_END)
+        ],
+        "{text}"
+    );
+    assert_eq!([mode_of(&out), mode_of(&cell)], [0o700; 2]);
+
+    // The directory above the arms folder, opened by the last run: the
+    // folder's name is not safe to use at the end. The results stand in it,
+    // and the error says that it is closed (it said that it was not).
+    let dir = TempDir::new("gate-arms-777-above");
+    let out = dir.path().join("out");
+    let last = format!("chmod 777 {} && {B_SCRIPT}", s(dir.path()));
+    let o = arms_of_two(dir.path(), "C0-off", A_SCRIPT, &last, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
+    assert_eq!(table(&text), table(&control_text), "{text}");
+    let lost =
+        "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: ";
+    assert_eq!(lines_with(&text, lost).len(), 1, "{text}");
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        err.contains("om-loop arms: the folder of the arms run is closed to other accounts, but its name is not safe to use (see results.txt): ")
+            && !err.contains("is not closed"),
+        "{err}"
+    );
+    assert_eq!((mode_of(dir.path()), mode_of(&out)), (0o777, 0o700));
+
+    // Moved away by the last run, with another directory put at its name: the
+    // results go with the folder, and nothing into the other one.
+    let dir = TempDir::new("gate-arms-moved");
+    let (out, away) = (dir.path().join("out"), dir.path().join("away"));
+    let grant = ["--shell-write", s(dir.path())];
+    let o = arms_of_two(dir.path(), "C0-off", A_SCRIPT, &swap(&out, &away), &grant);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let text = std::fs::read_to_string(away.join("results.txt")).unwrap();
+    assert_eq!(lines_with(&text, lost).len(), 1, "{text}");
+    assert_eq!(
+        files_under(&out),
+        Vec::<std::path::PathBuf>::new(),
+        "{}",
+        shown(&o)
+    );
+    assert_eq!([mode_of(&out), mode_of(&away)], [0o700; 2]);
 }
 
 /// The end check's line for a folder a command had opened, as a command

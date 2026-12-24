@@ -1893,6 +1893,100 @@ fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_n
     );
 }
 
+/// The last child's command opens the directory above the dispatch's folder
+/// to every account, so the folder's name is not safe to use when the
+/// children have ended. The dispatch goes on by the way it holds: its record
+/// and its summary stand and verify, and its error says that the folder is
+/// closed (it said that it was not). `coord_runs` holds the same case with a
+/// coordinator, whose files take the same way.
+#[test]
+fn a_dispatch_whose_folder_s_name_is_lost_keeps_its_record_and_says_what_was_lost() {
+    let dir = TempDir::new("dispatch-name-lost");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let above = dir.path().join("above");
+    std::fs::create_dir(&above).unwrap();
+    let out = above.join("out");
+    let last = format!("chmod 777 {} && {B_SCRIPT}", s(&above));
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&last))]);
+    let tpl = two_packets_v2(dir.path(), "two.template", &peer.base(), &[]);
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
+    says_the_dispatch_s_name_is_lost(&above, &out, &o);
+    verify(&out).unwrap();
+
+    // The last child's command moves the folder away and puts another at its
+    // name: the record goes with the folder, and nothing into the other one.
+    let (out, away) = (above.join("moved"), above.join("away"));
+    let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&swap(&out, &away)))]);
+    let grant = ["--shell-write", s(&above)];
+    set_mode(&above, 0o700);
+    let tpl = two_packets_v2(dir.path(), "moved.template", &peer.base(), &grant);
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
+    let txt = says_the_dispatch_was_moved(&out, &away, &o);
+    assert!(txt.contains("\nslice packet-a: ok "), "{txt}");
+    verify(&away).unwrap();
+}
+
+/// A command that moves `out` away and makes another directory at its name.
+pub(super) fn swap(out: &Path, away: &Path) -> String {
+    format!("mv {0} {1} && mkdir -m 700 {0}", s(out), s(away))
+}
+
+pub(super) fn set_mode(dir: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Every file under `dir`. Directories are not listed: the look at a run's
+/// folder makes one again, empty and closed, where nothing stands at its name.
+pub(super) fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let path = e.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_under(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// What a dispatch leaves whose folder was moved from `out` to `away`; gives
+/// its summary.
+pub(super) fn says_the_dispatch_was_moved(out: &Path, away: &Path, o: &Output) -> String {
+    assert!(matches!(code(o), 1 | 3), "{}", shown(o));
+    let txt = std::fs::read_to_string(away.join("dispatch.txt"))
+        .unwrap_or_else(|e| panic!("{e}: {}", shown(o)));
+    assert!(
+        txt.contains("the name holds another directory than the one this process was given"),
+        "{txt}"
+    );
+    assert_eq!(files_under(out), Vec::<PathBuf>::new(), "{}", shown(o));
+    assert_eq!([mode_of(out), mode_of(away)], [0o700; 2]);
+    txt
+}
+
+/// What such a dispatch leaves: its exit code, the modes, the one line of
+/// its summary and the error.
+pub(super) fn says_the_dispatch_s_name_is_lost(above: &Path, out: &Path, o: &Output) {
+    assert_eq!(code(o), 1, "{}", shown(o));
+    assert_eq!((mode_of(above), mode_of(out)), (0o777, 0o700));
+    let txt = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+    let folder = lines_with(&txt, "run-folder:");
+    assert!(
+        folder.len() == 1
+            && folder[0].starts_with("run-folder: closed to other accounts (mode 0700), but its name is not safe to use: "),
+        "{txt}"
+    );
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        err.contains("om-loop dispatch: the dispatch's folder is closed to other accounts, but its name is not safe to use (see dispatch.txt): ")
+            && !err.contains("is not closed"),
+        "{err}"
+    );
+}
+
 /// Finding H4-1, the way out after the end check. The last child's command
 /// opens the dispatch's folder and makes a directory at the name of the
 /// summary (the template grants it the folder to write). The end check

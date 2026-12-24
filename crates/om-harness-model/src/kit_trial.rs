@@ -625,19 +625,19 @@ fn trial_in(
     // command can open it; a jail does not govern a mode). Finding H4-1:
     // the lines kept when OUT was closed before a run stand before the end
     // check's line.
-    let (own_lines, not_closed) = folder.at_the_end();
+    let (own_lines, unkept) = folder.at_the_end();
     text.push_str(&reach);
     text.push_str(folder.children());
     text.push_str(&own_lines);
     // The receipt is read back by the same rules `kit verify` uses.
     let read = parse_receipt(&text)?;
     debug_assert_eq!(read.verdict, v);
-    write_durable(&out.join("trial.txt"), text.as_bytes())?;
+    write_durable(&folder.way()?.join("trial.txt"), text.as_bytes())?;
     folder.recorded();
-    if let Some(why) = not_closed {
+    if let Some(unkept) = unkept {
         return Err(format!(
-            "the trial's folder is not closed to other accounts: {why}; the receipt is at {} and is not recorded",
-            out.join("trial.txt").display()
+            "{}; the receipt is in that folder and is not recorded in the kit",
+            unkept.error("the trial's folder", "trial.txt")
         ));
     }
     let d = sha256(text.as_bytes());

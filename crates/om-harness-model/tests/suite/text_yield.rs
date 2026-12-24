@@ -35,6 +35,25 @@ pub(super) fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> O
         .expect("om-loop did not start")
 }
 
+/// [`om_loop`] with variables of its own in the program's environment.
+fn om_loop_with_env(
+    peer: &Peer,
+    out: &Path,
+    task: &Path,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> Output {
+    Command::new(recorder_path())
+        .envs(env.iter().copied())
+        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+        .arg(out)
+        .args(["--context-window", "8192", "--tokens-unlimited"])
+        .args(extra)
+        .arg(task)
+        .output()
+        .expect("om-loop did not start")
+}
+
 pub(super) fn ok(result: &Output) {
     assert!(
         result.status.success(),
@@ -477,10 +496,13 @@ fn a_turn_tool_answer_outside_the_contract_fails_the_source() {
 #[test]
 fn the_server_arguments_and_environment_reach_the_child_and_are_bound() {
     let server = server();
+    let dir = TempDir::new("mcp-args");
+    let task = task_file(&dir);
+    let ran = std::cell::Cell::new(0);
     let run = |extra: &[&str], tool: &str| -> (String, String, LoopPlan) {
         let peer = Peer::start(&[&format!("call\tm1\t{tool}\t{{}}"), "finish-call"]);
-        let dir = TempDir::new("mcp-args");
-        let task = task_file(&dir);
+        // One path for every run: it is in the server's identity, and the
+        // options alone are to make the executors differ.
         let out = dir.path().join("run");
         let mut flags = vec![
             "--mcp-server",
@@ -494,7 +516,10 @@ fn the_server_arguments_and_environment_reach_the_child_and_are_bound() {
         ok(&om_loop(&peer, &out, &task, &flags));
         let shown = String::from_utf8(peer.request_body(2)).unwrap();
         let (plan, _) = read_run(&out);
-        (shown, run_txt(&out), plan)
+        let text = run_txt(&out);
+        std::fs::rename(&out, dir.path().join(format!("run-{}", ran.get()))).unwrap();
+        ran.set(ran.get() + 1);
+        (shown, text, plan)
     };
     let (shown, text, with_args) = run(&["--mcp-arg", "--first", "--mcp-arg", "two words"], "args");
     assert!(shown.contains(r"--first\\ntwo words"), "{shown}");
@@ -519,9 +544,121 @@ fn the_server_arguments_and_environment_reach_the_child_and_are_bound() {
         !text.contains("mcp_arg:") && !text.contains("mcp_env:"),
         "{text}"
     );
+    let (_, _, again) = run(&[], "env");
     let executor = |plan: &LoopPlan| plan.parts().capabilities.grants()[0].executor;
+    assert_eq!(executor(&again), executor(&bare));
     assert_ne!(executor(&with_args), executor(&bare));
     assert_ne!(executor(&with_env), executor(&bare));
+}
+
+/// Packet HARDEN-1: `--mcp-env-from KEY=VAR` hands the server the value of
+/// om-loop's own variable. The names are in `run.txt` and in the grants'
+/// executor; the value is in no file of the run and in none of its output.
+#[test]
+fn a_variable_given_by_name_reaches_the_server_and_no_record() {
+    const VALUE: &str = "the-value-of-the-secret";
+    let server = server();
+    let dir = TempDir::new("mcp-env-from");
+    let task = task_file(&dir);
+    let run = |name: &str, tool: &str, value: &str, extra: &[&str]| {
+        let peer = Peer::start(&[&format!("call\tm1\t{tool}\t{{}}"), "finish-call"]);
+        // Every run is made at one path and moved away after it: the
+        // server's working directory is under it and is in the identity.
+        let out = dir.path().join("run");
+        let mut flags = vec![
+            "--mcp-server",
+            &server.0,
+            "--mcp-server-sha256",
+            &server.1,
+            "--mcp-tool",
+            tool,
+        ];
+        flags.extend_from_slice(extra);
+        let done = om_loop_with_env(&peer, &out, &task, &flags, &[("OM_TEST_SECRET", value)]);
+        let kept = dir.path().join(name);
+        if out.exists() {
+            std::fs::rename(&out, &kept).unwrap();
+        }
+        (done, kept, peer)
+    };
+    let from = ["--mcp-env-from", "TOKEN=OM_TEST_SECRET"];
+
+    // The server has it, under its own name and beside the default PATH.
+    let (done, _, peer) = run("env", "env", VALUE, &from);
+    ok(&done);
+    let shown = String::from_utf8(peer.request_body(2)).unwrap();
+    assert!(
+        shown.contains(&format!(
+            r"PATH=/usr/bin:/bin:/usr/local/bin\\nTOKEN={VALUE}"
+        )),
+        "{shown}"
+    );
+
+    // A tool that does not answer with it: the value is nowhere in the run.
+    let (done, out, _) = run("echo", "args", VALUE, &from);
+    ok(&done);
+    let text = run_txt(&out);
+    assert!(
+        text.contains("mcp_env_from: \"TOKEN\"=\"OM_TEST_SECRET\" (value not recorded)\n"),
+        "{text}"
+    );
+    let mut read = 0;
+    let mut folders = vec![out.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                assert!(
+                    !bytes.windows(VALUE.len()).any(|w| w == VALUE.as_bytes()),
+                    "{}",
+                    path.display()
+                );
+                read += 1;
+            }
+        }
+    }
+    assert!(read > 3, "{read} files were read");
+    for said in [&done.stdout, &done.stderr] {
+        assert!(!String::from_utf8_lossy(said).contains(VALUE));
+    }
+
+    // The names are in the executor's identity, the value is not.
+    let executor = |out: &Path| read_run(out).0.parts().capabilities.grants()[0].executor;
+    let (done, other, _) = run("other", "args", "another value", &from);
+    ok(&done);
+    assert_eq!(executor(&other), executor(&out));
+    let (done, bare, _) = run("bare", "args", VALUE, &[]);
+    ok(&done);
+    assert_ne!(executor(&bare), executor(&out));
+
+    // PATH by name takes the place of the default one.
+    let (done, _, peer) = run(
+        "path",
+        "env",
+        "/bin",
+        &["--mcp-env-from", "PATH=OM_TEST_SECRET"],
+    );
+    ok(&done);
+    let shown = String::from_utf8(peer.request_body(2)).unwrap();
+    assert!(shown.contains("PATH=/bin") && !shown.contains("/usr/local/bin"));
+
+    // A variable that is not there or is empty is refused by name, before
+    // the run's folder is made.
+    for (name, value, var, want) in [
+        ("missing", VALUE, "TOKEN=OM_TEST_NOT_THERE", "is not set"),
+        ("empty", "", "TOKEN=OM_TEST_SECRET", "is empty"),
+    ] {
+        let (done, out, _) = run(name, "args", value, &["--mcp-env-from", var]);
+        let said = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert!(!done.status.success() && !out.exists(), "{name}: {said}");
+        assert!(
+            said.contains(&format!("--mcp-env-from {var}")) && said.contains(want),
+            "{name}: {said}"
+        );
+    }
 }
 
 /// The turn tool must be one the server lists; every misuse of the new
@@ -585,6 +722,45 @@ fn the_new_options_refuse_before_anything_is_written() {
             with_mcp(&["--mcp-tool", "echo", "--mcp-env", "A=1", "--mcp-env", "A=2"]),
             2,
             "--mcp-env names the KEY \"A\" twice",
+        ),
+        (
+            owned(&["--mcp-env-from", "A=B"]),
+            2,
+            "--mcp-env-from needs --mcp-server",
+        ),
+        (
+            with_mcp(&["--mcp-tool", "echo", "--mcp-env-from", "ONLYAKEY"]),
+            2,
+            "--mcp-env-from needs KEY=VAR",
+        ),
+        (
+            with_mcp(&["--mcp-tool", "echo", "--mcp-env-from", "A=B=C"]),
+            2,
+            "--mcp-env-from needs KEY=VAR",
+        ),
+        (
+            with_mcp(&[
+                "--mcp-tool",
+                "echo",
+                "--mcp-env-from",
+                "A=B",
+                "--mcp-env-from",
+                "A=C",
+            ]),
+            2,
+            "--mcp-env-from names the KEY \"A\" twice",
+        ),
+        (
+            with_mcp(&[
+                "--mcp-tool",
+                "echo",
+                "--mcp-env",
+                "A=1",
+                "--mcp-env-from",
+                "A=B",
+            ]),
+            2,
+            "--mcp-env and --mcp-env-from both name the KEY \"A\"",
         ),
         (
             with_mcp(&["--mcp-arg", "x"]),

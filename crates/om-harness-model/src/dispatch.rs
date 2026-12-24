@@ -457,6 +457,7 @@ const REFUSED_OPTIONS: &[(&str, &str)] = &[
     ("--mcp-tool", "an MCP server is not built for a dispatch"),
     ("--mcp-arg", "an MCP server is not built for a dispatch"),
     ("--mcp-env", "an MCP server is not built for a dispatch"),
+    ("--mcp-env-from", "an MCP server is not built for a dispatch"),
     ("--coord-agent", "the dispatcher gives each child its coordination from --coord"),
     ("--coord-spool", "the dispatcher gives each child its coordination from --coord"),
     ("--coord-wait-ms", "the dispatcher gives each child its coordination from --coord"),
@@ -1946,7 +1947,13 @@ fn dispatch_in(
     // path; a jail does not govern a mode). It is looked at again as soon
     // as the children ended, before the first write that follows, and the
     // answer is a line of the summary.
-    let (coord_body, (folder_line, not_closed)) = match &req.coord {
+    //
+    // What this process writes and reads under OUT from there on goes by
+    // the way it holds when OUT's name is not safe to use, and the
+    // coordinator's side goes by it from the start.
+    let held = om_private::hold(&out)?.0;
+    let side_of = held.way().unwrap_or_else(|| out.clone());
+    let (coord_body, (folder_line, unkept)) = match &req.coord {
         None => {
             run_children(
                 &judge,
@@ -1961,9 +1968,9 @@ fn dispatch_in(
         }
         Some((bytes, dc)) => {
             let coord_err = |e: om_ir::OmError| format!("the coordinator: {e}");
-            let mut side =
-                SpoolCoordinator::open(&out.join(DISPATCH_SPOOL), &agents).map_err(coord_err)?;
-            let store = DirStore::open(out.join(COORD_STORE)).map_err(coord_err)?;
+            let mut side = SpoolCoordinator::open(&side_of.join(DISPATCH_SPOOL), &agents)
+                .map_err(coord_err)?;
+            let store = DirStore::open(side_of.join(COORD_STORE)).map_err(coord_err)?;
             // Findings H-01/H-03: each entry is on disk before it is acted
             // on; `dispatch recover-coord OUT` finishes a coordinator that
             // died.
@@ -1972,7 +1979,7 @@ fn dispatch_in(
                 &agents,
                 store,
                 None,
-                &out.join(COORD_LOG),
+                &side_of.join(COORD_LOG),
             )
             .map_err(coord_err)?;
             {
@@ -1996,7 +2003,7 @@ fn dispatch_in(
             // The journal is the chain's log file: every entry, `Close`
             // last, is on disk.
             let head = closed.log.head();
-            write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
+            write(&side_of.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
             let mut body = format!(
                 "kind coordinator\nfile {}\npolicy {}\n",
                 sha256(bytes),
@@ -2015,6 +2022,8 @@ fn dispatch_in(
             (Some((body, closed.faults)), folder)
         }
     };
+
+    let out = kept.way()?;
 
     // The merge, only when every slice succeeded.
     let failed: Vec<String> = slices
@@ -2162,10 +2171,8 @@ fn dispatch_in(
     summary.push_str(&folder_line);
     write(&out.join("dispatch.txt"), summary.as_bytes())?;
     kept.recorded();
-    if let Some(why) = not_closed {
-        return Err(format!(
-            "the dispatch's folder is not closed to other accounts (see dispatch.txt): {why}"
-        ));
+    if let Some(unkept) = unkept {
+        return Err(unkept.error("the dispatch's folder", "dispatch.txt"));
     }
     Ok((merged && failed.is_empty(), summary))
 }

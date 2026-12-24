@@ -159,6 +159,23 @@ pub struct Held {
     handle: imp::Handle,
 }
 
+/// What [`Held::keep_again`] answers for a directory whose name is safe to
+/// use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    /// It stood closed.
+    Stood,
+    /// It stood open to others and is closed now.
+    Closed,
+    /// Nothing stood at the name: a new directory was made there, and is
+    /// the one held from now on. The one held before was moved away or
+    /// removed, and is closed wherever it stands.
+    Made {
+        /// The directory held before stood open to others when it was asked.
+        was_open: bool,
+    },
+}
+
 /// What [`Held::keep_again`] has to refuse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lost {
@@ -200,21 +217,33 @@ impl Held {
     /// then the name is asked. A command that opens the directory and takes
     /// its owner's right to enter the one above it kept the by-name rule
     /// from looking, and the directory stayed open to other accounts (final
-    /// review, 2026-12-24, J-12). [`Kept::Made`] says that nothing stood at
-    /// the name and a new directory was made there; that one is held from
-    /// then on. A name that holds another directory than the one held is
-    /// refused ([`Lost::Name`]).
-    pub fn keep_again(&mut self) -> Result<Kept, Lost> {
+    /// review, 2026-12-24, J-12). A name that holds another directory than
+    /// the one held is refused ([`Lost::Name`]).
+    pub fn keep_again(&mut self) -> Result<Again, Lost> {
         let by_hand = imp::close_held(&self.dir, &self.handle).map_err(Lost::Open)?;
         let was_open = by_hand == Kept::Closed;
         let lost = |why| Lost::Name { was_open, why };
         let by_name = imp::keep(&self.dir, true, false).map_err(lost)?;
         if by_name == Kept::Made {
             self.handle = imp::hold(&self.dir).map_err(lost)?.0;
-            return Ok(Kept::Made);
+            return Ok(Again::Made { was_open });
         }
         imp::same(&self.dir, &self.handle).map_err(lost)?;
-        Ok(if was_open { by_hand } else { by_name })
+        Ok(if was_open || by_name == Kept::Closed {
+            Again::Closed
+        } else {
+            Again::Stood
+        })
+    }
+
+    /// A path to the held directory that does not go by its name, for this
+    /// process alone: a program it starts has other descriptors. What is
+    /// written through it lands in the directory held, whatever stands at
+    /// the name ([`Lost::Name`]). It lasts as long as this hold, or until
+    /// [`Held::keep_again`] answers [`Again::Made`]. `None` where the system
+    /// has no such path (a system that is not Linux, or no `/proc`).
+    pub fn way(&self) -> Option<PathBuf> {
+        imp::way(&self.handle)
     }
 }
 
@@ -541,6 +570,21 @@ mod imp {
     /// Closes a held directory through its descriptor.
     pub fn close_held(dir: &Path, handle: &Handle) -> Result<Kept, String> {
         on_descriptor(handle, false, true, false, false, &about(dir))
+    }
+
+    /// The directory `/proc` gives for a descriptor, looked at before it is
+    /// handed out.
+    #[cfg(target_os = "linux")]
+    pub fn way(handle: &Handle) -> Option<std::path::PathBuf> {
+        let fd = std::os::fd::AsRawFd::as_raw_fd(handle);
+        let way = std::path::PathBuf::from(format!("/proc/self/fd/{fd}"));
+        let (there, held) = (std::fs::metadata(&way).ok()?, handle.metadata().ok()?);
+        ((there.dev(), there.ino()) == (held.dev(), held.ino())).then_some(way)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn way(_handle: &Handle) -> Option<std::path::PathBuf> {
+        None
     }
 
     /// Whether the name still holds the held directory.
@@ -1019,6 +1063,10 @@ mod imp {
 
     pub fn close_held(_dir: &Path, (): &Handle) -> Result<Kept, String> {
         Ok(Kept::Stood)
+    }
+
+    pub fn way((): &Handle) -> Option<std::path::PathBuf> {
+        None
     }
 
     pub fn same(_dir: &Path, (): &Handle) -> Result<(), String> {

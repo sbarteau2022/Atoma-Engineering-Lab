@@ -339,11 +339,18 @@ fn a_sticky_bit_or_the_owner_s_rights_taken_away_is_undone_like_any_other_mode()
     }
 }
 
+const CLOSED_NAME_LOST: &str = "om-loop: the run's folder is closed to other accounts, but its name is not safe to use (see run.txt): ";
+
 /// Final review, J-12. One command opened the run's folder and took the
 /// owner's right to enter the directory above it, so the end of the run could
 /// not look at the folder by its name and left it open to every account. The
 /// run holds its folder from the start, closes it through what it holds, says
 /// that its name is lost, and ends in an error.
+///
+/// And its record is written by the same hold, into the folder and not to
+/// whatever stands at the name: an ordinary user, who may not enter the way,
+/// had no record at all. A run whose loop ended well says last that the
+/// folder is closed (it said that it was not).
 #[test]
 fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
     let dir = TempDir::new("folder-name-taken");
@@ -363,23 +370,47 @@ fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
     let said = refused(&result, 1);
     let lost =
         "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: ";
+    let text = run_txt(&out);
+    let lines = folder_lines(&text);
+    assert!(lines.len() == 2 && lines[0] == OPENED, "{text}");
+    assert!(lines[1].starts_with(lost), "{text}");
+    assert!(out.join("transcript.sha256").is_file());
+    assert!(!said.contains("is not closed"), "{said}");
     if root() {
-        // Root enters whatever the mode says: the record is whole, and what
-        // is wrong is that every account can write the directory above.
-        let text = run_txt(&out);
-        let lines = folder_lines(&text);
-        assert!(lines.len() == 2 && lines[0] == OPENED, "{text}");
-        assert!(lines[1].starts_with(lost), "{text}");
+        assert!(said.contains(CLOSED_NAME_LOST), "{said}");
         eprintln!(
-            "NOT CHECKED (root): an ordinary user's run cannot write its record under a \
-             directory it may not enter, and says the folder's lines on standard error. Run \
-             this test as an ordinary user to check it."
+            "NOT CHECKED (root): an ordinary user's run ends its loop in an error when it may \
+             not enter the way to its store, and writes the record of that error into the folder \
+             all the same. Root enters whatever the mode says. Run this test as an ordinary user \
+             to check it."
         );
     } else {
-        assert!(said.contains(&format!("om-loop: {OPENED}")), "{said}");
-        assert!(said.contains(&format!("om-loop: {lost}")), "{said}");
-        assert!(!out.join("run.txt").exists());
+        assert!(said.contains("the loop could not finish: "), "{said}");
+        assert!(text.starts_with("outcome: none (the loop ended"), "{text}");
     }
+
+    // Another directory put at the name (a shell with no jail). The store is
+    // reached by the name, so the loop ends in an error; the record goes to
+    // the folder that was moved, and nothing to the other one.
+    let out = above.join("moved");
+    let peer = Peer::start(&[
+        &shell("cd ../.. && chmod 755 moved && mv moved away && mkdir moved; echo rc=$?"),
+        "finish-call",
+    ]);
+    let more: Vec<&str> = ARGS.iter().copied().chain(["--unjailed-shell"]).collect();
+    let result = record(&peer, &out, &task, &more);
+    let said = refused(&result, 1);
+    assert!(said.contains("the loop could not finish: "), "{said}");
+    assert!(!said.contains("is not closed"), "{said}");
+    let text = run_txt(&above.join("away"));
+    let lines = folder_lines(&text);
+    assert!(
+        lines.len() == 2 && lines[0] == OPENED && lines[1].starts_with(lost),
+        "{text}"
+    );
+    assert!(lines[1].contains("holds another directory"), "{text}");
+    assert_eq!(files(&out), Vec::<PathBuf>::new());
+    assert_eq!([mode(&above.join("away")), mode(&out)], [0o700; 2]);
 
     // The control: the same run with the directory above left alone is whole.
     let out = above.join("control");

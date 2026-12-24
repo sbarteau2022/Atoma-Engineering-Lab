@@ -390,7 +390,8 @@ fn per_million(passed: u32, tokens: u64) -> String {
 /// Review of the second round's fixes, finding H4-1: `keep` refuses under a
 /// directory every account can write, and a run's command can make the
 /// command's own folder one (`chmod 777`). The command's folder is closed
-/// again first ([`CommandFolder::before_a_run`]), so one such command does
+/// again first ([`CommandFolder::before_a_run`]), and so is the cell's or
+/// the arm's under it ([`CommandFolder::run`]), so one such command does
 /// not end the arms run or the trial at the next run's folder.
 pub(crate) fn run_folder_of(
     folder: &mut CommandFolder,
@@ -941,15 +942,13 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
     // folders stood closed: its results are byte for byte those of before.
     // Finding H4-1: the lines kept when OUT was closed before a run stand
     // before the end check's line.
-    let (own_lines, not_closed) = folder.at_the_end();
+    let (own_lines, unkept) = folder.at_the_end();
     let text = format!("{table}{details}{reach}{}{own_lines}", folder.children());
-    let results = out.join("results.txt");
+    let results = folder.way()?.join("results.txt");
     fs::write(&results, &text).map_err(|e| format!("cannot write {}: {e}", results.display()))?;
     folder.recorded();
-    if let Some(why) = not_closed {
-        return Err(format!(
-            "the folder of the arms run is not closed to other accounts (see results.txt): {why}"
-        ));
+    if let Some(unkept) = unkept {
+        return Err(unkept.error("the folder of the arms run", "results.txt"));
     }
     Ok(text)
 }

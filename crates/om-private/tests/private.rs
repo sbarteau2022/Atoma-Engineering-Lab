@@ -40,7 +40,7 @@
 
 use om_private::{
     append_own, hide_from_other_processes, hold, keep, keep_again, keep_empty, own, user,
-    would_keep, Kept, Lost, NotKept,
+    would_keep, Again, Kept, Lost, NotKept,
 };
 use std::fs;
 use std::io::Write;
@@ -1093,7 +1093,7 @@ fn a_held_directory_is_closed_also_when_its_name_cannot_be_looked_at() {
     let dir = top.join("record");
     let (mut held, kept) = hold(&dir).unwrap();
     assert_eq!((held.dir(), kept), (dir.as_path(), Kept::Made));
-    assert_eq!(held.keep_again(), Ok(Kept::Stood));
+    assert_eq!(held.keep_again(), Ok(Again::Stood));
     for left in [0o777, 0o1777, 0o077, 0o000] {
         set(&dir, left);
         set(&top, 0o077);
@@ -1119,9 +1119,9 @@ fn a_held_directory_is_closed_also_when_its_name_cannot_be_looked_at() {
         }
     }
     // With the directory above whole again the same hold answers as before.
-    assert_eq!(held.keep_again(), Ok(Kept::Stood));
+    assert_eq!(held.keep_again(), Ok(Again::Stood));
     set(&dir, 0o755);
-    assert_eq!(held.keep_again(), Ok(Kept::Closed));
+    assert_eq!(held.keep_again(), Ok(Again::Closed));
     assert_eq!(mode(&dir), 0o700);
     fs::remove_dir_all(&top).unwrap();
 }
@@ -1147,14 +1147,17 @@ fn a_held_directory_that_was_moved_is_closed_where_it_stands() {
     }
     assert_eq!((mode(&away), mode(&dir)), (0o700, 0o700));
 
-    // Moved, with nothing at the name: a new one is made there and held.
+    // Moved, with nothing at the name: a new one is made there and held,
+    // and the answer says that the one held before stood open.
     fs::remove_dir(&dir).unwrap();
     set(&away, 0o755);
-    assert_eq!(held.keep_again(), Ok(Kept::Made));
+    assert_eq!(held.keep_again(), Ok(Again::Made { was_open: true }));
     assert_eq!((mode(&away), mode(&dir)), (0o700, 0o700));
-    assert_eq!(held.keep_again(), Ok(Kept::Stood));
+    assert_eq!(held.keep_again(), Ok(Again::Stood));
     set(&dir, 0o777);
-    assert_eq!(held.keep_again(), Ok(Kept::Closed));
+    assert_eq!(held.keep_again(), Ok(Again::Closed));
+    fs::remove_dir(&dir).unwrap();
+    assert_eq!(held.keep_again(), Ok(Again::Made { was_open: false }));
 
     // A link at the name is not followed, and the held one is closed.
     set(&dir, 0o755);
@@ -1170,6 +1173,35 @@ fn a_held_directory_that_was_moved_is_closed_where_it_stands() {
         other => panic!("a link was taken for the held directory: {other:?}"),
     }
     assert_eq!((mode(&held_now), mode(&away)), (0o700, 0o755));
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// The way to a held directory leads to it whatever stands at its name:
+/// with another directory put there, and with the owner's right to enter the
+/// one above taken.
+#[test]
+fn the_way_to_a_held_directory_does_not_go_by_its_name() {
+    let top = fresh("way");
+    let (dir, away) = (top.join("record"), top.join("away"));
+    let (held, _) = hold(&dir).unwrap();
+    let Some(way) = held.way() else {
+        assert!(!cfg!(target_os = "linux") || fs::metadata("/proc/self/fd").is_err());
+        eprintln!(
+            "NOT CHECKED (machine): the way to a held directory. This system gives none \
+             (/proc/self/fd)."
+        );
+        return;
+    };
+    fs::rename(&dir, &away).unwrap();
+    made(&dir, 0o755);
+    fs::write(way.join("said"), b"here").unwrap();
+    assert_eq!(fs::read(away.join("said")).unwrap(), b"here");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+    set(&top, 0o077);
+    let written = fs::write(way.join("again"), b"there");
+    set(&top, 0o755);
+    written.unwrap();
+    assert_eq!(fs::read(away.join("again")).unwrap(), b"there");
     fs::remove_dir_all(&top).unwrap();
 }
 

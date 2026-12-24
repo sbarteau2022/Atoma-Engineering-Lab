@@ -20,7 +20,8 @@
 //!                [--archive-trigger-permille N --archive-keep-turns N]
 //!                [--verifier engineering_verify]
 //!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...
-//!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]
+//!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...]
+//!                 [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
 //!                [--hooks] [--build-tool NAME...] [--stall-limit N]
@@ -363,16 +364,18 @@
 //! - `--mcp-env KEY=VALUE` (repeatable; needs `--mcp-server`): one variable
 //!   of the server's environment, which is otherwise cleared but for
 //!   `PATH=/usr/bin:/bin:/usr/local/bin`; `--mcp-env PATH=...` replaces that.
-//!   KEY is the text before the first `=` (so it holds none; VALUE may), and
-//!   an empty KEY, a missing `=`, a NUL byte and a KEY given twice are
-//!   refused naming `--mcp-env`. Do not pass a secret this way: VALUE is on
-//!   om-loop's command line, where any local account reads it from the
-//!   process list, and it is written to `run.txt` (packet HARDEN-1 names
-//!   the by-name form that is owed, ONE_MIND.md §8.4.48).
+//!   KEY ends at the first `=`; an empty KEY, a missing `=`, a NUL byte and a
+//!   KEY given twice are refused. Not for a secret: VALUE is on om-loop's
+//!   command line, where any local account reads it, and in `run.txt`.
+//! - `--mcp-env-from KEY=VAR` (repeatable; needs `--mcp-server`): KEY gets
+//!   the value of om-loop's own variable VAR, the way to hand the server a
+//!   secret (packet HARDEN-1): it is on no command line and in no file of the
+//!   run. A VAR that is not set, empty or not UTF-8 is refused by name. What
+//!   the server prints or answers is recorded.
 //!
-//!   Both are part of the server's identity, and so of every grant's
-//!   executor in the plan and of the turn port's identity, and each is a
-//!   line of `run.txt` (`mcp_arg:` and `mcp_env:`, quoted).
+//!   All three are part of the server's identity (every grant's executor and
+//!   the turn port's), each a line of `run.txt` (`mcp_arg:`, `mcp_env:`,
+//!   `mcp_env_from:`, quoted); of `--mcp-env-from` that is KEY and VAR only.
 //!
 //! # A tool offered from a later user turn (packet HAR-LATE)
 //!
@@ -695,8 +698,8 @@ use om_harness::{
     ToolExecutor, VerifierPort,
 };
 use om_harness_mcp::{
-    file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, McpConfig, McpShared,
-    McpStdio, McpTurnPort,
+    file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, EnvFrom, McpConfig,
+    McpShared, McpStdio, McpTurnPort,
 };
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
@@ -881,6 +884,9 @@ struct McpArgs {
     args: Vec<String>,
     /// `--mcp-env`, in the order given; each key once.
     env: Vec<(String, String)>,
+    /// `--mcp-env-from`, KEY and VAR in the order given; each key once here
+    /// and in `env`.
+    env_from: Vec<(String, String)>,
     /// `--turns-tool`.
     turns_tool: Option<String>,
     /// `--mcp-tool-from-turn NAME=N` (packet HAR-LATE), sorted by name:
@@ -1133,6 +1139,25 @@ fn mcp_env_pair(text: &str) -> Result<(String, String), String> {
     Ok((key.to_string(), value.to_string()))
 }
 
+/// `--mcp-env-from KEY=VAR`: KEY is the text before the first `=`. Neither
+/// may be empty or hold a NUL byte, and VAR holds no `=`, since no variable
+/// of this process can have such a name. Nothing is read here.
+fn mcp_env_from_pair(text: &str) -> Result<(String, String), String> {
+    match text.split_once('=') {
+        Some((key, var))
+            if !key.is_empty() && !var.is_empty() && !var.contains('=') && !text.contains('\0') =>
+        {
+            Ok((key.to_string(), var.to_string()))
+        }
+        // The text is not said back: whoever wrote a value where a name
+        // belongs has written a secret.
+        _ => Err(
+            "--mcp-env-from needs KEY=VAR, the server's name for the variable and the name of om-loop's own"
+                .to_string(),
+        ),
+    }
+}
+
 /// Whether `name` can be a plan's turn port name: 1 to 64 bytes of
 /// `[A-Za-z0-9_-]`.
 fn turn_port_name_ok(name: &str) -> bool {
@@ -1160,7 +1185,7 @@ fn usage(why: &str) -> ExitCode {
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
-         [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
+         [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
@@ -1199,6 +1224,7 @@ fn usage(why: &str) -> ExitCode {
          --turns-tool NAME          the user turns come from the MCP server's tool NAME, never offered to the model\n  \
          --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
          --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH); VALUE is recorded in run.txt, so not for a secret\n  \
+         --mcp-env-from KEY=VAR     the MCP server's variable KEY gets the value of om-loop's own variable VAR; the names are recorded, the value never\n  \
          --mcp-tool-from-turn NAME=N  the MCP server's tool NAME, offered from user turn N (from 2) on (plan version 14; needs --turns or --turns-tool)\n  \
          --symbol-pins              a reset pins the symbols the run read of each file it hands in, not the whole file (plan version 15; needs --code and --graph-depth)\n  \
          --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
@@ -1243,6 +1269,7 @@ fn parse_args() -> Result<Args, String> {
     let mut mcp_tools: Vec<String> = Vec::new();
     let mut mcp_args: Vec<String> = Vec::new();
     let mut mcp_env: Vec<(String, String)> = Vec::new();
+    let mut mcp_env_from: Vec<(String, String)> = Vec::new();
     let mut turns_tool: Option<String> = None;
     let mut later: Vec<(String, u32)> = Vec::new();
     let mut text_yields = false;
@@ -1386,6 +1413,13 @@ fn parse_args() -> Result<Args, String> {
                     return Err(format!("--mcp-env names the KEY {key:?} twice"));
                 }
                 mcp_env.push((key, val));
+            }
+            "--mcp-env-from" => {
+                let (key, var) = mcp_env_from_pair(&value("--mcp-env-from")?)?;
+                if mcp_env_from.iter().any(|(k, _)| *k == key) {
+                    return Err(format!("--mcp-env-from names the KEY {key:?} twice"));
+                }
+                mcp_env_from.push((key, var));
             }
             "--turns-tool" => {
                 let name = value("--turns-tool")?;
@@ -1537,6 +1571,7 @@ fn parse_args() -> Result<Args, String> {
         let without = [
             (!mcp_args.is_empty(), "--mcp-arg"),
             (!mcp_env.is_empty(), "--mcp-env"),
+            (!mcp_env_from.is_empty(), "--mcp-env-from"),
             (turns_tool.is_some(), "--turns-tool"),
             (!later.is_empty(), "--mcp-tool-from-turn"),
         ];
@@ -1545,6 +1580,14 @@ fn parse_args() -> Result<Args, String> {
                 "{flag} needs --mcp-server: it is of the MCP server's process"
             ));
         }
+    }
+    if let Some((key, _)) = mcp_env_from
+        .iter()
+        .find(|(key, _)| mcp_env.iter().any(|(k, _)| k == key))
+    {
+        return Err(format!(
+            "--mcp-env and --mcp-env-from both name the KEY {key:?}; give one"
+        ));
     }
     if let Some(name) = &turns_tool {
         if mcp_tools.contains(name) {
@@ -1584,6 +1627,7 @@ fn parse_args() -> Result<Args, String> {
                 tools: mcp_tools,
                 args: mcp_args,
                 env: mcp_env,
+                env_from: mcp_env_from,
                 turns_tool,
                 later,
             })
@@ -2826,6 +2870,7 @@ fn loop_texts(no_builtin_tools: bool) -> LoopTexts {
 /// `--mcp-tool`, and gives their declarations, their grants and the executor.
 fn mcp_tools(
     mcp: &McpArgs,
+    env_from: Vec<EnvFrom>,
     work: &Path,
     args: &Args,
 ) -> Result<(McpTools, ToolExecutor<McpShared>, Option<McpTurnPort>), String> {
@@ -2842,6 +2887,7 @@ fn mcp_tools(
     let mut config = McpConfig::new(program, mcp.sha256, work.to_path_buf());
     config.args = mcp.args.clone();
     config.env = mcp_child_env(mcp);
+    config.env_from = env_from;
     let server = McpStdio::start(config).map_err(|e| e.to_string())?;
     let mut decls = Vec::new();
     let mut picked = Vec::new();
@@ -2902,11 +2948,12 @@ fn mcp_tools(
     ))
 }
 
-/// The MCP child's whole environment: `PATH` as before unless an
-/// `--mcp-env` names it, then each `--mcp-env` pair, sorted by key.
+/// The MCP child's environment without what is given by name: `PATH` as
+/// before unless `--mcp-env` or `--mcp-env-from` names it, then each
+/// `--mcp-env` pair, sorted by key.
 fn mcp_child_env(mcp: &McpArgs) -> Vec<(String, String)> {
     let mut env = mcp.env.clone();
-    if !env.iter().any(|(k, _)| k == "PATH") {
+    if !env.iter().chain(&mcp.env_from).any(|(k, _)| k == "PATH") {
         env.push(("PATH".to_string(), MCP_DEFAULT_PATH.to_string()));
     }
     env.sort();
@@ -2932,6 +2979,11 @@ fn mcp_lines(args: &Args, turn_port: Option<&McpTurnPort>) -> String {
     }
     for (key, value) in &mcp.env {
         text.push_str(&format!("mcp_env: {key:?}={value:?}\n"));
+    }
+    for (key, var) in &mcp.env_from {
+        text.push_str(&format!(
+            "mcp_env_from: {key:?}={var:?} (value not recorded)\n"
+        ));
     }
     if let Some(port) = turn_port {
         let limits = port.limits();
@@ -3452,6 +3504,12 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         ),
         None => None,
     };
+    // And so are the variables the MCP server is given by name.
+    let mut mcp_env_from = Vec::new();
+    for (key, var) in args.mcp.iter().flat_map(|mcp| &mcp.env_from) {
+        mcp_env_from
+            .push(EnvFrom::read(key, var).map_err(|e| format!("--mcp-env-from {key}={var}: {e}"))?);
+    }
     let mut config = HttpConfig::new(&args.endpoint, &args.model);
     config.bearer = bearer;
     config.context_window = args.context_window;
@@ -3553,7 +3611,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             None,
         ),
         Some(mcp) => {
-            let (tools, executor, port) = mcp_tools(mcp, &work, &args)?;
+            let (tools, executor, port) = mcp_tools(mcp, mcp_env_from, &work, &args)?;
             (tools, Some(executor), port)
         }
     };
@@ -3732,7 +3790,12 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     // a second look, taken right before each record is written
     // ([`record_lines::FolderEnd::before_the_record`]). What the run
     // started can outlive the loop and open the folder after this check.
+    //
+    // From here on the run writes, and reads back, by the way it holds when
+    // the folder's name is not safe to use, and by the name otherwise.
     end.check();
+    let out = end.way()?;
+    let transcript = out.join("transcript");
 
     // The transcript: one pair per HTTP exchange, in order. It is written
     // before the loop's own result is looked at, so a loop that could not
@@ -3808,10 +3871,10 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             text.push_str(&fault_lines(&abort.faults));
             text.push_str(end.before);
             text.push_str(&end.before_the_record().0);
-            write(&out.join("run.txt"), text.as_bytes())?;
+            write(&end.way()?.join("run.txt"), text.as_bytes())?;
             end.recorded = true;
             print!("{text}");
-            println!("written under {}", out.display());
+            println!("written under {}", end.out.dir().display());
             return Err(format!("the loop could not finish: {}", abort.error));
         }
     };
@@ -3825,6 +3888,9 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     // The log read back against its head, and replayed.
     let read = LoopLog::read_verified(&out.join("loop.log"), head)
         .map_err(|e| format!("the log just written does not verify: {e}"))?;
+    if out != end.out.dir() {
+        store = DirStore::open(out.join("store")).map_err(|e| e.to_string())?;
+    }
     let replay = replay_loop(&plan, &read, &mut store);
     let replay_text = match &replay {
         Ok(again) if again.log.head() == head => "replay: the same chain".to_string(),
@@ -3923,19 +3989,17 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     text.push_str(&format!("failed_attempts: {failures}\n"));
     text.push_str(&fault_lines(&run.faults));
     text.push_str(end.before);
-    let (folder_lines, not_closed) = end.before_the_record();
+    let (folder_lines, unkept) = end.before_the_record();
     text.push_str(&folder_lines);
-    write(&out.join("run.txt"), text.as_bytes())?;
+    write(&end.way()?.join("run.txt"), text.as_bytes())?;
     end.recorded = true;
     print!("{text}");
-    println!("written under {}", out.display());
+    println!("written under {}", end.out.dir().display());
     if replay.is_err() || replay.is_ok_and(|r| r.log.head() != head) {
         return Err("the replay check failed (see run.txt)".to_string());
     }
-    if let Some(why) = not_closed {
-        return Err(format!(
-            "the run's folder is not closed to other accounts (see run.txt): {why}"
-        ));
+    if let Some(unkept) = unkept {
+        return Err(unkept.error("the run's folder", "run.txt"));
     }
     Ok(())
 }

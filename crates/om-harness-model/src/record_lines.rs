@@ -8,8 +8,8 @@
 //! The single run (`main.rs`), the dispatcher, the arms runner and the kit
 //! trial say these things in the same words, so the words are here once.
 
-use om_private::{Held, Kept, Lost};
-use std::path::Path;
+use om_private::{Again, Held, Kept, Lost};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// What `om_private::hide_from_other_processes` answered in `main`.
@@ -33,10 +33,39 @@ pub fn is_hidden() -> bool {
 /// command took it and was closed then (second review, finding HV2-5).
 pub const STOOD_OPEN: &str = "run-folder: stood open to other accounts before this run and was closed at its start (mode 0700); an account that had it open then can still read what it held\n";
 
+/// What a command cannot say of its folder when it ends. Each is an error of
+/// the command, whatever else it did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unkept {
+    /// The folder is closed, and its name is not safe to use, for this
+    /// reason ([`om_private::Lost::Name`]).
+    Name(String),
+    /// The folder could not be closed.
+    Open(String),
+}
+
+impl Unkept {
+    /// The error of a command that ends with it: `folder` says whose folder
+    /// it is, and `record` which file holds its lines.
+    pub fn error(&self, folder: &str, record: &str) -> String {
+        match self {
+            Unkept::Name(why) => format!(
+                "{folder} is closed to other accounts, but its name is not safe to use (see {record}): {why}"
+            ),
+            Unkept::Open(why) => {
+                format!("{folder} is not closed to other accounts (see {record}): {why}")
+            }
+        }
+    }
+}
+
+/// The record lines of a look at a folder, empty when nothing had changed,
+/// and what the command cannot say of it.
+pub type Look = (String, Option<Unkept>);
+
 /// Looks at a command's folder again when the command ends, and closes it
-/// if a command it started opened it. The first value is the record line
-/// (empty when nothing had changed); the second is why the folder could not
-/// be closed, and a command that gets one does not report success.
+/// if a command it started opened it. A command whose answer holds an
+/// [`Unkept`] does not report success.
 ///
 /// Review findings HC-5 and JW-3: the jail does not govern a file's mode
 /// (Landlock has no such right), and the folder belongs to the user the
@@ -57,40 +86,71 @@ pub const STOOD_OPEN: &str = "run-folder: stood open to other accounts before th
 /// opened the folder and took this account's right to enter the directory
 /// above kept the check by name from looking, and the folder stayed open.
 /// Now it is closed first; when its name is lost all the same, the line says
-/// both ([`name_lost`]) and the command still reports no success.
-pub fn folder_at_the_end(out: &mut Held) -> (String, Option<String>) {
-    match out.keep_again() {
-        Ok(Kept::Stood) => (String::new(), None),
-        Ok(Kept::Closed) => (OPENED_DURING.to_string(), None),
-        Ok(Kept::Made) => (
-            "run-folder: removed during the run and made again at the end (mode 0700)\n"
-                .to_string(),
-            None,
-        ),
-        Err(Lost::Name { was_open, why }) => name_lost(OPENED_DURING, was_open, why),
-        Err(Lost::Open(why)) => not_closed(why),
-    }
+/// both ([`Unkept::Name`]) and the command still reports no success.
+pub fn folder_at_the_end(out: &mut Held) -> Look {
+    look(out, OPENED_DURING, MADE_AT_THE_END, None)
 }
 
 /// The record line of a folder the end check found open and closed.
 const OPENED_DURING: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.\n";
 
-/// What is said of a folder that is closed and whose name does not lead to
-/// it safely any more: `opened` first when it had stood open.
-fn name_lost(opened: &str, was_open: bool, why: String) -> (String, Option<String>) {
-    let opened = if was_open { opened } else { "" };
-    let line = format!(
-        "{opened}run-folder: closed to other accounts (mode 0700), but its name is not safe to use: {why}\n"
-    );
-    (line, Some(why))
+/// The record line of a folder the end check did not find at its name.
+const MADE_AT_THE_END: &str =
+    "run-folder: moved away or removed during the run and made again at the end (mode 0700)\n";
+
+/// One look at a folder, which closes it. `opened` is the line of a folder
+/// that stood open, `made` the line of one that was gone from its name; a
+/// folder that was both gets both. `before` is what an earlier look could
+/// not say of it: that stands, and a name that was lost then is not said a
+/// second time.
+fn look(out: &mut Held, opened: &str, made: &str, before: Option<Unkept>) -> Look {
+    let or_nothing = |said: bool, line: &str| {
+        if said {
+            line.to_string()
+        } else {
+            String::new()
+        }
+    };
+    let (line, unkept) = match out.keep_again() {
+        Ok(Again::Stood) => (String::new(), None),
+        Ok(Again::Closed) => (opened.to_string(), None),
+        Ok(Again::Made { was_open }) => (or_nothing(was_open, opened) + made, None),
+        Err(Lost::Name { was_open, why }) => {
+            let mut line = or_nothing(was_open, opened);
+            if !matches!(before, Some(Unkept::Name(_))) {
+                line.push_str(&format!(
+                    "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: {why}\n"
+                ));
+            }
+            (line, Some(Unkept::Name(why)))
+        }
+        Err(Lost::Open(why)) => (
+            format!("run-folder: NOT closed to other accounts: {why}\n"),
+            Some(Unkept::Open(why)),
+        ),
+    };
+    match unkept {
+        Some(Unkept::Open(_)) => (line, unkept),
+        _ => (line, before.or(unkept)),
+    }
 }
 
-/// What is said of a folder that could not be closed.
-fn not_closed(why: String) -> (String, Option<String>) {
-    (
-        format!("run-folder: NOT closed to other accounts: {why}\n"),
-        Some(why),
-    )
+/// Where a command writes in its folder once it was looked at: under its
+/// name, or, when the name is not safe to use, by the way that does not go
+/// by it ([`om_private::Held::way`]). What a command wrote by name then went
+/// to whatever stood there, and an ordinary user who may not enter the way
+/// had no record at all. Where the system gives no such way, nothing is
+/// written, and the error says so.
+fn way(out: &Held, unkept: Option<&Unkept>) -> Result<PathBuf, String> {
+    match unkept {
+        Some(Unkept::Name(why)) => out.way().ok_or_else(|| {
+            format!(
+                "nothing more is written into the folder {}: its name is not safe to use, and this system gives no other way to it: {why}",
+                out.dir().display()
+            )
+        }),
+        _ => Ok(out.dir().to_path_buf()),
+    }
 }
 
 /// The end check of a child's run folder, asked by the command that started
@@ -100,8 +160,14 @@ fn not_closed(why: String) -> (String, Option<String>) {
 /// parent's own, and the line names it: `run-folder of NAME: ...`, in the
 /// words of [`folder_at_the_end`]. Empty when the folder stood closed.
 fn child_folder_at_the_end(dir: &mut Held, name: &str) -> String {
-    let (line, _) = folder_at_the_end(dir);
-    line.split_inclusive('\n')
+    of(name, &folder_at_the_end(dir).0)
+}
+
+/// The run-folder lines `lines`, said of the folder `name` under the
+/// command's own.
+fn of(name: &str, lines: &str) -> String {
+    lines
+        .split_inclusive('\n')
         .map(|line| match line.strip_prefix("run-folder:") {
             Some(rest) => format!("run-folder of {name}:{rest}"),
             None => line.to_string(),
@@ -129,22 +195,9 @@ pub fn children_s_reach(command: &str, reach: &Reach) -> String {
 /// written (review of the second round's fixes, finding H4-6).
 pub const OPENED_AGAIN: &str = "run-folder: opened to other accounts again after the run's loop, while its record was written; closed again (mode 0700). What it held was readable by them meanwhile.\n";
 
-/// The second look at a run's folder ([`FolderEnd::before_the_record`]):
-/// the record line, empty when nothing had changed since the end check, and
-/// why the folder could not be closed.
-fn folder_before_the_record(out: &mut Held) -> (String, Option<String>) {
-    match out.keep_again() {
-        Ok(Kept::Stood) => (String::new(), None),
-        Ok(Kept::Closed) => (OPENED_AGAIN.to_string(), None),
-        Ok(Kept::Made) => (
-            "run-folder: removed after the run's loop, while its record was written, and made again (mode 0700)\n"
-                .to_string(),
-            None,
-        ),
-        Err(Lost::Name { was_open, why }) => name_lost(OPENED_AGAIN, was_open, why),
-        Err(Lost::Open(why)) => not_closed(why),
-    }
-}
+/// The record line of a run's folder that was gone from its name at the
+/// second look.
+const MADE_AFTER_THE_LOOP: &str = "run-folder: moved away or removed after the run's loop, while its record was written, and made again (mode 0700)\n";
 
 /// What a run needs to finish its folder when it leaves in an error
 /// (second review, finding HV2-1). The single run puts one beside its
@@ -160,10 +213,10 @@ pub struct FolderEnd {
     /// nothing.
     pub before: &'static str,
     /// What the end check answered, once it has run.
-    pub checked: Option<(String, Option<String>)>,
+    pub checked: Option<Look>,
     /// What the second look answered, once it has run
     /// ([`FolderEnd::before_the_record`]).
-    pub again: Option<(String, Option<String>)>,
+    pub again: Option<Look>,
     /// `run.txt` was written.
     pub recorded: bool,
 }
@@ -173,7 +226,7 @@ impl FolderEnd {
     /// closes the folder and every call gives that answer. A run asks right
     /// after its loop ends, before the first write that follows: the close
     /// gives the owner its own rights back, so those writes can succeed.
-    pub fn check(&mut self) -> (String, Option<String>) {
+    pub fn check(&mut self) -> Look {
         let out = &mut self.out;
         self.checked
             .get_or_insert_with(|| folder_at_the_end(out))
@@ -189,23 +242,31 @@ impl FolderEnd {
     /// ([`om_private::keep_again`]), once: a folder that was opened
     /// again is closed and the record gets one more line
     /// ([`OPENED_AGAIN`]); one that cannot be closed, or whose name is lost,
-    /// gets its line, and the run reports it as its error. A folder the end
-    /// check could not vouch for is not asked again: the record says so
-    /// already.
+    /// gets its line, and the run reports it as its error. A folder whose
+    /// name the end check found lost is asked again too: it is closed
+    /// through what the run holds, whatever its name does. One that could
+    /// not be closed is not asked again: the record says so already.
     ///
     /// Gives both answers: the end check's line and then this look's, and
-    /// why the folder is not closed when it is not.
-    pub fn before_the_record(&mut self) -> (String, Option<String>) {
-        let (first, not_closed) = self.check();
-        if not_closed.is_some() {
-            return (first, not_closed);
+    /// what the run cannot say of its folder.
+    pub fn before_the_record(&mut self) -> Look {
+        let (first, unkept) = self.check();
+        if matches!(unkept, Some(Unkept::Open(_))) {
+            return (first, unkept);
         }
         let out = &mut self.out;
-        let (second, not_closed) = self
+        let (second, unkept) = self
             .again
-            .get_or_insert_with(|| folder_before_the_record(out))
+            .get_or_insert_with(|| look(out, OPENED_AGAIN, MADE_AFTER_THE_LOOP, unkept))
             .clone();
-        (format!("{first}{second}"), not_closed)
+        (format!("{first}{second}"), unkept)
+    }
+
+    /// Where the run writes in its folder after its last look at it: by its
+    /// name, or by the way the run holds when the name is not safe to use.
+    pub fn way(&self) -> Result<PathBuf, String> {
+        let last = self.again.as_ref().or(self.checked.as_ref());
+        way(&self.out, last.and_then(|(_, unkept)| unkept.as_ref()))
     }
 
     /// Finishes the folder of a run that ended in the error `why`, and
@@ -228,7 +289,10 @@ impl FolderEnd {
         for said in line.lines() {
             eprintln!("om-loop: {said}");
         }
-        let stands = |name: &str| std::fs::symlink_metadata(self.out.dir().join(name)).is_ok();
+        let Ok(out) = self.way() else {
+            return why;
+        };
+        let stands = |name: &str| std::fs::symlink_metadata(out.join(name)).is_ok();
         if self.recorded || !stands("plan.bin") || stands("run.txt") {
             return why;
         }
@@ -238,7 +302,7 @@ impl FolderEnd {
             self.lines,
             self.before,
         );
-        let record = self.out.dir().join("run.txt");
+        let record = out.join("run.txt");
         let written = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -259,6 +323,19 @@ impl FolderEnd {
 /// round's fixes, finding H4-1).
 pub const OPENED_BEFORE_A_RUN: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.\n";
 
+/// The line a command keeps when its folder was gone from its name before it
+/// started a run.
+const MADE_BEFORE_A_RUN: &str = "run-folder: moved away or removed while its runs were going and made again, empty (mode 0700)\n";
+
+/// The line a command says on its way out of a folder that was gone from its
+/// name after its end check.
+const MADE_AT_THE_WAY_OUT: &str =
+    "run-folder: moved away or removed after the command's end check and made again (mode 0700)\n";
+
+/// The line a command says on its way out of a folder that was opened after
+/// its end check. No record holds it: the record stands by then.
+pub const OPENED_AT_THE_WAY_OUT: &str = "run-folder: opened to other accounts again after the command's end check; closed again on its way out (mode 0700). What it held was readable by them meanwhile.\n";
+
 /// The folder of a command that starts runs (the arms runner, the kit
 /// trial, the dispatcher), from when the command takes it to the command's
 /// last way out. Review of the second round's fixes, finding H4-1.
@@ -270,21 +347,32 @@ pub const OPENED_BEFORE_A_RUN: &str = "run-folder: opened to other accounts duri
 /// its folder left open and no record. So the command closes its own folder
 /// again before each run it starts ([`CommandFolder::before_a_run`]), and
 /// its way out is one place ([`CommandFolder::to_the_end`]) that closes the
-/// folder if the end check had not run and says every line no record
-/// holds.
+/// folder and says every line no record holds.
+///
+/// The directories between the folder and a run's (a cell of an arms run, an
+/// arm of a trial, `slices` of a dispatch) are the command's own too, and a
+/// run's command reaches them the same way: `chmod 777` one directory lower
+/// ended the command as before. They are closed again as well
+/// ([`CommandFolder::run`]), and once more at the end.
 #[derive(Debug)]
 pub struct CommandFolder {
     /// The folder, held since the command took it.
     out: Held,
+    /// The directories between the command's folder and its runs' folders
+    /// that the command has kept, each after the one it stands in.
+    between_them: Vec<PathBuf>,
     /// The folders of the runs that are going, each held since the command
     /// made it: a run that is stopped cannot close its own.
     runs: Vec<Held>,
     /// The lines of the runs' own folders, as each end check found them.
     children: String,
-    /// One line for each time the folder was found open before a run.
+    /// One line for each time the folder, or a directory between it and a
+    /// run's, was found open before a run.
     between: String,
+    /// What was lost before a run, which stops the command.
+    lost: Option<Unkept>,
     /// What the end check answered, once it has run.
-    checked: Option<(String, Option<String>)>,
+    checked: Option<Look>,
     /// The command's record stands, with these lines in it.
     recorded: bool,
 }
@@ -295,9 +383,11 @@ impl CommandFolder {
     pub fn taken(out: &Path) -> Result<CommandFolder, String> {
         Ok(CommandFolder {
             out: om_private::hold(out)?.0,
+            between_them: Vec::new(),
             runs: Vec::new(),
             children: String::new(),
             between: String::new(),
+            lost: None,
             checked: None,
             recorded: false,
         })
@@ -308,11 +398,56 @@ impl CommandFolder {
         self.out.dir()
     }
 
+    /// The path of `dir` under the command's folder, as a line names it.
+    fn name_of(&self, dir: &Path) -> String {
+        let under = dir.strip_prefix(self.out.dir()).unwrap_or(dir);
+        under.display().to_string()
+    }
+
     /// Makes the folder of the next run closed ([`om_private::keep`]) and
     /// holds it until the run is asked for ([`CommandFolder::child`]).
+    ///
+    /// The directories between the command's folder and `dir` come first,
+    /// each after the one it stands in: kept the first time, and closed
+    /// again whatever a command did to its mode each time after that, with
+    /// a line for the command's record. A folder that is held already (its
+    /// start state was copied into it, and now the run is started) is asked
+    /// again and not held twice.
     pub fn run(&mut self, dir: &Path) -> Result<(), String> {
-        let (held, _) = om_private::hold(dir)?;
-        self.runs.push(held);
+        let mut above: Vec<PathBuf> = (dir.ancestors().skip(1))
+            .take_while(|above| above.starts_with(self.out.dir()) && *above != self.out.dir())
+            .map(Path::to_path_buf)
+            .collect();
+        above.reverse();
+        for above in above {
+            if self.between_them.contains(&above) {
+                if om_private::keep_again(&above)? == Kept::Closed {
+                    let line = of(&self.name_of(&above), OPENED_BEFORE_A_RUN);
+                    self.between.push_str(&line);
+                }
+            } else {
+                om_private::keep(&above)?;
+                self.between_them.push(above);
+            }
+        }
+        let Some(at) = self.runs.iter().position(|run| run.dir() == dir) else {
+            self.runs.push(om_private::hold(dir)?.0);
+            return Ok(());
+        };
+        match self.runs[at].keep_again() {
+            Ok(Again::Stood) => {}
+            Ok(Again::Closed) => {
+                let line = of(&self.name_of(dir), OPENED_BEFORE_A_RUN);
+                self.between.push_str(&line);
+            }
+            Ok(Again::Made { .. }) => {
+                return Err(format!(
+                    "the run's folder {} was moved away or removed after its start state was copied into it",
+                    dir.display()
+                ))
+            }
+            Err(Lost::Name { why, .. } | Lost::Open(why)) => return Err(why),
+        }
         Ok(())
     }
 
@@ -320,35 +455,31 @@ impl CommandFolder {
     /// next run or child is made. A folder that stood closed costs one
     /// look. One that a command had opened is closed, the command goes on,
     /// and a line is kept for its record ([`OPENED_BEFORE_A_RUN`]). A
-    /// folder that was removed and made again, and one that cannot be
-    /// closed, end the command with an error that says so; the refusal is
-    /// then the end check's answer, and the folder is not asked again.
+    /// folder that was moved away or removed and made again, one whose name
+    /// is lost and one that cannot be closed end the command with an error
+    /// that says so.
     ///
     /// With runs in parallel a command that is still going can open the
     /// folder again between this close and the making of the run's folder.
     /// That making then refuses, and the command ends in that error with
     /// its folder closed on the way out. The close is not tried in a loop.
     pub fn before_a_run(&mut self) -> Result<(), String> {
-        let (line, why) = match self.out.keep_again() {
-            Ok(Kept::Stood) => return Ok(()),
-            Ok(Kept::Closed) => {
-                self.between.push_str(OPENED_BEFORE_A_RUN);
-                return Ok(());
-            }
-            Ok(Kept::Made) => {
-                return Err(format!(
-                    "the command's folder {} was removed while its runs were going and has been made again, empty (mode 0700): what the runs wrote is gone, so no further run is started. Start the command again into a new folder.",
-                    self.out.dir().display()
-                ))
-            }
-            Err(Lost::Name { was_open, why }) => name_lost(OPENED_BEFORE_A_RUN, was_open, why),
-            Err(Lost::Open(why)) => not_closed(why),
-        };
-        self.checked = Some((line, why));
-        Err(
-            "no further run is started: the command's folder could not be kept closed under its name before it"
-                .to_string(),
-        )
+        let (line, lost) = look(&mut self.out, OPENED_BEFORE_A_RUN, MADE_BEFORE_A_RUN, None);
+        self.between.push_str(&line);
+        self.lost = lost;
+        if self.lost.is_some() {
+            return Err(
+                "no further run is started: the command's folder could not be kept closed under its name before it"
+                    .to_string(),
+            );
+        }
+        if line.ends_with(MADE_BEFORE_A_RUN) {
+            return Err(format!(
+                "the command's folder {} was moved away or removed while its runs were going and has been made again, empty (mode 0700): what the runs wrote is not in it, so no further run is started. Start the command again into a new folder.",
+                self.out.dir().display()
+            ));
+        }
+        Ok(())
     }
 
     /// The end check of a run's own folder ([`child_folder_at_the_end`]),
@@ -376,17 +507,47 @@ impl CommandFolder {
         &self.children
     }
 
-    /// The end check of the command's folder ([`folder_at_the_end`]), run
-    /// once: the first call closes the folder and every call gives that
-    /// answer. The text is the folder's own lines for the command's record:
-    /// the lines kept before a run, then the end check's line.
-    pub fn at_the_end(&mut self) -> (String, Option<String>) {
-        let out = &mut self.out;
-        let (line, not_closed) = self
+    /// The end check of the command's folder, run once: the first call
+    /// closes the folder and every call gives that answer. The text is the
+    /// folder's own lines for the command's record: the lines kept before a
+    /// run, then the end check's, then those of the directories between the
+    /// folder and its runs'. A name that was lost before a run stays lost;
+    /// the folder is closed all the same.
+    pub fn at_the_end(&mut self) -> Look {
+        if self.checked.is_none() {
+            let (mut line, unkept) = match self.lost.take() {
+                lost @ Some(Unkept::Open(_)) => (String::new(), lost),
+                lost => look(&mut self.out, OPENED_DURING, MADE_AT_THE_END, lost),
+            };
+            for above in &self.between_them {
+                let name = self.name_of(above);
+                match om_private::keep_again(above) {
+                    Ok(Kept::Stood) => {}
+                    Ok(Kept::Closed) => line.push_str(&of(&name, OPENED_DURING)),
+                    Ok(Kept::Made) => line.push_str(&of(&name, MADE_AT_THE_END)),
+                    // The command's own folder has said it already.
+                    Err(_) if unkept.is_some() => {}
+                    // Not the command's error: its own folder is closed, and
+                    // no other account passes it.
+                    Err(why) => line.push_str(&format!(
+                        "run-folder of {name}: NOT closed to other accounts: {why}\n"
+                    )),
+                }
+            }
+            self.checked = Some((format!("{}{line}", self.between), unkept));
+        }
+        self.checked.clone().unwrap_or_default()
+    }
+
+    /// Where the command writes in its folder after the end check: by its
+    /// name, or by the way the command holds when the name is not safe to
+    /// use.
+    pub fn way(&self) -> Result<PathBuf, String> {
+        let unkept = self
             .checked
-            .get_or_insert_with(|| folder_at_the_end(out))
-            .clone();
-        (format!("{}{line}", self.between), not_closed)
+            .as_ref()
+            .and_then(|(_, unkept)| unkept.as_ref());
+        way(&self.out, unkept)
     }
 
     /// The command's record was written with the lines in it.
@@ -395,29 +556,45 @@ impl CommandFolder {
     }
 
     /// What a command's way out gives: its result, and the run-folder lines
-    /// that stand in no record. The end check runs here if it had not, so
-    /// the folder is closed on every way out. When no record holds the
-    /// lines, a folder that could not be closed is added to the command's
+    /// that stand in no record. The end check runs here if it had not, and
+    /// the folder is asked a last time, through what the command holds: what
+    /// a run started can open it after the end check. The folder of a run
+    /// that was never asked for is asked for here. When no record holds the
+    /// lines, what the command cannot say of its folder is added to its
     /// error, which stays its first; a command that had no error gets this
-    /// one.
+    /// one. When a record holds them, only what was found since is said.
     fn leave<T>(mut self, result: Result<T, String>) -> (Result<T, String>, String) {
-        let (own, not_closed) = self.at_the_end();
-        if self.recorded {
-            return (result, String::new());
+        let (own, unkept) = self.at_the_end();
+        let mut late = String::new();
+        for mut run in std::mem::take(&mut self.runs) {
+            let name = self.name_of(run.dir());
+            late.push_str(&child_folder_at_the_end(&mut run, &name));
         }
-        let unsaid = format!("{}{own}", self.children);
-        let result = match not_closed {
-            None => result,
-            Some(why) => {
-                let open = format!(
-                    "the command's folder {} is not kept closed under its name: {why}",
-                    self.out.dir().display()
-                );
+        let said = self.recorded && unkept.is_some();
+        let unkept = match unkept {
+            open @ Some(Unkept::Open(_)) => open,
+            before => {
+                let (opened, made) = (OPENED_AT_THE_WAY_OUT, MADE_AT_THE_WAY_OUT);
+                let (line, unkept) = look(&mut self.out, opened, made, before);
+                late.push_str(&line);
+                unkept
+            }
+        };
+        let unsaid = if self.recorded {
+            late
+        } else {
+            format!("{}{own}{late}", self.children)
+        };
+        let result = match unkept {
+            Some(unkept) if !said => {
+                let folder = format!("the command's folder {}", self.out.dir().display());
+                let lost = unkept.error(&folder, "standard error");
                 Err(match result {
-                    Err(first) => format!("{first}; and {open}"),
-                    Ok(_) => open,
+                    Err(first) => format!("{first}; and {lost}"),
+                    Ok(_) => lost,
                 })
             }
+            _ => result,
         };
         (result, unsaid)
     }
@@ -1050,7 +1227,7 @@ mod tests {
         assert_eq!(
             end.before_the_record(),
             (
-                "run-folder: removed after the run's loop, while its record was written, and made again (mode 0700)\n"
+                "run-folder: moved away or removed after the run's loop, while its record was written, and made again (mode 0700)\n"
                     .to_string(),
                 None
             )
@@ -1068,12 +1245,22 @@ mod tests {
             line.starts_with(NAME_LOST) && not_closed.is_some(),
             "{line}"
         );
-        // A folder the end check could not vouch for is not asked again.
+        // A name that was lost at the end check is said once, and stays the
+        // run's error.
         let first = unasked.check();
-        assert!(first.1.is_some(), "{first:?}");
+        assert!(matches!(first.1, Some(Unkept::Name(_))), "{first:?}");
         assert_eq!(unasked.before_the_record(), first);
-        assert_eq!(unasked.again, None);
         std::fs::remove_file(&dir).unwrap();
+        // A folder that could not be closed is not asked again.
+        let dir = folder("second-look-open");
+        let mut end = end_of(&dir);
+        end.checked = Some((
+            "a line\n".to_string(),
+            Some(Unkept::Open("why".to_string())),
+        ));
+        assert_eq!(end.before_the_record(), end.check());
+        assert_eq!(end.again, None);
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     /// A record that cannot be written is added to the run's own error and
@@ -1083,11 +1270,10 @@ mod tests {
     /// half of this test on purpose. A folder that lost its owner's right
     /// to write after the end check used to be the case: the second look
     /// now gives the right back, and the short record is written. A record
-    /// still cannot be written where the folder cannot be closed and the
-    /// place it leads to refuses the write: after the end check the
-    /// folder's name is made a link to a directory the owner may not write.
-    /// Root writes whatever a mode says, so that half needs an ordinary
-    /// user.
+    /// still cannot be written where the owner's right to write is taken
+    /// after the second look. Root writes whatever a mode says, so that half
+    /// needs an ordinary user. And nothing is written through a link that
+    /// stands at the name of a folder that is gone.
     #[cfg(unix)]
     #[test]
     fn a_record_that_cannot_be_written_is_added_to_the_run_s_error() {
@@ -1107,6 +1293,20 @@ mod tests {
             "{text}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+
+        let dir = folder("unwritten-link");
+        let real = folder("unwritten-real");
+        std::fs::write(real.join("plan.bin"), b"plan").unwrap();
+        let mut end = end_of(&dir);
+        assert_eq!(end.check(), (String::new(), None));
+        std::fs::remove_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(&real, &dir).unwrap();
+        let why = end.after_error("the run's own error".to_string());
+        assert_eq!(why, "the run's own error");
+        assert!(!real.join("run.txt").exists());
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::remove_dir_all(&real).unwrap();
+
         if om_private::user() == Some(0) {
             eprintln!(
                 "NOT CHECKED (root): a short record that cannot be written is added to the run's \
@@ -1115,25 +1315,21 @@ mod tests {
             );
             return;
         }
-        let dir = folder("unwritten-link");
-        let real = folder("unwritten-real");
-        std::fs::write(real.join("plan.bin"), b"plan").unwrap();
+        let dir = folder("unwritten-late");
+        std::fs::write(dir.join("plan.bin"), b"plan").unwrap();
         let mut end = end_of(&dir);
-        assert_eq!(end.check(), (String::new(), None));
-        std::fs::remove_dir(&dir).unwrap();
-        std::os::unix::fs::symlink(&real, &dir).unwrap();
-        set(&real, 0o500);
+        assert_eq!(end.before_the_record(), (String::new(), None));
+        set(&dir, 0o500);
         let why = end.after_error("the run's own error".to_string());
-        set(&real, 0o700);
+        set(&dir, 0o700);
         assert!(
             why.starts_with(
                 "the run's own error; and the record of this error could not be written to "
             ) && why.contains("run.txt"),
             "{why}"
         );
-        assert!(!real.join("run.txt").exists());
-        std::fs::remove_file(&dir).unwrap();
-        std::fs::remove_dir_all(&real).unwrap();
+        assert!(!dir.join("run.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]
@@ -1196,18 +1392,32 @@ mod tests {
         let why = kept.before_a_run().unwrap_err();
         assert!(
             why.starts_with("the command's folder ")
-                && why.contains(" was removed while its runs were going")
+                && why.contains(" was moved away or removed while its runs were going")
                 && why.contains("Start the command again into a new folder."),
             "{why}"
         );
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(
             kept.leave(Err::<(), _>(why.clone())),
-            (Err(why), String::new())
+            (Err(why), MADE_BEFORE_A_RUN.to_string())
         );
+        // Moved away while it stood open: both are said, and the folder
+        // that was moved is closed.
+        let mut kept = taken(&dir);
+        let away = dir.with_extension("away");
+        set(&dir, 0o755);
+        std::fs::rename(&dir, &away).unwrap();
+        let why = kept.before_a_run().unwrap_err();
+        assert!(why.contains(" was moved away or removed "), "{why}");
+        assert_eq!((mode(&away), mode(&dir)), (0o700, 0o700));
+        assert_eq!(
+            kept.leave(Err::<(), _>(why)).1,
+            format!("{OPENED_BEFORE_A_RUN}{MADE_BEFORE_A_RUN}")
+        );
+        std::fs::remove_dir(&away).unwrap();
 
-        // A name that holds something else: the command stops, the refusal
-        // is the end check's answer, and the way out adds it to the error.
+        // A name that holds something else: the command stops, and the way
+        // out adds it to the error, said once.
         let mut kept = taken(&dir);
         std::fs::remove_dir(&dir).unwrap();
         std::fs::write(&dir, b"").unwrap();
@@ -1220,7 +1430,7 @@ mod tests {
         let said = result.unwrap_err();
         assert!(
             said.starts_with(&format!(
-                "{why}; and the command's folder {} is not kept closed under its name: ",
+                "{why}; and the command's folder {} is closed to other accounts, but its name is not safe to use (see standard error): ",
                 dir.display()
             )),
             "{said}"
@@ -1234,9 +1444,11 @@ mod tests {
 
     /// Finding H4-1, part (b): a command's way out. An error before the end
     /// check closes the folder and gives every line back; an error after
-    /// the check gives the lines back and does not look again; once the
-    /// record stands nothing is given back (the control); and a folder
-    /// that cannot be closed is added to the command's first error.
+    /// the check gives the lines back; once the record stands nothing is
+    /// given back (the control); and a folder whose name is lost is added to
+    /// the command's first error. The way out looks at the folder once more,
+    /// and at the folder of a run that was never asked for: what is open is
+    /// closed and said, also when the record stands.
     #[cfg(unix)]
     #[test]
     fn a_command_s_way_out_closes_its_folder_and_gives_back_the_lines_no_record_holds() {
@@ -1272,17 +1484,23 @@ mod tests {
         assert_eq!(mode(&dir), 0o700);
 
         // After the end check, before the record: the lines are given
-        // back, and the folder is not looked at a second time.
+        // back, and the folder is closed a last time.
         let mut kept = taken(&dir);
         set(&dir, 0o755);
         assert_eq!(kept.at_the_end(), (OPENED_AT_THE_END.to_string(), None));
         set(&dir, 0o750);
         assert_eq!(
             kept.leave(first()),
-            (first(), OPENED_AT_THE_END.to_string())
+            (
+                first(),
+                format!("{OPENED_AT_THE_END}{OPENED_AT_THE_WAY_OUT}")
+            )
         );
-        assert_eq!(mode(&dir), 0o750, "the way out looked again");
-        set(&dir, 0o700);
+        assert_eq!(mode(&dir), 0o700, "the way out left the folder open");
+        assert_eq!(
+            OPENED_AT_THE_WAY_OUT,
+            "run-folder: opened to other accounts again after the command's end check; closed again on its way out (mode 0700). What it held was readable by them meanwhile.\n"
+        );
 
         // The record stands: nothing is left to say, whatever the result.
         for result in [Ok(()), first()] {
@@ -1292,6 +1510,36 @@ mod tests {
             kept.recorded();
             assert_eq!(kept.leave(result.clone()), (result, String::new()));
         }
+        // What was opened since is said on the way out: the folder, and a
+        // run's that the command never asked for. A name that was lost
+        // since is the error of a command that had none.
+        let mut kept = taken(&dir);
+        kept.run(&run).unwrap();
+        kept.at_the_end();
+        kept.recorded();
+        set(&run, 0o777);
+        set(&dir, 0o755);
+        assert_eq!(
+            kept.leave(Ok(())),
+            (
+                Ok(()),
+                format!("{}{OPENED_AT_THE_WAY_OUT}", of("run-a", OPENED_AT_THE_END))
+            )
+        );
+        assert_eq!((mode(&dir), mode(&run)), (0o700, 0o700));
+        let mut kept = taken(&dir);
+        kept.at_the_end();
+        kept.recorded();
+        let away = dir.with_extension("away");
+        std::fs::rename(&dir, &away).unwrap();
+        std::fs::write(&dir, b"").unwrap();
+        let (result, unsaid) = kept.leave(Ok(()));
+        assert!(result
+            .unwrap_err()
+            .contains(" is closed to other accounts, but its name is not safe to use "));
+        assert!(unsaid.starts_with(NAME_LOST), "{unsaid}");
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::rename(&away, &dir).unwrap();
         // A command whose folder stood closed has nothing to say.
         let kept = taken(&dir);
         assert_eq!(kept.leave(Ok(7)), (Ok(7), String::new()));
@@ -1302,7 +1550,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::write(&dir, b"").unwrap();
         let not_closed = format!(
-            "the command's folder {} is not kept closed under its name: ",
+            "the command's folder {} is closed to other accounts, but its name is not safe to use (see standard error): ",
             dir.display()
         );
         let (result, unsaid) = one.leave(first());
@@ -1329,6 +1577,72 @@ mod tests {
         set(&dir, 0o755);
         assert_eq!(CommandFolder::to_the_end("test", |_| first()), first());
         assert_eq!(mode(&dir), 0o755);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The directories between a command's folder and its runs' are closed
+    /// again before each run and at the end, as the folder is, whatever was
+    /// done to their mode, and each line names its directory: under one that
+    /// every account can write the next run's folder was refused. A
+    /// directory the command itself had made open gives no line. And a
+    /// run's folder is held once, however often it is named.
+    #[cfg(unix)]
+    #[test]
+    fn the_directories_between_a_command_s_folder_and_its_runs_are_closed_again() {
+        let dir = folder("between");
+        let (slices, a, b) = (
+            dir.join("slices"),
+            dir.join("slices/a"),
+            dir.join("slices/b"),
+        );
+        std::fs::create_dir_all(&a).unwrap();
+        set(&slices, 0o755);
+        let mut kept = taken(&dir);
+        kept.before_a_run().unwrap();
+        kept.run(&a.join("run")).unwrap();
+        assert_eq!([mode(&slices), mode(&a), mode(&a.join("run"))], [0o700; 3]);
+        for opened in [0o777, 0o1777, 0o077] {
+            set(&slices, opened);
+            kept.before_a_run().unwrap();
+            kept.run(&b.join("run")).unwrap();
+            assert_eq!(mode(&slices), 0o700, "{opened:o}");
+        }
+        assert_eq!(kept.runs.len(), 2, "a run's folder is held twice");
+        set(&b.join("run"), 0o755);
+        kept.run(&b.join("run")).unwrap();
+        assert_eq!(kept.child(&b.join("run"), "slices/b/run"), "");
+        assert_eq!(kept.child(&a.join("run"), "slices/a/run"), "");
+        assert!(kept.runs.is_empty());
+        set(&slices, 0o755);
+        set(&b, 0o777);
+        let before = |name: &str| of(name, OPENED_BEFORE_A_RUN);
+        let after = |name: &str| of(name, OPENED_AT_THE_END);
+        assert_eq!(
+            kept.at_the_end(),
+            (
+                [
+                    before("slices"),
+                    before("slices"),
+                    before("slices"),
+                    before("slices/b/run"),
+                    after("slices"),
+                    after("slices/b"),
+                ]
+                .concat(),
+                None
+            )
+        );
+        assert_eq!([mode(&slices), mode(&b)], [0o700; 2]);
+
+        // A run's folder that was taken away between its two uses is not
+        // taken for the one that was filled.
+        kept.run(&a.join("run")).unwrap();
+        std::fs::remove_dir(a.join("run")).unwrap();
+        let why = kept.run(&a.join("run")).unwrap_err();
+        assert!(
+            why.contains(" was moved away or removed after its start state"),
+            "{why}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1382,7 +1696,15 @@ mod tests {
         assert_eq!(mode(&dir), 0o700);
         std::fs::remove_dir(&dir).unwrap();
         let (line, not_closed) = folder_at_the_end(&mut run);
-        assert!(line.starts_with("run-folder: removed during the run") && not_closed.is_none());
+        assert_eq!((line.as_str(), not_closed), (MADE_AT_THE_END, None));
+        // One that stood open when it was taken away: both are said.
+        set(&dir, 0o755);
+        let away = dir.with_extension("away");
+        std::fs::rename(&dir, &away).unwrap();
+        let (line, _) = folder_at_the_end(&mut run);
+        assert_eq!(line, format!("{OPENED_AT_THE_END}{MADE_AT_THE_END}"));
+        assert_eq!(mode(&away), 0o700);
+        std::fs::remove_dir(&away).unwrap();
         assert_eq!(mode(&dir), 0o700);
         std::fs::remove_dir(&dir).unwrap();
         // Something else at the name: the caller is told.
@@ -1407,7 +1729,7 @@ mod tests {
         let run = dir.join("run");
         // `ask` runs while the name cannot be looked at (or, as root, while
         // the directory above can be written by every account).
-        let taken_away = |of: &Path, ask: &mut dyn FnMut() -> (String, Option<String>)| {
+        let taken_away = |of: &Path, ask: &mut dyn FnMut() -> Look| {
             let above = of.parent().unwrap();
             set(of, 0o777);
             set(above, 0o077);
@@ -1431,10 +1753,23 @@ mod tests {
         let mut end = end_of(&run);
         let (line, why) = taken_away(&run, &mut || end.check());
         lost(OPENED_AT_THE_END, &line);
-        assert!(why.is_some());
-        // The end check could not vouch for the name, so the second look is
-        // not made, and the record's lines are the check's.
-        assert_eq!(end.before_the_record(), (line, why));
+        assert!(matches!(why, Some(Unkept::Name(_))));
+        // The second look closes the folder all the same, and does not say
+        // a second time that the name is lost. The run's error stays the
+        // first look's, though the name leads there again.
+        set(&run, 0o755);
+        let both = end.before_the_record();
+        assert_eq!(both, (format!("{line}{OPENED_AGAIN}"), why));
+        assert_eq!(mode(&run), 0o700);
+        // What is written from then on goes to the folder that is held, by
+        // a way that is not its name.
+        let written_by = end.way().ok();
+        assert_ne!(written_by.as_deref(), Some(run.as_path()));
+        if let Some(way) = written_by {
+            std::fs::write(way.join("said"), b"").unwrap();
+            assert!(run.join("said").is_file());
+        }
+        assert_eq!(end_of(&run).way().as_deref(), Ok(run.as_path()));
 
         let (line, _) = taken_away(&run, &mut || (command.stopped(&run, "cell/run"), None));
         for said in line.lines() {
@@ -1445,12 +1780,25 @@ mod tests {
             &line.replacen("run-folder of cell/run: closed", "run-folder: closed", 1),
         );
 
-        let (line, why) = taken_away(&dir, &mut || match command.before_a_run() {
-            Ok(()) => (String::new(), None),
-            Err(why) => (command.at_the_end().0, Some(why)),
+        let mut stopped = Ok(());
+        let (line, why) = taken_away(&dir, &mut || {
+            stopped = command.before_a_run();
+            // An ordinary user reaches the folder by its name only while the
+            // directory above lets it.
+            set(&top, 0o700);
+            set(&dir, 0o755);
+            set(&top, 0o077);
+            command.at_the_end()
         });
-        lost(OPENED_BEFORE_A_RUN, &line);
-        assert!(why.unwrap().starts_with("no further run is started: "));
+        // The end check closed the folder again after the name was lost.
+        let (before, opened) = line.split_at(line.len() - OPENED_AT_THE_END.len());
+        lost(OPENED_BEFORE_A_RUN, before);
+        assert_eq!(opened, OPENED_AT_THE_END);
+        assert!(matches!(why, Some(Unkept::Name(_))));
+        assert!(stopped
+            .unwrap_err()
+            .starts_with("no further run is started: "));
+        assert_ne!(command.way().ok().as_deref(), Some(dir.as_path()));
         assert!(command.leave(Ok(())).0.is_err());
         std::fs::remove_dir_all(&top).unwrap();
     }
