@@ -84,6 +84,30 @@ class Parts(unittest.TestCase):
         for direct in (c(["mcp", "json"]), c(["mcp"], ["json"])):
             self.assertEqual(cm.hidden_edges({**hidden, "model": direct}, {("model", "json"): {"mcp"}}), [])
 
+    def test_a_test_seam_a_served_build_could_have_is_refused(self):
+        ws = {"har": "0.1.0", "coord": "0.1.0"}
+
+        def pkg(name, features=None, **deps):
+            return {"name": name, "features": features or {},
+                    "dependencies": [{"name": "har", "kind": k, "features": f} for k, f in deps.values()]}
+        seam = {"test-seam": []}
+        # As the workspace has it: off by default, on only through dev-dependencies (a crate's own, or a user's).
+        ok = [pkg("har", seam, own=("dev", ["test-seam"])), pkg("coord", a=(None, []), b=("dev", ["test-seam"]))]
+        self.assertEqual(cm.seam_edges(ok, ws), [])
+        self.assertEqual(cm.seam_edges([pkg("har", {"test-seam": [], "default": ["test-seam"]})], ws),
+                         ["har: the feature default turns on test-seam"])
+        self.assertEqual(cm.seam_edges([pkg("har", {"test-seam": [], "default": ["std"], "std": ["test-seam"]})], ws),
+                         ["har: the feature std turns on test-seam"])
+        self.assertEqual(cm.seam_edges([pkg("coord", a=(None, ["test-seam"]))], ws),
+                         ["coord turns on test-seam of har in a normal dependency: only a dev-dependency may"])
+        self.assertEqual(cm.seam_edges([pkg("coord", a=("build", ["test-seam"]))], ws),
+                         ["coord turns on test-seam of har in a build dependency: only a dev-dependency may"])
+        for through in ("har/test-seam", "har?/test-seam"):
+            self.assertEqual(cm.seam_edges([pkg("coord", {"crash": [through]}, a=(None, []))], ws),
+                             [f"coord: the feature crash turns on {through}"])
+        # A feature of the same name on a package outside the workspace is not ours to rule on.
+        self.assertEqual(cm.seam_edges([{"name": "coord", "features": {}, "dependencies": [{"name": "ext", "kind": None, "features": ["test-seam"]}]}], ws), [])
+
     def test_build_dependencies_count_and_dev_ones_do_not(self):
         meta = '{"packages": [%s]}' % ", ".join(
             '{"name": "%s", "version": "0.1.0", "manifest_path": "%s/crates/%s/Cargo.toml", "targets": [], "features": {}, "dependencies": [%s]}'

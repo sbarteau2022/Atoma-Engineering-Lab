@@ -9,6 +9,14 @@ description = "The agentic harness core: a fail-closed engine over typed plans, 
 [lints]
 workspace = true
 
+[features]
+# Off by default. Exposes `store::GatedStore`, a store whose writes a test
+# can refuse, for crash tests of code built on a store. The served build
+# never has it: this crate's tests and `om-coord`'s turn it on through a
+# dev-dependency, and `scripts/checks/crate_map.py` refuses a shipped
+# dependency that does.
+test-seam = []
+
 [dependencies]
 om-ir = { path = "../om-ir" }
 sha2 = "0.10.9"
@@ -16,5 +24,7 @@ sha2 = "0.10.9"
 om-jail = { path = "../om-jail" }
 
 [dev-dependencies]
+# Self-dependency: only builds of this crate's tests get `test-seam`.
+om-harness = { path = ".", features = ["test-seam"] }
 # Generates bindings/WorkPlan.ts from the work plan's types; tests only.
 ts-rs = { version = "=12.0.1", default-features = false }

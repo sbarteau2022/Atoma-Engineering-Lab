@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=55 prereg=25 crates=31 -->
+<!-- readme-facts: ledger=55 prereg=25 crates=33 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -27,7 +27,8 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Relational lookup over the DAG | Measured across sessions, not built into the server. Across sessions the graph reads tree-like and a half-hyperbolic space fits it 21.5% better than a flat one. On 96 read-only question sessions, lookup by fitted node address recalls about 2,000 basis points more than recency, popularity or text (R-050). On 96 real refactoring sessions (94 diffs pass their checks, 72 of them now in the code) it still beats recency and its controls but not popularity or text, and every frozen reading is undetermined (R-051). Hyperbolic is not shown to beat flat in either, and a plain walk does at least as well. | R-044, R-045, R-046, R-050, R-051 |
 | Paged decode read | **Closed** on the M1 under PR-PAGED-3: reading the new token apart from the cache costs 28 to 51 percent. The write-first read (PR-PAGED-5) is frozen and merged; its M1 sitting is owed. | R-038, R-039, R-040 |
 | MLX memory | The engine reports what MLX's allocator holds and can cap its buffer cache (packet MEM-1). The cap is off until its M1 run sets a size. | ONE_MIND §8.4.22 |
-| Toroidal attention and TPPE on the frozen model | Measured in two sittings on a Kaggle T4, weights untouched; nothing of it is in the server (ledger row entered at merge). TPPE in RoPE's place costs 0.01 to 0.08 nats of loss at 1024 tokens and 0.02 to 0.24 at 4096, where on structured records it changes 31 top tokens in 100, as many as removing the rotation: it is not a free exchange without training. A page's toroidal state picks no better pages than published statistics (0.001 of attention mass apart) and gives no better far field. The fixed-size form in softmax's place on all six attention layers costs 0.9 to 2.6 nats. Reading the best quarter of the pages keeps 90 to 97% of top tokens, so page picking is not lossless. Attention at 16384 tokens did not fit the card and is not measured. | ONE_MIND §8.4.32 |
+| Toroidal attention and TPPE on the frozen model | Measured in two sittings on a Kaggle T4, weights untouched; nothing of it is in the server. TPPE in RoPE's place costs 0.01 to 0.08 nats of loss at 1024 tokens and 0.02 to 0.24 at 4096, where on structured records it changes 31 top tokens in 100, as many as removing the rotation: it is not a free exchange without training. A page's toroidal state picks no better pages than published statistics (0.001 of attention mass apart) and gives no better far field. The fixed-size form in softmax's place on all six attention layers costs 0.9 to 2.6 nats. Reading the best quarter of the pages keeps 90 to 97% of top tokens, so page picking is not lossless. Attention at 16384 tokens did not fit the card and is not measured. | R-055 |
+| Fixed-point math against full precision | **Passes** PR-FX-ACC-1 on real activations, both checkpoints: worst recurrent-state error 3.15e-8 (8-bit) and 1.10e-8 (4-bit) over 4,096 tokens (kill 1e-2); the fixed run's token equals the float32 top token at 428 and 427 of 429 rows, the rest near ties. Cloud CPU and Kaggle T4. | R-054 |
 | Memory geometry | On the one code graph tested, all-hyperbolic beat flat and mixed curvature (fits not fully converged). | R-024, R-028, R-029 |
 | Harness | Fail-closed engine, MCP and model edges, chained receipts and replay; API models through the `om-server` relay. A labelled API track of PR-HAR-1 (61 tasks, decides nothing under PR-HAR-1): Beam 30/61, Nemotron 3.5 33/61 (a lower bound, throttled), every run replayed. | harness-R15, [results](evidence/harness/har1-api/live-2/RESULTS.txt) |
 | Boundary transducer | Ids equal to the reference tokenizer on every Unicode scalar and the baseline prompts. | R-019 |
@@ -81,7 +82,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 <!-- block:map -->
 | Path | Holds |
 |---|---|
-| `crates/` | 31 Rust crates (`om-*`): edge, pinned math, scheduler, intel, harness, competition entry, shell jail, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
+| `crates/` | 33 Rust crates (`om-*`): edge, pinned math, scheduler, intel, harness, brigade coordinator, subagent contract, competition entry, shell jail, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
 | `sandbox/` | Unchanged source copies at pinned commits, never built |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |

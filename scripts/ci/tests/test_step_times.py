@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Checks of scripts/ci/step_times.py on a jobs listing written here by hand, in the shape GitHub gives.
+
+Provenance: written in this repository (2026-12-24). Consumer: the scope job of the CI gate (.github/workflows/gate.yml).
+Usage: python3 -I -B scripts/ci/tests/test_step_times.py
+"""
+import json, pathlib, subprocess, sys, tempfile, unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts/ci/step_times.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import step_times  # noqa: E402
+
+LISTING = {"jobs": [
+    {"name": "gate", "conclusion": "success", "started_at": "2026-12-24T09:14:03Z", "completed_at": "2026-12-24T09:19:40Z",
+     "steps": [
+         {"name": "Check out", "conclusion": "success", "started_at": "2026-12-24T09:14:04Z", "completed_at": "2026-12-24T09:14:06Z"},
+         {"name": "Tests", "conclusion": "success", "started_at": "2026-12-24T09:14:06.000Z", "completed_at": "2026-12-24T09:16:35.000Z"},
+         {"name": "Mutants", "conclusion": "skipped", "started_at": "2026-12-24T09:16:35Z", "completed_at": "2026-12-24T09:17:40Z"},
+         {"name": "Still running", "conclusion": None, "started_at": "2026-12-24T09:17:40Z", "completed_at": None},
+         {"name": "Exactly three", "conclusion": "failure", "started_at": "2026-12-24T09:17:40Z", "completed_at": "2026-12-24T09:17:43Z"},
+     ]},
+    {"name": "native", "conclusion": "skipped", "started_at": "2026-12-24T09:14:03Z", "completed_at": "2026-12-24T09:14:03Z", "steps": []},
+    {"name": "over midnight", "conclusion": "failure", "started_at": "2026-12-24T23:59:30Z", "completed_at": "2026-12-25T00:00:40Z"},
+    {"name": "queued", "conclusion": None, "started_at": None, "completed_at": None, "steps": []},
+]}
+
+
+class StepTimes(unittest.TestCase):
+    def test_a_job_that_ran_gives_its_own_line_and_one_for_each_step_of_three_seconds_or_more(self):
+        self.assertEqual(step_times.rows(7, LISTING), [
+            ("7", "-", "-", 53197, ""),
+            ("7", "gate", "-", 337, "success"),
+            ("7", "gate", "Tests", 149, "success"),
+            ("7", "gate", "Exactly three", 3, "failure"),
+            ("7", "over midnight", "-", 70, "failure"),
+        ])
+
+    def test_a_skipped_step_is_left_out_however_long_its_times_say_it_took(self):
+        self.assertNotIn("Mutants", [row[2] for row in step_times.rows(7, LISTING)])
+
+    def test_seconds_reads_both_of_the_timestamp_forms_and_gives_none_without_an_end(self):
+        self.assertEqual(step_times.seconds("2026-12-24T09:14:06.000Z", "2026-12-24T09:16:35Z"), 149)
+        self.assertIsNone(step_times.seconds("2026-12-24T09:14:06Z", None))
+        self.assertIsNone(step_times.seconds(None, "2026-12-24T09:14:06Z"))
+
+    def run_script(self, *args):
+        return subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), *args], capture_output=True, text=True)
+
+    def test_saved_answers_are_read_back_and_printed_tab_separated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (pathlib.Path(tmp) / "7.json").write_text(json.dumps(LISTING))
+            done = self.run_script("--saved", tmp, "7")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines()[:3], ["7\t-\t-\t53197\t", "7\tgate\t-\t337\tsuccess", "7\tgate\tTests\t149\tsuccess"])
+        self.assertEqual(len(done.stdout.splitlines()), 5)
+
+    def test_the_run_line_counts_from_the_first_start_to_the_last_end_of_the_jobs_that_ran(self):
+        two = {"jobs": [
+            {"name": "late", "conclusion": "success", "started_at": "2026-12-24T09:10:00Z", "completed_at": "2026-12-24T09:20:00Z"},
+            {"name": "early", "conclusion": "success", "started_at": "2026-12-24T09:05:00Z", "completed_at": "2026-12-24T09:06:00Z"},
+            {"name": "never ran", "conclusion": "skipped", "started_at": "2026-12-24T08:00:00Z", "completed_at": "2026-12-24T10:00:00Z"},
+        ]}
+        self.assertEqual(step_times.rows(9, two)[0], ("9", "-", "-", 900, ""))
+        self.assertEqual(step_times.rows(9, {"jobs": [two["jobs"][2]]}), [])
+
+    def test_a_call_that_names_no_run_or_no_repository_prints_the_usage_and_fails(self):
+        for args in ([], ["owner/name"], ["owner/name", "seven"], ["no-slash", "7"], ["--saved", "/nowhere"]):
+            done = self.run_script(*args)
+            self.assertNotEqual(done.returncode, 0, args)
+            self.assertIn("step_times.py <owner>/<repository> <run id>...", done.stderr, args)
+
+
+if __name__ == "__main__":
+    unittest.main()

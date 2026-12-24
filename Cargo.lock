@@ -3525,6 +3525,7 @@ dependencies = [
 name = "om-code"
 version = "0.1.0"
 dependencies = [
+ "om-contract",
  "om-harness",
  "om-ir",
  "proc-macro2",
@@ -3533,6 +3534,23 @@ dependencies = [
  "syn 2.0.119",
  "tree-sitter",
  "tree-sitter-cpp",
+]
+
+[[package]]
+name = "om-contract"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "om-coord"
+version = "0.1.0"
+dependencies = [
+ "om-harness",
+ "om-ir",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3631,6 +3649,7 @@ dependencies = [
 name = "om-harness"
 version = "0.1.0"
 dependencies = [
+ "om-harness",
  "om-ir",
  "om-jail",
  "sha2 0.10.9",
@@ -3653,6 +3672,7 @@ name = "om-harness-model"
 version = "0.1.0"
 dependencies = [
  "om-code",
+ "om-coord",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
