@@ -44,13 +44,11 @@ struct Harness {
     std::unique_ptr<Executor> ex;
     PagePool pages;
     SnapshotStore snaps;
-    EmbedPool embeds;
     explicit Harness(const rt_model_desc& m)
         : md(m),
           ex(make_reference_executor(m, kPageTokens)),
           pages(64, 0, ex->page_floats()),
-          snaps(16, ex->snapshot_floats()),
-          embeds(0, 0, m.hidden_size) {}
+          snaps(16, ex->snapshot_floats()) {}
 };
 
 struct SeqIn {
@@ -99,7 +97,7 @@ OwnedPlan build(const Harness& h, const std::vector<SeqIn>& seqs) {
 
 ExecOutput run(Harness& h, const OwnedPlan& p) {
     ExecOutput o;
-    h.ex->execute(p, h.pages, h.snaps, h.embeds, o);
+    h.ex->execute(p, h.pages, h.snaps, o);
     return o;
 }
 

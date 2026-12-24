@@ -426,11 +426,6 @@ void validate_mlx_step(const rt_seq_plan& s, bool verify_arm, size_t seqs_in_pla
         if (seqs_in_plan != 1) refuse("PR-VERIFY-M-1 asks for one sequence in the plan");
         if (s.query_len != 1 || s.context_len == 0) refuse("a verify pass follows a prefill and has one token of its own");
     }
-    if (s.embed_count > 0)
-        fail(RT_UNSUPPORTED, Diag("mlx executor: embed spans are refused: no parity run of this executor "
-                                  "covers them")
-                                 .kv("seq_id", s.seq_id)
-                                 .kv("embed_count", s.embed_count));
     if (s.sample.kind != RT_SAMPLE_GREEDY)
         fail(RT_UNSUPPORTED, Diag("mlx executor: only greedy selection is accepted: no parity run of this "
                                   "executor covers seeded sampling")
@@ -490,6 +485,17 @@ public:
                                       "mlx executor: gated-delta key width") +
                               checked_mul(cfg_.gd_value_heads, cfg_.gd_value_dim, "mlx executor: gated-delta value width"),
                           "mlx executor: gated-delta q, k and v width (2 * key_heads * key_dim + value_heads * value_dim)");
+        for (uint32_t i = 0; i < m.layer_count; ++i) {
+            const rt_layer_desc& L = m.layers[i];
+            if (L.kind != RT_LAYER_FULL_ATTENTION) continue;
+            const std::string what = "mlx executor: query width of layer " + std::to_string(i) + " (q_heads * head_dim, twice with an output gate)";
+            (void)checked_int(checked_mul(cfg_.attn_output_gate ? 2 : 1, checked_mul(L.q_heads, L.head_dim, what.c_str()), what.c_str()),
+                              what.c_str());
+        }
+        (void)checked_int(cfg_.gd_conv_kernel, "mlx executor: gated-delta conv_kernel");
+        (void)checked_int(cfg_.moe_experts, "mlx executor: moe_experts");
+        (void)checked_int(cfg_.moe_intermediate, "mlx executor: moe_intermediate");
+        (void)checked_int(cfg_.moe_shared_intermediate, "mlx executor: moe_shared_intermediate");
         vocab_ = m.vocab_size;
         layout_ = kv_layout(m, page_tokens);
         snapshot_floats_ = m.recurrent_state_bytes / 4;  // FX-5a: replaced by fx_freeze under RT_MATH_FIXED
@@ -592,8 +598,7 @@ public:
     uint32_t determinism_modes() const override { return RT_MODE_DETERMINISTIC | RT_MODE_FAST; }
     uint64_t page_floats() const override { return layout_.page_elements(fixed_ ? RT_MATH_FIXED : RT_MATH_LIBRARY); }
     uint64_t snapshot_floats() const override { return snapshot_floats_; }
-    void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots, const EmbedPool& embeds,
-                 ExecOutput& out) override;
+    void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,                  ExecOutput& out) override;
     void set_overlap(bool on) override {
         if (on && fixed_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no overlapped step (FX-5a serves the lazy step "
@@ -2082,7 +2087,7 @@ private:
 
     // Whether a sequence's step can be a row of such a pass.
     bool is_row(const rt_seq_plan& s) const {
-        return rows_ && s.query_len == 1 && s.context_len > 0 && s.draft_count == 0 && s.embed_count == 0 &&
+        return rows_ && s.query_len == 1 && s.context_len > 0 && s.draft_count == 0 &&
                s.emit_logits != 2;
     }
 
@@ -2338,7 +2343,7 @@ private:
     }
 
     void run_seq(const OwnedPlan& plan, size_t i, PagePool& pages, SnapshotStore& snapshots,
-                 const EmbedPool& embeds, SeqOutput& so) const {
+                 SeqOutput& so) const {
         using clk = std::chrono::steady_clock;
         auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
         const auto t_start = clk::now();
@@ -2361,7 +2366,7 @@ private:
             return;
         }
         // Packet T-S1a: a single-token greedy step of one sequence runs through its step program when one is on.
-        const bool by_program = program_ != RT_STEP_PROGRAM_OFF && !overlap_ && gpu_greedy && L == 1 && s.embed_count == 0;
+        const bool by_program = program_ != RT_STEP_PROGRAM_OFF && !overlap_ && gpu_greedy && L == 1;
         if (by_program) {
             StepGraph g = run_program(in, pages, snapshots);
             mx::eval(g.outs);
@@ -2375,21 +2380,7 @@ private:
             return;
         }
         mx::array x = embed(tokens);
-        if (s.embed_count > 0) {
-            const mx::array& epool = embeds.device_array();
-            for (uint32_t e = 0; e < s.embed_count; ++e) {
-                const rt_embed_span& sp = plan.embed_spans[s.embed_offset + e];
-                const int off = int(uint64_t(sp.embed_row) * uint64_t(hidden_));
-                const int len = int(uint64_t(sp.rows) * uint64_t(hidden_));
-                mx::array span_arr = mx::astype(
-                    mx::slice(epool, {int(sp.embed.index), off}, {int(sp.embed.index) + 1, off + len}, *s_),
-                    mx::bfloat16, *s_);
-                span_arr = mx::reshape(span_arr, {1, int(sp.rows), hidden_}, *s_);
-                x = mx::slice_update(x, span_arr, mx::Shape{0, int(sp.query_offset), 0},
-                                     mx::Shape{1, int(sp.query_offset + sp.rows), hidden_}, *s_);
-            }
-        }
-        const bool arm_step = gpu_greedy && L == 1 && s.embed_count == 0 && plan.seqs.size() == 1;
+        const bool arm_step = gpu_greedy && L == 1 && plan.seqs.size() == 1;
         std::vector<StepGraph> held;
         if (arm_step) held = take_ahead({in});
         else drop_ahead();
@@ -2714,7 +2705,6 @@ private:
                                      .kv(field, v));
         };
         if (s.draft_count > 0) refuse("draft tokens: FX-5a builds no draft verification", "draft_count", s.draft_count);
-        if (s.embed_count > 0) refuse("embed spans: FX-5a converts token embeddings only", "embed_count", s.embed_count);
         if (s.sample.kind != RT_SAMPLE_GREEDY)
             refuse("seeded sampling: the fixed-point step picks the exact argmax only", "kind", s.sample.kind);
         if (s.emit_logits != 0)
@@ -3402,7 +3392,7 @@ private:
 };
 
 void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
-                               const EmbedPool& embeds, ExecOutput& out) {
+                               ExecOutput& out) {
     std::unique_lock<std::mutex> ahead_lk(ahead_mu_, std::defer_lock);
     if (overlap_) ahead_lk.lock();
     const size_t n = plan.seqs.size();
@@ -3545,7 +3535,7 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
     for (size_t i : alone)
         guard({i}, {}, [&] {
             if (fixed_) run_fx_seq(plan, i, pages, snapshots, out.seqs[i]);
-            else run_seq(plan, i, pages, snapshots, embeds, out.seqs[i]);
+            else run_seq(plan, i, pages, snapshots, out.seqs[i]);
         });
 }
 

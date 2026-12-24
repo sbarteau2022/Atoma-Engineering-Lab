@@ -185,9 +185,9 @@ fn with_headers(compiled: Vec<PathBuf>, rt: &Path) -> BTreeSet<PathBuf> {
 
 /// Writes `$OUT_DIR/engine_build.rs`, the value of `ENGINE_BUILD`: the named
 /// SHA-256 of each of `compiled` and their headers (paths from the repository
-/// root) and of MLX's version header when MLX is linked, and the switches: the target,
-/// the compiler's own version text, and the arguments every C++ file gets.
-/// The arguments name no directory of this checkout.
+/// root), of MLX's version header and of its library when MLX is linked, and
+/// the switches: the target, the compiler's own version text, and the
+/// arguments every C++ file gets. The arguments name no directory of this checkout.
 fn write_engine_build(compiled: Vec<PathBuf>, mlx: Option<&Path>, compiler: &cc::Tool) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let rt = manifest.join("../../native/rt");
@@ -211,6 +211,7 @@ fn write_engine_build(compiled: Vec<PathBuf>, mlx: Option<&Path>, compiler: &cc:
     }
     if let Some(root) = mlx {
         file("mlx/version.h".into(), &root.join("include/mlx/version.h"));
+        file("mlx/library".into(), &root.join(mlx_lib_file()));
     }
     let version = std::process::Command::new(compiler.path())
         .arg("--version")
@@ -258,7 +259,6 @@ fn main() {
         "rt_plan_validator.cpp",
         "rt_page_pool.cpp",
         "rt_snapshot_store.cpp",
-        "rt_embed_pool.cpp",
         "rt_attention_reference.cpp",
         "rt_reference_executor.cpp",
         "rt_position.cpp",

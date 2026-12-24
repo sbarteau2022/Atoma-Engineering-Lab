@@ -244,12 +244,10 @@ RT_TEST(unproven_steps_are_refused_by_name) {
             rt::validate_mlx_step(s);
         };
     };
-    with([](rt_seq_plan&) {})();  // a greedy step with no drafts and no embed spans is accepted
+    with([](rt_seq_plan&) {})();  // a greedy step with no drafts is accepted
     with([](rt_seq_plan& s) { s.emit_logits = 1; })();
     REFUSES(with([](rt_seq_plan& s) { s.draft_count = 1; }), RT_UNSUPPORTED, "draft tokens", "no parity run",
             "seq_id=7", "draft_count=1");
-    REFUSES(with([](rt_seq_plan& s) { s.embed_count = 2; }), RT_UNSUPPORTED, "embed spans", "no parity run",
-            "seq_id=7", "embed_count=2");
     REFUSES(with([](rt_seq_plan& s) { s.sample.kind = RT_SAMPLE_SEEDED; }), RT_UNSUPPORTED, "only greedy",
             "no parity run", "seq_id=7", "kind=1");
 }
@@ -329,6 +327,22 @@ RT_TEST(construction_refusals) {
                 (void)rt::make_mlx_model_executor(m, w.w, w.cv, rt::default_mlx_settings(), 16);
             }),
             RT_INVALID_ARGUMENT, "conventions.ffn_activation", "got=7");
+
+    // Widths whose products pass an int are refused by name before any shard is read.
+    auto wide = [](bool gated, uint32_t q, uint32_t d) {
+        return [=] {
+            Model model = small_model();
+            model.layers = {with_half_split(attn(q, 2, d), false)};
+            const rt_model_desc m = with_manifest(model);
+            Weights w({"/nonexistent/x.safetensors"});
+            w.w.attn_output_gate = gated;
+            (void)rt::make_mlx_model_executor(m, w.w, w.cv, rt::default_mlx_settings(), 16);
+        };
+    };
+    REFUSES(wide(false, 1u << 26, 32), RT_INVALID_ARGUMENT, "query width of layer 0", "got=2147483648");
+    REFUSES(wide(true, 1u << 25, 32), RT_INVALID_ARGUMENT, "query width of layer 0", "got=2147483648");
+    // 2^32: an int product would come out 0.
+    REFUSES(wide(false, 1u << 27, 32), RT_INVALID_ARGUMENT, "query width of layer 0", "got=4294967296");
 
     // S5 at construction: PAGED_DECODE and a layer geometry the paged kernel does not have.
     REFUSES(([] {

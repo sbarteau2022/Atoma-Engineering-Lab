@@ -4,7 +4,6 @@
 // The engine calls execute() on its single worker thread, without holding the
 // engine mutex; every page and snapshot the plan names is pinned for the call.
 #pragma once
-#include "rt_embed_pool.h"
 #include "rt_page_pool.h"
 #include "rt_plan_validator.h"
 #include "rt_snapshot_store.h"
@@ -70,7 +69,7 @@ public:
     // (crates/om-drive/src/record.rs); om-drive/tests/recorder_cache.rs checks it on the
     // reference executor. An executor that breaks it breaks every receipt.
     virtual void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
-                         const EmbedPool& embeds, ExecOutput& out) = 0;
+                         ExecOutput& out) = 0;
     virtual uint32_t determinism_modes() const = 0;  // RT_MODE_* bitmask
     virtual uint64_t page_floats() const = 0;
     virtual RowCounts row_counts() const { return {}; }

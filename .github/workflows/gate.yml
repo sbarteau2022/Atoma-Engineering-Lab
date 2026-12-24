@@ -620,8 +620,8 @@ jobs:
         run: cargo test -p om-harness-model --features c-family
 
   # Packet PORT-0 (ONE_MIND.md §8.4.24): the MLX executor built on Linux over
-  # MLX's CPU backend, from the pip wheel of the version the PROVEN rows name
-  # (`mlx[cpu]==0.32.5` ships lib/libmlx.so and include/mlx/mlx.h). It checks
+  # MLX's CPU backend, from the mlx-cpu wheel of the version the PROVEN rows
+  # name, held to its digest (scripts/verify/mlx_cpu_root.sh). It checks
   # that the executor, the pools and the crates above them compile, lint and
   # pass their tests off the Mac. The real-weights tests skip here
   # (OM_MLX_MODEL_8BIT and _4BIT unset); they ran in the cloud with the
@@ -648,10 +648,7 @@ jobs:
 
       - name: Install MLX 0.32.5 (CPU) and name its root
         run: |
-          python3 -m venv "$RUNNER_TEMP/mlx"
-          "$RUNNER_TEMP/mlx/bin/pip" install --quiet "mlx[cpu]==0.32.5"
-          root="$("$RUNNER_TEMP/mlx/bin/python" -I -c 'import mlx.core, os; print(os.path.dirname(mlx.core.__file__))')"
-          test -f "$root/include/mlx/mlx.h" && test -f "$root/lib/libmlx.so"
+          root=$(scripts/verify/mlx_cpu_root.sh "$RUNNER_TEMP/mlx-cpu")
           {
             echo "OM_MLX_ROOT=$root"
             echo "OM_MLX_DEVICE=cpu"
@@ -694,9 +691,8 @@ jobs:
 
       - name: Install MLX 0.32.5 (CPU)
         run: |
-          python3 -m venv "$RUNNER_TEMP/mlx"
-          "$RUNNER_TEMP/mlx/bin/pip" install --quiet "mlx[cpu]==0.32.5"
-          echo "OM_MLX_ROOT=$("$RUNNER_TEMP/mlx/bin/python" -I -c 'import mlx.core, os; print(os.path.dirname(mlx.core.__file__))')" >> "$GITHUB_ENV"
+          root=$(scripts/verify/mlx_cpu_root.sh "$RUNNER_TEMP/mlx-cpu")
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
 
       - name: Capture every kernel's text
         run: native/rt/tests/run_metal_text.sh "$RUNNER_TEMP/metal-text"
@@ -726,7 +722,9 @@ jobs:
           path: ${{ runner.temp }}/metal-text
 
       - name: Fetch MLX 0.32.5's source
-        run: git clone --quiet --depth 1 --branch v0.32.5 https://github.com/ml-explore/mlx.git "$RUNNER_TEMP/mlx"
+        run: |
+          git clone --quiet --depth 1 --branch v0.32.5 https://github.com/ml-explore/mlx.git "$RUNNER_TEMP/mlx"
+          test "$(git -C "$RUNNER_TEMP/mlx" rev-parse HEAD)" = cfc675e9e59cb6ee29a647cf8fe87ef844eff879
 
       - name: Compile every kernel text
         run: scripts/ci/metal_compile.sh "$RUNNER_TEMP/metal-text" "$RUNNER_TEMP/mlx"
