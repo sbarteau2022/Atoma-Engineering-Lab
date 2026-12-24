@@ -47,6 +47,7 @@
 //! has none.
 
 use om_harness::sha256;
+use om_ir::digest::hex;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use om_telemetry::{DecisionRow, InputRow, ModelCallRow, Projection, RunRow, ToolCallRow};
@@ -587,10 +588,6 @@ fn spans_of(r: &RunRows<'_>) -> Result<Vec<Span>, OmError> {
     Ok(out)
 }
 
-fn hexs(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
 fn write_attrs(out: &mut Vec<u8>, attrs: &Attrs) {
     use om_harness_mcp::json::write_string;
     out.push(b'[');
@@ -665,13 +662,13 @@ pub fn encode(
             out.push(b',');
         }
         out.extend_from_slice(b"{\"traceId\":\"");
-        out.extend_from_slice(hexs(&s.trace).as_bytes());
+        out.extend_from_slice(hex(&s.trace).as_bytes());
         out.extend_from_slice(b"\",\"spanId\":\"");
-        out.extend_from_slice(hexs(&s.id).as_bytes());
+        out.extend_from_slice(hex(&s.id).as_bytes());
         out.push(b'"');
         if let Some(p) = s.parent {
             out.extend_from_slice(b",\"parentSpanId\":\"");
-            out.extend_from_slice(hexs(&p).as_bytes());
+            out.extend_from_slice(hex(&p).as_bytes());
             out.push(b'"');
         }
         out.extend_from_slice(b",\"name\":");

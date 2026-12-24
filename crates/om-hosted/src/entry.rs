@@ -82,7 +82,7 @@ impl PointId {
 
     /// The hyphenated lower-case form the REST API takes.
     pub fn text(&self) -> String {
-        let h: String = self.0.iter().map(|b| format!("{b:02x}")).collect();
+        let h = om_ir::digest::hex(&self.0);
         format!(
             "{}-{}-{}-{}-{}",
             &h[0..8],

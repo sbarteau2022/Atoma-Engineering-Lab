@@ -12,6 +12,8 @@
 //! is an amendment and is not part of the block. A document that holds the
 //! markers of one id twice is refused.
 
+use om_ir::digest::hex;
+pub use om_ir::digest::hex as hex_lower;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -69,22 +71,6 @@ pub fn block<'a>(doc: &'a str, id: &str) -> Result<&'a str, String> {
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Hex-lower of arbitrary bytes (lowercase). Shared helper used by intake
-/// and its tests; distinct body from [`hex`] above.
-pub fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
 }
 
 /// Walk up from `start` to the workspace that holds `ONE_MIND.md`.
