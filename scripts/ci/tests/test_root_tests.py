@@ -24,14 +24,17 @@ case "$1" in
     [ -f "$SI/metadata.rc" ] && { echo "stand-in cargo: the lock is out of date" >&2; exit "$(cat "$SI/metadata.rc")"; }
     printf '{"target_directory": "%s"}\n' "$SI/target" ;;
   test)
-    pkg=; prev=
-    for a in "$@"; do [ "$prev" = --package ] && pkg=$a; prev=$a; done
-    if [ -f "$SI/progs.$pkg" ]; then
-      while IFS= read -r p; do
-        printf '{"reason":"compiler-artifact","profile":{"test":true},"executable":"%s"}\n' "$p"
-      done <"$SI/progs.$pkg"
-    fi
+    prev=
+    for a in "$@"; do
+      if [ "$prev" = --package ] || [ "$prev" = -p ]; then
+        [ -f "$SI/progs.$a" ] && while IFS=$'\t' read -r p kind target; do
+          printf '{"reason":"compiler-artifact","manifest_path":"/repo/crates/%s/Cargo.toml","target":{"kind":["%s"],"name":"%s"},"profile":{"test":true},"executable":"%s"}\n' "$a" "$kind" "$target" "$p"
+        done <"$SI/progs.$a"
+      fi
+      prev=$a
+    done
     printf '{"reason":"compiler-artifact","profile":{"test":false},"executable":"/nonexistent/not-a-test"}\n'
+    [ -f "$SI/test.rc" ] && exit "$(cat "$SI/test.rc")"
     exit 0 ;;
   build) exit 0 ;;
   *) echo "stand-in cargo: unexpected $*" >&2; exit 99 ;;
@@ -92,19 +95,20 @@ class RootTests(unittest.TestCase):
         for where, text in (("bin/cargo", CARGO), ("bin/sudo", SUDO), ("as-root/id", ID.replace("@UID@", "0")),
                             ("as-user/id", ID.replace("@UID@", "12345"))):
             self.executable(self.si / where, text)
-        self.programs = {crate: self.program(crate, crate + "-suite") for crate in CRATES}
+        self.programs = {crate: self.program(crate, crate + "-suite", kind="lib" if crate == "om-server" else "test")
+                         for crate in CRATES}
 
     def executable(self, path, text):
         path.write_text(text)
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-    def program(self, crate, name, said="", result=PASSED):
+    def program(self, crate, name, said="", result=PASSED, kind="test", target="suite"):
         path = self.si / "progs" / name
         self.executable(path, PROGRAM)
         path.with_name(name + ".list").write_text(LISTED)
         self.says(path, said, result)
         with open(self.si / f"progs.{crate}", "a") as f:
-            f.write(f"{path}\n")
+            f.write(f"{path}\t{kind}\t{target}\n")
         return path
 
     def says(self, program, said, result=PASSED):
@@ -212,6 +216,40 @@ class RootTests(unittest.TestCase):
         code, out, _ = self.go(crates='["om-server"]')
         self.assertEqual(code, 1)
         self.assertIn("cargo built no test program", out)
+
+    def test_the_programs_come_from_one_build_with_the_packages_the_caller_named(self):
+        # Targets of the five crates that the script does not run: a test file of another name, a binary's unit
+        # tests, and the unit tests of a crate of which only one test file is run.
+        for crate, kind, target in (("om-server", "test", "contract"), ("om-harness", "lib", "om_harness"),
+                                    ("om-harness", "test", "other"), ("om-harness-model", "bin", "suite")):
+            self.program(crate, f"{crate}-{kind}-{target}", kind=kind, target=target)
+        self.program("om-ir", "om-ir-suite")
+        self.program("om-jail", "om-jail-unit", kind="lib", target="om_jail")
+        wanted = sorted([str(p) for p in self.programs.values()] + [f"{self.si}/progs/om-jail-unit"])
+
+        def builds_and_runs(**more):
+            code, out, _ = self.go(**more)
+            self.assertEqual(code, 0, out)
+            tests = [line.split()[1:] for line in self.log("cargo.log").splitlines() if line.startswith("cargo test ")]
+            ran = sorted(line.split()[0] for line in self.log("ran.log").splitlines())
+            for name in ("cargo.log", "ran.log"):
+                (self.si / name).unlink()
+            return tests, ran
+
+        head = ["test", "--locked", "--no-run", "--message-format=json"]
+        named = " ".join(f"-p {crate}" for crate in ("om-ir", *CRATES))
+        self.assertEqual(builds_and_runs(PACKAGES=named), ([head + named.split()], wanted))
+        self.assertEqual(builds_and_runs(),
+                         ([head + " ".join(f"--package {crate}" for crate in CRATES).split()], wanted))
+        # A crate in scope that the caller's list leaves out is not read as passed.
+        code, out, _ = self.go(PACKAGES="-p om-ir")
+        self.assertEqual(code, 1, out)
+        self.assertIn("cargo built no test program for: om-jail all", out)
+
+    def test_a_build_that_fails_ends_the_run_with_cargos_status_and_runs_nothing(self):
+        (self.si / "test.rc").write_text("101")
+        code, _, err = self.go()
+        self.assertEqual((code, self.log("ran.log"), self.left()), (101, "", []), err)
 
     def test_a_cargo_that_cannot_read_the_workspace_ends_the_run_with_its_own_status(self):
         (self.si / "metadata.rc").write_text("101")

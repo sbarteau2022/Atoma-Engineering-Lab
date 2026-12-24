@@ -253,6 +253,8 @@ jobs:
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-jail') || contains(fromJSON(needs.scope.outputs.crates), 'om-private') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness') || contains(fromJSON(needs.scope.outputs.crates), 'om-server') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
         env:
           CRATES: ${{ needs.scope.outputs.crates }}
+          # The test step's list, so that its programs are the ones run here and none is built again.
+          PACKAGES: ${{ needs.scope.outputs.packages }}
         run: bash scripts/ci/root_tests.sh
 
       # Packet KIT-3 (ONE_MIND.md 8.4.43): the pinned TypeScript 7.1 beta

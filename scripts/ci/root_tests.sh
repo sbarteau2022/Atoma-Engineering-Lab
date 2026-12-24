@@ -39,8 +39,15 @@
 # root is still running writes after an interrupt. Already root (a cloud container): the programs are run as they
 # are.
 #
+# One build. Cargo resolves features for the packages a command names, so a command for each crate built three of the
+# five a second time beside what the gate's test step had built, and on GitHub's private runners the job then ran out
+# of disk (2026-12-24, ONE_MIND.md §8.4.48). So the programs come from one command. Given the test step's own package
+# list in PACKAGES it names the same packages, and cargo finds every program built.
+#
 # Usage: scripts/ci/root_tests.sh            every crate above
 #        CRATES='["om-jail"]' scripts/ci/root_tests.sh   only those named (the scope job's JSON list)
+#        PACKAGES='-p om-jail -p om-ir' scripts/ci/root_tests.sh   built with these packages named (the gate's list);
+#                                            without it, the crates in scope
 # Exit: 0 passed (or nothing in scope). 1 a test failed, a case was skipped for not being root or for a reason this
 #       script does not know, a line says NOT CHECKED without a kind, a test was ignored, a filter
 #       named no test, a program held or ran no test, cargo built no test program, fewer programs ran than were
@@ -79,20 +86,6 @@ fi
 
 in_scope() {
   case " $scope " in *" $1 "*) return 0 ;; *) return 1 ;; esac
-}
-
-# The test programs of one `cargo test --no-run` call, one path a line.
-programs() {
-  cargo test --locked --no-run --message-format=json "$@" | python3 -I -B -c '
-import json, sys
-for line in sys.stdin:
-    try:
-        m = json.loads(line)
-    except ValueError:
-        continue
-    if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") and m.get("executable"):
-        print(m["executable"])
-'
 }
 
 # In two steps, so that a failing cargo (a lock that is out of date is met here first) ends the script with its
@@ -141,6 +134,26 @@ else
     fi
   }
 fi
+
+# Every test program of the packages, built by one command: `crate<TAB>kind<TAB>target<TAB>path` a line. The crate is
+# the name of its directory. In a step of its own, so that a build that fails ends the script with cargo's status.
+packages=()
+if [ -n "${PACKAGES:-}" ]; then
+  read -r -a packages <<<"$PACKAGES"
+else
+  for crate in $scope; do packages+=(--package "$crate"); done
+fi
+built=$(cargo test --locked --no-run --message-format=json "${packages[@]}" | python3 -I -B -c '
+import json, os, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") and m.get("executable"):
+        crate = os.path.basename(os.path.dirname(m["manifest_path"]))
+        print(crate, ",".join(m["target"]["kind"]), m["target"]["name"], m["executable"], sep="\t")
+')
 
 failed=0
 ran=0
@@ -224,18 +237,18 @@ run() {
   done < <(grep -a -F 'NOT CHECKED' "$log" || true)
 }
 
-# each CRATE FILTERS -- CARGO-ARGS: every test program cargo builds for CARGO-ARGS, run as root with FILTERS.
-# The list is taken first, so a build that fails stops the script here and is not read as "no programs".
+# each CRATE WHICH FILTERS...: the test programs of CRATE that WHICH names, run as root with FILTERS. WHICH is `all`,
+# `lib` (the crate's unit tests) or the name of a file of its tests/ directory.
 each() {
-  local crate=$1 filters=() list program before=$ran count
-  shift
-  while [ "$1" != -- ]; do filters+=("$1"); shift; done
-  shift
-  list=$(programs "$@")
-  [ -n "$list" ] || { echo "root_tests: cargo built no test program for: $*"; exit 1; }
+  local crate=$1 which=$2 list program before=$ran count
+  shift 2
+  list=$(awk -F '\t' -v crate="$crate" -v which="$which" '
+    $1 == crate && (which == "all" || (which == "lib" ? $2 == "lib" : $2 == "test" && $3 == which)) { print $4 }
+  ' <<<"$built")
+  [ -n "$list" ] || { echo "root_tests: cargo built no test program for: $crate $which"; exit 1; }
   count=$(printf '%s\n' "$list" | wc -l)
   while IFS= read -r program <&3; do
-    run "$crate" "$program" "${filters[@]}"
+    run "$crate" "$program" "$@"
   done 3<<<"$list"
   if [ $((ran - before)) != "$count" ]; then
     echo "root_tests: FAILED: cargo built $count test programs for $crate and $((ran - before)) were run"
@@ -244,25 +257,25 @@ each() {
 }
 
 if in_scope om-jail; then
-  each om-jail -- --package om-jail
+  each om-jail all
 fi
 
 if in_scope om-private; then
-  each om-private -- --package om-private
+  each om-private all
 fi
 
 if in_scope om-harness; then
-  each om-harness executor::the_second_jail_has_its_own_identity -- --package om-harness --test suite
+  each om-harness suite executor::the_second_jail_has_its_own_identity
 fi
 
 if in_scope om-server; then
-  each om-server private auth_log -- --package om-server --lib
+  each om-server lib private auth_log
 fi
 
 if in_scope om-harness-model; then
   cargo build --locked --package om-harness-model --example om-protocol-peer
   cargo build --locked --package om-harness-mcp --example om-mcp-test-server
-  each om-harness-model run_folder:: shell_jail:: work_plans::a_step_of_a_plan kit:: -- --package om-harness-model --test suite
+  each om-harness-model suite run_folder:: shell_jail:: work_plans::a_step_of_a_plan kit::
 fi
 
 if [ -s "$skips" ]; then
