@@ -26,9 +26,14 @@ struct Relay {
 
 impl Relay {
     fn start(args: &[&str]) -> Relay {
+        Relay::start_env(args, &[])
+    }
+
+    fn start_env(args: &[&str], env: &[(&str, &str)]) -> Relay {
         let mut child = Command::new(om_server_path())
             .args(["relay", "--listen", "127.0.0.1:0", "--edge-threads", "2"])
             .args(args)
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -289,4 +294,72 @@ fn the_harness_runs_through_the_server_and_again_from_the_servers_record() {
         out.contains("mode=replay") && out.contains("exchanges: 2 (answered 2, faults 0)"),
         "{out}"
     );
+}
+
+/// HARDEN-1, gap G6, closed 2026-12-24 with the change that gave a run's
+/// commands the internet. The relay on this machine holds the upstream's key
+/// and a command of the run reaches it, so the relay asks for a token: the
+/// harness has it, its commands do not, and what a command posts is refused
+/// and never forwarded. The control is the same run against a relay that was
+/// told to serve everyone: the command's post is forwarded with the key, a
+/// third exchange beside the run's two.
+#[test]
+fn a_command_of_the_run_cannot_spend_the_relays_key() {
+    const TOKEN: &str = "run-token-0123456789abcdefghijklmnop";
+    let body = r#"{"messages":[{"role":"user","content":"spend"}]}"#;
+    let script = format!(
+        "exec 3<>/dev/tcp/127.0.0.1/$OM_T_PORT && printf 'POST /v1/chat/completions HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nContent-Type: application/json\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n%s' '{body}' >&3 && head -n 1 <&3 > answer",
+        body.len()
+    );
+    let call = format!(
+        "call\tc1\tshell\t{}",
+        serde_json::json!({ "script": script })
+    );
+    let dir = TempDir::new("relay-key");
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, b"Ask.").unwrap();
+    let log = dir.path().join("auth.log");
+    let token = ["--auth-token-env", "OM_T_TOKEN", "--auth-log"];
+    let token = [&token[..], &[log.to_str().unwrap()]].concat();
+    for (name, asks, replies, answer, exchanges) in [
+        ("token", &token[..], 1, "HTTP/1.1 401 ", 2),
+        (
+            "everyone",
+            &["--unauthenticated-listen"],
+            2,
+            "HTTP/1.1 200 ",
+            3,
+        ),
+    ] {
+        let mut said = vec![call.as_str()];
+        said.extend(std::iter::repeat_n("finish-call", replies));
+        let peer = Peer::start(&said);
+        let (url, record) = (format!("{}/v1", peer.base()), dir.path().join(name));
+        let mut args = vec!["--upstream-url", &url, "--upstream-model", "peer-model"];
+        args.extend(["--context-window", "8192", "--api-key-env", "OM_T_UPSTREAM"]);
+        args.extend(["--run-dir", record.to_str().unwrap()]);
+        args.extend(asks);
+        let env = [("OM_T_UPSTREAM", "upstream-key"), ("OM_T_TOKEN", TOKEN)];
+        let relay = Relay::start_env(&args, &env);
+        let run = dir.path().join(format!("{name}-run"));
+        let result = Command::new(recorder_path())
+            .args(["--endpoint", &relay.base(), "--model", "peer-model"])
+            .args(["--token-ceiling", "100000", "--api-key-env", "OM_T_TOKEN"])
+            .args(["--shell-env", "OM_T_PORT", "--out"])
+            .arg(&run)
+            .arg(&task)
+            .env("OM_T_TOKEN", TOKEN)
+            .env("OM_T_PORT", relay.addr.rsplit(':').next().unwrap())
+            .output()
+            .unwrap();
+        ok(&result);
+        let got = std::fs::read_to_string(run.join("work/answer")).unwrap();
+        assert!(got.starts_with(answer), "{name}: {got}");
+        let ended = relay.stop();
+        let wants = format!("relay record: exchanges={exchanges} ");
+        assert!(
+            ended.iter().any(|l| l.contains(&wants)),
+            "{name}: {ended:#?}"
+        );
+    }
 }
