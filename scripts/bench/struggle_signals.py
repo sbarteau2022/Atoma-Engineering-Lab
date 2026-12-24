@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Provenance: written in this repository for packet LESSON-1 (ONE_MIND.md section 8.4.44), 2026-12-24.
+# Provenance: written in this repository for packet LESSON-1 (ONE_MIND.md section 8.4.54), 2026-12-24.
 # Counts, over the recorded sessions of corpus c3, what an agent's own record shows about its struggles: the
 # checks it ran (cargo check, test, clippy, fmt --check), which failed, whether the same check later passed, how
 # often a failed check was followed by the same failure, and what part of the session came after the first failure.

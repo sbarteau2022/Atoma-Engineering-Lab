@@ -12,7 +12,7 @@ like " failure as training, allowing ai to fail forward, giving the ai access
 to its own telemetry logs and previous attempt SITREPS as a learning and
 forward iteration ( reflect and adapt protocol) for creating more intuitive
 and dynamic engineers"". It continues his words of the same day that
-8.4.44 quotes, and of 03:50Z: recall should "hold all evidence in 'a state of
+8.4.54 quotes, and of 03:50Z: recall should "hold all evidence in 'a state of
 superposition'".
 
 Labels: READ = read in this repository at 587d45c3. CITED = passages read at
@@ -168,7 +168,7 @@ recordings. The papers, one entry each, are FRONTIER.md C-HAR.2.
 
 
 4. THE DESIGN: REFLECT AND ADAPT
-   (the packet's own text is ONE_MIND.md 8.4.44)
+   (the packet's own text is ONE_MIND.md 8.4.54)
 
   Five moves. The harness makes 1, 2 and 5. The model makes 3 and 4.
 
@@ -197,7 +197,7 @@ recordings. The papers, one entry each, are FRONTIER.md C-HAR.2.
      through the kit trial, which must hold near-miss tasks, and is counted
      per model.
 
-  What this changes in 8.4.44 as first written:
+  What this changes in 8.4.54 as first written:
     - a failed run is enrolled, as an OPEN failure: details, no claim;
     - a lesson has a condition (applies when) and the acceptable answers,
       since those two carried the published gain;
@@ -261,5 +261,5 @@ recordings. The papers, one entry each, are FRONTIER.md C-HAR.2.
   the coordinator. The worker gets the failing checks, the repeats and the
   approach that failed, placed in its situation report, with no spend and no
   limit in them. H1's "report" means that cleared report. The rule, where the
-  harness breaks it today, and the sources: ONE_MIND.md 8.4.44, FRONTIER.md
+  harness breaks it today, and the sources: ONE_MIND.md 8.4.54, FRONTIER.md
   C-HAR.3, draft PR-SHADOW-1.

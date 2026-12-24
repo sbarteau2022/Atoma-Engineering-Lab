@@ -26,6 +26,36 @@ fn hex(text: &str) -> Digest32 {
     Digest32(out)
 }
 
+/// Packet HARDEN-1: the run's folder holds its prompts, replies and tool
+/// output, so the recorder closes it to every other account, whether it made
+/// the folder or was given an empty one that others could enter.
+#[test]
+fn the_run_folder_is_closed_to_other_accounts() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("recorder-private");
+    let made = dir.path().join("made");
+    // One that everybody could enter, and one that only the group could.
+    let (found, group) = (dir.path().join("found"), dir.path().join("group"));
+    for (open, mode) in [(&found, 0o755), (&group, 0o750)] {
+        std::fs::create_dir_all(open).unwrap();
+        std::fs::set_permissions(open, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    for out in [&made, &found, &group] {
+        let peer = Peer::start(&["finish-call"]);
+        let result = record(
+            &peer,
+            out,
+            &task_file(&dir),
+            &["--context-window", "8192", "--token-ceiling", "100000"],
+        );
+        ok(&result);
+        let mode = std::fs::metadata(out).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o700, "{}", out.display());
+        // The run inside it is whole: the folder is closed, not the run.
+        assert!(out.join("loop.head").is_file());
+    }
+}
+
 #[test]
 fn a_recorded_run_writes_the_transcript_the_log_and_the_store_and_they_agree() {
     let peer = Peer::start(&[

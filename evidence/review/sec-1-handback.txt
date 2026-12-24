@@ -1,0 +1,512 @@
+om-handback v1
+contract 898cd05c1bcaa82cd1ca1a8bba9c4b59b2916e279d1c68f9829e1e4fed57cb9f
+place 1 holds
+quote ht: Hist::default(),
+because The tie is the word default: Hist::default() and Outcome::default() are this file's own types. The file never names om_server; the crate's one call into it is text::chat_history (corpus.rs:231), in text.rs, which I did not edit.
+place 2 holds
+quote let mut out = Outcome::default();
+because The tie is the word default: Hist::default() and Outcome::default() are this file's own types. The file never names om_server; the crate's one call into it is text::chat_history (corpus.rs:231), in text.rs, which I did not edit.
+place 3 holds
+quote let faults = Arc::new(Faults::default());
+because The tie is Faults::default() and Liveness::default(), types of this crate that I did not touch. The backend sits behind EngineHandle: it is given a GenerateRequest and never a hyper request, so it cannot see a credential or a verdict.
+place 4 changed
+place 5 changed
+place 6 holds
+quote cfg: ServerConfig,
+because State carries the whole configuration, so the gate reaches route() through this field and State itself needed no edit. Nothing else in State could answer a request before route() asks the gate.
+place 7 holds
+quote route,
+because route here is the TextRoute that names the reply's shape. run_text is given a Prepared made from an admitted body; it never sees the request, and route() adds x-om-auth-seq to what it returns, streamed or whole.
+place 8 holds
+quote cfg: ServerConfig,
+because serve() is unedited. Checked its end: when the drain times out it returns with connections still open, and one of them could have asked the gate after FILE.head was written; Gate::finish() now shuts the gate first, so the head stays the last decision's (test auth_log_is_written_once_and_for_its_owner).
+place 9 holds
+quote cfg: ServerConfig {
+because Its configuration ends in ServerConfig::default(), where auth is None, so engine_info adds no auth key and the kernel_sets it reads are made as before.
+place 10 holds
+quote pub use http::{serve, ServerConfig};
+because Both names are re-exported as before. The new public field's type is reachable too: auth is a pub module of the crate, so a program that embeds the edge can build a Gate.
+place 11 holds
+quote use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
+because The names imported are the same; Gate and its helpers come by a line of their own above it.
+place 12 holds
+quote fn parse_d2(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+because It returns a variant of Command that I did not change: only Serve and Relay gained a field and AuthVerify is new. It takes none of the gate's flags, so --auth-log given here is still an unknown argument.
+place 13 holds
+quote fn parse_ids(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+because It returns a variant of Command that I did not change: only Serve and Relay gained a field and AuthVerify is new. It takes none of the gate's flags, so --auth-log given here is still an unknown argument.
+place 14 holds
+quote fn parse_readout(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+because It returns a variant of Command that I did not change: only Serve and Relay gained a field and AuthVerify is new. It takes none of the gate's flags, so --auth-log given here is still an unknown argument.
+place 15 holds
+quote fn parse_recall_store(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+because It returns a variant of Command that I did not change: only Serve and Relay gained a field and AuthVerify is new. It takes none of the gate's flags, so --auth-log given here is still an unknown argument.
+place 16 holds
+quote fn parse_relay_report(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+because It returns a variant of Command that I did not change: only Serve and Relay gained a field and AuthVerify is new. It takes none of the gate's flags, so --auth-log given here is still an unknown argument.
+place 17 holds
+quote fn parse_relay_verify(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+because It returns a variant of Command that I did not change: only Serve and Relay gained a field and AuthVerify is new. It takes none of the gate's flags, so --auth-log given here is still an unknown argument.
+place 18 holds
+quote fn parse_tap(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+because It returns a variant of Command that I did not change: only Serve and Relay gained a field and AuthVerify is new. It takes none of the gate's flags, so --auth-log given here is still an unknown argument.
+place 19 holds
+quote fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+because It returns a variant of Command that I did not change: only Serve and Relay gained a field and AuthVerify is new. It takes none of the gate's flags, so --auth-log given here is still an unknown argument.
+place 20 holds
+quote let defaults = ServerConfig::default();
+because It reads max_prompt_tokens and max_new_tokens of the default configuration and nothing else; both numbers are the ones they were.
+place 21 holds
+quote Ok(Command::Decisions {
+because It compares a variant I did not change, field for field, and still compiles and passes as it was written.
+place 22 holds
+quote Ok(Command::Intel(Some(intel::ModelRequest {
+because It compares Command::Intel, which I did not change. intel is handed off by the first word before the loop my arm was added to.
+place 23 holds
+quote fn parse(args: &[&str]) -> Result<Command, String> {
+because parse_args takes and returns the same types. Its new refusals come back through the same Err(String), which is what the tests of the gate's flags read through this helper.
+place 24 holds
+quote Ok(Command::Readout {
+because It compares a variant I did not change, field for field, and still compiles and passes as it was written.
+place 25 holds
+quote let Ok(Command::Serve {
+because It takes Serve apart with a pattern that ends in .. and so does not see the new auth field; it passes no auth flag, so AuthArgs::checked has nothing to refuse and the engine it reads is the one it got before.
+place 26 holds
+quote match parse(&a) {
+because Marked hard: it matches Serve with nested patterns that end in .., so the added field does not break them, and its refusals are made before my arm. Compiled and passed with no edit.
+place 27 holds
+quote let Ok(Command::Serve {
+because It takes Serve apart with a pattern that ends in .. and so does not see the new auth field; it passes no auth flag, so AuthArgs::checked has nothing to refuse and the engine it reads is the one it got before.
+place 28 holds
+quote assert!(matches!(
+because It takes Serve apart with a pattern that ends in .. and so does not see the new auth field; it passes no auth flag, so AuthArgs::checked has nothing to refuse and the engine it reads is the one it got before.
+place 29 holds
+quote let Ok(Command::Serve {
+because It takes Serve apart with a pattern that ends in .. and so does not see the new auth field; it passes no auth flag, so AuthArgs::checked has nothing to refuse and the engine it reads is the one it got before.
+place 30 holds
+quote let d = MlxConfig::default();
+because The tie is MlxConfig::default(), a type I did not touch; the flags that fill it are parsed by arms of parse_args that stand as they were, before my last arm.
+place 31 holds
+quote pub async fn exchange(
+because Checked for the credential: exchange() is given the body bytes and the forwarded bytes, never the request or its headers, and call() builds its own Authorization from Mode::Live. So a client's token cannot reach the upstream or the record; tests/relay.rs auth_on_a_relay_... reads the upstream's bytes and every file.
+place 32 holds
+quote ..Reply::default()
+because The tie is Reply::default() of this file. It takes two limits by value from relay_report() in main.rs, and I changed no limit in ServerConfig.
+place 33 holds
+quote pub route: TextRoute,
+because The word route here is a field of Shape holding a TextRoute, not http.rs's function route, whose name is all that ties them. A reply is shaped after the gate has let the request in; its headers gain x-om-auth-seq outside this file.
+place 34 holds
+quote pub route: TextRoute,
+because The word route here is a TextRoute parameter of TextEdge::prepare. prepare() is given body bytes, which read_body takes only from an Admitted request now, so it runs after the gate or on a server with none.
+place 35 holds
+quote use om_server::{serve, ServerConfig, TextEdge};
+because The import is unchanged and still finds both names; serve has the same parameters.
+place 36 holds
+quote server: ServerConfig {
+because The struct is finished with ServerConfig::default(), so the new field is filled with None and every test that takes these options runs with no gate.
+place 37 holds
+quote pub server: ServerConfig,
+because The field takes the wider ServerConfig as it is. A test that wants a gate can now pass one through it.
+place 38 holds
+quote use om_server::{serve, EngineHandle, ServerConfig};
+because The import is unchanged and still finds both names; serve has the same parameters.
+place 39 holds
+quote pub async fn start(engine: EngineHandle, cfg: ServerConfig) -> Running {
+because start() moves whatever configuration it is given into serve(). tests/auth.rs starts its gated servers through this very function, so the seam is used both with and without a gate.
+place 40 holds
+quote ..MlxConfig::default()
+because run is this test file's own function and default is MlxConfig's. It drives the scheduler directly and starts no listener, so no gate is in its way.
+place 41 holds
+quote use om_server::{serve, EngineHandle, ServerConfig};
+because The import is unchanged; no name it takes was moved or lost.
+place 42 holds
+quote ServerConfig {
+because With no gate the 501 of hole H-ENGINE-01 is made by the same arm, now in answer(). auth_no_gate_changes_no_answer also asks the same with a credential shown, and gets the same bytes.
+place 43 changed
+place 44 holds
+quote let limits = om_server::ServerConfig::default();
+because It takes the two token limits of the default configuration for the report's inputs; I changed no limit, and the relay it starts has no auth flag.
+place 45 holds
+quote let limits = om_server::ServerConfig::default();
+because It takes the two token limits of the default configuration for the report's inputs; I changed no limit, and the relay it starts has no auth flag.
+place 46 holds
+quote let limits = om_server::ServerConfig::default();
+because It takes the two token limits of the default configuration for the report's inputs; I changed no limit, and the relay it starts has no auth flag.
+place 47 holds
+quote let limits = om_server::ServerConfig::default();
+because It takes the two token limits of the default configuration for the report's inputs; I changed no limit, and the relay it starts has no auth flag.
+place 48 holds
+quote EngineHandle, Event, FinishReason, GenerateRequest, ServerConfig, Submission, TextEdge,
+because The import is unchanged; no name it takes was moved or lost.
+place 49 holds
+quote fn cfg_with(edge: TextEdge) -> ServerConfig {
+because Its struct ends in ..ServerConfig::default(), so the new field is None and the text routes it serves are not gated.
+place 50 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because auth is None, so the body goes to generate() through Admitted::ungated, which wraps the request and reads nothing; the lane is still read from the body by lane_of.
+place 51 holds
+quote let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+because I did change this answer, for one case: behind a token /healthz no longer says why the engine stopped, since a fault's words may name files. This test has no gate and still reads the reason word for word; auth_public_health_does_not_say_why_the_engine_stopped holds both cases.
+place 52 holds
+quote for cfg in [cfg_with(small_edge()), ServerConfig::default()] {
+because GET /v1/models is answered by the same call with no gate. Under a token it is a Describe route and needs the credential (auth_denied_request_reaches_no_engine asks it).
+place 53 holds
+quote use om_server::{EngineHandle, Event, FinishReason, ServerConfig, Submission};
+because The import is unchanged; no name it takes was moved or lost.
+place 54 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because Checked that nothing holds the request after the client leaves: Admitted is moved into the handler and taken apart in read_body, so dropping the handler's future drops the event receiver as before.
+place 55 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because auth is None, so route() takes its first branch: the request is wrapped by Admitted::ungated and answer() runs the match that route() used to hold. No header is added and no lock is taken on that path.
+place 56 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because auth is None, so route() takes its first branch: the request is wrapped by Admitted::ungated and answer() runs the match that route() used to hold. No header is added and no lock is taken on that path.
+place 57 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because auth is None, so route() takes its first branch: the request is wrapped by Admitted::ungated and answer() runs the match that route() used to hold. No header is added and no lock is taken on that path.
+place 58 holds
+quote let cfg = ServerConfig {
+because The order of refusals is the one it asserts: with no gate the 413, 400, 405 and 404 are made by the same arms. Behind a token a stranger gets 401 for all of these, which is new and is asked in tests/auth.rs.
+place 59 holds
+quote let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+because The auth key is added to GET /v1/engine only when a gate is there; without one the document has the keys it had (auth_no_gate_changes_no_answer looks for it).
+place 60 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because auth is None, so route() takes its first branch: the request is wrapped by Admitted::ungated and answer() runs the match that route() used to hold. No header is added and no lock is taken on that path.
+place 61 holds
+quote let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+because The body ok and the 200 are the same with no gate, and /healthz stays open behind a token too (auth_healthz_stays_public, both protocols).
+place 62 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because auth is None, so route() takes its first branch: the request is wrapped by Admitted::ungated and answer() runs the match that route() used to hold. No header is added and no lock is taken on that path.
+place 63 holds
+quote let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+because With no gate the hole is still named by the handler and answered 501. Behind a token the 401 comes first, so a stranger is not told which holes there are.
+place 64 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because auth is None, so route() takes its first branch: the request is wrapped by Admitted::ungated and answer() runs the match that route() used to hold. No header is added and no lock is taken on that path.
+place 65 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because The drain is serve()'s and is unedited. What I added at shutdown, Gate::finish(), runs in main.rs after serve() has returned, so it cannot cut an open stream short.
+place 66 holds
+quote let cfg = ServerConfig {
+because serve() still returns TimedOut here. In main.rs the gate is finished in that case too, and it is shut first, so the stream that outlived the drain can end but a new request on its connection is refused.
+place 67 holds
+quote let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+because With no gate the hole is still named by the handler and answered 501. Behind a token the 401 comes first, so a stranger is not told which holes there are.
+place 68 holds
+quote let srv = start(engine, ServerConfig::default()).await;
+because auth is None, so route() takes its first branch: the request is wrapped by Admitted::ungated and answer() runs the match that route() used to hold. No header is added and no lock is taken on that path.
+place 69 holds
+quote /// The policy [`SchedPolicy::name`] names, `None` for any other text.
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 70 holds
+quote /// Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1).
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 71 holds
+quote /// The draft lane an operator turned on.
+because parse_args and Command use it for the draft flags. AuthArgs::checked is called after draft.lane() has made its refusals, so their order is the one the draft tests assert.
+place 72 holds
+quote /// Lane R: a store of earlier sessions read by the toroidal recall
+because parse_args and Command use it for the draft flags. AuthArgs::checked is called after draft.lane() has made its refusals, so their order is the one the draft tests assert.
+place 73 holds
+quote /// The ledger's parameters, every one the caller's. Two are equal when every
+because Command::Readout carries it. The variant is unedited, and the ledger's numbers never meet the gate.
+place 74 holds
+quote /// What a file holds: a block's recurrent checkpoint or its K/V page.
+because run() matches on it to print one line per restore point at shutdown. Those lines are unedited; the gate's line is printed before them, after the drain.
+place 75 holds
+quote Page,
+because run() matches on it to print one line per restore point at shutdown. Those lines are unedited; the gate's line is printed before them, after the drain.
+place 76 holds
+quote Snapshot,
+because run() matches on it to print one line per restore point at shutdown. Those lines are unedited; the gate's line is printed before them, after the drain.
+place 77 holds
+quote /// One machine, as its operating system describes it.
+because ServerConfig.machine and run() carry it as before. GET /v1/engine prints it, and behind a token that route now needs the credential.
+place 78 holds
+quote /// The math of the executor's transcendental ops (`rt_engine_set_math`,
+because Command and verify-run carry it, and run() names it at shutdown. I edited neither use.
+place 79 holds
+quote /// The persistent step program (`rt_engine_set_step_program`, packet
+because Command and verify-run carry it, and run() names it at shutdown. I edited neither use.
+place 80 holds
+quote /// Identify the machine this process is running on.
+because main() still calls it before it loads anything, and now after the gate is settled: a refused address or token ends the start before the machine is probed (the binary test looks for no machine line).
+place 81 holds
+quote /// Identify the accelerator of the machine this process is running on.
+because main() uses it after the gate's step, or for intel, which has no gate and passes that step untouched because only Serve and Relay match it.
+place 82 holds
+quote /// The accelerator's architecture string, GPU families and compile probes
+because engine_info and the intel command call it. Behind a token GET /v1/engine is a Describe route, so only who holds the credential makes the server ask the device.
+place 83 holds
+quote /// The mode an engine is in when nothing sets one: the ABI v3 behaviour.
+because main() sizes the edge's threads with it. The gate adds one hash and one short append per request on those same threads; I did not measure that cost (H7 of PR-SEC-1) and claim none.
+place 84 holds
+quote /// Rule AI-T1.
+because main() sizes the edge's threads with it. The gate adds one hash and one short append per request on those same threads; I did not measure that cost (H7 of PR-SEC-1) and claim none.
+place 85 holds
+quote /// Set by a design decision in ONE_MIND.md; no measurement behind it.
+because main() sizes the edge's threads with it. The gate adds one hash and one short append per request on those same threads; I did not measure that cost (H7 of PR-SEC-1) and claim none.
+place 86 holds
+quote T1,
+because main() sizes the edge's threads with it. The gate adds one hash and one short append per request on those same threads; I did not measure that cost (H7 of PR-SEC-1) and claim none.
+place 87 holds
+quote pub const fn hole(id: HoleId) -> Self {
+because http.rs answers it for a text route with no tokenizer, from inside a handler and so after the gate.
+place 88 holds
+quote /// Text in, text out: tokenizer and chat template at the server edge.
+because http.rs answers it for a text route with no tokenizer, from inside a handler and so after the gate.
+place 89 holds
+quote /// The caller's input broke a stated rule.
+because The handlers use it for a bad body, which is 400. The gate's refusals are OmError::Refused and never go through error_response, so 401 and 503 cannot be mistaken for it.
+place 90 holds
+quote pub fn parse(v: &str) -> Result<PrefixChoice, String> {
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 91 holds
+quote /// No receipts.
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 92 holds
+quote /// The default is returned and the regulator's proposal is recorded.
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 93 holds
+quote /// A handle with no engine behind it. Generation fails loud with the hole.
+because run() uses it when no engine is asked for. The gate does not look at the engine: the real binary with no engine still records every decision (auth_binary_serves_records_and_the_record_can_be_checked).
+place 94 holds
+quote /// One generation request in token space. Text is a separate, unbuilt layer.
+because generate() builds it from an admitted body only. It has no field for who asked, so the run record still does not say; only x-om-auth-seq beside x-om-request-id ties the two.
+place 95 holds
+quote /// Accept connections until `shutdown` resolves, then stop accepting, let
+because run() calls it with the gate in the configuration and calls Gate::finish() once it has returned, whether it returned Ok or a drain timeout.
+place 96 holds
+quote /// Reads `text_path`, tokenizes its head with the tokenizer in
+because The ids command returns before the gate's step in main().
+place 97 holds
+quote fn from(found: Result<Option<Accelerator>, OmError>) -> Self {
+because main() uses it after the gate's step, or for intel, which has no gate and passes that step untouched because only Serve and Relay match it.
+place 98 holds
+quote /// What the accelerator probe answered at start. "Not asked" and "asked, no
+because ServerConfig.accelerator and run() carry it as before; the literal in run() that sets it gained the gate beside it and lost nothing.
+place 99 holds
+quote /// The platform was asked and described this device.
+because ServerConfig.accelerator and run() carry it as before; the literal in run() that sets it gained the gate beside it and lost nothing.
+place 100 holds
+quote /// What the operator stated to `om-server intel --model`. `None` is "not
+because main() uses it after the gate's step, or for intel, which has no gate and passes that step untouched because only Serve and Relay match it.
+place 101 holds
+quote /// The architecture section of `om-server intel` (packet SV-1, rule AI-S2):
+because main() uses it after the gate's step, or for intel, which has no gate and passes that step untouched because only Serve and Relay match it.
+place 102 holds
+quote /// The text `om-server intel --model <dir>` prints: the model as discovery
+because main() uses it after the gate's step, or for intel, which has no gate and passes that step untouched because only Serve and Relay match it.
+place 103 holds
+quote /// The text `om-server intel` prints for `substrate` and `accelerator`.
+because main() uses it after the gate's step, or for intel, which has no gate and passes that step untouched because only Serve and Relay match it.
+place 104 holds
+quote fn default() -> Self {
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 105 holds
+quote /// A `--math` value (`serve` and `verify-run`).
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 106 holds
+quote /// A `--step-program` value (`serve` and `verify-run`).
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 107 holds
+quote /// The `--step-program` value of a mode.
+because run() prints it at shutdown, in a line I did not edit.
+place 108 holds
+quote fn default() -> Self {
+because parse_args uses it in the arm of an engine flag. Those arms are unedited; mine is the arm for an argument none of them takes.
+place 109 holds
+quote /// Opens the record (and, for a replay, verifies and loads the record it
+because open_relay() still ends in it, with the same configuration. Its rule that a key is not sent in the clear stands; before it I refuse a client token whose value is the upstream key, so nothing is written when that is found.
+place 110 holds
+quote /// Reads a base URL. User info, a query and a fragment are refused: a
+because parse_relay reads --upstream-url with it as before. I moved only the name check of --api-key-env into env_name, with its words unchanged (a_start_the_relay_cannot_honour_is_refused_by_name still reads them).
+place 111 holds
+quote /// Whether the relay calls the upstream or answers from a record.
+because open_relay() still builds it with the operator's key, as a plain String under a derived Debug. Checked that this does not leak through ServerConfig's Debug in my code: nothing prints the configuration. Taking the String away is SEC-3's.
+place 112 holds
+quote url: UpstreamUrl,
+because open_relay() still builds it with the operator's key, as a plain String under a derived Debug. Checked that this does not leak through ServerConfig's Debug in my code: nothing prints the configuration. Taking the String away is SEC-3's.
+place 113 holds
+quote /// Answers recorded in `from`, by the digest of the forwarded bytes.
+because A replay calls nobody and holds no key, so the check that the two secrets differ does not apply to it; the gate stands in front of it all the same.
+place 114 holds
+quote /// A relay as the edge holds it.
+because ServerConfig still holds it beside the gate, and relay_route takes it only with an admitted request. Two gates compare by identity, as two relays do.
+place 115 holds
+quote /// What `om-server relay` was asked for.
+because open_relay() fills the same four fields. The gate's log is not in it: it lies outside --run-dir, or the parser refuses.
+place 116 holds
+quote /// A body the relay does not forward, in the edge's words (HTTP 400).
+because relay_route still answers 400 with it, after the gate: a stranger's bad body is 401 and unread.
+place 117 holds
+quote /// Where the upstream is: `http://host[:port][/path]` or `https://...`.
+because parse_relay reads --upstream-url with it as before. I moved only the name check of --api-key-env into env_name, with its words unchanged (a_start_the_relay_cannot_honour_is_refused_by_name still reads them).
+place 118 holds
+quote /// What `GET /v1/engine` says of a relay.
+because engine_info adds it as before. It names the upstream, and behind a token that is now told only to who holds the credential.
+place 119 holds
+quote /// What `om-server tap` is given.
+because Command::Tap carries it; the variant is unedited and tap returns before the gate's step.
+place 120 holds
+quote /// Reads the checkpoint's tokenizer files and chat template. Every
+because main() loads it after the gate is settled. ServerConfig carries it unchanged.
+place 121 holds
+quote /// A tokenizer and a chat template loaded for the process, once.
+because main() loads it after the gate is settled. ServerConfig carries it unchanged.
+place 122 holds
+quote /// Which of the two routes a body came in on.
+because answer() passes it to text_route as route() did; which path gets which route is the same match, moved whole.
+place 123 holds
+quote ChatCompletions,
+because answer() passes it to text_route as route() did; which path gets which route is the same match, moved whole.
+place 124 holds
+quote Completions,
+because answer() passes it to text_route as route() did; which path gets which route is the same match, moved whole.
+place 125 holds
+quote /// The lane a body asked for, or the refusal that names what is wrong. No
+because generate() still reads the lane from the body. A holder of the token may claim any lane, class 0 included: the gate says who may ask, not what they may ask for (SEC-4).
+place 126 holds
+quote /// How a read chooses its continuation (card part 3.4).
+because parse_args and Command use it for the draft flags. AuthArgs::checked is called after draft.lane() has made its refusals, so their order is the one the draft tests assert.
+place 127 holds
+quote /// Candidates with the longest exact match vote one each, token by
+because parse_args and Command use it for the draft flags. AuthArgs::checked is called after draft.lane() has made its refusals, so their order is the one the draft tests assert.
+place 128 holds
+quote /// [`Rule::Freq`], and where the exact key misses, the scope key (module
+because parse_args and Command use it for the draft flags. AuthArgs::checked is called after draft.lane() has made its refusals, so their order is the one the draft tests assert.
+context 1 uses
+because Part 5.2 is what is built and its contract is kept: the gate before the body, the credential reduced at once, a frame before the answer. Its I1, I3, I4 and I5 are tested at the edge; I2 is not (SEC-2). Of B1 the S and E rows are closed for who sets a token, T stays open.
+context 2 meets
+because Nothing of it was run and no result is claimed. It speaks against itself in one cell: H3 wants one frame per request sent, and its malformed cells include a control byte, which the HTTP parser answers 400 before any gate; see the bound control-byte-cell. It should be amended before it is frozen.
+context 3 meets
+because Its sentence No authentication is false once this is merged. The corrected sentence is in my report for the orchestrator to place; I did not edit the file.
+bound head-body-on-h2
+kind frozen
+goal An answer to HEAD that an HTTP/2 client can read, on every server.
+claim The packet allows no change to any answer of a server with no gate, and today that answer breaks the stream.
+cause assumption
+why The edge assumes hyper takes the body off an answer to HEAD. It does on HTTP/1.1 only; its HTTP/2 server sends whatever body the answer holds, and the client resets the stream with PROTOCOL_ERROR.
+evidence 1361521b2c566d6286333abc92b68597fc21b3f96c73f2254bdb7e9b0b18fad0 crates/om-server/src/http.rs
+evidence 59404a3defd526b7fc684a9349c3205869f51d6387dc105adeaf48e7f08b4a50 crates/om-server/tests/auth.rs
+evidence 4947ea466a970a3711dd8f431f1a00092210d14847ce0a7d6823105611510874 evidence/review/sec-1-audit.txt
+applies every route that answers HEAD on HTTP/2, 405 and 404 included
+there a health probe that uses HEAD over h2c sees an error from a healthy server
+redesign assumption
+approach The edge takes the body off itself. Behind a gate, where no old answer is bound, route() does it now; moving the same two lines out of the gated branch does it for every server.
+predicts HEAD /healthz over h2c answers 200 with no body, gate or no gate, and HTTP/1.1 does not change
+fails-if a HEAD over h2c still ends in PROTOCOL_ERROR once the body is empty
+found-on auth_every_decision_is_one_frame, whose tenth request is a HEAD, failed on HTTP/2 only
+judged-on auth_healthz_stays_public, which asks HEAD on both protocols, and fault F-18, which it caught
+state kept crates/om-server/tests/auth.rs
+redesign assumption
+approach The same two lines before the gate is looked for, so that every server answers HEAD so.
+predicts HEAD /healthz over h2c on a server with no gate answers 200 and an empty body in place of a broken stream; HTTP/1.1 and every GET and POST answer are the same bytes
+fails-if any answer but one to HEAD on HTTP/2 changes, or that one still breaks
+found-on a probe of HEAD /healthz over h2c on a server with no gate, which ended in PROTOCOL_ERROR
+judged-on tests/transport.rs unedited, and a HEAD case on both protocols added to it
+state proposed
+ends owner May a server with no gate change its answers to HEAD on HTTP/2, as a packet of its own?
+bound start-line-pinned
+kind frozen
+goal The start line says who may ask.
+claim tests/binary.rs holds the start line of a server given no flag to its last byte, so the line cannot gain a word.
+cause representation
+why The packet put a new fact into a line that others read whole; the fact needs to be printed, not to be in that line.
+evidence fe2a472f1804e38ea961dd50bf7c42ea7a2deef63d19ff94ff607d45fe5cc695 crates/om-server/tests/binary.rs
+evidence 0b74ec3573e312f39bd2d469ec45d5056a821afbf5d0ff77459fe09d5f5f9a88 crates/om-server/src/main.rs
+evidence 59404a3defd526b7fc684a9349c3205869f51d6387dc105adeaf48e7f08b4a50 crates/om-server/tests/auth.rs
+applies any packet that wants to say one more thing at start
+there the line is matched by tests, by eleven scripts under scripts/bench and by om-harness-model relay_e2e
+redesign representation
+approach One line of its own, printed before the listening line, the same on all three kinds of server.
+predicts tests/binary.rs passes unedited, and who waits for the listening line has already been given the auth line
+fails-if a reader of the start line breaks, or the auth line comes after it
+found-on reading tests/binary.rs before editing run()
+judged-on tests/binary.rs unedited and auth_binary_serves_records_and_the_record_can_be_checked
+state kept crates/om-server/tests/auth.rs
+ends iterate 1
+bound part-written-frame
+kind resource
+goal A test in which the disk takes part of a frame and the gate takes that part back.
+claim /dev/full takes nothing, so no part is ever written; a full file system needs a mount, and a file limit in this process needs unsafe.
+cause instrument
+why The limit was sought inside the test process. The kernel keeps it across exec, so a shell can set it for a child.
+evidence 32f0ce9209622475a6b8831a5f4cee6838bdc62fc4a1c4f2670f84ddafde57ec crates/om-server/src/auth.rs
+applies any store here that must survive a short write: the relay record, the run journal, the loop log
+there their short-write paths can be tested the same way, with no double and no unsafe
+redesign instrument
+approach The test starts its own binary through sh with SIGXFSZ ignored and ulimit -f 1, and the child writes frames until the kernel cuts one.
+predicts the write that does not fit is refused, the file still ends at the last whole frame, and verify_log passes on it
+fails-if the log verifies with the taking back removed
+found-on the /dev/full test, which reaches only the shut-for-good path
+judged-on fault F-7, which removes the taking back
+state kept crates/om-server/src/auth.rs
+ends iterate 1
+bound blind-stop-test
+kind measured
+goal A test that fails when the server can be killed between its start line and its signal handler.
+claim A test that reads the line and then signals hardly ever sees the gap: 1 run in 20 on code that has the fault.
+null 0/20 evidence/review/sec-1-audit.txt
+power 1/20 evidence/review/sec-1-audit.txt
+cause instrument
+why It raced. The gap is shorter than any signal sent after the line, so what it measured was how busy the machine was: 9 of 800 stops hit it when idle and 51 of 320 under load.
+evidence 0b74ec3573e312f39bd2d469ec45d5056a821afbf5d0ff77459fe09d5f5f9a88 crates/om-server/src/main.rs
+evidence 59404a3defd526b7fc684a9349c3205869f51d6387dc105adeaf48e7f08b4a50 crates/om-server/tests/auth.rs
+evidence 4947ea466a970a3711dd8f431f1a00092210d14847ce0a7d6823105611510874 evidence/review/sec-1-audit.txt
+applies every test here that waits for a line of a server and then acts on it, Server::terminate among them
+there a stop that comes too early loses the drain, the run record or the relay head, and no test here would show it
+redesign instrument
+approach Hold the gap open: the pipe the server writes to has room up to the start line and not for it, and while the server waits there /proc must show SIGTERM caught.
+predicts the test fails on the old order every time and on the new one never, whatever the load
+fails-if the old order passes once, or the new one fails
+found-on one failure of auth_binary_is_shut_to_other_machines_unless_told in 25 runs, and the 1 in 20 above
+judged-on 20 runs on each order, 20 of 20 and 0 of 20, and fault F-28, planted after it was written
+state kept evidence/review/sec-1-audit.txt
+ends iterate 1
+bound short-line-quote
+kind derived
+goal Every place of this contract answered by what is true of it.
+claim Places 7, 75 and 86 hold and cannot be answered so: no quote for them can be taken.
+assume held a quote must stand on the line of one of the place's sites
+assume held a quote needs 8 characters, white space not counted
+assume held the lines of these three sites hold 6, 5 and 3: a field, two enum variants
+cause representation
+why The rule stands for having read the line, and takes length as the sign of it. A line shorter than the rule is read in full and still refused.
+evidence 331f616dfa5ef142d54b9eb3c5a8552b3ab20953b0f936539ea5dce1c004c626 crates/om-drive/src/restore.rs
+evidence 7cf180a712f439e01907d67591bbf02c396bf96cb13ca00ba7adaa69cfc80c2f crates/om-intel/src/rule.rs
+evidence 1361521b2c566d6286333abc92b68597fc21b3f96c73f2254bdb7e9b0b18fad0 crates/om-server/src/http.rs
+applies every contract whose touched symbol names a short enum variant or passes a short field
+there the check cannot print TAKEN, so a true answer is refused and only a false one, changed, would pass
+redesign representation
+approach Let a quote be the whole line when the line is shorter than the least length; or put the sites of an enum variant on its enum, whose line is long enough.
+predicts the three points go and every other verdict of this handback stays
+fails-if a handback that quotes less than a whole short line is taken
+found-on the first check of this handback
+judged-on the block and why contracts, which I did not read
+state proposed
+ends owner May a short line be quoted whole, or will this contract be issued with may-leave 3?
+bound control-byte-cell
+kind derived
+goal H3 of PR-SEC-1: one frame for every request sent.
+claim A request whose Authorization holds a control byte other than a tab leaves no frame, whatever the gate does.
+assume held hyper hands the service only requests that httparse took
+assume held httparse refuses a header value with a control byte other than a tab
+assume held the gate is asked by the service and by nothing before it
+cause question
+why H3 counts requests sent; the gate can only count requests the parser made. A refused parse is a 400 with nothing decided.
+evidence 59404a3defd526b7fc684a9349c3205869f51d6387dc105adeaf48e7f08b4a50 crates/om-server/tests/auth.rs
+applies every claim here that counts what a client sent against what a server recorded
+there the count must be taken where the request becomes a request, or the parser's 400s counted beside it
+redesign question
+approach Count frames against answers other than a parser 400, and build the malformed cell from bytes that do arrive: a tab, a second space, a byte of 0x80 or more.
+predicts frames equal answers in every cell, and the control-byte cell gives 400 and no frame
+fails-if a request that got a 401 or was served has no frame, or a parser 400 has one
+found-on auth_header_shapes_on_the_wire, whose NUL and obs-fold rows gave 400
+judged-on the preregistered run, once PR-SEC-1 is amended and frozen
+state proposed
+ends owner Amend H3 and the malformed cell of the PR-SEC-1 draft before it is frozen?
+end

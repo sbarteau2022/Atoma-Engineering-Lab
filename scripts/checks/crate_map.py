@@ -23,7 +23,8 @@ that reach into the parent; those decide whether the cut compiles (ONE_MIND.md Â
 
 The map is not committed: a committed copy would be stale after the next edit and would make every
 open pull request conflict on it. The gate's scope job prints it into the run summary and keeps the
-JSON as the run's `crate-map` artifact, so each main run carries the map of its own tree.
+JSON as the run's artifact `crate-map-<name of the change>` (scripts/ci/tested.py), so each run carries
+the map of its own tree.
 
   python3 -I -B scripts/checks/crate_map.py          # the map, markdown, on stdout
   python3 -I -B scripts/checks/crate_map.py --json   # the same data as JSON (the interactive map)
