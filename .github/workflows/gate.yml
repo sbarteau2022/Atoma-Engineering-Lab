@@ -374,6 +374,12 @@ jobs:
     if: contains(fromJSON(needs.scope.outputs.crates), 'om-memory') || contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model')
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # No debug information in this job's builds. It builds two crates with the edge feature,
+      # for clippy and for tests, and filled the runner's disk on 2026-12-24 ("Free space left:
+      # 91 MB", then the linker died with a bus error), on main (579b412f) and on a pull request
+      # alike. Debug assertions, overflow checks and a panic's file and line stay.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       # SHA-256 repository: see the first step of the job above.
       - name: Check out
