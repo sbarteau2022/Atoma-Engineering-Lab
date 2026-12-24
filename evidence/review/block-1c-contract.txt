@@ -1,0 +1,78 @@
+om-contract v1
+packet BLOCK-1c
+base 960d9468
+graph 087f2a5e20be769eff43525e2440a42d501293012eb2edb7634a1c8f866c0954
+may-leave 0
+touch crates/om-torus/src/block.rs <impl BlockKernel>::features
+touch crates/om-torus/src/block.rs <impl BlockKernel>::features_q
+touch crates/om-torus/src/block.rs <impl BlockKernel>::new
+touch crates/om-torus/src/block.rs <impl BlockKernel>::q_line
+touch crates/om-torus/src/block.rs <impl BlockKernel>::start
+touch crates/om-torus/src/block.rs <impl BlockKernel>::start_q
+touch crates/om-torus/src/block.rs <impl BlockRunning>::push
+touch crates/om-torus/src/block.rs <impl BlockRunning>::readout
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::push
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::readout_q
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::s
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::sums
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::value_sum
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::weight_sum
+touch crates/om-torus/src/block.rs <impl BlockRunningQ>::z
+touch crates/om-torus/src/block.rs BlockRunning
+touch crates/om-torus/src/block.rs BlockRunningQ
+touch crates/om-torus/src/block.rs F64_GUARD_BITS
+touch crates/om-torus/src/block.rs Q_GUARD_BITS
+touch crates/om-torus/src/block.rs tests::a_push_refused_at_the_value_sum_alone_leaves_the_state
+touch crates/om-torus/src/block.rs tests::a_readout_that_cannot_be_trusted_is_refused_by_name
+touch crates/om-torus/src/block.rs tests::accessors_and_counts
+touch crates/om-torus/src/block.rs tests::add_scaled
+touch crates/om-torus/src/block.rs tests::f64_edge
+touch crates/om-torus/src/block.rs tests::leak_is_applied_and_is_not_a_default
+touch crates/om-torus/src/block.rs tests::order_one_single_pair_is_the_pair_kernel_bit_for_bit
+touch crates/om-torus/src/block.rs tests::q_edge
+touch crates/om-torus/src/block.rs tests::reversal_stays_in_the_hull_f64
+touch crates/om-torus/src/block.rs tests::reversal_stays_in_the_hull_q32
+touch crates/om-torus/src/block.rs tests::what_a_path_cannot_resolve_is_refused
+touch crates/om-torus/src/block.rs tests::without_the_floor_rule_reversal_leaves_the_hull
+touch crates/om-torus/tests/block_vectors.rs PIN
+touch crates/om-torus/tests/block_vectors.rs dump
+touch crates/om-torus/tests/block_vectors.rs order_one_words_are_the_pair_kernels_words
+touch crates/om-torus/tests/block_vectors.rs render
+place caller file crates/om-torus/src/block.rs - -
+place caller use crates/om-torus/src/block.rs 334:12349-12361 <impl BlockRunning>
+place caller use crates/om-torus/src/block.rs 433:15702-15715 <impl BlockRunningQ>
+place caller use crates/om-torus/src/block.rs 1547:62765-62781 tests::a_refused_f64_push_leaves_the_state
+place caller use crates/om-torus/src/block.rs 1561:63413-63429,1566:63663-63679,1567:63722-63738,1568:63781-63797,1569:63841-63857 tests::a_state_knows_its_kernel_by_every_argument
+place caller use crates/om-torus/src/block.rs 1532:62150-62166 tests::a_value_product_that_overflows_is_refused
+place caller use crates/om-torus/src/block.rs 707:25612-25628 tests::b1_feature_map_equals_block_product
+place caller use crates/om-torus/src/block.rs 810:30029-30045 tests::b2_normaliser_positive_and_readout_in_the_hull
+place caller use crates/om-torus/src/block.rs 920:35012-35028,921:35078-35094 tests::b3_mixed_second_difference
+place caller use crates/om-torus/src/block.rs 874:32965-32981,875:33039-33055 tests::b3_the_sum_ties_what_the_product_separates
+place caller use crates/om-torus/src/block.rs 1104:43190-43206 tests::b6_fixed_size_state_10000_keys
+place caller use crates/om-torus/src/block.rs 1002:38893-38909 tests::causality_q32_readout_is_bit_identical_under_suffix
+place caller use crates/om-torus/src/block.rs 1146:44793-44809 tests::direct_refuses_what_it_cannot_sum
+place caller use crates/om-torus/src/block.rs 1076:42076-42092 tests::q32_overflow_is_refused_and_leaves_the_state
+place caller use crates/om-torus/src/block.rs 1052:40980-40996 tests::q32_readout_against_f64
+place caller use crates/om-torus/src/block.rs 613:21717-21733,615:21809-21825,618:21930-21946,619:22008-22024,620:22086-22102,622:22177-22193,626:22349-22365,627:22424-22440,628:22490-22506,629:22567-22583,630:22649-22665,631:22726-22742,633:22802-22818,634:22869-22885 tests::refusals_name_the_cause
+place caller use crates/om-torus/src/block.rs 777:28654-28670 tests::running_state_equals_the_direct_sum
+place caller use crates/om-torus/tests/block_vectors.rs 13:626-639 -
+place caller use crates/om-torus/tests/block_vectors.rs 181:6217-6223 a_one_word_change_is_refused
+place caller use crates/om-torus/tests/block_vectors.rs 164:5685-5691,176:6132-6135 the_vector_file_regenerates_and_its_hash_is_pinned
+place dependency calls crates/om-fixed/src/cordic.rs 150:3702-4046 div
+place dependency calls crates/om-fixed/src/cordic.rs 132:3183-3551 from_f64
+place dependency refers_to crates/om-ir/src/q32.rs 13:447-486 <impl Q32_31>::ONE
+place dependency refers_to crates/om-ir/src/q32.rs 12:411-442 <impl Q32_31>::ZERO
+place dependency refers_to crates/om-ir/src/q32.rs 5:160-391 Q32_31
+place dependency refers_to crates/om-torus/src/block.rs 97:5115-5290 Refuse::Overflow
+place dependency calls crates/om-torus/src/kernel.rs 49:1754-2225 <impl Kernel>::new
+place dependency imports crates/om-torus/src/kernel.rs 40:1567-1734 Kernel
+place dependency refers_to crates/om-torus/src/kernel.rs 37:1460-1565 MAX_DEGREE
+place dependency calls crates/om-torus/src/kernel.rs 302:9165-9295 add
+place dependency calls crates/om-torus/src/kernel.rs 306:9297-9588 mul
+place dependency calls crates/om-torus/src/kernel.rs 341:10357-10733 phi
+place dependency calls crates/om-torus/src/kernel.rs 355:10735-11134 phi_q
+place dependency calls crates/om-torus/src/kernel.rs 294:8892-9163 q
+context evidence/review/block-1-R15.txt
+context evidence/review/block-1-R15-second.txt
+context PR-BLOCK-1
+end

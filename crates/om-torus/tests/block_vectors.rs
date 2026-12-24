@@ -6,9 +6,15 @@
 //! block_vectors`. It follows `tests/kernel_vectors.rs` (packet T-B).
 //!
 //! The script below is the vector protocol. It is not a default of the
-//! kernel. ε = 1e-3 is the Part K check's floor. The leaks are 0 and 2^-10.
+//! kernel. ε = 1e-3 is the Part K check's floor. The leaks are 0 and 2^-10,
+//! and 0.4 in one case.
 //! The cases cover order 1 (the sum over pairs), order P (the product over
 //! the head) and a head of two blocks.
+//!
+//! Version 2 (packet BLOCK-1c): the state words are exact sums in units of
+//! 2^-93 with a common gain and its lag beside them, so every state word of
+//! version 1 moved. One case has a leak of 0.4, at which the sums are halved. A case has a key of weight 0 after its last key, which
+//! moves the gain alone.
 
 use om_torus::block::{BlockKernel, BlockRunningQ, Refuse};
 use sha2::{Digest, Sha256};
@@ -16,7 +22,7 @@ use std::path::PathBuf;
 
 /// SHA-256 of `scripts/verify/block_kernel_vectors.txt`. The test refuses
 /// any other bytes.
-const PIN: &str = "76f5d0433abda7c0c4160524b90704168be288f8378c8c430a0c31c34f90e1e3";
+const PIN: &str = "86ad99b8c5840b9225b18a999fb9063cc9c0d2820d299777495ad54df2520e75";
 
 fn file() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -70,8 +76,9 @@ fn phases(base: f64, step: f64, pairs: u32) -> Vec<f64> {
 
 fn render() -> String {
     let mut out = String::new();
-    out.push_str("om-torus-block-kernel-vectors 1\n");
+    out.push_str("om-torus-block-kernel-vectors 2\n");
     out.push_str("eps 0.001\n");
+    out.push_str("unit z s w wv 2^-93 gain 2^-62\n");
     out.push_str("key 1 base 0 step 0.25 value 1\n");
     out.push_str("key 1 base 0.4 step 0.5 value -0.5\n");
     out.push_str("key 0.5 base 1 step -0.125 value 0.25\n");
@@ -79,7 +86,10 @@ fn render() -> String {
     out.push_str("query base 0.4 step 0\n");
     let eps = 1e-3;
     for (degree, order, pairs) in cases() {
-        for leak in [0.0_f64, 2f64.powi(-10)] {
+        // One case has a leak that halves the sums within three keys.
+        let last = if (degree, order) == (1, 2) { 3 } else { 2 };
+        for leak in &[0.0_f64, 2f64.powi(-10), 0.4][..last] {
+            let leak = *leak;
             let kernel = BlockKernel::new(degree, order, pairs, eps, leak).unwrap();
             let mut state = kernel.start_q().unwrap();
             out.push_str(&format!(
@@ -105,6 +115,11 @@ fn render() -> String {
                     Err(err) => panic!("degree {degree} order {order} push {i}: {err:?}"),
                 }
             }
+            state
+                .push(kernel, 0.0, &phases(0.3, 0.1, pairs), 1.0)
+                .unwrap();
+            let (gain, lag) = state.gain();
+            out.push_str(&format!("after weight 0 gain {gain} lag {lag}\n"));
         }
     }
     let kernel = BlockKernel::new(2, 2, 2, eps, 0.0).unwrap();
@@ -128,18 +143,19 @@ fn dump(out: &mut String, label: &str, state: &BlockRunningQ) {
     out.push_str(" z");
     for word in state.z() {
         out.push(' ');
-        out.push_str(&word.0.to_string());
+        out.push_str(&word.to_string());
     }
     out.push('\n');
     out.push_str(label);
     out.push_str(" s");
     for word in state.s() {
         out.push(' ');
-        out.push_str(&word.0.to_string());
+        out.push_str(&word.to_string());
     }
     out.push('\n');
+    let (gain, lag) = state.gain();
     out.push_str(&format!(
-        "{label} w {} wv {}\n",
+        "{label} w {} wv {} gain {gain} lag {lag}\n",
         state.weight_sum().0,
         state.value_sum().0
     ));
@@ -194,11 +210,17 @@ fn a_one_word_change_is_refused() {
     );
 }
 
-/// Order 1 over one pair is the pair kernel: the block file's words for
-/// that case are the words `RunningQ` writes for the same pushes.
+/// Order 1 over one pair is the pair kernel with another rounding. The leaked
+/// sum a block word stands for is the pair kernel's word for the same pushes
+/// to within what that kernel loses on them: a feature of size `c` is off by
+/// at most `5 c + 2` units of 2^-31 there (an angle cut by up to pi units, and
+/// a cut for the cosine, the root and the product), the product with the
+/// weight and the one with the value by one each. Three pushes, weights of
+/// 2.5 in all. They are not equal, and the scalars differ by cuts alone.
 #[test]
-fn order_one_words_are_the_pair_kernels_words() {
-    use om_torus::kernel::Kernel;
+fn order_one_words_are_the_pair_kernels_words_less_its_losses() {
+    use om_torus::kernel::{coeffs, Kernel};
+    let mut most = 0i64;
     for degree in [1u32, 2, 4, 8] {
         let bk = BlockKernel::new(degree, 1, 1, 1e-3, 0.0).unwrap();
         let pk = Kernel::new(degree, 1e-3, 0.0).unwrap();
@@ -207,9 +229,17 @@ fn order_one_words_are_the_pair_kernels_words() {
             b.push(bk, weight, &[base], value).unwrap();
             p.push(pk, weight, base, value).unwrap();
         }
-        assert_eq!(b.z(), p.z());
-        assert_eq!(b.s(), p.s());
-        assert_eq!(b.weight_sum(), p.weight_sum());
-        assert_eq!(b.value_sum(), p.value_sum());
+        let root = coeffs(degree).iter().fold(0.0f64, |m, c| m.max(c.sqrt()));
+        let slack = (2.5 * (5.0 * root + 2.0) + 6.0).ceil() as i64;
+        let all = b.z().iter().zip(p.z()).chain(b.s().iter().zip(p.s()));
+        for (ours, theirs) in all {
+            let off = (b.leaked(*ours).0 - theirs.0).abs();
+            assert!(off <= slack, "degree {degree}: {off} units, slack {slack}");
+            most = most.max(off);
+        }
+        assert!((b.weight_sum().0 - p.weight_sum().0).abs() <= 3);
+        assert!((b.value_sum().0 - p.value_sum().0).abs() <= 3);
     }
+    println!("largest difference from the pair kernel's words: {most} units of 2^-31");
+    assert!(most > 0, "the two roundings are the same");
 }
