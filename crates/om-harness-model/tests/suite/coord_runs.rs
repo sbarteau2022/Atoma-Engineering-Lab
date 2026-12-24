@@ -590,6 +590,11 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
         &[("t1", TASK)],
         &["--verifier", "engineering_verify", "--stall-limit", "1"],
     );
+    // Review finding JW-5: this arms run is of a version 2 template, so its
+    // children are in the second jail (the arms run of `gate_runs` keeps a
+    // version 1 template and the jail of 2026-12-23).
+    let text = std::fs::read_to_string(&tpl).unwrap();
+    std::fs::write(&tpl, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
     let policy = policy_file(dir.path(), 16, 30_000, "own", "off");
     let out = dir.path().join("out");
     let o = Command::new(recorder_path())
@@ -638,6 +643,21 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     assert!(text.contains("run C2-on t1 exit=0 passed=yes"), "{text}");
     assert!(text.contains("run C0-off t1 exit=0 passed=no"), "{text}");
     assert!(out.join("C2-on/coord/coord.log").is_file());
+    // Review finding HC-2: the folder of an arms run holds every task's
+    // text and the children's output, and no other account can enter it.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o700, "{}", out.display());
+    }
+    // The children of a version 2 template ran in the second jail.
+    let run_txt = std::fs::read_to_string(out.join("C1-off/t1/run.txt")).unwrap();
+    let wants = format!(
+        "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it){} ",
+        closes_word(om_harness::jail::Network::Closed)
+    );
+    assert!(run_txt.contains(&wants), "wants {wants}\n{run_txt}");
+    assert!(!run_txt.contains("--jail-v1-shell"), "{run_txt}");
     // The template must give the gate.
     let bare = template_with(
         dir.path(),

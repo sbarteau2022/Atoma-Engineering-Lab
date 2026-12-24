@@ -1,0 +1,1022 @@
+//! Directories and files only their owner's account can reach, against what
+//! the independent review of HARDEN-1 showed a check of the mode alone lets
+//! through (2026-12-24, findings SE-2, SE-3, SE-4, HC-1): another account's
+//! directory, a link at the name, and the time between making a directory
+//! and closing it.
+//!
+//! The second review (2026-12-24) added what the directory stands under
+//! (SP-1, SP-2), what a name inside may be (SP-6), and the rule for a
+//! directory a command changed while it was used (HV2-1, HV2-3).
+//!
+//! Provenance: written in this repository (2026-12-24). No source file is
+//! carried.
+//!
+//! A case this run cannot make says so on standard error in one form,
+//! `NOT CHECKED (kind): ...`, so that a green run is not read as that case
+//! having passed. The kinds: `not root` (run it as root), `root` (run it as
+//! an ordinary user), `tool` (a program is missing), `machine` (this
+//! machine does not allow what the case needs). `scripts/ci/root_tests.sh`
+//! lists every such line and fails on `not root`.
+//!
+//! The directories of these tests stand under the temporary directory
+//! (`TMPDIR`), and the rule on the directories above a folder is held on the
+//! whole way there: under a temporary directory that another account owns,
+//! or that every account can write without a sticky bit, these tests fail.
+//!
+//! Two rules need a second account to show. As root the tests make one (a
+//! directory or file handed to uid 12345). As an ordinary user they use what
+//! every machine has of another account's: the root directory. A case that
+//! can be shown only as root says on standard error that it checked nothing
+//! when it is not root, so a green run as an ordinary user is not read as
+//! that case having passed.
+
+#![cfg(unix)]
+
+use om_jail::private::{
+    append_own, hide_from_other_processes, keep, keep_again, keep_empty, own, user, would_keep,
+    Kept, NotKept,
+};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const OTHER: u32 = 12345;
+
+/// A new directory of this test's own, with a mode that does not depend on
+/// the umask the tests were started under.
+fn fresh(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("om-private-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    set(&dir, 0o755);
+    dir
+}
+
+/// A directory made with a mode the test names.
+fn made(dir: &Path, with: u32) {
+    fs::create_dir(dir).unwrap();
+    set(dir, with);
+}
+
+fn root() -> bool {
+    user() == Some(0)
+}
+
+/// Whether this process holds a capability: uid 0 in a container started
+/// with every capability dropped holds none, and can neither hand a
+/// directory to another account nor read past a mode.
+fn capable() -> bool {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            let line = status.lines().find_map(|l| l.strip_prefix("CapEff:"))?;
+            u64::from_str_radix(line.trim(), 16).ok()
+        })
+        .is_some_and(|held| held != 0)
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::symlink_metadata(path).unwrap().mode() & 0o7777
+}
+
+fn set(path: &Path, to: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(to)).unwrap();
+}
+
+/// Says that a root-only case checked nothing, and whether to go on.
+fn only_root(case: &str) -> bool {
+    if root() && !capable() {
+        eprintln!(
+            "NOT CHECKED (machine): {case}. This process is uid 0 and holds no capability (a \
+             container started with every capability dropped), so it cannot make the case."
+        );
+        return false;
+    }
+    if !root() {
+        eprintln!(
+            "NOT CHECKED (not root): {case}. Run this test as root to check it \
+             (scripts/ci/root_tests.sh)."
+        );
+    }
+    root()
+}
+
+#[test]
+fn a_missing_directory_is_made_closed_and_never_stands_open() {
+    let top = fresh("made");
+    let dir = top.join("a/b/record");
+    assert_eq!(keep(&dir), Ok(Kept::Made));
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(fs::metadata(&dir).unwrap().uid(), user().unwrap());
+    // The directories above are made for their owner alone to write; only
+    // the record's is closed.
+    for above in [top.join("a"), top.join("a/b")] {
+        assert_eq!(mode(&above) & 0o022, 0, "{}", above.display());
+    }
+    assert_eq!(keep(&dir), Ok(Kept::Stood));
+    // A trailing separator names the same directory.
+    let slashed = PathBuf::from(format!("{}/", dir.display()));
+    assert_eq!(keep(&slashed), Ok(Kept::Stood));
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// What is written once (a record, a dispatch, a trial) takes a new or
+/// empty directory, and a refusal for what it holds changes nothing.
+#[test]
+fn a_directory_that_holds_something_is_refused_with_its_mode_untouched() {
+    let top = fresh("empty");
+    let dir = top.join("record");
+    assert_eq!(keep_empty(&dir), Ok(Kept::Made));
+    assert_eq!(mode(&dir), 0o700);
+    set(&dir, 0o755);
+    assert_eq!(keep_empty(&dir), Ok(Kept::Closed));
+    assert_eq!(mode(&dir), 0o700);
+    // It holds something: refused, and the mode it had stays.
+    fs::write(dir.join("earlier"), b"x").unwrap();
+    set(&dir, 0o755);
+    assert_eq!(keep_empty(&dir), Err(NotKept::Holds));
+    assert_eq!(mode(&dir), 0o755, "a refusal changed the directory");
+    // A hidden name counts: nothing is hidden from a record.
+    fs::remove_file(dir.join("earlier")).unwrap();
+    fs::write(dir.join(".hidden"), b"x").unwrap();
+    assert_eq!(keep_empty(&dir), Err(NotKept::Holds));
+    fs::remove_file(dir.join(".hidden")).unwrap();
+    // The rules of `keep` reach through: a link is refused in its words.
+    let link = top.join("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    match keep_empty(&link) {
+        Err(NotKept::Refused(why)) => assert!(why.contains("the name is a link"), "{why}"),
+        other => panic!("a link was taken: {other:?}"),
+    }
+    assert_eq!(mode(&dir), 0o755, "the link's target was changed");
+    fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_directory_open_to_others_is_closed_and_a_closed_one_is_left() {
+    let dir = fresh("closed");
+    for open in [0o755, 0o750, 0o701, 0o777, 0o770] {
+        set(&dir, open);
+        assert_eq!(keep(&dir), Ok(Kept::Closed), "from {open:o}");
+        assert_eq!(mode(&dir), 0o700, "from {open:o}");
+    }
+    // A directory nobody else can reach keeps the mode its owner gave it.
+    // That holds for one its owner cannot list, which cannot be opened.
+    for own in [0o500, 0o300, 0o000] {
+        set(&dir, own);
+        assert_eq!(keep(&dir), Ok(Kept::Stood), "{own:o}");
+        assert_eq!(mode(&dir), own);
+    }
+    set(&dir, 0o700);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_link_at_the_name_is_refused_and_what_it_points_at_is_left_alone() {
+    let top = fresh("link");
+    let (target, link) = (top.join("target"), top.join("record"));
+    fs::create_dir(&target).unwrap();
+    set(&target, 0o755);
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    for name in [link.clone(), PathBuf::from(format!("{}/", link.display()))] {
+        let refused = keep(&name).unwrap_err();
+        assert!(refused.contains("the name is a link"), "{refused}");
+        assert!(refused.contains("mode 0700"), "{refused}");
+    }
+    assert_eq!(mode(&target), 0o755, "the link's target was changed");
+    // A link that points nowhere is not made into a directory.
+    let dangling = top.join("dangling");
+    std::os::unix::fs::symlink(top.join("nowhere"), &dangling).unwrap();
+    let refused = keep(&dangling).unwrap_err();
+    assert!(refused.contains("the name is a link"), "{refused}");
+    assert!(!top.join("nowhere").exists());
+    // A file at the name is not a directory.
+    let file = top.join("file");
+    fs::write(&file, b"x").unwrap();
+    let refused = keep(&file).unwrap_err();
+    assert!(refused.contains("not a directory"), "{refused}");
+    let refused = keep(Path::new("")).unwrap_err();
+    assert!(refused.contains("no directory is named"), "{refused}");
+    fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_directory_of_another_account_is_refused_whatever_its_mode() {
+    if root() && capable() {
+        let top = fresh("other");
+        for closed in [0o700, 0o755] {
+            let dir = top.join(format!("m{closed:o}"));
+            fs::create_dir(&dir).unwrap();
+            set(&dir, closed);
+            std::os::unix::fs::chown(&dir, Some(OTHER), None).unwrap();
+            let refused = keep(&dir).unwrap_err();
+            assert!(
+                refused.contains("belongs to another account")
+                    && refused.contains("owner uid 12345, this process uid 0"),
+                "{refused}"
+            );
+            let after = fs::metadata(&dir).unwrap();
+            assert_eq!((after.uid(), after.mode() & 0o7777), (OTHER, closed));
+        }
+        fs::remove_dir_all(&top).unwrap();
+    } else if !root() {
+        // The root directory is root's, and an ordinary user cannot change
+        // it: the refusal is the owner's rule and nothing else.
+        let refused = keep(Path::new("/")).unwrap_err();
+        assert!(
+            refused.contains("belongs to another account") && refused.contains("owner uid 0"),
+            "{refused}"
+        );
+    } else {
+        only_root("a directory of another account is refused whatever its mode");
+    }
+}
+
+/// Found 2026-12-24 by a run of these tests as uid 0 without capabilities:
+/// the root directory is uid 0's own and stood open, so the rule closed it,
+/// and every other account of the machine was shut out. The root directory
+/// is refused by name for uid 0 (an ordinary user is refused by the owner's
+/// rule before). The look comes first and changes nothing, so a build
+/// without the refusal fails here before anything is closed.
+#[test]
+fn the_root_directory_is_never_closed() {
+    let top = Path::new("/");
+    let before = mode(top);
+    let why = if root() {
+        "is the root directory"
+    } else {
+        "owner uid 0"
+    };
+    let refused = would_keep(top).unwrap_err();
+    assert!(refused.contains(why), "{refused}");
+    for refused in [keep(top), keep_again(top)] {
+        let after = mode(top);
+        if after != before {
+            // Never leave the machine closed, whatever this test says.
+            set(top, before);
+        }
+        let refused = refused.unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+        assert_eq!(after, before);
+    }
+    // It holds something, which is refused before its mode is looked at.
+    assert_eq!(keep_empty(top), Err(NotKept::Holds));
+    assert_eq!(mode(top), before);
+}
+
+#[test]
+fn a_shared_directory_is_refused_and_stays_shared() {
+    let dir = fresh("sticky");
+    set(&dir, 0o1777);
+    let refused = keep(&dir).unwrap_err();
+    assert!(refused.contains("a shared one"), "{refused}");
+    assert_eq!(mode(&dir), 0o1777);
+    // A directory of its own inside a shared one is the way through.
+    let inside = dir.join("mine");
+    assert_eq!(keep(&inside), Ok(Kept::Made));
+    assert_eq!(mode(&inside), 0o700);
+    set(&dir, 0o700);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Third pass of the second review: a caller that keeps several directories
+/// looks at each first, so that a refusal comes before the first change.
+/// The look answers as `keep` would and changes nothing; the control is
+/// `keep` itself on the same directories afterwards.
+#[test]
+fn a_look_answers_as_keep_would_and_changes_nothing() {
+    let base = fresh("look");
+    set(&base, 0o700);
+    let open = base.join("open");
+    made(&open, 0o755);
+    let shut = base.join("shut");
+    made(&shut, 0o700);
+    let shared = base.join("shared");
+    made(&shared, 0o1777);
+    let target = base.join("target");
+    made(&target, 0o755);
+    let link = base.join("link");
+    symlink(&target, &link).unwrap();
+    let missing = base.join("above").join("missing");
+
+    assert_eq!(would_keep(&open), Ok(Kept::Closed));
+    assert_eq!(mode(&open), 0o755, "a look closed the directory");
+    assert_eq!(would_keep(&shut), Ok(Kept::Stood));
+    assert_eq!(would_keep(&missing), Ok(Kept::Made));
+    assert!(
+        fs::symlink_metadata(base.join("above")).is_err(),
+        "a look made a directory"
+    );
+    let why = would_keep(&shared).unwrap_err();
+    assert!(why.contains("sticky bit"), "{why}");
+    assert_eq!(mode(&shared), 0o1777);
+    let why = would_keep(&link).unwrap_err();
+    assert!(why.contains("the name is a link"), "{why}");
+    assert_eq!(mode(&target), 0o755, "a look went through the link");
+    let why = would_keep(Path::new("")).unwrap_err();
+    assert!(why.contains("no directory is named"), "{why}");
+
+    // The control: `keep` gives the same answers, and does what the look
+    // said would be done.
+    assert_eq!(keep(&open), Ok(Kept::Closed));
+    assert_eq!(mode(&open), 0o700);
+    assert_eq!(keep(&shut), Ok(Kept::Stood));
+    assert_eq!(keep(&missing), Ok(Kept::Made));
+    assert_eq!(mode(&missing), 0o700);
+    assert_eq!(keep(&shared).unwrap_err(), would_keep(&shared).unwrap_err());
+    assert_eq!(keep(&link).unwrap_err(), would_keep(&link).unwrap_err());
+    fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_name_inside_is_held_to_no_link_and_this_account() {
+    let top = fresh("own");
+    assert_eq!(own(&top.join("nothing-here")), Ok(()));
+    let dir = top.join("work");
+    fs::create_dir(&dir).unwrap();
+    assert_eq!(own(&dir), Ok(()));
+    let file = top.join("file");
+    fs::write(&file, b"x").unwrap();
+    assert_eq!(own(&file), Ok(()));
+    let link = top.join("transcript");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    for name in [link.clone(), PathBuf::from(format!("{}/", link.display()))] {
+        let refused = own(&name).unwrap_err();
+        assert!(refused.contains("the name is a link"), "{refused}");
+    }
+    // Second review, SP-6. A second name for a file keeps this account as
+    // its owner, and what is written through one name changes the other.
+    let second = top.join("second");
+    fs::hard_link(&file, &second).unwrap();
+    for name in [&file, &second] {
+        let refused = own(name).unwrap_err();
+        assert!(refused.contains("a second name (2 names)"), "{refused}");
+    }
+    fs::remove_file(&second).unwrap();
+    assert_eq!(own(&file), Ok(()));
+    // A pipe keeps nothing that is written to it, and a device is not this
+    // account's to write a record to.
+    let pipe = top.join("pipe");
+    assert!(Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap()
+        .success());
+    let refused = own(&pipe).unwrap_err();
+    assert!(
+        refused.contains("neither a directory nor a regular file"),
+        "{refused}"
+    );
+    let refused = own(Path::new("/dev/null")).unwrap_err();
+    let why = if root() {
+        "neither a directory nor a regular file"
+    } else {
+        // The device is root's, so the owner rule refuses it first.
+        eprintln!(
+            "NOT CHECKED (not root): a device of this account's own is refused as a device. \
+             Run this test as root to check it (scripts/ci/root_tests.sh)."
+        );
+        "owner uid 0"
+    };
+    assert!(refused.contains(why), "{refused}");
+    if root() && capable() {
+        std::os::unix::fs::chown(&dir, Some(OTHER), None).unwrap();
+        let refused = own(&dir).unwrap_err();
+        assert!(refused.contains("owner uid 12345"), "{refused}");
+    } else if !root() {
+        let refused = own(Path::new("/")).unwrap_err();
+        assert!(refused.contains("owner uid 0"), "{refused}");
+    } else {
+        only_root("a name inside that belongs to another account is refused");
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// Second review, SP-1. A closed directory is only as private as the
+/// directories above it: an account that can write one of them renames the
+/// record away and puts its own directory at the name. A directory above
+/// that every account can write is refused before anything is made or
+/// changed; the same directory with its sticky bit, which keeps each name
+/// for its owner, is taken (it is what `/tmp` is).
+#[test]
+fn a_directory_above_that_every_account_can_write_is_refused_and_nothing_is_made() {
+    let top = fresh("above-open");
+    let open = top.join("open");
+    made(&open, 0o777);
+    let dir = open.join("a/record");
+    let refused = keep(&dir).unwrap_err();
+    assert!(
+        refused.contains("a directory above it can be changed by another account")
+            && refused.contains(&format!(
+                "{} can be written by every account (mode 777, no sticky bit)",
+                open.display()
+            )),
+        "{refused}"
+    );
+    assert!(!open.join("a").exists(), "a refusal made a directory");
+    // A directory that stands there is refused with its mode untouched.
+    let stands = open.join("stands");
+    made(&stands, 0o755);
+    assert!(keep(&stands).is_err());
+    assert!(matches!(keep_empty(&stands), Err(NotKept::Refused(_))));
+    assert_eq!(mode(&stands), 0o755, "a refusal changed the directory");
+    // A directory this process used is closed first and refused then.
+    let refused = keep_again(&stands).unwrap_err();
+    assert!(
+        refused.contains("can be written by every account"),
+        "{refused}"
+    );
+    assert_eq!(
+        mode(&stands),
+        0o700,
+        "the directory was left open at the end"
+    );
+    // Nothing stands at the name: there is nothing of this process's to
+    // close first, so at the end too the refusal comes before anything is
+    // made (review of the second round's fixes).
+    let gone = open.join("b/gone");
+    let refused = keep_again(&gone).unwrap_err();
+    assert!(
+        refused.contains("can be written by every account"),
+        "{refused}"
+    );
+    assert!(
+        !open.join("b").exists(),
+        "a refusal at the end made a directory"
+    );
+    // A directory its owner cannot open is closed first too. Its owner's
+    // rights are given back through a descriptor that needs no right to
+    // read, never by name, and the refusal for the directory above comes
+    // after (narrow review of the hand fixes: a command's `chmod 777 ..;
+    // chmod 055 .` left the run's folder open to every account).
+    if root() && capable() {
+        eprintln!(
+            "NOT CHECKED (root): a directory whose owner cannot open it is given back through \
+             a descriptor that needs no right to read; root opens a directory whatever its \
+             mode says and closes it the usual way, so what follows shows the outcome and not \
+             that way. Run this test as an ordinary user to check it."
+        );
+    }
+    for (name, with) in [
+        ("shut", 0o077),
+        ("no-r", 0o355),
+        ("none", 0o055),
+        ("others", 0o007),
+    ] {
+        let shut = open.join(name);
+        made(&shut, with);
+        let refused = keep_again(&shut).unwrap_err();
+        assert!(
+            refused.contains("can be written by every account"),
+            "mode {with:o}: {refused}"
+        );
+        assert_eq!(
+            mode(&shut),
+            0o700,
+            "a directory of mode {with:o} was left open at the end"
+        );
+    }
+    // The control: the sticky bit keeps each name for its owner.
+    set(&open, 0o1777);
+    assert_eq!(keep(&dir), Ok(Kept::Made));
+    assert_eq!(keep(&stands), Ok(Kept::Stood));
+    assert_eq!(keep_again(&gone), Ok(Kept::Made));
+    let shut = open.join("shut-under-sticky");
+    made(&shut, 0o077);
+    assert_eq!(keep_again(&shut), Ok(Kept::Closed));
+    assert_eq!(mode(&shut), 0o700);
+    // A group's right to write is not refused (the module text says why).
+    set(&open, 0o775);
+    assert_eq!(keep(&dir), Ok(Kept::Stood));
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// Second review, SP-1. The way to the name is walked as the system walks
+/// it: a link on the way is followed, and the directories its target passes
+/// are held to the rule, whether the link is absolute, relative or passes
+/// `..`.
+#[test]
+fn a_link_on_the_way_is_followed_and_what_it_passes_is_held_to_the_rule() {
+    let top = fresh("above-link");
+    let (open, fine) = (top.join("open"), top.join("fine"));
+    made(&open, 0o777);
+    made(&fine, 0o755);
+    made(&top.join("a"), 0o755);
+    symlink(&open, top.join("to-open")).unwrap();
+    symlink("../open", top.join("a/up")).unwrap();
+    symlink("fine", top.join("to-fine")).unwrap();
+    for way in ["to-open/record", "a/up/record", "a/../open/record"] {
+        let refused = keep(&top.join(way)).unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "{} can be written by every account",
+                open.display()
+            )),
+            "{way}: {refused}"
+        );
+        assert!(!open.join("record").exists(), "{way}");
+    }
+    // The control: a link to a directory of this account's own is passed.
+    assert_eq!(keep(&top.join("to-fine/record")), Ok(Kept::Made));
+    assert_eq!(mode(&fine.join("record")), 0o700);
+    // A link that leads back to itself ends in a refusal, and one that
+    // points nowhere does not make what it points at.
+    symlink("loop", top.join("loop")).unwrap();
+    let refused = keep(&top.join("loop/record")).unwrap_err();
+    assert!(refused.contains("too many links"), "{refused}");
+    symlink("nowhere", top.join("dangling")).unwrap();
+    assert!(keep(&top.join("dangling/record")).is_err());
+    assert!(!top.join("nowhere").exists());
+    // Review of the second round's fixes. A link is its owner's to point
+    // somewhere else, so one of another account's is refused like that
+    // account's directory, whatever it points at today: here it stands in a
+    // shared directory whose sticky bit keeps the name for that account, and
+    // points at a directory the rule would take. `keep` and the look answer
+    // the same, and nothing is made.
+    if only_root("a link on the way that belongs to another account is refused") {
+        let shared = top.join("shared");
+        made(&shared, 0o1777);
+        let theirs = shared.join("theirs");
+        symlink(&fine, &theirs).unwrap();
+        std::os::unix::fs::lchown(&theirs, Some(OTHER), None).unwrap();
+        let record = theirs.join("second-record");
+        for refused in [keep(&record), would_keep(&record), keep_again(&record)] {
+            let refused = refused.unwrap_err();
+            assert!(
+                refused.contains(&format!(
+                    "{} is a link that belongs to another account (owner uid 12345, this \
+                     process uid 0), which can point it somewhere else",
+                    theirs.display()
+                )),
+                "{refused}"
+            );
+        }
+        assert!(
+            !fine.join("second-record").exists(),
+            "a refusal made a directory"
+        );
+        // The control: the same link as root's own is passed.
+        std::os::unix::fs::lchown(&theirs, Some(0), None).unwrap();
+        assert_eq!(would_keep(&record), Ok(Kept::Made));
+        assert_eq!(keep(&record), Ok(Kept::Made));
+        assert_eq!(mode(&fine.join("second-record")), 0o700);
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_directory_above_that_another_account_owns_is_refused() {
+    if !only_root("a directory above that belongs to another account is refused") {
+        return;
+    }
+    let top = fresh("above-other");
+    let theirs = top.join("theirs");
+    made(&theirs, 0o755);
+    let record = theirs.join("record");
+    made(&record, 0o700);
+    std::os::unix::fs::chown(&theirs, Some(OTHER), None).unwrap();
+    for dir in [record.clone(), theirs.join("new/record")] {
+        let refused = keep(&dir).unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "{} belongs to another account (owner uid 12345, this process uid 0)",
+                theirs.display()
+            )),
+            "{refused}"
+        );
+    }
+    assert!(!theirs.join("new").exists(), "a refusal made a directory");
+    // The control: the same directories with root's own above.
+    std::os::unix::fs::chown(&theirs, Some(0), None).unwrap();
+    assert_eq!(keep(&record), Ok(Kept::Stood));
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// The helper of the two tests below: started again as its own process, it
+/// says what [`keep`] answers for the directory it is given and whose the
+/// directory above looks from there.
+#[test]
+fn helper_keeps_the_directory_it_is_given() {
+    let Some(dir) = std::env::var_os("OM_PRIVATE_TEST_KEEP") else {
+        return;
+    };
+    let dir = PathBuf::from(dir);
+    let above = dir.parent().and_then(|p| fs::metadata(p).ok());
+    println!(
+        "kept {:?} above-owner {:?}",
+        keep(&dir),
+        above.map(|m| m.uid())
+    );
+}
+
+/// What the helper printed, started by `program` with `arguments` before
+/// the test program's own.
+fn helper_keeps(program: &str, arguments: &[&str], dir: &Path) -> std::process::Output {
+    Command::new(program)
+        .args(arguments)
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "helper_keeps_the_directory_it_is_given",
+            "--nocapture",
+        ])
+        .env("OM_PRIVATE_TEST_KEEP", dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// Second review, SP-2. The directories made above the record took the
+/// umask, so under a umask that leaves a right to write for everyone the
+/// record stood below directories any account could rename it in. They are
+/// made for their owner alone to write, whatever the umask would give, and
+/// a umask that closes more still closes more. The umask is a process's, so
+/// each case runs in a process of its own.
+#[test]
+fn directories_made_above_take_no_right_to_write_from_the_umask() {
+    let top = fresh("parents");
+    for (umask, above) in [("000", 0o755), ("002", 0o755), ("077", 0o700)] {
+        let dir = top.join(format!("u{umask}/a/record"));
+        let script = format!("umask {umask}; exec \"$@\"");
+        let out = helper_keeps("/bin/sh", &["-c", &script, "sh"], &dir);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("kept Ok(Made)"), "umask {umask}: {text}");
+        for made in [
+            top.join(format!("u{umask}")),
+            top.join(format!("u{umask}/a")),
+        ] {
+            assert_eq!(mode(&made), above, "umask {umask}: {}", made.display());
+        }
+        assert_eq!(mode(&dir), 0o700, "umask {umask}");
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// A sandbox that gives a process a user namespace with one user in it
+/// shows the machine's own directories as owned by nobody the process can
+/// name (the kernel's overflow user). Such an owner is taken like root:
+/// without that, the rule on the directories above would refuse every
+/// directory in such a sandbox, the root directory first. The control is
+/// the same directory seen from the machine's own namespace, where its
+/// owner has an account and is refused.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_owner_outside_this_user_namespace_is_taken_like_root() {
+    if !only_root("a directory above whose owner is outside this user namespace is passed") {
+        return;
+    }
+    let unshare = ["/usr/bin/unshare", "/bin/unshare"]
+        .into_iter()
+        .find(|p| Path::new(p).exists());
+    let Some(unshare) = unshare else {
+        eprintln!(
+            "NOT CHECKED (tool): unshare is not installed, so no user namespace was made and \
+             an owner outside one was not shown."
+        );
+        return;
+    };
+    let top = fresh("above-outside");
+    let theirs = top.join("theirs");
+    made(&theirs, 0o755);
+    let record = theirs.join("record");
+    made(&record, 0o700);
+    std::os::unix::fs::chown(&theirs, Some(OTHER), None).unwrap();
+    let refused = keep(&record).unwrap_err();
+    assert!(refused.contains("owner uid 12345"), "{refused}");
+    // A namespace that holds root alone: uid 12345 has no account there.
+    let out = helper_keeps(unshare, &["--user", "--map-root-user"], &record);
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        eprintln!(
+            "NOT CHECKED (machine): this machine made no user namespace ({}), so an owner \
+             outside one was not shown.",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        fs::remove_dir_all(&top).unwrap();
+        return;
+    }
+    let overflow = fs::read_to_string("/proc/sys/kernel/overflowuid").unwrap();
+    assert!(
+        text.contains(&format!(
+            "kept Ok(Stood) above-owner Some({})",
+            overflow.trim()
+        )),
+        "{text}"
+    );
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// Second review, HV2-1 and HV2-3. A command a run started, as the run's
+/// own user, can change the run folder's mode in ways the rule for the
+/// start either refuses (a sticky bit) or leaves (a mode that keeps even
+/// the owner out). At the end the folder is this process's own and is
+/// closed again whatever its mode says.
+#[test]
+fn a_directory_a_command_changed_is_closed_again_whatever_its_mode_says() {
+    let top = fresh("again");
+    let dir = top.join("run");
+    assert_eq!(keep(&dir), Ok(Kept::Made));
+    assert_eq!(keep_again(&dir), Ok(Kept::Stood));
+    for changed in [
+        0o755, 0o777, 0o1700, 0o1777, 0o077, 0o000, 0o555, 0o500, 0o070, 0o2700,
+    ] {
+        set(&dir, changed);
+        let expected = if changed == 0o2700 {
+            // A set-group bit gives nobody a right: left as it is.
+            Kept::Stood
+        } else {
+            Kept::Closed
+        };
+        assert_eq!(keep_again(&dir), Ok(expected), "from {changed:o}");
+        assert_eq!(mode(&dir) & 0o1777, 0o700, "from {changed:o}");
+        set(&dir, 0o700);
+        assert_eq!(keep_again(&dir), Ok(Kept::Stood));
+    }
+    // The control: the rule for the start refuses the sticky bit and leaves
+    // a mode that keeps the owner out, which is why the end has its own.
+    set(&dir, 0o1700);
+    assert!(keep(&dir).unwrap_err().contains("a shared one"));
+    assert_eq!(mode(&dir), 0o1700);
+    set(&dir, 0o500);
+    assert_eq!(keep(&dir), Ok(Kept::Stood));
+    assert_eq!(mode(&dir), 0o500);
+    // Gone, it is made again; a link or a file at the name is refused and
+    // what the link points at is left alone.
+    set(&dir, 0o700);
+    fs::remove_dir(&dir).unwrap();
+    assert_eq!(keep_again(&dir), Ok(Kept::Made));
+    assert_eq!(mode(&dir), 0o700);
+    fs::remove_dir(&dir).unwrap();
+    let elsewhere = top.join("elsewhere");
+    made(&elsewhere, 0o755);
+    symlink(&elsewhere, &dir).unwrap();
+    let refused = keep_again(&dir).unwrap_err();
+    assert!(refused.contains("the name is a link"), "{refused}");
+    assert_eq!(mode(&elsewhere), 0o755, "the link's target was changed");
+    fs::remove_file(&dir).unwrap();
+    fs::write(&dir, b"x").unwrap();
+    let refused = keep_again(&dir).unwrap_err();
+    assert!(refused.contains("not a directory"), "{refused}");
+    fs::remove_file(&dir).unwrap();
+    // Another account's directory is not this process's to close.
+    if only_root("a directory another account took is refused at the end") {
+        made(&dir, 0o755);
+        std::os::unix::fs::chown(&dir, Some(OTHER), None).unwrap();
+        let refused = keep_again(&dir).unwrap_err();
+        assert!(refused.contains("belongs to another account"), "{refused}");
+        assert_eq!(mode(&dir), 0o755);
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_file_of_ones_own_is_made_closed_and_an_open_one_is_closed() {
+    let top = fresh("file");
+    let log = top.join("auth.log");
+    // Made closed: a file that is made with the umask and closed afterwards
+    // ends with the same mode, and an account that opened it in between
+    // reads everything appended later. The answer tells the two apart.
+    let (mut file, kept) = append_own(&log).unwrap();
+    assert_eq!(
+        kept,
+        Kept::Made,
+        "a new file stood open before it was closed"
+    );
+    assert_eq!(mode(&log), 0o600);
+    file.write_all(b"one").unwrap();
+    drop(file);
+    // Appending: what stood is kept.
+    let (mut file, kept) = append_own(&log).unwrap();
+    assert_eq!(kept, Kept::Stood);
+    file.write_all(b"two").unwrap();
+    drop(file);
+    assert_eq!(fs::read(&log).unwrap(), b"onetwo");
+    // A file of this account's that others can read is closed to them, and
+    // the answer says that it stood open.
+    for open in [0o644, 0o666, 0o640] {
+        set(&log, open);
+        assert_eq!(append_own(&log).unwrap().1, Kept::Closed, "from {open:o}");
+        assert_eq!(mode(&log), 0o600, "from {open:o}");
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// HARDEN-1 review, SE-4: the look at the name and the open are two calls,
+/// and the name can change between them. Another thread puts a file and a
+/// link to another file at the name in turn, as fast as it can, while the
+/// record is opened again and again: whenever the open succeeds, the file
+/// it holds is never the one the link points at. With the fix this cannot
+/// fail (the open follows no link, whatever the look saw). Without it the
+/// open goes through the link on some turn; that it would be caught here is
+/// likely on a machine with two processors and is not certain, and the test
+/// says how many turns it had.
+#[test]
+fn a_link_put_at_the_name_between_the_look_and_the_open_is_not_followed() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let top = fresh("file-race");
+    let name = top.join("auth.log");
+    let target = top.join("elsewhere.log");
+    fs::write(&target, b"").unwrap();
+    let elsewhere = fs::metadata(&target).unwrap().ino();
+    let stop = Arc::new(AtomicBool::new(false));
+    let swapper = std::thread::spawn({
+        let (top, name, target, stop) = (top.clone(), name.clone(), target.clone(), stop.clone());
+        move || {
+            let (file, link) = (top.join("next-file"), top.join("next-link"));
+            let mut turns = 0u64;
+            while !stop.load(Ordering::Relaxed) {
+                fs::write(&file, b"").unwrap();
+                fs::rename(&file, &name).unwrap();
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+                fs::rename(&link, &name).unwrap();
+                turns += 1;
+            }
+            turns
+        }
+    });
+    let (mut taken, mut refused) = (0u64, 0u64);
+    // At least 1.2 s, and on a slow or loaded machine up to 30 s, until an
+    // open was taken and one was refused: a fixed window can end before the
+    // other thread had a turn.
+    let started = std::time::Instant::now();
+    let (least, most) = (
+        std::time::Duration::from_millis(1200),
+        std::time::Duration::from_secs(30),
+    );
+    while started.elapsed() < least || ((taken == 0 || refused == 0) && started.elapsed() < most) {
+        match append_own(&name) {
+            Ok((file, _)) => {
+                taken += 1;
+                assert_ne!(
+                    file.metadata().unwrap().ino(),
+                    elsewhere,
+                    "the record was opened through a link (after {taken} opens)"
+                );
+            }
+            Err(_) => refused += 1,
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let turns = swapper.join().unwrap();
+    println!("the name changed {turns} times; {taken} opens, {refused} refusals");
+    assert!(
+        turns > 100 && taken > 0 && refused > 0,
+        "the race was not run: turns={turns} taken={taken} refused={refused}"
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"");
+    fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_file_that_is_a_link_a_second_name_or_not_a_file_is_refused() {
+    let top = fresh("file-refused");
+    let target = top.join("elsewhere.log");
+    fs::write(&target, b"").unwrap();
+    let link = top.join("auth.log");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let refused = append_own(&link).unwrap_err();
+    assert!(refused.contains("not a regular file"), "{refused}");
+    // A link that points nowhere does not make the file it points at.
+    let dangling = top.join("dangling.log");
+    std::os::unix::fs::symlink(top.join("nowhere.log"), &dangling).unwrap();
+    let refused = append_own(&dangling).unwrap_err();
+    assert!(refused.contains("not a regular file"), "{refused}");
+    assert!(!top.join("nowhere.log").exists());
+    // A second name for the same file.
+    let second = top.join("second.log");
+    fs::hard_link(&target, &second).unwrap();
+    let refused = append_own(&second).unwrap_err();
+    assert!(refused.contains("a second name"), "{refused}");
+    fs::remove_file(&second).unwrap();
+    // With one name again it is taken. Its mode is set here and is not the
+    // umask's (second review, TS-7): it stood open.
+    set(&target, 0o644);
+    assert_eq!(append_own(&target).unwrap().1, Kept::Closed);
+    assert_eq!(mode(&target), 0o600);
+    // A directory, a device and a pipe; the pipe does not hold the open.
+    let refused = append_own(&top).unwrap_err();
+    assert!(refused.contains("not a regular file"), "{refused}");
+    let refused = append_own(Path::new("/dev/null")).unwrap_err();
+    assert!(refused.contains("not a regular file"), "{refused}");
+    let pipe = top.join("pipe.log");
+    assert!(Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap()
+        .success());
+    let refused = append_own(&pipe).unwrap_err();
+    assert!(refused.contains("not a regular file"), "{refused}");
+    fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_file_of_another_account_is_refused() {
+    if !only_root("a file of another account is refused by append_own") {
+        return;
+    }
+    let top = fresh("file-other");
+    let log = top.join("auth.log");
+    fs::write(&log, b"").unwrap();
+    for open in [0o600, 0o666] {
+        set(&log, open);
+        std::os::unix::fs::chown(&log, Some(OTHER), None).unwrap();
+        let refused = append_own(&log).unwrap_err();
+        assert!(
+            refused.contains("belongs to another account") && refused.contains("owner uid 12345"),
+            "{refused}"
+        );
+        let after = fs::metadata(&log).unwrap();
+        assert_eq!(
+            (after.uid(), after.mode() & 0o7777, after.len()),
+            (OTHER, open, 0)
+        );
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// The helper of the test below: started again as its own process, it says
+/// whether its memory can be read (`PR_GET_DUMPABLE`) before and after
+/// hiding, then waits to be looked at until its standard input closes.
+#[test]
+fn helper_hides_itself_and_waits() {
+    if std::env::var_os("OM_PRIVATE_TEST_HELPER").is_none() {
+        return;
+    }
+    let hide = std::env::var_os("OM_PRIVATE_TEST_HIDE").is_some();
+    if hide {
+        // The answer is whether the process is hidden now: on Linux it is.
+        assert_eq!(
+            hide_from_other_processes(),
+            Ok(cfg!(target_os = "linux")),
+            "the helper is not hidden"
+        );
+    }
+    println!("helper-ready");
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+}
+
+/// A process that holds a credential in its environment hides it from the
+/// other processes of its user. Shown from outside: a process of the same
+/// user reads the environment of one that did not hide, and is refused by
+/// one that did. Root reads both (it holds CAP_SYS_PTRACE), so as root only
+/// the control is shown and the test says so.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hidden_process_keeps_its_environment_from_its_users_other_processes() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let exe = std::env::current_exe().unwrap();
+    let mut seen = Vec::new();
+    for hide in [false, true] {
+        let mut helper = Command::new(&exe);
+        helper
+            .args(["--exact", "helper_hides_itself_and_waits", "--nocapture"])
+            .env("OM_PRIVATE_TEST_HELPER", "1")
+            .env("OM_PRIVATE_TEST_SECRET", "kept-from-others")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if hide {
+            helper.env("OM_PRIVATE_TEST_HIDE", "1");
+        }
+        let mut helper = helper.spawn().unwrap();
+        let mut lines = BufReader::new(helper.stdout.take().unwrap()).lines();
+        assert!(
+            lines.any(|l| l.unwrap().contains("helper-ready")),
+            "the helper did not start"
+        );
+        let read = fs::read(format!("/proc/{}/environ", helper.id()));
+        seen.push(match &read {
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(bytes);
+                assert!(text.contains("OM_PRIVATE_TEST_SECRET=kept-from-others"));
+                "read"
+            }
+            Err(e) => {
+                assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}");
+                "refused"
+            }
+        });
+        drop(helper.stdin.take());
+        assert!(helper.wait().unwrap().success());
+    }
+    if root() && capable() {
+        assert_eq!(seen, ["read", "read"]);
+        only_root_inverse("a hidden process refuses its own user's other processes");
+    } else {
+        assert_eq!(seen, ["read", "refused"]);
+    }
+}
+
+/// Says that a case which needs an ordinary user checked nothing as root.
+#[cfg(target_os = "linux")]
+fn only_root_inverse(case: &str) {
+    eprintln!(
+        "NOT CHECKED (root): {case}; root reads every process. Run this test as an ordinary \
+         user to check it."
+    );
+}

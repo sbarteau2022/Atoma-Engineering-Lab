@@ -126,6 +126,12 @@ pub struct WorkRunner {
 impl WorkRunner {
     /// Refuses a run directory that holds `plan` already.
     pub fn open(on: WorkConfig) -> Result<WorkRunner, String> {
+        // Review finding JW-1: the operator's paths are held to the jail's
+        // rules once, before anything is made, and not at the first step
+        // that would have used them (a path that opens the machine's devices
+        // is refused by the second jail).
+        on.jail
+            .apply(Jail::new(on.read.clone(), on.write.clone())?)?;
         let plans = on.out.join("plan");
         fs::create_dir(&plans).map_err(|e| format!("cannot create {}: {e}", plans.display()))?;
         let identity = identity(&on)?;

@@ -189,10 +189,18 @@ fn the_shell_has_no_network_unless_the_run_opens_it_and_the_record_says_which() 
         };
         assert_eq!(description, wants, "{flags:?}");
 
-        // The record names the jail and, by default, the option.
+        // The record names the jail and, by default, the option; and, for
+        // the second jail, what it closes by the jail's own names. Only the
+        // closed network's name is among them when the network is closed.
+        let closes = second.map(closes_word).unwrap_or_default();
+        assert_eq!(
+            closes.contains(om_harness::jail::NETWORK_CLOSED),
+            *second == Some(Network::Closed),
+            "{flags:?}: {closes}"
+        );
         let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
         let line = format!(
-            "shell-confinement: plan-arguments=unconfined {shown} process-tree=ended-with-each-call\n"
+            "shell-confinement: plan-arguments=unconfined {shown}{closes} process-tree=ended-with-each-call\n"
         );
         assert!(text.contains(&line), "wants {line}\n{text}");
 

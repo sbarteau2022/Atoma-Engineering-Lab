@@ -98,9 +98,12 @@ pub struct ReferenceConfig {
     pub sched_policy: om_drive::SchedPolicy,
     /// The file of measured width costs (`--width-costs`, packet INT-4).
     pub width_costs: Option<std::path::PathBuf>,
-    /// A new or empty directory to spill evicted recurrent checkpoints to
-    /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
-    /// §3.4.5.6). Off (`None`) by default: evicted checkpoints are dropped.
+    /// The directory to spill evicted recurrent checkpoints to and restore
+    /// them from (`--restore-points`, stage OFF, ONE_MIND.md §3.4.5.6). It
+    /// may hold the restore points of an earlier run. The start makes it
+    /// this account's own closed folder (mode 0700) and refuses it unless
+    /// every entry in it is this account's own file or directory (packet
+    /// HARDEN-1). Off (`None`) by default: evicted checkpoints are dropped.
     pub restore_points: Option<PathBuf>,
     /// Steps between run-journal checkpoints (packet WAL-1,
     /// `--checkpoint-every`, default 1). The run record is written into the

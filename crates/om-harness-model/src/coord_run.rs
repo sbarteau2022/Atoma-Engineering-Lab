@@ -271,7 +271,17 @@ pub fn resolve(flags: CoordFlags, run: RunFacts<'_>) -> Result<Option<CoordRun>,
 
 impl CoordRun {
     /// The run's spool endpoint; the agent's queues must be empty.
+    ///
+    /// Second review, finding HV2-12: the spool holds what the run proposes
+    /// and what it is answered, and the bus made it with the process's
+    /// umask. It is made or closed here as this account's own directory
+    /// that no other account can enter ([`om_jail::private::keep`]), before
+    /// it is handed to the bus: a link at the name, another account's
+    /// directory and a shared (sticky) one are refused. A dispatcher, its
+    /// children and the arms runner are one account, so the spool they
+    /// share stays theirs.
     pub fn endpoint(&self) -> Result<SpoolEndpoint, String> {
+        om_jail::private::keep(&self.spool).map_err(|why| format!("--coord-spool {why}"))?;
         SpoolEndpoint::open(&self.spool, &self.policy.agent)
             .map_err(|e| format!("--coord-spool {}: {e}", self.spool.display()))
     }
@@ -648,5 +658,46 @@ mod tests {
         assert!(g.take("--coord-agent", Some("a".into())).unwrap());
         assert!(g.take("--coord-agent", Some("b".into())).is_err());
         assert!(!g.take("--model", Some("m".into())).unwrap());
+    }
+
+    /// Second review, finding HV2-12: the spool a run is given is closed to
+    /// other accounts before the bus opens it, whether it stood open or is
+    /// made here, and a link at its name is refused and not followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_s_spool_is_closed_to_other_accounts_before_it_is_opened() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("om-coord-spool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mode = |d: &Path| std::fs::metadata(d).unwrap().permissions().mode() & 0o7777;
+        let run_on = |spool: &Path| {
+            let flags = CoordFlags {
+                agent: Some("a".to_string()),
+                spool: Some(spool.to_path_buf()),
+                wait_ms: Some("0".to_string()),
+                ..CoordFlags::default()
+            };
+            resolve(flags, facts(true)).unwrap().unwrap()
+        };
+        // A spool that stood open to others, and one that did not stand.
+        let stood = root.join("stood");
+        std::fs::create_dir(&stood).unwrap();
+        std::fs::set_permissions(&stood, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for spool in [stood, root.join("made")] {
+            run_on(&spool).endpoint().unwrap();
+            assert_eq!(mode(&spool), 0o700, "{}", spool.display());
+        }
+        // A link at the name: refused, and nothing is made where it points.
+        let (target, link) = (root.join("target"), root.join("link"));
+        std::fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let why = run_on(&link).endpoint().map(|_| ()).unwrap_err();
+        assert!(
+            why.starts_with("--coord-spool ") && why.contains("the name is a link"),
+            "{why}"
+        );
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

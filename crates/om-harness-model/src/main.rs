@@ -618,7 +618,7 @@
 //! retry and the exit codes.
 //!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
-//! (the token itself never appears on a command line or in the output). A
+//! (this program never puts the token on a command line or in its output). A
 //! token is sent only to an `--endpoint` written as a loopback address
 //! (`127.0.0.0/8` or `[::1]`): this client has no TLS, so anywhere else the
 //! token would cross the network in the clear, and the run is refused before
@@ -628,10 +628,11 @@
 //!
 //! # What it writes under DIR
 //!
-//! DIR itself is closed to every other account of the machine (mode 0700,
-//! packet HARDEN-1) before anything is written: what follows holds the
-//! prompts, the replies and every tool's output. The files keep the
-//! process's umask, so DIR is what keeps them.
+//! DIR is this account's own directory, closed to every other account of
+//! the machine (mode 0700, packet HARDEN-1) before anything is written: what
+//! follows holds the prompts, the replies and every tool's output. The files
+//! keep the process's umask, so DIR is what keeps them. `run_folder` says
+//! which DIR is refused, and `folder_at_the_end` what a run does at its end.
 //!
 //! - `plan.bin`: the plan's canonical bytes (its digest is in the log's first
 //!   entry);
@@ -669,9 +670,11 @@
 //!
 //! `run.txt` and `transcript/` hold the endpoint's own words, exactly as
 //! sent: an error body is copied whole. A server that repeats part of a
-//! credential in an error puts it into these files. The bearer token this
-//! recorder sends is never written by the recorder itself; read the files
-//! before sharing them.
+//! credential in an error puts it into these files. The recorder itself
+//! never writes the bearer token it sends, but it records whole what the
+//! tools and the gate print, and a command that can read the token from this
+//! process can print it: `credential_lines` says which can, and `run.txt`
+//! names them (`credential-reach:`). Read the files before sharing them.
 
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::agent::code::CodePort;
@@ -710,8 +713,8 @@ use om_harness_model::turns_file::parse_turns;
 use om_harness_model::work_run::{WorkConfig, MAX_COPY};
 use om_harness_model::work_tool::{self, Offered, WorkTool};
 use om_harness_model::{
-    run_lane, shell, DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory,
-    WallClock,
+    record_lines, run_lane, shell, DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort,
+    ShardMemory, WallClock,
 };
 use om_hosted::port::HostedLibrary;
 use om_ir::lane::Lane;
@@ -910,32 +913,195 @@ fn later_tool_pair(text: &str) -> Result<(String, u32), String> {
 /// The `PATH` of the shell's scripts and of a work plan's.
 const SCRIPT_PATH: &[u8] = b"/usr/bin:/bin:/usr/local/bin";
 
-/// Packet HARDEN-1. Closes the run's folder to every other account of the
-/// machine (mode 0700) when anybody else has a right on it: it holds the
-/// prompts, the replies and every tool's output, and it was made with the
-/// process's umask, which on most machines lets any local account read it
-/// (threat model `evidence/review/sec-r22.txt`, gap 7). The files inside
-/// keep the umask: the folder is what keeps them, so a copy made somewhere
-/// others can enter is readable there. A folder that cannot be closed is
-/// refused before anything is written into it.
-fn keep_private(dir: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    let say = |what: &str, e: std::io::Error| {
-        format!(
-            "{}: {what}: {e}; a run's folder holds its prompts, replies and tool output and is \
-             kept from other accounts (mode 0700)",
-            dir.display()
-        )
-    };
-    let mode = fs::metadata(dir)
-        .map_err(|e| say("cannot read the folder's mode", e))?
-        .permissions()
-        .mode();
-    if mode & 0o077 != 0 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-            .map_err(|e| say("cannot close the folder to other accounts", e))?;
+/// The files a finished or failed run leaves in its folder. A folder that
+/// holds one holds an earlier run.
+const RUN_FILES: [&str; 7] = [
+    "loop.log",
+    "loop.head",
+    "loop.partial.log",
+    "loop.partial.head",
+    "run.txt",
+    "plan.bin",
+    "transcript.sha256",
+];
+
+/// Refuses a folder that holds an earlier run. Nothing is made or changed
+/// here: a refused run leaves the folder as it found it (review finding
+/// HC-4; before, the folder's mode was changed first). A name is looked at
+/// and not followed, so a link that points nowhere counts as holding it.
+fn refuse_used(out: &Path) -> Result<(), String> {
+    for existing in RUN_FILES {
+        if fs::symlink_metadata(out.join(existing)).is_ok() {
+            return Err(format!(
+                "{} already holds {existing}; use an empty directory",
+                out.display()
+            ));
+        }
+    }
+    // A transcript left by an earlier attempt would be mixed with this one's
+    // files, and its higher-numbered files would be in no checksum list.
+    if let Ok(mut entries) = fs::read_dir(out.join("transcript")) {
+        if entries.next().is_some() {
+            return Err(format!(
+                "{} already holds transcript files; use an empty directory",
+                out.display()
+            ));
+        }
     }
     Ok(())
+}
+
+/// Holds every name standing in the run's folder to the folder's own rule
+/// ([`om_jail::private::own`]): it is not a link and it belongs to this
+/// process's user. A run may be given a folder that holds its workspace, so
+/// the folder is not required to be empty; but `work`, `transcript`,
+/// `store`, `plan` and the rest are written through by name, and a link or
+/// another account's directory planted at one of them while the folder was
+/// open sent the prompts and the replies where that account could read them
+/// (review finding HC-1).
+///
+/// The direct entries only are looked at (second review, finding HV2-10):
+/// what stands inside one of them, a link deep in a workspace for one, is
+/// not held to this rule, and the refusal says so.
+fn entries_are_own(out: &Path) -> Result<(), String> {
+    let entries = match fs::read_dir(out) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("cannot list {}: {e}", out.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("cannot list {}: {e}", out.display()))?;
+        om_jail::private::own(&entry.path()).map_err(|why| {
+            format!("{why} (a run writes through every name in its folder, so each is this account's own and none is a link; the direct entries only are looked at, not what stands inside them)")
+        })?;
+    }
+    Ok(())
+}
+
+/// Packet HARDEN-1, as the independent review of 2026-12-24 left it
+/// (findings HC-1 and HC-4). The run's folder: this account's own directory
+/// that no other account can enter ([`om_jail::private::keep`]), with
+/// nothing in it that is a link or another account's.
+///
+/// The order is the rule. Every refusal that needs no change comes first.
+/// Then the folder is made closed, or checked and closed: a link at the
+/// name, another account's directory and a shared (sticky) directory are
+/// refused, where the first form looked at the mode alone and so took
+/// another account's 0700 directory and closed `/tmp` itself. Then what
+/// stands in it is looked at again, because only from then on can no other
+/// account add to it.
+///
+/// What it does not do: the files inside keep the process's umask, so the
+/// folder is what keeps them, and a command of the model can change the
+/// folder's mode while the run is going
+/// ([`record_lines::folder_at_the_end`]).
+///
+/// Second review, finding HV2-5. The answer of the close is returned: a
+/// folder that stood open to other accounts ([`om_jail::private::Kept::Closed`])
+/// is said so in the run's record, because an account that had it open then
+/// still holds it. After the close the folder is held again to the rule of
+/// an earlier run's files, and the directories that already stand directly
+/// in it are closed too ([`close_directories_in`]).
+///
+/// Review of the second round's fixes, finding H4-4: that last step is
+/// taken only for a folder that stood open. A folder that stood closed, and
+/// this account's own, was reachable by no other account, so what stands in
+/// it is left as it is and is not looked at.
+fn run_folder(given: &Path) -> Result<(PathBuf, om_jail::private::Kept), String> {
+    refuse_used(given)?;
+    entries_are_own(given)?;
+    let kept = om_jail::private::keep(given)?;
+    let out = fs::canonicalize(given).map_err(|e| e.to_string())?;
+    refuse_used(&out)?;
+    entries_are_own(&out)?;
+    if kept == om_jail::private::Kept::Closed {
+        close_directories_in(&out)?;
+    }
+    Ok((out, kept))
+}
+
+/// Closes each directory that stands directly in `out`, a run's folder
+/// that stood open to other accounts and has just been closed (`work`,
+/// `transcript`, `store`): each was made while the folder was open, and an
+/// account standing in it is at least shut out of new opens (second review,
+/// finding HV2-5).
+///
+/// Review of the second round's fixes, finding H4-3. The first form closed
+/// them as the folder listed them and refused at the first that could not
+/// be closed, so a refused run had changed some of the others, and which
+/// ones followed the order of the listing. Now they are looked at first, in
+/// the order of their names ([`om_jail::private::would_keep`], which
+/// changes nothing), and a refusal comes before any of them is changed.
+/// Only then is each closed. The folder itself was closed before, because
+/// only from then on can no other account add to it; the refusal says so
+/// at its end.
+fn close_directories_in(out: &Path) -> Result<(), String> {
+    let cannot_list = |e: std::io::Error| format!("cannot list {}: {e}", out.display());
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(out).map_err(cannot_list)? {
+        let path = entry.map_err(cannot_list)?.path();
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            dirs.push(path);
+        }
+    }
+    dirs.sort();
+    let refused = |why: String| {
+        format!(
+            "{why} (a directory in the run's folder {} is closed with it; give the run a folder that holds only this account's own directories); the folder itself stood open to other accounts and is closed now (mode 0700)",
+            out.display()
+        )
+    };
+    for dir in &dirs {
+        om_jail::private::would_keep(dir).map_err(refused)?;
+    }
+    for dir in &dirs {
+        om_jail::private::keep(dir).map_err(refused)?;
+    }
+    Ok(())
+}
+
+/// Review findings HC-3 and JW-2: who can read a credential this process
+/// holds. `--api-key-env` and `--key-env` name variables of this process's
+/// environment, and the token is in its memory for the whole run.
+///
+/// The process is not dumpable ([`om_jail::private::hide_from_other_processes`],
+/// first thing in `main`), so no other process of the same user reads its
+/// environment or memory through `/proc`: not the gate's command, not the
+/// MCP server, not a shell run with `--unjailed-shell`. That is not a
+/// boundary against root. When the run is root's, whatever it starts that
+/// keeps root's capabilities reads the token whatever this process sets: the
+/// shell, a work plan's steps and a kit's tools under `--jail-v1-shell`
+/// (that jail limits files only) or `--unjailed-shell`, the gate's command
+/// and the MCP server, which have no jail. The second jail drops every
+/// capability, and its commands are refused (measured 2026-12-24, kernel
+/// 6.18). Empty when the run names no credential.
+///
+/// Second review, findings HV2-2 and HV2-7. The words are
+/// [`record_lines::Reach::line`], which the dispatcher, the arms runner and
+/// the kit trial use for their children (finding HV2-8). An ordinary user's
+/// run that starts a command with no jail names it, because that command
+/// reads the variable from the process that started this one; and a process
+/// the system did not hide says so. The second value is whether the
+/// operator is warned at the start as well.
+fn credential_lines(args: &Args) -> (String, bool) {
+    // Review of the second round's fixes, finding H4-7: the names and
+    // their order are built where a template's are, so the two lines agree.
+    let named = record_lines::credentials_named(
+        args.api_key_env.as_deref(),
+        args.library.as_ref().and_then(|l| l.key_env.as_deref()),
+    );
+    record_lines::Reach {
+        named,
+        root: om_jail::private::user() == Some(0),
+        hidden: record_lines::is_hidden(),
+        shell: !args.no_executor && !args.no_builtin_tools && !args.work_plans,
+        unjailed: args.unjailed_shell,
+        first_jail: args.shell_jail == shell::JailChoice::First,
+        plans: args.work_plans || args.kit.is_some(),
+        gate: args.gate.is_some(),
+        mcp: args.mcp.is_some(),
+    }
+    .line()
 }
 
 /// The child's environment when no `--mcp-env` names `PATH`.
@@ -1041,7 +1207,9 @@ fn usage(why: &str) -> ExitCode {
          --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
          --key-env NAME             the variable holding the library's key; its value is never printed or recorded (needs --library)\n  \
          --verifier test_command    the finish check runs the command of --gate FILE (om-loop gate v1: program, arg, wall-seconds, env, inherit, expect-output lines) in the workspace, by its argument list, never a shell; a pass is status 0 within its wall (needs --workspace)\n  \
-         --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n\
+         --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n  \
+         --coord-spool DIR          the bus's directory, made or closed as this account's own (mode 0700) before it is used; a link, another account's directory and a shared one are refused\n  \
+         --memory DIR               the short-term memory the run recalls from and commits to; the folder is made at the umask, so it belongs under a directory of the operator's own\n\
          \n\
          om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
          (MIND-1; the engine needs the feature `mind`; `om-loop mind` alone prints its usage)"
@@ -2748,13 +2916,20 @@ fn mcp_child_env(mcp: &McpArgs) -> Vec<(String, String)> {
     env
 }
 
-/// The `run.txt` lines of the MCP server's arguments, its environment and
-/// the turn tool, each only when given (a run without them writes none).
+/// The `run.txt` lines of the MCP server: its confinement, then its
+/// arguments, its environment and the turn tool, each only when given (a
+/// run with no server writes none).
 fn mcp_lines(args: &Args, turn_port: Option<&McpTurnPort>) -> String {
     let mut text = String::new();
     let Some(mcp) = &args.mcp else {
         return text;
     };
+    // Review finding JW-6: the server is a process of its own, with no jail,
+    // and the record of a run that started one says so beside the shell's.
+    text.push_str(&record_lines::mcp_confinement(
+        !args.no_executor && !args.no_builtin_tools && !args.work_plans,
+        args.unjailed_shell,
+    ));
     for arg in &mcp.args {
         text.push_str(&format!("mcp_arg: {arg:?}\n"));
     }
@@ -2838,9 +3013,9 @@ fn executor_lines(args: &Args) -> String {
         out.push_str(&format!(
             "shell-confinement: plan-arguments=unconfined os={} process-tree={}\n",
             if args.unjailed_shell {
-                "none (--unjailed-shell)"
+                "none (--unjailed-shell)".to_string()
             } else {
-                args.shell_jail.shown()
+                args.shell_jail.recorded()
             },
             if args.unsupervised_shell {
                 "unsupervised (--unsupervised-shell)"
@@ -2850,6 +3025,28 @@ fn executor_lines(args: &Args) -> String {
         ));
     }
     out
+}
+
+/// Review finding JW-1: the paths the operator added to the jail, written
+/// into the record. Before, `run.txt` said how the commands were confined
+/// and not what else they had been given; the start line showed only how
+/// many paths. Empty when none is given.
+fn grant_lines(args: &Args) -> String {
+    if args.shell_read.is_empty() && args.shell_write.is_empty() {
+        return String::new();
+    }
+    let shown = |paths: &[PathBuf]| {
+        let each: Vec<String> = paths
+            .iter()
+            .map(|p| format!("{:?}", p.display().to_string()))
+            .collect();
+        format!("[{}]", each.join(", "))
+    };
+    format!(
+        "shell-grants: read={} write={} (--shell-read and --shell-write: paths the jail's commands have besides the workspace)\n",
+        shown(&args.shell_read),
+        shown(&args.shell_write)
+    )
 }
 
 /// Packet KIT-3: the `run.txt` lines of a run whose tools run work plans,
@@ -2864,7 +3061,7 @@ fn work_lines(args: &Args) -> String {
          work_checks: ran={ran} not_run={not_run} ({})\n",
         if args.work_plans { "offered (no shell)" } else { "not offered (the kit's tools only)" },
         args.work_seconds.min(args.wall_seconds),
-        args.shell_jail.shown(),
+        args.shell_jail.recorded(),
         if args.rerun_checks {
             "--rerun-checks: each check runs"
         } else {
@@ -3086,13 +3283,65 @@ fn frontier_line(log: &LoopLog) -> &'static str {
     }
 }
 
-fn run(args: Args) -> Result<(), String> {
-    // The memory first: a build without it refuses before anything is
-    // written.
-    let mut memory = match &args.memory {
-        None => None,
-        Some((dir, _)) => Some(ShardMemory::open(dir, MEMORY_NAME).map_err(|e| e.to_string())?),
+/// The jail of the run's commands as the shell gets it: it grants `read`
+/// and `write` beyond the workspace, has `tmp` as its temporary directory
+/// when one is given, and is the jail `choice` names. Second review,
+/// finding HV2-6: the check before the run's folder is made and the shell's
+/// own jail are both built here, so the two cannot disagree about a path
+/// the operator gave.
+fn commands_jail(
+    read: Vec<PathBuf>,
+    write: Vec<PathBuf>,
+    tmp: Option<PathBuf>,
+    choice: shell::JailChoice,
+) -> Result<om_harness::Jail, String> {
+    let jail = om_harness::Jail::new(read, write)?;
+    let jail = match tmp {
+        Some(tmp) => jail.with_tmp(tmp)?,
+        None => jail,
     };
+    choice.apply(jail)
+}
+
+/// Where `path` leads: the part of it that stands, with its links followed,
+/// and the rest as it was written. Second review, finding HV2-6: the check
+/// before the run's folder is made asks whether a path that does not stand
+/// yet is under that folder. The folder and the path may be written by two
+/// names of one directory (a link above them, as a home directory often
+/// is), so the names as written do not answer it. Nothing is granted by
+/// this: the shell's own jail still decides on the path once it stands.
+fn led(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let stands = path.ancestors().find_map(|above| {
+        Some((
+            fs::canonicalize(above).ok()?,
+            path.strip_prefix(above).ok()?,
+        ))
+    });
+    match stands {
+        Some((real, rest)) => real.join(rest),
+        None => path,
+    }
+}
+
+/// One run. Second review, finding HV2-1: a run that left in an error
+/// after its folder was taken (a command made a write fail, `chmod 555 ..`)
+/// left the folder as the command had made it, open to other accounts, and
+/// wrote no record. The run itself is [`run_in`]; whatever error it leaves
+/// with, the folder is finished here
+/// ([`record_lines::FolderEnd::after_error`]).
+///
+/// Not covered: a panic, and a signal that ends the process. A dispatcher
+/// closes the folder of a child it stopped (finding HV2-4).
+fn run(args: Args) -> Result<(), String> {
+    let mut end = None;
+    match (run_in(args, &mut end), end) {
+        (Err(why), Some(end)) => Err(end.after_error(why)),
+        (result, _) => result,
+    }
+}
+
+fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), String> {
     let mut workspace = match &args.workspace {
         None => None,
         Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
@@ -3103,12 +3352,6 @@ fn run(args: Args) -> Result<(), String> {
         (None, _) => None,
         (Some(g), Some((dir, _, _))) => Some(ready(g.clone(), dir, &|k| std::env::var_os(k))?),
         (Some(_), None) => return Err("--verifier test_command needs --workspace".to_string()),
-    };
-    // Packet COORD-3: the spool endpoint, whose queues must be empty, before
-    // the run's own files are written.
-    let mut bus = match &args.coord {
-        None => None,
-        Some(c) => Some(c.endpoint()?),
     };
     // Packet LIB-PORT: the library's endpoint is held to its rules (TLS for
     // every host that is not loopback, the key's variable set, the trust
@@ -3198,47 +3441,10 @@ fn run(args: Args) -> Result<(), String> {
             Some(TurnSource::Listed(parse_turns(&bytes)?))
         }
     };
-    fs::create_dir_all(&args.out)
-        .map_err(|e| format!("cannot create {}: {e}", args.out.display()))?;
-    let out = fs::canonicalize(&args.out).map_err(|e| e.to_string())?;
-    keep_private(&out)?;
-    for existing in [
-        "loop.log",
-        "loop.head",
-        "loop.partial.log",
-        "loop.partial.head",
-        "run.txt",
-        "plan.bin",
-        "transcript.sha256",
-    ] {
-        if out.join(existing).exists() {
-            return Err(format!(
-                "{} already holds {existing}; use an empty directory",
-                out.display()
-            ));
-        }
-    }
-    // A transcript left by an earlier attempt would be mixed with this one's
-    // files, and its higher-numbered files would be in no checksum list.
-    if let Ok(mut entries) = fs::read_dir(out.join("transcript")) {
-        if entries.next().is_some() {
-            return Err(format!(
-                "{} already holds transcript files; use an empty directory",
-                out.display()
-            ));
-        }
-    }
-    let work = out.join("work");
-    let transcript = out.join("transcript");
-    for dir in [&work, &transcript] {
-        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
-    // Packet KIT-1: the kit beside `work`, read-only to the jail, and the
-    // draft the jail may write.
-    let kit_dirs = match &args.kit {
-        Some(kit) => Some(kit.lay_out(&out, &args.model)?),
-        None => None,
-    };
+    // Second review, finding HV2-6: what follows down to the folder depends
+    // only on the arguments and the environment, and a run it refuses used
+    // to leave the folder it had just made. It now comes before the folder.
+    //
     // Packet HARDEN-1: the token is held in the harness's one key type,
     // which no `{:?}` prints. A variable that is missing, empty or not UTF-8
     // is refused by name.
@@ -3255,6 +3461,84 @@ fn run(args: Args) -> Result<(), String> {
     // Packet HAR-LIVE: the reply's reasoning text is read exactly when the
     // plan sends it back.
     config.reasoning = args.live_grace_millis.is_some();
+    // The endpoint's own rules, the token that is not sent in the clear to
+    // another machine among them, with no connection made.
+    config.checked_base().map_err(|e| e.to_string())?;
+    if !args.no_builtin_tools && !args.pre_pipefail_shell {
+        shell::check()?;
+    }
+    // Finding F-C1: refuse a machine without Landlock before anything is
+    // written, naming the flag that runs unconfined. Finding H-7: and a
+    // machine that cannot hold what the chosen jail closes, naming the
+    // option that runs without. The jail is built as the shell's is, from
+    // the operator's own paths, so one of them that the jail refuses (a
+    // path that would open the devices) is refused here.
+    if !args.no_builtin_tools && !args.no_executor && !args.unjailed_shell {
+        om_harness::jail::abi()?;
+        // A path under the run's folder that does not stand yet is left to
+        // the shell's own jail: the run is about to make the folder. Both
+        // are compared as where they lead (`led`), not as they were written.
+        let folder = led(&args.out);
+        let stands_or_must =
+            |path: &&PathBuf| fs::symlink_metadata(path).is_ok() || !led(path).starts_with(&folder);
+        let now = |paths: &[PathBuf]| paths.iter().filter(stands_or_must).cloned().collect();
+        commands_jail(
+            now(&args.shell_read),
+            now(&args.shell_write),
+            None,
+            args.shell_jail,
+        )?;
+    }
+    // Review of the second round's fixes, finding H4-5. The memory and the
+    // spool are opened here, after every refusal above. Each makes or
+    // changes a directory (the shard; the spool, which is made or closed,
+    // with the agent's queues in it), and stood above those refusals: a run
+    // refused for a key variable that is not set left a new spool behind
+    // and turned one that stood at mode 0755 to 0700. Nothing above writes:
+    // the workspace's `open` only resolves its path, the gate is only read,
+    // and the library's `open` sends and writes nothing. The order among
+    // what writes is as before: the memory, the spool, the run's folder.
+    //
+    // The memory: a build without it refuses before anything is written.
+    let mut memory = match &args.memory {
+        None => None,
+        Some((dir, _)) => Some(ShardMemory::open(dir, MEMORY_NAME).map_err(|e| e.to_string())?),
+    };
+    // Packet COORD-3: the spool endpoint, whose queues must be empty, before
+    // the run's own files are written.
+    let mut bus = match &args.coord {
+        None => None,
+        Some(c) => Some(c.endpoint()?),
+    };
+    // Review findings HC-3 and JW-2: said at the start as well as in
+    // `run.txt`, while the operator can still stop the run.
+    let (reach, warn) = credential_lines(&args);
+    if warn {
+        eprint!("om-loop: warning: {reach}");
+    }
+    let (out, kept) = run_folder(&args.out)?;
+    let end = end.insert(record_lines::FolderEnd {
+        out: out.clone(),
+        lines: format!("{}{reach}", grant_lines(&args)),
+        before: match kept {
+            om_jail::private::Kept::Closed => record_lines::STOOD_OPEN,
+            om_jail::private::Kept::Made | om_jail::private::Kept::Stood => "",
+        },
+        checked: None,
+        again: None,
+        recorded: false,
+    });
+    let work = out.join("work");
+    let transcript = out.join("transcript");
+    for dir in [&work, &transcript] {
+        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    // Packet KIT-1: the kit beside `work`, read-only to the jail, and the
+    // draft the jail may write.
+    let kit_dirs = match &args.kit {
+        Some(kit) => Some(kit.lay_out(&out, &args.model)?),
+        None => None,
+    };
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     println!("endpoint: {note}");
     let max_output_tokens = args
@@ -3285,18 +3569,6 @@ fn run(args: Args) -> Result<(), String> {
             return Err("--turns-tool and --turns: give one turn source".to_string())
         }
     };
-    if !args.no_builtin_tools && !args.pre_pipefail_shell {
-        shell::check()?;
-    }
-    // Finding F-C1: refuse a machine without Landlock before anything is
-    // written, naming the flag that runs unconfined.
-    if !args.no_builtin_tools && !args.no_executor && !args.unjailed_shell {
-        om_harness::jail::abi()?;
-        // Finding H-7: and a machine that cannot hold what the chosen jail
-        // closes, naming the option that runs without.
-        args.shell_jail
-            .apply(om_harness::Jail::new(Vec::new(), Vec::new())?)?;
-    }
     let (work_decls, work_executor) = match work_tools(&args, &out)? {
         None => (Vec::new(), None),
         Some(offered) => {
@@ -3378,8 +3650,7 @@ fn run(args: Args) -> Result<(), String> {
                 read.extend([kit.clone(), out.join("plan")]);
                 write.push(draft.clone());
             }
-            let jail = om_harness::Jail::new(read, write)?.with_tmp(shell_tmp)?;
-            let jail = args.shell_jail.apply(jail)?;
+            let jail = commands_jail(read, write, Some(shell_tmp), args.shell_jail)?;
             println!(
                 "shell jail: landlock abi={} handled={:#x} read={} write={} tmp=shell-tmp os={}",
                 jail.abi(),
@@ -3452,6 +3723,17 @@ fn run(args: Args) -> Result<(), String> {
         run_loop(&plan, &mut port, &mut tools, &mut clock, &mut store)
     };
     let ended = SystemTime::now();
+    // Second review, finding HV2-1: the folder is looked at again here,
+    // once, before the first write that follows the loop. A command may
+    // have taken the owner's own rights away (`chmod 555 ..`), and the
+    // close gives them back, so the transcript and the record can be
+    // written. Both records below carry this answer.
+    //
+    // Review of the second round's fixes, finding H4-6: and the answer of
+    // a second look, taken right before each record is written
+    // ([`record_lines::FolderEnd::before_the_record`]). What the run
+    // started can outlive the loop and open the folder after this check.
+    end.check();
 
     // The transcript: one pair per HTTP exchange, in order. It is written
     // before the loop's own result is looked at, so a loop that could not
@@ -3496,6 +3778,8 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
+            text.push_str(&grant_lines(&args));
+            text.push_str(&reach);
             text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
             text.push_str(&work_lines(&args));
             text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
@@ -3523,7 +3807,10 @@ fn run(args: Args) -> Result<(), String> {
                 text.push_str("judges: not asked (the run has no outcome to judge)\n");
             }
             text.push_str(&fault_lines(&abort.faults));
+            text.push_str(end.before);
+            text.push_str(&end.before_the_record().0);
             write(&out.join("run.txt"), text.as_bytes())?;
+            end.recorded = true;
             print!("{text}");
             println!("written under {}", out.display());
             return Err(format!("the loop could not finish: {}", abort.error));
@@ -3564,6 +3851,8 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
+    text.push_str(&grant_lines(&args));
+    text.push_str(&reach);
     text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
     text.push_str(&work_lines(&args));
     text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
@@ -3634,16 +3923,41 @@ fn run(args: Args) -> Result<(), String> {
         .sum();
     text.push_str(&format!("failed_attempts: {failures}\n"));
     text.push_str(&fault_lines(&run.faults));
+    text.push_str(end.before);
+    let (folder_lines, not_closed) = end.before_the_record();
+    text.push_str(&folder_lines);
     write(&out.join("run.txt"), text.as_bytes())?;
+    end.recorded = true;
     print!("{text}");
     println!("written under {}", out.display());
     if replay.is_err() || replay.is_ok_and(|r| r.log.head() != head) {
         return Err("the replay check failed (see run.txt)".to_string());
     }
+    if let Some(why) = not_closed {
+        return Err(format!(
+            "the run's folder is not closed to other accounts (see run.txt): {why}"
+        ));
+    }
     Ok(())
 }
 
 fn main() -> ExitCode {
+    // Review finding HC-3: before anything else, this process's memory and
+    // environment are closed to the other processes of its user. A run
+    // holds a bearer token there, and a dispatcher's environment holds the
+    // variable its children read; what a run starts with no jail (the gate's
+    // command, the MCP server) is a process of the same user. Every om-loop
+    // sets it for itself: it ends at `exec`. Not a boundary against root
+    // (`credential_lines`).
+    // Second review, finding HV2-7: what the system answered is kept, so a
+    // record says "hidden" only where the process is.
+    match om_jail::private::hide_from_other_processes() {
+        Ok(hidden) => record_lines::note_hidden(hidden),
+        Err(why) => {
+            eprintln!("om-loop: {why}");
+            return ExitCode::from(1);
+        }
+    }
     // `om-loop index ...` is the telemetry subcommand (om-telemetry owns its arguments).
     if std::env::args().nth(1).as_deref() == Some("index") {
         let rest: Vec<String> = std::env::args().skip(2).collect();

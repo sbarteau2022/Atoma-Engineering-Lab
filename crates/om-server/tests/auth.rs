@@ -687,6 +687,81 @@ async fn auth_a_flood_without_the_credential_does_not_fill_the_log() {
     }
 }
 
+/// HARDEN-1 review, SE-1, over the wire. A flood that asks faster than the
+/// rate's clock counts is still written at the rate, for as long as it runs:
+/// the log does not stop at the burst. The asks go out as fast as one
+/// connection carries them for a second and a half; what was written is the
+/// burst and the rate for that time, not the burst alone.
+///
+/// Second review, finding SP-8. The least that must be written is counted
+/// from the time the bucket could really fill, not from the whole time. The
+/// bucket holds 4 frames, which at 40 a second is 100 ms: while nothing is
+/// asked for longer than that (this process stopped, a machine that stalls)
+/// it is full and gains nothing. So each gap between two asks counts for
+/// 100 ms at most. With the whole time, a stop of half a second failed the
+/// test though the gate was right. A gate that writes the burst and no more
+/// (4 frames) still fails. Without a stop the least is 48 frames on most
+/// runs: the gap after the last ask is not counted, so the gaps add up to a
+/// little under 1500 ms, which at 40 a second is 59 whole frames, three
+/// quarters of that is 44, and the burst is 4. It is 49 only when the gaps
+/// add up to the whole 1500 ms.
+#[tokio::test]
+async fn auth_a_fast_flood_is_still_recorded_at_the_rate() {
+    for v in BOTH {
+        let dir = Dir::new("auth-fast-flood");
+        let rate = RefusalRate {
+            per_second: 40,
+            burst: 4,
+        };
+        let gate = Gate::open_at_rate(token_policy(), &dir.file("auth.log"), rate).unwrap();
+        let gate = Arc::new(gate);
+        let cfg = ServerConfig {
+            auth: Some(gate.clone()),
+            ..ServerConfig::default()
+        };
+        let srv = start(EngineHandle::unlinked(), cfg).await;
+        let mut c = Conn::open(v, srv.addr).await;
+        let began = std::time::Instant::now();
+        let (mut written, mut asked) = (0u64, 0u64);
+        // The time the bucket could fill, in microseconds: the gaps between
+        // one ask and the next, each for the 100 ms the bucket holds at most.
+        let (mut last, mut fill_micros) = (began, 0u64);
+        while began.elapsed() < std::time::Duration::from_millis(1500) {
+            let now = std::time::Instant::now();
+            let gap = u64::try_from(now.duration_since(last).as_micros()).unwrap();
+            fill_micros += gap.min(100_000);
+            last = now;
+            let a = c
+                .ask(Method::POST, "/v1/generate", &[], ASK.as_bytes())
+                .await;
+            asked += 1;
+            if a.status == 401 {
+                assert_eq!(a.header("x-om-auth-seq"), written.to_string());
+                written += 1;
+            } else {
+                assert_eq!(a.status, 429, "{v:?} request {asked}");
+            }
+        }
+        let ms = u64::try_from(began.elapsed().as_millis()).unwrap();
+        // At least the burst and the rate for the time the bucket could
+        // fill, less a quarter for a slow machine's gaps; and never more
+        // than the burst and the rate for the whole time.
+        let (least, most) = (
+            4 + fill_micros * 40 / 1_000_000 * 3 / 4,
+            4 + ms * 40 / 1000 + 1,
+        );
+        assert!(
+            (least..=most).contains(&written),
+            "{v:?}: {written} of {asked} written in {ms} ms ({} ms in which the bucket \
+             could fill), {least}..={most} expected",
+            fill_micros / 1000
+        );
+        assert_eq!(gate.unrecorded(), asked - written);
+        assert_eq!(frames(&dir, &gate), written);
+        srv.shutdown().await.unwrap();
+    }
+}
+
 /// No spelling of a path is classed as the public route and served as another,
 /// and no method, target form or protocol word goes round the gate.
 #[tokio::test]
@@ -1066,6 +1141,188 @@ fn auth_binary_takes_sigterm_before_it_says_it_listens() {
     );
     let head = std::fs::read_to_string(head_path(&two)).unwrap();
     assert_eq!(head, format!("{}\n", "0".repeat(64)));
+}
+
+/// Fourth review, finding S4-2. The folder a test of this crate works in is
+/// closed to other accounts whatever the umask is (`Dir::new`). The rule for
+/// private folders refuses what stands under a directory that every account
+/// may write, and under umask 000 a folder made at the umask is one: the
+/// relay arm of the test below failed there for its own folder, and only as
+/// an ordinary user, because root returns before it. Under the usual umask
+/// a folder made at the umask has mode 0755, so this fails on every run
+/// when `Dir::new` leaves the mode to the umask.
+#[cfg(unix)]
+#[test]
+fn auth_test_folders_are_closed_whatever_the_umask() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("auth-folder-mode");
+    let mode = std::fs::metadata(&dir.0).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o700, "{}", dir.0.display());
+}
+
+/// Second review, finding SP-9. The server holds the sign-in token in its
+/// environment and, as a relay, the upstream key. It closes itself to the
+/// other processes of its user before anything else, so one of them cannot
+/// read `/proc/PID/environ`. The control is a process of the same user that
+/// does not close itself: its environment is read, token and all.
+/// `/proc/PID/status`, which other tests read, stays open. Root reads every
+/// process whatever it sets, so this is a test for an ordinary user.
+#[cfg(target_os = "linux")]
+#[test]
+fn auth_binary_keeps_its_environment_from_the_other_processes_of_its_user() {
+    use std::process::{Command, Stdio};
+    if om_jail::private::user() == Some(0) {
+        eprintln!(
+            "NOT CHECKED (root): om-server's environment cannot be read by another process \
+             of its user. Root reads every process whatever it sets; run this test as an \
+             ordinary user to check it."
+        );
+        return;
+    }
+    let holds_token = |bytes: &[u8]| bytes.windows(TOKEN.len()).any(|w| w == TOKEN.as_bytes());
+    let plain = Command::new("sleep")
+        .arg("60")
+        .env(VAR, TOKEN)
+        .stdin(Stdio::null())
+        .spawn();
+    let mut plain = match plain {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!(
+                "NOT CHECKED (tool): om-server's environment cannot be read by another \
+                 process of its user. The control needs the program `sleep` ({e})."
+            );
+            return;
+        }
+    };
+    // Fourth review, finding S4-3. Right after the spawn the child may not
+    // have started `sleep` yet, and until it has, the kernel answers nothing
+    // for its environment. One read there was taken for a machine that does
+    // not allow the read, and the test returned with the server unchecked
+    // (1 run in 30 on a loaded machine). The control is read again, every
+    // 10 ms while the child lives, until it holds the token or the time is
+    // up.
+    const TRIED: Duration = Duration::from_secs(2);
+    let environ = format!("/proc/{}/environ", plain.id());
+    let since = std::time::Instant::now();
+    let mut read = std::fs::read(&environ);
+    while !read.as_ref().is_ok_and(|bytes| holds_token(bytes))
+        && since.elapsed() < TRIED
+        && plain.try_wait().is_ok_and(|ended| ended.is_none())
+    {
+        std::thread::sleep(Duration::from_millis(10));
+        read = std::fs::read(&environ);
+    }
+    let tried = since.elapsed();
+    let _ = plain.kill();
+    let _ = plain.wait();
+    if !read.as_ref().is_ok_and(|bytes| holds_token(bytes)) {
+        let last = match &read {
+            Ok(bytes) => format!("{} bytes without it", bytes.len()),
+            Err(e) => e.to_string(),
+        };
+        eprintln!(
+            "NOT CHECKED (machine): om-server's environment cannot be read by another \
+             process of its user. On this machine not even a process that does not close \
+             itself can be read: its environment was read every 10 ms for {} ms and never \
+             held the token (the last read: {last}). So a refusal would show nothing. Check \
+             it where /proc/PID/environ of one's own processes can be read.",
+            tried.as_millis()
+        );
+        return;
+    }
+    let dir = Dir::new("auth-bin-environ");
+    let (log, record) = (dir.file("auth.log"), dir.file("record"));
+    let serve = [
+        "--listen",
+        "127.0.0.1:0",
+        "--auth-token-env",
+        VAR,
+        "--auth-log",
+        as_str(&log),
+    ];
+    let relay = [
+        "relay",
+        "--listen",
+        "127.0.0.1:0",
+        "--upstream-url",
+        "http://127.0.0.1:1",
+        "--upstream-model",
+        "m",
+        "--context-window",
+        "4096",
+        "--run-dir",
+        as_str(&record),
+        "--api-key-env",
+        VAR,
+    ];
+    for args in [&serve[..], &relay[..]] {
+        let mut srv = Server::start_env(args, &[(VAR, TOKEN)]);
+        srv.wait_for("listening on");
+        let pid = srv.child.id();
+        match std::fs::read(format!("/proc/{pid}/environ")) {
+            Err(e) => assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "{args:?}: {e}"
+            ),
+            Ok(bytes) => panic!(
+                "{args:?}: another process of the same user read the server's environment \
+                 ({} bytes; they hold the token: {})",
+                bytes.len(),
+                holds_token(&bytes)
+            ),
+        }
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+        assert!(status.contains("SigCgt:"), "{status}");
+        let (code, lines) = srv.terminate();
+        assert_eq!(code, 0, "{lines:#?}");
+    }
+}
+
+/// Fourth review, finding S4-5. For `--auth-log FILE/` the gate writes the
+/// log `FILE` and its head `FILE.head`. The start line was built from the
+/// flag and said `log -> FILE/`, and `auth-verify FILE/` looked for the head
+/// at `FILE/.head` and failed with "Not a directory". The start line names
+/// the log the gate keeps, and `auth-verify` takes the name as the gate
+/// does: the log a server wrote under that name passes, named either way.
+/// Control: the same check with the plain name.
+#[test]
+fn auth_binary_names_a_log_given_with_a_separator_after_it_as_the_gate_keeps_it() {
+    let dir = Dir::new("auth-bin-separator");
+    let log = dir.file("auth.log");
+    let given = format!("{}/", log.display());
+    let mut srv = Server::start(&["--listen", "127.0.0.1:0", "--auth-log", &given]);
+    let port = listen_addr(&srv.wait_for("listening on")).port();
+    let policy = EdgePolicy::open().digest().to_string();
+    let says = format!(
+        "om-server: auth: open policy {} log -> {}",
+        &policy[..16],
+        log.display()
+    );
+    let line: Vec<&String> = srv.seen.iter().filter(|l| l.contains(" log -> ")).collect();
+    assert_eq!(line, [&says], "{:#?}", srv.seen);
+    assert_eq!(get(port, "/healthz", None).0, "200");
+    assert_eq!(get(port, "/v1/engine", None).0, "200");
+    let (code, lines) = srv.terminate();
+    assert_eq!(code, 0, "{lines:#?}");
+    let head = std::fs::read_to_string(head_path(&log)).unwrap();
+    let head = head.trim_end();
+    for name in [given.as_str(), as_str(&log)] {
+        let (code, out, err) = run_env(&["auth-verify", name], &[]);
+        assert_eq!(code, Some(0), "auth-verify {name}: {err}");
+        assert_eq!(
+            lines_of(&out),
+            [
+                format!("auth log {}", log.display()),
+                format!("policy: open {policy}"),
+                "decisions: 2".into(),
+                format!("head: {head} (from {})", head_path(&log).display()),
+                "PASS".into(),
+            ],
+            "auth-verify {name}"
+        );
+    }
 }
 
 #[test]

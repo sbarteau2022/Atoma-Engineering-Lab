@@ -556,6 +556,35 @@ pub fn enrol(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, String>
     derive(&plan, &log, &store, accept)
 }
 
+/// Makes the folder the atoms are written to. Second review, finding
+/// HV2-12: it was made with the process's umask, and the atoms are a run's
+/// own content (its task, its causes, its result). It is now this account's
+/// own directory that no other account can enter
+/// ([`om_jail::private::keep_empty`]). The rule of before stands: the
+/// directory must be new, so a name anything stands at is refused before
+/// anything is changed there.
+fn new_folder(out: &Path) -> Result<(), String> {
+    use om_jail::private::NotKept;
+    let refused = |why: &str| {
+        format!(
+            "--out must be a new directory: {why} (dir={})",
+            out.display()
+        )
+    };
+    if std::fs::symlink_metadata(out).is_ok() {
+        return Err(refused(
+            "something already stands at that name; name a directory that does not exist yet",
+        ));
+    }
+    match om_jail::private::keep_empty(out) {
+        Ok(_) => Ok(()),
+        Err(NotKept::Holds) => Err(refused(
+            "files were put in it while it was made; name another directory",
+        )),
+        Err(NotKept::Refused(why)) => Err(refused(&why)),
+    }
+}
+
 fn run(rest: &[String]) -> Result<Vec<String>, String> {
     let (mut run_dir, mut accept, mut out, mut mind) = (None, None, None, None);
     let mut it = rest.iter();
@@ -577,14 +606,7 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
     let record = accept.as_deref().map(read).transpose()?;
     let e = enrol(&run_dir, record.as_deref())?;
 
-    std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")))
-        .and_then(|()| std::fs::create_dir(&out))
-        .map_err(|err| {
-            format!(
-                "--out must be a new directory: {err} (dir={})",
-                out.display()
-            )
-        })?;
+    new_folder(&out)?;
     let write = |name: String, bytes: &[u8]| -> Result<PathBuf, String> {
         let p = out.join(name);
         std::fs::write(&p, bytes).map_err(|err| format!("{err} (file={})", p.display()))?;

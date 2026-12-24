@@ -4,6 +4,28 @@
 //! capabilities of the process that started it. Each refusal has its
 //! control: the same command under a jail that does not close that door.
 //!
+//! The independent review of that packet (2026-12-24) showed more that the
+//! second jail left open, and each has its test and control here too: a
+//! datagram socket pair that sends to any Unix datagram socket by name, a
+//! new user namespace with every capability inside it, the account's kernel
+//! keyrings, descriptors the harness inherited, a granted path that opens
+//! every device, signals and abstract sockets outside the jail, and a
+//! working directory root's command could not use.
+//!
+//! The second review (2026-12-24) added: joining a namespace (`setns`), the
+//! namespace flag of `clone` and `request_key` run against a kernel, a
+//! socket pair of another family, a root process whose bounding set is
+//! empty already, a control for each device a command cannot open, and a
+//! control for the call of another architecture that is one (JC-1 to JC-5,
+//! TS-1, TS-8, TS-10).
+//!
+//! A case this run cannot make says so on standard error in one form,
+//! `NOT CHECKED (kind): ...`, so that a green run is not read as that case
+//! having passed. The kinds: `not root` (run it as root), `kernel` (this
+//! kernel lacks what the case needs), `machine` (this machine does not
+//! allow what the control needs), `tool` (a program is missing).
+//! `scripts/ci/root_tests.sh` lists every such line and fails on `not root`.
+//!
 //! Provenance: written in this repository (2026-12-24). No source file is
 //! carried. The 93-byte i386 program is assembled here by hand from the ELF
 //! specification: one header, one segment, `exit(0)` through `int 0x80`.
@@ -11,8 +33,8 @@
 #![cfg(target_os = "linux")]
 
 use om_jail::{
-    access, confine, Jail, Network, CAPABILITIES_DROPPED, DEVICES_CLOSED, DEVICE_FILES,
-    NETWORK_CLOSED,
+    access, confine, scope, Jail, Network, CAPABILITIES_DROPPED, DESCRIPTORS_CLOSED,
+    DEVICES_CLOSED, DEVICE_FILES, KEYRINGS_CLOSED, NAMESPACES_CLOSED, NETWORK_CLOSED, SCOPED,
 };
 use std::fs;
 use std::io::Read;
@@ -38,10 +60,33 @@ fn second(network: Network) -> Jail {
     first().second(network).unwrap()
 }
 
-/// Whether these tests run as root: only then does a capability or a device
-/// node mean anything, so only then do the first jail's controls hold.
+/// Whether these tests run as root with root's capabilities: only then does
+/// a capability or a device node mean anything, so only then do the first
+/// jail's controls hold. A process that is uid 0 and holds no capability (a
+/// container started with every capability dropped) cannot make those
+/// cases: it says so once, and each case then says that it was not checked.
 fn root() -> bool {
-    fs::metadata("/proc/self").unwrap().uid() == 0
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if fs::metadata("/proc/self").unwrap().uid() != 0 {
+        return false;
+    }
+    let held = fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            let line = status.lines().find_map(|l| l.strip_prefix("CapEff:"))?;
+            u64::from_str_radix(line.trim(), 16).ok()
+        })
+        .unwrap_or(0);
+    if held == 0 {
+        SAID.call_once(|| {
+            eprintln!(
+                "NOT CHECKED (machine): this process is uid 0 and holds no capability (a \
+                 container started with every capability dropped), so the cases that need \
+                 root's capabilities are not made here; each says so below."
+            );
+        });
+    }
+    held != 0
 }
 
 /// Runs `script` with bash in `root/work` under `jail`; exit code and stdout.
@@ -126,15 +171,37 @@ print("uring", "made" if made >= 0 else ctypes.get_errno())
 fn the_names_of_what_a_jail_closes_and_a_second_call_refused() {
     assert!(first().closes().is_empty());
     assert_eq!(first().network(), Network::Open);
+    assert_eq!(first().scoped(), 0);
+    // Always closed in the second jail, then the scopes on a kernel that
+    // has them, then the network when it is closed.
+    let mut always = vec![
+        DEVICES_CLOSED,
+        CAPABILITIES_DROPPED,
+        DESCRIPTORS_CLOSED,
+        NAMESPACES_CLOSED,
+        KEYRINGS_CLOSED,
+    ];
     let open = second(Network::Open);
-    assert_eq!(open.closes(), [DEVICES_CLOSED, CAPABILITIES_DROPPED]);
+    if open.abi() >= scope::SINCE {
+        assert_eq!(open.scoped(), scope::ABSTRACT_UNIX_SOCKET | scope::SIGNAL);
+        always.push(SCOPED);
+    } else {
+        assert_eq!(open.scoped(), 0);
+    }
+    assert_eq!(open.closes(), always);
     assert_eq!(open.network(), Network::Open);
     let closed = second(Network::Closed);
-    assert_eq!(
-        closed.closes(),
-        [DEVICES_CLOSED, CAPABILITIES_DROPPED, NETWORK_CLOSED]
-    );
+    always.push(NETWORK_CLOSED);
+    assert_eq!(closed.closes(), always);
     assert_eq!(closed.network(), Network::Closed);
+    // No two names are the same, and each says which rule it is.
+    let mut names = closed.closes();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), always.len());
+    assert!(names
+        .iter()
+        .all(|n| n.starts_with("om-jail-") && n.contains("-v")));
     assert_ne!(open, closed);
     let twice = closed.second(Network::Open).unwrap_err();
     assert!(twice.contains("already the second jail"), "{twice}");
@@ -203,15 +270,13 @@ fn a_closed_network_opens_no_socket_and_no_io_uring() {
     let (_, out) = run(&second(Network::Open), &root, "python3 uring.py");
     println!("io_uring_setup with the network open: {}", out.trim());
 
-    // The filter shows in the process's own status; the open jail has none.
-    let (_, out) = run(&closed, &root, "grep -E '^Seccomp:' /proc/self/status");
-    assert_eq!(out.trim(), "Seccomp:\t2");
-    let (_, out) = run(
-        &second(Network::Open),
-        &root,
-        "grep -E '^Seccomp:' /proc/self/status",
-    );
-    assert_eq!(out.trim(), "Seccomp:\t0");
+    // A filter shows in the process's own status under both networks of the
+    // second jail (the open one refuses user namespaces and keyrings); the
+    // first jail has none.
+    for (jail, mode) in [(closed, "2"), (second(Network::Open), "2"), (first(), "0")] {
+        let (_, out) = run(&jail, &root, "grep -E '^Seccomp:' /proc/self/status");
+        assert_eq!(out.trim(), format!("Seccomp:\t{mode}"));
+    }
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -242,18 +307,42 @@ fn a_call_of_another_architecture_ends_the_process() {
     fs::write(&program, EXIT_I386).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let (_, control) = run(&second(Network::Open), &root, "./exit-i386; echo $?");
+    // The control is the first jail, which has no filter: there the program
+    // runs and exits 0. (Second review, JC-1: the control was the second
+    // jail with the network open. That jail has carried a filter since user
+    // namespaces were closed, so the program was ended there too, and the
+    // assertion below was never reached.)
+    let (_, control) = run(&first(), &root, "./exit-i386; echo $?");
     if control.trim() != "0" {
         // A kernel without i386 emulation runs no such program at all, so
         // there is no foreign call to refuse.
-        println!("not checked: this kernel does not run an i386 program (status {control:?})");
+        eprintln!(
+            "NOT CHECKED (kernel): this kernel does not run an i386 program (status \
+             {control:?}), so no call of another architecture was made."
+        );
         fs::remove_dir_all(&root).unwrap();
         return;
     }
-    // 159 = 128 + SIGSYS (31): ended by the filter, not exited.
-    let (_, out) = run(&second(Network::Closed), &root, "./exit-i386; echo $?");
-    assert_eq!(out.trim(), "159");
+    // 159 = 128 + SIGSYS (31): ended by the filter, not exited. Both
+    // networks of the second jail carry a filter.
+    for network in [Network::Open, Network::Closed] {
+        let (_, out) = run(&second(network), &root, "./exit-i386; echo $?");
+        assert_eq!(out.trim(), "159", "{network:?}");
+    }
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// The same name on every other architecture, so that the case is not
+/// silently absent there: the test above is an x86_64 program.
+#[cfg(not(target_arch = "x86_64"))]
+#[test]
+fn a_call_of_another_architecture_ends_the_process() {
+    eprintln!(
+        "NOT CHECKED (machine): the call of another architecture is made with an i386 program \
+         on x86_64; on {} no such call was made, and the filter's check of the architecture \
+         is shown by the unit test that reads the filter only.",
+        std::env::consts::ARCH
+    );
 }
 
 #[test]
@@ -295,20 +384,42 @@ fn no_device_node_and_only_the_named_devices() {
 
         let (_, _) = run(&jail, &root, "mknod node c 1 3");
         assert!(!work.join("node").exists(), "made a device node");
-        for script in [
-            "ls /dev",
-            "python3 -c \"import os; os.open('/dev/kmsg', os.O_WRONLY)\"",
-            "python3 -c \"import os; os.open('/dev/net/tun', os.O_RDWR)\"",
-            "python3 -c \"import os; os.open('/dev/tty', os.O_RDWR)\"",
-            "python3 -c \"import os; os.open('/dev/ptmx', os.O_RDWR)\"",
-        ] {
-            let (code, out) = run(&jail, &root, script);
-            assert_ne!(code, 0, "reached a device with: {script}\n{out}");
+        let (code, out) = run(&jail, &root, "ls /dev");
+        assert_ne!(code, 0, "listed /dev:\n{out}");
+        for (device, flags) in OPENED {
+            // What stands is refused by the jail (EACCES, 13); what this
+            // machine does not have is not there (ENOENT, 2).
+            let expected = if Path::new(device).exists() {
+                "13"
+            } else {
+                "2"
+            };
+            let (_, out) = run(&jail, &root, &opens(device, flags));
+            assert_eq!(out.trim(), expected, "{device} under {network:?}");
         }
     }
-    // The control, as root: the first jail makes the node and lists `/dev`.
+    // The control: the first jail lists `/dev` and opens the devices this
+    // machine lets this user open (second review, TS-10: the refusals above
+    // had no control, so a device nobody can open here passed as refused).
     let (code, _) = run(&first(), &root, "ls /dev > /dev/null");
     assert_eq!(code, 0);
+    let mut shown = 0;
+    for (device, flags) in OPENED {
+        let (_, out) = run(&first(), &root, &opens(device, flags));
+        if out.trim() == "open" {
+            shown += 1;
+        } else {
+            eprintln!(
+                "NOT CHECKED (machine): the first jail's command does not open {device} here \
+                 either (errno {}), so its refusal in the second jail shows nothing for it.",
+                out.trim()
+            );
+        }
+    }
+    assert!(
+        shown > 0,
+        "this machine opens none of the devices the test names, so no refusal has a control"
+    );
     if self::root() {
         let (code, _) = run(&first(), &root, "mknod node c 1 3");
         assert!(
@@ -316,9 +427,30 @@ fn no_device_node_and_only_the_named_devices() {
             "the first jail made no node"
         );
     } else {
-        println!("not checked: the first jail's device node, which only root can make");
+        eprintln!(
+            "NOT CHECKED (not root): the first jail makes a device node, the control of the \
+             second jail's refusal. Run this test as root to check it (scripts/ci/root_tests.sh)."
+        );
     }
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// The devices a command of the second jail is shown not to open, and how
+/// each is opened: the kernel log, the tunnel device, the controlling
+/// terminal and a new terminal.
+const OPENED: [(&str, &str); 4] = [
+    ("/dev/kmsg", "O_WRONLY"),
+    ("/dev/net/tun", "O_RDWR"),
+    ("/dev/tty", "O_RDWR"),
+    ("/dev/ptmx", "O_RDWR"),
+];
+
+/// A script that opens `device` and prints `open`, or the error's number.
+fn opens(device: &str, flags: &str) -> String {
+    format!(
+        "python3 -c \"import os\ntry:\n    os.close(os.open('{device}', os.{flags}))\n    \
+         print('open')\nexcept OSError as e:\n    print(e.errno)\""
+    )
 }
 
 #[test]
@@ -346,8 +478,102 @@ fn the_command_holds_no_capability() {
         let effective = out.lines().find(|l| l.starts_with("CapEff:")).unwrap();
         assert_ne!(effective, format!("CapEff:\t{zero}"), "{out}");
     } else {
-        println!("not checked: the first jail's capabilities, which only root holds");
+        eprintln!(
+            "NOT CHECKED (not root): the first jail's command keeps capabilities, the control \
+             of the second jail's empty sets. Run this test as root to check it \
+             (scripts/ci/root_tests.sh)."
+        );
     }
+    fs::remove_dir_all(&root_dir).unwrap();
+}
+
+/// The helper of the test below: started again as a root process with
+/// other capabilities, it says whether it can make the second jail and,
+/// when it can, what its command holds.
+#[test]
+fn helper_says_whether_this_process_makes_the_second_jail() {
+    let Some(root) = std::env::var_os("OM_JAIL_TEST_CAPS_HELPER") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    match first().second(Network::Closed) {
+        Err(why) => println!("caps refused: {why}"),
+        Ok(jail) => {
+            let sets = "grep -E '^Cap(Prm|Eff|Bnd):' /proc/self/status | tr '\\n\\t' '  '";
+            let (code, out) = run(&jail, &root, sets);
+            println!("caps made: {code} {}", out.trim());
+        }
+    }
+}
+
+/// Second review, JC-2. A root process that holds no CAP_SETPCAP cannot
+/// empty its bounding set, and the second jail refused every such process.
+/// One whose bounding set is empty already has nothing to empty: it is a
+/// root process started with every capability dropped, the most confined
+/// way to run as root, and it was sent to the first jail. It now makes the
+/// second jail, and its command holds nothing. The control is a root
+/// process without CAP_SETPCAP whose bounding set still holds the rest: it
+/// is refused, in words that say so.
+#[test]
+fn root_with_an_empty_bounding_set_still_makes_the_second_jail() {
+    if !root() {
+        eprintln!(
+            "NOT CHECKED (not root): a root process with an empty bounding set makes the \
+             second jail. Run this test as root to check it (scripts/ci/root_tests.sh)."
+        );
+        return;
+    }
+    let capsh = ["/usr/sbin/capsh", "/sbin/capsh", "/usr/bin/capsh"]
+        .into_iter()
+        .find(|p| Path::new(p).exists());
+    let Some(capsh) = capsh else {
+        eprintln!(
+            "NOT CHECKED (tool): capsh is not installed, so no root process with other \
+             capabilities was started."
+        );
+        return;
+    };
+    let root_dir = fresh("capsh");
+    let helper = |drop: &str| {
+        let out = Command::new(capsh)
+            .arg(format!("--drop={drop}"))
+            .args(["--", "-c", "exec \"$@\"", "sh"])
+            .arg(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "helper_says_whether_this_process_makes_the_second_jail",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env("OM_JAIL_TEST_CAPS_HELPER", &root_dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success(),
+            "capsh --drop={drop}: {text}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // The line follows the test runner's own words on the same line.
+        text.lines()
+            .find_map(|l| l.find("caps ").map(|at| l[at..].to_string()))
+            .unwrap_or_else(|| panic!("the helper said nothing: {text}"))
+    };
+    let zero = "0000000000000000";
+    assert_eq!(
+        helper("all"),
+        format!("caps made: 0 CapPrm: {zero} CapEff: {zero} CapBnd: {zero}")
+    );
+    let refused = helper("cap_setpcap");
+    assert!(
+        refused.starts_with("caps refused: ")
+            && refused.contains("without CAP_SETPCAP")
+            && refused.contains("capabilities left in its bounding set")
+            && refused.contains("--jail-v1-shell"),
+        "{refused}"
+    );
     fs::remove_dir_all(&root_dir).unwrap();
 }
 
@@ -357,7 +583,10 @@ fn the_command_holds_no_capability() {
 #[test]
 fn as_root_a_working_directory_of_another_user_is_refused() {
     if !root() {
-        println!("not checked: only root can give a directory to another user");
+        eprintln!(
+            "NOT CHECKED (not root): as root a working directory of another user is refused. \
+             Run this test as root to check it (scripts/ci/root_tests.sh)."
+        );
         return;
     }
     let root_dir = fresh("owner");
@@ -370,4 +599,465 @@ fn as_root_a_working_directory_of_another_user_is_refused() {
     );
     first().ruleset(&work).unwrap();
     fs::remove_dir_all(&root_dir).unwrap();
+}
+
+const PAIRS: &str = r#"
+import socket, sys
+for name, kind in [
+    ("stream", socket.SOCK_STREAM),
+    ("seqpacket", socket.SOCK_SEQPACKET),
+    ("dgram", socket.SOCK_DGRAM),
+    ("dgram-cloexec", socket.SOCK_DGRAM | socket.SOCK_CLOEXEC),
+]:
+    try:
+        a, b = socket.socketpair(socket.AF_UNIX, kind)
+    except OSError as e:
+        print(name, e.errno)
+        continue
+    a.send(b"x")
+    print(name, "pair", b.recv(1).decode())
+    if name == "dgram":
+        try:
+            a.sendto(b"left the jail", sys.argv[1])
+            print("sent")
+        except OSError as e:
+            print("send", e.errno)
+# A pair of a family that has none: the kernel makes two sockets of the
+# family before it finds that out, so the call reaches the family's code.
+# Both rows ask for a type the closed filter takes from the Unix family, so
+# that only its reading of the family can refuse them (a raw socket would be
+# refused for its type and show nothing). Netlink has no sequenced-packet
+# socket and answers ESOCKTNOSUPPORT, 94.
+for name, family, kind in [
+    ("inet", socket.AF_INET, socket.SOCK_STREAM),
+    ("netlink", socket.AF_NETLINK, socket.SOCK_SEQPACKET),
+]:
+    try:
+        socket.socketpair(family, kind)
+        print(name, "pair made")
+    except OSError as e:
+        print(name, e.errno)
+"#;
+
+/// HARDEN-1 review, gap 1. One end of a datagram socket pair can send to any
+/// Unix datagram socket of the machine by name, so with the network closed
+/// a command still reached the system's log socket and every other service
+/// that listens that way. The closed filter makes stream and
+/// sequenced-packet pairs only, and of the Unix family only (second review,
+/// JC-3: a pair of another family was passed to that family's code, which
+/// makes two sockets before it says that it has no pairs; the kernel's own
+/// answer is EOPNOTSUPP, 95, and the filter's is EACCES, 13). The control
+/// is the second jail with the network open: the same script's datagram
+/// arrives at a socket outside it, and the other families get the kernel's
+/// answer.
+#[test]
+fn a_closed_network_makes_no_datagram_pair_and_nothing_is_sent_out() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixDatagram;
+    let root = fresh("pairs");
+    let work = root.join("work");
+    fs::write(work.join("pairs.py"), PAIRS).unwrap();
+    // Bound through the open directory, by a name that stays short: a
+    // socket's path holds 108 bytes, and a temporary directory can be
+    // longer than that (second review, TS-8).
+    let held = fs::File::open(&work).unwrap();
+    let outside = format!("/proc/self/fd/{}/outside.sock", held.as_raw_fd());
+    let listener = UnixDatagram::bind(&outside).unwrap();
+    listener
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let mut got = [0u8; 32];
+
+    let (code, out) = run(
+        &second(Network::Open),
+        &root,
+        "python3 pairs.py outside.sock",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        out,
+        "stream pair x\nseqpacket pair x\ndgram pair x\nsent\ndgram-cloexec pair x\n\
+         inet 95\nnetlink 94\n"
+    );
+    let n = listener.recv(&mut got).expect("the control sent nothing");
+    assert_eq!(&got[..n], b"left the jail");
+
+    let (code, out) = run(
+        &second(Network::Closed),
+        &root,
+        "python3 pairs.py outside.sock",
+    );
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(
+        out,
+        "stream pair x\nseqpacket pair x\ndgram 13\ndgram-cloexec 13\ninet 13\nnetlink 13\n"
+    );
+    assert!(
+        listener.recv(&mut got).is_err(),
+        "a datagram left the closed jail"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+const NAMESPACE: &str = r#"
+import ctypes, os, platform, signal, threading
+libc = ctypes.CDLL(None, use_errno=True)
+NEWUSER = 0x10000000
+machine = platform.machine()
+def call(name, *args):
+    ctypes.set_errno(0)
+    got = libc.syscall(*args) if name is None else getattr(libc, name)(*args)
+    return "ok" if got >= 0 else ctypes.get_errno()
+pid = os.fork()
+if pid == 0:
+    # In a child, so that a namespace that is made is not this process's.
+    got = call("unshare", NEWUSER)
+    os.write(1, ("unshare-user %s\n" % got).encode())
+    os._exit(0)
+os.waitpid(pid, 0)
+# The same door by the other call: `clone` with the namespace flag. Where a
+# child is made it leaves at once.
+ctypes.set_errno(0)
+got = libc.syscall({"x86_64": 56, "aarch64": 220}[machine], NEWUSER | signal.SIGCHLD, 0, 0, 0, 0)
+if got == 0:
+    os._exit(0)
+if got > 0:
+    os.waitpid(got, 0)
+print("clone-user", "ok" if got > 0 else ctypes.get_errno(), flush=True)
+print("clone3", call(None, 435, 0, 0), flush=True)
+done = []
+t = threading.Thread(target=lambda: done.append("ran"))
+t.start(); t.join()
+print("thread", done[0], flush=True)
+print("fork", "ran" if os.waitpid(os.fork() or os._exit(0), 0)[1] == 0 else "failed", flush=True)
+# Joining a namespace: a descriptor that is none is EBADF (9) to the kernel.
+print("setns", call("setns", -1, 0), flush=True)
+keyctl = {"x86_64": 250, "aarch64": 219}[machine]
+print("keyctl", call(None, keyctl, 0, -4, 0), flush=True)
+# Into the thread's own keyring (-1), which ends with this process: nothing
+# is left in the account's keyring.
+add_key = {"x86_64": 248, "aarch64": 217}[machine]
+print("add_key", call(None, add_key, b"user", b"om-jail-test", b"x", 1, -1), flush=True)
+# A key nobody has: ENOKEY (126) to the kernel.
+request_key = {"x86_64": 249, "aarch64": 218}[machine]
+print("request_key", call(None, request_key, b"user", b"om-jail-test-absent", None, 0), flush=True)
+"#;
+
+/// HARDEN-1 review, gaps 2 and 5. A command of the second jail made a user
+/// namespace and held every capability inside it, and read the account's
+/// kernel keyrings. Both networks of the second jail refuse the namespace by
+/// `unshare` and by `clone` (EPERM, 1), `clone3` (ENOSYS, 38, so that
+/// threads and forks fall back to `clone` and still run), joining a
+/// namespace (`setns`, EPERM; second review, JC-5) and the three keyring
+/// calls (EPERM). The control is the first jail, where the kernel gives its
+/// own answers. Two of them are the same on every machine and are held:
+/// `setns` on no descriptor is EBADF (9), and `clone3` with no arguments is
+/// never an unknown call. The others are the machine's to give: they are
+/// shown, and where the machine itself refuses one the test says that the
+/// control did not show the difference.
+#[test]
+fn no_user_namespace_and_no_keyring_and_threads_still_start() {
+    let root = fresh("ns");
+    fs::write(root.join("work").join("ns.py"), NAMESPACE).unwrap();
+    for network in [Network::Open, Network::Closed] {
+        let (code, out) = run(&second(network), &root, "python3 ns.py");
+        assert_eq!(code, 0, "{network:?}: {out}");
+        assert_eq!(
+            out,
+            "unshare-user 1\nclone-user 1\nclone3 38\nthread ran\nfork ran\nsetns 1\n\
+             keyctl 1\nadd_key 1\nrequest_key 1\n",
+            "{network:?}"
+        );
+    }
+    let (code, control) = run(&first(), &root, "python3 ns.py");
+    assert_eq!(code, 0, "{control}");
+    assert!(control.contains("thread ran\nfork ran\n"), "{control}");
+    // The first jail filters nothing: `clone3` with no arguments is refused
+    // by the kernel for its arguments (EINVAL 22, EFAULT 14), never as an
+    // unknown call, and `setns` gets as far as looking at its descriptor.
+    assert!(!control.contains("clone3 38\n"), "{control}");
+    assert!(control.contains("setns 9\n"), "{control}");
+    for (line, door) in [
+        ("unshare-user ok", "a user namespace by unshare"),
+        ("clone-user ok", "a user namespace by clone"),
+        ("keyctl ok", "the user keyring"),
+        ("add_key ok", "a key of its own"),
+        ("request_key 126", "a search of its keyrings"),
+    ] {
+        if !control.lines().any(|l| l == line) {
+            eprintln!(
+                "NOT CHECKED (machine): the first jail's command gets no {door} here either, \
+                 so that refusal in the second jail shows nothing. The control said:\n{control}"
+            );
+        }
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// The helper of the test below. Started again by a shell that holds a file
+/// open on descriptor 9, it runs one command under each jail and prints what
+/// the command read from that descriptor.
+#[test]
+fn helper_runs_a_command_that_reads_descriptor_nine() {
+    let Some(root) = std::env::var_os("OM_JAIL_TEST_FD_HELPER") else {
+        return;
+    };
+    let root = PathBuf::from(root);
+    for (name, jail) in [
+        ("first", first()),
+        ("open", second(Network::Open)),
+        ("closed", second(Network::Closed)),
+    ] {
+        // Whether the descriptor is there is asked of the process itself;
+        // only then is it read.
+        let (code, out) = run(
+            &jail,
+            &root,
+            "if [ -e /proc/self/fd/9 ]; then cat <&9; else echo no-descriptor; fi",
+        );
+        println!("fd9 {name} {code} {}", out.trim());
+    }
+}
+
+/// HARDEN-1 review, JW-4. A descriptor the harness inherited from whatever
+/// started it (a log, a socket, a directory of another run) reached every
+/// command it ran, jailed or not: the jail is a rule on paths and the
+/// descriptor is already open. The second jail marks everything above the
+/// three standard streams close-on-exec. The control is the first jail,
+/// whose command reads the file through the inherited descriptor.
+#[test]
+fn a_descriptor_the_harness_inherited_does_not_reach_the_command() {
+    let root = fresh("fd");
+    let held = root.join("held.txt");
+    fs::write(&held, "outside the jail\n").unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let out = Command::new("/bin/bash")
+        .arg("-c")
+        .arg(
+            "exec 9< \"$1\"; exec \"$2\" --exact helper_runs_a_command_that_reads_descriptor_nine \
+             --nocapture --test-threads 1",
+        )
+        .arg("bash")
+        .arg(&held)
+        .arg(&exe)
+        .env("OM_JAIL_TEST_FD_HELPER", &root)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    // The first line follows the test runner's own words on the same line.
+    let lines: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.find("fd9 ").map(|at| &l[at..]))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "fd9 first 0 outside the jail",
+            "fd9 open 0 no-descriptor",
+            "fd9 closed 0 no-descriptor",
+        ],
+        "{text}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// HARDEN-1 review, JW-1. A rule on a directory grants everything beneath
+/// it, so a path the caller grants at, above or inside `/dev` gave the
+/// second jail every device back while it still said the devices were
+/// closed. Such a grant is refused, naming the jail that grants `/dev`; the
+/// shared-memory directory, which holds files and no devices, is not.
+#[test]
+fn a_granted_path_that_would_open_the_devices_is_refused() {
+    let root = fresh("grant");
+    let work = root.join("work");
+    let mut inside = vec![PathBuf::from("/"), PathBuf::from("/dev")];
+    inside.extend(
+        ["/dev/pts", "/dev/net", "/dev/ptmx", "/dev/null"]
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| p.exists()),
+    );
+    // A link to `/dev` is `/dev`.
+    let link = root.join("devices");
+    std::os::unix::fs::symlink("/dev", &link).unwrap();
+    inside.push(link);
+    for path in &inside {
+        for (kind, read, write) in [
+            ("read", vec![path.clone()], vec![]),
+            ("write", vec![], vec![path.clone()]),
+        ] {
+            // The first jail takes the path, as it did on 2026-12-23.
+            let jail = Jail::new(read, write).unwrap();
+            for network in [Network::Open, Network::Closed] {
+                let refused = jail.clone().second(network).unwrap_err();
+                assert!(
+                    refused.contains("would open the machine's devices")
+                        && refused.contains(&format!("{kind}={}", path.display()))
+                        && refused.contains("--jail-v1-shell"),
+                    "{refused}"
+                );
+            }
+        }
+        if path.is_dir() {
+            let refused = second(Network::Closed).ruleset(path).unwrap_err();
+            assert!(
+                refused.contains("the working directory would open the machine's devices"),
+                "{refused}"
+            );
+            let before = first().with_tmp(path.clone()).unwrap();
+            let refused = before.second(Network::Closed).unwrap_err();
+            assert!(
+                refused.contains("the temporary directory would open"),
+                "{refused}"
+            );
+            let refused = second(Network::Closed).with_tmp(path.clone()).unwrap_err();
+            assert!(
+                refused.contains("the temporary directory would open"),
+                "{refused}"
+            );
+        }
+    }
+    // What holds no device is granted: a directory beside the work, and
+    // the shared-memory directory.
+    let mut outside = vec![root.join("tmp")];
+    outside.extend(Some(PathBuf::from("/dev/shm")).filter(|p| p.is_dir()));
+    for path in outside {
+        let jail = Jail::new(vec![path.clone()], vec![path.clone()]).unwrap();
+        let jail = jail.second(Network::Closed).unwrap();
+        // No rule of it grants a device beyond the named ones.
+        for (granted, _) in jail.rules(&work) {
+            assert!(
+                !granted.starts_with("/dev")
+                    || granted.starts_with("/dev/shm")
+                    || DEVICE_FILES.iter().any(|d| granted == Path::new(d)),
+                "{}",
+                granted.display()
+            );
+        }
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// HARDEN-1 review (the limit the second jail's own text named). On a
+/// kernel whose Landlock has scopes, a command of the second jail cannot
+/// signal a process outside the jail nor connect to an abstract Unix socket
+/// made outside it. The control is the first jail: the same command ends
+/// the process and makes the connection.
+#[test]
+fn signals_and_abstract_sockets_do_not_leave_the_jail() {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixListener};
+    let root = fresh("scope");
+    let name = format!("om-jail-scope-{}", std::process::id());
+    let address = SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+    let listener = UnixListener::bind_addr(&address).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let connect = format!(
+        "python3 -c \"import socket; s = socket.socket(socket.AF_UNIX); \
+         s.connect('\\0{name}'); print('connected')\""
+    );
+    let sleeper = || Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let jail = second(Network::Open);
+    if jail.scoped() == 0 {
+        eprintln!(
+            "NOT CHECKED (kernel): this kernel's Landlock is version {}, before scopes \
+             (version {}), so signals and abstract sockets are not kept in the jail here.",
+            jail.abi(),
+            scope::SINCE
+        );
+    } else {
+        let mut outside = sleeper();
+        let script = format!(
+            "kill -TERM {0}; echo term=$?; kill -0 {0}; echo probe=$?",
+            outside.id()
+        );
+        let (_, out) = run(&jail, &root, &script);
+        assert_eq!(out, "term=1\nprobe=1\n");
+        assert!(
+            outside.try_wait().unwrap().is_none(),
+            "the process outside was ended"
+        );
+        outside.kill().unwrap();
+        outside.wait().unwrap();
+        // A process of the jail still signals its own children.
+        let (code, out) = run(&jail, &root, "sleep 30 & kill -TERM $!; wait $!; echo $?");
+        assert_eq!((code, out.as_str()), (0, "143\n"));
+        let (code, out) = run(&jail, &root, &connect);
+        assert_ne!(code, 0, "connected from the second jail: {out}");
+        assert!(listener.accept().is_err());
+    }
+    // The control.
+    let mut outside = sleeper();
+    let (_, out) = run(
+        &first(),
+        &root,
+        &format!("kill -TERM {}; echo term=$?", outside.id()),
+    );
+    assert_eq!(out, "term=0\n");
+    assert!(!outside.wait().unwrap().success());
+    let (code, out) = run(&first(), &root, &connect);
+    assert_eq!((code, out.as_str()), (0, "connected\n"));
+    assert!(listener.accept().is_ok());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// HARDEN-1 review, gap 4. As root the second jail's command holds no
+/// capability, so file modes hold it: a working or temporary directory it
+/// could not use is refused when the ruleset is built, saying which
+/// directory stops it and what to do, instead of the command failing later
+/// with a bare "Permission denied".
+#[test]
+fn as_root_a_directory_the_command_could_not_use_is_refused_by_name() {
+    use std::os::unix::fs::PermissionsExt;
+    if !root() {
+        eprintln!(
+            "NOT CHECKED (not root): a working directory root's command could not use is \
+             refused. Run this test as root to check it (scripts/ci/root_tests.sh)."
+        );
+        return;
+    }
+    let top = fresh("usable");
+    let work = top.join("work");
+    let jail = second(Network::Closed);
+    jail.ruleset(&work).unwrap();
+    let set =
+        |p: &Path, mode: u32| fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+
+    // A directory above that is another user's and closed to others.
+    std::os::unix::fs::chown(&top, Some(12345), None).unwrap();
+    set(&top, 0o700);
+    let refused = jail.ruleset(&work).unwrap_err();
+    assert!(
+        refused.contains("could not use its working directory")
+            && refused.contains(&format!("lies under {}", top.display()))
+            && refused.contains("owner uid 12345, mode 700")
+            && refused.contains("--jail-v1-shell"),
+        "{refused}"
+    );
+    // The same directory open to others lets root in by the others' bits.
+    set(&top, 0o755);
+    jail.ruleset(&work).unwrap();
+    std::os::unix::fs::chown(&top, Some(0), None).unwrap();
+
+    // A working directory its owner cannot write.
+    set(&work, 0o555);
+    let refused = jail.ruleset(&work).unwrap_err();
+    assert!(refused.contains("has mode 555"), "{refused}");
+    set(&work, 0o755);
+
+    // A temporary directory of another user.
+    let tmp = top.join("tmp");
+    std::os::unix::fs::chown(&tmp, Some(12345), None).unwrap();
+    let with_tmp = second(Network::Closed).with_tmp(tmp.clone()).unwrap();
+    let refused = with_tmp.ruleset(&work).unwrap_err();
+    assert!(
+        refused.contains("could not use its temporary directory")
+            && refused.contains("belongs to uid 12345"),
+        "{refused}"
+    );
+    // The first jail keeps root's capabilities and takes all three.
+    first().with_tmp(tmp).unwrap().ruleset(&work).unwrap();
+    fs::remove_dir_all(&top).unwrap();
 }

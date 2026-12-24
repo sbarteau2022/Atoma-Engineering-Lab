@@ -184,9 +184,11 @@ fn write_out(out: &Path, head: &str, traces: &[Trace]) -> Result<String, String>
             out.display()
         ));
     }
-    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    // Packet HARDEN-1: the candidates are text from recorded runs.
-    crate::private::keep(out)?;
+    // Packet HARDEN-1: the candidates are text from recorded runs. The
+    // directory is made closed, this account's own; a link at the name
+    // (which `exists` reads through, so one that points nowhere passes it)
+    // is refused.
+    crate::private::keep_empty(out)?;
     let mut text = String::from(head);
     let mut seen = std::collections::BTreeSet::new();
     let (mut scanned, mut kept, mut over, mut twice) = (0u32, 0u32, 0u32, 0u32);
@@ -543,6 +545,23 @@ mod tests {
         );
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
         assert!(write_out(&out, "om-tap 1\n", &traces).is_err());
+        // HARDEN-1: the output is made closed to other accounts, and a link
+        // at the name that points nowhere (which `exists` does not see) is
+        // refused instead of being written through.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode, 0o700);
+            let far = out.with_extension("far");
+            let link = out.with_extension("link");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&far, &link).unwrap();
+            let refused = write_out(&link, "om-tap 1\n", &traces).unwrap_err();
+            assert!(refused.contains("the name is a link"), "{refused}");
+            assert!(!far.exists());
+            std::fs::remove_file(&link).unwrap();
+        }
         std::fs::remove_dir_all(&out).unwrap();
     }
 }

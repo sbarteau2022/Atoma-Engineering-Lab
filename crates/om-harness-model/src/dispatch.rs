@@ -308,6 +308,7 @@
 //! No code from other repositories.
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
+use crate::record_lines::CommandFolder;
 use crate::slice_command::{
     canonical_exclusions, check_tree, commit_hex, exclusion_flag, manifest_of, merge_trees,
     submit_tree, tree_graph, TreeSubmission, WORKSPACE_NAME,
@@ -1046,6 +1047,10 @@ struct SliceRun {
     /// Processes besides the child that were still alive when its tree was
     /// ended (finding H-04); reported in the summary, not in the record.
     strays: u32,
+    /// What the end check of the child's run folder found once the child's
+    /// tree was ended ([`child_folder`]): a line of the summary, empty when
+    /// the folder stood closed.
+    folder: String,
 }
 
 /// The fate of a slice whose process tree could not be ended: a failure, so
@@ -1424,6 +1429,21 @@ impl Judge<'_> {
     }
 }
 
+/// Second review, finding HV2-4. The end check of a child's run folder,
+/// asked here once the child's whole tree is ended and before anything of
+/// the run is read. A child that ends by itself closes its own folder; one
+/// stopped at its wall, stopped for another slice's failure, or ended by a
+/// signal or a panic did not get to, and a command of its model may have
+/// opened the folder (`chmod 755 ..`; no jail governs a mode). The answer is
+/// a line of the summary: empty when the folder stood closed, and saying so
+/// when it could not be closed. `folder` is the dispatch's own; it keeps
+/// the line for a way out that writes no summary (finding H4-1).
+fn child_folder(folder: &mut CommandFolder, name: &str) -> String {
+    let rel = format!("slices/{name}/run");
+    let dir = folder.out().join(&rel);
+    folder.child(&dir, &rel)
+}
+
 struct Running {
     index: usize,
     child: Child,
@@ -1443,7 +1463,8 @@ impl Running {
 /// Runs the slices of `slices` that have no fate yet, at most `parallel`
 /// at once, each in its own copy of OUT/base. `pump` (packet COORD-3, the
 /// coordinator) is called at every look at the children; an error from it
-/// stops every running child and is returned.
+/// stops every running child and is returned. `folder` is the dispatch's
+/// own folder, OUT.
 fn run_children(
     judge: &Judge<'_>,
     slices: &mut [SliceRun],
@@ -1451,6 +1472,7 @@ fn run_children(
     stop_on_failure: bool,
     wall: u64,
     mut pump: Option<&mut dyn FnMut() -> Result<(), String>>,
+    folder: &mut CommandFolder,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
     // Finding H-04: orphans a child leaves become this process's children,
@@ -1465,10 +1487,23 @@ fn run_children(
     loop {
         while running.len() < parallel && stop.is_none() {
             let Some(i) = pending.pop_front() else { break };
+            // Review of the second round's fixes, finding H4-1: OUT is
+            // closed again before the child's folder is made under it. A
+            // child's command can open it (`chmod 777` on its path), and
+            // `keep` below refuses under a directory every account can
+            // write: the next child then failed at its spawn. A folder that
+            // was removed or cannot be closed ends the dispatch; it is not
+            // one slice's failure.
+            folder.before_a_run()?;
             let s = &mut slices[i];
             let rel = PathBuf::from("slices").join(s.name());
             let dir = judge.out.join(&rel);
             let started = (|| -> Result<Child, String> {
+                // Second review, finding HV2-5: the child's run folder is
+                // made closed here, before the copy is put in it. Made by
+                // the copy it had the umask's mode, and every child would
+                // record that its folder had stood open.
+                om_jail::private::keep(&dir.join("run"))?;
                 let work = dir.join("run").join("work");
                 s.copy = Some(copy_tree(
                     &judge.out.join("base"),
@@ -1520,7 +1555,7 @@ fn run_children(
         }
         std::thread::sleep(POLL);
         if let Some(pump) = pump.as_mut() {
-            if let Err(why) = pump() {
+            if let Err(mut why) = pump() {
                 for mut r in running.drain(..) {
                     // The coordinator's fault is the one returned; a child
                     // whose tree cannot be ended is named beside it.
@@ -1529,6 +1564,15 @@ fn run_children(
                             "{why}; and slice {} could not be stopped: {e}",
                             slices[r.index].name()
                         ));
+                    }
+                    // No summary is written on this way out: what the end
+                    // check of the stopped child's folder found is said
+                    // beside the fault.
+                    let rel = format!("slices/{}/run", slices[r.index].name());
+                    let line =
+                        crate::record_lines::child_folder_at_the_end(&judge.out.join(&rel), &rel);
+                    if !line.is_empty() {
+                        why = format!("{why}; {}", line.trim_end());
                     }
                 }
                 return Err(why);
@@ -1549,6 +1593,7 @@ fn run_children(
                 Some(status) => Some(match r.end() {
                     Ok(e) => {
                         slices[r.index].strays = e.strays;
+                        slices[r.index].folder = child_folder(folder, &slices[r.index].name());
                         judge.judge(&slices[r.index].name, status.code())
                     }
                     Err(why) => tree_failed(status.code(), &why),
@@ -1556,6 +1601,7 @@ fn run_children(
                 None if Instant::now() >= r.deadline => Some(match r.end() {
                     Ok(e) => {
                         slices[r.index].strays = e.strays;
+                        slices[r.index].folder = child_folder(folder, &slices[r.index].name());
                         Fate::Failed {
                             status: "failed",
                             site: "child-wall",
@@ -1588,6 +1634,7 @@ fn run_children(
                     .end()
                     .map_err(|why| format!("cannot stop a child: {why}"))?;
                 slices[r.index].strays = e.strays;
+                slices[r.index].folder = child_folder(folder, &slices[r.index].name());
                 slices[r.index].fate = Some(Fate::Failed {
                     status: "stopped",
                     site: "stopped",
@@ -1650,6 +1697,27 @@ struct Start {
     earlier: Vec<(Vec<u8>, Fate, Digest32)>,
 }
 
+/// Review finding HC-2 (2026-12-24). A dispatch, an arms run and a kit trial
+/// write each task's text, the template, the copies of the workspace and
+/// the children's output into OUT, and made it with the process's umask:
+/// only each child's own run folder was closed, by the child. OUT is now
+/// this account's own directory that no other account can enter
+/// ([`om_jail::private::keep_empty`]), made closed or closed before the
+/// first write. A link at the name, another account's directory and a shared
+/// (sticky) one are refused, and so is one that holds anything, before its
+/// mode is touched and again once it is closed.
+pub(crate) fn new_or_empty(out: &Path, what: &str) -> Result<(), String> {
+    use om_jail::private::NotKept;
+    match om_jail::private::keep_empty(out) {
+        Ok(_) => Ok(()),
+        Err(NotKept::Holds) => Err(format!(
+            "{} already holds files; {what} writes to a new or empty directory",
+            out.display()
+        )),
+        Err(NotKept::Refused(why)) => Err(why),
+    }
+}
+
 fn empty_out(out: &Path) -> Result<(), String> {
     if let Ok(mut entries) = fs::read_dir(out) {
         if entries.next().is_some() {
@@ -1672,7 +1740,23 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// The dispatch. `Ok(true)` when every slice succeeded and the merge was
 /// written; `Ok(false)` when the record was written with a failure.
+///
+/// Review of the second round's fixes, finding H4-1: once OUT is taken,
+/// every way out closes it and says what the end check found
+/// ([`CommandFolder::to_the_end`]). A coordinator's fault, a child that
+/// cannot be stopped and a record that cannot be written left OUT as the
+/// children's commands had made it.
 fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
+    CommandFolder::to_the_end("dispatch", |slot| dispatch_in(req, start, slot))
+}
+
+/// [`dispatch`], with the slot its folder goes into as soon as OUT is
+/// taken.
+fn dispatch_in(
+    req: &Request,
+    start: Start,
+    slot: &mut Option<CommandFolder>,
+) -> Result<(bool, String), String> {
     let d = Decomposition::parse(&start.decomposition_bytes).map_err(|e| e.to_string())?;
     let template = parse_template(&start.template_bytes)?;
     // Packet COORD-4: the test command needs a gate per task, which a
@@ -1692,6 +1776,10 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
     // Packet GOVERN-1: a governed dispatch records its frozen predictions
     // and its authors before anything else is written or started.
     if let Some(claim) = &req.govern {
+        // The record is the first thing written: OUT is closed before it.
+        new_or_empty(&req.out, "a dispatch")?;
+        let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
+        *slot = Some(CommandFolder::taken(&out));
         crate::govern::open_record(&req.out, claim)?;
     }
     // Packet COORD-3: the children's coordination is held to the rules a
@@ -1791,6 +1879,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             copy: None,
             fate,
             strays: 0,
+            folder: String::new(),
         });
     }
     if slices.iter().all(|s| s.fate.is_some()) {
@@ -1799,10 +1888,23 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         );
     }
 
-    // From here on files are written.
-    fs::create_dir_all(&req.out)
-        .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
+    // From here on files are written, into this account's own closed
+    // directory (finding HC-2). A governed dispatch closed it above and
+    // holds its record there.
+    match &req.govern {
+        Some(_) => drop(om_jail::private::keep(&req.out)?),
+        None => new_or_empty(&req.out, "a dispatch")?,
+    }
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
+    let kept = slot.get_or_insert_with(|| CommandFolder::taken(&out));
+    // Second review, finding HV2-8: each child holds the credential the
+    // template names, and each child's own warning goes to a file under
+    // OUT. The dispatcher says it once, where the operator reads, and keeps
+    // the children's line for its summary.
+    let reach = crate::record_lines::children_s_reach(
+        "dispatch",
+        &crate::record_lines::Reach::of_template(&template.child_args()),
+    );
     write(
         &out.join("plan/decomposition.txt"),
         &start.decomposition_bytes,
@@ -1845,7 +1947,12 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
         .filter(|s| s.fate.is_none())
         .map(|s| s.name.clone())
         .collect();
-    let coord_body = match &req.coord {
+    // Second review, finding HV2-4: OUT was closed when the dispatch began,
+    // and a child's command can open it meanwhile (`chmod 755` on its
+    // path; a jail does not govern a mode). It is looked at again as soon
+    // as the children ended, before the first write that follows, and the
+    // answer is a line of the summary.
+    let (coord_body, (folder_line, not_closed)) = match &req.coord {
         None => {
             run_children(
                 &judge,
@@ -1854,8 +1961,9 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                 req.stop_on_failure,
                 template.wall_seconds,
                 None,
+                kept,
             )?;
-            None
+            (None, kept.at_the_end())
         }
         Some((bytes, dc)) => {
             let coord_err = |e: om_ir::OmError| format!("the coordinator: {e}");
@@ -1884,8 +1992,10 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                     req.stop_on_failure,
                     template.wall_seconds,
                     Some(&mut pump),
+                    kept,
                 )?;
             }
+            let folder = kept.at_the_end();
             // What the last children sealed after the last look.
             coordinator.pump(&mut side).map_err(coord_err)?;
             let closed = coordinator.close().map_err(coord_err)?;
@@ -1908,7 +2018,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
                 closed.took,
                 closed.faults.len()
             ));
-            Some((body, closed.faults))
+            (Some((body, closed.faults)), folder)
         }
     };
 
@@ -2026,6 +2136,7 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             String::new()
         };
         summary.push_str(&format!("slice {}: {line}{strays}\n", s.name()));
+        summary.push_str(&s.folder);
     }
     if let Some((body, faults)) = &coord_body {
         summary.push_str(&format!(
@@ -2048,7 +2159,20 @@ fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
             .collect::<Vec<_>>()
             .join(" ")
     ));
+    // Findings HV2-8 and HV2-4: who can read the children's credential, and
+    // what the end check of OUT found. Both are empty for a dispatch that
+    // names no credential and whose folder stood closed, so its summary is
+    // byte for byte the one of before. Finding H4-1: the lines kept when
+    // OUT was closed before a child stand before the end check's line.
+    summary.push_str(&reach);
+    summary.push_str(&folder_line);
     write(&out.join("dispatch.txt"), summary.as_bytes())?;
+    kept.recorded();
+    if let Some(why) = not_closed {
+        return Err(format!(
+            "the dispatch's folder is not closed to other accounts (see dispatch.txt): {why}"
+        ));
+    }
     Ok((merged && failed.is_empty(), summary))
 }
 

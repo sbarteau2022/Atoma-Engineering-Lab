@@ -42,6 +42,32 @@ impl Drop for TempDir {
     }
 }
 
+/// Whether a folder this process makes by the system's own call stands open
+/// to other accounts, which is a matter of the process's umask. Some tests
+/// show that a command closed a folder it made (mode 0700) where the umask
+/// alone would have left it open. Under a umask that closes every new
+/// folder such a test shows nothing of the command; it asks here and says
+/// so (`NOT CHECKED (machine): ...`). `dir` is a directory of the test's
+/// own; the folder made in it to ask is removed again.
+pub fn umask_leaves_a_new_folder_open(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let probe = dir.join("umask-probe");
+    std::fs::create_dir(&probe).unwrap();
+    let mode = std::fs::metadata(&probe).unwrap().permissions().mode();
+    std::fs::remove_dir(&probe).unwrap();
+    mode & 0o077 != 0
+}
+
+/// The line a test prints when [`umask_leaves_a_new_folder_open`] answers
+/// no: `what` is what the test would have shown of the command.
+pub fn say_the_umask_hides(what: &str) {
+    eprintln!(
+        "NOT CHECKED (machine): {what}. The umask of this process closes every new folder, so \
+         the folder has mode 0700 with or without the command's own rule. Run the test under \
+         umask 022 to check it."
+    );
+}
+
 /// Writes the standard pump task text to `task.txt` in `dir` and returns its path.
 pub fn task_file(dir: &TempDir) -> PathBuf {
     let path = dir.path().join("task.txt");
@@ -281,6 +307,22 @@ pub fn dead_base() -> String {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     format!("http://{addr}")
+}
+
+/// The ` closes=NAME,...` word `run.txt` carries after the second jail's
+/// words: the names of what that jail closes on this machine, asked of the
+/// jail itself and not copied from the program under test. The list is
+/// shorter on a kernel that cannot scope signals and abstract sockets.
+pub fn closes_word(network: om_harness::jail::Network) -> String {
+    let jail = om_harness::Jail::new(Vec::new(), Vec::new())
+        .and_then(|jail| jail.second(network))
+        .expect("this machine cannot hold the second jail");
+    let names = jail.closes();
+    assert!(
+        names.len() >= 5,
+        "the second jail closes fewer things than it names: {names:?}"
+    );
+    format!(" closes={}", names.join(","))
 }
 
 /// Asserts that `result` exited with `code` and returns its stderr.

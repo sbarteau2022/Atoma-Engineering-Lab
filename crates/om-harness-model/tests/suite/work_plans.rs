@@ -145,14 +145,100 @@ fn a_run_works_by_typed_plans_and_replays() {
     }
     assert_eq!(std::fs::read_to_string(work.join("n.txt")).unwrap(), "1\n");
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
+    let confined = format!(
+        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it){} process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
+        closes_word(om_harness::jail::Network::Closed)
+    );
     for line in [
-        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it) process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
+        confined.as_str(),
         "replay: the same chain\n",
         "tool_calls: 3\nuntyped_calls: 3 (",
     ] {
         assert!(text.contains(line), "wants {line}\n{text}");
     }
     assert!(!text.contains("shell_confinement"), "{text}");
+}
+
+/// Review finding JW-5. The jail of a work plan's step, seen from inside the
+/// step in a whole run of the program: one step prints the state the kernel
+/// gives its own process and tries to send a line to a listener on this
+/// machine's loopback. By default the step holds no capability, the call
+/// filter is on and nothing arrives; `--networked-shell` opens the network
+/// and nothing else; `--jail-v1-shell` is the jail of 2026-12-23, with no
+/// filter. Before, the one whole-run check read a line the run prints from
+/// its options, which a run that gave its steps another jail would still
+/// have printed.
+#[test]
+fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let probe = format!(
+        "grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status; if (echo hi > /dev/tcp/127.0.0.1/{port}) 2>/dev/null; then echo network=open; else echo network=closed; fi"
+    );
+    let plan = json!({"order": "parallel", "scope": [], "solutions": [
+        {"steps": [{"kind": "read", "run": probe}]},
+    ]});
+    let dir = TempDir::new("work-plans-jail");
+    let runs: [(&[&str], &str, bool); 3] = [
+        (&[], "Seccomp:\t2\n", false),
+        (&["--networked-shell"], "Seccomp:\t2\n", true),
+        (&["--jail-v1-shell"], "Seccomp:\t0\n", true),
+    ];
+    for (i, (jail, filter, reaches)) in runs.iter().enumerate() {
+        let peer = Peer::start(&[&work("c1", plan.clone()), "finish-call"]);
+        let out = dir.path().join(format!("run-{i}"));
+        let work = out.join("work");
+        write(&work, "n.txt", "one\n");
+        let mut flags = vec![
+            "--work-plans",
+            "--work-seconds",
+            "60",
+            "--workspace",
+            d::s(&work),
+            "--workspace-commit",
+            COMMIT,
+        ];
+        flags.extend_from_slice(jail);
+        ok(&om_loop_unlimited(&peer, &out, &task_file(&dir), &flags));
+        let arrived = listener.accept().ok().map(|(mut stream, _)| {
+            stream.set_nonblocking(false).unwrap();
+            let mut got = String::new();
+            stream.read_to_string(&mut got).unwrap();
+            got
+        });
+        // What the step printed, as the model was sent it.
+        let sent = messages(&peer.request_body(2));
+        let report = sent
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .map(|m| m["content"].as_str().unwrap().to_string())
+            .next_back()
+            .unwrap_or_else(|| panic!("{jail:?}: no report of the plan: {sent:?}"));
+        assert!(report.contains("read: passed"), "{jail:?}: {report}");
+        assert!(
+            report.contains(filter),
+            "{jail:?}: wants {filter:?}\n{report}"
+        );
+        if *reaches {
+            assert_eq!(arrived.as_deref(), Some("hi\n"), "{jail:?}");
+            assert!(report.contains("network=open"), "{jail:?}: {report}");
+        } else {
+            assert_eq!(
+                arrived, None,
+                "{jail:?}: a step of the default run connected"
+            );
+            assert!(report.contains("network=closed"), "{jail:?}: {report}");
+        }
+        // The second jail drops every capability, whoever runs it.
+        if !jail.contains(&"--jail-v1-shell") {
+            assert!(
+                report.contains("CapEff:\t0000000000000000\n"),
+                "{jail:?}: {report}"
+            );
+        }
+    }
 }
 
 /// The options `--work-plans` cannot stand beside, each refused by name

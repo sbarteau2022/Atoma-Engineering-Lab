@@ -891,6 +891,61 @@ fn nothing_listening_upstream_is_a_recorded_connect_fault() {
     assert_eq!(v.exchanges[0].outcome, Err("connect".to_string()));
 }
 
+/// Second review, finding SP-11a. A record folder that stood open to other
+/// accounts (shared with a group on purpose, or made at the umask) is closed
+/// before the record starts, and the server says so in one line: its
+/// operator learns that the folder is not shared any more and that it could
+/// be read until now. A folder that stood closed, and one the server makes,
+/// are taken without that line.
+#[cfg(unix)]
+#[test]
+fn a_record_folder_that_stood_open_is_closed_and_the_server_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let top = Dir::new("relay-stood-open");
+    let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777;
+    let standing = |name: &str, mode: u32| {
+        let dir = top.file(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        dir
+    };
+    for (dir, said) in [
+        (standing("group", 0o750), true),
+        (standing("closed", 0o700), false),
+        (top.file("new"), false),
+    ] {
+        let mut srv = Server::start(&[
+            "relay",
+            "--listen",
+            "127.0.0.1:0",
+            "--edge-threads",
+            "2",
+            "--upstream-url",
+            "http://127.0.0.1:1",
+            "--upstream-model",
+            "up-model",
+            "--context-window",
+            "4096",
+            "--run-dir",
+            dir.to_str().unwrap(),
+        ]);
+        srv.wait_for("listening on");
+        let line = format!(
+            "om-server: {}: the directory stood open to other accounts; closed now (mode 0700)",
+            dir.display()
+        );
+        let about: Vec<&String> = srv
+            .seen
+            .iter()
+            .filter(|l| l.contains("stood open") || l.contains("closed now"))
+            .collect();
+        let expected: Vec<&String> = if said { vec![&line] } else { Vec::new() };
+        assert_eq!(about, expected, "{}: {:#?}", dir.display(), srv.seen);
+        assert_eq!(mode(&dir), 0o700, "{}", dir.display());
+        assert_eq!(srv.terminate().0, 0);
+    }
+}
+
 #[test]
 fn a_start_the_relay_cannot_honour_is_refused_by_name() {
     let run = Dir::new("relay-refused");
@@ -1038,6 +1093,25 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         err.contains("not empty; a record is written to a new or empty directory"),
         "{err}"
     );
+
+    // HARDEN-1 review, SE-3: a link at the record's name is refused, and
+    // nothing is written where it points.
+    #[cfg(unix)]
+    {
+        let far = Dir::new("relay-link-far");
+        let link = far.0.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&far.0, &link).unwrap();
+        let linked = link.display().to_string();
+        let mut args = with(&["--upstream-url", "http://127.0.0.1:1"]);
+        let at = args.iter().position(|a| *a == "--run-dir").unwrap() + 1;
+        args[at] = &linked;
+        let (code, _, err) = run_cli(&args);
+        assert_eq!(code, 1);
+        assert!(err.contains("the name is a link"), "{err}");
+        assert_eq!(std::fs::read_dir(&far.0).unwrap().count(), 0);
+        std::fs::remove_file(&link).unwrap();
+    }
 }
 
 #[test]

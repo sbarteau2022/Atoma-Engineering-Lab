@@ -646,23 +646,44 @@ fn the_second_jail_has_its_own_identity_and_closes_what_its_names_say() {
         }
         Digest32(h.finalize().into())
     };
-    let devices = "om-jail-devices-closed-v1";
-    let capabilities = "om-jail-capabilities-dropped-v1";
-    let network = "om-jail-network-closed-v1";
+    // The names are written out here, not taken from the jail's constants: a
+    // name that changes changes the identity of every run under it, and this
+    // is where that shows. Signals and abstract sockets are bound only on a
+    // kernel whose Landlock scopes them (version 6), so the name is in the
+    // identity exactly where the jail sets the scopes.
+    let mut always = vec![
+        "om-jail-devices-closed-v1",
+        "om-jail-capabilities-dropped-v1",
+        "om-jail-descriptors-closed-v1",
+        "om-jail-user-namespaces-closed-v1",
+        "om-jail-keyrings-closed-v1",
+    ];
+    let scopes = open.jail().unwrap().scoped() != 0;
+    assert_eq!(scopes, open.jail().unwrap().abi() >= 6);
+    if scopes {
+        always.push("om-jail-signals-and-abstract-sockets-scoped-v1");
+    }
+    // On a kernel before those scopes the name is in neither list below, so
+    // it is held to the jail's own constant here (second review, TS-9).
+    assert_eq!(
+        om_harness::jail::SCOPED,
+        "om-jail-signals-and-abstract-sockets-scoped-v1"
+    );
+    let mut without_network = always.clone();
+    without_network.push("om-jail-network-closed-v2");
+    assert_eq!(open.jail().unwrap().closes(), always);
+    assert_eq!(closed.jail().unwrap().closes(), without_network);
     assert_eq!(
         first.identity(),
         identity(PROCESS_EXECUTOR_JAIL_SCHEME, &[])
     );
     assert_eq!(
         open.identity(),
-        identity(PROCESS_EXECUTOR_JAIL_V2_SCHEME, &[devices, capabilities])
+        identity(PROCESS_EXECUTOR_JAIL_V2_SCHEME, &always)
     );
     assert_eq!(
         closed.identity(),
-        identity(
-            PROCESS_EXECUTOR_JAIL_V2_SCHEME,
-            &[devices, capabilities, network]
-        )
+        identity(PROCESS_EXECUTOR_JAIL_V2_SCHEME, &without_network)
     );
     assert_ne!(open.identity(), closed.identity());
     assert_ne!(first.identity(), open.identity());
@@ -705,10 +726,39 @@ fn the_second_jail_has_its_own_identity_and_closes_what_its_names_say() {
     }
     // No capability in effect under the second jail.
     let effective = sh("grep CapEff /proc/self/status");
+    let none = b"CapEff:\t0000000000000000\n".to_vec();
     for exec in [&open, &closed] {
-        assert_eq!(
-            run(exec, &effective),
-            (Ended::Exited(0), b"CapEff:\t0000000000000000\n".to_vec())
+        assert_eq!(run(exec, &effective), (Ended::Exited(0), none.clone()));
+    }
+    // The control (second review, TS-9): as root the first jail's command
+    // keeps what root holds. An ordinary user holds no capability with or
+    // without a jail, so there the lines above cannot fail, and the test
+    // says that it showed nothing.
+    let (ended, held) = run(&first, &effective);
+    assert_eq!(ended, Ended::Exited(0));
+    // What this process holds decides whether there is a control: uid 0 in
+    // a container started with every capability dropped holds none either.
+    let own = std::fs::read_to_string("/proc/self/status").unwrap();
+    let own = own
+        .lines()
+        .find(|line| line.starts_with("CapEff:"))
+        .map(|line| format!("{line}\n").into_bytes());
+    if own.as_ref().is_some_and(|own| *own != none) {
+        assert_ne!(
+            held, none,
+            "the first jail's command holds no capability, and this process holds some"
+        );
+    } else if om_harness::jail::private::user() == Some(0) {
+        eprintln!(
+            "NOT CHECKED (machine): the first jail's command keeps capabilities, the control \
+             of the second jail's empty set. This process is uid 0 and holds no capability (a \
+             container started with every capability dropped), so there is none to keep."
+        );
+    } else {
+        eprintln!(
+            "NOT CHECKED (not root): the first jail's command keeps capabilities, the control \
+             of the second jail's empty set. Run this test as root to check it \
+             (scripts/ci/root_tests.sh)."
         );
     }
 }

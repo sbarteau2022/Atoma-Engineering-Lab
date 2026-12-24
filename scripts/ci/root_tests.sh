@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# The tests whose cases only root can make, run as root (packet HARDEN-1, ONE_MIND.md §8.4.48, review gap G3).
+#
+# Why. The gate's test step runs as an ordinary user. A case that needs a second account or root's capabilities
+# cannot be made there: a folder that belongs to another account, a command that keeps root's capabilities, a
+# capability set that is not already empty. Such a test prints `NOT CHECKED (not root): ...` and passes, so a green
+# run said nothing about it. This script runs those test programs as root, and fails when one of them fails or
+# still prints that line.
+#
+# What it runs, for each of these crates that is in scope:
+#   om-jail           every test (unit, escape, private, second): as root the second jail has capabilities to drop
+#   om-harness        the executor's jail identity test, whose capability check needs root for its control
+#   om-server         the unit tests of the private folders (record, run directory, restore points) and the sign-in log
+#   om-harness-model  the suite's run folder, token, shell jail, work plan and kit tests
+#
+# A skipped case is seen where it says so in the one form. A test that cannot make its case prints one line, `NOT
+# CHECKED (kind): ...`. The script fails on kind `not root` (it is root), on a kind it does not know, and on a line
+# that says NOT CHECKED without a kind. It lists the others at the end: `root` (the case needs an ordinary user and
+# is the gate's own test step), `kernel` (this kernel lacks what the case needs, for example Landlock before version
+# 6), `machine` (this machine does not allow what a control needs), `tool` (a program is missing). In the gate each
+# listed line but those of kind `root` is also a warning on the run's summary. A listed line is a case this run did
+# not show. What the script cannot see: a test that skips a case and prints nothing.
+#
+# Root here is uid 0 with root's capabilities. In a container started with every capability dropped a root-only
+# case says `NOT CHECKED (machine)`. Where a case also says `(not root)` (om-jail's second jail) this script fails.
+# Where none does (om-harness alone) it ends 0, and the listed line is what says the case was not shown.
+#
+# How. The programs are built by the calling user. Each is then started as root from its crate's directory, as cargo
+# starts it, with nothing on its standard input. The harness suite builds two fixtures with cargo while it runs (the
+# protocol peer and the MCP test server), so root is given the caller's cargo, registry, target directory and the
+# settings that decide whether a build is current (every CARGO_* variable, the compiler's flags, and the OM_MLX_*
+# variables this workspace's build scripts read: without them root's cargo would build the workspace's crates again,
+# as root), and both fixtures are built beforehand. Whatever root still wrote under the target directory is said and
+# handed back to the caller when the script ends, also when a test fails, the script is interrupted, or its
+# standard output is gone (a reader that left). Not covered: a script that is killed outright, and what a program
+# root is still running writes after an interrupt. Already root (a cloud container): the programs are run as they
+# are.
+#
+# Usage: scripts/ci/root_tests.sh            every crate above
+#        CRATES='["om-jail"]' scripts/ci/root_tests.sh   only those named (the scope job's JSON list)
+# Exit: 0 passed (or nothing in scope). 1 a test failed, a case was skipped for not being root or for a reason this
+#       script does not know, a line says NOT CHECKED without a kind, a test under a filter was ignored, a filter
+#       named no test, a program held or ran no test, cargo built no test program, fewer programs ran than were
+#       built, or sudo was refused. 2 CRATES is not a JSON list of names, or python3 is missing. A build or a
+#       `cargo metadata` that fails ends the script with cargo's own status.
+# Needs: cargo, python3, and `sudo -n` when not root.
+# Provenance: written in this repository (2026-12-24). No source file is carried.
+set -euo pipefail
+
+cd "$(dirname "$0")/../.."
+root=$(pwd)
+ours=(om-jail om-harness om-server om-harness-model)
+
+# CRATES is read once. Anything but a JSON list of strings is refused: read as "nothing in scope", a mistyped
+# value would end the script green with no test run (second review, TS-6).
+scope=$(python3 -I -B -c '
+import json, os, sys
+ours = sys.argv[1:]
+text = os.environ.get("CRATES", "")
+if text == "":
+    print(" ".join(ours))
+    sys.exit(0)
+try:
+    named = json.loads(text)
+except ValueError as e:
+    sys.exit("root_tests: CRATES is not JSON (%s): %r" % (e, text))
+if not isinstance(named, list) or not all(isinstance(n, str) for n in named):
+    sys.exit("root_tests: CRATES must be a JSON list of crate names, got: %r" % (text,))
+print(" ".join(c for c in ours if c in named))
+' "${ours[@]}") || exit 2
+
+if [ -z "$scope" ]; then
+  echo "root_tests: none of ${ours[*]} is in scope (CRATES=${CRATES:-}); nothing to run"
+  exit 0
+fi
+
+in_scope() {
+  case " $scope " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
+# The test programs of one `cargo test --no-run` call, one path a line.
+programs() {
+  cargo test --locked --no-run --message-format=json "$@" | python3 -I -B -c '
+import json, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") and m.get("executable"):
+        print(m["executable"])
+'
+}
+
+# In two steps, so that a failing cargo (a lock that is out of date is met here first) ends the script with its
+# own status and message, not with a traceback of the reader.
+meta=$(cargo metadata --locked --format-version 1 --no-deps)
+target=$(python3 -I -B -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' <<<"$meta")
+log=$(mktemp)
+skips=$(mktemp)
+# Set before anything can end the script, so that the two files never stay.
+hand_back() { :; }
+# Nothing may end the trap early: not a command in it that fails, and not a standard output that is gone (a
+# local run piped into a reader that left), which would otherwise end it at its first line of text.
+trap 'trap "" PIPE; set +e; hand_back; rm -f "$log" "$skips"' EXIT
+
+if [ "$(id -u)" = 0 ]; then
+  as_root=(env)
+else
+  sudo -n true 2>/dev/null || { echo "root_tests: not root, and sudo -n is refused: these tests cannot run here"; exit 1; }
+  # sudo starts with an empty environment. Root's cargo gets the caller's settings by name: every CARGO_* variable
+  # and the compiler's flags are part of what cargo compares when it decides whether a build is current (second
+  # review, TS-3).
+  as_root=(sudo -n env "PATH=$PATH")
+  while IFS= read -r name; do
+    case "$name" in
+      CARGO_*|RUSTFLAGS|RUSTDOCFLAGS|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTUP_TOOLCHAIN|OM_MLX_*)
+        as_root+=("$name=${!name}") ;;
+    esac
+  done < <(compgen -e)
+  as_root+=("CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_TARGET_DIR=$target")
+  # Root's cargo may still write a lock or a fingerprint. What it wrote is counted and handed back, so that the
+  # caller's next build can replace it; in the exit trap, so that a failed or cancelled run does it too. A `find`
+  # that ends with an error (an entry that went away while it walked) still hands back, and says that it did not
+  # count. What is said is what happened: handed back only once `chown` ended well.
+  hand_back() {
+    local wrote
+    [ -d "$target" ] || return 0
+    wrote="$(sudo -n find "$target" -user 0 2>/dev/null | wc -l) files" || wrote="files it could not count"
+    if [ "$wrote" != "0 files" ]; then
+      if sudo -n chown -R "$(id -u):$(id -g)" "$target"; then
+        echo "root_tests: root wrote $wrote under $target; handed back to $(id -un)"
+      else
+        echo "root_tests: root wrote $wrote under $target; could NOT hand them back to $(id -un): remove root's files there by hand"
+      fi
+    fi
+  }
+fi
+
+failed=0
+ran=0
+tests=0
+
+# How many tests PROGRAM of CRATE has for FILTER (every test when FILTER is empty). Asked as the caller: listing
+# needs no root.
+listed() {
+  local crate=$1 program=$2 filter=${3:-}
+  (cd "$root/crates/$crate" && "$program" --list ${filter:+"$filter"} </dev/null) | grep -c ': test$' || true
+}
+
+# run CRATE PROGRAM [FILTER...]: one test program as root, from its crate's directory.
+run() {
+  local crate=$1 program=$2 name filter count code=0 passed ignored kind line
+  shift 2
+  name="$crate $(basename "$program")"
+  # Each filter must name a test: one that matches nothing after a rename proves nothing, and the others would hide
+  # it (second review, TS-13).
+  if [ "$#" = 0 ]; then
+    count=$(listed "$crate" "$program")
+    if [ "$count" = 0 ]; then
+      echo "root_tests: FAILED: $name holds no test"
+      failed=1
+    fi
+  else
+    for filter in "$@"; do
+      count=$(listed "$crate" "$program" "$filter")
+      if [ "$count" = 0 ]; then
+        echo "root_tests: FAILED: $name has no test for the filter $filter"
+        failed=1
+      fi
+    done
+  fi
+  echo "::group::as root: $name $*"
+  # Nothing on standard input: a program that read it would take the rest of this script's list of programs
+  # (second review, TS-5).
+  (cd "$root/crates/$crate" && "${as_root[@]}" "$program" --nocapture "$@") >"$log" 2>&1 </dev/null || code=$?
+  cat "$log"
+  echo "::endgroup::"
+  ran=$((ran + 1))
+  if [ "$code" != 0 ]; then
+    echo "root_tests: FAILED as root (exit $code): $name $*"
+    failed=1
+    return 0
+  fi
+  passed=$(sed -n 's/^test result: ok\. \([0-9][0-9]*\) passed.*/\1/p' "$log" | tail -1)
+  if [ -z "$passed" ] || [ "$passed" = 0 ]; then
+    echo "root_tests: FAILED: $name $* ran no test"
+    failed=1
+  fi
+  tests=$((tests + ${passed:-0}))
+  # A test that is listed and marked `#[ignore]` satisfies its filter and is not run.
+  ignored=$(sed -n 's/^test result: ok\. [0-9][0-9]* passed; [0-9][0-9]* failed; \([0-9][0-9]*\) ignored.*/\1/p' "$log" | tail -1)
+  if [ "${ignored:-0}" != 0 ]; then
+    echo "root_tests: FAILED: $name $* left $ignored tests out (ignored), so they were not run as root"
+    failed=1
+  fi
+  # Every line of a skipped case, by its kind. Read as text whatever bytes a program printed (`-a`): grep takes a
+  # log with a zero byte for a binary file and prints no line of it.
+  while IFS= read -r line; do
+    case "$line" in
+      *"NOT CHECKED ("*) ;;
+      *)
+        echo "root_tests: FAILED: $name says NOT CHECKED without a kind, so this script cannot tell what it needs: $line"
+        failed=1
+        continue ;;
+    esac
+    kind=${line#*NOT CHECKED (}
+    kind=${kind%%)*}
+    case "$kind" in
+      "not root")
+        echo "root_tests: FAILED: $name did not check a case as root: $line"
+        failed=1 ;;
+      root|kernel|machine|tool)
+        printf '%s\t%s\t%s\n' "$kind" "$name" "$line" >>"$skips" ;;
+      *)
+        echo "root_tests: FAILED: $name skipped a case for a reason this script does not know ($kind): $line"
+        failed=1 ;;
+    esac
+  done < <(grep -a -F 'NOT CHECKED' "$log" || true)
+}
+
+# each CRATE FILTERS -- CARGO-ARGS: every test program cargo builds for CARGO-ARGS, run as root with FILTERS.
+# The list is taken first, so a build that fails stops the script here and is not read as "no programs".
+each() {
+  local crate=$1 filters=() list program before=$ran count
+  shift
+  while [ "$1" != -- ]; do filters+=("$1"); shift; done
+  shift
+  list=$(programs "$@")
+  [ -n "$list" ] || { echo "root_tests: cargo built no test program for: $*"; exit 1; }
+  count=$(printf '%s\n' "$list" | wc -l)
+  while IFS= read -r program <&3; do
+    run "$crate" "$program" "${filters[@]}"
+  done 3<<<"$list"
+  if [ $((ran - before)) != "$count" ]; then
+    echo "root_tests: FAILED: cargo built $count test programs for $crate and $((ran - before)) were run"
+    failed=1
+  fi
+}
+
+if in_scope om-jail; then
+  each om-jail -- --package om-jail
+fi
+
+if in_scope om-harness; then
+  each om-harness executor::the_second_jail_has_its_own_identity -- --package om-harness --test suite
+fi
+
+if in_scope om-server; then
+  each om-server private auth_log -- --package om-server --lib
+fi
+
+if in_scope om-harness-model; then
+  cargo build --locked --package om-harness-model --example om-protocol-peer
+  cargo build --locked --package om-harness-mcp --example om-mcp-test-server
+  each om-harness-model run_folder:: shell_jail:: work_plans::a_step_of_a_plan kit:: -- --package om-harness-model --test suite
+fi
+
+if [ -s "$skips" ]; then
+  echo "root_tests: cases this run did NOT show ($(wc -l <"$skips") lines; each says what it needs):"
+  while IFS=$'\t' read -r kind name line; do
+    echo "  [$kind] $name: $line"
+    # In the gate each one is a warning on the run's summary page. Kind root is the gate's own test step.
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$kind" != root ]; then
+      echo "::warning title=root tests not shown ($kind)::$name: $line"
+    fi
+  done <"$skips"
+fi
+
+[ "$failed" = 0 ] || exit 1
+echo "root_tests: $ran test programs with $tests tests passed as root, and none said NOT CHECKED (not root)"

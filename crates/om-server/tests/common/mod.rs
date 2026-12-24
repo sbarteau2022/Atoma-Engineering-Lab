@@ -50,6 +50,13 @@ pub const WAIT: Duration = Duration::from_secs(20);
 pub struct Dir(pub PathBuf);
 
 impl Dir {
+    /// Makes the folder and, on Unix, sets it to mode 0700 whatever the
+    /// umask is (fourth review, finding S4-2). Tests put a record folder, a
+    /// folder of restore points or a log inside it, and the rule for
+    /// private folders refuses what stands under a directory that every
+    /// account may write. Under umask 000 a folder made at the umask is
+    /// such a directory, and those tests failed for their own folder, not
+    /// for what they test. Set here once, for every test program.
     pub fn new(name: &str) -> Dir {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -57,6 +64,11 @@ impl Dir {
             .join(format!("om-server-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         Dir(path)
     }
 

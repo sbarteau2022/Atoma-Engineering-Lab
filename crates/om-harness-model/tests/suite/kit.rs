@@ -29,7 +29,10 @@ fn greet_plan(word: &str) -> String {
             "scope": ["greeted"],
             "solutions": [{"steps": [
                 {"kind": "change", "run": format!("echo \"{word} $ARG_who\" > greeted")},
-                {"kind": "check", "run": "cat greeted", "expect": [word]},
+                // The check also prints the state of the jail it ran in
+                // (review finding JW-5): a whole trial then shows the jail
+                // of a kit tool's step, not the line a run prints of it.
+                {"kind": "check", "run": "cat greeted; grep ^Seccomp: /proc/self/status; grep ^CapEff: /proc/self/status", "expect": [word]},
             ]}],
         },
     })
@@ -129,9 +132,14 @@ fn attempt(id: &str, answers: u32) -> String {
 /// A run that never greets: a failing attempt, a look, a failing attempt;
 /// the stall limit closes it.
 fn no_greet() -> Vec<String> {
+    no_greet_running("echo look")
+}
+
+/// The same run, whose look is the shell script `script`.
+fn no_greet_running(script: &str) -> Vec<String> {
     vec![
         attempt("f0", 0),
-        call("c1", "shell", serde_json::json!({"script": "echo look"})),
+        call("c1", "shell", serde_json::json!({ "script": script })),
         attempt("f1", 1),
     ]
 }
@@ -147,6 +155,12 @@ fn with_greet() -> Vec<String> {
 /// The trial's workspace: a task set of one task whose gate passes when the
 /// file `greeted` says hello to the world, and a template on `peer`.
 fn trial_inputs(dir: &Path, peer: &RoutedPeer) -> (PathBuf, PathBuf) {
+    trial_inputs_of(dir, peer, 1)
+}
+
+/// The same with a template of `version`: 1 keeps the jail of 2026-12-23
+/// for the trial's runs, 2 runs them in the second jail.
+fn trial_inputs_of(dir: &Path, peer: &RoutedPeer, version: u8) -> (PathBuf, PathBuf) {
     let d = dir.join("trial-inputs");
     std::fs::create_dir_all(d.join("ws/greet")).unwrap();
     std::fs::write(d.join("ws/greet/README.md"), "a workspace to greet in\n").unwrap();
@@ -160,7 +174,7 @@ fn trial_inputs(dir: &Path, peer: &RoutedPeer) -> (PathBuf, PathBuf) {
         task.len()
     );
     std::fs::write(d.join("set.txt"), set).unwrap();
-    let mut t = "om-loop dispatch template v1\nwall-seconds 120\n".to_string();
+    let mut t = format!("om-loop dispatch template v{version}\nwall-seconds 120\n");
     for a in [
         "--endpoint",
         &peer.base(),
@@ -205,26 +219,212 @@ fn trial(
 
 /// A worthy trial of `p`: the baseline never greets, the candidate calls
 /// `greet` and passes. Returns the receipt, copied beside the reviews.
-fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str) -> PathBuf {
-    let mut lines = no_greet();
+///
+/// Second review, findings HV2-4, HV2-5 and HV2-8. The trial of version 2
+/// is also the one where things happen to the folder and a credential is
+/// named: the baseline run's command opens the trial's folder by its path
+/// (no jail governs a mode), and the template names a key. The folder ends
+/// closed and the receipt says it stood open; the trial warns once that
+/// the gate's command can read the key, and the receipt carries the line
+/// the runs' own records carry. The trial of version 1 is the control: its
+/// receipt has neither line. In both, no run records that its folder stood
+/// open before it began: the trial makes each closed.
+///
+/// Review of the second round's fixes, finding H4-1. The baseline run's
+/// command opens the trial's folder to every account (`chmod 777`). The
+/// candidate run's folder is made under it by a rule that refuses such a
+/// directory, and the trial ended there with its folder open and no
+/// receipt. Now the trial closes its folder before the candidate's run and
+/// keeps a line for the receipt. The candidate's first command opens the
+/// folder once more (`chmod 755`), after that close, so the end check has
+/// a folder to close and its line is shown too. The baseline run itself
+/// says in its own record that its folder stood under a directory every
+/// account could write when it ended, and the trial's look at that run's
+/// folder says the same: both are true of that moment.
+fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, version: u8) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let out = dir.join(name);
+    let eventful = version == 2;
+    let mut lines = match eventful {
+        true => no_greet_running(&format!("chmod 777 {}", out.display())),
+        false => no_greet(),
+    };
+    if eventful {
+        lines.push(call(
+            "c0",
+            "shell",
+            serde_json::json!({ "script": format!("chmod 755 {}", out.display()) }),
+        ));
+    }
     lines.extend(with_greet());
     let peer = RoutedPeer::start(&[(GREET, lines)]);
-    let (tpl, set) = trial_inputs(dir, &peer);
-    let out = dir.join(name);
-    let o = trial(k, p, "brigade-tester", &tpl, &set, &out);
+    let (tpl, set) = trial_inputs_of(dir, &peer, version);
+    if eventful {
+        let mut text = std::fs::read_to_string(&tpl).unwrap();
+        text.push_str("arg --api-key-env\narg OM_T_KEY\n");
+        std::fs::write(&tpl, text).unwrap();
+    }
+    let o = std::process::Command::new(recorder_path())
+        .args(["kit", "trial", k.to_str().unwrap(), p])
+        .args([
+            "--runner",
+            "brigade-tester",
+            "--template",
+            tpl.to_str().unwrap(),
+        ])
+        .args([
+            "--task-set",
+            set.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ])
+        .env("OM_T_KEY", "a-token-of-the-test")
+        .output()
+        .expect("om-loop did not start");
     assert_eq!(code(&o), 0, "{}", shown(&o));
-    // HARDEN-1 finding H-7: the template is of version 1, so the runs of
-    // both arms keep the jail of 2026-12-23.
-    for arm in ["baseline", "candidate"] {
-        let run_txt = std::fs::read_to_string(out.join(arm).join("t1-1/run.txt")).unwrap();
+    // Review finding HC-2: the trial's folder holds every task's text and
+    // the runs' output, and no other account can enter it.
+    let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o700, "{}", out.display());
+    let with = |text: &str, prefix: &str| -> Vec<String> {
+        (text.lines().filter(|l| l.starts_with(prefix)))
+            .map(str::to_string)
+            .collect()
+    };
+    let receipt = std::fs::read_to_string(out.join("trial.txt")).unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let (folder, said) = (
+        with(&receipt, "run-folder"),
+        with(&receipt, "credential-reach: "),
+    );
+    let warned = with(&err, "om-loop kit trial: warning: its runs: ");
+    if eventful {
+        assert_eq!(folder.len(), 3, "{receipt}");
         assert!(
-            run_txt.contains("os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23) "),
+            folder[0].starts_with("run-folder of baseline/t1-1: NOT closed to other accounts: ")
+                && folder[0].contains("can be written by every account (mode 777, no sticky bit)"),
+            "{receipt}"
+        );
+        assert_eq!(
+            folder[1..],
+            [
+                "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.",
+                "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile."
+            ],
+            "{receipt}"
+        );
+        // The receipt stands with the lines in it: none is said a second
+        // time on standard error.
+        assert!(!err.contains("om-loop kit trial: run-folder"), "{err}");
+        assert_eq!(said.len(), 1, "{receipt}");
+        assert!(
+            said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: ")
+                && said[0].contains("the gate's command (no jail)"),
+            "{receipt}"
+        );
+        assert_eq!(
+            warned,
+            [format!("om-loop kit trial: warning: its runs: {}", said[0])],
+            "{err}"
+        );
+    } else {
+        assert!(folder.is_empty() && said.is_empty(), "{receipt}");
+        assert!(warned.is_empty(), "{err}");
+    }
+    assert!(!receipt.contains("a-token-of-the-test") && !err.contains("a-token-of-the-test"));
+    for arm in ["baseline", "candidate"] {
+        let run = out.join(arm).join("t1-1");
+        assert_eq!(
+            std::fs::metadata(&run).unwrap().permissions().mode() & 0o7777,
+            0o700
+        );
+        let run_txt = std::fs::read_to_string(run.join("run.txt")).unwrap();
+        let own = with(&run_txt, "run-folder");
+        if eventful && arm == "baseline" {
+            assert!(
+                own.len() == 1 && own[0].starts_with("run-folder: NOT closed to other accounts: "),
+                "{arm}: {run_txt}"
+            );
+        } else {
+            assert!(own.is_empty(), "{arm}: {run_txt}");
+        }
+        assert_eq!(
+            with(&run_txt, "credential-reach: "),
+            said,
             "{arm}: {run_txt}"
         );
+    }
+    if !umask_leaves_a_new_folder_open(dir) {
+        say_the_umask_hides(
+            "that the kit trial makes its own folder and each run's folder closed, so that no \
+             run records that its folder stood open",
+        );
+    }
+    // HARDEN-1 finding H-7: a template of version 1 keeps the jail of
+    // 2026-12-23 for the runs of both arms; one of version 2 runs them in
+    // the second jail with the network closed.
+    let wants = match version {
+        1 => "os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23) ".to_string(),
+        _ => format!(
+            "os=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it){} ",
+            closes_word(om_harness::jail::Network::Closed)
+        ),
+    };
+    for arm in ["baseline", "candidate"] {
+        let run_txt = std::fs::read_to_string(out.join(arm).join("t1-1/run.txt")).unwrap();
+        assert!(run_txt.contains(&wants), "{arm}: wants {wants}\n{run_txt}");
+    }
+    // Review finding JW-5: and that is the jail the kit's tool ran in. The
+    // candidate called `greet`, whose check printed the state of its own
+    // process, kept in the plan's record: the call filter and, in the second
+    // jail, no capability. The line above is printed from the run's options;
+    // this is what the step itself saw.
+    let state = jail_state(&out.join("candidate/t1-1/plan"));
+    match version {
+        1 => assert!(state.contains("Seccomp:\t0\n"), "{state}"),
+        _ => {
+            assert!(state.contains("Seccomp:\t2\n"), "{state}");
+            assert!(state.contains("CapEff:\t0000000000000000\n"), "{state}");
+        }
     }
     let receipt = dir.join(format!("{name}.txt"));
     std::fs::copy(out.join("trial.txt"), &receipt).unwrap();
     receipt
+}
+
+/// What a step printed of the jail it ran in: the first, by name, of the
+/// files a step's output is written to (`*.out`) under a run's plan records
+/// that holds the kernel's own line, `Seccomp:` and a tab.
+///
+/// Second review, finding TS-2. The first form took the first file in the
+/// order the folder was listed that held the word `Seccomp:`. `plan.bin`
+/// holds the step's command text (`grep ^Seccomp: /proc/self/status`), so on
+/// a filesystem that listed it first the test failed with no defect: the
+/// order follows the filesystem, not the run.
+fn jail_state(plans: &Path) -> String {
+    let (mut outputs, mut dirs) = (Vec::new(), vec![plans.to_path_buf()]);
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            let kind = std::fs::symlink_metadata(&path).unwrap().file_type();
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if kind.is_file() && path.extension().is_some_and(|e| e == "out") {
+                outputs.push(path);
+            }
+        }
+    }
+    outputs.sort();
+    for path in &outputs {
+        let text = String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned();
+        if text.contains("Seccomp:\t") {
+            return text;
+        }
+    }
+    panic!(
+        "no step under {} printed its jail's state (output files: {outputs:?})",
+        plans.display()
+    );
 }
 
 /// A review whose prediction cites the trial's receipt.
@@ -374,7 +574,7 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
 
     // The worthy trial: the candidate calls greet and passes the gate the
     // baseline fails.
-    let receipt = worthy_trial(dir.path(), &k, &p, "trial-worthy");
+    let receipt = worthy_trial(dir.path(), &k, &p, "trial-worthy", 1);
     let text = std::fs::read_to_string(&receipt).unwrap();
     assert!(
         text.contains("arm baseline runs=1 passed=0")
@@ -523,7 +723,9 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
         "proposal: ",
     );
     std::fs::write(dir.path().join("evidence.txt"), "ran greet\n").unwrap();
-    worthy_trial(dir.path(), &k, &p, "trial-1");
+    // This trial's template is of version 2: its runs, and the kit's tool
+    // in them, are in the second jail.
+    worthy_trial(dir.path(), &k, &p, "trial-1", 2);
     let f = review_citing(dir.path(), "accept.txt", &p, "trial-1.txt");
     ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
     // A later trial that is not worthy holds the apply, though the accept
@@ -545,7 +747,7 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
     assert!(e.contains("did not show it worthy"), "{e}");
     // A worthy trial after it: the accept was written before it, so it is
     // reviewed again.
-    worthy_trial(dir.path(), &k, &p, "trial-3");
+    worthy_trial(dir.path(), &k, &p, "trial-3", 1);
     let e = refused(&kit(&["apply", k.to_str().unwrap(), &p]), 1);
     assert!(e.contains("written before its latest trial"), "{e}");
     let f = review_citing(dir.path(), "accept-3.txt", &p, "trial-3.txt");
@@ -561,6 +763,66 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
     ok(&kit(&["verify", k.to_str().unwrap()]));
     let e = refused(&kit(&["apply", k.to_str().unwrap(), &p]), 1);
     assert!(e.contains("already applied"), "{e}");
+}
+
+/// Review of the second round's fixes, finding H4-1, the way out after the
+/// end check. The candidate run's command opens the trial's folder and
+/// makes a directory at the name of the receipt (the template grants it
+/// the folder to write). The end check closes the folder; the receipt then
+/// cannot be written. The trial ended there with the end check's line
+/// lost. Now the line is printed on standard error before the error.
+#[test]
+fn a_trial_whose_receipt_cannot_be_written_still_says_what_its_end_check_found() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("kit-no-receipt");
+    let k = dir.path().join("kit");
+    ok(&kit(&["init", k.to_str().unwrap()]));
+    let peer = Peer::start(&[&write_tool(), "finish-call"]);
+    let run1 = dir.path().join("run1");
+    ok(&run_with_kit(&peer, &run1, &dir, &k));
+    let p = line_value(
+        &ok_stdout(&kit(&[
+            "propose",
+            k.to_str().unwrap(),
+            run1.to_str().unwrap(),
+            "--author",
+            "agent-a",
+        ])),
+        "proposal: ",
+    );
+    let out = dir.path().join("trial");
+    let mut lines = no_greet();
+    lines.push(call(
+        "c0",
+        "shell",
+        serde_json::json!({
+            "script": format!("chmod 755 {0} && mkdir {0}/trial.txt", out.display())
+        }),
+    ));
+    lines.extend(with_greet());
+    let peer = RoutedPeer::start(&[(GREET, lines)]);
+    let (tpl, set) = trial_inputs_of(dir.path(), &peer, 2);
+    let mut text = std::fs::read_to_string(&tpl).unwrap();
+    text.push_str(&format!("arg --shell-write\narg {}\n", out.display()));
+    std::fs::write(&tpl, text).unwrap();
+    let o = trial(&k, &p, "brigade-tester", &tpl, &set, &out);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let said = err.lines().position(|l| {
+        l == "om-loop kit trial: run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile."
+    });
+    let error = format!(
+        "om-loop kit trial: cannot rename onto {}: ",
+        out.join("trial.txt").display()
+    );
+    let failed = err.lines().position(|l| l.starts_with(&error));
+    assert!(
+        matches!((said, failed), (Some(said), Some(failed)) if said < failed),
+        "{err}"
+    );
+    let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o700, "{}", out.display());
+    assert!(out.join("trial.txt").is_dir());
 }
 
 #[test]

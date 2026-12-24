@@ -312,31 +312,33 @@ pub fn window_from_models(body: &[u8], model: &str) -> Result<u32, NoWindow> {
         })
 }
 
-impl HttpModelPort {
-    /// Checks the configuration, finds the context window (stated, or asked
-    /// of the endpoint) and derives the identity. A probe that fails is not
-    /// an error: the window is then unreported and the loop will refuse to
-    /// open; the reason is in the returned note.
-    pub fn connect(config: HttpConfig) -> Result<(HttpModelPort, String), ModelError> {
-        if config.model.is_empty() {
+impl HttpConfig {
+    /// The endpoint's base URL, when the configuration may be used: the
+    /// model has a name, the URL is `http://host:port` with no path, and a
+    /// token is given only for this machine. Nothing is sent, so a caller
+    /// can refuse a configuration before it writes anything (second review,
+    /// finding HV2-6: `om-loop` asks before it makes the run's folder);
+    /// [`HttpModelPort::connect`] asks again.
+    pub fn checked_base(&self) -> Result<Url, ModelError> {
+        if self.model.is_empty() {
             return Err(ModelError::new(
                 ModelFailureKind::Unrenderable,
                 "the model name is empty",
             ));
         }
-        let base = Url::parse(&config.base).map_err(map_http)?;
+        let base = Url::parse(&self.base).map_err(map_http)?;
         if base.path != "/" {
             return Err(ModelError::new(
                 ModelFailureKind::Unrenderable,
                 format!(
                     "the base URL has a path, give only http://host:port (base={})",
-                    config.base
+                    self.base
                 ),
             ));
         }
         // Packet HARDEN-1. A token is never sent in the clear to another
         // machine, and this client has no TLS. Checked before the probe.
-        if config.bearer.is_some() && !is_loopback_literal(&base.host) {
+        if self.bearer.is_some() && !is_loopback_literal(&base.host) {
             return Err(ModelError::new(
                 ModelFailureKind::Unrenderable,
                 format!(
@@ -345,10 +347,21 @@ impl HttpModelPort {
                      on 127.0.0.1 (it holds the key and forwards over https), or write this \
                      machine as 127.0.0.1 or [::1] (a name, localhost included, is resolved at \
                      every request and is not trusted)",
-                    config.base
+                    self.base
                 ),
             ));
         }
+        Ok(base)
+    }
+}
+
+impl HttpModelPort {
+    /// Checks the configuration, finds the context window (stated, or asked
+    /// of the endpoint) and derives the identity. A probe that fails is not
+    /// an error: the window is then unreported and the loop will refuse to
+    /// open; the reason is in the returned note.
+    pub fn connect(config: HttpConfig) -> Result<(HttpModelPort, String), ModelError> {
+        let base = config.checked_base()?;
         let chat = base.with_path("/v1/chat/completions");
         let headers = bearer_headers(&config.bearer);
         let (window, window_source, note) = match config.context_window {

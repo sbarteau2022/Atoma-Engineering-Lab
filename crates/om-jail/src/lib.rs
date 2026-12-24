@@ -38,35 +38,81 @@
 //! a command a rule on paths is not a boundary. [`Jail::second`] keeps the
 //! first jail's paths and adds, in the child between fork and exec:
 //! - devices ([`DEVICES_CLOSED`]): no rule grants making a device node, and
-//!   of `/dev` only the files of [`DEVICE_FILES`] are granted;
-//! - capabilities ([`CAPABILITIES_DROPPED`]): the bounding set is emptied,
-//!   the ambient set cleared and the effective, permitted and inheritable
-//!   sets zeroed, so a command started by root holds none after `exec`;
-//! - with [`Network::Closed`] ([`NETWORK_CLOSED`]), a seccomp filter:
+//!   of `/dev` only the files of [`DEVICE_FILES`] are granted. A path the
+//!   caller grants that is `/`, `/dev` or under `/dev` (but for `/dev/shm`)
+//!   is refused, since a rule on a directory grants everything beneath it;
+//! - capabilities ([`CAPABILITIES_DROPPED`]): as root the bounding set is
+//!   emptied (root that may not empty a set that still holds something is
+//!   refused; an ordinary user's is left, since it gives nothing once
+//!   no-new-privileges is set), the ambient set cleared and the effective,
+//!   permitted and inheritable sets zeroed, so a command holds none after
+//!   `exec`;
+//! - descriptors ([`DESCRIPTORS_CLOSED`]): every descriptor above the three
+//!   standard streams is marked close-on-exec, so what the harness inherited
+//!   from whatever started it (a log, a socket, a directory) does not reach
+//!   the command;
+//! - user namespaces ([`NAMESPACES_CLOSED`]), by a seccomp filter: `unshare`
+//!   and `clone` with `CLONE_NEWUSER` fail with EPERM, and `clone3`, whose
+//!   flags a filter cannot read, fails with ENOSYS so that a C library falls
+//!   back to `clone`. A new user namespace gives its maker every capability
+//!   inside it, which is what most kernel faults that need a capability are
+//!   reached through. `setns` fails with EPERM too: a user namespace of the
+//!   same user gives the same capabilities to a process that joins it, and
+//!   a command that holds no capability can join no other kind;
+//! - kernel keyrings ([`KEYRINGS_CLOSED`]), by the same filter: `add_key`,
+//!   `request_key` and `keyctl` fail with EPERM. Keyrings are the user's,
+//!   not the process's, so a command read the keys of the account's other
+//!   sessions;
+//! - on Landlock version 6 and later ([`SCOPED`]): the command cannot send
+//!   a signal to a process outside the jail, nor connect to an abstract
+//!   Unix socket made outside it;
+//! - with [`Network::Closed`] ([`NETWORK_CLOSED`]), by the filter:
 //!   `socket(2)` of any family fails with EACCES and `io_uring_setup(2)`
-//!   with EPERM (io_uring makes sockets without that call), a call made
-//!   through another architecture's table ends the process, and a number
-//!   outside the table (x32) fails with ENOSYS. `socketpair(2)` stays: a
-//!   pair has no address and reaches only the processes that hold it.
+//!   with EPERM (io_uring makes sockets without that call). `socketpair(2)`
+//!   makes stream and sequenced-packet pairs of the Unix family only: a
+//!   pair has no address and reaches only the processes that hold it, but
+//!   one end of a datagram pair can send to any Unix datagram socket of the
+//!   machine by name, so that type fails with EACCES, and so does every
+//!   other family, whose own code the call would otherwise still reach.
+//!
+//! In both filters a call made through another architecture's table ends
+//! the process, and a number outside the table (x32) fails with ENOSYS.
 //!
 //! What the second jail does not do. With the network closed the command has
 //! no loopback either, so a test that listens on 127.0.0.1 fails: a private
-//! loopback needs a network namespace, which this crate does not make. A
-//! descriptor the command inherits is not closed here; the executor gives it
-//! only its three standard streams. It has no terminal: `/dev/tty` and
-//! `/dev/pts` are not granted, because a terminal of the same user can be
-//! written to. Landlock has no right for a file's mode, owner, times or
-//! extended attributes, so a command can still change those on any file its
-//! user owns, anywhere; as root that is most of the machine, and root also
-//! reads what only root may read under the system directories. Signals to
-//! other processes of the same user are not limited (Landlock scopes them
-//! from version 6; not used yet). So run the harness as a user that is not
-//! root where that is possible. Without capabilities root is not above file
+//! loopback needs a network namespace, which this crate does not make. With
+//! the network open, a Unix socket that has a path is reached wherever the
+//! file's mode allows: Landlock has no right for connecting to one, so as
+//! root that includes a container engine's socket, which is the machine.
+//! System V IPC and POSIX message queues are the user's and are not closed.
+//! The keyring calls are closed, not the list: `/proc/keys` and
+//! `/proc/key-users` still show the names and counts of the account's keys,
+//! not what they hold. The three standard streams are the caller's: this
+//! crate marks descriptors from 3 up and passes 0 to 2 as it is given them,
+//! so a caller that hands the command a file or a socket there hands it
+//! that (the executor gives `/dev/null`, a pipe and `/dev/null`). The same
+//! holds for a descriptor a process outside the jail sends over a Unix
+//! socket when the network is open.
+//! A tool that needs a user namespace (a browser's own sandbox, `bwrap`,
+//! rootless containers) fails and needs its option that runs without one.
+//! The command can open no terminal by name: `/dev/tty` and `/dev/pts` are
+//! not granted, because a terminal of the same user can be written to. Landlock has no
+//! right for a file's mode, owner, times or extended attributes, so a
+//! command can still change those on any file its user owns, anywhere,
+//! including the mode of the directory above its working directory; as root
+//! that is most of the machine, and root also reads what only root may read
+//! under the system directories. A directory the caller grants that holds
+//! device nodes (another system's `/dev` under some path) gives them. On a
+//! kernel before Landlock version 6 signals to other processes of the same
+//! user are not limited. So run the harness as a user that is not root
+//! where that is possible. Without capabilities root is not above file
 //! modes: `tar x` as root fails to restore owners (`--no-same-owner`), and a
-//! working directory that belongs to another user is refused, since the
-//! command could not write there. The filter is written for x86_64 and
-//! aarch64; elsewhere a closed network is refused, naming the flag that
-//! opens it.
+//! working or temporary directory that is not root's, or that lies under a
+//! directory root's own mode bits do not let it enter, is refused, since the
+//! command could not use it. The filter is written for little-endian
+//! 64-bit x86_64 and aarch64 (it reads the low half of a 64-bit argument by
+//! its place in memory); elsewhere the second jail is refused, naming the
+//! flag that runs the first.
 //!
 //! Where Landlock is missing (not Linux, or a kernel without it) a jail
 //! cannot be made: [`Jail::new`] refuses, naming the flag that runs without
@@ -75,10 +121,16 @@
 //! Provenance: written in this repository (2026-12-23; the second jail
 //! 2026-12-24). No source file is carried. Constants from the Linux UAPI
 //! headers `linux/landlock.h`, `linux/seccomp.h`, `linux/bpf_common.h`,
-//! `linux/audit.h` and `linux/capability.h`.
+//! `linux/audit.h`, `linux/capability.h`, `linux/sched.h`,
+//! `linux/close_range.h` and `linux/net.h`. The treatment of `clone3` is the
+//! one Docker's default seccomp profile settled on (ENOSYS, so callers fall
+//! back to a call whose flags can be read), and the three keyring calls and
+//! `setns` are among the ones that profile refuses a process without
+//! capabilities.
 
 #![deny(unsafe_code)]
 
+pub mod private;
 pub mod tree;
 
 use std::path::{Path, PathBuf};
@@ -171,15 +223,59 @@ pub fn full_without_device_nodes(handled: u64) -> u64 {
 pub enum Network {
     /// Sockets as the machine gives them.
     Open,
-    /// No socket of any family and no io_uring.
+    /// No socket by name of any family and no io_uring. Of socket pairs,
+    /// which have no name and reach nothing outside the processes that hold
+    /// them, a Unix stream or sequenced-packet pair is still made (pipes of
+    /// the shell's tools); every other pair is refused.
     Closed,
 }
 
 /// The names of what the second jail closes, as an executor's identity
-/// binds them ([`Jail::closes`]). A rule that changes takes a new name.
+/// binds them ([`Jail::closes`]). A rule that changes takes a new name:
+/// the closed network is `-v2` since its filter also refuses datagram
+/// socket pairs (`-v1` lived in one commit of the packet's pull request and
+/// no run was recorded under it).
 pub const DEVICES_CLOSED: &str = "om-jail-devices-closed-v1";
 pub const CAPABILITIES_DROPPED: &str = "om-jail-capabilities-dropped-v1";
-pub const NETWORK_CLOSED: &str = "om-jail-network-closed-v1";
+pub const DESCRIPTORS_CLOSED: &str = "om-jail-descriptors-closed-v1";
+pub const NAMESPACES_CLOSED: &str = "om-jail-user-namespaces-closed-v1";
+pub const KEYRINGS_CLOSED: &str = "om-jail-keyrings-closed-v1";
+/// Bound only on a kernel whose Landlock has scopes (version 6 and later),
+/// so two machines that differ there have two identities.
+pub const SCOPED: &str = "om-jail-signals-and-abstract-sockets-scoped-v1";
+pub const NETWORK_CLOSED: &str = "om-jail-network-closed-v2";
+
+/// Landlock scopes (`LANDLOCK_SCOPE_*`, version 6): what a jailed process
+/// may not reach outside its jail.
+pub mod scope {
+    pub const ABSTRACT_UNIX_SOCKET: u64 = 1 << 0;
+    pub const SIGNAL: u64 = 1 << 1;
+    /// The first Landlock version with scopes.
+    pub const SINCE: u32 = 6;
+}
+
+/// Where the machine's devices are, and the one directory under it that
+/// holds none: shared memory files.
+const DEVICE_DIR: &str = "/dev";
+const SHARED_MEMORY_DIR: &str = "/dev/shm";
+
+/// Why the second jail does not grant `path`, if it does not: a rule on a
+/// directory grants everything beneath it, so a grant at or above `/dev`, or
+/// inside it, would give back the devices the jail closes. The path is read
+/// through its links.
+fn opens_devices(path: &Path) -> Option<String> {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let above = Path::new(DEVICE_DIR).starts_with(&real);
+    let inside = real.starts_with(DEVICE_DIR) && !real.starts_with(SHARED_MEMORY_DIR);
+    (above || inside).then(|| {
+        format!(
+            "{}; the second jail grants of /dev only {}, and a path at, above or inside /dev \
+             grants more; give --jail-v1-shell for the jail of 2026-12-23, which grants /dev",
+            path.display(),
+            DEVICE_FILES.join(", ")
+        )
+    })
+}
 
 /// The paths a jail grants beyond the working directory, which it always
 /// grants in full. Every path is absolute and exists.
@@ -226,14 +322,29 @@ impl Jail {
     }
 
     /// This jail as the second jail (see the module's text): no device
-    /// node, of `/dev` only [`DEVICE_FILES`], no capability, and with
-    /// [`Network::Closed`] no socket. Refuses a second call, a process that
-    /// is root and cannot drop its capabilities, and a closed network on a
-    /// machine whose kernel or architecture cannot hold it, naming the flag
-    /// that runs without.
+    /// node, of `/dev` only [`DEVICE_FILES`], no capability, no inherited
+    /// descriptor, no user namespace, no keyring, and with
+    /// [`Network::Closed`] no socket. Refuses a second call, a granted path
+    /// that would open the devices, a process that is root and cannot drop
+    /// its capabilities, and a machine whose kernel or architecture cannot
+    /// hold the call filter, naming the flag that runs without.
     pub fn second(mut self, network: Network) -> Result<Jail, String> {
         if self.second.is_some() {
             return Err(refuse("the jail is already the second jail", "second"));
+        }
+        for (kind, paths) in [("read", &self.read), ("write", &self.write)] {
+            if let Some(why) = paths.iter().find_map(|p| opens_devices(p)) {
+                return Err(refuse(
+                    "a path the jail grants would open the machine's devices",
+                    format!("{kind}={why}"),
+                ));
+            }
+        }
+        if let Some(why) = self.tmp.as_deref().and_then(opens_devices) {
+            return Err(refuse(
+                "the temporary directory would open the machine's devices",
+                why,
+            ));
         }
         sys::can_drop_capabilities().map_err(|why| {
             refuse(
@@ -241,14 +352,12 @@ impl Jail {
                 format!("{why}; give --jail-v1-shell for the jail of 2026-12-23, which keeps them"),
             )
         })?;
-        if network == Network::Closed {
-            sys::can_refuse_sockets().map_err(|why| {
-                refuse(
-                    "the network cannot be closed for the shell's commands",
-                    format!("{why}; give --networked-shell to run them with the network open"),
-                )
-            })?;
-        }
+        sys::can_filter().map_err(|why| {
+            refuse(
+                "the call filter of the second jail cannot be installed",
+                format!("{why}; give --jail-v1-shell for the jail of 2026-12-23, which has none"),
+            )
+        })?;
         self.second = Some(network);
         Ok(self)
     }
@@ -260,11 +369,33 @@ impl Jail {
 
     /// The names of what this jail closes beyond its paths, in a fixed
     /// order: none for the first jail.
-    pub fn closes(&self) -> &'static [&'static str] {
-        match self.second {
-            None => &[],
-            Some(Network::Open) => &[DEVICES_CLOSED, CAPABILITIES_DROPPED],
-            Some(Network::Closed) => &[DEVICES_CLOSED, CAPABILITIES_DROPPED, NETWORK_CLOSED],
+    pub fn closes(&self) -> Vec<&'static str> {
+        let Some(network) = self.second else {
+            return Vec::new();
+        };
+        let mut names = vec![
+            DEVICES_CLOSED,
+            CAPABILITIES_DROPPED,
+            DESCRIPTORS_CLOSED,
+            NAMESPACES_CLOSED,
+            KEYRINGS_CLOSED,
+        ];
+        if self.scoped() != 0 {
+            names.push(SCOPED);
+        }
+        if network == Network::Closed {
+            names.push(NETWORK_CLOSED);
+        }
+        names
+    }
+
+    /// The Landlock scopes this jail sets: both in the second jail on a
+    /// kernel that has them, none otherwise.
+    pub fn scoped(&self) -> u64 {
+        if self.second.is_some() && self.abi >= scope::SINCE {
+            scope::ABSTRACT_UNIX_SOCKET | scope::SIGNAL
+        } else {
+            0
         }
     }
 
@@ -282,6 +413,12 @@ impl Jail {
             return Err(refuse(
                 "the temporary directory is not an absolute path to a directory",
                 dir.display(),
+            ));
+        }
+        if let Some(why) = self.second.and_then(|_| opens_devices(&dir)) {
+            return Err(refuse(
+                "the temporary directory would open the machine's devices",
+                why,
             ));
         }
         self.tmp = Some(dir);
@@ -361,18 +498,29 @@ impl Jail {
 
     /// The ruleset of this jail around `working_dir`. Every rule must be
     /// added; one that cannot be is an error naming its path. The second
-    /// jail refuses, as root, a working directory that is not root's: its
-    /// command holds no capability and could not write there.
+    /// jail refuses a working directory that would open the devices, and,
+    /// as root, a working or temporary directory its command could not
+    /// use: the command holds no capability, so it is held to file modes.
     pub fn ruleset(&self, working_dir: &Path) -> Result<Ruleset, String> {
         if self.second.is_some() {
-            sys::writable_without_capabilities(working_dir).map_err(|why| {
-                refuse(
-                    "the jail's command could not write its working directory",
+            if let Some(why) = opens_devices(working_dir) {
+                return Err(refuse(
+                    "the working directory would open the machine's devices",
                     why,
-                )
-            })?;
+                ));
+            }
+            for (what, dir) in std::iter::once(("working", working_dir))
+                .chain(self.tmp.as_deref().map(|tmp| ("temporary", tmp)))
+            {
+                sys::usable_without_capabilities(dir).map_err(|why| {
+                    refuse(
+                        &format!("the jail's command could not use its {what} directory"),
+                        why,
+                    )
+                })?;
+            }
         }
-        sys::ruleset(self.handled(), &self.rules(working_dir))
+        sys::ruleset(self.handled(), self.scoped(), &self.rules(working_dir))
             .map(|fd| Ruleset {
                 fd,
                 second: self.second,
@@ -391,9 +539,9 @@ pub struct Ruleset {
 
 /// Makes `command`, once spawned, restrict itself to `ruleset` just before
 /// `exec`: the child sets no-new-privileges and enforces the ruleset, and in
-/// the second jail drops its capabilities and, with the network closed,
-/// installs the filter. A failure of any step fails the spawn, so a command
-/// never runs unconfined.
+/// the second jail marks the descriptors it inherited close-on-exec, drops
+/// its capabilities and installs the call filter of its network. A failure
+/// of any step fails the spawn, so a command never runs unconfined.
 pub fn confine(command: &mut Command, ruleset: &Ruleset) {
     sys::confine(command, &ruleset.fd, ruleset.second)
 }
@@ -421,9 +569,14 @@ pub(crate) mod sys {
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
+    /// `struct landlock_ruleset_attr`: one field until version 4, which
+    /// added the network rights, and three from version 6, which added the
+    /// scopes. A kernel takes any shorter prefix of it.
     #[repr(C)]
     struct RulesetAttr {
         handled_access_fs: u64,
+        handled_access_net: u64,
+        scoped: u64,
     }
 
     #[repr(C, packed)]
@@ -459,16 +612,27 @@ pub(crate) mod sys {
     /// A ruleset holding `rules`, made in the parent so the child only
     /// restricts itself. Every rule must be added; one that cannot be is an
     /// error naming its path.
-    pub fn ruleset(handled: u64, rules: &[(PathBuf, u64)]) -> Result<OwnedFd, String> {
+    pub fn ruleset(handled: u64, scoped: u64, rules: &[(PathBuf, u64)]) -> Result<OwnedFd, String> {
         let attr = RulesetAttr {
             handled_access_fs: handled,
+            handled_access_net: 0,
+            scoped,
         };
-        // SAFETY: attr is a valid ruleset attribute of the size passed.
+        // A ruleset with no scope is the first field alone, as every
+        // Landlock takes it and as the first jail has always passed it; one
+        // with scopes is the whole attribute, which only a kernel that has
+        // scopes is given (`Jail::scoped`).
+        let size = if scoped == 0 {
+            std::mem::size_of::<u64>()
+        } else {
+            std::mem::size_of::<RulesetAttr>()
+        };
+        // SAFETY: attr is a valid ruleset attribute at least `size` long.
         let fd = unsafe {
             libc::syscall(
                 libc::SYS_landlock_create_ruleset,
                 &attr as *const RulesetAttr,
-                std::mem::size_of::<RulesetAttr>(),
+                size,
                 0u32,
             )
         };
@@ -538,6 +702,31 @@ pub(crate) mod sys {
         }
     }
 
+    /// `CLOSE_RANGE_CLOEXEC` of `linux/close_range.h` (Linux 5.11; Landlock
+    /// is 5.13, so a kernel that has a jail has this).
+    const CLOSE_RANGE_CLOEXEC: libc::c_uint = 1 << 2;
+
+    /// Runs in the child: marks every descriptor above the three standard
+    /// streams close-on-exec. Marked, not closed: the pipe the standard
+    /// library reports a failed `exec` through is among them and must live
+    /// until the `exec`.
+    fn close_inherited_at_exec() -> std::io::Result<()> {
+        // SAFETY: close_range with this flag only sets a flag on the
+        // caller's own descriptors.
+        let marked = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                3 as libc::c_uint,
+                libc::c_uint::MAX,
+                CLOSE_RANGE_CLOEXEC,
+            )
+        };
+        if marked != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Runs in the child between fork and exec: only system calls, no
     /// allocation. The order matters: the bounding set can be emptied only
     /// while CAP_SETPCAP is still held, and the filter goes in last so that
@@ -552,10 +741,12 @@ pub(crate) mod sys {
             return Err(std::io::Error::last_os_error());
         }
         if let Some(network) = second {
+            close_inherited_at_exec()?;
             drop_capabilities()?;
-            if network == Network::Closed {
-                refuse_sockets()?;
-            }
+            install(match network {
+                Network::Open => &OPEN_NETWORK,
+                Network::Closed => &CLOSED_NETWORK,
+            })?;
         }
         Ok(())
     }
@@ -572,23 +763,77 @@ pub(crate) mod sys {
         unsafe { libc::geteuid() == 0 || libc::getuid() == 0 }
     }
 
-    /// Root without capabilities is held to file modes like any user, so as
-    /// root the working directory has to be root's.
-    pub fn writable_without_capabilities(dir: &Path) -> Result<(), String> {
+    /// The groups this process acts as: the effective one and the
+    /// supplementary ones.
+    fn groups() -> Vec<u32> {
+        // SAFETY: getegid reads the caller's effective group id.
+        let mut all = vec![unsafe { libc::getegid() }];
+        // SAFETY: with a count of 0 getgroups writes nothing and returns
+        // how many there are.
+        let count = unsafe { libc::getgroups(0, std::ptr::null_mut()) };
+        if count > 0 {
+            let mut more = vec![0 as libc::gid_t; count as usize];
+            // SAFETY: more holds `count` group ids, the size passed.
+            let got = unsafe { libc::getgroups(count, more.as_mut_ptr()) };
+            if got > 0 {
+                all.extend(more.into_iter().take(got as usize));
+            }
+        }
+        all
+    }
+
+    /// Root without capabilities is held to file modes like any user. So as
+    /// root the directory has to be root's, with every right for its owner,
+    /// and every directory above it has to let root in by its own mode bits:
+    /// the owner's where root owns it, a group's where root is in it, the
+    /// others' elsewhere. A command that could not use its directory failed
+    /// with a bare "Permission denied" (HARDEN-1 review, gap 4).
+    pub fn usable_without_capabilities(dir: &Path) -> Result<(), String> {
         use std::os::unix::fs::MetadataExt;
         if !is_root() {
             return Ok(());
         }
-        let owner = std::fs::metadata(dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?
-            .uid();
-        if owner == 0 {
-            return Ok(());
+        const WAYS: &str = "run the harness as that directory's user, move the run under \
+                            directories root's own mode bits let it into, or give \
+                            --jail-v1-shell for the jail of 2026-12-23";
+        let real = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let found = std::fs::metadata(&real).map_err(|e| format!("{}: {e}", real.display()))?;
+        if found.uid() != 0 {
+            return Err(format!(
+                "{} belongs to uid {} and the harness runs as root, whose command holds no capability in this jail; {WAYS}",
+                dir.display(),
+                found.uid()
+            ));
         }
-        Err(format!(
-            "{} belongs to uid {owner} and the harness runs as root, whose command holds no capability in this jail; run the harness as that user, or give --jail-v1-shell for the jail of 2026-12-23",
-            dir.display()
-        ))
+        if found.mode() & 0o700 != 0o700 {
+            return Err(format!(
+                "{} has mode {:o}, which does not let its owner list, write and enter it, and the harness runs as root, whose command holds no capability in this jail; {WAYS}",
+                dir.display(),
+                found.mode() & 0o7777
+            ));
+        }
+        let groups = groups();
+        for above in real.ancestors().skip(1) {
+            let found =
+                std::fs::metadata(above).map_err(|e| format!("{}: {e}", above.display()))?;
+            let bits = if found.uid() == 0 {
+                found.mode() >> 6
+            } else if groups.contains(&found.gid()) {
+                found.mode() >> 3
+            } else {
+                found.mode()
+            };
+            if bits & 0o1 == 0 {
+                return Err(format!(
+                    "{} lies under {}, which root cannot enter by its mode bits alone (owner uid {}, mode {:o}), and the harness runs as root, whose command holds no capability in this jail; {WAYS}",
+                    dir.display(),
+                    above.display(),
+                    found.uid(),
+                    found.mode() & 0o7777
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// `struct __user_cap_header_struct` and `struct __user_cap_data_struct`
@@ -612,9 +857,39 @@ pub(crate) mod sys {
     /// One more than the highest capability number the two data words hold.
     const CAP_WORDS_END: libc::c_ulong = 64;
 
-    /// Only root gets capabilities back across `exec` (from the bounding
-    /// set), and emptying that set takes CAP_SETPCAP. A user that is not
-    /// root keeps none across `exec` once no-new-privileges is set.
+    /// Whether a root process can do what [`CAPABILITIES_DROPPED`] names:
+    /// `setpcap` is whether it holds CAP_SETPCAP, `bounding_empty` whether
+    /// its bounding set is empty already. Emptying the set takes CAP_SETPCAP,
+    /// and a set that is empty needs no emptying: a root process started
+    /// with every capability dropped can still make the second jail (second
+    /// review, JC-2; before, it was refused and sent to the first jail).
+    fn root_can_drop(setpcap: bool, bounding_empty: bool) -> bool {
+        setpcap || bounding_empty
+    }
+
+    /// Whether this process's bounding set holds no capability.
+    fn bounding_set_is_empty() -> bool {
+        for cap in 0..CAP_WORDS_END {
+            // SAFETY: prctl with these arguments reads the caller's bounding
+            // set only.
+            match unsafe { libc::prctl(libc::PR_CAPBSET_READ, cap, 0, 0, 0) } {
+                1 => return false,
+                0 => {}
+                _ => break, // past the kernel's last capability
+            }
+        }
+        true
+    }
+
+    /// Whether the child will be able to drop its capabilities. A user that
+    /// is not root holds none to drop. For root the child zeroes its three
+    /// sets, which needs no capability, and no-new-privileges (set first,
+    /// always) keeps `exec` from giving back what the process does not hold
+    /// (measured 2026-12-24, kernel 6.18: capabilities zeroed, bounding set
+    /// full, `exec` gives none). The bounding set is emptied as well, as a
+    /// second line that does not rest on no-new-privileges, and that takes
+    /// CAP_SETPCAP unless the set is empty already; a root process that
+    /// cannot empty it is refused here, before anything is started.
     pub fn can_drop_capabilities() -> Result<(), String> {
         if !is_root() {
             return Ok(());
@@ -639,9 +914,10 @@ pub(crate) mod sys {
         if got != 0 {
             return Err(format!("capget: {}", std::io::Error::last_os_error()));
         }
-        if data[0].effective & (1 << CAP_SETPCAP) == 0 {
+        let setpcap = data[0].effective & (1 << CAP_SETPCAP) != 0;
+        if !root_can_drop(setpcap, bounding_set_is_empty()) {
             return Err(
-                "the harness runs as root without CAP_SETPCAP, so it cannot empty the bounding set its command would get its capabilities back from"
+                "the harness runs as root without CAP_SETPCAP and with capabilities left in its bounding set, so its command could not empty that set"
                     .to_string(),
             );
         }
@@ -650,9 +926,10 @@ pub(crate) mod sys {
 
     /// Runs in the child: empties the bounding set, clears the ambient set
     /// and zeroes the three sets the child holds. As root a capability that
-    /// stays in the bounding set would come back at `exec`, so that fails
-    /// the spawn; a user that is not root may lack the right to drop it and
-    /// gets nothing from it.
+    /// cannot be taken out of the bounding set fails the spawn: the jail's
+    /// name says the set is empty ([`can_drop_capabilities`] refuses such a
+    /// process before). A user that is not root may lack the right to drop
+    /// it and gets nothing from it.
     fn drop_capabilities() -> std::io::Result<()> {
         for cap in 0..CAP_WORDS_END {
             // SAFETY: prctl with these arguments reads or shrinks the
@@ -702,27 +979,57 @@ pub(crate) mod sys {
 
     /// `AUDIT_ARCH_*` of `linux/audit.h` for the architecture this crate is
     /// built for: what a native call's `seccomp_data.arch` holds.
-    #[cfg(target_arch = "x86_64")]
+    /// Only where an argument's low word is where the filter reads it and a
+    /// call's number is the native table's own: little endian with 64-bit
+    /// pointers. Big-endian aarch64 shares AUDIT_ARCH_AARCH64 and would have
+    /// the filter read the high words (allowing what it names), and x32
+    /// shares x86_64's with numbers the filter fails (second review, JC-4).
+    #[cfg(all(
+        target_arch = "x86_64",
+        target_endian = "little",
+        target_pointer_width = "64"
+    ))]
     const NATIVE: Option<u32> = Some(0xC000_003E);
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(
+        target_arch = "aarch64",
+        target_endian = "little",
+        target_pointer_width = "64"
+    ))]
     const NATIVE: Option<u32> = Some(0xC000_00B7);
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(not(all(
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        target_endian = "little",
+        target_pointer_width = "64"
+    )))]
     const NATIVE: Option<u32> = None;
 
-    // `linux/bpf_common.h`: BPF_LD|BPF_W|BPF_ABS, BPF_JMP|BPF_JEQ|BPF_K,
-    // BPF_JMP|BPF_JGE|BPF_K, BPF_RET|BPF_K. `linux/seccomp.h`: the actions.
+    // `linux/bpf_common.h`: BPF_LD|BPF_W|BPF_ABS, BPF_ALU|BPF_AND|BPF_K,
+    // BPF_JMP|BPF_JEQ|BPF_K, BPF_JMP|BPF_JGE|BPF_K, BPF_JMP|BPF_JSET|BPF_K,
+    // BPF_RET|BPF_K. `linux/seccomp.h`: the actions.
     const LOAD: u16 = 0x20;
+    const AND: u16 = 0x54;
     const JEQ: u16 = 0x15;
     const JGE: u16 = 0x35;
+    const JSET: u16 = 0x45;
     const RET: u16 = 0x06;
     const KILL_PROCESS: u32 = 0x8000_0000;
     const ERRNO: u32 = 0x0005_0000;
     const ALLOW: u32 = 0x7fff_0000;
-    /// Offsets in `struct seccomp_data`.
+    /// Offsets in `struct seccomp_data`: the number, the table, and the low
+    /// words of the first two arguments (both architectures are little
+    /// endian, and each argument is 64 bits from offset 16).
     const NR: u32 = 0;
     const ARCH: u32 = 4;
+    const ARG0: u32 = 16;
+    const ARG1: u32 = 24;
     /// `__X32_SYSCALL_BIT`: x32 calls share x86_64's `arch` and set this bit.
     const OUTSIDE_TABLE: u32 = 0x4000_0000;
+    /// `CLONE_NEWUSER` of `linux/sched.h`: in the flags of `unshare` and of
+    /// `clone`, whose first argument they are on both architectures.
+    const CLONE_NEWUSER: u32 = 0x1000_0000;
+    /// `SOCK_TYPE_MASK` of `linux/net.h`: the type of a socket without the
+    /// flags (`SOCK_CLOEXEC`, `SOCK_NONBLOCK`) carried beside it.
+    const SOCK_TYPE_MASK: u32 = 0xf;
 
     const fn stmt(code: u16, k: u32) -> libc::sock_filter {
         libc::sock_filter {
@@ -737,12 +1044,22 @@ pub(crate) mod sys {
         libc::sock_filter { code, jt, jf, k }
     }
 
-    /// The filter of a closed network. A call of another architecture's
-    /// table ends the process: its numbers mean other calls, so no rule on
-    /// numbers holds for it. A number outside the native table fails as an
-    /// unknown call. `socket` and `io_uring_setup` fail with the error their
-    /// manual pages give for a refused call. Everything else is allowed.
-    static NO_SOCKETS: [libc::sock_filter; 11] = [
+    const fn errno(e: libc::c_int) -> libc::sock_filter {
+        stmt(RET, ERRNO | e as u32)
+    }
+
+    const fn call(nr: libc::c_long, jt: u8, jf: u8) -> libc::sock_filter {
+        jump(JEQ, nr as u32, jt, jf)
+    }
+
+    /// What both filters start with, instructions 0 to 12. A call of
+    /// another architecture's table ends the process: its numbers mean other
+    /// calls, so no rule on numbers holds for it. A number outside the
+    /// native table fails as an unknown call. `clone3` fails as an unknown
+    /// call too: its flags are behind a pointer a filter cannot follow, and
+    /// a C library that gets ENOSYS falls back to `clone`. The three keyring
+    /// calls and `setns` fail with EPERM.
+    const HEAD: [libc::sock_filter; 13] = [
         stmt(LOAD, ARCH),
         jump(
             JEQ,
@@ -756,21 +1073,87 @@ pub(crate) mod sys {
         stmt(RET, KILL_PROCESS),
         stmt(LOAD, NR),
         jump(JGE, OUTSIDE_TABLE, 0, 1),
-        stmt(RET, ERRNO | libc::ENOSYS as u32),
-        jump(JEQ, libc::SYS_socket as u32, 0, 1),
-        stmt(RET, ERRNO | libc::EACCES as u32),
-        jump(JEQ, libc::SYS_io_uring_setup as u32, 0, 1),
-        stmt(RET, ERRNO | libc::EPERM as u32),
+        errno(libc::ENOSYS),
+        call(libc::SYS_clone3, 0, 1),
+        errno(libc::ENOSYS),
+        call(libc::SYS_add_key, 3, 0),
+        call(libc::SYS_request_key, 2, 0),
+        call(libc::SYS_keyctl, 1, 0),
+        call(libc::SYS_setns, 0, 1),
+        errno(libc::EPERM),
+    ];
+
+    /// What both filters end with, six instructions: `unshare` and `clone`
+    /// fail with EPERM when their flags ask for a new user namespace, and
+    /// everything that reached here is allowed. It comes last because it
+    /// replaces the number in the accumulator with the flags.
+    const TAIL: [libc::sock_filter; 6] = [
+        call(libc::SYS_unshare, 1, 0),
+        call(libc::SYS_clone, 0, 3),
+        stmt(LOAD, ARG0),
+        jump(JSET, CLONE_NEWUSER, 0, 1),
+        errno(libc::EPERM),
         stmt(RET, ALLOW),
     ];
 
-    /// Whether this machine can hold a closed network: the filter's
+    /// What a closed network puts between the two, twelve instructions:
+    /// `socket` and `io_uring_setup` fail with the error their manual pages
+    /// give for a refused call, and `socketpair` is allowed for stream and
+    /// sequenced-packet pairs of the Unix family only (jumping to the tail's
+    /// last instruction) and fails with EACCES for any other family or type.
+    /// The family is read because the kernel makes both sockets before it
+    /// asks the family whether it pairs: without the check a closed network
+    /// still reached every family's own code, and a family that does pair
+    /// (TIPC) gave a pair (second review, JC-3).
+    const SOCKETS: [libc::sock_filter; 12] = [
+        call(libc::SYS_socket, 0, 1),
+        errno(libc::EACCES),
+        call(libc::SYS_io_uring_setup, 0, 1),
+        errno(libc::EPERM),
+        call(libc::SYS_socketpair, 0, 7),
+        stmt(LOAD, ARG0),
+        jump(JEQ, libc::AF_UNIX as u32, 0, 4),
+        stmt(LOAD, ARG1),
+        stmt(AND, SOCK_TYPE_MASK),
+        jump(JEQ, libc::SOCK_STREAM as u32, 7, 0),
+        jump(JEQ, libc::SOCK_SEQPACKET as u32, 6, 0),
+        errno(libc::EACCES),
+    ];
+
+    const fn joined<const N: usize>(parts: [&[libc::sock_filter]; 3]) -> [libc::sock_filter; N] {
+        let mut all = [stmt(RET, KILL_PROCESS); N];
+        let (mut at, mut part) = (0, 0);
+        while part < parts.len() {
+            let mut i = 0;
+            while i < parts[part].len() {
+                all[at] = parts[part][i];
+                at += 1;
+                i += 1;
+            }
+            part += 1;
+        }
+        assert!(at == N, "the parts do not fill the filter");
+        all
+    }
+
+    /// The filter of the second jail with the network open.
+    static OPEN_NETWORK: [libc::sock_filter; 19] = joined([&HEAD, &[], &TAIL]);
+    /// The filter of the second jail with the network closed.
+    static CLOSED_NETWORK: [libc::sock_filter; 31] = joined([&HEAD, &SOCKETS, &TAIL]);
+
+    /// Whether this machine can hold the second jail's filter: its
     /// architecture and the two actions it uses.
-    pub fn can_refuse_sockets() -> Result<(), String> {
+    pub fn can_filter() -> Result<(), String> {
         if NATIVE.is_none() {
             return Err(format!(
-                "the socket filter is written for x86_64 and aarch64; this is {}",
-                std::env::consts::ARCH
+                "the call filter is written for little-endian 64-bit x86_64 and aarch64; \
+                 this is {}{}",
+                std::env::consts::ARCH,
+                if cfg!(target_endian = "big") {
+                    ", big-endian"
+                } else {
+                    ""
+                }
             ));
         }
         for action in [KILL_PROCESS, ERRNO] {
@@ -793,12 +1176,12 @@ pub(crate) mod sys {
         Ok(())
     }
 
-    /// Runs in the child: installs [`NO_SOCKETS`]. No-new-privileges is set
+    /// Runs in the child: installs `filter`. No-new-privileges is set
     /// already, which an unprivileged process needs to install a filter.
-    fn refuse_sockets() -> std::io::Result<()> {
+    fn install(filter: &'static [libc::sock_filter]) -> std::io::Result<()> {
         let program = libc::sock_fprog {
-            len: NO_SOCKETS.len() as libc::c_ushort,
-            filter: NO_SOCKETS.as_ptr() as *mut libc::sock_filter,
+            len: filter.len() as libc::c_ushort,
+            filter: filter.as_ptr() as *mut libc::sock_filter,
         };
         // SAFETY: program names a static filter of the stated length, which
         // the kernel copies and does not write.
@@ -820,61 +1203,235 @@ pub(crate) mod sys {
     mod tests {
         use super::*;
 
-        /// The filter's answer to a call of table `arch` and number `nr`,
-        /// by the meaning `linux/filter.h` gives the four instructions it
-        /// uses. A step past the last instruction is a fault of the filter
-        /// and panics here; the kernel would refuse to load it.
-        fn answer(arch: u32, nr: u32) -> u32 {
+        /// `filter`'s answer to a call of table `arch`, number `nr` and
+        /// first two arguments `args`, by the meaning `linux/filter.h` gives
+        /// the six instructions it uses. A step past the last instruction is
+        /// a fault of the filter and panics here; the kernel would refuse to
+        /// load it.
+        fn answer(filter: &[libc::sock_filter], arch: u32, nr: u32, args: [u32; 2]) -> u32 {
             let (mut at, mut a) = (0usize, 0u32);
             loop {
-                let i = NO_SOCKETS[at];
+                let i = filter[at];
                 at += 1;
                 match (i.code, i.k) {
                     (LOAD, NR) => a = nr,
                     (LOAD, ARCH) => a = arch,
+                    (LOAD, ARG0) => a = args[0],
+                    (LOAD, ARG1) => a = args[1],
+                    (AND, k) => a &= k,
                     (JEQ, k) => at += usize::from(if a == k { i.jt } else { i.jf }),
                     (JGE, k) => at += usize::from(if a >= k { i.jt } else { i.jf }),
+                    (JSET, k) => at += usize::from(if a & k != 0 { i.jt } else { i.jf }),
                     (RET, k) => return k,
                     other => panic!("an instruction the filter should not hold: {other:?}"),
                 }
             }
         }
 
-        /// Every branch of the filter, the one this kernel cannot show too:
-        /// it is built without x32, so a number past the table fails there
-        /// with or without the filter (`tests/second.rs` runs the rest
+        const fn refused(e: i32) -> u32 {
+            ERRNO | e as u32
+        }
+
+        /// Second review, JC-2: a root process is refused only when it can
+        /// neither empty its bounding set nor has it empty already.
+        #[test]
+        fn root_is_refused_only_when_a_capability_would_stay_in_the_bounding_set() {
+            assert!(root_can_drop(true, false));
+            assert!(root_can_drop(true, true));
+            assert!(root_can_drop(false, true));
+            assert!(!root_can_drop(false, false));
+            // This process: what the kernel says of its own set agrees with
+            // the status file.
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let bounding = status
+                .lines()
+                .find_map(|l| l.strip_prefix("CapBnd:"))
+                .map(|hex| u64::from_str_radix(hex.trim(), 16).unwrap())
+                .unwrap();
+            assert_eq!(bounding_set_is_empty(), bounding == 0);
+        }
+
+        /// Every branch of both filters, the ones this kernel cannot show
+        /// too: it is built without x32, so a number past the table fails
+        /// there with or without a filter (`tests/second.rs` runs the rest
         /// against the kernel).
         #[test]
-        fn the_filter_refuses_two_calls_ends_another_table_and_allows_the_rest() {
-            let Some(native) = NATIVE else { return };
-            let errno = |e: i32| ERRNO | e as u32;
-            let (socket, uring) = (libc::SYS_socket as u32, libc::SYS_io_uring_setup as u32);
-            assert_eq!(answer(native, socket), errno(libc::EACCES));
-            assert_eq!(answer(native, uring), errno(libc::EPERM));
-            for nr in [
-                OUTSIDE_TABLE,
-                OUTSIDE_TABLE | socket,
-                OUTSIDE_TABLE | uring,
-                u32::MAX,
+        fn the_filters_refuse_what_they_name_end_another_table_and_allow_the_rest() {
+            let Some(native) = NATIVE else {
+                eprintln!(
+                    "NOT CHECKED (machine): there is no call filter for this architecture \
+                     ({}), so none of its branches was read.",
+                    std::env::consts::ARCH
+                );
+                return;
+            };
+            let nr = |n: libc::c_long| n as u32;
+            let (socket, uring, pair) = (
+                nr(libc::SYS_socket),
+                nr(libc::SYS_io_uring_setup),
+                nr(libc::SYS_socketpair),
+            );
+            let (unshare, clone, clone3) = (
+                nr(libc::SYS_unshare),
+                nr(libc::SYS_clone),
+                nr(libc::SYS_clone3),
+            );
+            let keys = [
+                nr(libc::SYS_add_key),
+                nr(libc::SYS_request_key),
+                nr(libc::SYS_keyctl),
+            ];
+            let setns = nr(libc::SYS_setns);
+            // The flags of a thread and of a fork, as glibc passes them:
+            // neither asks for a user namespace.
+            let (thread, fork) = (0x003d_0f00u32, 0x0120_0011u32);
+            let (cloexec, nonblock) = (0x8_0000u32, 0x800u32);
+            for (name, filter, closed) in [
+                ("open", &OPEN_NETWORK[..], false),
+                ("closed", &CLOSED_NETWORK[..], true),
             ] {
-                assert_eq!(answer(native, nr), errno(libc::ENOSYS), "{nr:#x}");
-            }
-            // AUDIT_ARCH_I386, where 359 is socket and 102 socketcall, and
-            // two words that are no table at all.
-            for arch in [0x4000_0003, 0, native ^ 1] {
-                for nr in [0, 102, 359, socket, uring, OUTSIDE_TABLE] {
-                    assert_eq!(answer(arch, nr), KILL_PROCESS, "{arch:#x} {nr}");
+                let ask = |n: u32, args: [u32; 2]| answer(filter, native, n, args);
+                // Both networks: user namespaces, clone3, setns and the
+                // keyrings.
+                for flags in [CLONE_NEWUSER, CLONE_NEWUSER | 0x11, u32::MAX] {
+                    for call in [unshare, clone] {
+                        assert_eq!(ask(call, [flags, 0]), refused(libc::EPERM), "{name} {call}");
+                    }
+                }
+                for flags in [
+                    0,
+                    thread,
+                    fork,
+                    !CLONE_NEWUSER,
+                    0x4000_0000, /* NEWNET */
+                ] {
+                    for call in [unshare, clone] {
+                        assert_eq!(ask(call, [flags, 0]), ALLOW, "{name} {call} {flags:#x}");
+                    }
+                }
+                // The second argument is not the flags.
+                assert_eq!(ask(clone, [fork, CLONE_NEWUSER]), ALLOW, "{name}");
+                for args in [[0, 0], [CLONE_NEWUSER, 0], [u32::MAX; 2]] {
+                    assert_eq!(ask(clone3, args), refused(libc::ENOSYS), "{name}");
+                    for key in keys {
+                        assert_eq!(ask(key, args), refused(libc::EPERM), "{name} {key}");
+                    }
+                    // Whatever kind of namespace its second argument names
+                    // (0 is any kind).
+                    assert_eq!(ask(setns, args), refused(libc::EPERM), "{name} setns");
+                }
+                // The network.
+                let stream = libc::SOCK_STREAM as u32;
+                let packets = libc::SOCK_SEQPACKET as u32;
+                let datagram = libc::SOCK_DGRAM as u32;
+                if closed {
+                    for args in [[0, 0], [1, stream], [u32::MAX; 2]] {
+                        assert_eq!(ask(socket, args), refused(libc::EACCES), "{name}");
+                        assert_eq!(ask(uring, args), refused(libc::EPERM), "{name}");
+                    }
+                    let unix = libc::AF_UNIX as u32;
+                    for kind in [stream, packets] {
+                        for flags in [0, cloexec, nonblock, cloexec | nonblock] {
+                            assert_eq!(ask(pair, [unix, kind | flags]), ALLOW, "{name} {kind}");
+                            // No other family pairs, whatever the type:
+                            // none (0), IPv4 (2), netlink (16), TIPC (30),
+                            // VSOCK (40) and a number that names none.
+                            for family in [0, 2, 16, 30, 40, u32::MAX] {
+                                assert_eq!(
+                                    ask(pair, [family, kind | flags]),
+                                    refused(libc::EACCES),
+                                    "{name} family {family} {kind}"
+                                );
+                            }
+                        }
+                    }
+                    // Datagram, raw (3), reliable datagram (4), packet (10)
+                    // and no type at all, with and without the flags, in
+                    // the Unix family and in another.
+                    for kind in [datagram, 3, 4, 10, 0, 6, 15] {
+                        for flags in [0, cloexec, nonblock] {
+                            for family in [unix, 2] {
+                                assert_eq!(
+                                    ask(pair, [family, kind | flags]),
+                                    refused(libc::EACCES),
+                                    "{name} {family} {kind}"
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    for call in [socket, uring, pair] {
+                        for args in [[0, 0], [1, datagram], [u32::MAX; 2]] {
+                            assert_eq!(ask(call, args), ALLOW, "{name} {call}");
+                        }
+                    }
+                }
+                // Numbers outside the table, whatever they would name.
+                for n in [
+                    OUTSIDE_TABLE,
+                    OUTSIDE_TABLE | socket,
+                    OUTSIDE_TABLE | unshare,
+                    OUTSIDE_TABLE | keys[2],
+                    u32::MAX,
+                ] {
+                    assert_eq!(ask(n, [0, 0]), refused(libc::ENOSYS), "{name} {n:#x}");
+                }
+                // AUDIT_ARCH_I386, where 359 is socket, 102 socketcall and
+                // 310 unshare, and two words that are no table at all.
+                for arch in [0x4000_0003, 0, native ^ 1] {
+                    for n in [0, 102, 310, 359, socket, unshare, clone3, OUTSIDE_TABLE] {
+                        for args in [[0, 0], [CLONE_NEWUSER, datagram]] {
+                            assert_eq!(
+                                answer(filter, arch, n, args),
+                                KILL_PROCESS,
+                                "{name} {arch:#x} {n}"
+                            );
+                        }
+                    }
+                }
+                // Every other number of the table is allowed, whatever its
+                // arguments: nothing else is read.
+                let named = [
+                    socket, uring, pair, unshare, clone, clone3, keys[0], keys[1], keys[2], setns,
+                ];
+                for n in (0..4096).filter(|n| !named.contains(n)) {
+                    for args in [[0, 0], [CLONE_NEWUSER, datagram], [u32::MAX; 2]] {
+                        assert_eq!(ask(n, args), ALLOW, "{name} {n}");
+                    }
+                }
+                for n in [
+                    libc::SYS_connect,
+                    libc::SYS_io_uring_enter,
+                    libc::SYS_pidfd_open,
+                ] {
+                    assert_eq!(ask(nr(n), [CLONE_NEWUSER, datagram]), ALLOW, "{name} {n}");
                 }
             }
-            for nr in (0..OUTSIDE_TABLE.min(4096)).filter(|n| *n != socket && *n != uring) {
-                assert_eq!(answer(native, nr), ALLOW, "{nr}");
-            }
-            for nr in [
-                libc::SYS_socketpair,
-                libc::SYS_connect,
-                libc::SYS_io_uring_enter,
-            ] {
-                assert_eq!(answer(native, nr as u32), ALLOW, "{nr}");
+        }
+
+        /// The jump of every instruction lands inside its filter and no
+        /// path runs off its end, for any accumulator: the shape the kernel
+        /// checks before it takes a filter.
+        #[test]
+        fn every_jump_of_both_filters_lands_inside_and_every_path_returns() {
+            for filter in [&OPEN_NETWORK[..], &CLOSED_NETWORK[..]] {
+                let last = filter.len() - 1;
+                assert_eq!((filter[last].code, filter[last].k), (RET, ALLOW));
+                for (at, i) in filter.iter().enumerate() {
+                    match i.code {
+                        JEQ | JGE | JSET => {
+                            for hop in [i.jt, i.jf] {
+                                assert!(at + 1 + usize::from(hop) <= last, "instruction {at}");
+                            }
+                        }
+                        RET => {}
+                        LOAD | AND => assert!(at < last, "instruction {at} falls off the end"),
+                        other => panic!("instruction {at}: code {other:#x}"),
+                    }
+                    if i.code == LOAD {
+                        assert!([NR, ARCH, ARG0, ARG1].contains(&i.k), "instruction {at}");
+                    }
+                }
             }
         }
     }
@@ -889,7 +1446,7 @@ pub(crate) mod sys {
     #[derive(Debug)]
     pub enum Fd {}
 
-    pub fn ruleset(_handled: u64, _rules: &[(PathBuf, u64)]) -> Result<Fd, String> {
+    pub fn ruleset(_handled: u64, _scoped: u64, _rules: &[(PathBuf, u64)]) -> Result<Fd, String> {
         abi().map(|_| unreachable!("abi() refuses off Linux"))
     }
 
@@ -908,7 +1465,7 @@ pub(crate) mod sys {
         false
     }
 
-    pub fn writable_without_capabilities(_dir: &Path) -> Result<(), String> {
+    pub fn usable_without_capabilities(_dir: &Path) -> Result<(), String> {
         abi().map(|_| ())
     }
 
@@ -916,7 +1473,7 @@ pub(crate) mod sys {
         abi().map(|_| ())
     }
 
-    pub fn can_refuse_sockets() -> Result<(), String> {
+    pub fn can_filter() -> Result<(), String> {
         abi().map(|_| ())
     }
 }

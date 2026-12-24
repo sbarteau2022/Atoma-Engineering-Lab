@@ -349,17 +349,11 @@ impl Record {
     /// Opens a new record in `dir` (created if absent; refused if it holds
     /// anything) and writes the header line.
     pub fn create(dir: &Path, cfg: &RelayConfig) -> Result<Record, String> {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        if entries.next().is_some() {
-            return Err(format!(
-                "{}: not empty; a record is written to a new or empty directory",
-                dir.display()
-            ));
-        }
         // Packet HARDEN-1: the record holds every request and answer whole;
-        // no other account of the machine enters its directory.
-        crate::private::keep(dir)?;
+        // no other account of the machine enters its directory. It is this
+        // account's own, made closed or closed before anything is written,
+        // and empty once closed.
+        crate::private::keep_empty(dir)?;
         std::fs::create_dir(dir.join("exchanges"))
             .map_err(|e| format!("{}: {e}", dir.display()))?;
         let mode = match &cfg.mode {
@@ -1252,6 +1246,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let (made, found) = (base.join("made"), base.join("found"));
         std::fs::create_dir_all(&found).unwrap();
+        // The base folder is closed whatever the umask is (third review,
+        // finding R3-5): under umask 000 it is made writable by every
+        // account, and the rule on the directories above a record refuses
+        // that, which is not what this test is about.
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::set_permissions(&found, std::fs::Permissions::from_mode(0o755)).unwrap();
         for dir in [&made, &found] {
             let cfg = RelayConfig {

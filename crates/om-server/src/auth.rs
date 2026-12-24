@@ -594,16 +594,23 @@ impl Spare {
         let since = self
             .at
             .map_or(0, |at| now.saturating_duration_since(at).as_millis());
-        let gained = u64::try_from(since)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(u64::from(self.rate.per_second));
+        let since = u64::try_from(since).unwrap_or(u64::MAX);
+        let gained = since.saturating_mul(u64::from(self.rate.per_second));
         let full = u64::from(self.rate.burst) * 1000;
         self.milli = self.milli.saturating_add(gained).min(full);
-        // The clock moves on only when it is read forward, so a `now` behind
-        // the last one gains nothing and loses nothing.
-        if self.at.is_none_or(|at| now > at) {
-            self.at = Some(now);
-        }
+        // The clock moves on by the whole milliseconds that were counted and
+        // no further, so the part of a millisecond a call did not count is
+        // counted by a later one. Moving it to `now` dropped that part at
+        // every call, and callers asking more than a thousand times a second
+        // then gained nothing at all: the log stopped at the burst for as
+        // long as the flood ran (HARDEN-1 review, SE-1). A `now` behind the
+        // last one counts no time, so it gains nothing and loses nothing.
+        self.at = Some(match self.at {
+            None => now,
+            Some(at) => at
+                .checked_add(std::time::Duration::from_millis(since))
+                .unwrap_or(now),
+        });
         if self.milli < 1000 {
             return false;
         }
@@ -684,9 +691,99 @@ pub fn head_path(log: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The log's name without what makes its last part ambiguous: a trailing
+/// separator, or a trailing `.`. This is the name the shared rule opens
+/// ([`om_jail::private::append_own`]), so the gate looks at, opens and keeps
+/// one and the same name (third review, finding R3-1). `auth-verify` takes
+/// the name it is given the same way, so the log a server wrote for
+/// `--auth-log FILE/` is checked under the name it was started with (fourth
+/// review, finding S4-5).
+pub fn plain_name(log: &Path) -> PathBuf {
+    log.components().collect()
+}
+
+fn not_empty(log: &Path) -> OmError {
+    refused(format_args!(
+        "{}: the file is not empty; a log is written once",
+        log.display()
+    ))
+}
+
+/// The refusal of a log file other accounts have a right on. `what` says
+/// what was seen and when.
+fn stood_open(log: &Path, what: impl fmt::Display) -> OmError {
+    refused(format_args!(
+        "{}: {what}; an account that opened it before this start would read every decision \
+         written to it; remove it and the gate makes it closed (mode 0600), or name a file \
+         that is not there",
+        log.display()
+    ))
+}
+
+/// Second review, findings SP-3 and SP-4. Looks at what stands at the log's
+/// name before the file is opened, so that a refusal changes nothing. An
+/// earlier log (a file that is not empty) is refused with its mode as it
+/// was. Without this look the open came first, and the open sets mode 0600
+/// on a file others have a right on, so a refused log was left changed. An
+/// empty file of this account's that others have a right on is refused
+/// too, not closed and taken: a mode closes a file only to those who open
+/// it afterwards, so an account that opened it earlier would read all that
+/// is written, and nothing would say so. What is not a regular file, and a
+/// file of another account, are left to [`om_jail::private::append_own`],
+/// which refuses them unchanged.
+fn log_name_is_free(log: &Path) -> Result<(), OmError> {
+    let Ok(named) = std::fs::symlink_metadata(log) else {
+        // Nothing stands there and the log is made closed, or the open
+        // says what is wrong with the name.
+        return Ok(());
+    };
+    if !named.is_file() {
+        return Ok(());
+    }
+    if named.len() != 0 {
+        return Err(not_empty(log));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mode = named.mode() & 0o7777;
+        if mode & 0o077 != 0 && om_jail::private::user() == Some(named.uid()) {
+            return Err(stood_open(
+                log,
+                format_args!("the file can be read or written by other accounts (mode {mode:04o})"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Opens the log as this account's own file ([`om_jail::private::append_own`]:
+/// no link, no device, no second name, no file of another account) and
+/// refuses one that rule had to close (second review, finding SP-4).
+/// [`log_name_is_free`] refuses such a file before it is touched, so this
+/// answer means the name changed between that look and the open. The
+/// refusal says the file's mode is 0600 now, and that is true whenever it
+/// is said: the shared rule reads the mode again after it set it and
+/// answers `Kept::Closed` only for a file that shows no right for other
+/// accounts (third review, finding R3-9).
+fn open_own_log(log: &Path) -> Result<File, OmError> {
+    use om_jail::private::Kept;
+    match om_jail::private::append_own(log).map_err(refused)? {
+        (file, Kept::Made | Kept::Stood) => Ok(file),
+        (_, Kept::Closed) => Err(stood_open(
+            log,
+            "the file could be read or written by other accounts when the gate opened it (its \
+             mode is 0600 now)",
+        )),
+    }
+}
+
 impl Gate {
-    /// `log` must not exist or must be empty, and no head may stand beside
-    /// it. The header is written and synced before this returns. Refusals are
+    /// `log` must not exist, or must be an empty file of this account's
+    /// that no other account has a right on (mode 0600), and nothing may
+    /// stand at the name of its head. A separator after the name is not
+    /// part of it: `FILE/` is the log `FILE` (third review, finding R3-1).
+    /// The header is written and synced before this returns. Refusals are
     /// recorded at [`RefusalRate::STATED`].
     pub fn open(policy: EdgePolicy, log: &Path) -> Result<Gate, OmError> {
         Gate::open_at_rate(policy, log, RefusalRate::STATED)
@@ -704,47 +801,69 @@ impl Gate {
                 "the rate at which refusals are recorded may not be zero",
             ));
         }
+        // Third review, finding R3-1. The name is taken once, the way the
+        // shared rule takes it ([`om_jail::private::append_own`] opens the
+        // name without a trailing separator), and that one name is the
+        // head's, the one looked at, the one opened and the one the gate
+        // keeps. With the name as given, `FILE/` passed both looks below
+        // (the system answers that `FILE` is not a directory), the open then
+        // changed the mode of a file the looks would have refused, and the
+        // head of a new log was looked for at `FILE/.head`.
+        let log = &plain_name(log);
         let say =
             |what: &str, e: std::io::Error| refused(format_args!("{}: {what}: {e}", log.display()));
-        if head_path(log).exists() {
-            return Err(refused(format_args!(
-                "{}: the head of an earlier log stands there; a log is written once",
-                head_path(log).display()
-            )));
-        }
-        let mut options = OpenOptions::new();
-        options.append(true).create(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        // A log is a file of its own on a disk. A link would put the record
-        // where its name does not say, and a device (/dev/null) takes every
-        // frame and keeps none while the gate goes on admitting.
-        if let Ok(named) = std::fs::symlink_metadata(log) {
-            if !named.is_file() {
+        // Second review, finding SP-5. The head is made as a new file at
+        // shutdown, so anything at its name stops the start, looked at
+        // without following a link: a link that points nowhere would let
+        // the server serve its whole run and end with a log that has no
+        // head. A name that cannot be looked at stops it too (third review,
+        // R3-1): every error but "nothing is there" passed before, and a
+        // name the system does not take (too long with `.head` added) ended
+        // the run in the same way.
+        let head = head_path(log);
+        match std::fs::symlink_metadata(&head) {
+            Ok(found) if found.is_file() => {
                 return Err(refused(format_args!(
-                    "{}: not a regular file (a link, a directory or a device); the log is a \
-                     file of its own",
-                    log.display()
+                    "{}: the head of an earlier log stands there; a log is written once",
+                    head.display()
+                )));
+            }
+            Ok(_) => {
+                return Err(refused(format_args!(
+                    "{}: a link, or something else that is not a file, stands at the name \
+                     of this log's head, which is written as a new file at shutdown; remove \
+                     it or name another log",
+                    head.display()
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(refused(format_args!(
+                    "{}: cannot look at the name of this log's head, which is written as a \
+                     new file at shutdown ({e}); name a log whose head can be written beside it",
+                    head.display()
                 )));
             }
         }
-        let mut file = options
-            .open(log)
-            .map_err(|e| say("cannot open the log", e))?;
+        // A log is a file of its own on a disk, and this account's own. A
+        // link would put the record where its name does not say; a device
+        // (/dev/null) takes every frame and keeps none while the gate goes
+        // on admitting; and a file another account made ready at the name
+        // stays that account's to read and rewrite (HARDEN-1 review, SE-4).
+        // One rule, shared with the harness, refuses the three. Every
+        // refusal that can be decided from the name comes first and
+        // changes nothing (second review, SP-3 and SP-4): an earlier log
+        // keeps its mode and its bytes, and an empty file that stood open
+        // to other accounts is refused as it stands, not closed and taken.
+        // The length is read again on the open file, which is the one that
+        // is written.
+        log_name_is_free(log)?;
+        let mut file = open_own_log(log)?;
         let there = file
             .metadata()
             .map_err(|e| say("cannot read the log's size", e))?;
-        if !there.is_file() {
-            return Err(refused(format_args!(
-                "{}: not a regular file; the log is a file of its own",
-                log.display()
-            )));
-        }
         if there.len() != 0 {
-            return Err(refused(format_args!(
-                "{}: the file is not empty; a log is written once",
-                log.display()
-            )));
+            return Err(not_empty(log));
         }
         let header = log_header();
         file.write_all(&header)
@@ -777,6 +896,15 @@ impl Gate {
 
     pub fn policy(&self) -> &EdgePolicy {
         &self.policy
+    }
+
+    /// The name of the log this gate writes: the name it was opened with,
+    /// made plain ([`plain_name`]). The head is written beside this name at
+    /// shutdown, and the server's start line prints it (fourth review,
+    /// finding S4-5): the line was built from the flag and said `FILE/`
+    /// where the gate wrote `FILE` and `FILE.head`.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn policy_digest(&self) -> Digest32 {
@@ -1587,11 +1715,289 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let stale = Gate::open(EdgePolicy::open(), &path).unwrap_err();
         assert!(stale.to_string().contains("earlier log"), "{stale}");
-        // An empty file is taken.
+        // An empty file no other account has a right on is taken (one that
+        // stood open is refused: `auth_log_is_refused_as_it_stands`).
         let empty = dir.0.join("empty.log");
         File::create(&empty).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&empty, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         assert!(Gate::open(EdgePolicy::open(), &empty).is_ok());
         assert!(Gate::open(EdgePolicy::open(), &dir.0).is_err());
+    }
+
+    /// Second review, finding SP-5. Anything at the name of the log's head
+    /// stops the start, a link that points nowhere too: the head is made as
+    /// a new file at shutdown, and a link there let the server serve its
+    /// whole run and end with no head. Control: with the link gone the same
+    /// log opens.
+    #[cfg(unix)]
+    #[test]
+    fn auth_log_head_name_holds_nothing_at_the_start_not_even_a_link_to_nowhere() {
+        let dir = Dir::new("head-link");
+        let path = dir.0.join("auth.log");
+        let head = head_path(&path);
+        let kept = dir.0.join("kept");
+        std::fs::write(&kept, b"kept\n").unwrap();
+        for target in [dir.0.join("nowhere"), kept.clone()] {
+            std::os::unix::fs::symlink(&target, &head).unwrap();
+            let e = Gate::open(token_policy(), &path).unwrap_err().to_string();
+            assert!(
+                e.contains("auth.log.head: a link") && e.contains("remove it or name another log"),
+                "{e}"
+            );
+            // Refused before the log was made, and nothing was written
+            // through the link.
+            assert!(
+                std::fs::symlink_metadata(&path).is_err(),
+                "the log was made"
+            );
+            assert!(std::fs::symlink_metadata(dir.0.join("nowhere")).is_err());
+            assert_eq!(std::fs::read(&kept).unwrap(), b"kept\n");
+            std::fs::remove_file(&head).unwrap();
+        }
+        let gate = Gate::open(token_policy(), &path).unwrap();
+        gate.finish().unwrap();
+        assert!(std::fs::symlink_metadata(&head).unwrap().is_file());
+    }
+
+    /// Second review, findings SP-3 and SP-4. A log that is refused is
+    /// refused as it stands: an earlier log keeps the mode its operator
+    /// gave it (a group's read for a log shipper) and its bytes, and an
+    /// empty file that other accounts can read is not closed and taken,
+    /// because whoever opened it before the start would go on reading it.
+    /// Control: an empty file closed to others is taken, and a name nothing
+    /// stands at is made closed.
+    #[cfg(unix)]
+    #[test]
+    fn auth_log_is_refused_as_it_stands() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Dir::new("as-it-stands");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let with_mode = |name: &str, bytes: &[u8], mode: u32| {
+            let path = dir.0.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        // (a) An earlier log, readable by its group.
+        let earlier = with_mode("earlier.log", b"an earlier log\n", 0o640);
+        let e = Gate::open(token_policy(), &earlier)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not empty; a log is written once"), "{e}");
+        assert_eq!(mode(&earlier), 0o640);
+        assert_eq!(std::fs::read(&earlier).unwrap(), b"an earlier log\n");
+        // (b) An empty file made ready beforehand, readable by everyone.
+        for open in [0o644, 0o660, 0o604] {
+            let ready = with_mode(&format!("ready-{open:o}.log"), b"", open);
+            let e = Gate::open(token_policy(), &ready).unwrap_err().to_string();
+            assert!(
+                e.contains(&format!(
+                    "the file can be read or written by other accounts (mode {open:04o})"
+                )) && e.contains("would read every decision written to it")
+                    && e.contains("remove it and the gate makes it closed (mode 0600)"),
+                "{e}"
+            );
+            assert_eq!(mode(&ready), open);
+            assert_eq!(std::fs::read(&ready).unwrap(), b"");
+            assert!(std::fs::symlink_metadata(head_path(&ready)).is_err());
+        }
+        // (c) The control: closed to others it is taken, and what is not
+        // there is made closed.
+        let closed = with_mode("closed.log", b"", 0o600);
+        drop(Gate::open(token_policy(), &closed).unwrap());
+        assert_eq!(mode(&closed), 0o600);
+        assert_eq!(std::fs::read(&closed).unwrap(), log_header());
+        let made = dir.0.join("made.log");
+        drop(Gate::open(token_policy(), &made).unwrap());
+        assert_eq!(mode(&made), 0o600);
+    }
+
+    /// Second review, finding SP-4, the case the first look cannot see: the
+    /// name changed between that look and the open, and the shared rule
+    /// closed a file that stood open. The gate does not take it. The rule
+    /// has set its mode by then, which the refusal says. Control: a file
+    /// that was closed, and one the rule makes, are handed back.
+    #[cfg(unix)]
+    #[test]
+    fn auth_log_the_rule_had_to_close_is_not_taken() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Dir::new("closed-late");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let open = dir.0.join("open.log");
+        std::fs::write(&open, b"").unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let e = open_own_log(&open).unwrap_err().to_string();
+        assert!(
+            e.contains("could be read or written by other accounts when the gate opened it")
+                && e.contains("its mode is 0600 now")
+                && e.contains("remove it and the gate makes it closed"),
+            "{e}"
+        );
+        assert_eq!(mode(&open), 0o600);
+        // The same file, closed now, and a name nothing stands at.
+        assert!(open_own_log(&open).is_ok());
+        let new = dir.0.join("new.log");
+        assert!(open_own_log(&new).is_ok());
+        assert_eq!(mode(&new), 0o600);
+    }
+
+    /// Third review, finding R3-1. A log named with a separator after it
+    /// (`FILE/`, `FILE/.`) is the log `FILE`, and is held to the same looks.
+    /// With the name as given both looks passed, because the system answers
+    /// that `FILE` is not a directory: an earlier log and an empty file that
+    /// stood open were set to mode 0600 by the open and then refused, and a
+    /// new log served its run and ended with no head, which was looked for
+    /// at `FILE/.head`. Control: the same three with the plain name, the
+    /// first turn of the loop.
+    #[cfg(unix)]
+    #[test]
+    fn auth_log_named_with_a_trailing_separator_is_the_same_log() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Dir::new("trailing");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let with_mode = |name: String, bytes: &[u8], mode: u32| {
+            let path = dir.0.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        // The name as it is given on the command line.
+        let given = |path: &Path, tail: &str| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(tail);
+            PathBuf::from(name)
+        };
+        for (n, tail) in ["", "/", "/."].into_iter().enumerate() {
+            // An earlier log, readable by its group: refused as not empty,
+            // by its plain name, with its mode and bytes as they were.
+            let earlier = with_mode(format!("earlier-{n}.log"), b"an earlier log\n", 0o640);
+            let e = Gate::open(token_policy(), &given(&earlier, tail))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains(&format!(
+                    "earlier-{n}.log: the file is not empty; a log is written once"
+                )),
+                "{tail:?}: {e}"
+            );
+            assert_eq!(mode(&earlier), 0o640, "{tail:?}");
+            assert_eq!(
+                std::fs::read(&earlier).unwrap(),
+                b"an earlier log\n",
+                "{tail:?}"
+            );
+            // An empty file readable by everyone: refused with its mode
+            // named, and not closed.
+            let ready = with_mode(format!("ready-{n}.log"), b"", 0o644);
+            let e = Gate::open(token_policy(), &given(&ready, tail))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains(&format!(
+                    "ready-{n}.log: the file can be read or written by other accounts (mode 0644)"
+                )),
+                "{tail:?}: {e}"
+            );
+            assert_eq!(mode(&ready), 0o644, "{tail:?}");
+            assert!(
+                std::fs::symlink_metadata(head_path(&ready)).is_err(),
+                "{tail:?}"
+            );
+            // A new log: opened, closed to others, and its head is written
+            // beside it under the plain name.
+            let new = dir.0.join(format!("new-{n}.log"));
+            let gate = Gate::open(token_policy(), &given(&new, tail)).unwrap();
+            assert_eq!(mode(&new), 0o600, "{tail:?}");
+            // The gate says the name it keeps, which is the plain one
+            // (fourth review, finding S4-5).
+            assert_eq!(gate.path(), new, "{tail:?}");
+            fill(&gate);
+            let (frames, head) = gate
+                .finish()
+                .unwrap_or_else(|e| panic!("{tail:?}: no head: {e}"));
+            assert_eq!(frames, 5, "{tail:?}");
+            assert_eq!(
+                std::fs::read_to_string(dir.0.join(format!("new-{n}.log.head"))).unwrap(),
+                format!("{head}\n"),
+                "{tail:?}"
+            );
+            let bytes = std::fs::read(&new).unwrap();
+            assert_eq!(
+                verify_log(&bytes, &token_policy(), &head),
+                Ok(5),
+                "{tail:?}"
+            );
+        }
+    }
+
+    /// Third review, finding R3-1, the look at the head's name. Every error
+    /// but "nothing is there" passed that look. A log whose name the system
+    /// takes and whose head's name it does not (251 bytes, 256 with `.head`
+    /// where a name has 255 at most) started, served, and ended with no
+    /// head. It is refused at the start, by the head's name and with the
+    /// system's error, before the log is made. Control: one byte shorter the
+    /// head's name fits, the log opens and its head is written.
+    ///
+    /// Fourth review, finding S4-6. The case stands on a file name of at
+    /// most 255 bytes, and the test took that for granted: on a file system
+    /// with another limit it failed with the system's error. The limit of
+    /// the test's own folder is asked first, with a name of 255 bytes and
+    /// one of 256 made there. Where 255 is not the limit the case cannot be
+    /// made as written, and the test says so and returns.
+    #[cfg(unix)]
+    #[test]
+    fn auth_log_whose_head_name_cannot_be_looked_at_is_refused_at_the_start() {
+        let dir = Dir::new("head-name");
+        let made = |bytes: usize| {
+            let name = dir.0.join("n".repeat(bytes));
+            let made = File::create(&name).map(drop);
+            let _ = std::fs::remove_file(&name);
+            made
+        };
+        let (fits, over) = (made(255), made(256));
+        let too_long = |e: &std::io::Error| e.kind() == std::io::ErrorKind::InvalidFilename;
+        if fits.is_err() || !over.as_ref().is_err_and(too_long) {
+            let found = |made: &std::io::Result<()>| match made {
+                Ok(()) => "was made".to_string(),
+                Err(e) => format!("was refused ({e})"),
+            };
+            eprintln!(
+                "NOT CHECKED (machine): a sign-in log whose head's name the system does not \
+                 take is refused at the start. The case needs a folder whose file names end at \
+                 255 bytes; in {} a name of 255 bytes {} and a name of 256 bytes {}. Run this \
+                 test with its temporary folder (TMPDIR) on a file system with that limit \
+                 (ext4, tmpfs, APFS).",
+                dir.0.display(),
+                found(&fits),
+                found(&over)
+            );
+            return;
+        }
+        let long = dir.0.join("l".repeat(251));
+        let system = std::fs::symlink_metadata(head_path(&long))
+            .expect_err("a name of 256 bytes is one this file system takes")
+            .to_string();
+        let e = Gate::open(token_policy(), &long).unwrap_err().to_string();
+        assert!(
+            e.contains(".head: cannot look at the name of this log's head")
+                && e.contains(&system)
+                && e.contains("name a log whose head can be written beside it"),
+            "{e} (the system's error: {system})"
+        );
+        assert!(
+            std::fs::symlink_metadata(&long).is_err(),
+            "the log was made"
+        );
+        let fits = dir.0.join("l".repeat(250));
+        let gate = Gate::open(token_policy(), &fits).unwrap();
+        gate.finish().unwrap();
+        assert!(std::fs::symlink_metadata(head_path(&fits))
+            .unwrap()
+            .is_file());
     }
 
     /// A panic while the log is held may have left it anywhere.
@@ -1716,6 +2122,51 @@ mod tests {
         );
     }
 
+    /// HARDEN-1 review, SE-1. The rate is kept however often it is asked
+    /// for: a caller asking every 100 microseconds, ten times in each
+    /// millisecond the bucket counts in, is still written at the stated rate
+    /// once the burst is gone. Before the fix every one of those calls dropped
+    /// the part of a millisecond it had not counted, and this wrote the burst
+    /// and nothing after it.
+    #[test]
+    fn auth_a_flood_faster_than_the_clock_counts_is_written_at_the_rate() {
+        use std::time::{Duration, Instant};
+        for (step_us, seconds) in [(100u64, 2u64), (250, 2), (999, 3), (1500, 3), (7, 1)] {
+            let dir = Dir::new(&format!("fast-flood-{step_us}"));
+            let path = dir.0.join("auth.log");
+            let gate = Gate::open(token_policy(), &path).unwrap();
+            let t0 = Instant::now();
+            let asks = seconds * 1_000_000 / step_us;
+            let mut written = 0u64;
+            for n in 0..=asks {
+                let now = t0 + Duration::from_micros(n * step_us);
+                match gate
+                    .check(RouteClass::Generate, Shown::Absent, now)
+                    .unwrap()
+                {
+                    Checked::Recorded(r) => {
+                        assert_eq!(r.seq(), written);
+                        written += 1;
+                    }
+                    Checked::Spared(s) => assert!(s.pass(()).is_err()),
+                }
+            }
+            // The burst, then the rate for the whole seconds that passed; the
+            // last ask falls within one step of the end, so at most one frame
+            // of the rate is still owed.
+            let owed = u64::from(REFUSAL_BURST) + seconds * u64::from(REFUSALS_PER_SECOND);
+            assert!(
+                (owed - 1..=owed).contains(&written),
+                "every {step_us} us for {seconds} s: {written} written, {owed} owed"
+            );
+            assert_eq!(gate.unrecorded(), asks + 1 - written);
+            let (frames, head) = gate.head();
+            assert_eq!(frames, written);
+            let bytes = std::fs::read(&path).unwrap();
+            assert_eq!(verify_log(&bytes, gate.policy(), &head), Ok(frames));
+        }
+    }
+
     #[test]
     fn auth_a_rate_of_nothing_is_refused_and_a_stated_one_is_kept() {
         let dir = Dir::new("rate");
@@ -1783,10 +2234,70 @@ mod tests {
         // The link was not followed: nothing was made at its far end.
         assert!(!real.exists());
         std::fs::write(&real, b"").unwrap();
+        // Closed to others, so that the file itself is one the gate takes.
+        std::fs::set_permissions(&real, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         let e = Gate::open(token_policy(), &link).unwrap_err().to_string();
         assert!(e.contains("not a regular file"), "{e}");
         assert_eq!(std::fs::read(&real).unwrap(), b"");
         assert!(Gate::open(token_policy(), &real).is_ok());
+    }
+
+    /// HARDEN-1 review, SE-4. The log is this account's own file: one it
+    /// makes is closed to others from the start, one of its own that others
+    /// could read is refused as it stands (second review, SP-4: it was
+    /// closed and taken before), and a file with a second name or of
+    /// another account is refused, since whoever made it ready at the name
+    /// could read who was refused and rewrite it.
+    #[cfg(unix)]
+    #[test]
+    fn auth_log_is_this_accounts_own_and_closed_to_others() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = Dir::new("own");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let made = dir.0.join("made.log");
+        drop(Gate::open(token_policy(), &made).unwrap());
+        assert_eq!(mode(&made), 0o600);
+        // An empty file the operator made ready, readable by everyone.
+        let ready = dir.0.join("ready.log");
+        std::fs::write(&ready, b"").unwrap();
+        std::fs::set_permissions(&ready, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let e = Gate::open(token_policy(), &ready).unwrap_err().to_string();
+        assert!(
+            e.contains("can be read or written by other accounts (mode 0644)"),
+            "{e}"
+        );
+        assert_eq!(mode(&ready), 0o644);
+        // A second name for the file (closed to others, so that the second
+        // name is what is refused).
+        let (first, second) = (dir.0.join("first.log"), dir.0.join("second.log"));
+        std::fs::write(&first, b"").unwrap();
+        std::fs::set_permissions(&first, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::hard_link(&first, &second).unwrap();
+        let e = Gate::open(token_policy(), &first).unwrap_err().to_string();
+        assert!(e.contains("a second name"), "{e}");
+        assert_eq!(std::fs::read(&first).unwrap(), b"");
+        if om_jail::private::user() == Some(0) {
+            for open in [0o600, 0o666] {
+                let theirs = dir.0.join(format!("theirs-{open:o}.log"));
+                std::fs::write(&theirs, b"").unwrap();
+                std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(open)).unwrap();
+                std::os::unix::fs::chown(&theirs, Some(12345), None).unwrap();
+                let e = Gate::open(token_policy(), &theirs).unwrap_err().to_string();
+                assert!(
+                    e.contains("belongs to another account") && e.contains("owner uid 12345"),
+                    "{e}"
+                );
+                let after = std::fs::metadata(&theirs).unwrap();
+                assert_eq!((after.uid(), after.len()), (12345, 0));
+                assert!(!head_path(&theirs).exists());
+            }
+        } else {
+            eprintln!(
+                "NOT CHECKED (not root): a log file of another account is refused. Run as root \
+                 to check it (scripts/ci/root_tests.sh)."
+            );
+        }
     }
 
     /// `/dev/full` refuses every write: the right credential is not admitted,

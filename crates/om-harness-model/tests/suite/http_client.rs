@@ -487,8 +487,26 @@ fn a_configuration_that_cannot_be_used_is_refused_at_connect() {
 /// a request would arrive if one were sent.
 #[test]
 fn a_token_is_not_sent_in_the_clear_to_a_host_that_is_not_this_machine() {
-    let peer = Peer::start(&["text\tx"]);
+    let peer = Peer::start(&["models\t8192", "text\tx"]);
     let port = peer.addr.rsplit_once(':').unwrap().1;
+    let arrived = || {
+        std::fs::read_dir(peer.dir.path().join("requests"))
+            .unwrap()
+            .count()
+    };
+    // The control (review finding HC-6): `localhost` reaches the peer from
+    // this machine, shown by a connect with no token and no stated window,
+    // whose probe arrives. Without it "nothing arrived" below would say
+    // nothing on a machine where the name does not resolve to 127.0.0.1.
+    let _ = HttpModelPort::connect(HttpConfig::new(
+        &format!("http://localhost:{port}"),
+        "peer-model",
+    ));
+    assert_eq!(
+        arrived(),
+        1,
+        "`localhost` does not reach the peer on this machine, so this test cannot show that a refused token sent nothing"
+    );
     for base in [
         format!("http://localhost:{port}"),
         format!("http://LOCALHOST:{port}"),
@@ -520,10 +538,11 @@ fn a_token_is_not_sent_in_the_clear_to_a_host_that_is_not_this_machine() {
         );
         assert!(!said.contains("secret-token-clear"), "{said}");
     }
-    let requests = std::fs::read_dir(peer.dir.path().join("requests"))
-        .unwrap()
-        .count();
-    assert_eq!(requests, 0, "a refused configuration reached the peer");
+    assert_eq!(
+        arrived(),
+        1,
+        "a refused configuration reached the peer after the control's one request"
+    );
 
     // The same hosts without a token are this client's ordinary business.
     let mut plain = HttpConfig::new(&format!("http://localhost:{port}"), "peer-model");

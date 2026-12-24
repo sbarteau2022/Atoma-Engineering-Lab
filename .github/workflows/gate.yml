@@ -56,6 +56,11 @@ jobs:
       - name: scope.py tests
         run: python3 -I -B scripts/ci/tests/test_scope.py
 
+      # The script that runs the root-only cases as root, held by stand-ins for
+      # cargo, sudo and the test programs (packet HARDEN-1, ONE_MIND.md §8.4.48).
+      - name: root_tests.sh tests
+        run: python3 -I -B scripts/ci/tests/test_root_tests.py
+
       # A crate many crates depend on stays small, and gains a dependent only
       # where the change says so (ONE_MIND.md §3.3, owner's rule of 2026-12-23).
       - name: Base crates keep to their size and dependents
@@ -230,6 +235,17 @@ jobs:
           # Stable rustdoc passes a compile_fail example on any error; this one checks the code it names.
           RUSTDOC: ${{ github.workspace }}/scripts/ci/rustdoc-codes
         run: cargo test $PACKAGES
+
+      # Packet HARDEN-1 (ONE_MIND.md 8.4.48), review gap G3. The step above runs as an ordinary user, where a case
+      # only root can make (a folder of another account, a command that keeps root's capabilities) prints
+      # NOT CHECKED (not root) and passes. This step runs those test programs as root and fails if one still says
+      # so. A case this machine cannot show at all (a kernel before Landlock 6, a missing tool) is listed at the
+      # end of the step and raised as a warning on the run's summary.
+      - name: The jail, private folder and token tests that need root, as root
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-jail') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness') || contains(fromJSON(needs.scope.outputs.crates), 'om-server') || contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
+        env:
+          CRATES: ${{ needs.scope.outputs.crates }}
+        run: bash scripts/ci/root_tests.sh
 
       # Packet KIT-3 (ONE_MIND.md 8.4.43): the pinned TypeScript 7.1 beta
       # compiler and the loop's own type gate give one corpus of work calls

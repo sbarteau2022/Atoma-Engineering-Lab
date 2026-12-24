@@ -19,7 +19,9 @@ use om_engine_sys::engine::{Math, StepProgram};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::MAX_DRAFTS;
-use om_server::auth::{head_path, verify_frames, verify_log, CredentialDigest, EdgePolicy, Gate};
+use om_server::auth::{
+    head_path, plain_name, verify_frames, verify_log, CredentialDigest, EdgePolicy, Gate,
+};
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
@@ -80,17 +82,23 @@ const USAGE: &str =
                   not loopback is refused unless a token is asked for
                   (--auth-token-env) or --unauthenticated-listen is said.
   --auth-token-env NAME
-                  on serve and relay: every route but GET /healthz answers
-                  401, its body unread, unless the request carries
+                  on serve and relay: every path but /healthz answers 401,
+                  its body unread, unless the request carries
                   Authorization: Bearer with the token in the environment
-                  variable NAME (32 to 512 printable ASCII characters). The
-                  token is read once, kept as a digest and written nowhere.
-                  Needs --auth-log. The listener is clear text: off loopback
-                  the token can be read on the path.
+                  variable NAME (32 to 512 printable ASCII characters).
+                  /healthz is answered without the token (GET and HEAD;
+                  other methods get 405). The token is read once, kept as a
+                  digest and written nowhere. Needs --auth-log. The listener
+                  is clear text: off loopback the token can be read on the
+                  path.
   --auth-log FILE on serve and relay: one chained record for every decision,
                   written before the answer; what cannot be recorded is not
                   served (503). FILE must be new or empty, so a supervisor
-                  that starts the server again gives it a new one; a FILE that
+                  that starts the server again gives it a new one. An empty
+                  FILE that another account can read or write (its mode has
+                  a group or other bit) is refused, not closed and taken: a
+                  mode closes a file only to those who open it afterwards.
+                  Remove it, or name a file that is not there. A FILE that
                   is removed, cut or added to stops the serving. Its head is printed
                   and written to FILE.head at shutdown. Without
                   --auth-token-env it records that everyone was served.
@@ -190,7 +198,14 @@ const USAGE: &str =
                   pool is written to DIR (one file each, indexed in
                   DIR/index.sqlite) instead of dropped, and read back when a
                   later prompt reuses it. A file whose bytes differ from what
-                  was written stops the run by name. Never inside --run-dir.
+                  was written stops the run by name. Never inside --run-dir,
+                  nor --run-dir inside DIR (the two names are compared made
+                  absolute from the current directory; `..` and links are
+                  not resolved). DIR is this account's own folder,
+                  mode 0700 (made so, or closed at start), under directories
+                  no other account can write. What DIR already holds must be
+                  this account's own files: a link, a file with a second
+                  name or another account's file there refuses the start.
                   Off by default.
   --checkpoint-every STEPS
                   with --engine: the run record is written into --run-dir as
@@ -425,7 +440,10 @@ impl AuthArgs {
         Ok(self)
     }
 
-    /// Opens the gate the flags ask for and says on stderr what it is.
+    /// Opens the gate the flags ask for and says on stderr what it is. The
+    /// log is named as the gate keeps it, not as the flag gave it (fourth
+    /// review, finding S4-5): for `--auth-log FILE/` the gate writes `FILE`
+    /// and `FILE.head`, and the line said `FILE/`.
     fn open(&self) -> Result<Option<Arc<Gate>>, String> {
         let Some(log) = &self.log else {
             eprintln!("om-server: auth: open");
@@ -437,7 +455,7 @@ impl AuthArgs {
             "om-server: auth: {} policy {:.16} log -> {}",
             policy_word(gate.policy()),
             gate.policy_digest().to_string(),
-            log.display()
+            gate.path().display()
         );
         Ok(Some(Arc::new(gate)))
     }
@@ -822,6 +840,80 @@ fn parse_count(flag: &str, v: &str) -> Result<u32, String> {
     }
 }
 
+/// The directory a flag of the serving command names. An empty value is
+/// refused here, by the flag's name (fourth review, finding S4-4). It names
+/// no directory, and every name begins with the empty name
+/// ([`Path::starts_with`]), so it was refused further on as a folder that
+/// sits inside another, which is not what is wrong with it. `holds` says
+/// what the directory is for.
+fn named_dir(flag: &str, value: String, holds: &str) -> Result<PathBuf, String> {
+    if value.is_empty() {
+        return Err(format!(
+            "{flag}: its value is empty; name the directory {holds}"
+        ));
+    }
+    Ok(PathBuf::from(value))
+}
+
+/// Holds the run directory and the folder of restore points apart: neither
+/// is the other, and neither sits inside the other. The run record is
+/// written once into its own directory, and restore points live beside it.
+/// With the run directory inside the folder of restore points (third
+/// review, finding R3-6) the start made that folder as a directory above
+/// the run directory, open at the umask, closed it a moment later and said
+/// that it had stood open, and the run directory then stood among the
+/// restore points.
+///
+/// Fourth review, finding S4-4. The two names were compared as written, so
+/// another spelling passed: `p/run` under `./p`, or a relative name under
+/// the same directory given absolute. Each name is made absolute (a
+/// relative one is joined to the current directory, `current`) before the
+/// two are compared, part by part: a `.` after the first part and a doubled
+/// or trailing separator are no parts and never told two names apart. A `..`
+/// part and a link are not resolved: only the file system can, and the
+/// start holds both folders to the rule for private folders whatever they
+/// are called. A relative name is refused when the current directory
+/// cannot be read, because nothing says where it is. The refusals print the
+/// names as they were given.
+fn folders_apart(
+    run_dir: &Path,
+    points: &Path,
+    current: std::io::Result<PathBuf>,
+) -> Result<(), String> {
+    let placed = |flag: &str, name: &Path| -> Result<PathBuf, String> {
+        if name.is_absolute() {
+            return Ok(name.components().collect());
+        }
+        match &current {
+            Ok(at) => Ok(at.join(name).components().collect()),
+            Err(e) => Err(format!(
+                "{flag} {}: a relative name, and the current directory cannot be read ({e}), so \
+                 it cannot be told whether one folder is inside the other; give an absolute name",
+                name.display()
+            )),
+        }
+    };
+    let (run, kept) = (
+        placed("--run-dir", run_dir)?,
+        placed("--restore-points", points)?,
+    );
+    if kept.starts_with(&run) {
+        return Err(format!(
+            "--restore-points {}: inside --run-dir {}; the run record's directory holds only the record",
+            points.display(),
+            run_dir.display()
+        ));
+    }
+    if run.starts_with(&kept) {
+        return Err(format!(
+            "--run-dir {}: inside --restore-points {}; the folder of restore points holds only restore points",
+            run_dir.display(),
+            points.display()
+        ));
+    }
+    Ok(())
+}
+
 /// What `--sched-policy` accepts (packet SC-7).
 const SCHED_POLICY_NEEDS: &str =
     "need fcfs-lazy-lru (the default), fcfs-reuse, fcfs-lane or fcfs-lane+width";
@@ -927,7 +1019,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             "--run-dir" => {
                 let v = args.next().ok_or("--run-dir needs a directory")?;
-                run_dir = Some(PathBuf::from(v));
+                run_dir = Some(named_dir(
+                    "--run-dir",
+                    v,
+                    "the run record is written into, new or empty",
+                )?);
                 engine_flags.push(("--run-dir", None));
             }
             "--regulator" => {
@@ -1086,7 +1182,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             "--restore-points" => {
                 let v = args.next().ok_or("--restore-points needs a directory")?;
-                let dir = PathBuf::from(v);
+                let dir = named_dir("--restore-points", v, "the restore points are kept in")?;
                 config.restore_points = Some(dir.clone());
                 mlx_config.restore_points = Some(dir);
                 engine_flags.push(("--restore-points", None));
@@ -1168,16 +1264,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
             let model = model.ok_or(format!("--engine {named} needs --model DIR"))?;
             let run_dir = run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?;
-            // The run record is written once into its own directory; restore
-            // points live beside it, never inside it.
             if let Some(dir) = &config.restore_points {
-                if dir.starts_with(&run_dir) {
-                    return Err(format!(
-                        "--restore-points {}: inside --run-dir {}; the run record's directory holds only the record",
-                        dir.display(),
-                        run_dir.display()
-                    ));
-                }
+                folders_apart(&run_dir, dir, std::env::current_dir())?;
             }
             Some(EngineArgs {
                 model,
@@ -1691,7 +1779,14 @@ fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
 }
 
 /// `auth-verify`: the log's policy, count and head, or why it fails.
+///
+/// The name is taken the way the gate takes it ([`plain_name`]) before the
+/// log and its head are read (fourth review, finding S4-5). A server
+/// started with `--auth-log FILE/` writes `FILE` and `FILE.head`, and
+/// `auth-verify FILE/` looked for the head at `FILE/.head` and failed with
+/// "Not a directory".
 fn auth_verify(log: &Path, token_env: Option<&str>, head: Head) -> Result<String, String> {
+    let log = &plain_name(log);
     let policy = edge_policy(token_env)?;
     let read = || std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"));
     let (head, from) = match head {
@@ -2127,7 +2222,19 @@ fn d2_verify(
     }
 }
 
+/// Second review, finding SP-9: before anything else (the arguments, a
+/// thread, a child) this process's memory and environment are closed to the
+/// other processes of its user ([`om_jail::private::hide_from_other_processes`]).
+/// The server holds the sign-in token (`--auth-token-env`) and, as a relay,
+/// the upstream key (`--api-key-env`) in its environment; without this any
+/// process of the same user reads them from `/proc/PID/environ`. It is not
+/// a boundary against root. A system that refuses ends the start; one that
+/// has no such switch is served as before, and nothing is said.
 fn main() -> ExitCode {
+    if let Err(why) = om_jail::private::hide_from_other_processes() {
+        eprintln!("om-server: {why}");
+        return ExitCode::from(1);
+    }
     let command = match parse_args(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {
@@ -4193,5 +4300,235 @@ mod tests {
             parse(&["--restore-points", "/points"]),
             Err("--restore-points belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".to_string())
         );
+    }
+
+    /// Third review, finding R3-6: the other direction. A run directory
+    /// inside the folder of restore points is refused by the parser, on
+    /// both engines. Control: the two folders side by side are taken, also
+    /// when one name begins with the other's letters.
+    #[test]
+    fn the_run_dir_never_sits_inside_the_restore_points() {
+        for engine in ["reference", "mlx"] {
+            let with = |run_dir: &str, points: &str| {
+                parse(&[
+                    "--engine",
+                    engine,
+                    "--model",
+                    "/m",
+                    "--run-dir",
+                    run_dir,
+                    "--restore-points",
+                    points,
+                ])
+            };
+            for inside in ["/points/run", "/points/a/run", "/points/run/"] {
+                assert_eq!(
+                    with(inside, "/points").map(|_| ()),
+                    Err(format!(
+                        "--run-dir {inside}: inside --restore-points /points; the folder of restore points holds only restore points"
+                    )),
+                    "{engine}"
+                );
+            }
+            for (run_dir, points) in [("/a/run", "/a/points"), ("/points-run", "/points")] {
+                let Ok(Command::Serve {
+                    engine: Some(args), ..
+                }) = with(run_dir, points)
+                else {
+                    panic!("--engine {engine}: {run_dir} beside {points} was not taken");
+                };
+                assert_eq!(args.run_dir, PathBuf::from(run_dir), "{engine}");
+            }
+        }
+    }
+
+    /// Fourth review, finding S4-4, the empty value. An empty `--run-dir`
+    /// or `--restore-points` is refused as empty, by its flag. Every name
+    /// begins with the empty name, so `--restore-points ""` was refused as
+    /// "--run-dir /r: inside --restore-points ;" and `--run-dir ""` the
+    /// other way round, and with a sign-in log as "--auth-log /a.log: inside
+    /// --run-dir ;". Control: the same flags with a name are taken.
+    #[test]
+    fn an_empty_run_dir_or_restore_points_is_refused_as_empty() {
+        let no_run_dir =
+            "--run-dir: its value is empty; name the directory the run record is written into, \
+             new or empty";
+        let no_points =
+            "--restore-points: its value is empty; name the directory the restore points are \
+             kept in";
+        for engine in ["reference", "mlx"] {
+            let with = |more: &[&str]| {
+                parse(&[&["--engine", engine, "--model", "/m"], more].concat()).map(|_| ())
+            };
+            for (more, said) in [
+                (&["--run-dir", "", "--restore-points", "/p"][..], no_run_dir),
+                (&["--run-dir", "/r", "--restore-points", ""], no_points),
+                (&["--restore-points", "", "--run-dir", "/r"], no_points),
+                (&["--run-dir", ""], no_run_dir),
+                (&["--auth-log", "/a.log", "--run-dir", ""], no_run_dir),
+            ] {
+                assert_eq!(with(more), Err(said.to_string()), "{engine}: {more:?}");
+            }
+            for more in [
+                &["--run-dir", "/r", "--restore-points", "/p"][..],
+                &["--run-dir", "/r"],
+                &["--auth-log", "/a.log", "--run-dir", "/r"],
+            ] {
+                assert_eq!(with(more), Ok(()), "{engine}: {more:?}");
+            }
+        }
+    }
+
+    /// Fourth review, finding S4-4, the names. The run directory and the
+    /// folder of restore points are held apart however they are spelled:
+    /// with `./` before a name, with a doubled or trailing separator, and
+    /// with one name relative and the other the same place given absolute
+    /// (this test's current directory). Each pair is refused both ways
+    /// round, in the names as they were given. Compared as written, every
+    /// pair here passed but the one that differs only by a doubled and a
+    /// trailing separator and a `.` after the first part, which a comparison
+    /// by parts never told apart. Control: two folders side by side, spelled in the
+    /// same ways, are taken. The usage text says what is not resolved.
+    #[test]
+    fn the_run_dir_and_the_restore_points_are_held_apart_however_they_are_spelled() {
+        let here = std::env::current_dir().unwrap();
+        let abs = |name: &str| here.join(name).to_str().unwrap().to_string();
+        let (abs_p, abs_p_in) = (abs("p"), abs("p/in"));
+        // (the folder inside, the folder it is in)
+        let inside: [(&str, &str); 5] = [
+            ("p/in", "./p"),
+            ("./p/in", "p"),
+            ("p/in", &abs_p),
+            (&abs_p_in, "p"),
+            ("p//in/", "p/."),
+        ];
+        let (abs_run, abs_points) = (abs("run"), abs("points"));
+        // (the run directory, the folder of restore points)
+        let beside: [(&str, &str); 5] = [
+            ("p/run", "./p/points"),
+            ("./p/run", "p/points"),
+            ("run", &abs_points),
+            (&abs_run, "points"),
+            ("p-run", "./p"),
+        ];
+        for engine in ["reference", "mlx"] {
+            let with = |run_dir: &str, points: &str| {
+                parse(&[
+                    "--engine",
+                    engine,
+                    "--model",
+                    "/m",
+                    "--run-dir",
+                    run_dir,
+                    "--restore-points",
+                    points,
+                ])
+            };
+            for (inner, outer) in inside {
+                // The folder of restore points inside the run directory.
+                assert_eq!(
+                    with(outer, inner).map(|_| ()),
+                    Err(format!(
+                        "--restore-points {inner}: inside --run-dir {outer}; the run record's directory holds only the record"
+                    )),
+                    "{engine}"
+                );
+                // The run directory inside the folder of restore points.
+                assert_eq!(
+                    with(inner, outer).map(|_| ()),
+                    Err(format!(
+                        "--run-dir {inner}: inside --restore-points {outer}; the folder of restore points holds only restore points"
+                    )),
+                    "{engine}"
+                );
+            }
+            // One folder under two spellings is the first of the two
+            // refusals, as it is under one spelling.
+            for (run_dir, points) in [("./p", "p"), ("p", &abs_p), ("p", "p")] {
+                assert_eq!(
+                    with(run_dir, points).map(|_| ()),
+                    Err(format!(
+                        "--restore-points {points}: inside --run-dir {run_dir}; the run record's directory holds only the record"
+                    )),
+                    "{engine}"
+                );
+            }
+            for (run_dir, points) in beside {
+                let Ok(Command::Serve {
+                    engine: Some(args), ..
+                }) = with(run_dir, points)
+                else {
+                    panic!("--engine {engine}: {run_dir} beside {points} was not taken");
+                };
+                assert_eq!(args.run_dir, PathBuf::from(run_dir), "{engine}");
+            }
+        }
+        let text = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains(
+                "nor --run-dir inside DIR (the two names are compared made absolute from the \
+                 current directory; `..` and links are not resolved)."
+            ),
+            "{text}"
+        );
+    }
+
+    /// Fourth review, finding S4-4: a relative name is placed by the
+    /// current directory, and when that cannot be read the name is refused
+    /// by its flag, with the system's error and what to give. Control: two
+    /// absolute names need no current directory and are compared as they
+    /// are, refused or taken.
+    #[test]
+    fn a_relative_folder_name_needs_a_current_directory_that_can_be_read() {
+        let gone = || Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        let why = std::io::Error::from(std::io::ErrorKind::NotFound).to_string();
+        let said = |flag: &str, name: &str| {
+            Err(format!(
+                "{flag} {name}: a relative name, and the current directory cannot be read \
+                 ({why}), so it cannot be told whether one folder is inside the other; give an \
+                 absolute name"
+            ))
+        };
+        let apart = |run_dir: &str, points: &str| {
+            folders_apart(Path::new(run_dir), Path::new(points), gone())
+        };
+        assert_eq!(apart("p/run", "/points"), said("--run-dir", "p/run"));
+        assert_eq!(apart("/r", "points"), said("--restore-points", "points"));
+        assert_eq!(apart("run", "points"), said("--run-dir", "run"));
+        assert_eq!(apart("/r", "/points"), Ok(()));
+        assert_eq!(
+            apart("/points/run", "/points"),
+            Err("--run-dir /points/run: inside --restore-points /points; the folder of restore points holds only restore points".to_string())
+        );
+        // With a current directory the same relative names are placed.
+        let at = |run_dir: &str, points: &str| {
+            folders_apart(
+                Path::new(run_dir),
+                Path::new(points),
+                Ok(PathBuf::from("/w")),
+            )
+        };
+        assert_eq!(at("p/run", "/points"), Ok(()));
+        assert_eq!(
+            at("p/run", "/w/p"),
+            Err("--run-dir p/run: inside --restore-points /w/p; the folder of restore points holds only restore points".to_string())
+        );
+    }
+
+    /// Third review, finding R3-4: the usage text of `--auth-log` gives the
+    /// advice the refusal gives. It said "give it mode 0600", and a file
+    /// that is given that mode is taken while an account that opened it
+    /// before still reads every decision: the reason for the refusal.
+    #[test]
+    fn auth_log_usage_gives_the_advice_of_the_refusal() {
+        let text = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains(
+                "is refused, not closed and taken: a mode closes a file only to those who open \
+                 it afterwards. Remove it, or name a file that is not there."
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("give it mode"), "{text}");
     }
 }

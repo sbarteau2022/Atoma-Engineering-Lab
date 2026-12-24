@@ -104,6 +104,23 @@ impl JailChoice {
             JailChoice::First => "landlock-jail (--jail-v1-shell: the jail of 2026-12-23)",
         }
     }
+
+    /// For `run.txt`: [`JailChoice::shown`], then the names of what the jail
+    /// of this choice closes on this machine, as om-jail gives them
+    /// (`closes=`). The names are the jail's own and not this option's
+    /// words: a kernel that cannot scope signals and abstract sockets gives
+    /// a shorter list, and the record of a run there says so. The first jail
+    /// closes nothing by name and gets no such word.
+    pub fn recorded(self) -> String {
+        let closes = Jail::new(Vec::new(), Vec::new())
+            .and_then(|jail| self.apply(jail))
+            .map(|jail| jail.closes().join(","))
+            .unwrap_or_else(|why| format!("unknown ({why})"));
+        if closes.is_empty() {
+            return self.shown().to_string();
+        }
+        format!("{} closes={closes}", self.shown())
+    }
 }
 
 /// The system message's first sentence when the shell is jailed. Without the
