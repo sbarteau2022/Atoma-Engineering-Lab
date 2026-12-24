@@ -1075,7 +1075,7 @@ fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
 fn hex_digest(text: &[u8], path: &Path) -> Result<Digest32, OmError> {
     let bad = || {
         refuse(
-            "a head file does not hold one SHA-256 in hex",
+            "a head file does not hold one SHA-256 in lowercase hex",
             format!("path={}", path.display()),
         )
     };

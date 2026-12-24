@@ -363,7 +363,7 @@ fn hex_digest(text: &str, path: &Path) -> Result<Digest32, OmError> {
     let text = text.trim();
     let bad = || {
         refuse(
-            "a head file does not hold one SHA-256 in hex",
+            "a head file does not hold one SHA-256 in lowercase hex",
             format!("path={}", path.display()),
         )
     };

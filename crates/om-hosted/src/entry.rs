@@ -439,8 +439,16 @@ pub fn check_payload(point: &str, payload: &om_json::Node) -> Result<LibraryHit,
             ))
         }
     }
-    let receipt = string("receipt").and_then(|h| parse_hex(&h));
-    let Some(receipt) = receipt.filter(|r| *r != Digest32::ZERO) else {
+    let digest = |k: &str| match string(k) {
+        Some(h) => parse_hex(&h).map(Some).ok_or_else(|| {
+            refuse(
+                "a point's digest is not 64 lowercase hex characters",
+                format!("field={k}"),
+            )
+        }),
+        None => Ok(None),
+    };
+    let Some(receipt) = digest("receipt")?.filter(|r| *r != Digest32::ZERO) else {
         return Err(refuse(
             "a point has no receipt: nothing enters the library without the receipt of the pull that found it",
             "field=receipt".to_string(),
@@ -454,7 +462,7 @@ pub fn check_payload(point: &str, payload: &om_json::Node) -> Result<LibraryHit,
             "fields=source,text,date_read".to_string(),
         ));
     };
-    let entry = string("entry").and_then(|h| parse_hex(&h));
+    let entry = digest("entry")?;
     let computed = identity_of(&source, &text);
     if entry != Some(computed) || PointId::of(computed) != id {
         return Err(refuse(
@@ -542,6 +550,7 @@ mod tests {
             PointId::parse(&text.to_uppercase()),
             Some(PointId([0xab; 16]))
         );
+        assert_eq!(PointId::parse(&"ab".repeat(16)), None);
         assert_eq!(PointId::parse(&text.replacen("bab", "b\u{e9}", 1)), None);
     }
 

@@ -129,8 +129,9 @@ mod tests {
         let codes: BTreeSet<_> = HoleId::ALL.iter().map(|h| h.code()).collect();
         assert_eq!(codes.len(), HoleId::ALL.len());
         for h in HoleId::ALL {
-            assert!(h.code().starts_with("H-"));
-            assert!(!h.section().is_empty());
+            // Kernel01 is H-KERNEL-01, so two rows cannot swap their codes.
+            let name = h.code().strip_prefix("H-").unwrap().replace('-', "");
+            assert_eq!(format!("{h:?}").to_uppercase(), name);
         }
     }
 

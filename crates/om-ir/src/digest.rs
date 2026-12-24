@@ -47,8 +47,8 @@ pub fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
         return None;
     }
     let mut out = [0; N];
-    for (byte, pair) in out.iter_mut().zip(text.as_bytes().chunks_exact(2)) {
-        *byte = digit(pair[0])? * 16 + digit(pair[1])?;
+    for (byte, [high, low]) in out.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
+        *byte = digit(*high)? * 16 + digit(*low)?;
     }
     Some(out)
 }

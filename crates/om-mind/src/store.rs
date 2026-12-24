@@ -55,7 +55,7 @@ fn hex(d: &Digest32) -> String {
 fn unhex(s: &str) -> Result<Digest32, OmError> {
     om_ir::digest::unhex(s).map(Digest32).ok_or_else(|| {
         OmError::Refused(format!(
-            "om-mind store: a stored key is not 64 hex characters (key={s})"
+            "om-mind store: a stored key is not 64 lowercase hex characters (key={s})"
         ))
     })
 }

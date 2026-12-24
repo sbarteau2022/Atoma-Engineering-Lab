@@ -117,7 +117,7 @@ impl Identity {
             .and_then(|l| l.strip_prefix("config_digest="))
             .ok_or_else(|| bad("no config_digest line"))?;
         let config_digest =
-            parse_hex32(digest).ok_or_else(|| bad("the digest is not 64 hex digits"))?;
+            parse_hex32(digest).ok_or_else(|| bad("the digest is not 64 lowercase hex digits"))?;
         if lines.next() != Some("") || lines.next().is_some() {
             return Err(bad("text after the digest line"));
         }
@@ -184,6 +184,8 @@ mod tests {
         let id = Identity::current();
         assert_eq!(Identity::decode(&id.encode(), "t").unwrap(), id);
         let text = id.encode();
+        let (rest, digest) = text.trim_end().split_once("config_digest=").unwrap();
+        let upper_digest = format!("{rest}config_digest={}\n", digest.to_uppercase());
         for broken in [
             text.replace("om-memory-identity", "other"),
             text.replace("schema=1", "schema=one"),
@@ -191,6 +193,7 @@ mod tests {
             format!("{text}extra\n"),
             text.trim_end().to_string(),
             text.to_uppercase(),
+            upper_digest,
         ] {
             assert!(Identity::decode(&broken, "t").is_err(), "{broken:?}");
         }

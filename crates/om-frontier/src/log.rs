@@ -157,7 +157,7 @@ impl FrontierLog {
         let head_text =
             fs::read_to_string(Self::head_path(dir)).map_err(|e| refuse("cannot read HEAD", e))?;
         let head = parse_hex(&head_text)
-            .ok_or_else(|| refuse("HEAD is not 64 hex digits", head_text.trim()))?;
+            .ok_or_else(|| refuse("HEAD is not 64 lowercase hex digits", head_text.trim()))?;
         let last = frames.last().map(|e| e.digest);
         if last != Some(head) {
             let before = if frames.len() >= 2 {

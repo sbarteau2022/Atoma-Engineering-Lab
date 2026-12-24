@@ -30,3 +30,20 @@ V5. The cut is dropped, by a number not in PREREG.txt. It would have met its lin
     given as a reason for it, was fixed in om-transduce without an edit of om-ir.
 
 Of the audit's predictions with a number, the part of the first that GUARD-1 proved holds. Three were wrong for this system.
+
+Packet IR-3456, judged 2026-12-24 (kill lines in ONE_MIND.md §3.3.2). Built by two subagents, then attacked by a third that
+was not told what they found.
+(a) holds. The reviewer read 5,360 files and 109,036 archive members: 979,598 hex tokens of 40 or 64 characters or in UUID
+    form, one 64-digit token in upper case (a bad input in a test). Old readers against new on 3,000,000 random texts: no text read as
+    other bytes. Six loose readers now refuse upper case and `+a`; one (om-hosted PointId) no longer panics on a
+    non-ASCII id. A restore point's file named in upper case is skipped without a word; our writer never wrote one.
+(b) holds with one reader named: om-reuse sim.rs seeds_from_commit reads groups of four digits as integers, for seeds
+    already preregistered. PR 228, open, adds two more hand-written readers (om-harness-model port.rs, om-seal lib.rs).
+(c) holds. A row without a section does not compile, a row absent from §8.6 is refused. The reviewer showed that a wrong
+    section or two swapped codes passed; `om-freeze check holes` now compares the section and a test the codes.
+(d) holds: 3 of 143 viable mutants survive (169 made, 26 do not compile), before 37 of 132. Debug of Digest32: caught by
+    om-harness's hex_display_is_lowercase_and_64_characters, tried. template.rs `>` for `>=`: the two never differ.
+    Span::is_empty: no caller; clippy asks for it beside len.
+The reviewer also found: clippy of Rust 1.101.0, out today, refused the reader's first form; no test would have seen the
+reader trim its text; refusals said "64 hex" to a person who gave 64 upper-case digits. All three are corrected. Left as
+it is: a few callers' own tests do not try upper case, the shared reader's do.

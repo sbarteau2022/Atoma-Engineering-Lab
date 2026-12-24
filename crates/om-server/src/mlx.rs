@@ -574,7 +574,7 @@ impl Proven {
         let text = self.kernel_answer;
         unhex(text).ok_or_else(|| {
             OmError::Refused(format!(
-                "server.mlx: {}: the pinned known answer is not 64 hex digits (checkpoint={}, pinned={text})",
+                "server.mlx: {}: the pinned known answer is not 64 lowercase hex digits (checkpoint={}, pinned={text})",
                 HoleId::KernelPin01.code(),
                 self.name
             ))
@@ -1690,7 +1690,13 @@ mod tests {
         for p in PROVEN {
             assert_eq!(hex(&p.pinned_answer().unwrap()), p.kernel_answer);
         }
-        for text in ["", "77", &"g".repeat(64), &"+1".repeat(32)] {
+        for text in [
+            "",
+            "77",
+            &"g".repeat(64),
+            &"+1".repeat(32),
+            &"AB".repeat(32),
+        ] {
             let bad = Proven {
                 kernel_answer: Box::leak(text.to_string().into_boxed_str()),
                 ..PROVEN[0]

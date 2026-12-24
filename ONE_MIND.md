@@ -655,6 +655,8 @@ Owner's order: each crate is scoped (one crate or two?), audited adversarially (
 
 *Packet IR-3456, preregistered before any code of it.* Kill lines: (a) any digest, id or record byte changes, or any recorded file under `evidence/` or `packets/` that a reader accepts today and that is lower-case hex is refused; (b) a reader of 32 bytes in hex is left in shipped code of a crate that depends on `om-ir`, except where an open pull request edits the same function, each named; (c) a hole added to the enum and to nothing else compiles, or passes `check holes`; (d) more than 12 of the crate's mutants survive its own tests, each survivor named with its reason.
 
+*Result, 2026-12-24.* All four lines hold, by two subagents' work and a third's attack on it. `om_ir::digest::unhex` replaces the private readers of 12 crates; one stays, om-reuse's `seeds_from_commit`, which reads integers for preregistered seeds. A hole is one row of a macro, and `om-freeze check holes` now also compares its section with §8.6. 3 of 143 mutants survive the crate's own tests, before 37 of 132. The attack found a build failure on Rust 1.101.0 (released the same day), a reader whose strictness on spaces no test held, and refusals that misled; all are corrected (`evidence/crate-audit/om-ir/RESULTS.txt`). IR-2 waits for PR 215.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
