@@ -634,6 +634,27 @@ The coordinator was second in this list and went first (Result 5): pull request 
 - *`LoopLog` and `LoopReceipt` do not move.* The loop makes them with functions private to the crate (`empty`, `mint`). Outside it, a log comes only through `LoopLog::decode_verified`, which checks the chain and the order against a head the caller gives; that does not prove a run happened, but nothing can append to a log in memory. In another crate the two functions would have to be public and that would end. A test that must not compile (E0624) holds the line, since Result 4 in fact.
 - *`coord` was not free to move as it stood.* It implemented the sealed trait `DeliverableStore` (`ReplayStore`), its tests implemented it again (`CrashStore`), and they called `LoopLog::empty` and `LoopLog::mint`. Result 5 says how it moved with the seal closed and those two functions private.
 
+#### 3.3.2 The crate audit: one crate at a time (from 2026-12-24)
+
+Owner's order: each crate is scoped (one crate or two?), audited adversarially (needed, not redundant, hardened, pushed to its limit), given three to five predictions from published work, the predictions are checked, then sub-agents do the fixes and an adversarial audit tries to break the result, before the next crate starts. The order is the workspace's `members`. Findings are numbered per crate; the running report is the project's Master SITREP.
+
+**1. `om-ir` (audited on main `d05a15fb`).** 1,821 lines, no `unsafe`, no outside dependency, 26 dependents.
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| IR-1 | high | Text of a message or tool result can forge a system turn | GUARD-1, §3.4.6 |
+| IR-2 | medium | A client names its own priority, and one that names none gets the most urgent | cap by the caller's identity, after pull request 215 |
+| IR-3 | low | One hex printer but 16 hand-written readers; 6 also take upper case and `+a` for `0a`, so one digest has several spellings | one strict reader beside the printer |
+| IR-4 | low | A `HoleId` can be left out of `HoleId::ALL` and `check holes` still says ok | the list comes from the enum |
+| IR-5 | low | 37 of 132 mutants that compile survive the crate's own tests | tests for the lane decoder's offsets, `to_f64` and the getters that decide something |
+| IR-6 | low | Comments describe code that moved | corrected |
+
+*Predictions checked* (`evidence/crate-audit/om-ir/`, preregistered). Marking who wrote the text: no forged control token (GUARD-1), but Qwen3.5-0.8B obeys an order in untrusted text in 80 of 80 prompts with the marks, without them and with them held, so the guard is no defence against persuasion and the harness must hold that line. Scheduling whole sessions before single calls: 1.04x in a replay of 96 recorded sessions, 1.15x asked; no such policy is built. Refusals that say the repair: 14 of 38 next calls typecheck against 19 of 38 when only the member is named; no gain, and no more wording is added for the model's sake. Rust sparing dependents after an edit inside a function: not in today's nightly (27 crates checked again, as on stable).
+
+*One crate or two.* One. The cut into base and text parts would retest 11 dependents instead of 26, but one of the last 400 merges would have been cheaper for it (`v5-split.txt`), the rule of §3.3.1, Results 7 and 8.
+
+*Packet IR-3456, preregistered before any code of it.* Kill lines: (a) any digest, id or record byte changes, or any recorded file under `evidence/` or `packets/` that a reader accepts today and that is lower-case hex is refused; (b) a reader of 32 bytes in hex is left in shipped code of a crate that depends on `om-ir`, except where an open pull request edits the same function, each named; (c) a hole added to the enum and to nothing else compiles, or passes `check holes`; (d) more than 12 of the crate's mutants survive its own tests, each survivor named with its reason.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
