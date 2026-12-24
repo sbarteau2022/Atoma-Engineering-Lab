@@ -1,0 +1,32 @@
+TOOL-CONTRACT, hosted model: a plan written without JSON (2026-12-24, written before any model call of it)
+
+1. Why. ONE_MIND.md §8.4.43, "Tool calls without JSON in the model". 10 of the 21 calls of `work` in
+   probe 2 were refused, 7 of them because the JSON broke inside a script. Those came from a hosted
+   model, whose decoder is not ours. Seen today at 03:34Z, one request each: the endpoint takes a
+   grammar (`structured_outputs: {"grammar": ...}`) and holds to it: "Say hello in one word", under a
+   grammar of two words, answered "alpha". So the plan can be asked for in a form that has no JSON.
+2. Input. The 11 recorded requests of probe 2 that `kit3/broken-json` used, sent to the same model
+   with the same settings (temperature 0, 4096 output tokens). 2 of them are in both of its groups and
+   are taken once.
+3. Three arms, each request twice: 66 calls.
+   json      as recorded: tools as JSON Schema, calls as JSON.
+   form      no `tools` member. The system message holds each tool's type in TypeScript and the form a
+             call is written in; earlier calls and results are written in that form.
+   grammar   form, and the reply is held to a grammar of the three tools' types.
+   In the form a text stands raw between two lines, <read> and </read>; nothing in it is escaped.
+4. Read of each reply: `typed` (a `work` call that `om-loop call check` accepts), `untyped` (a `work`
+   call it refuses), `broken` (json: `solutions` came as a string; form: the reply does not follow the
+   form), another tool's call, no call, or cut at the output limit.
+5. Rule. Hosted models get this path in the design, to be tried against the shell and JSON on whole
+   tasks, if `grammar` gives at least 4 of 22 more typed plans than `json`. Otherwise they stay on JSON
+   with the Rust gate, and the design says so.
+6. Predictions. json: at least 6 of 22 broken. form: at most 2 of 22 broken. grammar: none broken, and
+   at most 2 untyped. Replies cut at the limit: about as many in each arm.
+7. What it does not show: that more tasks pass, that any other model behaves so, or anything about our
+   own server. The requests were chosen because they gave broken calls or follow one, so the json arm
+   is worse here than on all requests.
+8. Changed after six single requests, tried with two more, and before the run (03:40Z): the form has
+   none of the marks the model was trained to call with. With <tool_call> or <function=...> in a reply,
+   the endpoint's own reader takes the call out, finds no tool declared, and returns the rest with
+   finish_reason "stop" and no word of it. So a call is a tag with the tool's name, and each member a
+   tag inside it.

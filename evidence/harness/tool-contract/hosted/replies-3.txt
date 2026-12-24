@@ -1,0 +1,152 @@
+request 30 sha256 a91964b4aeb176c523c4f535390ee61a75dde86ab3feb693753dedaf9a10f8ae
+request 31 sha256 a3618b52a08d1fc65bd9aea77e79e1358e235e26583b592d25a3b3b788aaa92c
+request 32 sha256 672607928b27ed0b9982eb614397bcd754244e8bba1716d2482adf85c2d43b32
+request 33 sha256 8034a98816a32deb90704d1dfe41df63d8c7cd95886e9eb11ce5cbbee7cefc5f
+request 34 sha256 444c7953ec33577fb2f7f8f0c55b1535909d5675524b765336c0be4da6c1814f
+request 35 sha256 6e413f479d81e6067258786872cede5e544382b5035b41efc277d3a18a1a7b46
+request 36 sha256 a6f1fb78be592a2cd89387ba9dc87598a8d96ac019e2a241cdbe6ff002313f0c
+request 37 sha256 5a766387a5b06a162f7c1d64dfd54a7472c7fca700180db16fdb25427973426b
+request 38 sha256 bcc2e56be9dd0e576ee9b152a6b39aacf965cae6e47c81a42dcf609f29b45da6
+request 39 sha256 52e5706b4a7e995f84844d0f82b5ab779b70ca34a26e58a6394f41e1822943b0
+request 40 sha256 b146d9403943c7c46c0371058a9c0430541ab00d7fdb19119c69945bf8ab5286
+request 41 sha256 950d968b1e6bb93a39df0dab0e67494c17c431f4162e846458f83c4e66188558
+request 42 sha256 0b2e29453255657c2005419daf8b887f84f73e039fe778bd9ba415ff07ed144d
+request 43 sha256 d587b5053ba12cbf081d05ce666a131cc7b261df868fe3a73d9bda19dc763110
+request 44 sha256 79ddb4d7b49adc19ca892d09adcecc54759ce082aa04b64e0ceb3911a3504c44
+request 45 sha256 ac47b33906844521fec24e2061dca82d585d6b6c34bd05c9107bf1f0a22fae5d
+request 46 sha256 ff6db2eadc9fe453b6b67e289d12ad6dc6e28069f025683ea4459b72bda76b74
+request 47 sha256 c7c654484ca4f82b19ac5fd9ca542c22326f3dd44dd056d9399108c58cf0c95f
+request 48 sha256 03ed6574a49d9146a61ce2c8ef11f0c432d2657a48b2ae339caf126d21fa2ec9
+request 49 sha256 30e36b8f0a808ed379e9d6facbaf2e2d8f05fde1e14650b364c9ba8886180b98
+request 50 sha256 e4b523a81ab78d9f0c658e9d9bc51df7b7aebe44e02af1405874ce2b5ce5716f
+request 51 sha256 044bbe475ea12ad303ba5181207a2cd5f81b3487743d413e67cca9d5fb26e50d
+request 52 sha256 1f03dac1fd4093d5c5ed0fb1ca09ae6b0242348e79d206cadd3e0a6f4e1e4120
+request 53 sha256 566027096377c785afa1a2cff8b3570b680ce4b67ab9f547b8ef574a3b0da1aa
+request 54 sha256 5bda29d0e1e2d0441166d523a6aae1590f48a7c14378c6804b5db2a998d5c89a
+request 55 sha256 72000140bd44ccff52a35b034dd4e7489a1f1b27dbfdd5ffb20899aabcf0d3a4
+request 56 sha256 0b1c49b671f1b239995e83d76a3d8877f37fb6aeccf1e5b3173ecb189dda5aef
+request 57 sha256 b62660e44f9061909718a6435519d00fd27547a097485d5b38d2346140e0529c
+request 58 sha256 9bd8da873cdc563947a9617a4af0588f4a7efece71dc3dd7f65f5c89758b5dad
+request 59 sha256 04b634cc0e0226f8438b65285c403547e0b986225c1fa01d9b51eb216124c609
+request 60 sha256 c536cf034b0ae3a294c15504800c62eb48b02380d9b5fe15d8588b820fae7ed1
+request 61 sha256 e11008115bf086a9430cdf68fb9788ee74f6b044c549cdcd5a9bb6ef430b379a
+request 62 sha256 8ce37040ba60b874a69c0be6074d2822f6644edb9d84d8f9d75de8b9f606db52
+request 63 sha256 c1e0a6718b375ff3ea7274bc8bd490c78b76f0ee44443d7e1e24a7310add833c
+request 64 sha256 544d7904fdf6ea793cf0cd40bfac59b9fc738ca6cd6002454fcf60220c7a8ab8
+request 65 sha256 449f63cd61d8fa6416f2158033f1b0fa77fe4b9c7f3d8f6c5134386c1144fc7e
+request 66 sha256 b6b40253b3ff6afaeef80429f1b90527bb38ad576ad8234593ed96961767f857
+request 67 sha256 e8593883aa7a9832efb0de8b4bd2f06f59dd7ee39ca5b19219475954dc63ed07
+request 68 sha256 ce234b5bb590c708d083ed3c857802b44441b9fe702d294bbbbe0caa08d4bb99
+request 69 sha256 39cae54a4c19f0bc01079121fc4e3b238bd8ce847b72149973239076f16eaae8
+request 70 sha256 5b223380e2998eb1225f0bf30f2003add3327f21e5f0f7846e465567ff2c481c
+request 71 sha256 c60f04c7bf941b01a3e91f68d8d4ac67bf4f2ae9e6e4f2229d53489b30ee7d07
+request 72 sha256 b9dd97ecbdd8a6a1c46c12ff52d3a402bf440afa0fb993d593a2fa58bf654676
+request 73 sha256 29c9ea2767f2ded3f9fbf526236483204527c7c0e3881ec1ea48389c5c6d5803
+request 74 sha256 9040429621dac15001b719491c7f522d6baaf06f4ec500ce4d834661d8e13374
+request 75 sha256 733558e7ffe00e586b39013b8e6635ec71ae05910d7248c7d80d963e502c1786
+request 76 sha256 d0fa594385fbc8139711b332140c69c8b2cf09dd1543d4bd2166df33f9f0d8ee
+request 77 sha256 32399b4e1f1ebfb8fe3b2750cfb1e1205b3367d4c71a595a3d0bc0976744514e
+request 78 sha256 80ec5cd3d53733015c67df96112445321ae14664f75d6f970dec3c888e696f58
+request 79 sha256 ad6a099826d6884fe0ca4ad7646a0477f60228ae252ef4883e19738caf2eb1f4
+30 json 1 other call 49 | file_read
+30 text 1 other call 49 | file_read
+31 json 1 untyped 3439 | untyped solutions[0].steps[0].run: is missing; it must be a bash script, as a string
+31 text 1 untyped 1990 | untyped scope: must be empty: this plan has no edit and no change
+32 json 1 untyped 558 | untyped solutions[1].steps[0].run: is missing; it must be a bash script, as a string
+32 text 1 broken 5007 | <solutions> does not end
+33 json 1 typed 4472 | typed change 1054025e074566124f118b9bcd2d151621de7c4c4f0e41f6a0dfc7922796f3ef
+33 text 1 no call 4348 | 
+34 json 1 typed 102 | typed look 1b145f6f157e9cc37e117e6974ffd5e7b62ba4091d64e6f79e6f8ea16a6f1026
+34 text 1 untyped 123 | untyped scope: must be empty: this plan has no edit and no change
+35 json 1 typed 106 | typed look 4714791ae68945b0bbebc368fa56853c47367c006b95fa4dfce84957ad2abb17
+35 text 1 no call 138 | 
+36 json 1 cut 16384 | 
+36 text 1 no call 130 | 
+37 json 1 typed 149 | typed look fcf2109302f613c0a595109d8cdbdd17bacec9f5ad561008db82e014f0cbf0f7
+37 text 1 untyped 177 | untyped scope: must be empty: this plan has no edit and no change
+38 json 1 other call 91 | file_read
+38 text 1 other call 133 | file_read file_read
+39 json 1 untyped 143 | untyped scope: must be empty: this plan has no edit and no change
+39 text 1 other call 106 | file_read file_read
+40 json 1 other call 6455 | file_read
+40 text 1 other call 7095 | file_read
+41 json 1 other call 87 | file_read
+41 text 1 other call 93 | file_read
+42 json 1 other call 70 | file_read
+42 text 1 other call 74 | file_read
+43 json 1 other call 87 | file_read
+43 text 1 other call 81 | file_read
+44 json 1 other call 9791 | file_read
+44 text 1 other call 7907 | file_read
+45 json 1 other call 3787 | file_read
+45 text 1 other call 12003 | file_read
+46 json 1 other call 11419 | file_read
+46 text 1 other call 12056 | file_read file_read
+47 json 1 broken 141 | untyped solutions: must be a list of solutions, and a string was sent
+47 text 1 untyped 120 | untyped scope: must be empty: this plan has no edit and no change
+48 json 1 other call 81 | file_read file_read
+48 text 1 broken 116 | no tag at '</plan>\n'
+49 json 1 typed 126 | typed look 40361bf4d758f16d8fc1758cdef528dbc34d7e13aa4de6fa56e6fced17696819
+49 text 1 broken 121 | no tag at '</plan>\n'
+50 json 1 typed 94 | typed look 1b5b9dc56c7ca190a199e11e170d36585b67cb14181150804ceb6b6ef6d9a0e0
+50 text 1 typed 127 | typed look d8e7f6c5337a5357e8c7b2fe8503de617b56503eedc60e21f83bf192869539da
+51 json 1 typed 95 | typed look 32eb1eede8bdd3d28c5721fbf641014f6e045edbd1ae3ba1f0107b9643039c85
+51 text 1 typed 99 | typed look 8e751775d6301c465832b690af8fb967e77e0fbf9430b1643110d4810e8d00c5
+52 json 1 typed 118 | typed look b232c810abe72b37c6ebd99479eafdb8a3fe6e7e7c0bd4961ea65049816f8199
+52 text 1 typed 110 | typed look b232c810abe72b37c6ebd99479eafdb8a3fe6e7e7c0bd4961ea65049816f8199
+53 json 1 typed 146 | typed look e1dd2e5d93adf1e5d039a3b56790b4f271f84e63029d0c1071f250e87b016ee4
+53 text 1 typed 188 | typed look 6a04cd2c368c17176bdad7ab690162c51155521ec5ef0209be242449be2974ac
+54 json 1 typed 101 | typed look 30202c857284af9d7986e47cfdcfc424666b2eb90c4a63e0d9183687bfd89a3f
+54 text 1 typed 85 | typed look 30202c857284af9d7986e47cfdcfc424666b2eb90c4a63e0d9183687bfd89a3f
+55 json 1 typed 1076 | typed look 246d7559a561a32834e563fa68ae42ebcbd6940291d1b376cf0ef18840572d9a
+55 text 1 typed 922 | typed look d693ac54ff46ae63fd5d9471f04e24e04afd896a25b44bb2210a701dd5297e05
+56 json 1 typed 211 | typed look 1f37c44c9bf4416ae0e39fafb7b3b04290c104fca502bbd02fd69a24ca0884ee
+56 text 1 typed 152 | typed look 52b50b4c7d517e76d34674ed6daf30ec644a0ed7e909f092e8c54be824daad83
+57 json 1 typed 2012 | typed look 643faba83a236e11065850fe231c5ea8c3a1b2f2513e510361078e097f93b624
+57 text 1 typed 1943 | typed look 51e4a24813ac4778fb9eace9dea768e13bf85362c1d4b2857d1864edd3b31556
+58 json 1 typed 179 | typed look 8588d6780e57ac41b78f14ffe4d659436f2f57332b03d18e93cf4ec21fbf9c0f
+58 text 1 typed 1366 | typed look ee8ff6867762defa140516ca09982065ddd44af0ad4b4eab6b35b4d504378c90
+59 json 1 typed 3104 | typed look 4bb443d40b4b48038553100e3df3cc265f2303f13cf090a605e77dde94acbf92
+59 text 1 typed 2366 | typed look ebeeab8577f5d73d487baef0c655e68425f603dedea737d225e2b45130670b4e
+60 json 1 typed 219 | typed look 99d5afa16db81b8d1fec6bf5a770c9155cb65acb7ff326293c9b3808fde169bb
+60 text 1 typed 135 | typed look 7ade0c527efd70e19f9ea6c5278a53053cac5d9b563bb9745f9311548ee12707
+61 json 1 broken 200 | untyped solutions: must be a list of solutions, and a string was sent
+61 text 1 typed 179 | typed look 660812f2c6d2180628446e4a0cc41d454b8027a952b1ac31a7e2b39c97cad7ab
+62 json 1 broken 205 | untyped solutions: must be a list of solutions, and a string was sent
+62 text 1 no call 83 | 
+63 json 1 broken 233 | untyped solutions: must be a list of solutions, and a string was sent
+63 text 1 typed 286 | typed look 3c5bf157ed2535c471016f2f02c4b720500b6e08b55d3032c7551b7ed3b9a511
+64 json 1 other call 177 | file_read
+64 text 1 broken 90 | no tag at '</plan>\n'
+65 json 1 other call 104 | file_read
+65 text 1 other call 107 | file_read
+66 json 1 other call 119 | file_read
+66 text 1 other call 120 | file_read
+67 json 1 other call 109 | file_read
+67 text 1 other call 109 | file_read
+68 json 1 other call 1615 | file_read file_read
+68 text 1 other call 774 | file_read file_read
+69 json 1 other call 969 | file_read
+69 text 1 other call 1758 | file_read
+70 json 1 other call 59 | file_read
+70 text 1 other call 58 | file_read
+71 json 1 cut 16384 | 
+71 text 1 broken 203 | no tag at '</plan>\n'
+72 json 1 other call 82 | file_read
+72 text 1 other call 100 | grep
+73 json 1 other call 72 | file_read
+73 text 1 other call 80 | grep
+74 json 1 other call 70 | file_read
+74 text 1 other call 72 | file_read
+75 json 1 other call 302 | file_read
+75 text 1 other call 1013 | file_read
+76 json 1 other call 87 | file_read
+76 text 1 other call 81 | file_read
+77 json 1 other call 1401 | file_read
+77 text 1 other call 4470 | file_read
+78 json 1 typed 14751 | typed change c793f69b3ef5209bb3d81e4517b29c2d90c6519152f7c31fcf4ac660a5d4ed7f
+78 text 1 other call 12031 | file_read
+79 json 1 other call 10939 | file_read
+79 text 1 other call 9794 | file_read
+total json {'broken': 4, 'cut': 2, 'other call': 24, 'typed': 17, 'untyped': 3}
+total text {'broken': 5, 'no call': 4, 'other call': 24, 'typed': 13, 'untyped': 4}

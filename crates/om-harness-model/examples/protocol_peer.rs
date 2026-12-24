@@ -33,7 +33,7 @@
 //! `content-null`, `content-absent`, `unknown-members`, `models`,
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
 //! `reset`, `stall`, `hold`, `served`, `reasoned-call`, `reasoned-text`,
-//! `reasoning-not-text`, `needs`. See `fixture` below for each.
+//! `reasoning-not-text`, `needs`, `file`. See `fixture` below for each.
 //!
 //! `--route MARKER=FILE` (repeatable, packet DISPATCH) gives a second
 //! script, kept by itself: a connection whose request holds the bytes
@@ -333,6 +333,10 @@ fn fixture(fields: &[&str]) -> Serve {
                 body.as_bytes(),
             ))
         }
+        // The body is the file at this path: a reply another program wrote.
+        "file" => Serve::Bytes(json_ok(
+            &std::fs::read_to_string(arg(1)).expect("the script names a file that is not there"),
+        )),
         "no-usage" => Serve::Bytes(json_ok(&completion(Some("x"), &[], "stop", None))),
         "two-choices" => {
             let one = completion(Some("x"), &[], "stop", Some((1, 1)));
