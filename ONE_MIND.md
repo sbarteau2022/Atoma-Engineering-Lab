@@ -5857,7 +5857,7 @@ Scoped: `om-harness-model` lib tests and the dispatch and govern suites pass; cl
 
 ### 8.4.45 Packet BLOCK: conjunction order for the D-2 kernel (2026-12-23)
 
-(This was §8.4.36 on its branch until 2026-12-24, when packet GOVERN-1 took that number on main. The reviews and cards of this packet are filed as written and cite the old one.)
+(This was number 8.4.36 on its branch until 2026-12-24, when packet GOVERN-1 took that number on main. The reviews and cards of this packet are filed as written and cite the old one.)
 
 **Owner.** 2026-12-23, project chat: Claude was asked which implementations it would pursue with no constraints, and then told to build them in order: "run the R22, pull relevant research, ground the ideas, even marginally is fine, and go for it". This is the first of them. The others follow as their own packets, each cut from the branch before it.
 
