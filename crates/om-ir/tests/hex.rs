@@ -1,4 +1,7 @@
 //! The shared hex reader against the shared printer.
+//!
+//! Provenance: written in this repository (2026-12-24, packet IR-3456). No
+//! source file is carried.
 
 use om_ir::digest::{hex, unhex};
 
