@@ -1,0 +1,186 @@
+REVIEW (R15): packet BLOCK-1c, the numerics of om-torus::block, at commit 71055b91 (compared with
+960d9468). Date 2026-12-24. The reviewer wrote none of it. The tree under review was not edited;
+experiments and planted faults ran in two scratch clones, Linux x86_64, one machine.
+
+VERDICT: ACCEPT WITH FINDINGS.
+No blocking finding. I found no state that start_q, push and readout accept and that reads outside
+2^-28 max(1,|v|) of the hull in Q32.31, and I could not break the proof of it. The two faults that
+caused the last rejection (drift with the number of pushes, both paths) are gone. In f64 the hull
+holds to about one unit in the last place, but the bound written for it is false for small states
+(F1). What is wrong is in sentences, in one label of the pinned vector file, and in tests that let
+two real faults through. F1 to F5 should be mended before the words PROVED and "right to" are
+quoted elsewhere; none of them needs a change of the arithmetic.
+Counts: 9 findings (0 blocking, 5 SHOULD FIX, 4 NOTE). 27 faults planted, 20 caught, 7 survive, 2
+of those 7 real. om-torus passes at this commit in release (block: 28 unit, 12 hull, 3 vector).
+
+-------------------------------------------------------------------------------------------------
+PART 1  FINDINGS
+
+F1 (SHOULD FIX). f64: "within (N + slots) 2^-56 of the largest stored magnitude" is false.
+  Where. crates/om-torus/src/block.rs:92; ONE_MIND.md:2375 ("PROVED given a libm ...");
+  evidence/review/block-1c-audit.txt:70.
+  What. The bound counts the double-word sums and leaves out the last step, num.hi / z.hi: two
+  roundings to one f64 and a division, up to 3 * 2^-53 = 24 * 2^-56. That can exceed the stated
+  bound while N + slots < 24. The test knows it: tol_f (tests/block_hull.rs:96-100) adds
+  2^-51 "and the quotient's own rounding". The text does not.
+  How I know. Ran: (1,1), P=1, eps 1e-3, leak 0, one key: weight 0.05, phase 0.9, value 1.005,
+  query 3.63 reads 1.0049999999999997, off by 2.21e-16 of it; stated 1.25e-16. 22,887 of 200,000
+  such one-key states are over. In a wide search the worst was 1.74 times the stated bound, and
+  2.49e-16 relative.
+  Smallest fix. Say "(N + slots) 2^-56 + 2^-51" in the three places, as the test does.
+
+F2 (SHOULD FIX). "The decay of a key of age j is right to j 2^-62 (Q32.31)" is false, twice.
+  Where. block.rs:101-102; the comment at :765 ("1 - rho has at most 53 bits ... so this is
+  exact"); ONE_MIND.md:2375 ("A key's share is right to delta/eps only").
+  a. 1.0 - leak is itself an f64 subtraction and is rounded for most rho < 1/2, by up to 2^-54,
+     the same way at every push. Computed the gain by the code's rule against 1 - rho exact (120
+     digits): off by 365 times the stated bound at rho 0.3, 210 at 1e-5, 143 at 0.1, 40 at 0.01,
+     the same ratio at age 1,000 and 100,000 (7.9e-12 at rho 0.3, age 100,000). f64 was inside
+     its j 2^-53 in every case tried (at most 0.71 of it).
+  b. The raised weight is rounded to a word (block.rs:777), so under a leak a light key's share is
+     off by up to 2^-32 / w, even when w is a word. Ran: two keys of one unit of 2^-31, same
+     phase, values 1 and 0, leak 0.3: reads 0.3333, exact 0.4118. At 20 units 8.5e-3 off, at
+     2^-10 3.2e-8. The hull is not touched; the share is, and nothing says so.
+  Smallest fix. "right to j 2^-53 in both paths, and in Q32.31 each weight to 2^-32/w besides";
+  at :765 say that the product by 2^62 is exact, not 1 - rho.
+
+F3 (SHOULD FIX). The vector file labels w and wv with the wrong unit and does not pin their words.
+  Where. scripts/verify/block_kernel_vectors.txt:3 ("unit z s w wv 2^-93 gain 2^-62");
+  tests/block_vectors.rs:81 and dump().
+  What. dump() writes weight_sum().0 and value_sum().0, the leaked sums cut to Q32.31 words. After
+  a key of weight 1 the file has w 2147483648, which is 2^31, not 2^93. So the unit is 2^-31 and
+  the gain is already out. The state's own w and wv, which carry the floor in every readout, are
+  in no line of the file. A second implementation written from the file (BLOCK-4, Metal) would
+  read w wrong by 2^62.
+  How I know. My own recomputation (Part 3) matches z and s in 2^-93 and matches w and wv only
+  after the division by the gain and the cut.
+  Smallest fix. Print the raw words (they need an accessor), or correct the unit line; either
+  way the PIN moves.
+
+F4 (SHOULD FIX). ONE_MIND.md says things of the module that its own evidence contradicts.
+  Where. ONE_MIND.md:2375, 5771 and the om-torus::block rows.
+  a. "At b = 1, P = 1 it is ... the closer of the two to the exact value." Not always. Ran 20,000
+     states whose keys all hold one word v, so that v is exact: the pair kernel was the closer in
+     919 (f64) and 2,541 (Q32.31). The audit reports the same kind of thing against the old module
+     (9 % and 6 %). The unit test compares worst cases only. Say "closer in the worst case".
+  b. "the sums no longer round", "exact sums". True at leak 0. With a leak every slot is rounded
+     at each halving (block.rs:57 says so). The bound survives it; the word exact does not.
+  c. "PROVED given a libm within one unit in the last place" names one premise of two. The
+     other, the double-word error constants, is "cited and not re-derived" (block.rs:95) and
+     "cited from memory and not read" (audit:71). Name both.
+  d. ONE_MIND.md:5771 says 29 unit tests; there are 28.
+
+F5 (SHOULD FIX). Two real faults survive every test (Part 2, M5 and M7).
+  Where. block.rs:786 and :317.
+  a. `< limit` to `<= limit`: two keys of weight 2^31 are then accepted, and weight_sum() reads
+     -4294967296. The code as written refuses the second push. No test sits on 2^32 exactly
+     (the_range_is_the_leaked_sums stops at 4,294,967,290).
+  b. lag.min(2200) to lag.min(1100): a key of 1e300 and value 1, 2,000 halvings, then a key of
+     2^-900 and value 0 reads 1.0 where 7e-32 is right. The code as written reads 7.4e-32. The
+     longest wait before a positive weight in block_hull.rs is 1,050 halvings in f64.
+  Smallest fix. Those two cases as tests; both are written in the scratch file named in Part 3.
+
+F6 (NOTE). The constants of the proof are safe but mostly not held by a test.
+  M1 (one CORDIC step fewer, vector error 2^-46.00 in place of 2^-47.00), M9 (the root in q_line
+  not rounded up) and M13 (the f64 phase left in (-2 pi, 2 pi), which doubles the angle term)
+  survive. All three stay inside the slack of the rule. circle() has no direct test, and there is
+  no f64 twin of a_computed_kernel_never_falls_under_the_proved_bound.
+
+F7 (NOTE). A leak that vanishes is refused in Q32.31 and taken in silence in f64.
+  Where. block.rs:135-138, whose text reads as both paths; audit:55 ("is refused").
+  Ran: leak 1e-17: start_q gives Resolution; start() accepts it, and after 1,000 pushes of weight
+  0 a weight of 1 is still 1.0. Fix: name start_q in the text, or refuse it in new().
+
+F8 (NOTE). "A positive weight below one unit of 2^-31 would store nothing and is Resolution" is
+  true below half a unit only (block.rs:742, :136). kernel::q rounds to nearest, so 0.6 units is
+  accepted and stored as a whole unit; 0.4 is refused. With a leak of 1/3 weight_sum() then
+  reads 0 from a state that is not Empty (the cut toward 0).
+
+F9 (NOTE). Small ones.
+  a. block.rs:78: "b u (pi sqrt(n/2) + 5)" is a little low for b >= 3 (root 1.5, cosine 2, product
+     1, tensor (b-1)/b: up to 5.4). The next step, 18 b u, holds: the largest is 17.4 at (31,2).
+  b. The response, line 23, says the f64 bound "reaches 2^-12 at 2^43 pushes"; it is 2^-13 there.
+  c. kernel::add, mul and phi_q are pub(crate) for block.rs, which no longer uses them.
+  d. MAX_WIDTH is not pinned: 5,000, which lets in (8,3), survives (M17).
+
+-------------------------------------------------------------------------------------------------
+PART 2  PLANTED FAULTS (mine, none of them the audit's; one at a time in block.rs; the crate's
+unit tests, block_hull and block_vectors run in release for each)
+
+M1  circle: the last CORDIC step skipped                      SURVIVES, inside the slack (F6)
+M2  circle: twelve steps skipped                              caught
+M3  FINE_BITS 45 to 40                                        caught by the vector file alone
+M4  Q sums: the floor left out of the normaliser only         caught
+M5  push Q: the range inclusive                               SURVIVES, real (F5 a)
+M6  push Q: the range 2^33                                    caught
+M7  halved: at most 1,100 halvings                            SURVIVES, real (F5 b)
+M8  nearest: a shift past 64 done as 64                       caught
+M9  q_line: the root rounded down                             SURVIVES, under one unit (F6)
+M10 q_line: 3 b to 2 b (the proof needs 2.5)                  caught
+M11 q_line: the 45-bit term rounded down                      caught
+M12 readout f64: the sign not checked                         caught
+M13 reduce: not folded to half a turn                         SURVIVES, inside the slack (F6)
+M14 push Q: the leak cut to a word                            caught
+M15 quotient: to nearest                                      caught
+M16 Double::sum: the error of one operand only                caught
+M17 MAX_WIDTH 5,000                                           SURVIVES (F9 d)
+M18 readout f64: the low word of z unread                     caught
+M19 readout f64: the low word of s unread                     caught
+M20 weight_sum f64: the lag forgotten                         caught
+M21 push Q: the raised weight rounded down                    caught by the vector file alone
+M22 leaked: the lag capped at 20                              caught
+M23 push f64: a key of weight 0 forgets the lag               caught
+M24 PER_PI_62 off by 2^20                                     caught
+M25 push f64: the leak applied twice                          caught
+M26 Q sums: the common cut two bits less                      caught
+M27 Double::plus: the last low part dropped                   SURVIVES, harmless: about 2^-105 of
+                                                              the operands, inside the bound
+27 planted, 20 caught, 7 survive.
+
+-------------------------------------------------------------------------------------------------
+PART 3  WHAT I CHECKED AND FOUND RIGHT
+
+By reading, line by line.
+- K' is bilinear as computed: push and both readouts call one function for key and query features
+  in each path, and the floor enters as one more feature with one word for eps in all places.
+- Q32.31 range: weight x gain < 2^126; feature <= 2^62 and value < 2^63 go through checked
+  products; a stored word < gain * 2^63 < 2^126, so the half added by nearest() fits; the digit
+  sums in sums() stay under 2^112; join() ends under 2^127; the long division never leaves u128.
+- The error of a halved slot (e to e/2 + 1/2) stays under one unit; with the last positive weight
+  stored after the halving, and eps >= 2 delta, both sums are within 2^-31 (1 + |v|) of a convex
+  combination, and the two cuts add under 2^-31 each. 2^-28 has room.
+- A refused push returns before the state is written, in both paths, gain and lag included.
+By running or computing.
+- The constants (my own derivation, every accepted (n,b)): the 45-bit term needs at most 3.8 of
+  the 5 b 2^-46 2^(nb/2) claimed. CORDIC vector error, my port, 20,000 angles over the whole word
+  range: 2^-47.00 against the premise 2^-46.9. PER_PI_62 is right to 0.25 units.
+- The Q line over the old one: at most 0.774, at (31,2). The admissions at 1e-3 (30, 14, all) and
+  the floors in the audit's section 3 agree with mine.
+- Q32.31 hull search: 110,420 states over two seeds, every accepted (n,b), at 1 or 1.5 times the
+  least floor, 1 to 5 blocks, eight leaks from 0 to 1 - 2^-53, weights 2^-31 to 2^19 and 0, values
+  to 1e9 of both signs, reversal, multiples of 2 pi, phases to 4.2e9. Worst 0.19 of 2^-28; no
+  Sign; 27,271 pushes refused, each left the state equal.
+- The same in a debug build with weights and values to 4,294,967,295.9 and floors to 4.29e9: 8,832
+  pushes accepted, 3,253 refused, no panic, worst 0.14 of 2^-28.
+- f64: 93,920 states, phases to 1e300, weights over 400 decades: no Sign, worst 2.5e-16 relative;
+  48 readouts refused as Overflow, all in states drawn with weights to 1e200, values to 1e100.
+- 100,000 pushes at the least floor, five (n,b), leaks 0, 2^-53, 1e-5, 0.4, 0.97, value -0.7, one
+  key in ten of weight 0: worst 2.8e-10 (Q32.31) and 1.1e-16 (f64). Up to 4,096 pairs the same.
+- Weight 0 is free: the readout does not move. The gain alone does.
+- Leaked slots against exact dyadic sums, 4,000 steps at five leaks: worst 0.992 of 2^-93.
+- The vector file, by a script of mine that shares nothing with the crate (60-digit trigonometry,
+  Python integers): all 3,866 z, s, w, wv, gain and lag words and all 78 readouts agree; the
+  refused push leaves the state, and it is over the range.
+Scripts, tests and logs: /home/claude/scratch/r15-block (vec.py, delta.py, cordic.py, gain.py,
+replay.py, mutate.py, mut.log, exp/, clone/crates/om-torus/tests/r15.rs).
+
+-------------------------------------------------------------------------------------------------
+PART 4  WHAT I DID NOT CHECK
+
+- The double-word constants (3 u^2, 2 u^2) against the 2017 paper; I used them as cited.
+- libm, beyond this Linux machine. macOS, Metal, a target with a hardware fused multiply-add.
+- Runs past 100,000 pushes. The 2^43 count is arithmetic only.
+- The audit's timings, its before-and-after tables, and its own 31 faults; section 6 (kernel.rs,
+  Metal, holding.rs, hold.rs); the handback and the 34 places, beyond counting them.
+- PR-BLOCK-1, and block_kernel_check.py with its 14 checks.
+- Other crates: only om-torus was built.

@@ -9,7 +9,7 @@
 //! resolution line on the stored weight and, in Q32.31, no push count.
 //! Caller: `cargo test -p om-torus --test block_hull`.
 
-use om_torus::block::{BlockKernel, F64_MIN_WEIGHT};
+use om_torus::block::{BlockKernel, Refuse, F64_MIN_WEIGHT};
 use std::f64::consts::PI;
 
 /// Keys as `(count, weight, value)`, all at the phases `th`, read at their
@@ -434,4 +434,47 @@ fn the_range_is_the_leaked_sums() {
         assert!(qd.push(k, 1.3e9, &[0.0], 1.0).is_err());
         qd.push(k, 1.2e9, &[0.0], 1.0).unwrap();
     }
+}
+
+/// Third R15 read, F5 a: a sum of exactly 2^32 is over the range, and the
+/// refused push leaves what was there.
+#[test]
+fn two_to_the_32_is_over() {
+    let k = BlockKernel::new(1, 1, 1, 1e-3, 0.0).unwrap();
+    let mut qd = k.start_q().unwrap();
+    let half = 2_147_483_648.0;
+    qd.push(k, half, &[0.0], 0.5).unwrap();
+    assert_eq!(qd.push(k, half, &[0.0], 0.5), Err(Refuse::Overflow));
+    assert_eq!(qd.weight_sum().to_f64(), half);
+    // One unit of 2^-31 less is not.
+    qd.push(k, half - 2f64.powi(-21), &[0.0], 0.5).unwrap();
+    assert!(qd.weight_sum().to_f64() < 2.0 * half);
+}
+
+/// Third R15 read, F5 b: 1e300 is some 996 powers of two and the least weight
+/// is 2^-900, so what decides between them is up to 2,000 halvings away.
+#[test]
+fn an_old_key_is_gone_after_two_thousand_halvings() {
+    let k = BlockKernel::new(1, 1, 1, 1e-3, 0.5).unwrap();
+    let mut f = k.start();
+    f.push(k, 1e300, &[0.4], 1.0).unwrap();
+    for _ in 1..2000 {
+        f.push(k, 0.0, &[0.4], 0.0).unwrap();
+    }
+    f.push(k, F64_MIN_WEIGHT, &[0.4], 0.0).unwrap();
+    let r = f.readout(k, &[0.9]).unwrap();
+    // 1e300 2^-2000 / 2^-900.
+    let right = 1e300 * 2f64.powi(-1000) * 2f64.powi(-100);
+    assert!((r / right - 1.0).abs() < 0.01, "{r:e} for {right:e}");
+}
+
+/// Third R15 read, F8: a weight is taken to the nearest unit of 2^-31.
+#[test]
+fn a_weight_under_half_a_unit_is_refused() {
+    let k = BlockKernel::new(1, 1, 1, 1e-3, 0.0).unwrap();
+    let mut qd = k.start_q().unwrap();
+    let unit = 2f64.powi(-31);
+    assert_eq!(qd.push(k, 0.4 * unit, &[0.0], 1.0), Err(Refuse::Resolution));
+    qd.push(k, 0.6 * unit, &[0.0], 1.0).unwrap();
+    assert_eq!(qd.weight_sum().to_f64(), unit);
 }

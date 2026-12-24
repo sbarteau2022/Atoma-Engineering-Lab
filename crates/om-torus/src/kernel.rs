@@ -299,12 +299,12 @@ pub(crate) fn q(x: f64) -> Result<Q32_31, Refuse> {
     Ok(om_fixed::cordic::from_f64(x))
 }
 
-pub(crate) fn add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
+fn add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
     a.0.checked_add(b.0).map(Q32_31).ok_or(Refuse::Overflow)
 }
 
 /// The product, shifted by 31 bits as [`om_fixed::cordic::mul`] does, checked.
-pub(crate) fn mul(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
+fn mul(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
     let wide = (i128::from(a.0) * i128::from(b.0)) >> 31;
     i64::try_from(wide)
         .map(Q32_31)
@@ -352,7 +352,7 @@ pub fn phi(n: u32, theta: f64) -> Vec<f64> {
     f
 }
 
-pub(crate) fn phi_q(n: u32, theta: f64) -> Result<Vec<Q32_31>, Refuse> {
+fn phi_q(n: u32, theta: f64) -> Result<Vec<Q32_31>, Refuse> {
     let c = coeffs(n);
     let t = q(theta)?;
     let mut f = Vec::with_capacity(2 * n as usize + 1);

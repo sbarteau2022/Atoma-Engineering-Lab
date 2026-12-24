@@ -75,7 +75,8 @@
 //!   `m θ` within `m π u`, the cosine and sine within one unit in the last
 //!   place (the premise about the platform's `libm`; not proved here), each
 //!   product within `u`. Since `Σ c_m m² = n 2^(n-1)`, `e ≤ 2^(nb/2) b u
-//!   (π sqrt(n/2) + 5) ≤ 18 b u 2^(nb/2)` for `n ≤ 32`, and
+//!   (π sqrt(n/2) + 4.5 + (b−1)/b)`; the bracket is at most 17.4, at (31, 2),
+//!   over the widths accepted, so `e ≤ 18 b u 2^(nb/2)`, and
 //!   `δ ≤ 36 P 2^(nb) u`. [`BlockKernel::new`] asks for
 //!   `ε ≥ 2^7 P 2^(nb) u` ([`F64_GUARD_BITS`]), 3.5 times that. It holds at
 //!   any finite phase because the phase is first taken modulo a turn, once:
@@ -88,9 +89,10 @@
 //! weight is at least `2^-31` and is stored after the last halving, so the
 //! readout is within `2^-28 max(1, |v|)` of the hull of the stored values at
 //! any weight the path takes: PROVED, no condition on the normaliser and no
-//! push count. In `f64` a push costs a relative `2^-104`, so after `N` pushes
-//! the readout is within `(N + slots) 2^-56` of the largest stored magnitude:
-//! under `2^-12` for `2^43` pushes. That count is 2^51 times further away than
+//! push count. In `f64` a push costs a relative `2^-104`, and the quotient at
+//! the end rounds three times, so after `N` pushes the readout is within
+//! `(N + slots) 2^-56 + 2^-51` of the largest stored magnitude: under `2^-12`
+//! for `2^43` pushes. That count is 2^51 times further away than
 //! it was and is not enforced. The double-word error constants are from the
 //! literature (Joldes, Muller, Popescu 2017), cited and not re-derived.
 //!
@@ -98,8 +100,11 @@
 //! to `δ/ε`. At the smallest floor accepted the hull holds and a key at
 //! reversal may be weighed wrong by half (Q32.31) or a third (`f64`) of its
 //! floor. A caller who needs the shares themselves gives a floor further
-//! above the line. A gain is rounded once a push, so the decay of a key of
-//! age `j` is right to `j 2^-62` (Q32.31) or `j 2^-53` (`f64`). At weights
+//! above the line. `1 − ρ` is itself rounded, by up to `2^-54`, so the decay
+//! of a key of age `j` is right to `j 2^-53` in both paths and no better. In
+//! Q32.31 the weight times the gain is rounded to a word besides: under a
+//! leak the share of a key of weight `w` is off by up to `2^-32 / w`, which is
+//! much for a key of a few units. Neither touches the hull. At weights
 //! near [`F64_MIN_WEIGHT`] products underflow, and the `f64` readout has an
 //! absolute error of up to `2^-100` besides.
 //!
@@ -134,8 +139,9 @@ pub enum Refuse {
     /// The path cannot resolve what was asked: a floor under the rule of
     /// [`BlockKernel::new`] (`f64`) or [`BlockKernel::start_q`] (Q32.31), so
     /// that a key could weigh less than nothing; a positive weight too small
-    /// to store (one unit of `2^-31`, or [`F64_MIN_WEIGHT`]); or a leak so
-    /// small that `1 − ρ` is 1.
+    /// to store (under half a unit of `2^-31`, or [`F64_MIN_WEIGHT`]); or, in
+    /// [`BlockKernel::start_q`] alone, a leak so small that `1 − ρ` is 1. The
+    /// `f64` path takes that leak and never leaks.
     Resolution,
     /// A state that holds weight read a normaliser that is not positive. The
     /// floor rule makes this unreachable by pushes (the head comment's bound:
@@ -714,6 +720,12 @@ impl BlockRunningQ {
         &self.s
     }
 
+    /// The state words `w` and `wv`, as [`Self::z`]: the two that carry the
+    /// floor into every readout.
+    pub fn floor_sums(&self) -> (i128, i128) {
+        (self.w, self.wv)
+    }
+
     /// The common gain, `2^GAIN_BITS` for 1, and the halvings that wait.
     pub fn gain(&self) -> (u64, u32) {
         (self.gain, self.lag)
@@ -739,8 +751,9 @@ impl BlockRunningQ {
     /// Leak, then add the key. The leak divides the gain that the new weight
     /// is multiplied by; a key of weight 0 leaves every word as it is. Every
     /// product and sum is checked and exact, but for the halvings of a leak,
-    /// to nearest. A positive weight below one unit of `2^-31` would store
-    /// nothing and is [`Refuse::Resolution`]. On any refusal the state is the
+    /// to nearest. A weight is taken to the nearest unit of `2^-31`; a positive
+    /// one under half a unit would store nothing and is
+    /// [`Refuse::Resolution`]. On any refusal the state is the
     /// one before the call.
     pub fn push(
         &mut self,
@@ -762,8 +775,9 @@ impl BlockRunningQ {
         }
         let vq = q(value)?;
         let f = kernel.features_q(phases)?;
-        // 1 − ρ has at most 53 bits and is at least 2^-53, so this is exact
-        // and not 0; the quotient is at least 2^62 and under 2^117.
+        // 1 − ρ as an f64 (rounded there, once and the same way at every push)
+        // has at most 53 bits and is at least 2^-53, so its product by 2^62 is
+        // exact and not 0; the quotient is at least 2^62 and under 2^117.
         let keep = ((1.0 - kernel.leak) * (1u64 << GAIN_BITS) as f64) as u128;
         let raised = (u128::from(self.gain) << GAIN_BITS) / keep;
         let over = raised.ilog2() - GAIN_BITS;
@@ -972,6 +986,11 @@ mod tests {
         // 3^8 = 6561 is above MAX_WIDTH; 3^7 = 2187 is not.
         assert_eq!(BlockKernel::new(1, 8, 8, 1e-3, 0.0), Err(Refuse::Width));
         assert!(BlockKernel::new(1, 7, 7, 1e-3, 0.0).is_ok());
+        // The cap itself: 63^2 = 3969 is under it, 65^2 = 4225 and 17^3 = 4913
+        // are over.
+        assert!(BlockKernel::new(31, 2, 2, 1e6, 0.0).is_ok());
+        assert_eq!(BlockKernel::new(32, 2, 2, 1e9, 0.0), Err(Refuse::Width));
+        assert_eq!(BlockKernel::new(8, 3, 3, 1e9, 0.0), Err(Refuse::Width));
         assert_eq!(BlockKernel::new(1, 1, 1, 0.0, 0.0), Err(Refuse::Floor));
         assert_eq!(BlockKernel::new(1, 1, 1, f64::NAN, 0.0), Err(Refuse::Floor));
         assert_eq!(BlockKernel::new(1, 1, 1, 1e-3, 1.0), Err(Refuse::Leak));
