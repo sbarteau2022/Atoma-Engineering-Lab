@@ -24,7 +24,7 @@
 //! The five log files of [`crate::run`] are written at close, from the
 //! driver's logs, exactly as [`crate::Driver::finish`] writes them without a
 //! journal, then `manifest.bin`, and then the journal is removed. A closed
-//! journaled run is therefore byte for byte the run written without one, and
+//! journaled run therefore holds the same files, from the same writer, and
 //! [`crate::verify_run`] checks it unchanged. A run with no `manifest.bin` is
 //! **unclosed**: [`crate::run::verify_unclosed`] rebuilds its logs from the
 //! journal up to the last whole checkpoint. A run that died between writing
