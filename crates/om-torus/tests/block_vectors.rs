@@ -13,8 +13,11 @@
 //!
 //! Version 2 (packet BLOCK-1c): the state words are exact sums in units of
 //! 2^-93 with a common gain and its lag beside them, so every state word of
-//! version 1 moved. One case has a leak of 0.4, at which the sums are halved. A case has a key of weight 0 after its last key, which
-//! moves the gain alone.
+//! version 1 moved. One case has a leak of 0.4, at which the sums are halved.
+//! A case has a key of weight 0 after its last key, which moves the gain
+//! alone. Version 3 (after the third R15 read, F3) writes `w` and `wv` as the
+//! state holds them and the leaked sums beside them; version 2 had the leaked
+//! sums under the unit of the state. No word of the module moved.
 
 use om_torus::block::{BlockKernel, BlockRunningQ, Refuse};
 use sha2::{Digest, Sha256};
@@ -22,7 +25,7 @@ use std::path::PathBuf;
 
 /// SHA-256 of `scripts/verify/block_kernel_vectors.txt`. The test refuses
 /// any other bytes.
-const PIN: &str = "86ad99b8c5840b9225b18a999fb9063cc9c0d2820d299777495ad54df2520e75";
+const PIN: &str = "c02a081076afa6116d3dbc8c4234fe13dc3dfd10d015031b24c18f2b9598a424";
 
 fn file() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -76,9 +79,9 @@ fn phases(base: f64, step: f64, pairs: u32) -> Vec<f64> {
 
 fn render() -> String {
     let mut out = String::new();
-    out.push_str("om-torus-block-kernel-vectors 2\n");
+    out.push_str("om-torus-block-kernel-vectors 3\n");
     out.push_str("eps 0.001\n");
-    out.push_str("unit z s w wv 2^-93 gain 2^-62\n");
+    out.push_str("unit z s w wv 2^-93 gain 2^-62 leaked_w leaked_wv 2^-31\n");
     out.push_str("key 1 base 0 step 0.25 value 1\n");
     out.push_str("key 1 base 0.4 step 0.5 value -0.5\n");
     out.push_str("key 0.5 base 1 step -0.125 value 0.25\n");
@@ -153,9 +156,9 @@ fn dump(out: &mut String, label: &str, state: &BlockRunningQ) {
         out.push_str(&word.to_string());
     }
     out.push('\n');
-    let (gain, lag) = state.gain();
+    let ((w, wv), (gain, lag)) = (state.floor_sums(), state.gain());
     out.push_str(&format!(
-        "{label} w {} wv {} gain {gain} lag {lag}\n",
+        "{label} w {w} wv {wv} gain {gain} lag {lag} leaked_w {} leaked_wv {}\n",
         state.weight_sum().0,
         state.value_sum().0
     ));
