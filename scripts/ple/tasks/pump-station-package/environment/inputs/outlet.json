@@ -1,0 +1,10 @@
+{
+ "orifice_diameter_m": 0.45,
+ "orifice_invert_stage_m": 0.0,
+ "orifice_Cd": 0.61,
+ "weir_crest_stage_m": 2.0,
+ "weir_length_m": 3.0,
+ "weir_coefficient_SI": 1.7,
+ "max_permitted_stage_m": 2.6,
+ "allowable_peak_outflow_L_s": 520
+}

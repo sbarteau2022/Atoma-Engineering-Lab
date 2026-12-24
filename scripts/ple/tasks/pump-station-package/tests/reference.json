@@ -1,0 +1,52 @@
+{
+ "frame_tendered": {
+  "T1_s": 1.0507935108201436,
+  "T2_s": 0.2946561219293214,
+  "T3_s": 0.16970473328677646,
+  "mode1_mass_ratio": 0.9602696772976792,
+  "seismic_mass_t": 130.25699500509683,
+  "base_shear_cqc_kN": 100.40332120884104,
+  "roof_disp_wind_mm": 12.70636983861921,
+  "max_wind_drift_ratio": 0.0017991196565181953,
+  "max_seismic_drift_ratio": 0.010646089792404287,
+  "util_external_columns": 0.6330863494956277,
+  "util_internal_columns": 0.4482021585585787,
+  "util_beams": 0.8045153028970764
+ },
+ "frame_chosen": {
+  "external_columns": "H400x180",
+  "internal_columns": "H450x190",
+  "beams": "H400x180",
+  "steel_mass_kg": 5067.540000000001,
+  "T1_s": 1.0379863068289226,
+  "base_shear_cqc_kN": 99.5725821423437,
+  "util_external_columns": 0.6125407420758892,
+  "util_internal_columns": 0.5271277650295233,
+  "util_beams": 0.9920180448484099
+ },
+ "footing": {
+  "N_C1_kN": 1240.5894637385836,
+  "M_E_kNm": 109.37064627211329,
+  "B_m": 3.0500000000000003,
+  "bearing_utilisation": 0.5829581615082295,
+  "settlement_mm": 24.284348933329035
+ },
+ "basin": {
+  "inflow_volume_m3": 6639.51,
+  "tendered_peak_outflow_L_s": 513.7125812605618,
+  "tendered_peak_stage_m": 1.6540647712494518,
+  "tendered_peak_time_min": 124.73333333333333,
+  "chosen_orifice_m": 0.41,
+  "chosen_peak_outflow_L_s": 448.85531288209967,
+  "chosen_peak_stage_m": 1.788211287418788
+ },
+ "wall": {
+  "active_thrust_kN_m": 98.34113269102554,
+  "water_thrust_kN_m": 22.673362500000007,
+  "heel_m": 3.0500000000000003,
+  "FS_sliding": 1.5044897195661506,
+  "FS_overturning": 3.1598789456612573,
+  "toe_pressure_kPa": 111.58277025267404,
+  "eccentricity_m": 0.23117592009070065
+ }
+}

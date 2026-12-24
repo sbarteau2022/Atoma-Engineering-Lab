@@ -1,0 +1,26 @@
+{
+ "units": "m, kN/m3, kPa, degrees",
+ "retained_height_above_top_of_base": 4.6,
+ "base_thickness": 0.55,
+ "stem_thickness": 0.45,
+ "toe_length": 0.9,
+ "concrete_unit_weight": 25.0,
+ "surcharge_kPa": 10.0,
+ "backfill_layers_from_top": [
+  {
+   "thickness": 2.0,
+   "unit_weight": 18.5,
+   "phi": 32
+  },
+  {
+   "thickness": "rest",
+   "unit_weight": 19.0,
+   "unit_weight_saturated": 20.5,
+   "phi": 29
+  }
+ ],
+ "water_table_depth_below_top_of_backfill": 3.0,
+ "water_unit_weight": 9.81,
+ "base_friction_angle": 26,
+ "allowable_toe_pressure": 190
+}

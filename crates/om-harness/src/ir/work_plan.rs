@@ -70,6 +70,8 @@ pub const MAX_NAME: usize = 32;
 /// The one directory outside the workspace a path may name: the draft of the
 /// run's kit (packet KIT-1), beside the workspace.
 pub const DRAFT: &str = "../kit-draft";
+/// [`MAX_PATH`] is measured without [`DRAFT`]; the bytes hold both.
+const MAX_PATH_BYTES: usize = DRAFT.len() + 1 + MAX_PATH;
 
 /// A plan of work: one or more solutions to one task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -692,7 +694,7 @@ impl WorkPlan {
             0x02 => Order::Parallel,
             _ => return Err(r.unknown_tag("order", at, tag)),
         };
-        let scope = read_texts(&mut r, "scope", MAX_SCOPE, MAX_PATH)?;
+        let scope = read_texts(&mut r, "scope", MAX_SCOPE, MAX_PATH_BYTES)?;
         let n = count(&mut r, "solutions", MAX_SOLUTIONS)?;
         let mut solutions = Vec::with_capacity(n);
         for _ in 0..n {
@@ -1161,7 +1163,7 @@ fn read_step(r: &mut Reader<'_>) -> Result<Step, OmError> {
             run: read_text(r, "run", MAX_TEXT)?,
         },
         0x02 => Step::Edit {
-            path: read_text(r, "path", MAX_PATH)?,
+            path: read_text(r, "path", MAX_PATH_BYTES)?,
             find: read_text(r, "find", MAX_TEXT)?,
             put: read_text(r, "put", MAX_TEXT)?,
         },

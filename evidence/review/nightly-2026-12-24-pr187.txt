@@ -1,0 +1,46 @@
+Night review 2026-12-24, PR 187 (ple: a made-up baseline task, token counts in the transcript)
+
+Branch claude/project-thread-tpfnin, author head f8c17c8157, stacked on PR 177.
+Merged up to: PR 177's branch at its night-reviewed head (which holds main 97534f6f8f1eafbb304c4776e41841993a96553e79a4c0bccba04db1eba90f37),
+merge commit on this branch; no conflicts.
+Toolchain: cargo +1.100.1, CARGO_TARGET_DIR of its own, Linux cloud container.
+
+Scope beyond PR 177: crates/om-ple (two log lines: examples/one_task.rs, src/model.rs);
+scripts/ple (baseline.py options, kaggle_run.py, nodocker.py, the task
+pump-station-package). No public Rust API changed.
+
+Scoped checks at 81d87bc3fd07db79c787c3f27448175e0d7d8668331f8a8d057a3a98528560f2:
+- cargo fmt --check -p om-ple: ok; clippy -p om-ple --all-targets -D warnings: ok
+- cargo test -p om-ple: lib 16 passed; tests/serve 6 passed
+- fold_log --check-pr origin/main rc 0; om-freeze verify 25 entries ok; check holes,
+  boundary, doc, claims, wiring, prov syn, intake parity: ok; check_readme OK;
+  check_crate_limits OK
+
+Reproduction of the task (numpy and scipy in a scratch venv):
+- reference.py on environment/inputs reproduces tests/reference.json exactly:
+  5 parts, 40 answers, 0 differences (12.9 s).
+- gen_inputs.py regenerates environment/inputs byte for byte (diff -r empty).
+- grade.py (paths moved to a scratch root) scores reference.json 68/68, with
+  footing_alt.json in place of the footing 68/68, {} 0/68; a 2 % error on
+  wall.FS_sliding is a MISS (66/68).
+Not reproduced here: the run scores in the PR body (Rust alone 66/68, with
+subagents 32/68, reference harness 60/68) and the Kaggle runs. They need a model;
+they are stated in the PR body only, not recorded as results in the repository.
+nodocker.py, kaggle_run.py and baseline.py were read, not run (no container engine
+use, no GPU here). nodocker.py says in its header it is not a jail.
+
+Finding and fix:
+F1 scripts/ple/tasks/pump-station-package/tests/grade.py:8: results.json holding a
+   list or a string made got.get raise AttributeError, so the grader wrote no
+   reward.txt (test.sh only touches GRADER_FAILED.txt). Fixed: a non-object scores
+   0 with its reason printed. Checked by hand: [1,2], "x" and {} each 0/68,
+   reference 68/68 and reward.txt 1.0000.
+
+Mutants:
+M1 the fix reverted: [1,2] stops the grader with AttributeError (seen before the fix).
+M2 a 2 % error in one result: MISS on that key, 66/68 (tolerance holds at 1 %).
+The Rust change is two log lines; no claim to mutate.
+
+Metal: no engine, executor, MLX or Metal code.
+
+CERTIFIED: PR 187 at 81d87bc3fd07db79c787c3f27448175e0d7d8668331f8a8d057a3a98528560f2
