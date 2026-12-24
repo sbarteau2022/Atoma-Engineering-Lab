@@ -272,6 +272,13 @@ jobs:
       - name: om-freeze check claims
         run: cargo run --quiet --package om-freeze -- check claims
 
+      # Packet EDGE-8 (R-4): the facts sheet is generated from the claims
+      # that pass G-CLAIM, at this commit.
+      - name: facts sheet (R-4)
+        run: |
+          scripts/release/facts.sh "$RUNNER_TEMP/facts.md"
+          cat "$RUNNER_TEMP/facts.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: om-freeze check wiring
         run: cargo run --quiet --package om-freeze -- check wiring
 

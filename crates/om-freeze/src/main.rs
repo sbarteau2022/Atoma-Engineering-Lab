@@ -10,7 +10,7 @@
 
 use om_freeze::{
     check_boundary, check_claims, check_doc, check_holes, check_intake_parity, check_prov_syn,
-    check_wiring, enter, find_root, hole_rows, utc_date, verify_root, DOCUMENT,
+    check_wiring, enter, facts_sheet, find_root, hole_rows, utc_date, verify_root, DOCUMENT,
 };
 use std::env;
 use std::fs;
@@ -26,6 +26,7 @@ usage: om-freeze freeze <ID>
        om-freeze check intake parity
        om-freeze check claims
        om-freeze check wiring
+       om-freeze facts <COMMIT>
   freeze <ID>    hash the bytes between <!-- PREREG:<ID>:BEGIN --> and
                  <!-- PREREG:<ID>:END --> in ONE_MIND.md and append
                  id, SHA-256, commit and date to preregistrations.freeze.
@@ -58,6 +59,10 @@ usage: om-freeze freeze <ID>
                  crate of §8.7, or a top-level module has no caller outside
                  tests on its path, and §8.7 does not list it with what is
                  owed; or when a §8.7 row is stale. G-WIRE (§5.1, §8.7).
+  facts <COMMIT> print the facts sheet (R-4): each §9.1 claim that G-CLAIM
+                 passes, with its ledger row, tier and the row's SHA-256.
+                 Refuses when G-CLAIM fails. COMMIT is the commit the
+                 document was read at; scripts/release/facts.sh passes it.
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -72,6 +77,7 @@ enum Command {
     CheckIntakeParity,
     CheckClaims,
     CheckWiring,
+    Facts { commit: String },
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
@@ -117,6 +123,15 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 return Err(format!("check {sub}: unknown argument {extra}"));
             }
             Ok(command)
+        }
+        "facts" => {
+            let commit = args
+                .next()
+                .ok_or("facts needs the commit the document was read at")?;
+            if let Some(extra) = args.next() {
+                return Err(format!("facts: unknown argument {extra}"));
+            }
+            Ok(Command::Facts { commit })
         }
         other => Err(format!("unknown command {other}")),
     }
@@ -176,6 +191,11 @@ fn dispatch(command: Command) -> Result<String, String> {
         Command::CheckIntakeParity => findings("intake parity", check_intake_parity(&root)?),
         Command::CheckClaims => findings("claims", check_claims(&root)?),
         Command::CheckWiring => findings("wiring", check_wiring(&root)?),
+        Command::Facts { commit } => {
+            let doc = fs::read_to_string(root.join(DOCUMENT))
+                .map_err(|e| format!("{}: {e}", root.join(DOCUMENT).display()))?;
+            facts_sheet(&doc, &commit)
+        }
     }
 }
 
