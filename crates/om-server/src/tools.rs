@@ -36,7 +36,11 @@
 //! ```
 //!
 //! any number of them, with nothing but white space between and after them.
-//! Text before the first is the reply's `content`. A reply that opens a call
+//! Text before the first is the reply's `content`. A mark that is quoted, or
+//! named in the model's thought, opens no call ([`opens`]). A value ends at the
+//! first closing mark, and one that holds a mark of the form at the start of a
+//! line is refused: it may be the rest of the reply behind a parameter that was
+//! not closed. A reply that opens a call, with its first mark or without it,
 //! and does not keep to the form has no calls: its whole text is the content,
 //! `om.tool_calls.refused` says what was wrong and `at` the byte of the
 //! content where the first call opens, so that a client can keep a malformed
@@ -308,6 +312,12 @@ pub(crate) struct Calls {
 }
 
 const CALL_OPEN: &str = "<tool_call>";
+const FUNCTION_OPEN: &str = "<function=";
+/// What a value that was not closed runs into.
+const MARKS: [&str; 4] = [CALL_OPEN, "</tool_call>", FUNCTION_OPEN, "<parameter="];
+/// Longest name of a function or a parameter, in bytes; a reply with a longer
+/// one has no encoding in `om-harness`.
+const MAX_NAME_BYTES: usize = 256;
 
 /// A text that opened a call and did not keep to the form.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -322,9 +332,33 @@ pub(crate) struct LeftForm {
     pub name: Option<String>,
 }
 
-/// Where the first call of `text` opens.
+/// Where the first call of `text` opens: at its first mark that is not a word
+/// of the text, or at a function that has the start of a line without one.
+/// A mark is a word when it is quoted, or when it stands in the model's
+/// thought and no function follows it. Any other one opens a call, so an
+/// answer that names the mark without quotes is refused as one: a malformed
+/// call must not pass for words.
 pub(crate) fn opens(text: &str) -> Option<usize> {
-    text.find(CALL_OPEN)
+    // The template opens the thought, so the text holds its end alone.
+    let thought = text.find("</think>").unwrap_or(0);
+    let word = |at: usize| {
+        let next = &text[at + CALL_OPEN.len()..];
+        let quoted = |q: &char| text[..at].ends_with(*q) && next.starts_with(*q);
+        ['`', '"', '\''].iter().any(quoted) || (at < thought && !next.starts_with("\n<function="))
+    };
+    let function = |at: usize| {
+        let line = text[..at].rsplit('\n').next().unwrap_or_default();
+        let next = &text[at..];
+        let whole = match next.split('\n').next().unwrap_or_default().split_once('>') {
+            Some((_, rest)) => rest.trim().is_empty() || rest.starts_with('<'),
+            None => !next.contains('\n'),
+        };
+        at >= thought && line.trim().is_empty() && whole
+    };
+    let places = |mark| text.match_indices(mark).map(|(at, _)| at);
+    let call = places(CALL_OPEN).find(|at| !word(*at));
+    let bare = places(FUNCTION_OPEN).find(|at| function(*at));
+    call.into_iter().chain(bare).min()
 }
 
 /// Reads the calls of `text` (see the module docs). `Ok(None)` when it opens
@@ -363,9 +397,7 @@ fn read_call<'a>(
 ) -> Result<Called, String> {
     *rest = after(rest, "<tool_call>\n<function=", k)?;
     let name = until(rest, ">\n", k)?;
-    if name.is_empty() || name.contains('\n') {
-        return Err(format!("the function's name is not one line (call={k})"));
-    }
+    can_be_name("the function's", name, k)?;
     *named = Some(name);
     let types = offered
         .iter()
@@ -375,13 +407,18 @@ fn read_call<'a>(
     while rest.starts_with("<parameter=") {
         *rest = after(rest, "<parameter=", k)?;
         let key = until(rest, ">\n", k)?;
-        if key.is_empty() || key.contains('\n') {
-            return Err(format!("a parameter's name is not one line (call={k})"));
-        }
+        can_be_name("a parameter's", key, k)?;
         if members.iter().any(|(had, _)| had == key) {
             return Err(format!("a parameter is given twice (call={k}, name={key})"));
         }
         let value = until(rest, "\n</parameter>\n", k)?;
+        let mut lines = value.split('\n');
+        if let Some(mark) = lines.find_map(|l| MARKS.iter().find(|m| l.starts_with(**m))) {
+            return Err(format!(
+                "a value holds a mark of the form at the start of a line, so where it ends would \
+                 be a guess (call={k}, name={key}, mark={mark})"
+            ));
+        }
         let ty = types.iter().find(|(n, _)| n == key).map(|(_, t)| &**t);
         members.push((key.to_string(), typed(value, ty)));
     }
@@ -393,6 +430,19 @@ fn read_call<'a>(
         name: name.to_string(),
         arguments: Json::Object(members).compact(),
     })
+}
+
+fn can_be_name(whose: &str, name: &str, call: usize) -> Result<(), String> {
+    if name.is_empty() || name.contains('\n') {
+        return Err(format!("{whose} name is not one line (call={call})"));
+    }
+    if name.contains(['<', '>']) || name.len() > MAX_NAME_BYTES {
+        let len = name.len();
+        return Err(format!(
+            "what stands for {whose} name cannot be a name (call={call}, bytes={len})"
+        ));
+    }
+    Ok(())
 }
 
 fn after<'a>(rest: &'a str, want: &str, call: usize) -> Result<&'a str, String> {
@@ -520,6 +570,135 @@ mod tests {
         let names: Vec<&str> = c.calls.iter().map(|c| &*c.name).collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(read_calls("no call <function=a>", &[]), Ok(None));
+    }
+
+    /// A mark that is quoted, or that stands in a thought, is a word, and does
+    /// not hide the call after it.
+    #[test]
+    fn a_mark_that_opens_no_call_is_text() {
+        const CALL: &str = "<tool_call>\n<function=shell>\n</function>\n</tool_call>";
+        for text in [
+            "A call opens with `<tool_call>` and closes with `</tool_call>`.",
+            "The marks are \"<tool_call>\" and '<tool_call>'",
+            "I do not need a <tool_call> here.</think>\n\nThe answer is 42.",
+            "Calls go in <tool_call></tool_call>.\n<function=NAME>\n</think>\nYes.",
+            "The line\n<function=NAME> names the tool.",
+        ] {
+            assert_eq!(read_calls(text, &shell()), Ok(None), "{text}");
+            let before = format!("{text}\n");
+            let c = read_calls(&format!("{before}{CALL}"), &shell())
+                .unwrap()
+                .unwrap();
+            assert_eq!((c.before, c.calls.len()), (before, 1));
+        }
+        let c = read_calls(&format!("Now: {CALL}"), &shell())
+            .unwrap()
+            .unwrap();
+        assert_eq!((&*c.before, c.calls.len()), ("Now: ", 1));
+    }
+
+    /// Every other mark opens a call, wherever it stands, and a good call
+    /// after it does not make it one.
+    #[test]
+    fn a_mark_opens_a_call_wherever_it_stands() {
+        for open in [
+            "<tool_call>",
+            "<tool_call>shell(ls)</tool_call>",
+            "<tool_call> {\"name\": \"shell\"}</tool_call>",
+            "<tool_call>\n<parameter=script>\nls\n</parameter>\n</function>\n</tool_call>",
+            "<tool_call>\n<func",
+        ] {
+            for before in [
+                "",
+                "Now: ",
+                "So `<tool_call>` it is.\n",
+                "Hm.\n</think>\n\nNow: ",
+            ] {
+                for after in [
+                    "",
+                    "\n<tool_call>\n<function=shell>\n</function>\n</tool_call>",
+                ] {
+                    let text = format!("{before}{open}{after}");
+                    let e = read_calls(&text, &shell()).unwrap_err();
+                    assert_eq!((e.at, e.call), (before.len(), 0), "{text:?}");
+                }
+            }
+        }
+    }
+
+    /// A call whose first mark the model left out did not keep to the form
+    /// either.
+    #[test]
+    fn a_call_without_its_first_mark_is_refused() {
+        const REST: &str = "\n<parameter=script>\nls\n</parameter>\n</function>\n</tool_call>";
+        for function in [
+            "<function=shell>",
+            "  <function=shell>",
+            "<function=shell><x>",
+        ] {
+            let at = 4 + function.find('<').unwrap();
+            for rest in [REST, ""] {
+                let e = read_calls(&format!("So.\n{function}{rest}"), &shell()).unwrap_err();
+                assert_eq!((e.at, e.call, e.name.as_deref()), (at, 0, None), "{e:?}");
+                assert!(e.why.contains("<tool_call>"), "{e:?}");
+            }
+        }
+        assert_eq!(
+            read_calls("So.\n<function=she", &shell()).unwrap_err().at,
+            4
+        );
+    }
+
+    /// What stands where a name goes and cannot be one is not given as one.
+    #[test]
+    fn a_name_that_cannot_be_one_is_refused() {
+        let line = "<tool_call>\n<function=shell><parameter=script>ls</parameter></function></tool_call>\n";
+        let long = |of: &str| of.replace('*', &"a".repeat(257));
+        for text in [
+            line.to_string(),
+            long("<tool_call>\n<function=*>\n</function>\n</tool_call>"),
+        ] {
+            let e = read_calls(&text, &shell()).unwrap_err();
+            assert_eq!((e.at, e.name.as_deref()), (0, None), "{e:?}");
+            assert!(e.why.contains("cannot be a name"), "{e:?}");
+        }
+        for text in [
+            "<tool_call>\n<function=shell>\n<parameter=script>ls</parameter>\n<parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
+            long("<tool_call>\n<function=shell>\n<parameter=*>\n5\n</parameter>\n</function>\n</tool_call>"),
+        ] {
+            let e = read_calls(&text, &shell()).unwrap_err();
+            assert_eq!(e.name.as_deref(), Some("shell"), "{e:?}");
+            assert!(e.why.contains("cannot be a name"), "{e:?}");
+        }
+    }
+
+    /// A parameter that is not closed does not take what follows it into its
+    /// value, be it the next parameter or the next call.
+    #[test]
+    fn a_value_that_holds_a_mark_is_refused() {
+        const NEXT: &str = "<tool_call>\n<function=shell>\n<parameter=script>\nls\n</parameter>\n</function>\n</tool_call>";
+        for left in [
+            format!("rm -r build\n</function>\n</tool_call>\n{NEXT}"),
+            format!("rm -r build</parameter>\n</function></tool_call>\n{NEXT}"),
+            format!("rm -r build\n{NEXT}"),
+            "ls\n<parameter=n>\n5\n</parameter>\n</function>\n</tool_call>".to_string(),
+            "<function=shell>\n</parameter>\n</function>\n</tool_call>".to_string(),
+        ] {
+            let text = format!("<tool_call>\n<function=shell>\n<parameter=script>\n{left}");
+            let e = read_calls(&text, &shell()).unwrap_err();
+            assert!(
+                e.why.contains("holds a mark of the form"),
+                "{left:?}: {e:?}"
+            );
+            assert_eq!((e.at, e.call), (0, 0));
+        }
+        // Not at the start of a line, it is text of the value.
+        let said = "echo '<tool_call>' \"</tool_call>\"";
+        let text = format!("<tool_call>\n<function=shell>\n<parameter=script>\n{said}\n</parameter>\n</function>\n</tool_call>");
+        assert_eq!(
+            json(&one(&text)),
+            json(&format!("{{\"script\":{:?}}}", said))
+        );
     }
 
     #[test]

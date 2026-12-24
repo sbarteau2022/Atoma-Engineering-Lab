@@ -544,6 +544,27 @@ fn kit3_a_call_our_own_server_could_not_read_is_on_no_later_request() {
         "{all}"
     );
 
+    // The run goes on as well when what stood for the name is far too long for
+    // one, and when the server is an older one, which says only why.
+    let whole: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(LEFT_FORM).unwrap()).unwrap();
+    let mut long = whole.clone();
+    long["om"]["tool_calls"]["name"] = "a".repeat(400).into();
+    let mut older = whole;
+    older["om"]["tool_calls"] = serde_json::json!({"refused": "why"});
+    for (name, reply) in [("long", long), ("older", older)] {
+        let file = dir.path().join(name).with_extension("json");
+        std::fs::write(&file, reply.to_string()).unwrap();
+        let peer = Peer::start(&[&format!("file\t{}", file.display()), "finish-call"]);
+        let out = dir.path().join(name);
+        ok(&om_loop(&peer, &out, &task(&dir), &[]));
+        let run = std::fs::read_to_string(out.join("run.txt")).unwrap();
+        assert!(run.contains("outcome: Finished"), "{name}: {run}");
+        assert!(run.contains("\nuntyped_calls: 1 "), "{name}: {run}");
+        let later = String::from_utf8(requests(&out)[1].clone()).unwrap();
+        assert!(!later.contains("touch ran"), "{name}: {later}");
+    }
+
     // An older plan keeps every call it is given beside its refusal, and no
     // history can carry this one: there the text stays what the model said.
     let peer = Peer::start(&[&format!("file\t{LEFT_FORM}"), "finish-call"]);

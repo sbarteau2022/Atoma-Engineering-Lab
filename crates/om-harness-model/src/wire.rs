@@ -100,7 +100,8 @@
 
 use om_harness::ir::harness_loop::{
     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest,
-    NativeCall, OtherKind, ParamDecl, ParamType, StopReason, ToolOffer, Usage, MAX_REASONING_BYTES,
+    NativeCall, OtherKind, ParamDecl, ParamType, StopReason, ToolOffer, Usage,
+    MAX_CALL_ARGUMENT_BYTES, MAX_CALL_ID_BYTES, MAX_REASONING_BYTES,
 };
 use om_harness::ModelError;
 use om_harness_mcp::arg_value;
@@ -685,7 +686,7 @@ pub struct Reading {
     pub typed: bool,
     /// The plan's calls are typed (packet KIT-3). `om-server` reads calls out
     /// of the model's text; of a text that opened one and left the form it
-    /// says so in `om.tool_calls`. From where the first call opens that text
+    /// says so in `om.tool_calls`. From where the first call opens, that text
     /// is then one call that could not be read ([`ArgFault::NotInForm`]) and
     /// not words of the reply. An older plan keeps every call it is given in
     /// its history, and no history can carry this one, so there the text
@@ -695,7 +696,9 @@ pub struct Reading {
 
 /// The place where the call that left its form opens in the reply's text,
 /// and the call; none when the server gives no account of one. Its name is
-/// the mark it opened with when the server read none.
+/// the mark it opened with when the server read none, or one no call can
+/// have. Of its text it has what a call's arguments can hold. So the reply
+/// has an encoding, and the run goes on.
 fn read_left_form(root: &Node, text: &[u8]) -> Result<Option<(usize, NativeCall)>, ModelError> {
     const AT: &str = "om.tool_calls";
     let account = root.get("om").and_then(|om| om.value.get("tool_calls"));
@@ -711,14 +714,47 @@ fn read_left_form(root: &Node, text: &[u8]) -> Result<Option<(usize, NativeCall)
             format!("at={AT}.{member}, kind={}", node.kind()),
         )
     };
+    let left = |opens: usize, id: &[u8], name: &[u8]| {
+        let mut end = text.len().min(opens + MAX_CALL_ARGUMENT_BYTES);
+        while std::str::from_utf8(&text[opens..end]).is_err() {
+            end -= 1;
+        }
+        let call = CallRef {
+            id: id.to_vec(),
+            name: name.to_vec(),
+            raw_arguments: text[opens..end].to_vec(),
+        };
+        let args = CallArgs::Malformed(ArgFault::NotInForm);
+        Ok(Some((opens, NativeCall { call, args })))
+    };
     if refused.value.as_str().is_none() {
         return Err(odd("refused", &refused.value));
     }
+    // An `om-server` built before 2026-12-24 gives the reason alone, and took
+    // the first mark for the opening.
+    if ["at", "id", "name"]
+        .iter()
+        .all(|m| account.get(m).is_none())
+    {
+        let mut places = text.windows(CALL_MARK.len());
+        let opens = places.position(|w| w == CALL_MARK).ok_or_else(|| {
+            malformed(
+                "the server refused a call, and the text opens none",
+                format!("at={AT}"),
+            )
+        })?;
+        return left(opens, CALL_MARK, CALL_MARK);
+    }
     let at = field(account, "at", AT)?;
-    let opens = at
+    let mark = |n: usize| {
+        let from = text.get(n..)?;
+        let mut marks = [CALL_MARK, FUNCTION_MARK].into_iter();
+        Some((n, marks.find(|m| from.starts_with(m))?))
+    };
+    let (opens, mark) = at
         .as_i64()
         .and_then(|n| usize::try_from(n).ok())
-        .filter(|n| text.get(*n..).is_some_and(|t| t.starts_with(CALL_MARK)))
+        .and_then(mark)
         .ok_or_else(|| odd("at", at))?;
     let id = field(account, "id", AT)?;
     let Some(id_text) = id.as_str().filter(|s| !s.is_empty()) else {
@@ -726,21 +762,18 @@ fn read_left_form(root: &Node, text: &[u8]) -> Result<Option<(usize, NativeCall)
     };
     let name = field(account, "name", AT)?;
     let name = match (&name.value, name.as_str()) {
-        (Value::Null, _) => CALL_MARK,
+        (Value::Null, _) => mark,
+        (_, Some(s)) if s.len() > MAX_CALL_ID_BYTES => mark,
         (_, Some(s)) if !s.is_empty() => s.as_bytes(),
         _ => return Err(odd("name", name)),
     };
-    let call = CallRef {
-        id: id_text.as_bytes().to_vec(),
-        name: name.to_vec(),
-        raw_arguments: text[opens..].to_vec(),
-    };
-    let args = CallArgs::Malformed(ArgFault::NotInForm);
-    Ok(Some((opens, NativeCall { call, args })))
+    left(opens, id_text.as_bytes(), name)
 }
 
 /// What a call opens with in the text `om-server` reads.
 const CALL_MARK: &[u8] = b"<tool_call>";
+/// What it opens with when the model left that mark out.
+const FUNCTION_MARK: &[u8] = b"<function=";
 
 /// Reads a `2xx` body as one reply (see the module docs).
 pub fn parse_reply(body: &[u8], how: Reading) -> Result<ModelReply, ModelError> {

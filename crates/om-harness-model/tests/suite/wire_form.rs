@@ -807,7 +807,6 @@ fn an_account_of_a_refused_call_is_read_strictly() {
     let r = wire::parse_reply(&said(r#"{"read":0}"#, text), TYPED).unwrap();
     assert!(r.calls.is_empty());
     for (om, words) in [
-        (r#"{"refused":"why"}"#, "at=om.tool_calls, member=at"),
         (
             r#"{"refused":"why","at":"3","id":"c","name":null}"#,
             "at=om.tool_calls.at",
@@ -837,6 +836,21 @@ fn an_account_of_a_refused_call_is_read_strictly() {
         assert_eq!(e.kind, ModelFailureKind::Malformed);
         assert!(e.detail.contains(words), "{om}: {}", e.detail);
     }
+    // An account with the reason alone is an older server's, which took the
+    // first mark for the opening.
+    let r = wire::parse_reply(&said(r#"{"refused":"why"}"#, text), TYPED).unwrap();
+    assert_eq!((&r.text[..], r.calls.len()), ("é ".as_bytes(), 1));
+    r.encode().unwrap();
+    let none = said(r#"{"refused":"why"}"#, r#"{"content":"no mark"}"#);
+    let e = wire::parse_reply(&none, TYPED).unwrap_err();
+    assert!(e.detail.contains("at=om.tool_calls"), "{}", e.detail);
+    // A call may lack its first mark.
+    let text = r#"{"content":"é <function=f>x"}"#;
+    let r = wire::parse_reply(&said(om, text), TYPED).unwrap();
+    assert_eq!(
+        (&r.text[..], &r.calls[0].call.name[..]),
+        ("é ".as_bytes(), &b"<function="[..])
+    );
     let both = r#"{"content":"é <tool_call>x","tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]}"#;
     let e = wire::parse_reply(&said(om, both), TYPED).unwrap_err();
     assert!(
@@ -844,4 +858,27 @@ fn an_account_of_a_refused_call_is_read_strictly() {
         "{}",
         e.detail
     );
+}
+
+/// A call that left its form is refused and the run goes on, however long
+/// its name or its text is: the reply has an encoding.
+#[test]
+fn a_refused_call_of_any_length_has_an_encoding() {
+    let reply = |name: &str, text: &str| {
+        let message = json!({ "content": format!("é <tool_call>{text}") }).to_string();
+        let whole = reply_with(&message, "\"stop\"", USAGE);
+        let whole = String::from_utf8(whole).unwrap();
+        let open = whole.trim_end().strip_suffix('}').unwrap();
+        let om = json!({"refused": "why", "at": 3, "id": "c", "name": name});
+        let body = format!("{open},\"om\":{{\"tool_calls\":{om}}}}}");
+        wire::parse_reply(body.as_bytes(), TYPED).unwrap()
+    };
+    let r = reply(&"a".repeat(257), "x");
+    assert_eq!(&r.calls[0].call.name[..], b"<tool_call>");
+    r.encode().unwrap();
+    let r = reply("shell", &"é".repeat(1 << 19));
+    r.encode().unwrap();
+    let kept = &r.calls[0].call.raw_arguments;
+    assert!(kept.len() > (1 << 20) - 2 && std::str::from_utf8(kept).is_ok());
+    assert_eq!(r.text, "é ".as_bytes());
 }
