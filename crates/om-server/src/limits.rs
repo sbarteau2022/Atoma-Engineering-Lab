@@ -2,7 +2,8 @@
 //! XPORT-1, ONE_MIND.md §3.4.2.1).
 //!
 //! Provenance: written in this repository (2026-12-24, packet XPORT-1, card
-//! `evidence/review/xport-r22.txt`). No code from other repositories.
+//! `evidence/review/xport-r22.txt` on the branch of packet XPORT-0). No code
+//! from other repositories.
 //!
 //! Before this record the edge stated three of its HTTP/2 limits and left the
 //! rest to the defaults of `hyper` and `h2`. A default is a limit nobody here
@@ -11,6 +12,11 @@
 //! cannot honour, before anything is accepted; `EdgeLimits::apply` is the one
 //! place that sets the two protocol builders; and `GET /v1/engine` reports
 //! every field by [`LimitField::name`].
+//!
+//! Left to the libraries, because `hyper` 1.13 offers no option for them, and
+//! so moved by an upgrade: `h2`'s budget for DATA frames that carry little, the
+//! count and time for which it remembers a reset stream, and the size of its
+//! HPACK table; `hyper`'s 16 KiB each for trailers and for chunk extensions.
 //!
 //! It does not bound a client that opens streams and never reads: its send
 //! buffers are bounded by the stream, and no clock ends it (packet XPORT-2).
@@ -24,8 +30,8 @@ use std::time::Duration;
 
 macro_rules! limits {
     ($($(#[$doc:meta])* $field:ident: $ty:ty, $variant:ident, $name:literal, $as:ident;)+) => {
-        /// Every transport limit of the listener. None has a library default
-        /// behind it.
+        /// Every transport limit of the listener that the libraries let us
+        /// set. What they keep to themselves is named in the module's text.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct EdgeLimits { $($(#[$doc])* pub $field: $ty),+ }
 
@@ -95,7 +101,8 @@ limits! {
     h2_keep_alive_timeout: Duration, H2KeepAliveTimeout, "h2_keep_alive_timeout_ms", millis;
     /// Time for a whole request body to arrive (408 after it).
     body_read_timeout: Duration, BodyReadTimeout, "body_read_timeout_ms", millis;
-    /// Bytes of request bodies the process holds at once (429 above it).
+    /// Bytes of request bodies the process holds at once (429 above it):
+    /// what has arrived, at the size of the buffers it is in.
     body_budget_bytes: u64, BodyBudgetBytes, "body_budget_bytes", bytes;
 }
 
@@ -194,6 +201,13 @@ impl EdgeLimits {
                     (1, 2_147_483_647)
                 }
                 LimitField::BodyBudgetBytes => (1, u64::from(u32::MAX) * BODY_UNIT),
+                // `hyper` sets aside a table of this many fields for a head.
+                LimitField::H1MaxHeaders => (1, 32_768),
+                // `hyper` adds these to the clock, and panics past its end.
+                LimitField::H1HeaderReadTimeout
+                | LimitField::H2KeepAliveInterval
+                | LimitField::H2KeepAliveTimeout
+                | LimitField::BodyReadTimeout => (1, 86_400_000),
                 _ => (1, u64::MAX),
             };
             if got == 0 {
@@ -310,6 +324,40 @@ mod tests {
             let mut l = s;
             l.h2_max_frame_bytes = frame;
             assert_eq!(l.check(BODY).is_ok(), ok, "{frame}");
+        }
+        // R15, finding 6: a day is the longest clock, and a head has at most
+        // 32,768 fields.
+        type Clock = fn(&mut EdgeLimits, Duration);
+        let clocks: [(LimitField, Clock); 4] = [
+            (LimitField::H1HeaderReadTimeout, |l, d| {
+                l.h1_header_read_timeout = d
+            }),
+            (LimitField::H2KeepAliveInterval, |l, d| {
+                l.h2_keep_alive_interval = d
+            }),
+            (LimitField::H2KeepAliveTimeout, |l, d| {
+                l.h2_keep_alive_timeout = d
+            }),
+            (LimitField::BodyReadTimeout, |l, d| l.body_read_timeout = d),
+        ];
+        let day = Duration::from_secs(86_400);
+        for (field, set) in clocks {
+            let mut l = s;
+            set(&mut l, day);
+            assert_eq!(l.check(BODY), Ok(()), "{field:?}");
+            for d in [day + Duration::from_millis(1), Duration::MAX] {
+                set(&mut l, d);
+                let got = l.check(BODY);
+                assert!(
+                    matches!(got, Err(LimitRefusal::Above { field: f, .. }) if f == field),
+                    "{got:?}"
+                );
+            }
+        }
+        for (fields, ok) in [(32_768, true), (32_769, false)] {
+            let mut l = s;
+            l.h1_max_headers = fields;
+            assert_eq!(l.check(BODY).is_ok(), ok, "{fields}");
         }
         for (window, ok) in [(2_147_483_647, true), (2_147_483_648, false)] {
             let (mut a, mut b) = (s, s);

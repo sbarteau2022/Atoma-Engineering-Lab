@@ -1,0 +1,37 @@
+RESPONSE to sec-1-xport-1-R15.txt, the XPORT-1 half (54b96a61; the review is filed on the branch
+of SEC-1, under this one). 2026-12-24, by the orchestrator of the packet. The verdict on XPORT-1
+was REJECT, for finding 1. The mends have been read by nobody but their author.
+
+1   BLOCKER, MENDED. `om-server::intake` copies each chunk into one buffer as it arrives; the
+    buffer grows only by what the budget grants, and its capacity is what is charged. The
+    review's shape again, release build, chunked, one byte a chunk, 8 MiB less 64 KiB, held:
+        connections     before (the review)      now
+        1               RSS 7 -> 323 MiB         RSS 7 -> 16 MiB
+        2               RSS 7 -> 665 MiB         RSS 7 -> 30 MiB
+        4               peak 1063 MiB            RSS 7 -> 55 MiB
+    Tests: no_chunk_outlives_its_copy (counts the read buffers that are alive), and
+    a_body_of_one_byte_chunks_costs_its_bytes at the real binary.
+4   MENDED. The share is taken as bytes arrive, so a head with no body holds nothing: eight silent
+    clients shut out nobody. The 429 has its own code, `bodies_full`, and does not speak of an
+    engine. What it costs: a body that does not say its length, or that found room when it began,
+    can be refused on the way. Clients that send their 64 MiB and stall still hold them for 30 s.
+5   MENDED in words: limits.rs names the five limits the libraries keep to themselves, and both
+    sentences say "the libraries let us set".
+6   MENDED. No clock over a day, no more than 32,768 header fields.
+10  MENDED: 408 and the second 429 are in the list of answers; the attack shapes are counted by
+    kind; the source files say on which branch the card is.
+Of the review's survivors: 2, 3 and 4 have tests, and so have 7, 8, 9, 11 and 12 (a header count,
+a header size, the window said on stream 0, the PING and its deadline). LEFT: 5 (a failed accept
+keeps its place) and 10 (the send buffer).
+
+FAULTS planted by the author in the mends, one at a time, on the tests that name them:
+  B1  a chunk leaves 4 KiB behind             B2  charged for the bytes, not the capacity
+  B3  what was over is not given back         B4  nothing is charged
+  B5  the head is charged at once             B6  the head is not looked at
+  B7  no second try where doubling fails      B8  one byte over is taken
+  B9  the clock is a hundred times longer     B10 the engine's queue is blamed
+  B11 the relay gives the share back at once  B12 a clock may be over a day
+  B13 any number of header fields             B14 max_headers not applied
+  B15 max_buf_size not applied                B16 the connection window not applied
+  B17 no PING                                 B18 the PING's reply is waited for a day
+18 planted, 18 caught. B8 survived the first round; its test was added then.

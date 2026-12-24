@@ -37,6 +37,7 @@ pub mod d2;
 pub mod engine;
 pub mod http;
 pub mod ids;
+mod intake;
 pub mod intel;
 pub mod limits;
 pub mod mlx;

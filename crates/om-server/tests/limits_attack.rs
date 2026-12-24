@@ -66,6 +66,85 @@ fn peak_kib(srv: &Server) -> u64 {
     line.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
+/// Review R15, finding 1: a body of one-byte chunks. Each used to keep the read
+/// buffer it was cut from, about forty bytes held for one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_body_of_one_byte_chunks_costs_its_bytes() {
+    let (srv, addr) = server();
+    honest(addr);
+    let before = peak_kib(&srv);
+    let bytes = 512 * 1024;
+    let mut s = TcpStream::connect(addr).unwrap();
+    write!(
+        s,
+        "POST /v1/generate HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+         Transfer-Encoding: chunked\r\n\r\n"
+    )
+    .unwrap();
+    s.write_all("1\r\n \r\n".repeat(bytes).as_bytes()).unwrap();
+    s.write_all(b"0\r\n\r\n").unwrap();
+    let text = answer(&mut s, 60 * SECOND).expect("an answer");
+    assert!(text.starts_with("HTTP/1.1 400 "), "{text}");
+    let grew = peak_kib(&srv) - before;
+    assert!(grew < 8 * 1024, "{grew} KiB for a body of 512");
+    ends_clean(srv);
+}
+
+/// A relay holds the bytes of a body until its upstream has answered, and so
+/// it holds their share.
+#[test]
+fn a_relayed_body_keeps_its_share_until_the_upstream_answers() {
+    let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", upstream.local_addr().unwrap());
+    let dir = std::env::temp_dir().join(format!("om-limits-relay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut srv = Server::start(&[
+        "relay",
+        "--listen",
+        "127.0.0.1:0",
+        "--upstream-url",
+        &url,
+        "--upstream-model",
+        "m",
+        "--context-window",
+        "4096",
+        "--run-dir",
+        dir.to_str().unwrap(),
+    ]);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+    let ask = r#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#;
+    let post = |len: usize| {
+        let mut s = TcpStream::connect(addr).unwrap();
+        write!(
+            s,
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\nContent-Type: \
+             application/json\r\nContent-Length: {len}\r\n\r\n{ask}{}",
+            " ".repeat(len - ask.len())
+        )
+        .unwrap();
+        s
+    };
+    let body = 8 * 1024 * 1024;
+    let most = EdgeLimits::STATED.body_budget_bytes as usize / body;
+    let _held: Vec<_> = (0..most).map(|_| post(body)).collect();
+    // Each is with the upstream, which says nothing.
+    upstream.set_nonblocking(true).unwrap();
+    let (mut calls, until) = (Vec::new(), Instant::now() + LONG);
+    while calls.len() < most {
+        match upstream.accept() {
+            Ok(call) => calls.push(call),
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+        assert!(Instant::now() < until, "{} calls reached it", calls.len());
+    }
+    let text = answer(&mut post(ask.len()), LONG).expect("an answer");
+    assert!(text.starts_with("HTTP/1.1 429 "), "{text}");
+    assert!(text.contains("bodies_full"), "{text}");
+    drop(srv);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Rapid Reset (CVE-2023-44487): a request opened and taken back, 20,000
 /// times. The server may end the connection; the attacker comes back.
 #[cfg(target_os = "linux")]
@@ -242,13 +321,23 @@ fn bodies_over_the_budget_are_refused_before_a_byte_is_read_and_the_budget_comes
     let (srv, addr) = server();
     let body = 8 * 1024 * 1024;
     let most = EdgeLimits::STATED.body_budget_bytes as usize / body;
-    let mut held: Vec<_> = (0..most).map(|_| half_a_post(addr, body, 1)).collect();
+    let mut held: Vec<_> = (0..most)
+        .map(|_| half_a_post(addr, body, body - 1))
+        .collect();
     // The heads are read at once; an answer inside a second would be a refusal.
     for s in &mut held {
         assert_eq!(answer(s, Duration::from_millis(50)), None);
     }
-    let text = answer(&mut half_a_post(addr, 1, 0), SECOND).expect("an answer");
+    // They are read as they come: until the last of them is, there is room.
+    let until = Instant::now() + LONG;
+    let text = loop {
+        if let Some(text) = answer(&mut half_a_post(addr, 1, 0), SECOND) {
+            break text;
+        }
+        assert!(Instant::now() < until, "the bodies were never held");
+    };
     assert!(text.starts_with("HTTP/1.1 429 "), "{text}");
+    assert!(text.contains("bodies_full"), "{text}");
     assert!(text.to_lowercase().contains("retry-after"), "{text}");
     // A route with no body is not touched by it.
     assert_eq!(http(addr, "GET", "/healthz", "").0, "HTTP/1.1 200 OK");

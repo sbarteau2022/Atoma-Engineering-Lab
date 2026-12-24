@@ -27,8 +27,9 @@
 //!
 //! Status codes: 400 invalid input, 401 no or wrong credential (only with a
 //! gate), 404 unknown path, 405 wrong method,
-//! 413 body too large, 422 a feature that is not built, 429 engine queue full
-//! (with `retry-after`), 500 the engine's ids could not be written as text,
+//! 408 a body that did not arrive in time, 413 body too large, 422 a feature
+//! that is not built, 429 engine queue full, or as many bytes of bodies held as
+//! may be (both with `retry-after`), 500 the engine's ids could not be written as text,
 //! 501 hole, 503 engine stopped or faulted.
 //!
 //! When the engine is the reference executor ([`crate::reference`]) every
@@ -43,13 +44,14 @@ use crate::engine::{
     reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
     REFERENCE_HEADER,
 };
+use crate::intake::{gather, HeldBody, Untaken};
 use crate::limits::{EdgeLimits, BODY_UNIT};
 use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
 use crate::text::{Prepared, TextEdge, TextRoute};
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::{
     HeaderValue, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER,
@@ -69,7 +71,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 
 type Body = BoxBody<Bytes, Infallible>;
 
@@ -141,19 +143,6 @@ impl State {
             cfg,
             bodies: Arc::new(Semaphore::new(units as usize)),
         }
-    }
-}
-
-/// A request's body, and its share of the budget for as long as it is held.
-struct HeldBody {
-    bytes: Bytes,
-    share: OwnedSemaphorePermit,
-}
-
-impl std::ops::Deref for HeldBody {
-    type Target = Bytes;
-    fn deref(&self) -> &Bytes {
-        &self.bytes
     }
 }
 
@@ -497,28 +486,15 @@ async fn read_body(
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|n| n > limit as u64) {
-        return Err(too_large(limit));
-    }
-    // The share is taken before a byte is read: what the head declares, or a
-    // whole body where it declares nothing.
-    let units = |n: u64| n.div_ceil(BODY_UNIT) as u32;
-    let share = units(declared.unwrap_or(limit as u64));
-    let Ok(mut share) = state.bodies.clone().try_acquire_many_owned(share) else {
-        return Err(error_response(&OmError::Busy));
-    };
     let wait = state.cfg.limits.body_read_timeout;
-    let body = Limited::new(req.into_body(), limit).collect();
+    // One clock for the whole body: a byte now and then does not start it
+    // again.
+    let body = gather(req.into_body(), declared, limit, &state.bodies);
     match tokio::time::timeout(wait, body).await {
-        Ok(Ok(b)) => {
-            let bytes = b.to_bytes();
-            // What arrived can be less than what was set aside for it.
-            let over = share.num_permits() - units(bytes.len() as u64) as usize;
-            drop(share.split(over));
-            Ok(HeldBody { bytes, share })
-        }
-        Ok(Err(e)) if e.downcast_ref::<LengthLimitError>().is_some() => Err(too_large(limit)),
-        Ok(Err(e)) => Err(error_response(&OmError::Invalid(format!(
+        Ok(Ok(held)) => Ok(held),
+        Ok(Err(Untaken::TooLarge)) => Err(too_large(limit)),
+        Ok(Err(Untaken::NoRoom)) => Err(bodies_full()),
+        Ok(Err(Untaken::Broken(e))) => Err(error_response(&OmError::Invalid(format!(
             "could not read the request body: {e}"
         )))),
         Err(_) => Err(json(
@@ -1003,6 +979,17 @@ fn fail(state: &State, e: &OmError) -> Response<Body> {
 
 fn error_response(e: &OmError) -> Response<Body> {
     Failure::of_error(e).response(false)
+}
+
+fn bodies_full() -> Response<Body> {
+    let mut resp = json(
+        StatusCode::TOO_MANY_REQUESTS,
+        r#"{"error":{"code":"bodies_full","message":"the server holds as many bytes of request bodies as it may (body_budget_bytes); try again"}}"#
+            .into(),
+    );
+    resp.headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    resp
 }
 
 fn too_large(limit: usize) -> Response<Body> {
