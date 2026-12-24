@@ -60,6 +60,7 @@ pub mod coord_run;
 pub mod dispatch;
 pub mod enrol;
 pub mod gate;
+pub mod govern;
 pub mod http;
 pub mod memory;
 pub mod port;
