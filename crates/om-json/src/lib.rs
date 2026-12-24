@@ -1,10 +1,12 @@
-//! A strict JSON reader and writer, written for this crate.
+//! A strict JSON reader and writer, written for the harness's edge crates.
 //!
 //! Provenance: written in this repository (the harness second batch,
 //! 2026-12-13, ONE_MIND.md §3.6 and the §11 log). It answers the audit
 //! `evidence/intake/harness/AUDIT-mcp-client.txt` of record IR-C-HAR-01
 //! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
 //! at `3a2ceca9f1`); no code of the source is carried.
+//! Moved here from `om-harness-mcp` on 2026-12-24 (ONE_MIND.md §3.3.1),
+//! unchanged, so that a crate that reads JSON does not depend on that one.
 //!
 //! Why hand-written: the harness binds the bytes it sent and the bytes it
 //! received into receipts, so the reader has to say where in the input every

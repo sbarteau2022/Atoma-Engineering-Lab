@@ -36,6 +36,10 @@ dependents = ["om-code", "om-frontier", "om-harness-mcp", "om-harness-model", "o
 src_lines = 1900
 dependents = ["om-code", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-regulator", "om-reuse", "om-sched", "om-server", "om-telemetry", "om-torus", "om-transduce"]
 
+[om-json]
+src_lines = 900
+dependents = ["om-harness-mcp", "om-harness-model", "om-hosted"]
+
 [om-regulator]
 src_lines = 14600
 dependents = ["om-drive", "om-intel", "om-server"]
