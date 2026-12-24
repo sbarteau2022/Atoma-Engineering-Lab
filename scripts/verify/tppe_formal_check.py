@@ -150,5 +150,47 @@ N = 126
 W = [round(sum(wrap(m*2*math.pi*(i+1)/N - m*2*math.pi*i/N) for i in range(N))/(2*math.pi)) for m in (1, 2)]
 check("A4", W == [1, 2] and 2*2*math.pi/N < math.pi, f"the paper's curve l(t) = (t, 2t): winding vector {tuple(W)}, largest step {2*2*math.pi/N:.3f} rad, inside the Nyquist gate pi")
 
+# P. What the owner's papers supply (3.7.13 "From the papers").
+# P1. Striking the first note rings the octave: two states on the same lock (equal psi) have Df = 2 Ds, so the
+#     degree-2 weight is a function of the slow phase alone and a match on the fundamental is a match on the stack.
+worst = 0.0
+for _ in range(2000):
+    psi, s1, s2 = R.uniform(-0.5, 0.5), R.uniform(-9, 9), R.uniform(-9, 9)
+    f1, f2 = 2*s1 + psi, 2*s2 + psi
+    w = 1.5 + 2*math.cos(s1-s2) + 0.5*math.cos(f1-f2)
+    worst = max(worst, abs(w - (1+math.cos(s1-s2))**2))
+check("P1", worst < 1e-12, f"on one lock the weight is (1 + cos Ds)^2, a function of the fundamental alone; worst gap {worst:.1e}")
+# P2. POSTULATE P-K (not the papers' equation; they give none): the coupling that holds the lock is paid from
+#     amplitude, K_eff = a K. Then the amplitude below which the ratio cannot be held is a* = |delta| / K.
+def locked(a, delta):
+    f, s = run21(0.1 + delta, 0.05, a*Kf, a*Ks, 6000)
+    f2, s2 = run21(0.1 + delta, 0.05, a*Kf, a*Ks, 9000)
+    return abs((f2 - 2*s2) - (f - 2*s)) < 1e-6   # psi holds still exactly when the pair is locked
+worst = 0.0
+for delta in (0.03, 0.12, 0.3, -0.2):
+    lo, hi = 0.0, 1.0
+    for _ in range(30):
+        mid = (lo+hi)/2
+        if locked(mid, delta): hi = mid
+        else: lo = mid
+    worst = max(worst, abs(hi - abs(delta)/K))
+check("P2", worst < 2e-3, f"under P-K the least amplitude that holds 2:1 is |delta|/K (bisection on 4 pushes, worst gap {worst:.1e})")
+# P3. The two ways the clock fails are the papers' two failures. Lock kept, lift lost: the states repeat (closed
+#     orbit). Lock lost: the phase pair never returns (dispersal).
+def orbit(delta, n):
+    f = s = 0.0; out = []
+    for _ in range(n):
+        psi = f - 2*s
+        f, s = f + 0.1 + delta - Kf*math.sin(psi), s + 0.05 + Ks*math.sin(psi)
+        out.append((f % (2*math.pi), s % (2*math.pi)))
+    return out
+def nearest_return(o, skip=200):
+    a = o[-1]
+    return min(math.hypot(wrap(a[0]-b[0]), wrap(a[1]-b[1])) for b in o[skip:-50])
+rl, ru = nearest_return(orbit(0.0, 60000)), nearest_return(orbit(1.5*K, 60000))
+ol = orbit(0.0, 60000); spread_l = max(abs(wrap(f - 2*s)) for f, s in ol[200:])
+ou = orbit(1.5*K, 60000); cov = len({int(8*((f-2*s) % (2*math.pi))/(2*math.pi)) for f, s in ou[200:]})
+check("P3", spread_l < 1e-9 and cov == 8, f"locked, no lift: every state on the one closed curve (largest psi {spread_l:.1e}); unlocked: psi visits all {cov} of 8 sectors")
+
 print(f"\n{len(fails)} failed" if fails else "\nall checks pass")
 sys.exit(1 if fails else 0)

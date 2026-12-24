@@ -17,5 +17,8 @@ PASS  A1  the paper's Poincare-ball distance equals the Lorentz-sheet distance (
 PASS  A2  the paper's composite distance: triangle inequality broken in 0 of 20,000 random triples
 PASS  A3  the source's joint_well_cost (d_H + 0.25 torus chord term) is NOT a distance: triangle broken in 128 of 20,000; e.g. direct 0.1149 > by a midpoint 0.0612
 PASS  A4  the paper's curve l(t) = (t, 2t): winding vector (1, 2), largest step 0.100 rad, inside the Nyquist gate pi
+PASS  P1  on one lock the weight is (1 + cos Ds)^2, a function of the fundamental alone; worst gap 3.3e-15
+PASS  P2  under P-K the least amplitude that holds 2:1 is |delta|/K (bisection on 4 pushes, worst gap 1.1e-04)
+PASS  P3  locked, no lift: every state on the one closed curve (largest psi 0.0e+00); unlocked: psi visits all 8 of 8 sectors
 
 all checks pass
