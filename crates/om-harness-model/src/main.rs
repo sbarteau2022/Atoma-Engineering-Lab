@@ -3315,6 +3315,12 @@ fn main() -> ExitCode {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::gate::gate_command(&rest);
         }
+        // Packet GOVERN-1: governed work (frozen predictions, independent
+        // review, integration only on an independent accept).
+        Some("govern") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::govern::govern_command(&rest);
+        }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
