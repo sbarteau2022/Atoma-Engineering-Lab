@@ -13,10 +13,10 @@ at two levels:
 
 Everything comes from the files in git: `cargo metadata --no-deps` for the crate edges, the source for
 the unit edges. Paths are read from code with comments and strings stripped, through use trees, renames,
-`self::`, `super::` (counted from the enclosing inline module) and `pub use` in any module file, also one
-that re-exports another workspace crate. Not read: names brought in by a glob when no re-exporting module
-defines them by a plain item, method calls, and paths a macro builds. This is a reading of the code, not
-a compiler: where it is wrong the fix is here.
+modules brought in by `use`, `self::`, `super::` (counted from the enclosing inline module) and `pub use` in
+any module file, also one that re-exports another workspace crate; where two `cfg` arms re-export one name,
+both targets count. Not read: bare names a glob brought in (`use super::*` in a test file), method calls, and
+paths a macro builds. This is a reading of the code, not a compiler: where it is wrong the fix is here.
 
 A split candidate is only a place to look. It says nothing about `pub(crate)` items, sealed traits or tests
 that reach into the parent; those decide whether the cut compiles (ONE_MIND.md §3.3.1 has a case).
@@ -29,8 +29,9 @@ JSON as the run's `crate-map` artifact, so each main run carries the map of its 
   python3 -I -B scripts/checks/crate_map.py --json   # the same data as JSON (the interactive map)
 
 Which part a crate is in and what its shipped code may use is read from crate_domains.toml; a crate in
-no part or two, or a normal or build dependency its part may not have, exits 2. So does a path crate outside
-the workspace that depends on a workspace crate, because such an edge would cross the parts unseen.
+no part or two, or a normal or build dependency its part may not have, exits 2. So does a package in Cargo.lock
+that is no workspace crate and depends on one, however many steps away: such an edge would cross the parts
+unseen. The gate builds with `--locked`, so a lock that does not match the manifests fails there.
 
 Provenance: written in this repository (2026-12-24). Consumer: the scope job of the CI gate.
 """
@@ -59,7 +60,7 @@ def die(msg: str) -> None:
 
 
 def git_files() -> list[str]:
-    out = subprocess.run(["git", "ls-files", "crates"], cwd=ROOT, capture_output=True, text=True, check=True)
+    out = subprocess.run(["git", "ls-files", "*.rs"], cwd=ROOT, capture_output=True, text=True, check=True)
     return out.stdout.split()
 
 
@@ -204,31 +205,55 @@ def inline_mods(code: str) -> list[tuple[int, int, str]]:
             for m in re.finditer(r"\bmod\s+(" + IDENT + r")\s*\{", code)]
 
 
+PUB_USE = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+use\s+(?:::)?")
+
+
+def used_here(name: str, code: str) -> bool:
+    """True when `code` names the type `name`, or calls the function `name`."""
+    call = "" if name[:1].isupper() else r"\s*(?:\(|::)"
+    return bool(re.search(r"(?<![A-Za-z0-9_.])(?<!fn )(?<!mod )" + re.escape(name) + r"(?![A-Za-z0-9_])" + call, code))
+
+
 def paths_in(code: str, here: list[str], children: set[str], idents: dict[str, str], own: str | None,
-             reexports: bool = False) -> list[tuple[str, list[str]]]:
+             reexports: bool = False, bound: dict[str, tuple[str, list[str]]] | None = None) -> list[tuple[str, list[str]]]:
     """Every path in `code`, a file whose module is `here`, as (crate, absolute segments in it).
 
     `children` are the file modules directly under `here` (a bare `child::x` starts there), `idents` the
     library names of the workspace crates, `own` this file's crate (None for a file outside src/, whose
-    `crate::` is not the library). The path of a `pub use` is left out unless `reexports`: a re-export is
-    not a use."""
-    mods = inline_mods(code)
-    skip = [] if reexports else [(m.start(), code.find(";", m.start()))
-                                 for m in re.finditer(r"\bpub(?:\s*\([^)]*\))?\s+use\b", code)]
+    `crate::` is not the library), `bound` the modules a `use` of this file brought in, by name. The path
+    of a `pub use` is left out unless `reexports` or this file itself uses the name: a re-export is not a use."""
+    mods, bound = inline_mods(code), bound or {}
+    pubs = [(m.start(), m.end(), code.find(";", m.start())) for m in PUB_USE.finditer(code)]
+    skip = [] if reexports else [(a, b) for a, _, b in pubs]
     out: list[tuple[str, list[str]]] = []
+    if pubs and not reexports:
+        rest, at = [], 0
+        for a, _, b in pubs:
+            rest.append(code[at:a])
+            at = b
+        rest = "".join(rest) + code[at:]
+        for a, start, _ in pubs:
+            inside = [n for x, y, n in mods if x <= a < y]
+            for segs, alias in use_tree(code, start):
+                if segs[-1] != "*" and used_here(alias or segs[-1], rest):
+                    got = absolute(segs, here + inside, children if not inside else set(), idents, own)
+                    if got and got[0]:
+                        out.append(got)
     done = 0  # the end of the last `{..}` group read: its paths are not read again on their own
     for m in re.finditer(r"(?<![A-Za-z0-9_:.$'])(" + IDENT + r")\s*::\s*(?=[A-Za-z_{*])", code):
         if m.start() < done or any(a <= m.start() < b for a, b in skip):
             continue
         head, at = m.group(1), m.start()
         inside = [n for a, b, n in mods if a <= at < b]
-        if head not in ("crate", "self", "super") and head not in idents and not (head in children and not inside):
+        known = head in ("crate", "self", "super") or head in idents or (head in children and not inside)
+        if not known and head not in bound:
             continue
         g = re.compile(r"(?:" + IDENT + r"\s*::\s*)+\{").match(code, at)
         if g:
             done = item_end(code, g.end() - 1)
         for segs, _ in use_tree(code, at):
-            got = absolute(segs, here + inside, children if not inside else set(), idents, own)
+            got = (absolute(segs, here + inside, children if not inside else set(), idents, own) if known
+                   else (bound[head][0], bound[head][1] + segs[1:]))
             if got and got[0]:
                 out.append(got)
     return out
@@ -266,7 +291,7 @@ class Modules:
         self.idents = idents
         self.mods: dict[str, set[tuple[str, ...]]] = defaultdict(set)
         self.defs: dict[tuple[str, tuple[str, ...]], set[str]] = defaultdict(set)
-        self.reexp: dict[tuple[str, tuple[str, ...]], dict[str, tuple[str, list[str]]]] = defaultdict(dict)
+        self.reexp: dict[tuple[str, tuple[str, ...]], dict[str, list[tuple[str, list[str]]]]] = defaultdict(dict)
         self.globs: dict[tuple[str, tuple[str, ...]], list[tuple[str, list[str]]]] = defaultdict(list)
 
     def children(self, crate: str, here: list[str]) -> set[str]:
@@ -277,7 +302,7 @@ class Modules:
         key = (crate, tuple(here))
         self.defs[key] |= set(ITEM.findall(code))
         kids, inline = self.children(crate, here), inline_mods(code)
-        for m in re.finditer(r"\bpub(?:\s*\([^)]*\))?\s+use\s+(?:::)?", code):
+        for m in PUB_USE.finditer(code):
             if any(a <= m.start() < b for a, b, _ in inline):
                 continue
             for segs, alias in use_tree(code, m.end()):
@@ -287,10 +312,12 @@ class Modules:
                 if segs[-1] == "*":
                     self.globs[key].append((got[0], got[1][:-1]))
                 else:
-                    self.reexp[key][alias or segs[-1]] = got
+                    self.reexp[key].setdefault(alias or segs[-1], []).append(got)
 
-    def home(self, crate: str, segs: list[str], depth: int = 0) -> tuple[str, tuple[str, ...]]:
-        """(crate, module) that defines what the path names, followed through re-exports."""
+    def homes(self, crate: str, segs: list[str], depth: int = 0) -> list[tuple[str, tuple[str, ...], list[str]]]:
+        """Where the path leads, through re-exports: (crate, module, what is left of the path in that module).
+
+        More than one answer when `cfg` arms re-export one name from different modules."""
         here: tuple[str, ...] = ()
         for k, s in enumerate(segs):
             key = (crate, here)
@@ -298,23 +325,36 @@ class Modules:
                 here += (s,)
                 continue
             if depth < 8 and s in self.reexp[key]:
-                c, p = self.reexp[key][s]
-                return self.home(c, p + segs[k + 1:], depth + 1)
+                return [h for c, p in self.reexp[key][s] for h in self.homes(c, p + segs[k + 1:], depth + 1)]
             if depth < 8 and s not in self.defs[key]:
                 for c, p in self.globs[key]:
-                    to = self.home(c, p, depth + 1)
-                    if s in self.defs[to] or s in self.reexp[to] or to[1] + (s,) in self.mods[to[0]]:
-                        return self.home(to[0], list(to[1]) + segs[k:], depth + 1)
-            break
-        return crate, here
+                    for tc, tm, _ in self.homes(c, p, depth + 1):
+                        if s in self.defs[(tc, tm)] or s in self.reexp[(tc, tm)] or tm + (s,) in self.mods[tc]:
+                            return self.homes(tc, list(tm) + segs[k:], depth + 1)
+            return [(crate, here, segs[k:])]
+        return [(crate, here, [])]
+
+    def bound(self, crate: str | None, here: list[str], code: str) -> dict[str, tuple[str, list[str]]]:
+        """The modules a plain `use` of this file brings in, by the name it gives them."""
+        out: dict[str, tuple[str, list[str]]] = {}
+        kids, inline = self.children(crate, here) if crate else set(), inline_mods(code)
+        for m in re.finditer(r"(?<![A-Za-z0-9_])use\s+(?:::)?(?=[A-Za-z_{])", code):
+            inside = [n for a, b, n in inline if a <= m.start() < b]
+            for segs, alias in use_tree(code, m.end()):
+                got = absolute(segs, here + inside, kids if not inside else set(), self.idents, crate)
+                if not got or not got[0] or segs[-1] == "*":
+                    continue
+                c, mod, left = self.homes(*got)[0]
+                if not left and (alias or segs[-1]) not in ("self", "super", "crate"):
+                    out[alias or segs[-1]] = (c, list(mod))
+        return out
 
 
 def load_crates() -> dict:
     meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
                                      cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True).stdout)
     ws = {p["name"] for p in meta["packages"]}
-    root = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
-    bad = outside_edges(outside_manifests(root, meta["packages"], ws), ws)
+    bad = outside_edges(tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8")), ws)
     if bad:
         die("\n  ".join(["the crate graph has an edge the parts cannot see:"] + bad))
     crates = {}
@@ -332,29 +372,13 @@ def load_crates() -> dict:
     return crates
 
 
-def outside_edges(manifests: dict[str, dict], members: set[str]) -> list[str]:
-    """Path crates outside the workspace that name a workspace crate: an edge `cargo metadata` does not show.
+def outside_edges(lock: dict, members: set[str]) -> list[str]:
+    """Packages of the lock that are no workspace crate and depend on one: an edge the manifests here do not show.
 
-    `manifests` is the parsed Cargo.toml of each such crate by its folder."""
-    bad = []
-    for folder, man in sorted(manifests.items()):
-        tables = [man, *man.get("target", {}).values()]
-        for t in tables:
-            for kind in ("dependencies", "build-dependencies"):
-                for name, spec in t.get(kind, {}).items():
-                    real = spec.get("package", name) if isinstance(spec, dict) else name
-                    if real in members:
-                        bad.append(f"{folder} is outside the workspace and depends on {real}: no part can be checked through it")
-    return bad
-
-
-def outside_manifests(root: dict, meta_packages: list[dict], members: set[str]) -> dict[str, dict]:
-    """The manifests of the path crates outside the workspace: patches, third_party/, and path dependencies."""
-    dirs = {ROOT / s["path"] for t in root.get("patch", {}).values() for s in t.values() if isinstance(s, dict) and "path" in s}
-    dirs |= {p.parent for p in (ROOT / "third_party").glob("*/Cargo.toml")}
-    dirs |= {Path(x["path"]) for p in meta_packages for x in p["dependencies"] if x.get("path") and x["name"] not in members}
-    return {str(d.resolve().relative_to(ROOT.resolve())): tomllib.loads((d / "Cargo.toml").read_text(encoding="utf-8"))
-            for d in dirs if (d / "Cargo.toml").exists()}
+    The lock holds every step of such a chain, whatever made it: a path crate, a patch, a cargo config."""
+    return [f"{p['name']} is outside the workspace and depends on {d}: no part can be checked through it"
+            for p in lock.get("package", []) if p["name"] not in members
+            for d in sorted({x.split()[0] for x in p.get("dependencies", [])} & members)]
 
 
 def check_domains(crates: dict, domains: dict) -> dict[str, str]:
@@ -441,13 +465,11 @@ def main() -> None:
     for f in files:
         if not f.endswith(".rs"):
             continue
-        parts = Path(f).parts
-        if len(parts) < 3 or parts[0] != "crates":
+        owners = [c for c in crates if crates[c]["dir"] in Path(f).parents]
+        if not owners:
             continue
-        crate = next((c for c in crates if str(crates[c]["dir"]) == "/".join(parts[:2])), None)
-        if crate is None:
-            continue
-        rel = Path(*parts[2:])
+        crate = max(owners, key=lambda c: len(crates[c]["dir"].parts))
+        rel = Path(f).relative_to(crates[crate]["dir"])
         text = (ROOT / f).read_text(encoding="utf-8", errors="replace")
         raw_lines[crate][str(rel)] = text.count("\n")
         code = strip_comments(text)
@@ -459,6 +481,10 @@ def main() -> None:
             r["expect"] += len(re.findall(r"\.expect\(", prod))
             r["panic"] += len(re.findall(r"\b(panic|unreachable|todo|unimplemented)!\(", prod))
             r["unsafe"] += len(re.findall(r"\bunsafe\b", prod))
+
+    empty = [c for c in crates if not shipped[c]]
+    if empty:
+        die(f"no Rust source in git for {', '.join(empty)}: its numbers would read as zero")
 
     modules = Modules(ident_crate)
     for c in crates:
@@ -487,8 +513,9 @@ def main() -> None:
 
     def read_paths(c: str, rel: str, code: str, reexports: bool = False) -> list[tuple[str, list[str]]]:
         mp = module_path(Path(rel))
-        return paths_in(code, mp or [], modules.children(c, mp) if mp is not None else set(), ident_crate,
-                        c if mp is not None else None, reexports)
+        own = c if mp is not None else None
+        return paths_in(code, mp or [], modules.children(c, mp) if own else set(), ident_crate, own, reexports,
+                        modules.bound(own, mp or [], code))
 
     intra = defaultdict(lambda: defaultdict(set))   # crate -> unit -> units it names
     inbound = defaultdict(lambda: defaultdict(set))  # crate -> unit -> crates that name it
@@ -497,20 +524,28 @@ def main() -> None:
             top = Path(rel).parts[0]
             u = f"({top})" if top != "src" else unit_of(Path(rel)) or ("(main)" if Path(rel).name == "main.rs" else "(root)")
             for other, p in read_paths(c, rel, code):
-                home, mod = modules.home(other, p)
-                t = unit(mod)
-                if home != c:
-                    inbound[home][t].add(c)
-                elif t not in (u, "(root)") and not (u.split("::")[0] == t.split("::")[0] and "::" not in t and "::" in u):
-                    intra[c][u].add(t)
+                for home, mod, _ in modules.homes(other, p):
+                    t = unit(mod)
+                    if home != c:
+                        inbound[home][t].add(c)
+                    elif t not in (u, "(root)") and not (u.split("::")[0] == t.split("::")[0] and "::" not in t and "::" in u):
+                        intra[c][u].add(t)
 
-    # What a crate names of each dependency in shipped code: the weight of the edge.
+    # What a crate names of each dependency in shipped code: the weight of the edge. One entry an item, by the
+    # module that defines it, however often and by whatever path it is named; a module only where nothing in it is.
     imports = defaultdict(lambda: defaultdict(set))
     for c in crates:
         for rel, code in shipped[c].items():
             for other, p in read_paths(c, rel, code, reexports=True):
                 if other in crates[c]["deps"] and p:
-                    imports[c][other].add("::".join(p[:2]))
+                    home, mod, left = modules.homes(other, p)[0]
+                    at = ([] if home == other else [home.replace("-", "_")]) + list(mod)
+                    imports[c][other].add("::".join(at + left[:1]))
+        for other, names in imports[c].items():
+            imports[c][other] = {n for n in names if not any(m.startswith(n + "::") for m in names)}
+
+    def thin(c: str, x: str) -> bool:
+        return x != "om-ir" and len(imports[c][x]) <= 2 and not any(n.endswith("*") for n in imports[c][x])
 
     lim = tomllib.loads(LIMITS.read_text(encoding="utf-8")) if LIMITS.exists() else {}
 
@@ -578,7 +613,7 @@ def main() -> None:
     w("")
     w("Thin edges (a normal dependency kept for one or two names, `om-ir` aside): " + "; ".join(
         f"{c} → {x} ({', '.join(sorted(imports[c][x])) or 'nothing named'})"
-        for c in sorted(crates) for x in crates[c]["deps"] if x != "om-ir" and len(imports[c][x]) <= 2) + ".")
+        for c in sorted(crates) for x in crates[c]["deps"] if thin(c, x)) + ".")
     w("")
 
     # crate DAG, transitively reduced

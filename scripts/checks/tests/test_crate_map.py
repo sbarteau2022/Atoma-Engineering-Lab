@@ -55,14 +55,16 @@ class Parts(unittest.TestCase):
         gone = {**PARTS, "harness": {"may_use": ["base"], "crates": ["har", "old"]}}
         self.assertIn("not in the workspace: old", self.refused(crates(), gone))
 
-    def test_an_outside_crate_that_names_a_workspace_crate_is_refused(self):
+    def test_a_package_outside_the_workspace_that_depends_on_a_crate_is_refused_however_far(self):
+        def lock(**deps):
+            return {"package": [{"name": n, "dependencies": d} for n, d in deps.items()]}
         ws = {"eng", "har"}
-        self.assertEqual(cm.outside_edges({"third_party/geo": {"dependencies": {"num": "1"}}}, ws), [])
-        for man in ({"dependencies": {"eng": {"path": "x"}}},
-                    {"build-dependencies": {"eng": {"path": "x"}}},
-                    {"dependencies": {"alias": {"package": "eng", "path": "x"}}},
-                    {"target": {"cfg(unix)": {"dependencies": {"eng": {"path": "x"}}}}}):
-            self.assertEqual(len(cm.outside_edges({"third_party/bridge": man}, ws)), 1, man)
+        self.assertEqual(cm.outside_edges(lock(eng=["geo"], har=["eng"], geo=["num 1.0.0"], num=[]), ws), [])
+        self.assertEqual(cm.outside_edges({"package": [{"name": "num"}]}, ws), [])
+        # har -> bridge -> inner -> eng: the manifests of the workspace show only `bridge`.
+        two = cm.outside_edges(lock(har=["bridge"], bridge=["inner"], inner=["eng"], eng=[]), ws)
+        self.assertEqual(two, ["inner is outside the workspace and depends on eng: no part can be checked through it"])
+        self.assertEqual(len(cm.outside_edges(lock(bridge=["eng 0.1.0"]), ws)), 1)
 
     def test_build_dependencies_count_and_dev_ones_do_not(self):
         meta = '{"packages": [%s]}' % ", ".join(
@@ -103,6 +105,24 @@ class Reading(unittest.TestCase):
         self.assertEqual(self.paths("pub use kid::K; fn f() { kid::g() }", children=["kid"]), [("a", ["kid", "g"])])
         self.assertEqual(self.paths("other::g()", children=["kid"]), [])
 
+    def test_a_reexport_the_file_itself_uses_is_a_use(self):
+        kind = [("a", ["ir", "Kind"])]
+        self.assertEqual(self.paths("pub use crate::ir::Kind;\nfn f(k: Kind) {}"), kind)
+        self.assertEqual(self.paths("pub use crate::ir::{Kind, Other};\nfn f() -> Kind { Kind::A }"), kind)
+        self.assertEqual(self.paths("pub use crate::ir::run;\nfn f() { run() }"), [("a", ["ir", "run"])])
+        for none in ("pub use crate::ir::Kind;", "pub use crate::ir::run;\nmod run;\nfn f(run: u8) { x.run() }",
+                     "pub use crate::ir::Kind;\npub use lib_b::Kind as K;"):
+            self.assertEqual(self.paths(none), [], none)
+
+    def test_a_module_brought_in_by_use_is_followed(self):
+        m = cm.Modules(self.IDENTS)
+        m.mods["a"] = {("agent",), ("agent", "slice")}
+        code = "use crate::agent; use crate::agent::slice as s; use crate::agent::Type; fn f() { agent::slice::g(); s::h(); Type::i() }"
+        bound = m.bound("a", [], code)
+        self.assertEqual(bound, {"agent": ("a", ["agent"]), "s": ("a", ["agent", "slice"])})
+        got = self.paths(code, bound=bound)
+        self.assertEqual(got[3:], [("a", ["agent", "slice", "g"]), ("a", ["agent", "slice", "h"])])
+
     def test_crate_in_a_file_outside_src_is_not_the_library(self):
         self.assertEqual(self.paths("use crate::helper::h; use lib_a::m::f;", own=None), [("a", ["m", "f"])])
 
@@ -127,10 +147,17 @@ class Reading(unittest.TestCase):
         m.read("a", ["agent", "log"], "pub struct Log;")
         m.read("b", [], "pub use tree::Jail;")
         m.read("b", ["tree"], "pub struct Jail;")
+        self.assertEqual(m.homes("a", ["Jail", "new"]), [("b", ("tree",), ["Jail", "new"])])
         for path, home in ((["replay_loop"], ("a", ("agent", "replay"))), (["Log"], ("a", ("agent", "log"))),
                            (["agent", "Own"], ("a", ("agent",))), (["Jail", "new"], ("b", ("tree",))),
                            (["jail", "tree", "Jail"], ("b", ("tree",))), (["nothing"], ("a", ()))):
-            self.assertEqual(m.home("a", path), home, path)
+            self.assertEqual([h[:2] for h in m.homes("a", path)], [home], path)
+
+    def test_both_cfg_arms_of_a_reexport_count(self):
+        m = cm.Modules(self.IDENTS)
+        m.mods["b"] = {("store",), ("absent",)}
+        m.read("b", [], '#[cfg(feature = "")] pub use store::open; #[cfg(not(feature = ""))] pub use absent::open;')
+        self.assertEqual(m.homes("b", ["open"]), [("b", ("store",), ["open"]), ("b", ("absent",), ["open"])])
 
 
 class Tree(unittest.TestCase):
@@ -145,6 +172,11 @@ class Tree(unittest.TestCase):
     def test_uses_through_nested_and_cross_crate_reexports(self):
         self.assertIn("om-harness-model", self.map["om-harness"]["units"]["agent::replay"]["named_by_crates"])
         self.assertIn("om-harness-model", self.map["om-jail"]["units"]["tree"]["named_by_crates"])
+
+    def test_a_dependency_is_weighed_by_items_not_by_paths(self):
+        # `Entry`, `Entry::new` and `open` are two items; two constants of one nested module are two as well.
+        self.assertEqual(self.map["om-hosted"]["imports"]["om-memory"], ["entry::Entry", "store::open"])
+        self.assertIn("ir::regulator::Mode", self.map["om-server"]["imports"]["om-regulator"])
 
     def test_a_module_the_crate_root_calls_says_so(self):
         cands = {c["unit"]: c for c in self.map["om-code"]["candidates"]}

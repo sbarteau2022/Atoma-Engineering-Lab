@@ -108,11 +108,11 @@
 //!
 //! # JSON: hand-written, serde_json only to test it
 //!
-//! The reader and writer in [`json`] are hand-written because the harness
-//! needs the byte offsets and spans of values (to hash exactly the bytes
-//! received) and a stricter reader than a general deserializer
-//! (duplicate member names, trailing bytes). `serde_json` is a dev-dependency
-//! only, used to check the hand-written reader differentially.
+//! The reader and writer in [`json`] (the crate `om-json`) are hand-written
+//! because the harness needs the byte offsets and spans of values (to hash
+//! exactly the bytes received) and a stricter reader than a general
+//! deserializer (duplicate member names, trailing bytes). `serde_json` is a
+//! dev-dependency only, used to check the hand-written reader differentially.
 //!
 //! # Stated limits
 //!
@@ -153,7 +153,6 @@
 compile_error!("om-harness-mcp spawns child processes by raw path and builds only on unix");
 
 pub mod engineering;
-pub mod json;
 pub mod offer;
 pub mod rpc;
 pub mod stdio;
@@ -164,6 +163,8 @@ pub use engineering::{
     TOOL_NAME,
 };
 pub use offer::{arg_value, tool_offer};
+/// The JSON reader and writer, a crate of its own since 2026-12-24.
+pub use om_json as json;
 pub use stdio::{
     file_sha256, mcp_tool_id, ListedTool, McpConfig, McpStdio, CLIENT_NAME, IDENTITY_SCHEME,
     PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,

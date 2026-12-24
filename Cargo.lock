@@ -3641,6 +3641,7 @@ version = "0.1.0"
 dependencies = [
  "om-harness",
  "om-ir",
+ "om-json",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -3668,8 +3669,8 @@ name = "om-hosted"
 version = "0.1.0"
 dependencies = [
  "om-harness",
- "om-harness-mcp",
  "om-ir",
+ "om-json",
  "om-memory",
  "om-telemetry",
  "rusqlite",
@@ -3699,6 +3700,13 @@ name = "om-jail"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "om-json"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

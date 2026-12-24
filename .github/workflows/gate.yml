@@ -171,8 +171,10 @@ jobs:
       - name: Format check (cargo fmt --all -- --check)
         run: cargo fmt --all -- --check
 
+      # --locked: a Cargo.lock that does not match the manifests fails here. The scope job's
+      # crate_map.py reads the lock for edges that leave the workspace and come back.
       - name: Clippy, warnings denied
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # The relay's TLS client is behind a feature the workspace build leaves
       # off; a feature CI never compiles rots (packet RELAY-1).
