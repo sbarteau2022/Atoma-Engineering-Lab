@@ -48,11 +48,28 @@ dependents = ["om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harnes
 src_lines = 1900
 dependents = ["om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
 
+# Packet HARDEN-1 (ONE_MIND.md §8.4.48) took it from 2500 to 3100 lines while the folder rule stood in it. The rule left
+# for om-private, a crate of the base, and the limit follows the crate down: 1993 lines. From 2100 to 2250 on
+# 2026-12-24, when the internet became the default: the second filter, the rule for the file /etc/resolv.conf leads to
+# and their unit tests. 2125 lines, a quarter of them comment.
+[om-jail]
+src_lines = 2250
+dependents = ["om-harness", "om-harness-model"]
+
 [om-json]
 src_lines = 900
 dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
 # + om-ares, packet EDGE-6, 2026-12-24: the app edge reads request bodies and writes its views through the
 # strict reader and writer, as every other edge crate does (ONE_MIND.md §3.4.2.1).
+
+# Packet HARDEN-1 (ONE_MIND.md §8.4.48): the one rule that keeps a folder or file this account's own. The independent
+# review found the server's record folders and the harness's run folders each closed by a rule of their own, and each
+# rule wrong in a different way (a link followed, an owner not looked at). One rule serves both, so it is in the base:
+# om-server is of the engine and may not use a crate of the harness. It came out of om-jail and depends on nothing in
+# the workspace. Two in five lines are comment: every rule says what it keeps out and what it does not.
+[om-private]
+src_lines = 1350
+dependents = ["om-harness-model", "om-server"]
 
 [om-regulator]
 src_lines = 14600
@@ -79,8 +96,12 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # Packet SYS-1, 2026-12-24: 19000 -> 19400 for relay-load (relay_load.rs, TextEdge::forced_reply, the CLI).
 # Packet CIRC-2, 2026-12-24: 19400 -> 19600 for atom_store.rs and `recall-store --atoms` (the mind's exported atoms
 # read through the served tokenizer into a named recall store).
+# Packets SEC-1, XPORT-1 and HARDEN-1 (ONE_MIND.md §8.4.44, §8.4.47, §8.4.48), 2026-12-24: 19600 -> 25900. They were
+# written before this crate had a limit: the sign-in gate and its log (auth.rs), the edge's limits as one record
+# (limits.rs), the host and origin rule (origin.rs), the HTTP contract's fixes and their unit tests. The gate leaves for
+# a crate of its own, om-gate, once this is merged, because the app edge needs it too; the limit follows it down.
 [om-server]
-src_lines = 19600
+src_lines = 25900
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
