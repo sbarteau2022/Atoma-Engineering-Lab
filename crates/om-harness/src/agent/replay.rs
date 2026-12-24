@@ -75,6 +75,9 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 /// What the model port is asked in replay.
+/// What a Sealed entry recorded: the request id, and the record and ticket.
+type SealedReading = (Option<u64>, Option<(Digest32, u64)>);
+
 struct RecordedModel {
     identity: Digest32,
     window: u32,
@@ -86,7 +89,7 @@ struct RecordedModel {
     /// The id of the attempt just answered.
     current: Option<u64>,
     /// Packet SEAL: each attempt's recorded `Sealed` entry, in order.
-    sealed: VecDeque<(Option<u64>, Option<(Digest32, u64)>)>,
+    sealed: VecDeque<SealedReading>,
     /// What served the attempt just answered, under a sealed plan.
     current_at: Option<(Digest32, u64)>,
     fault: Option<String>,

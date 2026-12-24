@@ -65,6 +65,12 @@ serde_json = "1"
 # Packet HAR-ARGS: the harness's request bytes are held to the history reader
 # of this repository's own chat edge (`om_server::text::chat_history`).
 om-server = { path = "../om-server" }
+# Packet SEAL: a sealed om-loop run against this repository's own server (the
+# CPU reference executor, in process) and the seal made from both records.
+om-seal = { path = "../om-seal" }
+om-discover = { path = "../om-discover" }
+om-transduce = { path = "../om-transduce" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 
 # The harness command.
 [[bin]]

@@ -502,7 +502,9 @@ impl ModelPort for Sealing {
     }
 }
 
-fn sealed_of(run: &LoopRun) -> Vec<(u32, u32, Option<u64>, Option<(Digest32, u64)>)> {
+type SealedRow = (u32, u32, Option<u64>, Option<(Digest32, u64)>);
+
+fn sealed_of(run: &LoopRun) -> Vec<SealedRow> {
     run.log
         .entries()
         .iter()

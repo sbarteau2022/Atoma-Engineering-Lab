@@ -1,0 +1,23 @@
+[package]
+name = "om-seal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Run seal (packet SEAL): one record that binds a harness run's loop log to the server run records that served its model calls, and a verifier that rebuilds it from both sides and names the first field that differs."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-core = { path = "../om-core" }
+om-sched = { path = "../om-sched" }
+om-drive = { path = "../om-drive" }
+om-server = { path = "../om-server" }
+om-harness = { path = "../om-harness" }
+sha2 = "0.10.9"
+
+[[bin]]
+name = "om-seal"
+path = "src/bin/om-seal.rs"

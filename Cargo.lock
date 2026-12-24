@@ -3664,6 +3664,7 @@ version = "0.1.0"
 dependencies = [
  "om-code",
  "om-coord",
+ "om-discover",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
@@ -3674,10 +3675,13 @@ dependencies = [
  "om-memory",
  "om-mind",
  "om-prereg",
+ "om-seal",
  "om-server",
  "om-telemetry",
+ "om-transduce",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]
@@ -3801,6 +3805,19 @@ version = "0.1.0"
 dependencies = [
  "om-dag",
  "om-ir",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "om-seal"
+version = "0.1.0"
+dependencies = [
+ "om-core",
+ "om-drive",
+ "om-harness",
+ "om-ir",
+ "om-sched",
+ "om-server",
  "sha2 0.10.9",
 ]
 

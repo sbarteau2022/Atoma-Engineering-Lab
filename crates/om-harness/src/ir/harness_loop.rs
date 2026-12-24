@@ -8706,7 +8706,7 @@ impl LoopEntryBody {
                     None => put_u8(&mut out, 0x01),
                     Some((record, ticket)) => {
                         put_u8(&mut out, 0x02);
-                        put_digest(&mut out, &record);
+                        put_digest(&mut out, record);
                         out.extend_from_slice(&ticket.to_le_bytes());
                     }
                 }
