@@ -420,7 +420,9 @@ pub struct ReceiptBody {
 
 // ------------------------------------------------------------------ faults
 
-pub(crate) fn refuse(site: &str, what: &str, detail: impl fmt::Display) -> OmError {
+/// The refusal of an encoding of this crate or of one that shares its field
+/// readers (`om-code`'s records): the site, what is wrong, and the detail.
+pub fn refuse(site: &str, what: &str, detail: impl fmt::Display) -> OmError {
     OmError::Refused(format!("{site}: {what} ({detail})"))
 }
 
@@ -781,10 +783,12 @@ impl CapabilitySet {
 
 // ------------------------------------------------------------------- write
 
-pub(crate) fn put_u32(out: &mut Vec<u8>, n: usize) {
-    // Every count and length written is held to a limit far below u32::MAX
-    // before it reaches the encoder, except a receipt's judge list, which a
-    // decoder refuses above MAX_JUDGES.
+/// Writes a count or a length. The caller holds `n` to a limit far below
+/// `u32::MAX` before it encodes: a larger `n` is cut to its low 32 bits.
+pub fn put_u32(out: &mut Vec<u8>, n: usize) {
+    // Every count and length written in this crate is held to such a limit,
+    // except a receipt's judge list, which a decoder refuses above
+    // MAX_JUDGES.
     out.extend_from_slice(&(n as u32).to_le_bytes());
 }
 
@@ -1195,7 +1199,10 @@ impl AttemptBody {
 
 // -------------------------------------------------------------------- read
 
-pub(crate) struct Reader<'a> {
+/// The strict field reader of the canonical encodings: every refusal names the
+/// site and the offset. Public for `om-code`, whose records are written in the
+/// same field forms; only what they read is public.
+pub struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
     base: usize,
@@ -1210,7 +1217,7 @@ impl<'a> Reader<'a> {
 
     /// A reader whose refusals name `site` (another encoding that shares the
     /// field readers of this module).
-    pub(crate) fn for_site(bytes: &'a [u8], base: usize, site: &'static str) -> Self {
+    pub fn for_site(bytes: &'a [u8], base: usize, site: &'static str) -> Self {
         Reader {
             bytes,
             pos: 0,
@@ -1220,20 +1227,15 @@ impl<'a> Reader<'a> {
     }
 
     /// The offset of the next byte, counted from the start of the stream.
-    pub(crate) fn at(&self) -> usize {
+    pub fn at(&self) -> usize {
         self.base + self.pos
     }
 
-    pub(crate) fn refuse_at(
-        &self,
-        offset: usize,
-        what: &str,
-        detail: impl fmt::Display,
-    ) -> OmError {
+    pub fn refuse_at(&self, offset: usize, what: &str, detail: impl fmt::Display) -> OmError {
         refuse(self.site, what, format!("offset={offset}, {detail}"))
     }
 
-    pub(crate) fn unknown_tag(&self, field: &str, offset: usize, tag: u8) -> OmError {
+    pub fn unknown_tag(&self, field: &str, offset: usize, tag: u8) -> OmError {
         self.refuse_at(
             offset,
             &format!("unknown {field} tag"),
@@ -1254,7 +1256,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    pub(crate) fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
+    pub fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
         let available = self.bytes.len() - self.pos;
         match self
             .pos
@@ -1273,7 +1275,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(crate) fn u8(&mut self, field: &str) -> Result<u8, OmError> {
+    pub fn u8(&mut self, field: &str) -> Result<u8, OmError> {
         Ok(self.take(1, field)?[0])
     }
 
@@ -1282,7 +1284,7 @@ impl<'a> Reader<'a> {
         Ok(u16::from_le_bytes([b[0], b[1]]))
     }
 
-    pub(crate) fn u32(&mut self, field: &str) -> Result<u32, OmError> {
+    pub fn u32(&mut self, field: &str) -> Result<u32, OmError> {
         let b = self.take(4, field)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
@@ -1292,14 +1294,14 @@ impl<'a> Reader<'a> {
         Ok(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
 
-    pub(crate) fn u64(&mut self, field: &str) -> Result<u64, OmError> {
+    pub fn u64(&mut self, field: &str) -> Result<u64, OmError> {
         let b = self.take(8, field)?;
         let mut a = [0u8; 8];
         a.copy_from_slice(b);
         Ok(u64::from_le_bytes(a))
     }
 
-    pub(crate) fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
+    pub fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
         let b = self.take(32, field)?;
         let mut a = [0u8; 32];
         a.copy_from_slice(b);
@@ -1320,7 +1322,7 @@ impl<'a> Reader<'a> {
         Ok(self.take(len as usize, field)?.to_vec())
     }
 
-    pub(crate) fn header(
+    pub fn header(
         &mut self,
         magic: &'static [u8],
         version: u16,
@@ -1346,7 +1348,7 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    pub(crate) fn finish(&self, kind: &str) -> Result<(), OmError> {
+    pub fn finish(&self, kind: &str) -> Result<(), OmError> {
         let extra = self.bytes.len() - self.pos;
         if extra == 0 {
             Ok(())

@@ -442,10 +442,22 @@ def check_domains(crates: dict, domains: dict) -> dict[str, str]:
                 bad.append(f"{c} is in two parts: {part[c]} and {d}")
             part[c] = d
     bad += [f"{c} is in no part of crate_domains.toml" for c in crates if c not in part]
+    # A named crossing: one crate of a part may use one crate of a part it otherwise may not, with
+    # its reason. A crossing nothing uses is refused, so the list never outlives the edge.
+    crossings: set[tuple[str, str]] = set()
+    for d, spec in domains.items():
+        for x in spec.get("crossings", []):
+            if not x.get("why"):
+                bad.append(f"[{d}] a crossing gives no reason: {x.get('from')} -> {x.get('to')}")
+            if part.get(x.get("from")) != d:
+                bad.append(f"[{d}] a crossing's crate is not in this part: {x.get('from')}")
+            elif x.get("to") not in crates[x["from"]]["deps"]:
+                bad.append(f"[{d}] a crossing no dependency uses: {x.get('from')} -> {x.get('to')}")
+            crossings.add((x.get("from"), x.get("to")))
     for c, d in crates.items():
         for x in d["deps"]:
             a, b = part.get(c), part.get(x)
-            if a and b and a != b and b not in domains[a]["may_use"]:
+            if a and b and a != b and b not in domains[a]["may_use"] and (c, x) not in crossings:
                 bad.append(f"{c} ({a}) depends on {x} ({b}), which [{a}] may not use")
     if bad:
         die("\n  ".join(["the crate graph breaks scripts/checks/crate_domains.toml:"] + bad))

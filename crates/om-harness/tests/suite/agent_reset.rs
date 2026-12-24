@@ -115,6 +115,7 @@ pub(super) fn run_with(
         workspace: None,
         turns: None,
         bus: None,
+        regulator: None,
     };
     run_loop_ports(
         plan,

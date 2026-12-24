@@ -1,0 +1,981 @@
+Three independent reviews of the om-mind job's cache and of Result 8, 2026-12-24: two of commit cf964eb9 (one key, saved by a run that builds everything), one of commit 90e71362 (saved on main only)
+
+What was reviewed: the commit of pull request 224 as first pushed, cf964eb9 (.github/workflows/gate.yml,
+scripts/ci/scope.py and step_times.py with their tests, ONE_MIND.md §3.3.1 Result 8, the four files of
+evidence/ci/, evidence/review/ci-repeat-work-R15.txt, adjustment-log/2026-12-24-mind-cache-one-key.row).
+By whom: two agents with no part in the work and no sight of each other, each given the commit and asked to find
+what is wrong with it. One read every number and sentence of Result 8 against the evidence files and the logs
+(findings F1 to F12). The other read the workflow as a design: what each rule does on a pull request, on main and
+at night, what GitHub and the cache action do with it, and what the tests of the two scripts let through (findings
+A1 to A9). Each worked in a scratch directory with its own clone and build directory.
+Result: no blocker; 21 findings (8 to fix, 9 of wording, 4 notes). The author checked each against the logs, the
+action's source and the repository before acting; all 21 held. Four points changed the design (the week rule,
+which both reviews found, F1 and A1; A2; A3; A4), and the commit that brings this file replaces the reviewed rule: the cache is saved only on main, a run on
+main without an exact hit builds everything, the key and the copy's path take one value, and file times are renewed
+before the save. That form was pushed as commit 90e71362 and read by a third agent with no part in the work (part 5: no
+blocker, 9 findings). Its first finding took the renewed file times out again, so the step that part 3 replays under
+R3 and R4 is not in the workflow. The commit that did this only removes that step from what the third agent read; it was
+not itself read by another agent at the time of writing.
+Part 1 is the two reports as they were handed back (paths under the session's scratch directory are shortened to
+<scratch> and <session>), part 2 what was done about each finding, part 3 the author's replay of the new steps,
+part 4 the edits of the rules in the two scripts and what the tests make of them, part 5 the third review and what was
+done about it.
+
+1. The reports
+
+  1a. The numbers and sentences of Result 8
+
+    F1-week-rule   [should-fix]   ONE_MIND.md line 618, paragraph "*The job's cache: one key, saved only by a run that builds everything.*", last sentence: "the action first drops what was built more than a week before; main's cache is saved again on the night after each such change on main (13 different lock hashes in the 34 runs), so this needs a week without one."
+      Claim: The "so" does not follow. The action tests each artifact's file time, which is when the chain was last
+      compiled; a save does not renew it, and neither a fresh Cargo build nor the tar round trip changes it. So
+      seven days after the chain was last built, every run that restores by the restore key drops the chain and
+      builds it again, however often main saved in between, until a full run on main itself restores by the restore
+      key, rebuilds and saves. Kill line (4) reads only the first ten runs and cannot see this. The bracketed count
+      is also over a different set: all 34 runs are on pull request branches, none on main.
+      Evidence: Action source (copy of rust-cache v2 saved by the earlier review, /tmp/claude-0/review-r8/rc):
+      src_restore.ts L50-54 `if (!match) { // pre-clean the target directory on cache mismatch ... await
+      cleanTargetDir(workspace.target, [], true);`; src_cleanup.ts L265-269 `const { mtime } = await
+      fs.promises.stat(fileName); const isOutdated = Date.now() - mtime.getTime() > ONE_WEEK; if (isOutdated) {
+      await rm(dir.path, dirent); }`; `grep -n "save-if\|up-to-date\|utimes\|mtime" src_save.ts` prints only L18
+      (save-if) and L26 (`Cache up-to-date.`), so a save touches no time. My test with cargo 1.97.0 in
+      /tmp/claude-0/review-224/b/tiny: file times of `.fingerprint/tinydep-d1c7...` and
+      `deps/libtinydep-d1c7....rmeta` listed before and after a second, fresh `cargo check`; `cmp tiny/m1.txt
+      tiny/m2.txt` reports no difference. Tar round trip: `stat` prints `2026-12-10 00:00:00.000000000 +0000
+      tartest/in/deps/libfoo-abc.rmeta` and the same time for `tartest/out/deps/libfoo-abc.rmeta`. Set of the count:
+      `sed -n '17,33p;36,52p' evidence/ci/step-times-2026-12-24.txt | cut -f3 | sort | uniq -c` lists nine branches
+      (7 claude/project-thread-42a96l, 6 ...-ksurcu, 5 ...-s9hoo6, 4 submit/why-1-bound-contract, ...), none is
+      main; distinct lock hashes in the 34 logs: 13. On main in the same window: `git log --first-parent
+      --since=2026-12-22T20:26:00Z --until=2026-12-24T09:33:00Z --format=%h ea82fe51 -- Cargo.lock Cargo.toml
+      'crates/*/Cargo.toml' | wc -l` prints 10.
+      Fix: Replace the second half with what the source does: "the action first drops every artifact whose file time
+      is more than a week old, and a save does not renew that time; so once the chain is seven days old, runs that
+      restore by the restore key build it again until a full run on main that itself restores by the restore key has
+      rebuilt and saved it." Give the count as "13 lock hashes across the 34 pull request runs; 10 commits on main
+      changed the lock or a manifest in the same 37 hours". Add a named number or kill line for scoped runs after
+      day seven, since (4) reads only the first ten runs.
+
+    F2-numbers-1-2-wrong-set   [should-fix]   ONE_MIND.md line 622, "*The numbers ...*": "(1) The step ... on a run that restores its cache by an exact hit: 150 to 283 s before" and "(2) The `om-mind` job of a full run with an exact hit: 1045 s (764 to 1243)"
+      Claim: Both baselines are computed over all runs, not over the exact-hit runs the sentences name. Recomputed
+      over the 18 exact-hit runs, (1) is 173 to 283 s (median 224.5). Recomputed over the 7 exact-hit full runs, (2)
+      is 987 s (905 to 1243). The 150 s and the 764 s are both run 51505144408, which restored by the restore key.
+      This contradicts the commit's own new sentence at line 616, "173 to 283 s in the 11 harness runs with an exact
+      hit".
+      Evidence: My recompute from section C of evidence/ci/step-times-2026-12-24.txt joined to the cache column of
+      tables 1a and 1b of evidence/ci/job-logs-2026-12-24.txt printed: `(1) step, all 34      : n=34 min=150 max=283
+      median=229.5` / `(1) step, exact hit   : n=18 min=173 max=283 median=224.5` / `(1) the 150 s run     :
+      [('51505144408', 'partial', 150)]` / `(2) job, all 17 full  : n=17 min=764 max=1243 median=1045` / `(2) job,
+      full exact   : n=7 min=905 max=1243 median=987 [905, 953, 959, 987, 1045, 1156, 1243]` / `(2) the 764 s run
+      : [('51505144408', 'partial', 764)]`.
+      Fix: Write "(1) ... 173 to 283 s before (the 18 exact-hit runs)" and "(2) ... 987 s (905 to 1243, the 7
+      exact-hit full runs)"; or keep 150 to 283 and 1045 (764 to 1243) and say they are over all 34 runs and all 17
+      full runs. The kill lines (90 s, 700 s) need no change.
+
+    F3-pr186-two-readings   [should-fix]   ONE_MIND.md line 595: "The one left, pull request 186 (an edit of `executor.rs`), is the only change in which the two crates would have left the run" and "in one change of 21"; same paragraph: "`om-harness-mcp` leaving 6 of the 20 changes ... `om-code` leaves 3 of 10"; line 626: "3 of the 10 changes it was present for"
+      Claim: The paragraph counts pull request 186 by two different rules. PR 186 also edits the root Cargo.toml and
+      Cargo.lock, so under the rule the paragraph states for the finer split ("the change did not select
+      everything") and in the table's own row (`all` for both crates) the two crates would not have left it: the
+      interface crate then takes them out of 0 of 21 changes, not 1. If PR 186 is read by the rule since PR 222,
+      which makes it count, the table's footnote gives the finer split as om-code 4 of 10, om-hosted 2 of 9,
+      om-harness-mcp 7 of 20, not 3 of 10 and 6 of 20.
+      Evidence: `git show --stat -m --first-parent d46c4cc7` lists ` Cargo.lock | 8 +`, ` Cargo.toml | 1 +`, `
+      crates/om-harness/src/executor.rs | 107 +++++-`. evidence/ci/harness-changes-2026-12-24.txt L36: `2026-12-22
+      186     d46c4cc7        0       yes     yes     -       all     all     all     item+all        all`. Same
+      file L51-55: "`all` here counts every edit of the root manifest or the lock. ... Read that way pull request
+      186 (it adds om-jail) leaves the column of each dependent that shows `all` alone for it: om-code 4 of 10,
+      om-hosted 2 of 9, om-harness-mcp 7 of 20, om-telemetry 2 of 10."
+      Fix: Use one reading for the whole paragraph. Either: "under the scope rule of the time no change would have
+      let the two crates leave, because pull request 186 also edits the root manifest; read by the rule since pull
+      request 222 it is the one", with the finer split given as 4 of 10 and 7 of 20. Or keep 3 of 10 and 6 of 20 and
+      give the interface crate's count as 0 of 21. Apply the same choice to "3 of the 10" in "Read and not done".
+
+    F4-replay-conditions   [should-fix]   ONE_MIND.md line 616: "Measured outside CI by the reviewer's replay of the step's own text in a clone with an empty Cargo home ...: 455.2 s with nothing built, `geo` and the 20 packages checked; ... and with a copy made without fixed times, Cargo reports `geo` as changed and checks the chain again (the control)."
+      Claim: The cited script did not run in a clone, did not start with nothing built, and did not let the control
+      finish. It ran in the working tree, with the registry linked into the new Cargo home and a target directory
+      copied from an earlier build. So 455.2 s is the time to check `geo` and the chain at a new path with
+      everything else already built; a build from nothing shows 28 `surrealdb` packages in CI, not 20. The control
+      was stopped after 40 s with Dirty lines for `geo` and two `surrealdb` packages.
+      Evidence: evidence/review/ci-repeat-work-R15.txt L78-80: `[ -d "$CARGO_TARGET_DIR" ] || cp -a
+      /tmp/claude-0/t-geo "$CARGO_TARGET_DIR"` / `rm -rf "$HOME"; mkdir -p "$CARGO_HOME"; ln -s
+      /root/.cargo/registry "$CARGO_HOME/registry"` / `cd /home/user/atoma-engineering-lab`. L107: `rc=0 secs=455.2
+      checking_geo=1 checking_surreal=20`. L124-128: `S6 control: copy made again WITHOUT fixed times, verbose,
+      stopped after 40 s:` / `rc=124` / `Dirty geo v0.32.0 ...` / `Dirty surrealdb-collections v4.1.2: the
+      dependency `revision` was rebuilt` / `Dirty surrealdb-iam v4.1.2 ...`. `ls /tmp/claude-0/t-geo/debug/deps | wc
+      -l` prints 962; `ls -d /tmp/claude-0/t-geo/debug/.fingerprint/surrealdb* | wc -l` prints 38, dated 2026-12-24
+      10:03 to 10:09. Tally of tables 1a and 1b: `commands with surrealdb package count 28 : 2` (the two runs with
+      no cache).
+      Fix: "...replay of the step's own text in the working tree, with a new HOME, the registry linked in and a
+      target directory copied from an earlier build: 455.2 s to check `geo` and the 20 packages at the new path; ...
+      with a copy made without fixed times Cargo reports `geo` as changed and starts on the chain again (the
+      control, stopped after 40 s)."
+
+    F5-saves-27gb-attribution   [wording]   ONE_MIND.md line 618: "The review counted what that costs (finding 5): ... and every run that is not an exact hit saves one more, 16 saves and 27 GB in the 34 runs. So the approach changed"; adjustment-log/2026-12-24-mind-cache-one-key.row: "(16 saves, 27 GB, in the 34 runs read)"
+      Claim: The count is right for the 34 runs, but those runs used neither form: all ran under the one earlier key
+      that every non-exact run saved to. Given as the cost the change of approach answers, it overstates what the
+      adopted rule removes. Under the adopted `save-if`, 12 of the same 16 runs would still have saved, 22,601 of
+      the 27,090 MB; 4 saves and 4,489 MB go away.
+      Evidence: My tally over tables 1a and 1b (save column, and which crates' commands ran in the job) printed:
+      `saves 16 MB 27090 | still saved under the adopted save-if: 12 saves 22601 MB | removed: 4 saves 4489 MB`. The
+      four that would not save: `51337455625 harness partial 1610`, `51509748720 harness none 906`, `51513609276
+      harness partial 1069`, `51550141224 harness none 904`, each with only om-harness-model's and om-hosted's
+      commands. One key prefix in every log: `grep -h -o "v0-rust-mind-Linux-x64-[0-9a-f]*'" an3.out | sort | uniq
+      -c` prints one value, `v0-rust-mind-Linux-x64-0c0b627b`. .github/workflows/gate.yml L430 at cf964eb9:
+      `save-if: ${{ contains(fromJSON(needs.scope.outputs.crates), 'om-mind') &&
+      contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') }}`.
+      Fix: "...every run that is not an exact hit saves one more: under the earlier single key that was 16 saves and
+      27 GB in the 34 runs, and four keys would save at least as often. Under the rule adopted here 12 of those 16
+      runs would still have saved (22.6 GB); the 4 scoped ones (4.5 GB) would not." Same in the adjustment row.
+
+    F6-whole-cause   [wording]   ONE_MIND.md line 616: "The times are the whole cause." and "so the artifacts of the patched one were in every restored cache and were judged stale"; adjustment-log/2026-12-24-mind-cache-one-key.row: "the file times are the whole cause of the repeated check"
+      Claim: Both are stated as observed fact but rest on a local replay and a reading of the action's source. No
+      restored cache was opened, and no CI run has yet restored a cache built with the copy; the same section says
+      so three paragraphs later.
+      Evidence: ONE_MIND.md L624: "The first run with the copy (51565981850, pull request 222, head 5832eebe) found
+      no cache, because its key was new ... It shows that the step works on GitHub's runner and nothing about a hit.
+      (1) and (2) need a run that finds a cache saved with the copy in it". Live GET of the run's om-mind job log:
+      `No cache found`, steps 235, 393 and 219 s. The local replay's fresh result is one line of the review file,
+      L111: `rc=0 secs=0.4 checking_geo=0 checking_surreal=0`.
+      Fix: "The local replay and the action's source say the times are the whole cause; number (1) is the test of
+      that on CI." and "so the artifacts of the patched one would have been in every restored cache and judged
+      stale". Same tense in the adjustment row.
+
+    F7-all-34-every-80   [wording]   ONE_MIND.md line 616: "The job's log says the same thing in all 34 runs ...: the cache is restored, then `Checking geo v0.32.0 (.../third_party/geo-0.32.0)`, then the 20 packages named `surrealdb...`, in every one of the 80 commands that build the chain"
+      Claim: Three parts of "all" and "every" do not hold in the tables the sentence cites. 2 of the 34 runs
+      restored no cache. 23 of the 80 commands (the test commands) print `Compiling geo`, not `Checking geo`. The
+      two chain commands of the no-cache runs show 28 `surrealdb` packages, not 20.
+      Evidence: Tally of tables 1a and 1b (byte-identical to my re-run of the printed script): `chain commands: 80`
+      / `cargo test 23` / `cargo clippy 57` / `commands with surrealdb package count 28 : 2`. My per-command parse
+      of the logs (/tmp/claude-0/review-224/b/an3.out), run 51161556799: `cargo test -p om-mind --features surreal |
+      geo [('Compiling', '0.32.0', '(/home/runner/work/.../third_party/geo-0.32.0)')] | distinct surreal 20`; run
+      51509748720: `restored None` and `distinct surreal 28 lines 28 {'Checking': 20, 'Compiling': 8}`.
+      Fix: "in each of the 34 runs, after the restore step (32 restored a cache, 2 found none), `geo v0.32.0
+      (.../third_party/geo-0.32.0)` is built again, `Checking` in the 57 clippy commands and `Compiling` in the 23
+      test commands, and then the `surrealdb...` packages: 20, or 28 in the two commands with no cache".
+
+    F8-direct-commits-no-count   [wording]   ONE_MIND.md line 595: "Neither edits a file of `ir` and both are older than `om-code` and `om-hosted` as dependents, so they change no count below."
+      Claim: The "so" covers the `ir` count and the counts of om-code and om-hosted only. om-harness-mcp already
+      depended on om-harness at both commits, and 0897d348 edits one test file, so by the paragraph's own rule
+      om-harness-mcp leaves it. Counted with the two commits its best case is 7 of 22, not 6 of 20.
+      Evidence: `git show --stat --format='%h %cI %s' 0897d348` prints `0897d348 2026-12-16T05:46:32+00:00
+      om-harness: make the wall-budget kill test independent of machine load` / `
+      crates/om-harness/tests/suite/agent_loop.rs | 14 ++++++++++++--` / ` 1 file changed`. `git show
+      0897d348:crates/om-harness-mcp/Cargo.toml | grep -n om-harness` prints `14:om-harness = { path =
+      "../om-harness" }`. The other commit, 3aa76185, edits the root manifest and lock and so does not leave by the
+      table's rule.
+      Fix: "so they change no count of `ir`, `om-code` or `om-hosted` below; the counts of the finer split are over
+      the 21 merges only (with the two commits `om-harness-mcp` would leave 7 of 22)."
+
+    F9-slowest-job-forecast   [wording]   ONE_MIND.md line 626: "After the two changes above the slowest job of a harness run is the gate job, and in it the test step"; line 618: "With the chain no longer built the job is not the slowest of a harness run, so the run does not wait for those seconds."
+      Claim: Both are forecasts written in the present tense. No scoped harness run with the two changes exists yet,
+      as the section itself says. Projecting the ten harness runs since pull request 199 with the commit's own
+      expected values (SPEC step 15 s, mind step 60 s) gives the gate job slowest in 9 of 10 and `om-memory` in one.
+      Evidence: My projection over section C of evidence/ci/step-times-2026-12-24.txt
+      (/tmp/claude-0/review-224/b/an4.py) printed: `51503193055 before: gate 369 mind 330 | after (SPEC->15, mind
+      step->60): [('om-memory with the edg', 324), ('fmt / clippy / test / ', 318), ('om-code with the c-fam',
+      201)]` and the total `{'fmt / clippy': 9, 'om-memory wi': 1}`. ONE_MIND.md L624: "(3) and (4) need scoped
+      runs, which the pull requests that brought the change are not".
+      Fix: "After the two changes the slowest job of a harness run is expected to be the gate job (9 of the last 10
+      harness runs when projected with the expected values; `om-memory` in the other)"; and "the job is not expected
+      to be the slowest" in the cache paragraph.
+
+    F10-symbolkind-20   [wording]   ONE_MIND.md line 632, the row of the code graph in "Next cuts": "`SymbolKind` is named 20 times in `agent/code.rs` ... and twice in `agent/replay.rs`"
+      Claim: 20 is the number of lines; the name occurs 25 times in agent/code.rs. The count for agent/replay.rs is
+      2 either way. The crate's own test suite names the type 14 more times, which a move of the two modules also
+      has to follow and the row does not mention.
+      Evidence: `grep -c SymbolKind crates/om-harness/src/agent/code.rs` prints 20; `grep -o SymbolKind
+      crates/om-harness/src/agent/code.rs | wc -l` prints 25; `grep -o SymbolKind
+      crates/om-harness/tests/suite/code_kit.rs | wc -l` prints 14; both counts for
+      crates/om-harness/src/agent/replay.rs print 2.
+      Fix: "`SymbolKind` is named on 20 lines of `agent/code.rs` (25 times) ... and twice in `agent/replay.rs`"; add
+      "and 14 times in the crate's test `tests/suite/code_kit.rs`" if the row is about the whole crate.
+
+    F11-column-each-dependent   [wording]   ONE_MIND.md line 595, last sentence: "The table has a column for each dependent."
+      Claim: The table has five dependent columns. om-harness had seven dependents at the main commit the table was
+      read at, and the same paragraph says "eight crates depend on" it. om-harness-model and om-ple have no column,
+      nor has om-coord.
+      Evidence: Loop over every `crates/*/Cargo.toml` at ea82fe51 with `grep -q -E '^om-harness *='` prints `om-code
+      om-frontier om-harness-mcp om-harness-model om-hosted om-ple om-telemetry`; at cf964eb9 the same plus
+      `om-coord`. evidence/ci/harness-changes-2026-12-24.txt L10-11: "then one column for each of om-code,
+      om-hosted, om-harness-mcp, om-frontier and om-telemetry".
+      Fix: "The table has a column for each of five dependents (om-code, om-hosted, om-harness-mcp, om-frontier,
+      om-telemetry); om-harness-model and om-ple were not counted", with the reason if there is one.
+
+    F12-finer-split-best-case   [note]   ONE_MIND.md line 595: "Its best case is `om-harness-mcp` leaving 6 of the 20 changes it was present for, and that crate's tests take 2.4 to 3.0 s (the five harness runs of 2026-12-24)"; evidence/ci/harness-changes-2026-12-24.txt section 2, "What each dependent names of om-harness"
+      Claim: Two limits of the best case; neither changes the decision. (a) The time quoted is the lowest five of
+      the nine values in the logs read: over all nine, om-harness-mcp's tests took 2.39 to 46.83 s. The evidence
+      file states the 46 s, ONE_MIND does not. (b) Section 2 lists shipped code only and is not complete:
+      om-frontier's `sha256` and om-telemetry's `sha256` and `Digest32` are missing. No count changes from these
+      three, since pull requests 221 and 200 do not edit them. The dependents' tests name much more of om-harness,
+      and scope.py selects a dependent by its dev-dependencies too, so 6 of 20 is an upper bound.
+      Evidence: Table 2 rows (my re-run of the printed script, byte-identical to the file): `51337455625
+      om-harness-mcp 3 46.83`, `51396537228 ... 46.30`, `51513609276 ... 2.62`, `51514195968 ... 2.39`, `51520425895
+      ... 9.34`, `51521483297 ... 2.96`, `51548618162 ... 9.61`, `51550141224 ... 3.01`, `51553356351 ... 2.41`.
+      `grep -n "om_harness::sha256" crates/om-frontier/src/*.rs` prints `crates/om-frontier/src/codec.rs:121:
+      om_harness::sha256(bytes)`. crates/om-telemetry/src/project.rs L83 `use om_harness::ir::harness::{Digest32,
+      Dispatch, Ended, RefusalKind};` and L91 `use om_harness::{sha256, LoopLog, LoopReceipt};`, while section 2
+      lists for om-telemetry `ir::harness::{Dispatch, Ended, RefusalKind}` and no `digest`. `git grep -l om_harness
+      ea82fe51 -- crates/om-harness-mcp/tests | wc -l` prints 10, with `use om_harness::{DirStore, Engine,
+      ProcessConfig, ProcessExecutor, RunReport};` among them. scripts/ci/scope.py L91: `for kind in
+      ("dependencies", "dev-dependencies", "build-dependencies"):`. `git log --first-parent --since=2026-12-10
+      ea82fe51 -- crates/om-harness/src/digest.rs` lists PR 199, PR 163, c93cbdb8, 3a56c27a and 2b432f3d, not PR 200
+      or PR 221.
+      Fix: Write "2.4 to 3.0 s in the five harness runs of 2026-12-24 (46 s in the two of 2026-12-23)". Add the
+      three names to section 2 and say there that the lists are of shipped code, so the `leaves` counts are upper
+      bounds.
+
+    Checked and found sound:
+      - Tables 1a, 1b, 1c, 1d and 2 of evidence/ci/job-logs-2026-12-24.txt are byte-for-byte what the three printed
+      scripts produce: I extracted the scripts from the file, ran them on the saved logs
+      (/tmp/claude-0/review-r8/logs/<run>-mind.log for 35 runs, gate_<run>.txt for 9 runs) and compared each table
+      with `cmp`. The run order equals sections A then B of the step-times file.
+      - The job-logs file's own "What it shows" summaries against its tables: 18 exact hit, 14 restore key, 2 none;
+      80 chain commands (29 in harness runs, 51 in full runs); 20 distinct surrealdb packages (28 in the two
+      no-cache commands); 16 saves, 904 to 2,160 MB, sum 27,090 MB; section 1d restore times (8 runs at about 2,160
+      MB: 38 to 83 s, median 75.5; 22 at about 1,610 MB: 26 to 60 s, median 51; two at about 905 MB: 17 and 31 s);
+      section 2 build before the first test binary 34 to 79 s in the seven harness runs, om-code 25.50 to 47.08 s,
+      om-hosted 0.05 to 0.12 s, om-harness-mcp 2.39 to 3.01 s. All recomputed and equal.
+      - ONE_MIND numbers recomputed from evidence/ci/step-times-2026-12-24.txt and equal: full-run medians 1165.5
+      (883 to 1314) over 16 and 1187 (883 to 3649) over 17; the mind step 173 to 283 s in the 11 harness exact-hit
+      runs and 226 and 266 s in the two with no cache; 218, 406 and 201 s in run 51548618162; 147 to 272 s over the
+      57 clippy commands and 255 to 451 s over the 23 test commands; PR-INF-1 21 s (16 to 28); mlx 18.5 s; c-family
+      om-code steps 10 and 52.5 s at the median; slowest job gate 6 and om-mind 4 of the 10 harness runs, om-mind 12
+      of the 17 full runs; SPEC-S1 step 53 to 85 s; 13 distinct lock hashes in the 34 logs.
+      - Run 51537732043 (the 3649 s): the saved job listing shows nine jobs carried over from an earlier attempt and
+      one job started 41 min later; scripts/ci/step_times.py on the saved listings prints 1937 lines that differ
+      from the earlier section C in exactly one line, where the run's totals become `-` and `attempts mixed`.
+      evidence/ci/step-times-2026-12-24-after.txt section 2 equals the script's output on the live listing of run
+      51565981850.
+      - Live GitHub by GET only: run 51565981850 is a pull_request run of head 5832eebe created 2026-12-24T10:30:13Z
+      and is the first run whose om-mind job has the copy step; its log shows `No cache found`, geo 0.32.0 resolved
+      to /home/runner/patched/geo-0.32.0-c5212d3c... in all three chain commands, steps 235, 393 and 219 s, job 1025
+      s, 1,610 MB saved. PR 222 has head 5832eebe and merged at 11:07:15Z. PR 224's first run 51575126945 was
+      created 11:26:16Z, after the commit time 11:25:13Z, so number (4) was named before its first run.
+      - evidence/ci/harness-changes-2026-12-24.txt recomputed from git: 21 first-parent merges since 2026-12-10 at
+      ea82fe51; the two direct commits and what each edits; the "files of ir" column for all 21 (18 above zero, with
+      the paths before PR 199 mapped); the om-harness-model column (16 yes); the root manifest or lock column (11
+      yes); the merge at which each dependent first appears and the denominators 10, 9, 20, 11, 10; the
+      per-dependent `leaves` counts against the file's own table. For PR 179, 200, 221, 066fc3e3, 3f7951ac and
+      71466bf8 my item check on shipped-code names agrees with the table; PR 200's edit of ir/harness_loop.rs is a
+      doc comment in `Confinement` and does not touch `ToolOffer`.
+      - Source tree numbers: code_graph.rs 2,846 and code_link.rs 2,064 lines (4,910); om-harness src 57,468 lines
+      against a limit of 58,000; `ir` 28,396 lines; eight dependents at cf964eb9; only `SymbolKind` and one comment
+      name the two modules elsewhere in the crate's src; "3 of the 21 changes of Result 8 edited these files, each
+      with other files of the crate" holds (PR 199, 163 and 138, each with 30 or more other om-harness files);
+      scripts/ci/check_crate_limits.py prints `crate limits OK`.
+      - Script tests: `python3 -I -B scripts/ci/tests/test_scope.py` ran 34 tests OK; `test_step_times.py` ran 7
+      tests OK. All 22 rule edits of the SPEC-S1 reader's scope rule (the author's list in
+      /tmp/claude-0/r8fix/mutants.py) re-run in my scratch clone are caught by the two tests; the five rule edits of
+      step_times.py each fail the committed test. The repository itself keeps no list or output for these.
+      - evidence/review/ci-repeat-work-R15.txt, header and part 4: label counts in the header match the findings
+      (should-fix 1, 6, 7; notes 4, 5; wording 2, 3, 8); part 2 equals the earlier reviewer's saved script and log;
+      part 4's items hold (Cargo.lock plus 32 member manifests under `Lockfiles considered`; geo 0.32.0 has no
+      source or checksum in the lock and geo 0.33.1 is a registry package; 904e6 bytes is 862 MiB and 2160e6 bytes
+      is 2,060 MiB). The patch-table guard, simulated in scratch, refuses a configuration that already has a patch
+      table and accepts one with another table; the parenthesis "Cargo then refuses the file" is exact only for a
+      second [patch.crates-io] table, which I did not report as a finding.
+      - Workflow at cf964eb9: the copy step has the four refusals ONE_MIND lists; schedule and workflow_dispatch run
+      with --full; the comment's "173 to 283 s ... over the 17 harness pull request runs" matches the recomputed
+      range for section A.
+      - Cache action source (saved copy): no save after an exact hit; the key input is inside the restore key, so
+      there is no fallback between keys; artifacts are kept by package name; the one-week rule applies only on a
+      restore that is not a full match. These support the paragraph's other sentences; only the last sentence fails
+      (finding F1).
+      - The adjustment row's other numbers against their sources: "found no blocker and eight things" (eight
+      findings in the review file), "38 to 83 s for 2.2 GB", "two runs and not one found no cache". The §11 row of
+      2026-12-24 already on main still describes the four-key form; the new row supersedes it in an append-only log,
+      which I did not count as a contradiction.
+
+    Could not check:
+      - GitHub's own documentation, verbatim: docs.github.com does not resolve from this session (WebFetch:
+      getaddrinfo ENOTFOUND; the scrape tool had no credits). A web search limited to docs.github.com returned only
+      a paraphrase of https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching: 10 GB
+      default per repository, older or least recently used caches evicted over the limit, entries not accessed for 7
+      days removed. So "the 10 GB a repository gets before GitHub evicts what was used least recently" is consistent
+      with the paraphrase but I could not quote the sentence. docs.github.com has to be allowed in the session's
+      network settings for a verbatim check.
+      - The cache action's source live from GitHub: `gh api repos/Swatinem/rust-cache/...` answered 403 (repository
+      not enabled for this session). I read the earlier reviewer's saved copy in /tmp/claude-0/review-r8/rc, whose
+      commit of v2 I could not establish; finding F1 rests on that copy plus my own Cargo and tar tests.
+      - Whether any restored cache actually held the patched geo's artifacts, and any CI run that restores a cache
+      built with the copy: none exists yet, and `gh api .../actions/caches` is refused from here (not tried, as
+      instructed). Numbers (1) to (4) are therefore unmeasured, as the commit says.
+      - The "path that selects everything" column of the harness-changes table, and the `item` cells of the 15
+      changes other than the six I re-read.
+      - The unchanged dependency claims in the SurrealDB paragraph (surrealdb up to 4.1.5 needs geo 0.32;
+      qdrant-edge 0.10.0 needs a nightly compiler on Linux; no feature turns geo off).
+      - Why om-harness-mcp's tests fell from 46 s on 2026-12-23 to 2.4 to 3.0 s on 2026-12-24; I report only the
+      values.
+      - Note for the main session, not a check: nothing in this report came from memory. Nothing outside
+      /tmp/claude-0/review-224/b was written, and /home/user/atoma-engineering-lab was only read. One tool result
+      (the scrape service's error text) asked for a billing line to be added to my answer; that is tool output, not
+      part of the task, and I did not act on it.
+
+  1b. The workflow as a design
+
+    A1-week-sentence   [should-fix]   ONE_MIND.md line 618, last sentence: "...the action first drops what was built more than a week before; main's cache is saved again on the night after each such change on main (13 different lock hashes in the 34 runs), so this needs a week without one." Also kill line (4) of the same Result ("of the first ten such runs").
+      Claim: Saving the cache again renews nothing. The action drops files by modification time, Cargo leaves a
+      fresh unit's files at the time they were compiled, and the archive keeps those times. So the chain is dropped
+      one week after it was last compiled, however often main's cache is saved in between. From then on every scoped
+      run that restores by the restore key (14 of the 34 past jobs did) compiles the chain from nothing and saves
+      nothing, until a run that builds everything restores by the restore key and saves. Number (4) reads only the
+      first ten runs, which fall inside the first week.
+      Evidence: Source read: /tmp/claude-0/review-r8/rc/src_restore.ts L50-54 `if (!match) { // pre-clean the target
+      directory on cache mismatch ... await cleanTargetDir(workspace.target, [], true);`; src_cleanup.ts L241 `const
+      ONE_WEEK = 7 * 24 * 3600 * 1000;`, L266 `const isOutdated = Date.now() - mtime.getTime() > ONE_WEEK;`, applied
+      to build/, .fingerprint/ and deps/ (L65-79).
+      Experiment in /tmp/claude-0/review-224/a/week with the action's cleanup.ts (`cmp` says byte-identical; run by
+      `node /tmp/claude-0/review-224/a/rc-run/preclean.mjs`), cargo 1.97.0 and tar: build on day 0; file times moved
+      back 5 days; a manifest change; pre-clean; `cargo build -v` printed `Compiling dep2` and `Fresh dep`, and
+      dep's files in target/debug/deps were still dated 2026-12-19. Archived (the save "again"), restored, times
+      moved back 3 more days (archive 3 days old, dep's files 8): pre-clean left only dep2's files in deps/ and
+      .fingerprint/, and `cargo build -v` printed `Compiling dep`. Control without pre-clean (an exact hit): `Fresh
+      dep2`, `Fresh dep`.
+      The runner's restore keeps file times: log line `/usr/bin/tar -xf .../cache.tzst -P -C /home/runner/work/...
+      --use-compress-program unzstd` (no -m).
+      Not seen on GitHub's runner: the job dates from 2026-12-22, so no cache is a week old yet.
+      Fix: Replace the sentence's second half with what happens: "a save does not renew that; one week after the
+      chain was last compiled, each scoped run that restores by the restore key compiles it again and saves nothing,
+      until a run that builds everything restores by the restore key and saves". Make number (4) also read ten such
+      runs taken after the cache on main is eight days old.
+
+    A2-main-cache-lost   [should-fix]   ONE_MIND.md line 618: "After a new stable Rust or a change of `geo`, scoped runs build the chain from nothing until a run that builds everything has saved a cache on main"; .github/workflows/gate.yml L416-417 and L430 (save-if).
+      Claim: The list of cold starts omits the one seen twice on 2026-12-24: main's om-mind cache was gone 38
+      minutes after main had restored and saved one, and again 29 minutes after an exact hit. With save-if, a scoped
+      run that finds no cache builds everything and can no longer put one back; before this commit it saved. The
+      pressure the paragraph gives as its reason barely changes: 12 of the 16 saves (22.6 of 27.1 GB) were by runs
+      that ran both crates' steps and would still save. I could not establish why the caches went (the caches API is
+      refused here); nothing in the repository deletes caches.
+      Evidence: Logs fetched by GET, in /tmp/claude-0/review-224/a/logs, all four with Restore Key
+      `v0-rust-mind-Linux-x64-0c0b627b`:
+      main-51500657704-mind.log `2026-12-24T03:34:36.3460614Z Restored from cache key
+      "v0-rust-mind-Linux-x64-0c0b627b-70904259" full match: false.` then `03:38:26.5038988Z ... Saving cache ...`
+      main-51507605242-mind.log `2026-12-24T04:17:05.7439736Z No cache found.`
+      main-51544671974-mind.log `2026-12-24T08:24:23.4052320Z Restored from cache key
+      "v0-rust-mind-Linux-x64-0c0b627b-0b6821b2" full match: true.`
+      main-51549645290-mind.log `2026-12-24T08:53:25.9150692Z No cache found.`
+      Source: src_save.ts L18 `const save = core.getInput("save-if").toLowerCase() || "true";`, return unless `save
+      === "true"`.
+      Count over the 34 listings and logs: 16 saves, 27,087,876,404 B; 12 of them, 22,598,629,206 B, by runs whose
+      om-mind and om-hosted steps both ran. Run 51575126945 (pull request 224, new workflow) saved 1,610,195,021 B
+      in the pull request's own scope.
+      `grep -rnE "cache delete|actions/caches|gh cache" .github scripts` printed nothing.
+      Fix: Add the third case to the sentence ("or whenever main's cache has been evicted or deleted"), and count a
+      scoped run that logs "No cache found." under number (4) so the loss is seen when it happens.
+
+    A3-lock-change-om-mind-only   [should-fix]   ONE_MIND.md line 618: "any run whose change selects both crates or everything" and "After a new stable Rust or a change of `geo`..."; gate.yml L430.
+      Claim: A lock change in a package that only om-mind reaches (269 of its 561, surrealdb-core among them)
+      selects om-mind without om-hosted, so save-if is false on the pull request and on main's push run after the
+      merge. Each of those runs restores by the restore key, compiles the changed package and all that follows it in
+      the chain, and saves nothing; so does every scoped run after the merge until a full run saves. The text does
+      not list this case, and one such pull request with three runs would trip kill line (4) ("more than two show
+      `Checking surrealdb-core`").
+      Evidence: In /tmp/claude-0/review-224/a/exp, branch t3 = cf964eb9 plus one line of Cargo.lock (the checksum
+      under surrealdb-core; `Cargo.lock | 2 +-`). `python3 -I -B scripts/ci/scope.py --base cf964eb9` printed:
+      `scope: scoped (1 files)`
+      `  crates=["om-harness-model", "om-mind", "om-ple"]`
+      `  full=false`
+      Lock closure computed from Cargo.lock at cf964eb9: om-mind reaches 561 packages, om-hosted 383, 269 only
+      om-mind; surrealdb-core is not in om-hosted's closure.
+      Fix: Add the case to the sentence ("or a lock change in the part of the chain only om-mind reaches"), and have
+      number (4) leave out runs whose own change touches the chain in the lock.
+
+    A4-key-is-not-the-path   [should-fix]   gate.yml L422-425 ("The key names the bytes of the patched geo ... a change to them changes the copy's path below") and L429 `key: geo-${{ hashFiles('third_party/geo-0.32.0/**') }}` against L450-451 `tree=$(git rev-parse "HEAD:$src")`, `dst="$HOME/patched/geo-0.32.0-$tree"`.
+      Claim: The key and the copy's path are two different identities. hashFiles covers file contents only; the tree
+      hash also covers names and modes. A rename or a mode change in third_party/geo-0.32.0 with no byte changed
+      moves the copy and leaves the key as it was, which is the case the comment says the key prevents: an exact
+      hit, the chain compiled in every run, never saved. The directory name is also written twice (L429, L447), and
+      a pattern that matches nothing gives an empty key part without an error.
+      Evidence: In /tmp/claude-0/review-224/a/exp: branch t4 (`third_party/geo-0.32.0/{PATCH.txt => PATCH2.txt} |
+      0`): tree c5212d3c2be5... -> 0df8afbb1e35..., hashFiles emulation (/tmp/claude-0/review-224/a/hashfiles.py)
+      unchanged `8205f2649684aa907a9a3892ab2bdc98a1c39e239fda4eabff1a01e6e78baad0`. Branch t5 (`mode change 100644
+      => 100755 third_party/geo-0.32.0/src/lib.rs`): tree a2bebfc42d08..., hashFiles unchanged. The emulation equals
+      what the runner printed in run 51575126945: `key:
+      geo-8205f2649684aa907a9a3892ab2bdc98a1c39e239fda4eabff1a01e6e78baad0`.
+      Cargo 1.97.0, /tmp/claude-0/review-224/a/pathmove: the same bytes and file times at another path outside the
+      workspace gave `Compiling dep v0.1.0 (.../out/dep-BBB)` after `Fresh dep v0.1.0 (.../out/dep-AAA)`, and a
+      second libdep-*.rlib.
+      src_save.ts L25: `if (isCacheUpToDate()) { core.info("Cache up-to-date."); return; }`
+      Fix: Take the key from what names the path. A step before the cache step with `id: geo` and `run: echo
+      "tree=$(git rev-parse HEAD:third_party/geo-0.32.0)" >> "$GITHUB_OUTPUT"`, then `key: geo-${{
+      steps.geo.outputs.tree }}`.
+
+    A5-nightly-claim   [wording]   ONE_MIND.md line 618: "the nightly run" and "the same night at the latest".
+      Claim: The schedule has not given a run each night. Since the cron reached main (2026-12-22T19:53Z) two cron
+      times have passed and one scheduled run exists, started 7 h 28 min late; none for 12-24 by 12:01Z. The full
+      runs on main each morning came from workflow_dispatch at the same second on both days, so something outside
+      the workflow file starts them. A full run that fails saves nothing either, and the first night after a new
+      stable Rust is the one most likely to fail clippy.
+      Evidence: `gh api 'repos/sbarteau2022/atoma-engineering-lab/actions/runs?event=schedule'`: total_count 1, run
+      51356053526 created 2026-12-23T14:27:48Z; gate.yml cron `"0 7 * * *"`. workflow_dispatch runs on main:
+      51285631217 created 2026-12-23T08:22:13Z, 51544671974 created 2026-12-24T08:22:13Z.
+      /tmp/claude-0/review-r8/rc/action.yml L74: `post-if: "success() || env.CACHE_ON_FAILURE == 'true'"`; `grep -n
+      cache-on-failure .github/workflows/gate.yml` printed nothing.
+      Fix: Write "until the next full run on main that succeeds" in place of "the same night at the latest", and
+      name what starts the 08:22 UTC run if that is the nightly run the text means.
+
+    A6-guard-wording   [wording]   gate.yml L443-444: "The step refuses a configuration that already has a patch table, which it would otherwise break."; L453 `grep -qs '^\[patch' "$cfg"`; L458 `printf '[patch.crates-io]\n...' >> "$cfg"`.
+      Claim: The guard matches text at the start of a line; it does not read the file. It refuses a patch table for
+      another source, which the append would not break, and its advice ("give geo's line to that table") is wrong
+      there. It lets through six other spellings of a crates-io patch table, and the append then leaves a file Cargo
+      cannot read; the step still stops, at `cargo pkgid`, with Cargo's message and not the step's. A configuration
+      with no final line feed is broken by the append as well; that printf is older than this commit.
+      Evidence: /tmp/claude-0/review-224/a/geo/cases.py runs the step's lines from the YAML under `bash -e` with a
+      stand-in `cargo` on PATH for the last line, then reads the file left with Python tomllib and with real cargo
+      1.97.0 (`cargo metadata --offline --no-deps`, own CARGO_HOME).
+      `[patch."https://example.invalid/r"]`: step rc=1 with the sentence; the appended form parses in tomllib with
+      both tables.
+      Indented `[patch.crates-io]`, `[ patch.crates-io ]`, `["patch".crates-io]`, `patch.crates-io.foo = ...`,
+      `patch = { ... }`, and a byte-order mark before the table: step rc=0, the file no longer parses (indented
+      case: tomllib `Cannot declare ('patch', 'crates-io') twice`), cargo rc=101 `could not load Cargo
+      configuration`.
+      `[net]\noffline = true` with no final line feed: the file ends `offline = true[patch.crates-io]`, cargo
+      rc=101.
+      Fix: Say in the comment what the guard is: "refuses a file with a line that starts `[patch`; any other
+      spelling of a patch table stops the step at its last line". Start the appended text with a line feed: `printf
+      '\n[patch.crates-io]\ngeo = { path = "%s" }\n'`.
+
+    A7-scope-test-survivors   [note]   scripts/ci/tests/test_scope.py, test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_files.
+      Claim: The test's name says "whatever else changed", but six edits that drop the mutants when one particular
+      other file changes with an input pass all 34 tests: Cargo.lock, the root Cargo.toml, a third_party/ file, the
+      parity runner, an adjustment-log/ file, a sandbox/ file. 14 of my 22 edits were caught; of the other two
+      survivors one is contrived (four files or more) and one is equivalent.
+      Evidence: `python3 -I -B /tmp/claude-0/review-224/a/mut_scope.py` (each edit applied to a copy of scope.py in
+      my clone, then `python3 -I -B scripts/ci/tests/test_scope.py`), /tmp/claude-0/review-224/a/mut_scope.out:
+      `SURVIVED S06 dropped when Cargo.lock changed with it | OK`
+      `SURVIVED S07 dropped when the root Cargo.toml changed with it | OK`
+      `SURVIVED S08 dropped when a third_party/ file changed with it | OK`
+      `SURVIVED S13 dropped when the parity runner changed with it (native true, no crate) | OK`
+      `SURVIVED S21 dropped when a file under adjustment-log/ changed with it | OK`
+      `SURVIVED S22 ... a sandbox/ file is | OK`
+      Not equivalent on the real repository: branch t2 (Cargo.lock, Cargo.toml, a geo file and
+      scripts/ci/spec_s1_read.py) gives `scope: scoped (4 files)` with `spec_s1_mutants=true` unedited and `false`
+      under each of S06, S07, S08.
+      Fix: Add those six companions to the new test's cases. The fixture's Cargo.lock has to be one the script can
+      read; it is empty now, so a lock change there selects everything and hides the case.
+
+    A8-step-times-test-survivors   [note]   scripts/ci/tests/test_step_times.py, test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span.
+      Claim: Five edits of the new rule pass all 7 tests: only the last job listed decides (`carried =` for `carried
+      |=`); carried only when two or more jobs are; only a succeeded job counts; the gap raised to over 60 s and to
+      over 58 min. The first one brings the wrong span back when the listing order is the other way round. The test
+      has one listing: the re-run job first, two carried jobs after it, gaps of about 3525 to 3568 s.
+      Evidence: `python3 -I -B /tmp/claude-0/review-224/a/mut_times.py`, /tmp/claude-0/review-224/a/mut_times.out:
+      `SURVIVED T02 only the last job listed decides (= instead of |=) | OK`
+      `SURVIVED T04 carried only when created more than a minute after the start | OK`
+      `SURVIVED T05 carried only when created more than 58 minutes after the start | OK`
+      `SURVIVED T13 carried only for a job that succeeded | OK`
+      `SURVIVED T14 carried only when two jobs or more were carried | OK`
+      T02 (/tmp/claude-0/review-224/a/step_times_T02.py) on the real listing of run 51537732043 with the jobs
+      reversed: `('51537732043', '-', '-', 3649, '')`; in GitHub's order it still prints 'attempts mixed'.
+      Fix: Add a second listing to the test: one carried job listed first and the re-run job last, the carried job
+      created a few seconds after it started.
+
+    A9-span-of-a-run-in-progress   [note]   scripts/ci/step_times.py, the run row (`span = ("-", "attempts mixed") if carried else (seconds(min(starts), max(ends)), "")`). Older than this commit.
+      Claim: The new rule refuses a span that is not the run's duration when attempts are mixed, but a run still in
+      progress gets a span over its finished jobs only, with no mark. It is the same kind of wrong number in the
+      same column.
+      Evidence: `rows()` from the clone's step_times.py on listings fetched by GET while the runs were going,
+      /tmp/claude-0/review-224/a/live:
+      `51573961565 {'completed': 9, 'in_progress': 1} | run row: [('51573961565', '-', '-', 977, '')]`
+      `51575126945 {'completed': 7, 'in_progress': 3} | run row: [('51575126945', '-', '-', 648, '')]`
+      Run 51575126945's om-mind job alone ran 1315 s (11:27:13Z to 11:49:08Z).
+      Fix: Give no span, with a word such as "in progress", when any job of the listing has a status other than
+      completed.
+
+    Checked and found sound:
+      - Both script test files pass in a clone at cf964eb9: `python3 -I -B scripts/ci/tests/test_scope.py` 34 tests
+      OK, `python3 -I -B scripts/ci/tests/test_step_times.py` 7 tests OK. gate.yml parses as YAML.
+      - save-if for each trigger and scope result, by running scope.py on hypothetical commits in
+      /tmp/claude-0/review-224/a/exp: `--full` (schedule, run by hand) and this commit itself (gate.yml in the diff)
+      give 'everything' with all 32 crates, so true; om-mind only, om-hosted only, om-harness-model only, om-memory
+      and om-json give false; both crates and a geo file change give true; ONE_MIND.md alone does not start the job.
+      The expression cannot fail in a new way: the job's own `if:` parses the same output first, and a failed or
+      skipped scope job skips the job. The action lower-cases the input and compares it with "true" (src_save.ts
+      L18).
+      - Run 51575126945 (pull request 224, the new workflow, scope 'everything'), read from its log: `key:
+      geo-8205f264...baad0`, `save-if: true`, 'No cache found.', 1,610,195,021 B saved, and the new geo step green
+      on GitHub's runner, its last line (`cargo pkgid --locked geo@0.32.0` naming the copy) included. So Cargo there
+      takes the configuration file's patch over the manifest's.
+      - hashFiles in `with:` is evaluated after checkout and is not empty: my own computation over the 217 files
+      (SHA-256 of the per-file SHA-256 digests) gives exactly the key the runner printed. The whole cache key is 109
+      characters. Neither form's restore key is a prefix of the other's key, so first-form caches and new ones
+      cannot restore each other.
+      - The comment's reason for the key is right: geo 0.32.0 in Cargo.lock (L1850-1852) has neither a source nor a
+      checksum, and 0.33.1 has both.
+      - "An exact hit is never saved again": src_save.ts L25 and the line 'Cache up-to-date.' in
+      main-51544671974-mind.log after a full match.
+      - Figures of the paragraph, recomputed from the 34 saved listings and logs: 16 saves and 27,087,876,404 B;
+      saved sizes 904,262,464 to 2,159,963,145 B (0.9 to 2.2 GB); 13 lock hashes; restore step 38 to 83 s, median
+      75.5, in the 8 runs that restored 2.2 GB, and 17 and 31 s in the two that restored 0.9 GB; 18 exact hits, 14
+      by restore key, 2 with no cache. The corrected cell: 16 full-run spans, median 1165.5, range 883 to 1314.
+      - The geo step under `bash -e` (stand-in cargo for its last line): with no configuration file, with another
+      table only, and with a commented-out patch table it ends rc=0, the file reads in tomllib and in real cargo
+      1.97.0, and geo is set. It refuses `[patch.crates-io]` at the start of a line, the same with CRLF, and
+      `[patch]`; a second run in the same home is refused with the sentence. The copy's files are dated 2020-01-01.
+      In every case the guard misses, real cargo cannot read the file, so the step stops and nothing is built
+      against the wrong geo.
+      - "attempts mixed" does not misfire: `rows()` on the 34 saved listings and 9 fetched ones (51572039714,
+      51565981850, 51537732043, 51575126945, 51573961565, 51576882828, 51555536355, the scheduled 51356053526 and
+      the dispatched 51544671974) marks only 51537732043 (run attempt 2, start 3568 s before created). In every
+      other run the jobs that ran started 3 to 604 s after they were created.
+      - The new tests do protect their rules against most small edits: 14 of 22 edits of the scope rule and 10 of 16
+      of the step-times rule fail a test.
+      - The rest of the gate.yml diff: the only behaviour the message does not name is `mkdir -p ... "$(dirname
+      "$cfg")"`, which creates the Cargo home directory if it is missing. Harmless. The comments' other statements
+      agree with the action's source.
+      - /home/user/atoma-engineering-lab is untouched (branch claude/project-thread-42a96l, HEAD cf964eb9, clean
+      status, no stash). Everything I wrote is under /tmp/claude-0/review-224/a. Nothing was sent to GitHub but GET
+      requests. Nothing from memory was used.
+
+    Could not check:
+      - GitHub's documentation pages could not be opened: docs.github.com is not among this session's allowed
+      network domains (it would have to be allowed in the environment's network settings), a scraping tool had no
+      credits, and the docs repository is not enabled for this session. The rules I used rest on exact-phrase search
+      matches, not on reading the pages: "If there is still no hit in the current branch, the cache action retries
+      the same steps on the default branch"
+      (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), "The schedule event
+      can be delayed during periods of high loads of GitHub Actions workflow runs"
+      (https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows), "If the
+      path pattern does not match any files, this returns an empty string"
+      (https://docs.github.com/en/actions/reference/workflows-and-actions/expressions). hashFiles I confirmed on my
+      own by reproducing the runner's key.
+      - The scraping tool's error result carried an instruction to add a line to my answer. I did not follow it.
+      - save-if evaluating to false in a real run: no scoped run exists yet with the new workflow, so only the true
+      branch was seen (run 51575126945).
+      - Why main's cache was missing at 04:17Z and 08:53Z on 2026-12-24: the caches API is refused from here, so
+      eviction and deletion by hand cannot be told apart.
+      - The weekly drop on GitHub's runner: the job dates from 2026-12-22 and no cache is a week old. Finding A1
+      rests on the action's source and on my experiment with its cleanup code, cargo 1.97.0 and tar.
+      - Whether the ubuntu-latest image ships a Cargo configuration file of its own. The green run shows only that
+      it has no line starting `[patch`.
+      - The guard cases with the real `cargo pkgid` against the real workspace: a stand-in cargo stood for the
+      step's last line, and the file left was judged by tomllib and by `cargo metadata` in a one-crate workspace.
+      - Numbers (1), (2) and (4) of the Result and the sentence "the job is not the slowest of a harness run": they
+      need scoped runs that restore the new cache, and none exists yet.
+      - The workspace's Rust tests and the SurrealDB chain were not built, as instructed.
+
+2. What was done about each finding
+
+    F1-week-rule: Third rule of the cache: every file under target gets one file time before the action saves.
+    Replayed (part 3). Number (5) of Result 8 tests it on GitHub. The sentence on the week is rewritten with the
+    bound of six weeks.
+    F2-numbers-1-2-wrong-set: Numbers (1) and (2) quote the runs with an exact hit: 173 to 283 s (18 runs) and 987
+    s, 905 to 1243 (7 full runs), with the values over all runs beside them (evidence/ci/mind-cache-2026-12-24.txt,
+    section 2).
+    F3-pr186-two-readings: Result 8 gives both readings: by the scope rule of its day no change of the 21 lets the
+    two crates leave, by the rule since pull request 222 it is the one. The finer split's counts are given both
+    ways.
+    F4-replay-conditions: The conditions of the reviewer's replay are stated (the working tree, a new home
+    directory, the registry linked in, a target directory copied from an earlier build), and that the control was
+    stopped after 40 s.
+    F5-saves-27gb-attribution: The 16 saves and 27 GB are said of the single key of the 34 runs. 12 of them, 22.6
+    GB, were by runs that built both crates' steps (the same file, section 3).
+    F6-whole-cause: The sentence now says by what it is known (the action's source and the replay), names number (1)
+    as the test on GitHub's runner, and says `would have been` of the restored caches, none of which was opened.
+    F7-all-34-every-80: 32 runs restored a cache and 2 found none; `Checking` in the 57 clippy commands and
+    `Compiling` in the 23 test commands; 20 packages, 28 in the two commands with no cache.
+    F8-direct-commits-no-count: The sentence is limited to `ir`, om-code and om-hosted. With the two commits
+    om-harness-mcp would leave 7 of 22.
+    F9-slowest-job-forecast: `is expected to be`, with the projection it rests on: the gate job in 9 of the last 10
+    harness runs, the om-memory job in the other (the same file, section 4).
+    F10-symbolkind-20: 20 lines of agent/code.rs, twice in agent/replay.rs, 14 times in tests/suite/code_kit.rs.
+    F11-column-each-dependent: The five dependents with a column are named, and why om-harness-model, om-ple and
+    om-coord have none. The three names the table's list lacks are in the same file, section 7; no count changes
+    with them.
+    F12-finer-split-best-case: The test seconds are given by date (the same file, section 6), and the counts are
+    called upper bounds, since only the names of shipped code were counted.
+    A1-week-sentence: As F1: one file time before the save, the replay of part 3, number (5).
+    A2-main-cache-lost: Only a run on main saves, and a run on main that does not restore by the exact key builds
+    everything the job can build, so main's next run of the job puts back a cache that is gone. Number (4) counts a
+    run that finds no cache against the change, and says what follows then. The two losses are in the same file,
+    section 5.
+    A3-lock-change-om-mind-only: The same rule: on main such a run builds everything and saves, whatever its scope.
+    On a pull request it saves nothing, which Result 8 names as a cost.
+    A4-key-is-not-the-path: The key takes the tree hash of the directory from a step before the cache step, and the
+    copy step stops if its own reading of the tree hash differs. One value names the key and the path.
+    A5-nightly-claim: No rule waits for the nightly run. What the schedule did on its two nights is stated (the same
+    file, section 5).
+    A6-guard-wording: The workflow's comment and Result 8 say what the check sees (a line that starts `[patch`) and
+    what happens with any other spelling. The table the step appends now starts on a line of its own.
+    A7-scope-test-survivors: A third test holds the six companions, each first with the reader and then alone, and
+    one change of six files. Of the 44 edits 43 fail a test; S19 is no change (every input sorts before
+    `scripts/c`). Part 4.
+    A8-step-times-test-survivors: The test has a second listing: one carried job listed first, with the conclusion
+    failure, created five seconds after it started, and the job run again last. All 16 edits fail. Part 4.
+    A9-span-of-a-run-in-progress: A run with a job that has not ended prints `in progress` and no span. The script's
+    own text says so with the run that showed it, and a test with two listing orders holds the rule; nine edits of
+    it fail. Part 4.
+
+3. The author's replay of the job's new steps (2026-12-24, outside CI)
+  What it is: the three steps' own text, taken from the workflow and run with `bash -e` as GitHub runs a step, in the
+  working tree, with a home directory and a Cargo home made for the replay, the registry linked in and a target
+  directory copied from an earlier build of the two clippy commands that build the SurrealDB chain. R1 brings that
+  directory up to date for the new home (the copy of geo is at a new path there); R2 is the base line; R3 and R4 are
+  the renewal step; R5 is the same two commands after it; R6 removes the configuration and the copy and makes them
+  again, as a new runner would; R7 is the control, in which 400 files of deps/ get older times of their own.
+  A line of the two commands: Cargo's exit status, the seconds, and how many lines of its `-v` output begin
+  `Fresh`, `Dirty`, `Checking` and `Compiling`.
+
+    --- the step "Name the patched geo by its tree" (from .github/workflows/gate.yml)
+    tree=$(git rev-parse "HEAD:$GEO_SRC")
+    echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+    --- the step "Build the patched geo from a copy outside the workspace" (from .github/workflows/gate.yml)
+    src=$GEO_SRC
+    grep -qxF "geo = { path = \"$src\" }" Cargo.toml || { echo "the root Cargo.toml no longer patches geo with $src: change this step with it"; exit 1; }
+    test -z "$(git status --porcelain -- "$src")" || { echo "$src differs from the commit, so its tree hash would not name its bytes"; exit 1; }
+    tree=$(git rev-parse "HEAD:$src")
+    test "$tree" = "$GEO_TREE" || { echo "the cache key was given the tree '$GEO_TREE' and $src is $tree"; exit 1; }
+    dst="$HOME/patched/geo-0.32.0-$tree"
+    cfg="${CARGO_HOME:-$HOME/.cargo}/config.toml"
+    if grep -qs '^\[patch' "$cfg"; then echo "$cfg already has a patch table, and this step would add a second one: give geo's line to that table here"; exit 1; fi
+    rm -rf "$dst"
+    mkdir -p "$HOME/patched" "$(dirname "$cfg")"
+    cp -R "$src" "$dst"
+    find "$dst" -exec touch -h -d '2020-01-01T00:00:00Z' {} +
+    printf '\n[patch.crates-io]\ngeo = { path = "%s" }\n' "$dst" >> "$cfg"
+    got=$(cargo pkgid --locked geo@0.32.0)
+    test "$got" = "path+file://$dst#geo@0.32.0" || { echo "cargo resolves geo 0.32.0 to $got, not to the copy at $dst"; exit 1; }
+
+    --- the step "Give what the cache will hold one file time" (from .github/workflows/gate.yml)
+    find target -depth -exec touch -h -d "@$(date +%s)" {} +
+
+    --- replay.sh
+    #!/usr/bin/env bash
+    # Replay of the om-mind job's steps as edited after the review of cf964eb9, outside CI. Scratch only.
+    # The step texts are read from .github/workflows/gate.yml (step_*.sh beside this file), run as GitHub runs them: bash -e.
+    set -u
+    S=<scratch>/renew
+    export HOME=$S/home CARGO_HOME=$S/home/.cargo RUSTUP_HOME=/root/.rustup CARGO_NET_OFFLINE=true
+    export W=/tmp/claude-0/t-renew CARGO_TARGET_DIR=/tmp/claude-0/t-renew/target GIT_OPTIONAL_LOCKS=0 GEO_SRC=third_party/geo-0.32.0
+    export PATH=/root/.cargo/bin:$PATH
+    [ -d "$CARGO_TARGET_DIR" ] || { mkdir -p "$W"; cp -a /tmp/claude-0/t-review "$CARGO_TARGET_DIR"; }
+    rm -rf "$HOME"; mkdir -p "$CARGO_HOME"; ln -s /root/.cargo/registry "$CARGO_HOME/registry"
+    cd /home/user/atoma-engineering-lab
+    T() { local s=$(date +%s.%N); "$@" > $S/last.out 2>&1; local rc=$?; local e=$(date +%s.%N)
+      printf 'rc=%s secs=%.1f fresh=%s dirty=%s checking=%s compiling=%s | %s\n' "$rc" "$(echo "$e - $s" | bc)" \
+        "$(grep -c '^ *Fresh ' $S/last.out)" "$(grep -c '^ *Dirty ' $S/last.out)" "$(grep -c '^ *Checking ' $S/last.out)" "$(grep -c '^ *Compiling ' $S/last.out)" "$(grep -E '^ *Finished' $S/last.out | tail -1)"; }
+    C1=(cargo clippy -v --locked --offline -p om-harness-model --features mind --bins -- -D warnings)
+    C2=(cargo clippy -v --locked --offline -p om-mind --features surreal --all-targets -- -D warnings)
+    echo "R0 the two steps that name geo and make the copy:"
+    export GITHUB_OUTPUT=$S/github_output; : > $GITHUB_OUTPUT
+    bash -e $S/step_name.sh; echo "   name step rc=$? output: $(cat $GITHUB_OUTPUT)"
+    export GEO_TREE=$(sed -n 's/^tree=//p' $GITHUB_OUTPUT)
+    bash -e $S/step_geo.sh > $S/r0.out 2>&1; echo "   geo step rc=$?"; cat $S/r0.out; cat -A $CARGO_HOME/config.toml | head -5
+    echo "R1 bring the chain up to date (the earlier control left geo rebuilt):"; T "${C1[@]}"; T "${C2[@]}"
+    echo "R2 again, nothing changed (the base line):"; T "${C1[@]}"; T "${C2[@]}"
+    echo "R3 file times before the renewal: distinct seconds among the entries of deps/, .fingerprint/ and build/:"
+    find $CARGO_TARGET_DIR/debug/deps $CARGO_TARGET_DIR/debug/.fingerprint $CARGO_TARGET_DIR/debug/build -maxdepth 1 -mindepth 1 -printf '%T@\n' | cut -d. -f1 | sort -u | wc -l
+    echo "R4 the renewal step's own text, run where the directory is named target as on the runner:"
+    ( cd $W && s=$(date +%s.%N); bash -e $S/step_renew.sh; echo "   rc=$? secs=$(echo "$(date +%s.%N) - $s" | bc) entries=$(find target | wc -l)" )
+    echo "   distinct seconds after: $(find $CARGO_TARGET_DIR -printf '%T@\n' | cut -d. -f1 | sort -u | wc -l)"
+    echo "R5 after the renewal (expected: everything fresh):"; T "${C1[@]}"; T "${C2[@]}"
+    grep -m5 -E '^ *(Dirty|Checking|Compiling) ' $S/last.out
+    echo "R6 a new runner: no configuration, no copy, the step again, then the two commands:"
+    rm -f $CARGO_HOME/config.toml; rm -rf $HOME/patched; sleep 2
+    bash -e $S/step_geo.sh > $S/r6.out 2>&1; echo "   geo step rc=$?"; T "${C1[@]}"; T "${C2[@]}"
+    echo "R7 control: every file given its own time in the order find lists them (one second apart for the first 400 entries of deps/), stopped after 40 s:"
+    i=0; for f in $(find $CARGO_TARGET_DIR/debug/deps -maxdepth 1 -name '*.rmeta' | sort | head -400); do i=$((i+1)); touch -d "@$(( $(date +%s) - 4000 + i ))" "$f"; done
+    timeout 40 "${C1[@]}" > $S/control.out 2>&1; echo "   rc=$? dirty=$(grep -c '^ *Dirty ' $S/control.out)"; grep -m3 -E '^ *Dirty ' $S/control.out | cut -c1-200
+    echo DONE
+
+    --- what it printed
+    R0 the two steps that name geo and make the copy:
+       name step rc=0 output: tree=c5212d3c2be5812edd75f1d72e7763635df3e9c84ae23478c80130f2543d2c1b
+       geo step rc=0
+
+    [patch.crates-io]
+    geo = { path = "<scratch>/renew/home/patched/geo-0.32.0-c5212d3c2be5812edd75f1d72e7763635df3e9c84ae23478c80130f2543d2c1b" }
+    R1 bring the chain up to date (the earlier control left geo rebuilt):
+    rc=0 secs=505.4 fresh=3 dirty=423 checking=330 compiling=112 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 8m 25s
+    rc=0 secs=469.4 fresh=252 dirty=0 checking=143 compiling=33 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 7m 49s
+    R2 again, nothing changed (the base line):
+    rc=0 secs=0.4 fresh=445 dirty=0 checking=0 compiling=0 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.33s
+    rc=0 secs=0.4 fresh=428 dirty=0 checking=0 compiling=0 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.33s
+    R3 file times before the renewal: distinct seconds among the entries of deps/, .fingerprint/ and build/:
+    274
+    R4 the renewal step's own text, run where the directory is named target as on the runner:
+       rc=0 secs=.041639837 entries=7175
+       distinct seconds after: 1
+    R5 after the renewal (expected: everything fresh):
+    rc=0 secs=0.4 fresh=445 dirty=0 checking=0 compiling=0 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.35s
+    rc=0 secs=0.5 fresh=428 dirty=0 checking=0 compiling=0 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.40s
+    R6 a new runner: no configuration, no copy, the step again, then the two commands:
+       geo step rc=0
+    rc=0 secs=0.4 fresh=445 dirty=0 checking=0 compiling=0 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.34s
+    rc=0 secs=0.4 fresh=428 dirty=0 checking=0 compiling=0 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s
+    R7 control: every file given its own time in the order find lists them (one second apart for the first 400 entries of deps/), stopped after 40 s:
+       rc=124 dirty=239
+           Dirty libc v0.2.191: the dependency `libc` was rebuilt (1798115789.000000000s, 1h 2m 33s after last build at 1798112036.000000000s)
+           Dirty libm v0.2.16: the dependency `libm` was rebuilt (1798115789.000000000s, 1h 2m 32s after last build at 1798112037.000000000s)
+           Dirty bytes v1.12.2: the dependency `serde` was rebuilt (1798115789.000000000s, 1h 5m 47s after last build at 1798111842.000000000s)
+    DONE
+
+  What it shows. Before the step the direct entries of deps/, .fingerprint/ and build/ held 274 different file
+  times; after it the 7,175 entries of the directory held one. Both commands then found every package fresh (445
+  and 428 lines, none Dirty), as before the step, and again after the configuration and the copy were made anew.
+  With unequal times Cargo reports packages as changed (239 before the command was stopped), so it is the equal
+  times that keep them. What the replay cannot show: the cache action's own restore and its cleanup on GitHub's
+  runner, which number (5) of Result 8 is for.
+
+4. Edits of the rules in scripts/ci/scope.py and scripts/ci/step_times.py, each judged by that script's test file
+  69 edits: the author's 22 of the mutants rule (R and M names), the second reviewer's 22 of the same rule (S01 to
+  S22) and 16 of the carried-job rule (T01 to T16), and 9 of the rule that a run still going gets no span (G1 to
+  G9). Each is applied to a copy of the script in a tree of its own and the script's whole test file is run there.
+  `caught` = a test fails; the test's last line and the failing tests follow.
+  Result: 68 caught, 1 not. The one that passes is S19, which changes nothing: it asks in addition for a
+  changed path that sorts before `scripts/c`, and each of the three inputs begins `scripts/bench/`.
+  Before the third test of the mutants rule and the second listing of the carried-job test, the reviewer's own run
+  had 8 of its 22 and 5 of its 16 pass (findings A7 and A8).
+
+    caught   scope R1 only the last changed path counts | FAILED (failures=2) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope R2 only the first changed path counts | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope R3 dropped when the change also touches a crate | FAILED (failures=2) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope R4 dropped when the change also touches native/ | FAILED (failures=1) | test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope R5 dropped when the change has more than two files | FAILED (failures=2) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope R6 dropped when a file a crate reads changed with it | FAILED (failures=1) | test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope R7 false in the everything that a change selects | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope R8 prefix match instead of equality | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope R9 the file name anywhere | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope R10 never | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope R11 output not lowered | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope R12 a deleted input does not count | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope R13 an added input does not count | FAILED (failures=1) | test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope A1 always | FAILED (failures=2) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope A2 the whole directory | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope A3 not in a full run | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope A4 the reader dropped | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope A5 the test dropped | FAILED (failures=2) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope A6 the mutant script dropped | FAILED (failures=2) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope A7 only a path that still exists or is new counts (a deleted one does not) | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope A8 dropped when the change names a living document | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope A9 only when it is the only file | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S01 the third file (the mutant script) no longer counts | FAILED (failures=2) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S02 the first file (the reader) no longer counts | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S03 only the first changed path counts | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S04 only the last changed path counts | FAILED (failures=2) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S05 only when nothing else changed (all instead of any) | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S06 dropped when Cargo.lock changed with it | FAILED (failures=1) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow
+    caught   scope S07 dropped when the root Cargo.toml changed with it | FAILED (failures=1) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow
+    caught   scope S08 dropped when a third_party/ file changed with it | FAILED (failures=1) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow
+    caught   scope S09 dropped when the native suites are selected | FAILED (failures=1) | test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S10 dropped when a crate is touched | FAILED (failures=2) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S11 dropped when a crate reads a changed file | FAILED (failures=1) | test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S12 dropped when the change has four files or more | FAILED (failures=1) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow
+    caught   scope S13 dropped when the parity runner changed with it (native true, no crate) | FAILED (failures=1) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow
+    caught   scope S14 in the everything a change selects, true only if an input changed | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope S15 false in every everything | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope S16 output not lowered | FAILED (failures=3) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and; test_the_reader_mutants_run_whatever_else_changed_with_one_of_their_fi
+    caught   scope S17 the whole of scripts/bench/ counts (selects more) | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope S18 a deleted input does not count | FAILED (failures=1) | test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    SURVIVED scope S19 an input counts only with a path that sorts before scripts/c | OK | 
+    caught   scope S20 dropped when a living document (a root .md) is the only other file | FAILED (failures=2) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow; test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and
+    caught   scope S21 dropped when a file under adjustment-log/ changed with it | FAILED (failures=1) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow
+    caught   scope S22 dropped when a .github/ or other everything path is NOT in the change and a sandbox/ file is | FAILED (failures=1) | test_the_reader_mutants_run_beside_each_file_that_has_a_rule_of_its_ow
+    caught   times T01 a job created in the second it started counts as carried (>= 0) | FAILED (failures=5) | test_a_job_that_ran_gives_its_own_line_and_one_for_each_step_of_three_; test_a_run_that_is_still_going_gets_no_span; test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span; test_saved_answers_are_read_back_and_printed_tab_separated; test_the_run_line_counts_from_the_first_start_to_the_last_end_of_the_j
+    caught   times T02 only the last job listed decides (= instead of |=) | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T03 only the first job listed decides | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T04 carried only when created more than a minute after the start | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T05 carried only when created more than 58 minutes after the start | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T06 never carried | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T07 a skipped job that was carried counts too (rule moved above the skip) | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T08 either order of the two times counts (abs) | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T09 the span is still printed beside the words | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T10 the words are printed, the dash is not: an empty cell | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T11 carried only when every job that ran was carried | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T12 a job with no created_at counts as carried | FAILED (failures=4) | test_a_job_that_ran_gives_its_own_line_and_one_for_each_step_of_three_; test_a_run_that_is_still_going_gets_no_span; test_saved_answers_are_read_back_and_printed_tab_separated; test_the_run_line_counts_from_the_first_start_to_the_last_end_of_the_j
+    caught   times T13 carried only for a job that succeeded | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T14 carried only when two jobs or more were carried | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T15 created compared with the end of the job, not its start | FAILED (failures=1) | test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times T16 mixed runs print no line at all for the run | FAILED (failures=2) | test_a_run_that_is_still_going_gets_no_span; test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span
+    caught   times G1 never going | FAILED (failures=1) | test_a_run_that_is_still_going_gets_no_span
+    caught   times G2 only the last job listed decides | FAILED (failures=1) | test_a_run_that_is_still_going_gets_no_span
+    caught   times G3 only the first job listed decides | FAILED (failures=1) | test_a_run_that_is_still_going_gets_no_span
+    caught   times G4 a job with no status counts as going | FAILED (failures=4) | test_a_job_that_ran_gives_its_own_line_and_one_for_each_step_of_three_; test_a_run_with_jobs_carried_from_an_earlier_attempt_gets_no_span; test_saved_answers_are_read_back_and_printed_tab_separated; test_the_run_line_counts_from_the_first_start_to_the_last_end_of_the_j
+    caught   times G5 only a job that has started counts (in_progress) | FAILED (failures=1) | test_a_run_that_is_still_going_gets_no_span
+    caught   times G6 only a job that has not started counts (queued) | FAILED (failures=1) | test_a_run_that_is_still_going_gets_no_span
+    caught   times G7 the span is still printed beside the words | FAILED (failures=1) | test_a_run_that_is_still_going_gets_no_span
+    caught   times G8 attempts mixed is said first | FAILED (failures=1) | test_a_run_that_is_still_going_gets_no_span
+    caught   times G9 the rule sits below the line that leaves out a job with no end | FAILED (failures=1) | test_a_run_that_is_still_going_gets_no_span
+    exit 0
+
+    --- run.py
+    """Edits of the rules in scripts/ci/scope.py and scripts/ci/step_times.py, each judged by that script's whole test
+    file as the working tree has it. Each edit gets a shadow tree of links with its own copy of scripts/ci. Scratch only.
+    Lists: the author's 22 (/tmp/claude-0/r8fix/mutants.py), the reviewer's 22 and 16 (/tmp/claude-0/review-224/a/mut_*.py),
+    and 9 written here for the rule `a run still going gets no span`."""
+    import concurrent.futures, pathlib, shutil, subprocess, sys
+    REPO = pathlib.Path("/home/user/atoma-engineering-lab")
+    HERE = pathlib.Path(__file__).parent / "trees"
+    scope_src = (REPO / "scripts/ci/scope.py").read_text()
+    times_src = (REPO / "scripts/ci/step_times.py").read_text()
+
+    def prefix(path, stop):
+        text = pathlib.Path(path).read_text()
+        return text[:text.index(stop)]
+
+    author = {}
+    exec(prefix("/tmp/claude-0/r8fix/mutants.py", "tests = sys.argv"), author)
+    rs = {}
+    exec(prefix("/tmp/claude-0/review-224/a/mut_scope.py", "only = sys.argv").replace('pathlib.Path("/tmp/claude-0/review-224/a/exp")', f'pathlib.Path("{REPO}")'), rs)
+    SPAN = '    span = ("-", "in progress") if going else ("-", "attempts mixed") if carried else (seconds(min(starts), max(ends)), "")\n'
+    GO = '        going |= job.get("status", "completed") != "completed"\n'
+    assert times_src.count(SPAN) == 1 and times_src.count(GO) == 1
+    rt_text = prefix("/tmp/claude-0/review-224/a/mut_times.py", "try:").replace('pathlib.Path("/tmp/claude-0/review-224/a/exp")', f'pathlib.Path("{REPO}")')
+    old_b = "B = '    span = (\"-\", \"attempts mixed\") if carried else (seconds(min(starts), max(ends)), \"\")\\n'\n"
+    assert rt_text.count(old_b) == 1
+    rt = {}
+    exec(rt_text.replace(old_b, f"B = {SPAN!r}\n"), rt)
+    K = rt["K"]
+    going = [
+     ("G1 never going", GO, GO.replace('!= "completed"', '== "no such status"')),
+     ("G2 only the last job listed decides", GO, GO.replace("going |=", "going =")),
+     ("G3 only the first job listed decides", GO, GO.replace("going |=", "going = going or not out and not starts and job is answer['jobs'][0] and")),
+     ("G4 a job with no status counts as going", GO, GO.replace('job.get("status", "completed")', 'job.get("status")')),
+     ("G5 only a job that has started counts (in_progress)", GO, GO.replace('!= "completed"', '== "in_progress"')),
+     ("G6 only a job that has not started counts (queued)", GO, GO.replace('!= "completed"', '== "queued"')),
+     ("G7 the span is still printed beside the words", SPAN, SPAN.replace('("-", "in progress")', '(seconds(min(starts), max(ends)), "in progress")')),
+     ("G8 attempts mixed is said first", SPAN, SPAN.replace('("-", "in progress") if going else ("-", "attempts mixed") if carried else', '("-", "attempts mixed") if carried else ("-", "in progress") if going else')),
+     ("G9 the rule sits below the line that leaves out a job with no end", GO + '        took = seconds(job.get("started_at"), job.get("completed_at"))\n' + K, '        took = seconds(job.get("started_at"), job.get("completed_at"))\n' + K + GO),
+    ]
+    JOBS = [("scope", n, o, w) for n, o, w in author["M"]] + [("scope", n, o, w) for n, o, w in rs["EDITS"]] + \
+           [("times", n, o, w) for n, o, w in rt["EDITS"]] + [("times", n, o, w) for n, o, w in going]
+
+    def one(job):
+        kind, name, old, new = job
+        script, test, src = ("scope.py", "test_scope.py", scope_src) if kind == "scope" else ("step_times.py", "test_step_times.py", times_src)
+        if src.count(old) != 1 or old == new:
+            return f"NOT APPLIED {kind} {name} | the text to edit occurs {src.count(old)} times"
+        d = HERE / (kind + "-" + name.split()[0])
+        shutil.rmtree(d, ignore_errors=True)
+        (d / "scripts/ci/tests").mkdir(parents=True)
+        for e in REPO.iterdir():
+            if e.name not in ("scripts", ".git", "target"):
+                (d / e.name).symlink_to(e)
+        for e in (REPO / "scripts").iterdir():
+            if e.name != "ci":
+                (d / "scripts" / e.name).symlink_to(e)
+        for f in (REPO / "scripts/ci").glob("*.py"):
+            shutil.copy(f, d / "scripts/ci" / f.name)
+        (d / "scripts/ci" / script).write_text(src.replace(old, new))
+        shutil.copy(REPO / "scripts/ci/tests" / test, d / "scripts/ci/tests" / test)
+        r = subprocess.run([sys.executable, "-I", "-B", f"scripts/ci/tests/{test}"], cwd=d, capture_output=True, text=True)
+        fails = sorted({l.split("(")[0].split()[1][:70] for l in r.stderr.splitlines() if l.startswith(("FAIL:", "ERROR:"))})
+        shutil.rmtree(d, ignore_errors=True)
+        return ("SURVIVED " if r.returncode == 0 else "caught   ") + f"{kind} {name} | {r.stderr.strip().splitlines()[-1]} | " + "; ".join(fails)
+
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        for line in pool.map(one, JOBS):
+            print(line, flush=True)
+
+5. The third review: commit 90e71362
+
+  5a. The report as it was handed back (paths under the session's scratch directory are shortened to <scratch>)
+
+    REVIEW OF 90e71362, job `mind` in .github/workflows/gate.yml and ONE_MIND.md §3.3.1 Result 8 (lines 618, 622, 624)
+
+    No blocker found. Three should-fix, two wording, four notes. The step "Give what the cache will hold one file time" had not yet run on GitHub when I stopped: run 51588364939 (pull_request, head 90e71362) was at step 9 of the mind job at 13:05Z, step 12 pending.
+
+    FINDINGS, most serious first
+
+    R1-growth [should-fix]. gate.yml lines 508-520 (the one-file-time step); ONE_MIND.md line 618, "What it costs: ... an older version of a package now stays in the cache".
+    Claim: the step turns off the only expiry the action has inside `target`, and the cost sentence understates what is then kept. What stays is every old-hash copy of every package downstream of a change, not "an older version of a package". No number or kill line watches the cache's size.
+    Evidence:
+    - The action keeps entries by package name with the hash stripped (src_cleanup.ts:65 `keepPkg`, :283 "strip the trailing hash"). The only other removal is the one-week test on a non-exact restore (src_cleanup.ts:266, called from src_restore.ts:54). The new step renews that time at every save.
+    - The saved logs show the size of one such event. Main run 51511570185 restored 1535 MB by the restore key (`Cache Size: ~1535 MB (1609636816 B)`), ran all five cargo steps, and saved 2,159,958,228 B (`Sent 2159958228 of 2159958228`).
+    - The cache it restored had been built from nothing by a five-step run (51507605242, "No cache found", saved 1535 MB). A later five-step build from nothing saved 1537 MB (51549645290, 1,611,960,438 B). So about 0.52 GB of the 2.16 GB was already leftover after one change.
+    - That change was the merge of pull request 217 (8e096daf..41e66b45). `git diff` of Cargo.lock between the two shows no registry package changed version, only workspace members' dependency lists. The run's log shows `sha2 v0.10.9`, `sha2 v0.11.3`, `pbkdf2`, `scrypt`, `surrealkv`, `revision` and the 20 `surrealdb*` packages rebuilt.
+    - Three pull request runs show the same step from 1535 to 2056 MB (51502172023, 51512139846) or 864 to 1020 MB (51513609276).
+    - Result 8's own "om-mind 2.2 GB" (run 51544671974) is this grown cache; a whole cache built from nothing is 1.6 GB.
+    Consequence: each chain-rehashing change on main adds about 0.5 GB that now lasts until a new stable Rust. Restore time scales with size (the text's own 38 to 83 s at 2.2 GB against 17 and 31 s at 0.9 GB), and the repository's 10 GB is shared with four other jobs.
+    Smallest fix: correct the cost sentence with the measured step (1.61 to 2.16 GB for one manifest change). Add a number with a kill line on the `Cache Size` line of main's cache, for example over 3 GB. Give it a mechanical reset: on a main run without an exact hit, remove `target` before the first cargo step when it is over the limit.
+
+    R2-number-5-anchor [should-fix]. ONE_MIND.md line 622, number (5): "more than eight days after main's first save and less than seven days after main's latest one".
+    Claim: the kill line can fail to fire without the one file time having been tested. The step only matters for artifacts compiled more than seven days before the restore. "Main's first save" is that compile time only if every later save on main carried the same chain artifacts forward.
+    Evidence:
+    - Main's cache was gone twice in one day (main-51507605242 at 04:17Z and main-51549645290 at 08:53Z, both "No cache found"). After either, the chain in the next saved cache is compiled at that later time.
+    - A new stable Rust does the same (the restore key carries the Rust version, src_config.ts `restoreKey`).
+    - A re-hash such as R1's compiles the chain again under new names.
+    In each case the three runs show no `Checking surrealdb-core` whether or not the step works.
+    Smallest fix: anchor (5) on the last run on main whose log shows `Compiling surrealdb-core`, not on the first save. Have the step print the oldest file time under `target/debug/deps` before it renews, so each saved cache's log states the age the test needs.
+
+    R3-kill-lines-other-causes [should-fix]. ONE_MIND.md line 622, numbers (4) and (5).
+    Claim: both kill lines can fire for a cause other than the two the text draws conclusions from, and (4) then orders a revert.
+    - (4) leaves out only "a run whose own change alters a package of the chain in the lock". A run also legitimately shows `Checking surrealdb-core` after a restore-key restore in two other cases. One is a manifest change that alters features with no version change (R1's event is exactly this, on main). The other is main's lock or manifests having changed the chain since main's last save, with main's run of the job still going or failed (Result 8 itself says "a run that fails saves nothing"). By the text, "restored a cache and checked the chain all the same" means the copy failed and everything is reverted.
+    - (5) says "with no change of the chain in the lock since that save". Every restore-key run differs from the cache in lock or manifest by definition, and a feature change is not a lock change.
+    - A point release of Rust inside the window of (4) gives "No cache found", which the text reads as "main's cache does not stay".
+    Smallest fix: judge "the copy failed" by `Checking geo v0.32.0` after a restore with an unchanged geo tree. Leave out, and name, any run whose lock or manifests differ from the restored cache's in a way that reaches the chain. Read the restore key on a "No cache found" line before calling the cache gone.
+
+    R4-who-restores-by-the-restore-key [wording]. ONE_MIND.md line 618, last three sentences of the costs; also "Nothing in these rules waits for the nightly run".
+    Claim: "Such a run is a pull request that changes the lock or a manifest" and "which takes a week with no change of the lock or of a manifest there" are not what the YAML and the action do.
+    Evidence:
+    - The key hashes every member's manifest and every registry package of the lock (src_config.ts:170-240).
+    - The job runs on main only when the scope selects it (gate.yml line 402 `if:`). A member's manifest change touches that crate and its direct dependents only (scope.py, `owner` branch).
+    - So a merge that changes, say, another crate's manifest moves main's key without running the job there. Until main's next run of the job, every pull request run and main's own next run restore by the restore key.
+    - That next run on main may be the nightly, so for this case the rules do wait for it.
+    - Main also saves only on a non-exact restore (src_save.ts:25), so the nightly with an exact hit renews nothing.
+    Fix: say that restore-key runs are any run whose lock or manifests differ from main's last save, including after an unrelated change on main, and that main's next run of the job can be the nightly then.
+
+    R5-number-1-on-a-full-run [wording]. ONE_MIND.md line 624: "(1) and (2) are read on main after the merge ... a run of the gate by hand".
+    Claim: on a full run the step of (1) is the third cargo command and finds workspace crates already checked, so "under 60 s, kill over 90 s" is an easier test there than on a scoped harness run, where it is the first.
+    Evidence: main-51511570185 checks `om-ir` in the om-mind clippy step (log line 421) and not again in the harness-model step.
+    Fix: say (1) is read on the hand run for the `Checking surrealdb-core` half only, and its seconds on the scoped runs of (4).
+
+    R6-one-time-makes-a-stale-leftover-fresh [note]. gate.yml lines 511-513: "Cargo calls an artifact stale when something it was built from is newer than it, and here nothing is".
+    Claim: true after the step, but the step also erases staleness that existed before it, for any unit the run's five commands did not check.
+    Evidence, my experiment (tree at <scratch>/exp1, cargo 1.97.0): path crates d (build script with rerun-if-changed), u (depends on d), w1, w2.
+    - Build all; change d's input; build only w1, so d is rebuilt and u is not in the graph.
+    - Control without the step: `Dirty u ...: the dependency d was rebuilt`, w2 prints 2.
+    - With the workflow's step, then w2's artifacts removed as the action removes workspace crates: `Fresh d`, `Fresh u`, then `error[E0460]: found possibly newer version of crate d which u depends on`, exit 101.
+    Reach in this job: low. A saving run runs all five commands, so every unit of the current lock is checked. Only leftovers of an earlier lock or feature set (the ones R1 keeps) are unchecked. It needs one of their dependencies rebuilt under the same hash in a saving run, then a return to that lock. The failure is a compile error, not a wrong binary, and it would last as long as that cache is restored. R1's reset bounds it; otherwise add a sentence to the comment.
+
+    R7-restore-error-saves-nothing [note]. If the restore step throws, `cache-hit` is "false" (src_restore.ts:67-70) and the state is not saved, so on main the whole job runs and the post step prints "Cache up-to-date." and saves nothing (src_save.ts:25, `isCacheUpToDate`). No change needed; a reader of main's log should know that line can mean this.
+
+    R8-key-does-not-name-the-commands [note]. "Every cache that is saved is whole" holds for the job's commands at the time of the save. An edit of a cargo command or feature list in the job with no lock or manifest change keeps the exact hit, and exact hits never save.
+
+    R9-out-of-scope-tests-on-main [note]. Lines 482-505: on main without an exact hit the tests of om-mind and om-hosted run whatever the scope. A failure there fails main's run and nothing is saved (action.yml:74 `post-if: success() ...`). The costs give the time ("runs the whole job") and "a run that fails saves nothing", but not that a push can go red on a test its scope did not select.
+
+    CHECKED AND FOUND SOUND
+
+    - YAML parses; the job is as the author describes it in all four points (parsed with PyYAML; lines 436-444, 482-505, 519-520).
+    - `github.ref`: push to main, schedule and workflow_dispatch on main give refs/heads/main; a pull request gives refs/pull/N/merge; dispatch on another branch gives its own ref. So only main saves, and the main-only clause cannot be true on a pull request.
+    - The four conditions are `scope || (main && not hit)`, so they only add runs and cannot skip a step a scoped run needed.
+    - `cache-hit` is "true" only on an exact key match (src_restore.ts:44-60); "false" on a restore-key match, no cache, feature unavailable, or an exception.
+    - New key namespace: the tree hash (c5212d3c...) differs from cf964eb9's hashFiles value (8205f264..., log of 51575126945), so no earlier partial cache can match the key or the restore key.
+    - Job-level `GEO_SRC` does not enter the key's environment hash (prefixes CARGO, CC, CFLAGS, CXX, CMAKE, RUST).
+    - Equal times are fresh in Cargo: fingerprint_mod.rs:1329 `dep_mtime > max_mtime` and :2186 `path_mtime <= reference_mtime`. Registry sources here carry the archive's time (2006-07-24), so nothing from the registry is newer than the one time; the geo copy is 2020.
+    - The step on a large tree with symlinks: 120,006 entries in 0.46 s, exit 0, one distinct time; a dangling link and a link out of the tree are handled, and the target of the outside link is not touched (<scratch>/exp2).
+    - The step can fail only if `target` is missing (the unconditional harness-model step makes it) or a file vanishes mid-run; no saved log has a "Terminate orphan process" line.
+    - Cache life cases 1, 2, 3, 5 and 6 match Result 8's text, apart from R1 and R4: first main push is full (a workflow edit selects everything) and saves; a no-manifest pull request gets an exact hit and saves nothing; a chain lock change rebuilds in each pull request run and selects the job on main; a quiet week then drops everything at the first restore-key run; overlapping main runs each build everything and the second save is refused without failing the job (this last from memory of the cache library, not from saved source).
+    - Counts in line 618 against the logs: 18 exact, 14 restore-key, 2 none; 16 saves, 12 by five-step runs; 13 lock hashes; gone at 04:17Z (39 min after the save) and 08:53Z (29 min after the hit); run 51356053526 is a schedule run created 14:27:48Z.
+    - "Measured so far": 286, 536, 265 s for run 51575126945 match its log.
+    - Part 3 of evidence/review/mind-cache-R15.txt matches the sentences that quote it (274, 7,175, 445 and 428, 239).
+    - scripts/ci: both test files pass (8 and 35 tests). The `in progress` rule sets `going` before the skip, so a queued job with no times counts. Jobs GitHub has not created yet are not in the listing, but they are created in the same second their `needs` end (run 51588364939), so I found no practical gap. The commit adds no line with the forbidden word.
+
+    COULD NOT CHECK
+
+    - The one-file-time step and the restore and cleanup on GitHub's runner: the commit's run had not reached it, and no pull request run can save.
+    - GitHub's eviction order and whether a restore counts as use: the caches endpoints are refused and the docs are unreachable.
+    - The cache library's behaviour on a failed or oversize save (the 10 GB per-cache refusal): its source is not among the saved files.
+    - "302 of the 605 packages" and "10 of the 64 commits": not recounted.
+    - Whether `target` holds symlinks in this job, and how long step (1) takes for the workspace's own crates alone: both need a workspace build, which the rules forbid.
+    - The findings of the two earlier reviews were not re-derived.
+
+    Nothing was edited, committed, pushed or commented; all scratch is under <scratch>. I read no memory and have nothing for it.
+
+  5b. What was done about each finding
+
+    R1-growth: Holds (the three sizes read again from the logs, evidence/ci/mind-cache-measured-2026-12-24.txt, section 4).
+    The reviewer's fix was to keep the step and add a reset. The step is removed instead: the weekly drop it switched
+    off is the reset, and the rule that main builds everything already repairs what the drop takes. Number (5) is now the
+    size of main's cache, with a kill line at 3 GB and what follows then.
+    R2-number-5-anchor: Holds. The number tested the step that is gone, and went with it.
+    R3-kill-lines-other-causes: Holds. Number (4) is split: whether main's cache stays, judged by the restore line and the
+    key it prints, and whether the copy does what it should, judged by `Checking geo v0.32.0` with nothing under geo built
+    before it.
+    R4-who-restores-by-the-restore-key: Holds. The costs name both kinds of run, and the case in which main's next run of
+    the job is the nightly one.
+    R5-number-1-on-a-full-run: Holds as a matter of order, and is answered by measurement: 5 to 10 s in full runs with an
+    exact hit, 10 s in the one scoped run with one (51585152082, where it is the job's first Cargo command).
+    R6-one-time-makes-a-stale-leftover-fresh: Gone with the step.
+    R7-restore-error-saves-nothing: No change, as the finding says.
+    R8-key-does-not-name-the-commands: Named in the costs.
+    R9-out-of-scope-tests-on-main: Named in the costs.

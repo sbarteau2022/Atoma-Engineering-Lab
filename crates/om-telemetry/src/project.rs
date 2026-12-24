@@ -363,18 +363,11 @@ fn hex_digest(text: &str, path: &Path) -> Result<Digest32, OmError> {
     let text = text.trim();
     let bad = || {
         refuse(
-            "a head file does not hold one SHA-256 in hex",
+            "a head file does not hold one SHA-256 in lowercase hex",
             format!("path={}", path.display()),
         )
     };
-    if text.len() != 64 || !text.is_ascii() {
-        return Err(bad());
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
-    }
-    Ok(Digest32(out))
+    om_ir::digest::unhex(text).map(Digest32).ok_or_else(bad)
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
@@ -642,6 +635,18 @@ impl<'a> Builder<'a> {
             {
                 self.served.insert((*turn, *attempt), *request_id);
             }
+            // Packet SEAL: a sealed call's request id is the same column; its
+            // record and ticket stay in the loop log, which om-seal reads to
+            // join the call to the server's steps.
+            if let EntryKind::Sealed {
+                turn,
+                attempt,
+                request_id: Some(request_id),
+                ..
+            } = &entry.body().kind
+            {
+                self.served.insert((*turn, *attempt), *request_id);
+            }
         }
 
         let mut last_turn: Option<&TurnBody> = None;
@@ -662,7 +667,10 @@ impl<'a> Builder<'a> {
                     (DecisionKind::Open, "opened", Some(i64::from(*w))),
                     &[("plan", *p), ("model", *m)],
                 ),
-                EntryKind::Input { .. } | EntryKind::Served { .. } => {}
+                EntryKind::Input { .. } | EntryKind::Served { .. } | EntryKind::Sealed { .. } => {}
+                // Packet GOV: a shadow verdict changed nothing the run did;
+                // its receipt is read from the regulator's own log.
+                EntryKind::Governed { .. } => {}
                 EntryKind::Attempt(a) => {
                     let input = self.input_at(a.turn, InputPoint::AfterTool(a.call));
                     let (choice, result) = match a.result {
