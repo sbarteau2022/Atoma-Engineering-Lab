@@ -1,0 +1,20 @@
+# Diagnosis after PR-REG-LEARN-1 stage 1 (R-053): where the regulator arms spend their
+# extra steps, and three variants of the choice (cost only, value of information).
+# EXPLORATORY: run on TEST data already seen. Its own workspace.
+[workspace]
+
+[package]
+name = "update-rule-diag"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+om-discover = { path = "../../../crates/om-discover" }
+om-transduce = { path = "../../../crates/om-transduce" }
+om-torus = { path = "../../../crates/om-torus" }
+om-ir = { path = "../../../crates/om-ir" }
+om-regulator = { path = "../../../crates/om-regulator" }
+
+[profile.release]
+debug = false
