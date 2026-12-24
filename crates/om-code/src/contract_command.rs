@@ -10,7 +10,8 @@
 //! base tree; finds every symbol and every listed file that differs between
 //! the two; and prints what is wrong with the handback, or that it is taken.
 //! `bound` judges bound reports alone and prints what each leaves open.
-//! Evidence is a regular file of the tree, by a path that stays inside it.
+//! Evidence is a regular file of the tree, by a path that stays inside it, and
+//! for a handback one the submitted list names.
 //! Exit status: 0 when taken, 1 when not or on an error, 2 on a usage error.
 
 use super::{read_list, Fail};
@@ -171,6 +172,21 @@ fn in_tree(root: &str, path: &str) -> Option<Vec<u8>> {
     std::fs::read(at).ok()
 }
 
+/// Whether the file may be run; `None` where [`in_tree`] reads nothing.
+fn mode(root: &str, path: &str) -> Option<bool> {
+    in_tree(root, path)?;
+    let meta = Path::new(root).join(path).metadata().ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        Some(!meta.permissions().readonly())
+    }
+}
+
 fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
     let contract = Contract::parse(&read(need(&a.contract, "--contract")?)?).map_err(refused)?;
     let issued = need(&a.digest, "--digest")?;
@@ -204,27 +220,41 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
         ));
     }
     let (listed, sent_listed) = (read_list(list)?, read_list(sent_list)?);
-    let both = |sent: bool, p: &str| {
-        let (root, listed) = if sent {
+    let of = |sent: bool| {
+        if sent {
             (sent_root, &sent_listed)
         } else {
             (base_root, &listed)
-        };
-        listed
-            .contains(p)
-            .then(|| std::fs::read(Path::new(root).join(p)).ok())?
+        }
     };
-    let differ: BTreeSet<String> = listed
-        .union(&sent_listed)
-        .filter(|p| both(false, p) != both(true, p))
-        .cloned()
-        .collect();
-    let differs = seen(&base, &sent, &differ, &both);
+    let both = |sent: bool, p: &str| {
+        let (root, listed) = of(sent);
+        listed.contains(p).then(|| in_tree(root, p))?
+    };
+    // A path that is listed and is no regular file has no bytes to compare, so
+    // it counts as a difference, in one tree or in both.
+    let same = |p: &String| {
+        let kind = |sent| of(sent).1.contains(p).then(|| mode(of(sent).0, p));
+        let read = (both(false, p), both(true, p));
+        read.0.is_some() && read.0 == read.1 && kind(false) == kind(true)
+    };
+    let all = listed.union(&sent_listed);
+    let differ: BTreeSet<String> = all.filter(|p| !same(p)).cloned().collect();
+    // Where the bytes are the same and the kind or the mode is not, the graph
+    // has nothing to say of it and the file is named.
+    let mut differs = seen(&base, &sent, &differ, &both);
+    let bytes_same = |p: &&String| both(false, p) == both(true, p);
+    differs
+        .also
+        .extend(differ.iter().filter(bytes_same).cloned());
+    differs.also.sort();
+    differs.also.dedup();
     let v = check_handback(
         &contract,
         &handback,
         &|p| in_tree(base_root, p),
-        &|p| in_tree(sent_root, p),
+        // Of the submitted tree only what its list names is kept.
+        &|p| both(true, p),
         &differs,
     );
     println!(
@@ -236,7 +266,7 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
     }
     println!(
         "places {}: changed {}, held {} for {} reasons, unread {}; left out by the graph: {} \
-         names, {} files; context {}; symbols changed {}; files also {}; bounds {}; graph {}",
+         names, {} files; context {}; symbols changed {}, only reworded {}; files also {}; bounds {}; graph {}",
         contract.places.len(),
         v.changed,
         v.held,
@@ -246,6 +276,7 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
         contract.untied,
         handback.context.len(),
         differs.moved.len(),
+        differs.reworded.len(),
         differs.also.len(),
         handback.bounds.len(),
         base.graph_digest()
@@ -254,6 +285,9 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
         if let Answer::Unread { because } = a {
             println!("unread {} {} {}: {because}", n + 1, p.path, p.within);
         }
+    }
+    for (path, name, because) in &handback.untouched {
+        println!("untouched {path} {name}: {because}");
     }
     for b in &handback.bounds {
         print_bound(b);

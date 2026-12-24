@@ -156,8 +156,9 @@ impl LinkedCode {
     /// that names the type, or from one that names that item, and so on; so a
     /// file that no chain of links ties to a changed file is left out, and
     /// counted. A method a trait asks for is also called on `&dyn Trait` and
-    /// on `T: Trait` by files that never name the type, so for one the chain
-    /// starts from the trait's own file too. The floor also lists every file
+    /// on `T: Trait` by files that never name the type, so for one the files
+    /// that can hold a value known by the trait are in too
+    /// ([`LinkedCode::reach_through_traits`]). The floor also lists every file
     /// that writes a changed name where the graph could not follow it
     /// (`main`, `run`, `Command`); such a file is left out when no chain of
     /// links leads from its crate to the crate of the change: nothing can name
@@ -397,18 +398,6 @@ impl LinkedCode {
             .iter()
             .filter_map(|(path, _)| self.files.get(path)?.unit)
             .collect();
-        let traits: BTreeSet<&[u8]> = changed
-            .iter()
-            .filter_map(|(_, name)| trait_of_impl(parent_name(name)?))
-            .collect();
-        next.extend(
-            self.all
-                .iter()
-                .filter(|(_, name, kind)| {
-                    *kind == SymbolKind::Trait && traits.contains(last_name(name))
-                })
-                .filter_map(|(path, _, _)| self.files.get(path)?.unit),
-        );
         let mut out: BTreeSet<u32> = next.iter().copied().collect();
         while let Some(u) = next.pop() {
             for v in users.get(&u).into_iter().flatten() {
@@ -416,6 +405,70 @@ impl LinkedCode {
                     next.push(*v);
                 }
             }
+        }
+        out.extend(self.reach_through_traits(changed));
+        out
+    }
+
+    /// The files that can hold a value known only by a trait whose method is
+    /// among `changed`: by symbols and not by files, since a trait's file is
+    /// named by most of a workspace for other things. A symbol can when it
+    /// names the trait or a symbol that can; and with it go what holds it (a
+    /// field's struct, a method's `impl`) and the type an `impl` is for.
+    fn reach_through_traits(&self, changed: &[(Vec<u8>, Vec<u8>)]) -> BTreeSet<u32> {
+        let g = &self.graph;
+        let traits: BTreeSet<&[u8]> = changed
+            .iter()
+            .filter_map(|(_, name)| trait_of_impl(parent_name(name)?))
+            .collect();
+        let kind = |s: u32| g.symbols.get(s as usize).map(|s| s.kind);
+        let mut next: Vec<u32> = (0..g.symbols.len() as u32)
+            .filter(|s| kind(*s) == Some(SymbolKind::Trait))
+            .filter(|s| traits.contains(last_name(&g.symbols[*s as usize].qpath)))
+            .collect();
+        if next.is_empty() {
+            return BTreeSet::new();
+        }
+        // Who names a symbol, and in which file: a module that a file is stands
+        // where it is declared, which is another file.
+        let mut users: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
+        let mut names: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for l in &g.proven {
+            if !matches!(l.kind, LinkKind::Defines | LinkKind::Contains) {
+                users.entry(l.to).or_default().push((l.from, l.site.unit));
+                names.entry(l.from).or_default().push(l.to);
+            }
+        }
+        for l in &g.claimed {
+            if let Standing::Ambiguous { candidates } = &l.standing {
+                for to in candidates {
+                    users.entry(*to).or_default().push((l.from, l.site.unit));
+                    names.entry(l.from).or_default().push(*to);
+                }
+            }
+        }
+        let mut out: BTreeSet<u32> = BTreeSet::new();
+        let mut seen: BTreeSet<u32> = next.iter().copied().collect();
+        while let Some(s) = next.pop() {
+            // A file's top level that names the trait imports it: the file is
+            // in, and naming another thing of that file says nothing.
+            if kind(s) == Some(SymbolKind::Module) {
+                continue;
+            }
+            out.insert(g.symbols[s as usize].unit);
+            let by = users.get(&s).map_or(&[][..], Vec::as_slice);
+            out.extend(by.iter().map(|u| u.1));
+            let mut more: Vec<u32> = by.iter().map(|u| u.0).collect();
+            let parent = g.symbols[s as usize].parent;
+            more.extend(parent.filter(|p| kind(*p) != Some(SymbolKind::Module)));
+            if kind(s) == Some(SymbolKind::Impl) {
+                let named = names.get(&s).into_iter().flatten();
+                more.extend(named.filter(|t| {
+                    use SymbolKind::{Enum, Struct, TypeAlias};
+                    matches!(kind(**t), Some(Struct | Enum | TypeAlias))
+                }));
+            }
+            next.extend(more.into_iter().filter(|m| seen.insert(*m)));
         }
         out
     }

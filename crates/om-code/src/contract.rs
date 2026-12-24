@@ -24,7 +24,7 @@ use om_harness::agent::code::{
     impl_names_type, last_name, parent_name, CodePort, CodeSeam, FileLevel, SeamClass, SymbolFact,
     SymbolKind,
 };
-use om_harness::coord::contract::{Contract, Place, Seen, Side, Site};
+use om_harness::coord::contract::{writes, Contract, Place, Seen, Side, Site};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn text(b: &[u8]) -> String {
@@ -76,12 +76,35 @@ pub fn issue(code: &LinkedCode, ask: &Ask) -> Result<Contract, String> {
     // beside it.
     let mut seams: BTreeSet<CodeSeam> = BTreeSet::new();
     let mut untied = 0;
+    // What stands inside a touched symbol may change with it.
     let mut read = named.clone();
     read.extend(members(code, &own));
+    for path in own.iter().map(|s| &s.path).collect::<BTreeSet<_>>() {
+        let all = code.symbols_of(path).map_err(|e| e.to_string())?;
+        let within = all.into_iter().filter(|s| inside(path, s.start));
+        read.extend(within.map(|s| (path.clone(), s.name)));
+    }
     read.sort();
     read.dedup();
+    let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for of in read.chunk_by(|a, b| a.0 == b.0) {
         let (found, dropped) = code.seams_of(of, true).map_err(|e| e.to_string())?;
+        for s in found.iter().filter(|s| s.class == SeamClass::File) {
+            let bytes = code.bytes(&s.path).map_err(|e| e.to_string())?;
+            let file = text(&bytes);
+            // The names it calls as methods, or, where it calls none of them,
+            // those it writes.
+            let of_file = of.iter().map(|(_, n)| text(last_name(n)));
+            let written: BTreeSet<String> = of_file
+                .filter(|n| !n.contains(['<', ',', ' ']) && writes(&file, n))
+                .collect();
+            let calls = |n: &&String| {
+                file.contains(&format!(".{n}(")) || file.contains(&format!(".{n}::<"))
+            };
+            let called: BTreeSet<String> = written.iter().filter(calls).cloned().collect();
+            let known = names.entry(text(&s.path)).or_default();
+            known.extend(if called.is_empty() { written } else { called });
+        }
         seams.extend(found);
         untied += dropped;
     }
@@ -130,12 +153,17 @@ pub fn issue(code: &LinkedCode, ask: &Ask) -> Result<Contract, String> {
     }
     let places = places
         .into_iter()
-        .map(|((side, path, within), (class, sites))| Place {
-            side,
-            class,
-            path,
-            within,
-            sites: sites.into_iter().collect(),
+        .map(|((side, path, within), (class, sites))| {
+            let whole = sites.is_empty();
+            let called = names.get(&path).filter(|_| whole).cloned();
+            Place {
+                side,
+                class,
+                path,
+                within,
+                sites: sites.into_iter().collect(),
+                writes: called.unwrap_or_default().into_iter().collect(),
+            }
         })
         .collect();
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
@@ -188,19 +216,20 @@ pub fn seen(
     differ: &BTreeSet<String>,
     read: &dyn Fn(bool, &str) -> Option<Vec<u8>>,
 ) -> Seen {
-    // White space aside: what of a file no symbol holds, and the bytes of
-    // each innermost symbol by its name and by the digest of its code, which
-    // does not see a comment.
+    // What of a file no symbol holds, and the text of each innermost symbol by
+    // its name and by the digest of its code, which does not see a comment.
+    // Indentation and blank lines aside, and no other white space: a program
+    // may stand in a string.
     let parts = |code: &LinkedCode, of_sent: bool, path: &str| {
         let whole = matches!(code.file(path.as_bytes()), Ok(f) if f.level == FileLevel::Symbols);
         let symbols = code.symbols_of(path.as_bytes()).ok().filter(|_| whole)?;
         let bytes = read(of_sent, path)?;
-        let solid = |b: &[u8]| -> Vec<u8> {
-            let kept = b.iter().filter(|b| !b.is_ascii_whitespace());
-            kept.copied().collect()
+        let solid = |b: &[u8]| -> Vec<Vec<u8>> {
+            let lines = b.split(|c| *c == b'\n').map(|l| l.trim_ascii().to_vec());
+            lines.filter(|l| !l.is_empty()).collect()
         };
         let mut rest = bytes.clone();
-        let mut own: BTreeMap<(Vec<u8>, _), Vec<u8>> = BTreeMap::new();
+        let mut own: BTreeMap<(Vec<u8>, _), Vec<Vec<u8>>> = BTreeMap::new();
         for s in &symbols {
             let inner = symbols.iter().any(|t| {
                 (t.start, t.end) != (s.start, s.end) && s.start <= t.start && t.end <= s.end
@@ -208,25 +237,31 @@ pub fn seen(
             if !inner {
                 let at = s.start as usize..s.end as usize;
                 own.insert((s.name.clone(), s.body), solid(&bytes[at.clone()]));
-                rest[at].fill(b' ');
+                rest[at].fill(b'\n');
             }
         }
         let names: BTreeSet<Vec<u8>> = symbols.into_iter().map(|s| s.name).collect();
         Some((solid(&rest), own, names))
     };
-    let also = differ.iter().filter(|path| {
-        let (Some(was), Some(is)) = (parts(base, false, path), parts(sent, true, path)) else {
-            return true;
-        };
-        let commented =
-            is.1.iter()
-                .any(|(k, b)| was.1.get(k).is_some_and(|a| a != b));
-        was.0 != is.0 || commented || !is.2.is_subset(&was.2)
-    });
-    Seen {
+    let mut out = Seen {
         moved: moved(base, sent),
-        also: also.cloned().collect(),
+        ..Seen::default()
+    };
+    for path in differ {
+        let (Some(was), Some(is)) = (parts(base, false, path), parts(sent, true, path)) else {
+            out.also.push(path.clone());
+            continue;
+        };
+        for (k, b) in &is.1 {
+            if was.1.get(k).is_some_and(|a| a != b) {
+                out.reworded.push((path.clone(), text(&k.0)));
+            }
+        }
+        if was.0 != is.0 || !is.2.is_subset(&was.2) {
+            out.also.push(path.clone());
+        }
     }
+    out
 }
 
 /// Every symbol of `base` whose bytes are not the same in `sent`, a removed

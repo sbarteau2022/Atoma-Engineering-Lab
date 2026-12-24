@@ -43,6 +43,21 @@ fn word(outcome: &impl std::fmt::Debug) -> String {
     text[..end.unwrap_or(text.len())].to_lowercase()
 }
 
+/// What the record proves is unfinished, as a `context` line names it.
+pub fn open_item(item: &OpenItem) -> String {
+    match item {
+        OpenItem::NoOutcome { .. } => "no-outcome".to_string(),
+        OpenItem::CallWithoutResult { turn, call, .. } => {
+            format!("call-without-result:{turn}.{call}")
+        }
+        OpenItem::FinishNotAccepted { attempt, .. } => format!("finish-not-accepted:{attempt}"),
+        OpenItem::ClosedWithoutFinish { outcome, .. } => {
+            format!("closed-without-finish:{}", word(outcome))
+        }
+        OpenItem::Stalled { attempts, .. } => format!("stalled-after:{attempts}"),
+    }
+}
+
 /// The text `om-loop context` prints for the run folder `run`.
 pub fn context(run: &Path, depth: u32) -> Result<String, String> {
     let read = |name: &str| {
@@ -77,19 +92,7 @@ pub fn context(run: &Path, depth: u32) -> Result<String, String> {
         }
     }
     for item in &facts.open {
-        let what = match item {
-            OpenItem::NoOutcome { .. } => "no-outcome".to_string(),
-            OpenItem::CallWithoutResult { turn, call, .. } => {
-                format!("call-without-result:{turn}.{call}")
-            }
-            OpenItem::FinishNotAccepted { attempt, .. } => {
-                format!("finish-not-accepted:{attempt}")
-            }
-            OpenItem::ClosedWithoutFinish { outcome, .. } => {
-                format!("closed-without-finish:{}", word(outcome))
-            }
-            OpenItem::Stalled { attempts, .. } => format!("stalled-after:{attempts}"),
-        };
+        let what = open_item(item);
         let _ = writeln!(lines, "context {head}:open:{what}");
     }
     for n in graph.nodes.iter().map(|n| &n.node) {

@@ -9,6 +9,7 @@ cause assumption
 why the floor asks who writes the name, and the question is who can reach the thing named; reach is in the links the graph already has
 evidence f0bad37934a23a23ea84bb35aa7b2e1d7bfca932f2cd1bc4e5cf64175784a0ad evidence/why/neighbourhood/reach.txt
 evidence 637c731e94929de16961c68b8a934cadf7e3e1080822b3afa0256309e0679166 evidence/why/contract/traits.txt
+evidence 33e617a55657103682f47141805d3cbccb1e433c0a55a4aab14405040f877e62 evidence/why/contract/types.txt
 applies om_code::port seams under a loop's seam walk
 there the same floor fills an agent's window with files that cannot be meant, and the reach rule can narrow it
 applies om-telemetry symbol slices
@@ -26,6 +27,20 @@ predicts a caller through a trait is a place, and still tens of places and not h
 fails-if a file is left out that calls the method through its trait
 found-on the review's five callers of the agent loop's own ports
 judged-on every method of a workspace trait, 291 of them, each lost file read by hand
-state kept evidence/why/contract/traits.txt
-ends iterate 2
+state refuted evidence/why/contract/types.txt
+redesign representation
+approach the chain from the trait goes by symbols: who names the trait itself, what holds that, the type an impl is for; and not by every link into the trait's file
+predicts the same callers, and no contract of over 100 places that the trait rule made
+fails-if a file is left out that calls the method through its trait, or a contract is over 100 places with the rule and not without it
+found-on the reviewer's count, 24 of 59 types over 100 places and 225 for LinkedCode
+judged-on the 291 methods and 59 types with the rule and without it, each lost line read by hand
+state kept evidence/why/contract/types.txt
+redesign representation
+approach the whole chain by symbols, from the changed symbol and what holds it, and not from every link into its file
+predicts under 100 places for each of the twelve types that still have more
+fails-if a file left out by it uses the type
+found-on the twelve types, 304 places for ShelfLibrary
+judged-on every type of the repository with a name of its own, 1,041 of them
+state proposed
+ends iterate 4
 end

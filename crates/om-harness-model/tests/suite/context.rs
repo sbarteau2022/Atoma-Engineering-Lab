@@ -3,7 +3,8 @@
 //! Provenance: written in this repository (packet WHY-1, 2026-12-23).
 
 use super::common::*;
-use om_harness_model::context_command::context;
+use om_harness::agent::sitrep::{At, OpenItem};
+use om_harness_model::context_command::{context, open_item};
 use std::fs;
 use std::path::Path;
 
@@ -100,4 +101,22 @@ fn what_a_run_left_unfinished_is_in_its_context() {
         of(&format!("{live}/beam-T1/run"))[1..],
         ["context RUN:open:closed-without-finish:modelfailed"]
     );
+}
+
+/// A call that was about to be made and whose result nobody has is what the
+/// next worker must look at first.
+#[test]
+fn a_call_without_a_result_has_a_line() {
+    let none = om_ir::digest::Digest32([0; 32]);
+    let item = OpenItem::CallWithoutResult {
+        turn: 7,
+        call: 2,
+        executor: none,
+        args: none,
+        at: At {
+            seq: 9,
+            receipt: none,
+        },
+    };
+    assert_eq!(open_item(&item), "call-without-result:7.2");
 }
