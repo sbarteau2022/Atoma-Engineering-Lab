@@ -1,0 +1,34 @@
+request 35 sha256 6e413f479d81e6067258786872cede5e544382b5035b41efc277d3a18a1a7b46
+request 36 sha256 a6f1fb78be592a2cd89387ba9dc87598a8d96ac019e2a241cdbe6ff002313f0c
+request 47 sha256 c7c654484ca4f82b19ac5fd9ca542c22326f3dd44dd056d9399108c58cf0c95f
+request 48 sha256 03ed6574a49d9146a61ce2c8ef11f0c432d2657a48b2ae339caf126d21fa2ec9
+request 57 sha256 b62660e44f9061909718a6435519d00fd27547a097485d5b38d2346140e0529c
+request 58 sha256 9bd8da873cdc563947a9617a4af0588f4a7efece71dc3dd7f65f5c89758b5dad
+request 61 sha256 e11008115bf086a9430cdf68fb9788ee74f6b044c549cdcd5a9bb6ef430b379a
+request 62 sha256 8ce37040ba60b874a69c0be6074d2822f6644edb9d84d8f9d75de8b9f606db52
+request 63 sha256 c1e0a6718b375ff3ea7274bc8bd490c78b76f0ee44443d7e1e24a7310add833c
+request 71 sha256 c60f04c7bf941b01a3e91f68d8d4ac67bf4f2ae9e6e4f2229d53489b30ee7d07
+request 72 sha256 b9dd97ecbdd8a6a1c46c12ff52d3a402bf440afa0fb993d593a2fa58bf654676
+35 kinds 1 untyped 352 | untyped solutions[0].steps[7].run: cuts what the check prints with `| head`; leave that out and name the text that decides in `expect`. All of the out
+35 kinds 2 untyped 235 | untyped scope: must be empty: this plan has no edit and no change
+36 kinds 1 untyped 414 | untyped solutions[0].steps[7].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the out
+36 kinds 2 untyped 309 | untyped solutions[0].steps[6].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the out
+47 kinds 1 other call 212 | file_read
+47 kinds 2 untyped 222 | untyped solutions[0].steps[7].run: cuts what the check prints with `| head`; leave that out and name the text that decides in `expect`. All of the out
+48 kinds 1 untyped 195 | untyped scope: must be empty: this plan has no edit and no change
+48 kinds 2 untyped 194 | untyped solutions[0].steps[0].kind: is "read" in a plan that changes files; read in a plan of its own first, because these edits are already fixed
+57 kinds 1 typed 2820 | typed look 0bfbd34e8a9d013987928b8218a7d2fc3d0b88c034c440fc53e553aa85f4f8a0
+57 kinds 2 cut 4096 | 
+58 kinds 1 typed 2620 | typed look 6307ad3b17dff071cc3e6595c6b087491b309617c444d403aa773ef4de6e7d52
+58 kinds 2 typed 2101 | typed look 718e7881ade4167b22f40973bddde0132a3719abf1123e8c01d4f9ad171d46a8
+61 kinds 1 typed 129 | typed look 32074540d9e9f78792b4f6cfbf317db00b17fc8f6fa93d2d216060896be39921
+61 kinds 2 typed 68 | typed look 72f99a4e87f3864ad1814d723d8e8e3f4173a7a020fd28a186912e7bc15a7365
+62 kinds 1 typed 74 | typed look 72f99a4e87f3864ad1814d723d8e8e3f4173a7a020fd28a186912e7bc15a7365
+62 kinds 2 typed 173 | typed look 0957967795063fe60fd9020c0c60a1afc8c67406dc2abedf7d6205365c9416b6
+63 kinds 1 typed 241 | typed look 0957967795063fe60fd9020c0c60a1afc8c67406dc2abedf7d6205365c9416b6
+63 kinds 2 typed 161 | typed look a718087871631427154e10227e1ffa257c26ab556f167bb3a0c5258c5e429d14
+71 kinds 1 other call 65 | file_read
+71 kinds 2 other call 61 | file_read
+72 kinds 1 other call 70 | file_read
+72 kinds 2 other call 70 | file_read
+total kinds {'cut': 1, 'other call': 5, 'typed': 9, 'untyped': 7}

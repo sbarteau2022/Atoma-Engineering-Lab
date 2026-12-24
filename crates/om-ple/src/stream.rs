@@ -523,7 +523,13 @@ pub fn assemble(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_harness_model::wire::parse_reply_typed;
+    use om_harness_model::wire::{parse_reply, Reading};
+    /// What `om-ple`'s own edge asks for: typed arguments, no reasoning text.
+    const TYPED: Reading = Reading {
+        reasoned: false,
+        typed: true,
+        left_form: false,
+    };
 
     fn sse(chunks: &[&str]) -> Vec<u8> {
         chunks
@@ -559,7 +565,7 @@ mod tests {
             "[DONE]",
         ])
         .unwrap();
-        let reply = parse_reply_typed(&got.body, false).unwrap();
+        let reply = parse_reply(&got.body, TYPED).unwrap();
         assert_eq!(reply.text, b"Looking");
         assert_eq!(reply.calls.len(), 2);
         assert_eq!(reply.calls[0].call.id, b"c1");
@@ -585,7 +591,7 @@ mod tests {
             USAGE,
         ])
         .unwrap();
-        let reply = parse_reply_typed(&got.body, false).unwrap();
+        let reply = parse_reply(&got.body, TYPED).unwrap();
         let seen: Vec<_> = reply
             .calls
             .iter()

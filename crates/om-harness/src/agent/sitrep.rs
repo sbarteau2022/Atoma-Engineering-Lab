@@ -4649,6 +4649,7 @@ fn put_refusal(e: &mut Enc, r: &CallRefusal) {
                 ArgFault::NotJson => 0x01,
                 ArgFault::NotObject => 0x02,
                 ArgFault::DuplicateName => 0x03,
+                ArgFault::NotInForm => 0x04,
             });
         }
         CallRefusal::Schema { field, why } => {
@@ -5952,6 +5953,7 @@ fn refusal_name(r: &CallRefusal) -> String {
             ArgFault::NotJson => "args_not_json",
             ArgFault::NotObject => "args_not_object",
             ArgFault::DuplicateName => "args_duplicate_name",
+            ArgFault::NotInForm => "args_not_in_form",
         }
         .to_string(),
         CallRefusal::Schema { field, why } => format!(

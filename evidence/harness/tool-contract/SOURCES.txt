@@ -1,0 +1,24 @@
+TOOL-CONTRACT: papers read for §8.4.43, "Tool calls without JSON in the model" (2026-12-24)
+
+Read through a paper index, passages and not the PDFs, because arxiv.org is blocked from this container.
+Numbers are as the papers state them; none was measured here. Items [37] to [45] of
+evidence/review/plan-r22.txt hold the earlier readings with their corrections.
+
+2608.06370  The Bitter Lesson of Tool Calling. JSON Schema against typed Python stubs, BFCL v4, 14 models.
+2605.04107  TSCG. JSON Schema to structured text. The author's own benchmark. Small models +17 to +90
+            points; Qwen3-14B with everything rewritten -8.7, -6.1 and -5.0, with a careful setting +3.9,
+            +9.1 and +0.4; Qwen2.5-Coder-32B -4.7.
+2605.29676  Notation Matters. TOON and TRON on 5 open models. Input side only: tokens -2 to -27%, accuracy
+            within 9 and 14 points; TRON -27 to -44 points on BFCL in the settings that reason. Output
+            side: parallel calls close to zero for most.
+2510.14453, 2607.03953  Natural Language Tools and its replication. +18.4 and +14.9 points against
+            structured calls; open and small models gain most.
+2604.03616  The Format Tax. Asking for a format costs every open model tested.
+2605.26128  The Constraint Tax. Qwen2.5-1.5B on a calendar call: 91.5% right from the prompt alone, 48.0%
+            under a hard schema; all of both were valid.
+2605.07698, 2608.10137  Masking each step on its own changes the distribution of what is written.
+2611.28349  Grammar as a drafter. Ids the grammar forces, used as drafts: 1.05 to 1.58 times on real
+            schemas. Masked greedy choice on Qwen3.5-0.8B takes finer pieces, about 40% more tokens. Each
+            step needs the host.
+2411.15100, 2601.04426  XGrammar and XGrammar-2: masks from a grammar or from a tool's schema.
+2510.15955  Reading tool results in JSON is hard for models.

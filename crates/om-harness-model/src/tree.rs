@@ -64,6 +64,10 @@ pub enum Node {
 }
 
 impl Node {
+    fn is_dir(&self) -> bool {
+        matches!(self, Node::Dir { .. })
+    }
+
     /// Whether two nodes are the same to the tree digest.
     pub fn same(&self, other: &Node) -> bool {
         match (self, other) {
@@ -194,10 +198,9 @@ pub fn contents(path: &Path) -> Result<Vec<u8>, Fault> {
 /// file or link there: written beside it, then renamed. Its time is now.
 pub fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Fault> {
     let place = Place::of(path)?;
-    let mut beside = place.path.clone().into_os_string();
-    beside.push(".om-loop-new");
-    let write = || {
-        let mut file = File::create_new(&beside)?;
+    let beside = beside(&place.path);
+    let mut file = File::create_new(&beside).map_err(|e| fault("write", path, e))?;
+    let mut write = || {
         file.write_all(bytes)?;
         file.set_permissions(Permissions::from_mode(mode))?;
         fs::rename(&beside, &place.path)
@@ -208,6 +211,22 @@ pub fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Fault> {
         fault("write", path, e)
     })
 }
+
+/// The path a new file is written at before it is renamed to `path`: its name
+/// and [`BESIDE`], and no longer than a name may be.
+fn beside(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().as_bytes();
+    let mut end = name.len().min(MAX_NAME - BESIDE.len());
+    // Some file systems take only names that are UTF-8.
+    while end < name.len() && end > 0 && name[end] & 0xC0 == 0x80 {
+        end -= 1;
+    }
+    path.with_file_name(OsStr::from_bytes(&[&name[..end], BESIDE].concat()))
+}
+
+const BESIDE: &[u8] = b".om-loop-new";
+/// Most bytes in the name of a file, on every file system we run on.
+pub const MAX_NAME: usize = 255;
 
 /// Removes the file, link or empty directory at `path`.
 pub fn take_away(path: &Path, node: &Node) -> Result<(), Fault> {
@@ -326,7 +345,7 @@ impl Tree {
     /// The first entry a tree cannot carry, named.
     pub fn odd(&self) -> Option<String> {
         self.0.iter().find_map(|(path, node)| match node {
-            Node::Odd(why) => Some(format!("{} is {why}", String::from_utf8_lossy(path))),
+            Node::Odd(why) => Some(format!("{} is {why}", one_line(path))),
             _ => None,
         })
     }
@@ -379,7 +398,6 @@ impl Tree {
         after: &Tree,
         carry: &dyn Fn(&[u8]) -> bool,
     ) -> Result<(Tree, Vec<Vec<u8>>), String> {
-        let name = |path: &[u8]| String::from_utf8_lossy(path).into_owned();
         let mut to = self.clone();
         let mut left = Vec::new();
         for path in self.differs(after) {
@@ -407,7 +425,7 @@ impl Tree {
         for path in to.0.keys() {
             let up = above(path).last();
             if up.is_some_and(|d| !matches!(to.0.get(d), Some(Node::Dir { .. }))) {
-                let (path, up) = (name(path), name(up.unwrap_or_default()));
+                let (path, up) = (one_line(path), one_line(up.unwrap_or_default()));
                 return Err(format!(
                     "{path} needs the directory {up}, which is not one when only what is in \
                      scope is carried over"
@@ -418,23 +436,88 @@ impl Tree {
     }
 
     /// Makes the tree at `root`, which is this one, into `to`, whose new
-    /// files are under `from`. They get their permissions and the time now.
-    pub fn turn_into(&self, to: &Tree, from: &Path, root: &Path) -> Result<(), Fault> {
+    /// files are under `from`: all of it, or on a fault nothing. New files get
+    /// their permissions and the time now.
+    ///
+    /// `aside` is a directory to make, on the mount of `root`
+    /// ([`on_one_mount`]). Every new file is in it, checked, before anything at
+    /// `root` changes; from then on files are only renamed, and what was at
+    /// `root` is kept in it until the end. It is there only while this runs. So
+    /// if the harness is killed meanwhile, `aside/old` holds what `root` lacks,
+    /// each file under the number `aside/paths` gives its path.
+    pub fn turn_into(
+        &self,
+        to: &Tree,
+        from: &Path,
+        root: &Path,
+        aside: &Path,
+    ) -> Result<(), Fault> {
+        fs::create_dir(aside).map_err(|e| fault("create", aside, e))?;
+        let mut done = Vec::new();
+        let Err(why) = self.put_in(to, from, root, aside, &mut done) else {
+            return remove(aside);
+        };
+        let back = put_back(&done, root, aside);
+        let (Fault::Moved(what) | Fault::Io(what)) = &why;
+        if let Err(back) = back {
+            return Err(Fault::Io(format!(
+                "{what}; and what was changed could not be put back: {back}. What {} had before \
+                 is in {}",
+                root.display(),
+                aside.display()
+            )));
+        }
+        let what = format!("{what}; nothing was changed");
+        Err(match why {
+            Fault::Moved(_) => Fault::Moved(what),
+            Fault::Io(_) => Fault::Io(what),
+        })
+    }
+
+    /// [`Tree::turn_into`] up to its first fault, with what it did in `done`.
+    fn put_in<'a>(
+        &'a self,
+        to: &'a Tree,
+        from: &Path,
+        root: &Path,
+        aside: &Path,
+        done: &mut Vec<Did<'a>>,
+    ) -> Result<(), Fault> {
         let paths = self.differs(to);
-        let is_file = |n: Option<&Node>| matches!(n, Some(Node::File { .. }));
-        for path in paths.iter().rev() {
-            let (was, is) = (self.0.get(*path), to.0.get(*path));
-            if let Some(node) = was.filter(|_| !(is_file(was) && is_file(is))) {
-                take_away(&at(root, path), node)?;
+        for dir in [aside.join("old"), aside.join("new")] {
+            fs::create_dir(&dir).map_err(|e| fault("create", &dir, e))?;
+        }
+        let list = aside.join("paths");
+        let named = paths.iter().enumerate();
+        let named = named.map(|(i, path)| format!("{i} {}\n", one_line(path)));
+        fs::write(&list, named.collect::<String>()).map_err(|e| fault("write", &list, e))?;
+        let all = || paths.iter().copied().enumerate();
+        for (i, path) in all() {
+            if let Some(node) = to.0.get(path).filter(|n| !n.is_dir()) {
+                copy_file(&at(from, path), &aside.join(format!("new/{i}")), node)?;
             }
         }
-        for path in paths {
-            let dst = at(root, path);
-            match to.0.get(path) {
-                None => {}
-                Some(Node::Dir { .. }) => make_dir(&dst)?,
-                Some(node) => copy_file(&at(from, path), &dst, node)?,
+        for (i, path) in all().rev() {
+            let Some(was) = self.0.get(path) else {
+                continue;
+            };
+            let (place, old) = (at(root, path), aside.join(format!("old/{i}")));
+            match was.is_dir() {
+                true => take_away(&place, was)?,
+                false => shift(&place, &old)?,
             }
+            done.push(Did::Took(i, path, was));
+        }
+        for (i, path) in all() {
+            let Some(is) = to.0.get(path) else {
+                continue;
+            };
+            let place = at(root, path);
+            match is.is_dir() {
+                true => make_dir(&place)?,
+                false => shift(&aside.join(format!("new/{i}")), &place)?,
+            }
+            done.push(Did::Put(path, is));
         }
         Ok(())
     }
@@ -508,6 +591,63 @@ fn node_of(full: &Path, meta: &Metadata, known: Option<&Node>) -> Result<Node, F
     })
 }
 
+/// One thing [`Tree::turn_into`] did at a path.
+enum Did<'a> {
+    /// Took away what was there; a file is at `old/` and the number.
+    Took(usize, &'a [u8], &'a Node),
+    /// Put this there.
+    Put(&'a [u8], &'a Node),
+}
+
+/// Takes back what was done, last first, and then removes `aside`.
+fn put_back(done: &[Did], root: &Path, aside: &Path) -> Result<(), Fault> {
+    for did in done.iter().rev() {
+        match did {
+            Did::Put(path, is) => take_away(&at(root, path), is)?,
+            Did::Took(_, path, Node::Dir { .. }) => make_dir(&at(root, path))?,
+            Did::Took(i, path, _) => shift(&aside.join(format!("old/{i}")), &at(root, path))?,
+        }
+    }
+    // Once their entries are back, those of a directory before its own.
+    for did in done {
+        if let Did::Took(_, path, Node::Dir { mode, mtime }) = did {
+            set_mtime(&at(root, path), *mtime)?;
+            set_mode(&at(root, path), *mode)?;
+        }
+    }
+    remove(aside)
+}
+
+/// Renames a file or link to a path where nothing is.
+fn shift(from: &Path, to: &Path) -> Result<(), Fault> {
+    let (source, place) = (Place::of(from)?, Place::of(to)?);
+    if fs::symlink_metadata(&place.path).is_ok() {
+        return Err(Fault::Moved(format!("{} is there already", to.display())));
+    }
+    fs::rename(&source.path, &place.path).map_err(|e| fault("put a file at", to, e))
+}
+
+/// Whether a file under `from` can be renamed to one under `to`: not when they
+/// are on two mounts, be it of one file system. Tried with a file that is gone
+/// after, so it says nothing of a mount further down. Any other error is for
+/// the rename that is meant to say.
+pub fn on_one_mount(from: &Path, to: &Path) -> Result<bool, Fault> {
+    let (here, there) = (from.join(PROBE), to.join(PROBE));
+    if fs::symlink_metadata(&there).is_ok() {
+        return Err(Fault::Moved(format!(
+            "{} is there already",
+            there.display()
+        )));
+    }
+    File::create_new(&here).map_err(|e| fault("create", &here, e))?;
+    let renamed = fs::rename(&here, &there);
+    let at = if renamed.is_ok() { &there } else { &here };
+    fs::remove_file(at).map_err(|e| fault("remove", at, e))?;
+    Ok(!renamed.is_err_and(|e| e.kind() == ErrorKind::CrossesDevices))
+}
+
+const PROBE: &str = ".om-loop-probe";
+
 /// Copies one file, which must hold the bytes `node` says, with its
 /// permissions. Its time is now.
 pub fn copy_file(from: &Path, to: &Path, node: &Node) -> Result<(), Fault> {
@@ -554,6 +694,19 @@ pub fn remove(dir: &Path) -> Result<(), Fault> {
     }
     unlock(dir);
     fs::remove_dir_all(dir).map_err(|e| fault("remove", dir, e))
+}
+
+/// A path as one line can hold it: a file's name may have line
+/// ends in it.
+pub fn one_line(path: &[u8]) -> String {
+    let mut line = String::new();
+    for c in String::from_utf8_lossy(path).chars() {
+        match c.is_control() {
+            true => line.extend(c.escape_default()),
+            false => line.push(c),
+        }
+    }
+    line
 }
 
 #[cfg(test)]
@@ -668,6 +821,32 @@ mod tests {
         put(&tree.join("l"), b"z", 0o600).unwrap();
         assert_eq!(fs::read(tree.join("l")).unwrap(), b"z");
         assert_eq!(fs::read(out.join("f")).unwrap(), b"x");
+        remove(&d).unwrap();
+    }
+
+    /// A file that has the name a new one is written under is not removed.
+    #[test]
+    fn a_file_beside_the_new_one_is_left_alone() {
+        let d = tmp("beside");
+        fs::write(d.join("f.om-loop-new"), "x").unwrap();
+        assert!(put(&d.join("f"), b"y", 0o644).is_err());
+        assert_eq!(fs::read(d.join("f.om-loop-new")).unwrap(), b"x");
+        remove(&d).unwrap();
+    }
+
+    /// A name as long as the file system takes is written too.
+    #[test]
+    fn a_file_with_the_longest_name_is_put() {
+        let d = tmp("long");
+        for name in [
+            "n".repeat(255),
+            "n".repeat(244),
+            format!("n{}", "é".repeat(127)),
+        ] {
+            put(&d.join(&name), b"y", 0o644).unwrap();
+            assert_eq!(fs::read(d.join(&name)).unwrap(), b"y");
+        }
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 3);
         remove(&d).unwrap();
     }
 }
