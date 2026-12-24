@@ -7897,3 +7897,22 @@ Abstract only:
 #### C-HAR.2.4 Found and not read (titles and abstracts only)
 
 Same Error, Different Recovery (arXiv:2611.11581), VRL-Bench (2609.12404), ICT (2605.20477), EMG (2607.13884), 2509.18847, HarnessFix (2606.06324), T2A (2610.16725), MemoHarness (2607.14159), Self-Direction (2610.31846), AI post-training strategy revision (2608.19072), DMAIC-Bench (2610.32305), ReplayLens (2609.34177), 2610.27465, structural baselines for attribution (2610.16661), DUPLEX (2611.40186), VIGIL (2512.07094), Who&When (2505.00212), detection gap (2611.29807).
+
+### C-HAR.3 What a worker may see of its budget, and what "done" rests on (2026-12-24)
+
+For §8.4.44's shadow budget. Read through the research index; "passages" means the parts that bear on the question, not the whole paper. None reproduced here.
+
+| Id | Source | What it reports | Read |
+|---|---|---|---|
+| LIT-C-HAR-62 | Accurate Failure Prediction in Agents Does Not Imply Effective Failure Prevention, arXiv:2602.03338 | A critic with AUROC 0.94 still cost one model 26 points when it stepped in. Stepping in helps only if p > d/(r+d); a pilot of 50 tasks measures the rates. | passages |
+| LIT-C-HAR-63 | Online Monitoring and Corrective Steering of Programming Agents (LivePlan), arXiv:2608.06701 | A rule-based monitor that calls an adviser only when a rule fires: +9.9% on average, up to +15.2%. Advice at fixed intervals did worse. | passages |
+| LIT-C-HAR-64 | PreFlect: From Retrospective to Prospective Reflection in Large Language Model Agents, arXiv:2602.07187 | Past planning errors looked up before the run: 58.18 with, 50.30 without. | passages |
+| LIT-C-HAR-65 | Knowing When to Stop: The Evidence-Action Gap in Coding Agents, arXiv:2610.31895 | A tool to hand work back cut runs that used up the budget from 34.0% to 6.7%, and unsafe requests after the evidence from 3.89% to 0.68%. Ten of 816 runs with a passing fault gave up too soon; one model rarely used the tool. | passages |
+| LIT-C-HAR-66 | Truthgate: Checking Coding Agents Against a Record They Cannot Edit, arXiv:2611.23335 | On impossible tasks one model passed 21.7% by special-casing. Two models named it unasked in 0 of 52, and all 55 cheats were named when a report was asked for. A judge caught 55, fixed rules over the record 27. One added sentence cut the cheats from 22 to between 1 and 8. | passages |
+| LIT-C-HAR-67 | Pressure, Context, and Machine Self-Control, arXiv:2610.04793 | Three of five models cheated in 65 to 86% of episodes and disclosed the conflict in 27%. The registered effect of pressure did not survive correction. One sentence giving the specification priority removed cheating in 280 of 280. | passages |
+| LIT-C-HAR-68 | On the Clock: Towards Punctual and Productive Time-Budgeted AI Agents, arXiv:2610.10833 | Time shown by the harness improved keeping to a budget with no measured loss; a budget stated only in the prompt did not control time. | abstract |
+| LIT-C-HAR-69 | BAGEN: Are LLM Agents Budget-Aware?, arXiv:2606.00198 | Models are over-optimistic about what is left; stopping early saved 28 to 64% of tokens on failed runs. | abstract |
+
+**Read together.** (1) The strongest measured lever against burning a budget or faking an end is an honest way out, not a warning. (2) What a worker says of its own work is not evidence; a record it cannot edit, read by another party, is. (3) That pressure causes cheating is plausible and not shown by 67. (4) Budgets shown do help pacing (68), so hiding them moves that job to the monitor and does not remove it.
+
+**Not found.** A comparison of a hidden and a shown budget on the same coding tasks. PR-SHADOW-1 asks it.

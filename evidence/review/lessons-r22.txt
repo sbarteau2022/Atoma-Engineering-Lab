@@ -252,3 +252,14 @@ recordings. The papers, one entry each, are FRONTIER.md C-HAR.2.
   - The 20% comes from 10 tasks; six of them came out the same in all five arms.
   - Not found in what was read: a test of a harness-proven report against the
     same report plus a cited why, on repair tasks. PR-LESSON-2 is that test.
+
+
+8. CORRECTION, 2026-12-24 12:17Z (owner's ruling, after this card)
+
+  The worker gets no telemetry and does not know its budget. In section 4,
+  the telemetry view and the "three quarters of a limit" trigger belong to
+  the coordinator. The worker gets the failing checks, the repeats and the
+  approach that failed, placed in its situation report, with no spend and no
+  limit in them. H1's "report" means that cleared report. The rule, where the
+  harness breaks it today, and the sources: ONE_MIND.md 8.4.44, FRONTIER.md
+  C-HAR.3, draft PR-SHADOW-1.
