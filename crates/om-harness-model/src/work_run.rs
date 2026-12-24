@@ -67,7 +67,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Hashed first in the runner's identity.
-pub const RUNNER_SCHEME: &str = "om-loop work runner v3";
+pub const RUNNER_SCHEME: &str = "om-loop work runner v4";
 /// The largest workspace a change plan copies, in bytes of its files.
 pub const MAX_COPY: u64 = 512 << 20;
 /// Most bytes a script may write to its output.
@@ -126,6 +126,15 @@ impl WorkRunner {
     pub fn open(on: WorkConfig) -> Result<WorkRunner, String> {
         let plans = on.out.join("plan");
         fs::create_dir(&plans).map_err(|e| format!("cannot create {}: {e}", plans.display()))?;
+        let work = on.out.join("work");
+        if work.exists() && !tree::on_one_mount(&plans, &work).map_err(|e| e.to_string())? {
+            return Err(format!(
+                "{} is a mount of its own: a kept solution is renamed into it from {}, which must \
+                 be on one mount with it",
+                work.display(),
+                plans.display()
+            ));
+        }
         let identity = identity(&on)?;
         Ok(WorkRunner {
             on,
@@ -1063,8 +1072,9 @@ impl Call<'_> {
             Ended::TimedOut => (End::TimedOut, out_of_time),
             Ended::OutputLimit => {
                 let why = format!("wrote more than {MAX_OUTPUT} bytes and was stopped");
-                (End::Failed, why)
+                (End::Cut, why)
             }
+            // A crash is how some programs fail, so it is a failure.
             Ended::Signaled => (End::Failed, "was ended by a signal".to_string()),
             Ended::ToolReturned | Ended::ToolFailed => {
                 return Err(Fault::Io("a process ended as a tool call does".to_string()))
@@ -1139,8 +1149,8 @@ impl Call<'_> {
         let mark = mark(&outputs).map_or(String::new(), |mark| {
             let _ = writeln!(
                 report,
-                "\nSome output below reads like this report. Only a line of this report ends \
-                 with {mark} =="
+                "\nSome output below reads like this report. Only a heading or a cut of this \
+                 report holds {mark}"
             );
             format!(" {mark}")
         });
@@ -1166,7 +1176,7 @@ impl Call<'_> {
                 let _ = write!(
                     report,
                     "{}\n[... {} of {} bytes are not shown here; all of them are in \
-                     ../plan/{} ...]\n{}",
+                     ../plan/{}{mark} ...]\n{}",
                     &text[..from],
                     to - from,
                     text.len(),
@@ -1182,17 +1192,13 @@ impl Call<'_> {
     }
 }
 
-/// A mark for the heads of a report, where a line of some output reads like
+/// A mark for the headings and cuts of a report, where some output reads like
 /// one or like what is above them: it is in no output, and the same outputs
-/// give the same mark.
+/// give the same mark. The words count anywhere in a line, because the report
+/// cuts a long output, and what follows the cut starts a line.
 fn mark(outputs: &[&str]) -> Option<String> {
-    let like = |line: &str| {
-        let line = line.trim_start_matches(|c: char| c == '=' || c.is_whitespace());
-        ["solutions[", "kept:", "nothing kept:"]
-            .iter()
-            .any(|own| line.starts_with(own))
-    };
-    if !outputs.iter().any(|o| o.split(char::is_control).any(like)) {
+    let own = ["solutions[", "kept:", "bytes are not shown here"];
+    if !outputs.iter().any(|o| own.iter().any(|w| o.contains(w))) {
         return None;
     }
     let mut digest = sha256(outputs.concat().as_bytes());
@@ -1209,6 +1215,7 @@ fn word(end: End) -> &'static str {
     match end {
         End::Passed => "passed",
         End::Failed => "did not pass",
+        End::Cut => "wrote too much",
         End::TimedOut => "ran out of time",
     }
 }

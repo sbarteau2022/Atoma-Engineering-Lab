@@ -200,8 +200,8 @@ pub fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Fault> {
     let place = Place::of(path)?;
     let mut beside = place.path.clone().into_os_string();
     beside.push(".om-loop-new");
-    let write = || {
-        let mut file = File::create_new(&beside)?;
+    let mut file = File::create_new(&beside).map_err(|e| fault("write", path, e))?;
+    let mut write = || {
         file.write_all(bytes)?;
         file.set_permissions(Permissions::from_mode(mode))?;
         fs::rename(&beside, &place.path)
@@ -424,12 +424,12 @@ impl Tree {
     /// files are under `from`: all of it, or on a fault nothing. New files get
     /// their permissions and the time now.
     ///
-    /// `aside` is a directory to make, on the file system of `root`. Every new
-    /// file is in it, checked, before anything at `root` changes; from then on
-    /// files are only renamed, and what was at `root` is kept in it until the
-    /// end. It is there only while this runs. So if the harness is killed
-    /// meanwhile, `aside/old` holds what `root` lacks, each file under the
-    /// number `aside/paths` gives its path.
+    /// `aside` is a directory to make, on the mount of `root`
+    /// ([`on_one_mount`]). Every new file is in it, checked, before anything at
+    /// `root` changes; from then on files are only renamed, and what was at
+    /// `root` is kept in it until the end. It is there only while this runs. So
+    /// if the harness is killed meanwhile, `aside/old` holds what `root` lacks,
+    /// each file under the number `aside/paths` gives its path.
     pub fn turn_into(
         &self,
         to: &Tree,
@@ -612,6 +612,26 @@ fn shift(from: &Path, to: &Path) -> Result<(), Fault> {
     fs::rename(&source.path, &place.path).map_err(|e| fault("put a file at", to, e))
 }
 
+/// Whether a file under `from` can be renamed to one under `to`: not when they
+/// are on two mounts, be it of one file system. Tried with a file that is gone
+/// after. Any other error is for the rename that is meant to say.
+pub fn on_one_mount(from: &Path, to: &Path) -> Result<bool, Fault> {
+    let (here, there) = (from.join(PROBE), to.join(PROBE));
+    if fs::symlink_metadata(&there).is_ok() {
+        return Err(Fault::Moved(format!(
+            "{} is there already",
+            there.display()
+        )));
+    }
+    File::create_new(&here).map_err(|e| fault("create", &here, e))?;
+    let renamed = fs::rename(&here, &there);
+    let at = if renamed.is_ok() { &there } else { &here };
+    fs::remove_file(at).map_err(|e| fault("remove", at, e))?;
+    Ok(!renamed.is_err_and(|e| e.kind() == ErrorKind::CrossesDevices))
+}
+
+const PROBE: &str = ".om-loop-probe";
+
 /// Copies one file, which must hold the bytes `node` says, with its
 /// permissions. Its time is now.
 pub fn copy_file(from: &Path, to: &Path, node: &Node) -> Result<(), Fault> {
@@ -785,6 +805,16 @@ mod tests {
         put(&tree.join("l"), b"z", 0o600).unwrap();
         assert_eq!(fs::read(tree.join("l")).unwrap(), b"z");
         assert_eq!(fs::read(out.join("f")).unwrap(), b"x");
+        remove(&d).unwrap();
+    }
+
+    /// A file that has the name a new one is written under is not removed.
+    #[test]
+    fn a_file_beside_the_new_one_is_left_alone() {
+        let d = tmp("beside");
+        fs::write(d.join("f.om-loop-new"), "x").unwrap();
+        assert!(put(&d.join("f"), b"y", 0o644).is_err());
+        assert_eq!(fs::read(d.join("f.om-loop-new")).unwrap(), b"x");
         remove(&d).unwrap();
     }
 }

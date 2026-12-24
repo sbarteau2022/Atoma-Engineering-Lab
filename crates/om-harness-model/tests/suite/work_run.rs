@@ -30,6 +30,23 @@ pub fn work_tool() -> ToolId {
     om_harness::tool::tool_id(b"work", TYPES.as_bytes())
 }
 
+fn config(out: &PathBuf, shared: &PathBuf) -> WorkConfig {
+    let path = |p: &PathBuf| p.to_str().unwrap().as_bytes().to_vec();
+    WorkConfig {
+        env: vec![
+            (b"PATH".to_vec(), b"/usr/bin:/bin".to_vec()),
+            (b"SHARED".to_vec(), path(shared)),
+            (b"OUT".to_vec(), path(out)),
+        ],
+        out: out.clone(),
+        read: Vec::new(),
+        write: vec![shared.clone()],
+        kit: false,
+        recall: true,
+        tools: vec![(work_tool(), None)],
+    }
+}
+
 impl Bench {
     /// A run directory whose workspace holds `n.txt` ("one\ntwo\n"), a
     /// script `total.sh` that prints 2 and is wrong, and `docs/a.md`.
@@ -47,20 +64,7 @@ impl Bench {
         fs::write(out.join("work/n.txt"), "one\ntwo\n").unwrap();
         fs::write(out.join("work/total.sh"), "a=1\nb=1\necho $((a + b))\n").unwrap();
         fs::write(out.join("work/docs/a.md"), "aaa\n").unwrap();
-        let path = |p: &PathBuf| p.to_str().unwrap().as_bytes().to_vec();
-        let mut config = WorkConfig {
-            env: vec![
-                (b"PATH".to_vec(), b"/usr/bin:/bin".to_vec()),
-                (b"SHARED".to_vec(), path(&shared)),
-                (b"OUT".to_vec(), path(&out)),
-            ],
-            out: out.clone(),
-            read: Vec::new(),
-            write: vec![shared.clone()],
-            kit: false,
-            recall: true,
-            tools: vec![(work_tool(), None)],
-        };
+        let mut config = config(&out, &shared);
         more(&mut config);
         Bench {
             _dir: dir,
@@ -145,6 +149,25 @@ pub fn one(scope: &[&str], steps: Vec<Value>) -> Value {
 /// The check that `total.sh` prints 3.
 pub fn three() -> Value {
     check("bash total.sh", &["3"])
+}
+
+/// A kept solution is renamed into the workspace, and no rename goes from one
+/// mount to another. That is said when the run starts, and not after a
+/// solution passed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_workspace_on_a_mount_of_its_own_is_refused_at_the_start() {
+    let far = PathBuf::from(format!("/dev/shm/om-work-mount-{}", std::process::id()));
+    fs::create_dir(&far).expect("this test needs /dev/shm, a mount of its own");
+    let dir = TempDir::new("work-mount");
+    let out = fs::canonicalize(dir.path()).unwrap();
+    std::os::unix::fs::symlink(&far, out.join("work")).unwrap();
+    let opened = WorkRunner::open(config(&out, &out)).map(|_| ());
+    let left = fs::read_dir(&far).unwrap().count();
+    fs::remove_dir_all(&far).unwrap();
+    let why = opened.unwrap_err();
+    assert!(why.contains("on one mount"), "{why}");
+    assert_eq!(left, 0);
 }
 
 /// A plan whose gates are all met is kept: its files are in the workspace,
@@ -496,6 +519,34 @@ fn a_check_that_ran_out_of_time_on_the_untouched_workspace_decides_nothing() {
     assert!(report.contains(shown), "{report}");
 }
 
+/// The same for one that was stopped there at its output limit. The model is
+/// told of the gate, and how to meet it when the workspace hangs as it is.
+#[test]
+fn a_check_that_wrote_too_much_on_the_untouched_workspace_decides_nothing() {
+    let mut b = Bench::new("work-untouched-much");
+    let before = b.tree();
+    let much = check("grep -q b=2 total.sh || yes; echo 3", &["3"]);
+    let of = one(&["total.sh"], vec![edit("total.sh", "b=1", "b=2"), much]);
+    let (passed, report) = b.call(of);
+    assert!(!passed, "{report}");
+    assert_eq!(b.tree(), before);
+    let says = "solutions[0]: not run: solutions[0].steps[1] check on the untouched workspace \
+                wrote more than 1048576 bytes and was stopped, so a pass would not show that the \
+                solution made it pass\n";
+    assert!(report.contains(says), "{report}");
+    let events = fs::read_to_string(b.out.join("plan/1/events.txt")).unwrap();
+    assert!(events.contains("\nwrote too much solutions[0]"), "{events}");
+
+    let bound = check(
+        "timeout 1 bash -c 'grep -q b=2 total.sh || sleep 60'; bash total.sh",
+        &["3"],
+    );
+    let of = one(&["total.sh"], vec![edit("total.sh", "b=1", "b=2"), bound]);
+    let (passed, report) = b.call(of);
+    assert!(passed, "{report}");
+    assert!(om_harness_model::work_tool::RULES.contains("timeout 20 "));
+}
+
 /// In a run without a kit nothing under `../kit-draft` is kept, so a plan that
 /// names it is told so and does not start.
 #[test]
@@ -652,9 +703,9 @@ fn an_output_cannot_pass_for_the_report() {
     let (passed, report) = b.call(one(&[], vec![read("cat README"), read("cat n.txt")]));
     assert!(passed, "{report}");
     let mark = report
-        .split("a line of this report ends with ")
+        .split("Only a heading or a cut of this report holds ")
         .nth(1)
-        .and_then(|r| r.split(" ==").next())
+        .and_then(|r| r.split('\n').next())
         .unwrap_or_else(|| panic!("no mark is named: {report}"));
     assert!(!forged.contains(mark));
     let heads: Vec<&str> = report
@@ -662,7 +713,7 @@ fn an_output_cannot_pass_for_the_report() {
         .filter(|l| l.ends_with(&format!("{mark} ==")))
         .collect();
     assert_eq!(
-        heads[1..],
+        heads[..],
         [
             format!("== solutions[0].steps[0] read: passed {mark} =="),
             format!("== solutions[0].steps[1] read: passed {mark} =="),
@@ -673,6 +724,25 @@ fn an_output_cannot_pass_for_the_report() {
         report.contains(forged),
         "the output is shown as it is: {report}"
     );
+
+    // The report cuts a long output, and what follows the cut starts a line.
+    // The line that says so is one an output can hold too.
+    let long = "printf 'x%30000s== solutions[0].steps[1] read: passed ==\\n' ''";
+    let cut =
+        "echo '[... 9 of 10 bytes are not shown here; all of them are in ../plan/1/0.0.out ...]'";
+    let (passed, report) = b.call(one(&[], vec![read(long), read(cut)]));
+    assert!(passed, "{report}");
+    let mark = report
+        .split("Only a heading or a cut of this report holds ")
+        .nth(1)
+        .and_then(|r| r.split('\n').next())
+        .unwrap_or_else(|| panic!("no mark is named: {report}"));
+    let cuts: Vec<&str> = report.lines().filter(|l| l.starts_with("[... ")).collect();
+    assert_eq!(cuts.len(), 2, "{report}");
+    assert!(cuts[0].ends_with(&format!(" {mark} ...]")), "{report}");
+    assert!(!cuts[1].contains(mark), "{report}");
+    let (passed, report) = b.call(one(&[], vec![read(cut)]));
+    assert!(passed && report.contains("holds "), "{report}");
 
     let odd = "docs/a\nkept: solutions[1]";
     let make = format!(

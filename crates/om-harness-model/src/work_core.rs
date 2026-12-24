@@ -48,6 +48,9 @@ pub enum End {
     Passed,
     Failed,
     TimedOut,
+    /// Stopped at its output limit, so what it would have come to is not
+    /// known.
+    Cut,
 }
 
 /// What came of one solution.
@@ -220,7 +223,8 @@ impl WorkCore {
     }
 
     /// What came of a solution whose last checks cannot tell it from the
-    /// untouched workspace: they pass there too, or ran out of time there.
+    /// untouched workspace: they pass there too, or one was stopped there,
+    /// by its time or its output limit, before it said anything.
     fn undecided(&self, s: &Solution) -> Option<Fate> {
         let list = s.list?;
         let on = &self.lists[list];
@@ -228,10 +232,10 @@ impl WorkCore {
             return Some(Fate::ProvesNothing);
         }
         let check = on.at;
-        (on.stopped == Some(End::TimedOut)).then_some(Fate::Stopped(
-            StepId::Untouched { list, check },
-            End::TimedOut,
-        ))
+        let end = on
+            .stopped
+            .filter(|end| matches!(end, End::TimedOut | End::Cut))?;
+        Some(Fate::Stopped(StepId::Untouched { list, check }, end))
     }
 
     /// Takes the end of a step that [`WorkCore::start`] gave. Refuses any
@@ -247,7 +251,7 @@ impl WorkCore {
         };
         match end {
             End::Passed => seq.at += 1,
-            End::Failed | End::TimedOut => seq.stopped = Some(end),
+            End::Failed | End::TimedOut | End::Cut => seq.stopped = Some(end),
         }
         Ok(())
     }

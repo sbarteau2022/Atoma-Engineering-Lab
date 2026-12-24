@@ -36,7 +36,7 @@ A plan that changes files has 1 to 4 solutions to the same task, best first, and
 - change passes when it exits 0 and changes a file in scope. What it changes outside scope is dropped.
 - check passes when it exits 0 and prints every text of `expect`. It runs in a clean copy that holds only what the solution changed in scope, and must not change that. Let it print everything: a check whose output is cut by a last tail, head or grep is refused. A report shows the start and the end of a long output, and ../plan/N/S.T.out holds all of it (plan N, solution S, step T).
 A check that ran before on the same files is not run again: the report gives that result and names its run. To run it once more, change its script.
-In a plan that changes files, a solution ends with a check. The checks after its last edit or change are also run on the workspace as it is now, and must not all pass there: a check that passes without the change proves nothing.
+In a plan that changes files, a solution ends with a check. The checks after its last edit or change are also run on the workspace as it is now, and must not all pass there: a check that passes without the change proves nothing. Nor does one that runs out of time or over its output limit there, so give a check that may hang there a time of its own, as in timeout 20 ./run.sh.
 Scripts run under bash -o pipefail from the workspace. They can read the system's programs and libraries, and write only their own copy and $TMPDIR.
 The arguments are JSON. Inside a string, JSON writes a backslash as \\\\ and a double quote as \\\"; a call whose JSON breaks there does not run.";
 
