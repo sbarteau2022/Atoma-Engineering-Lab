@@ -120,17 +120,132 @@ struct Reply {
 struct Lane<'a> {
     store: &'a Store,
     files: &'a [Vec<u32>],
+    /// How the store is read (the card's rule is freq).
+    rule: Rule,
+    /// What earlier drafts got right and wrong, where the run keeps one.
+    ledger: Option<&'a std::cell::RefCell<Ledger>>,
+}
+
+/// Context lengths a ledger entry is kept under, longest first.
+const LEDGER_KEYS: [usize; 2] = [8, 3];
+
+/// The outcome ledger of a run: for a context tail and a token drafted after
+/// it, how often verification accepted the token and how often it refused it;
+/// and, at each refusal, the token that was right (counted as accepted).
+/// A drafted token with more refusals than acceptances under the longest tail
+/// that has seen it is withdrawn, and the tail's best-attested token, when it
+/// has more acceptances than refusals, is drafted in its place.
+#[derive(Default)]
+struct Ledger {
+    seen: std::collections::HashMap<Vec<u32>, Vec<(u32, u32, u32)>>,
+    vetoes: u64,
+    corrections: u64,
+}
+enum Judged {
+    Keep,
+    Veto(Option<u32>),
+}
+impl Ledger {
+    fn note(&mut self, ctx: &[u32], tok: u32, ok: bool) {
+        for k in LEDGER_KEYS {
+            if ctx.len() < k {
+                continue;
+            }
+            let row = self.seen.entry(ctx[ctx.len() - k..].to_vec()).or_default();
+            let at = match row.iter().position(|e| e.0 == tok) {
+                Some(at) => at,
+                None => {
+                    row.push((tok, 0, 0));
+                    row.len() - 1
+                }
+            };
+            if ok {
+                row[at].1 += 1;
+            } else {
+                row[at].2 += 1;
+            }
+        }
+    }
+    /// The best-attested token after `ctx`: most acceptances over refusals,
+    /// under the longest tail that has one.
+    fn best(&self, ctx: &[u32]) -> Option<u32> {
+        for k in LEDGER_KEYS {
+            if ctx.len() < k {
+                continue;
+            }
+            if let Some(row) = self.seen.get(&ctx[ctx.len() - k..]) {
+                let top = row
+                    .iter()
+                    .filter(|e| e.1 > e.2)
+                    .max_by_key(|e| (e.1 - e.2, std::cmp::Reverse(e.0)));
+                if let Some(e) = top {
+                    return Some(e.0);
+                }
+            }
+        }
+        None
+    }
+    fn judge(&self, ctx: &[u32], tok: u32) -> Judged {
+        for k in LEDGER_KEYS {
+            if ctx.len() < k {
+                continue;
+            }
+            let Some(row) = self.seen.get(&ctx[ctx.len() - k..]) else {
+                continue;
+            };
+            if let Some(e) = row.iter().find(|e| e.0 == tok) {
+                if e.2 > e.1 {
+                    let other = row
+                        .iter()
+                        .filter(|o| o.0 != tok && o.1 > o.2)
+                        .max_by_key(|o| (o.1 - o.2, std::cmp::Reverse(o.0)))
+                        .map(|o| o.0);
+                    return Judged::Veto(other);
+                }
+                return Judged::Keep;
+            }
+        }
+        Judged::Keep
+    }
 }
 
 /// What the drafter proposes at `p`, and the options that fit it.
 fn proposal(lane: &Lane, r: &Reply, p: usize) -> Vec<u32> {
-    match lane.store.read(&lane.files[r.file][..p], Rule::Freq, None) {
+    let text = &lane.files[r.file];
+    let mut tokens = match lane.store.read(&text[..p], lane.rule, None) {
         Verdict::Recall { mut tokens, .. } => {
             tokens.truncate(usize::from(MAX_DRAFTS));
             tokens
         }
         Verdict::Hold | Verdict::Miss => Vec::new(),
+    };
+    let Some(ledger) = lane.ledger else {
+        return tokens;
+    };
+    let mut ledger = ledger.borrow_mut();
+    let mut ctx: Vec<u32> = text[p.saturating_sub(LEDGER_KEYS[0])..p].to_vec();
+    if tokens.is_empty() {
+        if let Some(c) = ledger.best(&ctx) {
+            ledger.corrections += 1;
+            tokens.push(c);
+        }
+        return tokens;
     }
+    for at in 0..tokens.len() {
+        match ledger.judge(&ctx, tokens[at]) {
+            Judged::Keep => ctx.push(tokens[at]),
+            Judged::Veto(other) => {
+                ledger.vetoes += 1;
+                tokens.truncate(at);
+                if let Some(c) = other {
+                    ledger.corrections += 1;
+                    tokens.push(c);
+                }
+                break;
+            }
+        }
+    }
+    tokens
 }
 
 fn accepted(lane: &Lane, r: &Reply, p: usize, draft: &[u32]) -> usize {
@@ -332,10 +447,14 @@ struct Minter {
     minted_tokens: usize,
     minted_spans: usize,
     rebuilds: usize,
+    rule: Rule,
+    ledger: Option<std::cell::RefCell<Ledger>>,
 }
 impl Minter {
     fn new(mode: Mint, home: &[Vec<u32>]) -> Minter {
         Minter {
+            rule: Rule::Freq,
+            ledger: None,
             mode,
             streams: home.to_vec(),
             store: Store::build(CARD_PARAMS, home).expect("store"),
@@ -363,6 +482,8 @@ struct RegRun {
     diag: Diag,
     /// Cost of each reply, hundredths of a step.
     costs: Vec<u64>,
+    /// Failures and repeated failures so far, after each reply.
+    fails: Vec<(u64, u64)>,
     learned: BTreeMap<ProposerKey, KeyLearning>,
     acting: BTreeMap<u8, Candidate>,
     replays: bool,
@@ -403,6 +524,7 @@ fn regulator_run_mint(
         std::cell::RefCell::new(Regulator::with_learning(policy, learning, seed).expect("seed"));
     let log = std::cell::RefCell::new(RegulatorLog::new(policy));
     let mut costs = Vec::with_capacity(replies.len());
+    let mut fails = Vec::with_capacity(replies.len());
     for (i, r) in replies.iter().enumerate() {
         let (seq, k) = (SeqId(i as u64), key(r.key));
         let receipt = reg.borrow_mut().admit(seq, &[k]).expect("admit");
@@ -416,6 +538,8 @@ fn regulator_run_mint(
                 minted_lane = Lane {
                     store: &m.store,
                     files: lanes[&r.key].files,
+                    rule: m.rule,
+                    ledger: m.ledger.as_ref(),
                 };
                 &minted_lane
             }
@@ -523,6 +647,21 @@ fn regulator_run_mint(
                 taken
             },
             |at, len, n, wrong| {
+                if let Some(ledger) = lane.ledger {
+                    let text = &lanes[&r.key].files[r.file];
+                    let mut ledger = ledger.borrow_mut();
+                    let tail = |q: usize| &text[q.saturating_sub(LEDGER_KEYS[0])..q];
+                    for j in 0..usize::from(n) {
+                        ledger.note(tail(at + j), text[at + j], true);
+                    }
+                    let q = at + usize::from(n);
+                    if let Some(w) = wrong {
+                        ledger.note(tail(q), w, false);
+                        if q < r.start + r.len {
+                            ledger.note(tail(q), text[q], true);
+                        }
+                    }
+                }
                 if n < len && at + usize::from(n) < r.start + r.len {
                     let q = at + usize::from(n);
                     misses.borrow_mut().push(q);
@@ -586,12 +725,15 @@ fn regulator_run_mint(
         let receipt = reg.borrow_mut().release(seq).expect("release");
         log.borrow_mut().append(receipt).expect("log");
         costs.push(cost);
+        let d = diag.borrow();
+        fails.push((d.failures, d.repeat_failures));
     }
     let reg = reg.into_inner();
     let replays = replay_with(&log.into_inner(), learning, seed).expect("replay") == reg;
     RegRun {
         diag: diag.into_inner(),
         costs,
+        fails,
         learned: reg.learned().clone(),
         acting: lanes.keys().map(|k| (*k, reg.acting(key(*k)))).collect(),
         replays,
@@ -856,6 +998,8 @@ fn main() -> ExitCode {
                     Lane {
                         store: &mixed_store,
                         files: &mixed_files,
+                        rule: Rule::Freq,
+                        ledger: None,
                     },
                 );
             } else {
@@ -864,6 +1008,8 @@ fn main() -> ExitCode {
                     Lane {
                         store: &stores[lane_no - 1],
                         files: &held[lane_no - 1],
+                        rule: Rule::Freq,
+                        ledger: None,
                     },
                 );
             }
@@ -1129,9 +1275,16 @@ fn main() -> ExitCode {
                 // been through, so it shows whether what was learned is used again.
                 let twice: Vec<Reply> = test.iter().chain(test.iter()).copied().collect();
                 let n = test.len();
-                let run = |mode: Option<Mint>, learning: Learning, pick: Pick| match mode {
+                let run = |mode: Option<Mint>,
+                           rule: Rule,
+                           ledger: bool,
+                           learning: Learning,
+                           pick: Pick| match mode {
                     Some(mode) => {
-                        let m = std::cell::RefCell::new(Minter::new(mode, home));
+                        let mut minter = Minter::new(mode, home);
+                        minter.rule = rule;
+                        minter.ledger = ledger.then(Default::default);
+                        let m = std::cell::RefCell::new(minter);
                         let r = regulator_run_mint(
                             &lanes,
                             &twice,
@@ -1150,37 +1303,53 @@ fn main() -> ExitCode {
                     ),
                 };
                 let v = Pick::Voi { k_from_leak: true };
+                let (wh, sel) = (Learning::Withheld, Learning::Select);
+                // W0, V0: the frozen store. A: every verified reply is minted. M: only
+                // around failures. T: the toroidal read (every candidate votes with its
+                // score). L: with the outcome ledger (vetoes and corrections).
                 let arms = [
-                    ("W0", run(None, Learning::Withheld, Pick::Regulator)),
-                    ("V0", run(None, Learning::Select, v)),
+                    ("W0", run(None, Rule::Freq, false, wh, Pick::Regulator)),
+                    ("V0", run(None, Rule::Freq, false, sel, v)),
+                    ("VA", run(Some(Mint::All), Rule::Freq, false, sel, v)),
+                    ("VM", run(Some(Mint::Misses), Rule::Freq, false, sel, v)),
+                    ("VAT", run(Some(Mint::All), Rule::Torus, false, sel, v)),
+                    ("VAL", run(Some(Mint::All), Rule::Freq, true, sel, v)),
+                    ("VML", run(Some(Mint::Misses), Rule::Freq, true, sel, v)),
                     (
-                        "WA",
-                        run(Some(Mint::All), Learning::Withheld, Pick::Regulator),
+                        "WML",
+                        run(Some(Mint::Misses), Rule::Freq, true, wh, Pick::Regulator),
                     ),
-                    ("VA", run(Some(Mint::All), Learning::Select, v)),
-                    (
-                        "WM",
-                        run(Some(Mint::Misses), Learning::Withheld, Pick::Regulator),
-                    ),
-                    ("VM", run(Some(Mint::Misses), Learning::Select, v)),
                 ];
                 let half = n / 2;
                 for (arm, (r, m)) in &arms {
                     let d = &r.diag;
                     let drafts = d.explore + d.exploit;
+                    let (f1, r1) = r.fails[n - 1];
+                    let (f2, r2) = (d.failures - f1, d.repeat_failures - r1);
+                    let pct = |a: u64, b: u64| {
+                        if b > 0 {
+                            100.0 * a as f64 / b as f64
+                        } else {
+                            0.0
+                        }
+                    };
                     println!(
-                        "  MINT {arm} pass1 {:.4} (early {:.4} late {:.4}) pass2 {:.4} drafts {} first-token-accept {:.3} failures {} repeated {} ({:.1}%)",
+                        "  MINT {arm} pass1 {:.4} (early {:.4} late {:.4}) pass2 {:.4} drafts {} first-token-accept {:.3} failures pass1 {} repeated {} ({:.1}%) pass2 {} repeated {} ({:.1}%)",
                         per_token(&r.costs[..n], test), per_token(&r.costs[..half], &test[..half]),
                         per_token(&r.costs[half..n], &test[half..]), per_token(&r.costs[n..], test),
                         drafts, if drafts > 0 { d.first_ok as f64 / drafts as f64 } else { 0.0 },
-                        d.failures, d.repeat_failures,
-                        if d.failures > 0 { 100.0 * d.repeat_failures as f64 / d.failures as f64 } else { 0.0 }
+                        f1, r1, pct(r1, f1), f2, r2, pct(r2, f2)
                     );
                     if let Some(m) = m {
-                        println!(
-                            "  MINT {arm} minted tokens {} spans {} rebuilds {}",
-                            m.minted_tokens, m.minted_spans, m.rebuilds
-                        );
+                        let (vetoes, corrections) = m
+                            .ledger
+                            .as_ref()
+                            .map(|l| {
+                                let l = l.borrow();
+                                (l.vetoes, l.corrections)
+                            })
+                            .unwrap_or((0, 0));
+                        println!("  MINT {arm} minted tokens {} spans {} rebuilds {} vetoes {} corrections {}", m.minted_tokens, m.minted_spans, m.rebuilds, vetoes, corrections);
                     }
                 }
                 let cost = |name: &str| {
@@ -1193,14 +1362,15 @@ fn main() -> ExitCode {
                         .costs
                 };
                 for (x, y) in [
-                    ("WA", "W0"),
                     ("VA", "V0"),
-                    ("WM", "W0"),
                     ("VM", "V0"),
-                    ("VA", "WA"),
-                    ("VM", "WM"),
-                    ("WM", "WA"),
                     ("VM", "VA"),
+                    ("VAT", "VA"),
+                    ("VAL", "VA"),
+                    ("VML", "VM"),
+                    ("VML", "VA"),
+                    ("WML", "VML"),
+                    ("WML", "W0"),
                 ] {
                     let (a, bb) = (cost(x), cost(y));
                     let (p, lo, hi) = change(&a[..n], &bb[..n]);

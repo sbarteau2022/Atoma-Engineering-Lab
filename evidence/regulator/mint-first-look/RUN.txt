@@ -11,3 +11,11 @@ MINT lines, per cell, over TWO passes of TEST in order (pass 2 meets text the ru
 What the store does NOT record: the rejected token, or why it was wrong. Recall is the card's rule freq (one most frequent continuation).
 The V arms choose in f64 outside regulator.decide; observe, release and replay are the regulator's. Every arm's log replays (MINT replay lines).
 Not run twice; a second run for byte identity is owed before any of this is cited as a result.
+
+mint-ledger-partial.out (2026-12-24 05:20Z to 07:12Z, same command, runner of the commit that adds this file): PARTIAL, 5 of 8 cells
+(MIXED, CODE, PROSE, JSONL at 32 tokens and MIXED at 128); the run was stopped by the container's two-hour limit on a background command.
+Arms: W0, V0 frozen; VA mint all; VM mint around failures; VAT = VA read with Rule::Torus (every candidate votes with its score);
+VAL, VML, WML = with the outcome ledger (per context tail of 8 then 3 tokens, accepted and refused counts per drafted token; a token
+refused more than accepted is withdrawn and the tail's best-attested token drafted in its place). Failures are split by pass.
+Read: the ledger lowers repeated failures on new text and does not lower cost (pass 2: +1.5 to +3.7 % against VA);
+the toroidal read is 0.3 to 0.9 % cheaper on new code and 20 to 29 % dearer on text seen once.
