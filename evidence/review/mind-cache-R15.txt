@@ -1,4 +1,4 @@
-Two independent reviews of commit cf964eb9 (the om-mind job's cache: one key, saved by a run that builds everything; Result 8 corrected), 2026-12-24
+Three independent reviews of the om-mind job's cache and of Result 8, 2026-12-24: two of commit cf964eb9 (one key, saved by a run that builds everything), one of commit 90e71362 (saved on main only)
 
 What was reviewed: the commit of pull request 224 as first pushed, cf964eb9 (.github/workflows/gate.yml,
 scripts/ci/scope.py and step_times.py with their tests, ONE_MIND.md §3.3.1 Result 8, the four files of
@@ -12,10 +12,14 @@ Result: no blocker; 21 findings (8 to fix, 9 of wording, 4 notes). The author ch
 action's source and the repository before acting; all 21 held. Four points changed the design (the week rule,
 which both reviews found, F1 and A1; A2; A3; A4), and the commit that brings this file replaces the reviewed rule: the cache is saved only on main, a run on
 main without an exact hit builds everything, the key and the copy's path take one value, and file times are renewed
-before the save. That later form has not been reviewed by a second agent at the time of writing.
+before the save. That form was pushed as commit 90e71362 and read by a third agent with no part in the work (part 5: no
+blocker, 9 findings). Its first finding took the renewed file times out again, so the step that part 3 replays under
+R3 and R4 is not in the workflow. The commit that did this only removes that step from what the third agent read; it was
+not itself read by another agent at the time of writing.
 Part 1 is the two reports as they were handed back (paths under the session's scratch directory are shortened to
 <scratch> and <session>), part 2 what was done about each finding, part 3 the author's replay of the new steps,
-part 4 the edits of the rules in the two scripts and what the tests make of them.
+part 4 the edits of the rules in the two scripts and what the tests make of them, part 5 the third review and what was
+done about it.
 
 1. The reports
 
@@ -861,3 +865,117 @@ part 4 the edits of the rules in the two scripts and what the tests make of them
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         for line in pool.map(one, JOBS):
             print(line, flush=True)
+
+5. The third review: commit 90e71362
+
+  5a. The report as it was handed back (paths under the session's scratch directory are shortened to <scratch>)
+
+    REVIEW OF 90e71362, job `mind` in .github/workflows/gate.yml and ONE_MIND.md §3.3.1 Result 8 (lines 618, 622, 624)
+
+    No blocker found. Three should-fix, two wording, four notes. The step "Give what the cache will hold one file time" had not yet run on GitHub when I stopped: run 51588364939 (pull_request, head 90e71362) was at step 9 of the mind job at 13:05Z, step 12 pending.
+
+    FINDINGS, most serious first
+
+    R1-growth [should-fix]. gate.yml lines 508-520 (the one-file-time step); ONE_MIND.md line 618, "What it costs: ... an older version of a package now stays in the cache".
+    Claim: the step turns off the only expiry the action has inside `target`, and the cost sentence understates what is then kept. What stays is every old-hash copy of every package downstream of a change, not "an older version of a package". No number or kill line watches the cache's size.
+    Evidence:
+    - The action keeps entries by package name with the hash stripped (src_cleanup.ts:65 `keepPkg`, :283 "strip the trailing hash"). The only other removal is the one-week test on a non-exact restore (src_cleanup.ts:266, called from src_restore.ts:54). The new step renews that time at every save.
+    - The saved logs show the size of one such event. Main run 51511570185 restored 1535 MB by the restore key (`Cache Size: ~1535 MB (1609636816 B)`), ran all five cargo steps, and saved 2,159,958,228 B (`Sent 2159958228 of 2159958228`).
+    - The cache it restored had been built from nothing by a five-step run (51507605242, "No cache found", saved 1535 MB). A later five-step build from nothing saved 1537 MB (51549645290, 1,611,960,438 B). So about 0.52 GB of the 2.16 GB was already leftover after one change.
+    - That change was the merge of pull request 217 (8e096daf..41e66b45). `git diff` of Cargo.lock between the two shows no registry package changed version, only workspace members' dependency lists. The run's log shows `sha2 v0.10.9`, `sha2 v0.11.3`, `pbkdf2`, `scrypt`, `surrealkv`, `revision` and the 20 `surrealdb*` packages rebuilt.
+    - Three pull request runs show the same step from 1535 to 2056 MB (51502172023, 51512139846) or 864 to 1020 MB (51513609276).
+    - Result 8's own "om-mind 2.2 GB" (run 51544671974) is this grown cache; a whole cache built from nothing is 1.6 GB.
+    Consequence: each chain-rehashing change on main adds about 0.5 GB that now lasts until a new stable Rust. Restore time scales with size (the text's own 38 to 83 s at 2.2 GB against 17 and 31 s at 0.9 GB), and the repository's 10 GB is shared with four other jobs.
+    Smallest fix: correct the cost sentence with the measured step (1.61 to 2.16 GB for one manifest change). Add a number with a kill line on the `Cache Size` line of main's cache, for example over 3 GB. Give it a mechanical reset: on a main run without an exact hit, remove `target` before the first cargo step when it is over the limit.
+
+    R2-number-5-anchor [should-fix]. ONE_MIND.md line 622, number (5): "more than eight days after main's first save and less than seven days after main's latest one".
+    Claim: the kill line can fail to fire without the one file time having been tested. The step only matters for artifacts compiled more than seven days before the restore. "Main's first save" is that compile time only if every later save on main carried the same chain artifacts forward.
+    Evidence:
+    - Main's cache was gone twice in one day (main-51507605242 at 04:17Z and main-51549645290 at 08:53Z, both "No cache found"). After either, the chain in the next saved cache is compiled at that later time.
+    - A new stable Rust does the same (the restore key carries the Rust version, src_config.ts `restoreKey`).
+    - A re-hash such as R1's compiles the chain again under new names.
+    In each case the three runs show no `Checking surrealdb-core` whether or not the step works.
+    Smallest fix: anchor (5) on the last run on main whose log shows `Compiling surrealdb-core`, not on the first save. Have the step print the oldest file time under `target/debug/deps` before it renews, so each saved cache's log states the age the test needs.
+
+    R3-kill-lines-other-causes [should-fix]. ONE_MIND.md line 622, numbers (4) and (5).
+    Claim: both kill lines can fire for a cause other than the two the text draws conclusions from, and (4) then orders a revert.
+    - (4) leaves out only "a run whose own change alters a package of the chain in the lock". A run also legitimately shows `Checking surrealdb-core` after a restore-key restore in two other cases. One is a manifest change that alters features with no version change (R1's event is exactly this, on main). The other is main's lock or manifests having changed the chain since main's last save, with main's run of the job still going or failed (Result 8 itself says "a run that fails saves nothing"). By the text, "restored a cache and checked the chain all the same" means the copy failed and everything is reverted.
+    - (5) says "with no change of the chain in the lock since that save". Every restore-key run differs from the cache in lock or manifest by definition, and a feature change is not a lock change.
+    - A point release of Rust inside the window of (4) gives "No cache found", which the text reads as "main's cache does not stay".
+    Smallest fix: judge "the copy failed" by `Checking geo v0.32.0` after a restore with an unchanged geo tree. Leave out, and name, any run whose lock or manifests differ from the restored cache's in a way that reaches the chain. Read the restore key on a "No cache found" line before calling the cache gone.
+
+    R4-who-restores-by-the-restore-key [wording]. ONE_MIND.md line 618, last three sentences of the costs; also "Nothing in these rules waits for the nightly run".
+    Claim: "Such a run is a pull request that changes the lock or a manifest" and "which takes a week with no change of the lock or of a manifest there" are not what the YAML and the action do.
+    Evidence:
+    - The key hashes every member's manifest and every registry package of the lock (src_config.ts:170-240).
+    - The job runs on main only when the scope selects it (gate.yml line 402 `if:`). A member's manifest change touches that crate and its direct dependents only (scope.py, `owner` branch).
+    - So a merge that changes, say, another crate's manifest moves main's key without running the job there. Until main's next run of the job, every pull request run and main's own next run restore by the restore key.
+    - That next run on main may be the nightly, so for this case the rules do wait for it.
+    - Main also saves only on a non-exact restore (src_save.ts:25), so the nightly with an exact hit renews nothing.
+    Fix: say that restore-key runs are any run whose lock or manifests differ from main's last save, including after an unrelated change on main, and that main's next run of the job can be the nightly then.
+
+    R5-number-1-on-a-full-run [wording]. ONE_MIND.md line 624: "(1) and (2) are read on main after the merge ... a run of the gate by hand".
+    Claim: on a full run the step of (1) is the third cargo command and finds workspace crates already checked, so "under 60 s, kill over 90 s" is an easier test there than on a scoped harness run, where it is the first.
+    Evidence: main-51511570185 checks `om-ir` in the om-mind clippy step (log line 421) and not again in the harness-model step.
+    Fix: say (1) is read on the hand run for the `Checking surrealdb-core` half only, and its seconds on the scoped runs of (4).
+
+    R6-one-time-makes-a-stale-leftover-fresh [note]. gate.yml lines 511-513: "Cargo calls an artifact stale when something it was built from is newer than it, and here nothing is".
+    Claim: true after the step, but the step also erases staleness that existed before it, for any unit the run's five commands did not check.
+    Evidence, my experiment (tree at <scratch>/exp1, cargo 1.97.0): path crates d (build script with rerun-if-changed), u (depends on d), w1, w2.
+    - Build all; change d's input; build only w1, so d is rebuilt and u is not in the graph.
+    - Control without the step: `Dirty u ...: the dependency d was rebuilt`, w2 prints 2.
+    - With the workflow's step, then w2's artifacts removed as the action removes workspace crates: `Fresh d`, `Fresh u`, then `error[E0460]: found possibly newer version of crate d which u depends on`, exit 101.
+    Reach in this job: low. A saving run runs all five commands, so every unit of the current lock is checked. Only leftovers of an earlier lock or feature set (the ones R1 keeps) are unchecked. It needs one of their dependencies rebuilt under the same hash in a saving run, then a return to that lock. The failure is a compile error, not a wrong binary, and it would last as long as that cache is restored. R1's reset bounds it; otherwise add a sentence to the comment.
+
+    R7-restore-error-saves-nothing [note]. If the restore step throws, `cache-hit` is "false" (src_restore.ts:67-70) and the state is not saved, so on main the whole job runs and the post step prints "Cache up-to-date." and saves nothing (src_save.ts:25, `isCacheUpToDate`). No change needed; a reader of main's log should know that line can mean this.
+
+    R8-key-does-not-name-the-commands [note]. "Every cache that is saved is whole" holds for the job's commands at the time of the save. An edit of a cargo command or feature list in the job with no lock or manifest change keeps the exact hit, and exact hits never save.
+
+    R9-out-of-scope-tests-on-main [note]. Lines 482-505: on main without an exact hit the tests of om-mind and om-hosted run whatever the scope. A failure there fails main's run and nothing is saved (action.yml:74 `post-if: success() ...`). The costs give the time ("runs the whole job") and "a run that fails saves nothing", but not that a push can go red on a test its scope did not select.
+
+    CHECKED AND FOUND SOUND
+
+    - YAML parses; the job is as the author describes it in all four points (parsed with PyYAML; lines 436-444, 482-505, 519-520).
+    - `github.ref`: push to main, schedule and workflow_dispatch on main give refs/heads/main; a pull request gives refs/pull/N/merge; dispatch on another branch gives its own ref. So only main saves, and the main-only clause cannot be true on a pull request.
+    - The four conditions are `scope || (main && not hit)`, so they only add runs and cannot skip a step a scoped run needed.
+    - `cache-hit` is "true" only on an exact key match (src_restore.ts:44-60); "false" on a restore-key match, no cache, feature unavailable, or an exception.
+    - New key namespace: the tree hash (c5212d3c...) differs from cf964eb9's hashFiles value (8205f264..., log of 51575126945), so no earlier partial cache can match the key or the restore key.
+    - Job-level `GEO_SRC` does not enter the key's environment hash (prefixes CARGO, CC, CFLAGS, CXX, CMAKE, RUST).
+    - Equal times are fresh in Cargo: fingerprint_mod.rs:1329 `dep_mtime > max_mtime` and :2186 `path_mtime <= reference_mtime`. Registry sources here carry the archive's time (2006-07-24), so nothing from the registry is newer than the one time; the geo copy is 2020.
+    - The step on a large tree with symlinks: 120,006 entries in 0.46 s, exit 0, one distinct time; a dangling link and a link out of the tree are handled, and the target of the outside link is not touched (<scratch>/exp2).
+    - The step can fail only if `target` is missing (the unconditional harness-model step makes it) or a file vanishes mid-run; no saved log has a "Terminate orphan process" line.
+    - Cache life cases 1, 2, 3, 5 and 6 match Result 8's text, apart from R1 and R4: first main push is full (a workflow edit selects everything) and saves; a no-manifest pull request gets an exact hit and saves nothing; a chain lock change rebuilds in each pull request run and selects the job on main; a quiet week then drops everything at the first restore-key run; overlapping main runs each build everything and the second save is refused without failing the job (this last from memory of the cache library, not from saved source).
+    - Counts in line 618 against the logs: 18 exact, 14 restore-key, 2 none; 16 saves, 12 by five-step runs; 13 lock hashes; gone at 04:17Z (39 min after the save) and 08:53Z (29 min after the hit); run 51356053526 is a schedule run created 14:27:48Z.
+    - "Measured so far": 286, 536, 265 s for run 51575126945 match its log.
+    - Part 3 of evidence/review/mind-cache-R15.txt matches the sentences that quote it (274, 7,175, 445 and 428, 239).
+    - scripts/ci: both test files pass (8 and 35 tests). The `in progress` rule sets `going` before the skip, so a queued job with no times counts. Jobs GitHub has not created yet are not in the listing, but they are created in the same second their `needs` end (run 51588364939), so I found no practical gap. The commit adds no line with the forbidden word.
+
+    COULD NOT CHECK
+
+    - The one-file-time step and the restore and cleanup on GitHub's runner: the commit's run had not reached it, and no pull request run can save.
+    - GitHub's eviction order and whether a restore counts as use: the caches endpoints are refused and the docs are unreachable.
+    - The cache library's behaviour on a failed or oversize save (the 10 GB per-cache refusal): its source is not among the saved files.
+    - "302 of the 605 packages" and "10 of the 64 commits": not recounted.
+    - Whether `target` holds symlinks in this job, and how long step (1) takes for the workspace's own crates alone: both need a workspace build, which the rules forbid.
+    - The findings of the two earlier reviews were not re-derived.
+
+    Nothing was edited, committed, pushed or commented; all scratch is under <scratch>. I read no memory and have nothing for it.
+
+  5b. What was done about each finding
+
+    R1-growth: Holds (the three sizes read again from the logs, evidence/ci/mind-cache-measured-2026-12-24.txt, section 4).
+    The reviewer's fix was to keep the step and add a reset. The step is removed instead: the weekly drop it switched
+    off is the reset, and the rule that main builds everything already repairs what the drop takes. Number (5) is now the
+    size of main's cache, with a kill line at 3 GB and what follows then.
+    R2-number-5-anchor: Holds. The number tested the step that is gone, and went with it.
+    R3-kill-lines-other-causes: Holds. Number (4) is split: whether main's cache stays, judged by the restore line and the
+    key it prints, and whether the copy does what it should, judged by `Checking geo v0.32.0` with nothing under geo built
+    before it.
+    R4-who-restores-by-the-restore-key: Holds. The costs name both kinds of run, and the case in which main's next run of
+    the job is the nightly one.
+    R5-number-1-on-a-full-run: Holds as a matter of order, and is answered by measurement: 5 to 10 s in full runs with an
+    exact hit, 10 s in the one scoped run with one (51585152082, where it is the job's first Cargo command).
+    R6-one-time-makes-a-stale-leftover-fresh: Gone with the step.
+    R7-restore-error-saves-nothing: No change, as the finding says.
+    R8-key-does-not-name-the-commands: Named in the costs.
+    R9-out-of-scope-tests-on-main: Named in the costs.

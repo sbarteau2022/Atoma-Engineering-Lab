@@ -431,7 +431,10 @@ jobs:
       # cache holds what the run that saved it built: a run on main that does not restore by the
       # exact key therefore builds everything the job can build (the `cache-hit` conditions of the
       # steps below), and what it saves is whole. One key and not one for each set of steps: a key
-      # has no fallback to another (ONE_MIND §3.3.1, Result 8). The key names the tree of the
+      # has no fallback to another (ONE_MIND §3.3.1, Result 8). On a restore that is not an exact
+      # hit the action first drops what was compiled more than a week before. That is left as it is:
+      # nothing else takes a package's old builds out of the cache, and on main the run that meets
+      # the drop builds what is gone and saves it. The key names the tree of the
       # patched geo because the lock's hash does not see it (geo 0.32.0 has neither a source nor a
       # checksum there): a change to it changes the copy's path below, every fingerprint of the
       # chain with it, and an exact hit would then build the chain again in every run and never
@@ -504,20 +507,6 @@ jobs:
       - name: Test om-hosted with tls and edge
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo test -p om-hosted --features tls,edge
-
-      # On a restore that is not an exact hit the cache action first drops every artifact whose
-      # file time is more than a week old, and neither Cargo nor a save renews that time: one
-      # week after the chain was last compiled, each run that restores by the restore key would
-      # compile it again. So everything under target is given one time, the same for all, before
-      # the action saves: Cargo calls an artifact stale when something it was built from is newer
-      # than it, and here nothing is. Only a run on main saves, so only there does this last; it
-      # runs in every run so that a pull request that changes it shows whether it works. A new
-      # stable Rust starts the cache from nothing, so what this keeps of an older version of a
-      # package is kept for six weeks at most. The week's edge is moved, not removed: if main
-      # saves nothing for seven days, such a restore drops the whole cache (ONE_MIND §3.3.1,
-      # Result 8, the costs).
-      - name: Give what the cache will hold one file time
-        run: find target -depth -exec touch -h -d "@$(date +%s)" {} +
 
   # The C-family unit facts of om-code (tree-sitter and its C++ grammar, four
   # packages, two of them compiled with a C compiler) sit behind the
