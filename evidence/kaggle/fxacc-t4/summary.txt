@@ -1,0 +1,14 @@
+KAGGLE-0 step 1, ref claude/project-thread-lqvyhg, commit 3699a614e7b16de897168803ffd4083555d8817a7a812f9bd502dbdb5c6e739e
+0-machine	exit 0	1 s
+1-rust	exit 0	14 s
+1-mlx	exit 0	158 s
+2-clone	exit 0	10 s
+2-weights-8bit	exit 0	5 s
+2-weights-4bit	exit 0	9 s
+4-mlx-lm	exit 0	98 s
+4-ours-8bit	exit 0	0 s
+4-ref-8bit	exit 0	400 s
+4-judge-8bit	exit 0	0 s
+4-ours-4bit	exit 0	0 s
+4-ref-4bit	exit 0	364 s
+4-judge-4bit	exit 0	0 s

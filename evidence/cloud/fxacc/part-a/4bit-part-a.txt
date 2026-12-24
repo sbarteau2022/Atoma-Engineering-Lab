@@ -1,0 +1,8 @@
+PR-FX-ACC-1 part A, 4bit: 18 layers, 288 heads
+worst state error 1.099e-08 (layer 4bit-layer-22 head 14, position 1024)
+largest extrapolated error at 32,768: 3.684e-08 (layer 4bit-layer-00 head 8, slope 0.67209)
+e4096 over heads: median 2.16e-09, max 8.151e-09
+monotone heads: 0 of 288
+worst gated-output error 2.675e-07 (layer 4bit-layer-16)
+census: largest stalled fraction 6.104e-05 (layer 4bit-layer-00 head 8), largest stalled share 7.865e-10 (layer 4bit-layer-00 head 8); prediction share < 1e-9: holds
+verdict PASS

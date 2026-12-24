@@ -75,8 +75,9 @@ struct FxGdnMlxOut {
 
 namespace fx_gdn_detail {
 
-inline std::string header() {
-    return std::string(rtfx_metal_header()) + rtfxo_metal_header() + rtfxg_metal_header() +
+// The header for Metal, or for CUDA behind rt::kCudaMetalShim (only the FX-0 prelude differs).
+inline std::string header(bool cuda = false) {
+    return std::string(cuda ? rtfx_cuda_header() : rtfx_metal_header()) + rtfxo_metal_header() + rtfxg_metal_header() +
            "#define RTFX_BAD (-2147483647 - 1)\n";
 }
 inline const char* conv_body() { return RTFXK_GDN_CONV(RTFX_EMIT_TEXT); }
@@ -146,7 +147,7 @@ public:
         });
     }
     void eval_gpu(const std::vector<mlx::core::array>&, std::vector<mlx::core::array>&) override {
-        throw std::logic_error("rt fx gdn: FxGdnCpu is built only on a CPU stream (a GPU stream takes the Metal kernels)");
+        throw std::logic_error("rt fx gdn: FxGdnCpu is built only on a CPU stream (a GPU stream takes the GPU kernels)");
     }
     const char* name() const override { return "RtFxGdn"; }
     bool is_equivalent(const mlx::core::Primitive& other) const override {
@@ -273,17 +274,17 @@ inline FxGdnMlxOut fx_gdn(const FxGdnMlxLayer& g, const FxArr& qkv, const FxArr&
     const int NS = 2 * L.Hk + hv, SEG = std::max(L.Dk, L.Dv), rows = n * lt;
     const std::vector<std::pair<std::string, mx::fast::TemplateArg>> tpl = {
         {"HK", L.Hk}, {"HV", hv}, {"DK", L.Dk}, {"DV", L.Dv}, {"KC", K}, {"NS", NS}, {"CD", cd}, {"SEG", SEG}};
-    static const auto conv = mx::fast::metal_kernel("rt_fx_gdn_conv", {"qkv", "qkv_e", "conv_m", "conv_e", "conv_w"},
-                                                    {"c64", "ce"}, fx_gdn_detail::conv_body(), fx_gdn_detail::header());
-    static const auto head = mx::fast::metal_kernel(
+    static const auto conv = rt::gpu_kernel("rt_fx_gdn_conv", {"qkv", "qkv_e", "conv_m", "conv_e", "conv_w"},
+                                                    {"c64", "ce"}, fx_gdn_detail::conv_body(), fx_gdn_detail::header(), fx_gdn_detail::header(true));
+    static const auto head = rt::gpu_kernel(
         "rt_fx_gdn_head",
         {"nqk", "nqke", "c64", "ce", "am", "ae", "bm", "be", "qkv_e", "conv_e", "A_m", "A_e", "dt_sig", "dt_e", "S_in",
          "Se_in"},
-        {"S_out", "Se_out", "o", "oe"}, fx_gdn_detail::head_body(), fx_gdn_detail::header());
-    static const auto out = mx::fast::metal_kernel("rt_fx_gdn_out", {"z", "ze", "nm", "ne"}, {"y", "ye", "scr"},
-                                                   fx_gdn_detail::out_body(), fx_gdn_detail::header());
-    static const auto hist = mx::fast::metal_kernel("rt_fx_gdn_hist", {"qkv", "qkv_e", "conv_m", "conv_e"},
-                                                    {"hm", "he"}, fx_gdn_detail::hist_body(), fx_gdn_detail::header());
+        {"S_out", "Se_out", "o", "oe"}, fx_gdn_detail::head_body(), fx_gdn_detail::header(), fx_gdn_detail::header(true));
+    static const auto out = rt::gpu_kernel("rt_fx_gdn_out", {"z", "ze", "nm", "ne"}, {"y", "ye", "scr"},
+                                                   fx_gdn_detail::out_body(), fx_gdn_detail::header(), fx_gdn_detail::header(true));
+    static const auto hist = rt::gpu_kernel("rt_fx_gdn_hist", {"qkv", "qkv_e", "conv_m", "conv_e"},
+                                                    {"hm", "he"}, fx_gdn_detail::hist_body(), fx_gdn_detail::header(), fx_gdn_detail::header(true));
     const auto cv = conv({qkv.m, qkv.e, st.conv_m, st.conv_e, g.conv_w}, {mx::Shape{n, lt, cd}, mx::Shape{n, lt, NS}},
                          {mx::int64, mx::int32}, {256 * NS, rows, 1}, {256, 1, 1}, tpl, std::nullopt, false, s);
     // q and k: the first 2 Hk blocks of every row, L2-normed by FX-2's node.
