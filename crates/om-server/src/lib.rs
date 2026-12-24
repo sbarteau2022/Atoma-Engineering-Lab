@@ -28,6 +28,7 @@
 //! `om-server relay` links no engine: the chat route is forwarded to an API
 //! model and every exchange is recorded and chained (see [`relay`]).
 
+pub mod atom_store;
 pub mod backend;
 pub mod d2;
 pub mod edge_log;

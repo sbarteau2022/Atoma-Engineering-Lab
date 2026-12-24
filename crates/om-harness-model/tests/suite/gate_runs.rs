@@ -538,3 +538,96 @@ fn a_dir_source_whose_tree_moved_is_refused() {
     let unused: PathBuf = d.join("start/t1");
     assert!(!unused.exists());
 }
+
+/// Packet CIRC-1: `--enrol-mind` on a build without the mind's store is
+/// refused before anything is written, naming the feature that holds it.
+#[cfg(not(feature = "mind"))]
+#[test]
+fn enrol_at_close_is_refused_by_a_build_without_the_mind() {
+    let peer = Peer::start(&[]);
+    let dir = TempDir::new("enrol-no-mind");
+    let out = dir.path().join("run");
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, TASK_A).unwrap();
+    let mind = dir.path().join("mind");
+    let o = om_loop(&peer, &out, &task, &["--enrol-mind", s(&mind)]);
+    assert_eq!(code(&o), 2, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("--features mind"),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists() && !mind.exists());
+}
+
+/// Packet CIRC-1: a run its own gate passed enrols its atoms in the mind at
+/// close, from the files it wrote; a run that is not knowledge enrols
+/// nothing and says why, and the run still succeeds.
+#[cfg(feature = "mind")]
+#[test]
+fn a_run_its_gate_passed_enrols_its_atoms_at_close() {
+    let dir = TempDir::new("enrol-at-close");
+    let mind = dir.path().join("mind");
+    let gate = gate_text("10", "src/a.rs");
+    let gate_file = dir.path().join("gate.txt");
+    std::fs::write(&gate_file, &gate).unwrap();
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, TASK_A).unwrap();
+    let go = |name: &str, lines: &[String], stall: &str| {
+        let fixtures: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let peer = Peer::start(&fixtures);
+        let out = dir.path().join(name);
+        let work = out.join("work");
+        write(&work.join("src/a.rs"), "pub fn a() -> u32 {\n    1\n}\n");
+        let o = om_loop(
+            &peer,
+            &out,
+            &task,
+            &[
+                "--verifier",
+                "test_command",
+                "--gate",
+                s(&gate_file),
+                "--stall-limit",
+                stall,
+                "--workspace",
+                s(&work),
+                "--workspace-commit",
+                COMMIT,
+                "--enrol-mind",
+                s(&mind),
+            ],
+        );
+        assert!(o.status.success(), "{}", shown(&o));
+        (
+            out.clone(),
+            std::fs::read_to_string(out.join("run.txt")).unwrap(),
+        )
+    };
+    let edit = "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs";
+    let (out, text) = go(
+        "passed",
+        &[attempt("f0", 0), shell("c1", edit), attempt("f1", 1)],
+        "2",
+    );
+    assert!(text.contains("outcome: Finished"), "{text}");
+    let receipt = std::fs::read(out.join("enrol/receipt.txt")).unwrap();
+    let n = std::fs::read_dir(out.join("enrol")).unwrap().count() - 1;
+    assert!(n >= 1, "{text}");
+    assert!(
+        text.contains(&format!("enrol: {n} atoms into {}\n", mind.display())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("receipt {}\n", sha(&receipt))),
+        "{text}"
+    );
+    // Not knowledge: the gate never passed.
+    let (out, text) = go("stalled", &[attempt("f0", 0)], "1");
+    assert!(!text.contains("outcome: Finished"), "{text}");
+    assert!(
+        text.contains("enrol: nothing: the run did not end in an accepted finish"),
+        "{text}"
+    );
+    assert!(!out.join("enrol").exists());
+}

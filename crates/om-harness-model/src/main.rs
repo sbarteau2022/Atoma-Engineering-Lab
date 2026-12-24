@@ -164,6 +164,13 @@
 //!   `regulator.log` in the run folder. The plan's default always runs; the
 //!   verdict is a `Governed` entry no request shows. run.txt says how many
 //!   verdicts the regulator log holds and replays (`governed:`).
+//! - `--enrol-mind DIR` (packet CIRC-1): after the run is written and its
+//!   replay check passed, the run folder is enrolled
+//!   ([`om_harness_model::enrol::enrol_at_close`]): when the run ended in an
+//!   accepted finish that its own verifier passed, its text atoms go to
+//!   `enrol/` in the run folder and are minted in the mind `DIR`, and
+//!   run.txt says how many (`enrol:`); any other run enrols nothing and
+//!   run.txt says why. The plan does not change.
 //! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
 //!   offers `note_research` (finding, question, source) and
 //!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
@@ -762,6 +769,9 @@ struct Args {
     hooks: bool,
     seal: bool,
     governed: bool,
+    /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
+    /// at close, when its own verifier passed.
+    enrol_mind: Option<PathBuf>,
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
@@ -958,7 +968,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1046,6 +1056,7 @@ fn parse_args() -> Result<Args, String> {
     let mut hooks = false;
     let mut seal = false;
     let mut governed = false;
+    let mut enrol_mind: Option<PathBuf> = None;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
     let mut pre_typed_calls = false;
@@ -1206,6 +1217,22 @@ fn parse_args() -> Result<Args, String> {
             "--hooks" => hooks = true,
             "--seal" => seal = true,
             "--governed" => governed = true,
+            "--enrol-mind" => {
+                // Refused before anything is written: without the engine
+                // the mind cannot be opened, and a run whose atoms cannot be
+                // minted is not asked for.
+                if cfg!(not(feature = "mind")) {
+                    return Err("--enrol-mind needs the mind's store, which this build \
+                         does not hold: build om-loop with `--features mind`"
+                        .to_string());
+                }
+                if enrol_mind
+                    .replace(PathBuf::from(value("--enrol-mind")?))
+                    .is_some()
+                {
+                    return Err("--enrol-mind is given twice".to_string());
+                }
+            }
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
             "--pre-typed-calls" => pre_typed_calls = true,
@@ -1716,6 +1743,7 @@ fn parse_args() -> Result<Args, String> {
         hooks,
         seal,
         governed,
+        enrol_mind,
         build_tools,
         stall_limit,
         memory,
@@ -3558,6 +3586,19 @@ fn run(args: Args) -> Result<(), String> {
     println!("written under {}", out.display());
     if replay.is_err() || replay.is_ok_and(|r| r.log.head() != head) {
         return Err("the replay check failed (see run.txt)".to_string());
+    }
+    // Packet CIRC-1: enrolment at close, from the files just written and
+    // replayed, never from the run in memory.
+    if let Some(mind) = &args.enrol_mind {
+        let lines = om_harness_model::enrol::enrol_at_close(&out, mind)?;
+        let mut more = String::new();
+        for l in &lines {
+            more.push_str(l);
+            more.push('\n');
+        }
+        text.push_str(&more);
+        write(&out.join("run.txt"), text.as_bytes())?;
+        print!("{more}");
     }
     Ok(())
 }
