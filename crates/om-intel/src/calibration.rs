@@ -47,6 +47,7 @@ use crate::kernels::{Choices, Registry};
 use om_engine_ir::ids::{BandId, OperationId, VariantId};
 use om_engine_ir::kernel::{Band, Family, KernelVariant, Operation};
 use om_engine_ir::substrate::{AccelFeature, AcceleratorArch, GpuFamily, Substrate};
+use om_ir::digest::hex;
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
 use om_regulator::ir::regulator::Policy;
@@ -178,10 +179,6 @@ impl fmt::Display for EngineDigest {
 /// fixes every shape and the quantization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WeightsDigest(pub [u8; 32]);
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
 
 /// What one store is filed under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

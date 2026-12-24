@@ -29,6 +29,7 @@ use om_intel::{
     KernelClass, KernelSetId, Operator, Purpose, RuleId, Style, SubstrateClass, Value,
     ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
 };
+use om_ir::digest::hex;
 use om_ir::{HoleId, OmError};
 use om_regulator::ir::regulator::MAX_DRAFTS;
 use std::collections::{BTreeMap, BTreeSet};
@@ -254,10 +255,6 @@ pub struct ModelRequest {
     pub checkpoint_stride: Option<u32>,
     /// Report a SHA-256 of the weight tensors (reads every byte; never on by default).
     pub hash_weights: bool,
-}
-
-fn hex(bytes: &[u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// One model-level fact as a report line: its value, or what is missing and
@@ -807,7 +804,7 @@ fn write_verify_cost(
         let _ = writeln!(out, "  not answered: {e}");
         return;
     }
-    let Some(digest) = weights_digest.map(hex) else {
+    let Some(digest) = weights_digest.map(|d| hex(d)) else {
         let _ = writeln!(
             out,
             "  not looked up: the table is by weights digest, which reads every weight byte; \

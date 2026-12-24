@@ -30,14 +30,13 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 src_lines = 63750
 dependents = ["om-code", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-telemetry"]
 
-# om-ple (the competition entry) is the third: it reads the JSON reader and the argument reader.
-[om-harness-mcp]
-src_lines = 4700
-dependents = ["om-harness-model", "om-hosted", "om-ple"]
-
 [om-ir]
 src_lines = 1900
 dependents = ["om-code", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-server", "om-telemetry", "om-torus", "om-transduce"]
+
+[om-json]
+src_lines = 900
+dependents = ["om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
 
 [om-regulator]
 src_lines = 14600

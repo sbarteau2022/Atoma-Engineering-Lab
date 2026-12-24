@@ -20,7 +20,7 @@
 //! holds them.
 
 use crate::plan::{run_agent, Desk};
-use om_harness_mcp::json::Node;
+use om_json::Node;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -281,11 +281,10 @@ pub fn delegate(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_harness_mcp::json;
 
     fn read(list: &str) -> Result<Vec<Packet>, String> {
         let args = format!("{{\"minutes\":5,\"packets\":{list}}}");
-        packets("/app", &json::parse(args.as_bytes()).unwrap(), 3)
+        packets("/app", &om_json::parse(args.as_bytes()).unwrap(), 3)
     }
 
     #[test]

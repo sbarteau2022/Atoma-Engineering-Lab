@@ -102,8 +102,8 @@ use om_harness::ir::harness_loop::{
 };
 use om_harness::ModelError;
 use om_harness_mcp::arg_value;
-use om_harness_mcp::json::{self, Node, Value};
 use om_ir::lane::Lane;
+use om_json::{self as json, Node, Value};
 
 /// What the strict reader says of a repeated member name.
 pub const DUPLICATE_MEMBER: &str = "a member name appears twice";

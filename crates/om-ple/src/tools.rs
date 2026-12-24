@@ -35,8 +35,8 @@ use base64::Engine as _;
 use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::ir::harness_loop::{ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget};
 use om_harness::{sha256, tool_id, CallLimits, ToolTransport, TransportReply};
-use om_harness_mcp::json::{self, Node};
 use om_ir::OmError;
+use om_json::Node;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -649,7 +649,7 @@ impl ToolTransport for PleTools {
             .find(|(id, _, _)| id == tool)
             .map(|(_, kind, _)| *kind)
             .ok_or_else(|| refuse("the tool is not one of these".to_string()))?;
-        let args = json::parse(arguments)
+        let args = om_json::parse(arguments)
             .map_err(|e| refuse(format!("the arguments are not strict JSON: {e}")))?;
         let (failed, text) = match self.dispatch(kind, &args, arguments) {
             Ok(text) => (false, text),

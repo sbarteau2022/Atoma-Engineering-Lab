@@ -24,7 +24,7 @@
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
-use om_harness_mcp::json::{self, Node};
+use om_json::Node;
 use std::collections::HashMap;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -81,7 +81,8 @@ impl Task {
     /// is refused by name; an MCP server with a transport other than
     /// `streamable-http` is refused too, because no call could reach it.
     pub fn parse(frame: &[u8]) -> Result<Task, String> {
-        let root = json::parse(frame).map_err(|e| format!("the task is not strict JSON: {e}"))?;
+        let root =
+            om_json::parse(frame).map_err(|e| format!("the task is not strict JSON: {e}"))?;
         let text = |node: &Node, key: &str| {
             node.get(key)
                 .and_then(|m| m.value.as_str())
@@ -248,13 +249,13 @@ impl Frame {
         if self.0.len() > 1 {
             self.0.push(b',');
         }
-        json::write_string(&mut self.0, key);
+        om_json::write_string(&mut self.0, key);
         self.0.push(b':');
     }
 
     fn text(&mut self, key: &str, value: &str) -> &mut Frame {
         self.key(key);
-        json::write_string(&mut self.0, value);
+        om_json::write_string(&mut self.0, value);
         self
     }
 
@@ -364,7 +365,7 @@ impl Session {
             RecvTimeoutError::Timeout => Fault::TimedOut,
             RecvTimeoutError::Disconnected => Fault::Closed,
         })?;
-        let node = json::parse(&bytes)
+        let node = om_json::parse(&bytes)
             .map_err(|e| Fault::Protocol(format!("a result is not strict JSON: {e}")))?;
         if node.get("ok").and_then(|m| m.value.as_bool()) == Some(false) {
             let why = node.get("error").and_then(|m| m.value.as_str());
@@ -594,7 +595,7 @@ impl Owner {
 
     /// Hands a result to whoever asked; true when the frame is a cancel.
     fn take(&mut self, text: &str) -> bool {
-        let Ok(node) = json::parse(text.as_bytes()) else {
+        let Ok(node) = om_json::parse(text.as_bytes()) else {
             eprintln!("om-ple: a frame that is not strict JSON was dropped");
             return false;
         };
