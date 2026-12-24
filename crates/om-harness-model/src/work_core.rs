@@ -15,6 +15,8 @@
 //! - Before a solution of a change plan starts, its last checks have run on
 //!   the untouched workspace, once for all the solutions that share them. If
 //!   they all pass there, they prove nothing and the solution does not run.
+//!   If one runs out of time there, nothing says how it ends on that
+//!   workspace, and the solution does not run either.
 //! - One at a time, a solution starts when the one before it has ended, and
 //!   none starts after one that passed. In parallel all start; when all have
 //!   ended, the last checks of the first that passed run again, alone, and it
@@ -55,7 +57,8 @@ pub enum Fate {
     Passed,
     /// Every step passed, and this is the one to put in place.
     Kept,
-    /// The step it stopped at.
+    /// The step it stopped at. For one of its last checks on the untouched
+    /// workspace that ran out of time, none of its own steps ran.
     Stopped(StepId, End),
     /// Its last checks pass on the untouched workspace.
     ProvesNothing,
@@ -170,7 +173,7 @@ impl WorkCore {
         let mut ready: Vec<StepId> = Vec::new();
         let mut open = false;
         for (solution, s) in self.solutions.iter().enumerate() {
-            if self.proves_nothing(s) {
+            if self.undecided(s).is_some() {
                 continue;
             }
             if s.steps.ended() {
@@ -199,7 +202,7 @@ impl WorkCore {
         }
         if !open && self.again() {
             let first = self.solutions.iter().enumerate().find(|(_, s)| {
-                s.steps.passed() && !self.proves_nothing(s) && s.again.stopped.is_none()
+                s.steps.passed() && self.undecided(s).is_none() && s.again.stopped.is_none()
             });
             if let Some((solution, s)) = first.filter(|(_, s)| !s.again.ended()) {
                 let check = s.again.at;
@@ -216,8 +219,17 @@ impl WorkCore {
         self.change && self.parallel && self.solutions.len() > 1
     }
 
-    fn proves_nothing(&self, s: &Solution) -> bool {
-        s.list.is_some_and(|l| self.lists[l].passed())
+    /// What came of a solution whose last checks cannot tell it from the
+    /// untouched workspace: they pass there too, or ran out of time there.
+    fn undecided(&self, s: &Solution) -> Option<Fate> {
+        let list = s.list?;
+        let on = &self.lists[list];
+        if on.passed() {
+            return Some(Fate::ProvesNothing);
+        }
+        let check = on.at;
+        (on.stopped == Some(End::TimedOut))
+            .then_some(Fate::Stopped(StepId::Untouched { list, check }, End::TimedOut))
     }
 
     /// Takes the end of a step that [`WorkCore::start`] gave. Refuses any
@@ -246,8 +258,8 @@ impl WorkCore {
         // Whether one is kept already; a look keeps none.
         let mut kept = !self.change;
         let fates = self.solutions.iter().enumerate().map(|(solution, s)| {
-            if self.proves_nothing(s) {
-                return Fate::ProvesNothing;
+            if let Some(fate) = self.undecided(s) {
+                return fate;
             }
             if let Some(end) = s.steps.stopped {
                 let step = s.steps.at;
@@ -427,6 +439,32 @@ mod tests {
             solution: 2,
             check: 0
         }));
+    }
+
+    /// Last checks that ran out of time on the untouched workspace say
+    /// nothing about it, so no solution that shares them runs. One with other
+    /// checks does.
+    #[test]
+    fn checks_that_ran_out_of_time_on_the_untouched_workspace_decide_nothing() {
+        let (a, b, c) = (
+            [change("a"), check("slow")],
+            [change("b"), check("slow")],
+            [change("c"), check("x")],
+        );
+        let slow = StepId::Untouched { list: 0, check: 0 };
+        for order in [Order::OneAtATime, Order::Parallel] {
+            let ends = |id| match id {
+                id if id == slow => End::TimedOut,
+                StepId::Untouched { .. } => End::Failed,
+                _ => End::Passed,
+            };
+            let core = WorkCore::new(&plan(order, &[&a, &b, &c]), Class::Change);
+            let (fates, ran) = every_order(core, &ends);
+            let stopped = Fate::Stopped(slow, End::TimedOut);
+            assert_eq!(fates, [stopped, stopped, Fate::Kept]);
+            let started = |solution| ran.contains(&StepId::Step { solution, step: 0 });
+            assert!(!started(0) && !started(1) && started(2), "{ran:?}");
+        }
     }
 
     /// Every solution of a look runs, whatever became of the one before.

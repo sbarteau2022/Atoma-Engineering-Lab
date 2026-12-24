@@ -472,6 +472,29 @@ fn the_time_is_shared_and_running_out_is_named() {
     }
 }
 
+/// W3: a check that runs out of time on the untouched workspace does not say
+/// that it fails there, so the solution it would decide does not run.
+#[test]
+fn a_check_that_ran_out_of_time_on_the_untouched_workspace_decides_nothing() {
+    let mut b = Bench::new("work-untouched-time");
+    let before = b.tree();
+    let slow = check(
+        "echo tried; grep -q b=2 total.sh || sleep 60; echo 3",
+        &["3"],
+    );
+    let of = one(&["total.sh"], vec![edit("total.sh", "b=1", "b=2"), slow]);
+    let (passed, report) = b.call_within(4_000, &of).unwrap();
+    assert!(!passed, "{report}");
+    assert_eq!(b.tree(), before);
+    let says = "solutions[0]: not run: solutions[0].steps[1] check on the untouched workspace ran \
+                out of time: its share of the call is ";
+    assert!(report.contains(says), "{report}");
+    let why = "so a pass would not show that the solution made it pass\n";
+    assert!(report.contains(why), "{report}");
+    let shown = "== solutions[0].steps[1] check on the untouched workspace: ran out of time ==\ntried\n";
+    assert!(report.contains(shown), "{report}");
+}
+
 /// Constraint 4: only what is in scope is carried over, and the rest is
 /// named; nothing under a `.git` is in scope.
 #[test]

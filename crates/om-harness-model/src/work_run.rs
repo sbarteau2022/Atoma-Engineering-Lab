@@ -1091,8 +1091,14 @@ impl Call<'_> {
                                         workspace, so they would prove nothing"
                     .to_string(),
                 Fate::Stopped(id, _) => {
-                    let why = dids.get(id).map_or("", |d| &d.why);
-                    format!("did not pass: {} {why}", self.name(*id))
+                    let (name, why) = (self.name(*id), dids.get(id).map_or("", |d| &d.why));
+                    match id {
+                        StepId::Untouched { .. } => format!(
+                            "not run: {name} {why}, so a pass would not show that the \
+                             solution made it pass"
+                        ),
+                        _ => format!("did not pass: {name} {why}"),
+                    }
                 }
             };
             let _ = writeln!(report, "solutions[{s}]: {what}");
@@ -1108,7 +1114,13 @@ impl Call<'_> {
                     .is_some(),
                 StepId::Again { .. } => did.end != End::Passed,
                 StepId::Untouched { list, .. } => {
-                    let has = |s: usize| self.of[s] == *list && fates[s] == Fate::ProvesNothing;
+                    let is_why = |s: usize| {
+                        matches!(
+                            fates[s],
+                            Fate::ProvesNothing | Fate::Stopped(StepId::Untouched { .. }, _)
+                        )
+                    };
+                    let has = |s: usize| self.of[s] == *list && is_why(s);
                     (0..fates.len()).any(has)
                 }
             })
