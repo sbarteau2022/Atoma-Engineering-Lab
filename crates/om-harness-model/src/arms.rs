@@ -112,7 +112,7 @@ use crate::dispatch::{parse_template, parse_template_settings, Template};
 use crate::gate::{parse_gate, TEST_COMMAND};
 use crate::task_set::{copy_tree, materialize, parse_task_set, read_pinned, TaskSet};
 use crate::work_recall::checks_of;
-use om_harness::coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
+use om_coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan, OnSilence,
 };
