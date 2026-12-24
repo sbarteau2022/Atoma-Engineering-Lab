@@ -6100,7 +6100,7 @@ These are bounds, not results. One finding decides the design: of the 137 repeat
 
 ### 8.4.47 Packet SEC: the security and compliance layer (2026-12-23)
 
-**Owner.** 2026-12-23: "We need to have a security and compliance layer to the harness and the server as first principles engineering. And it needs to be hardened with explicit type protocols and contracts. It needs to be grounded in the necessary compliance structures for enterprise grade rollouts." (Numbers 8.4.37 to 8.4.42 and 8.4.45 are packets of the same day on branches of their own.)
+**Owner.** 2026-12-23: "We need to have a security and compliance layer to the harness and the server as first principles engineering. And it needs to be hardened with explicit type protocols and contracts. It needs to be grounded in the necessary compliance structures for enterprise grade rollouts." (Numbers 8.4.37 to 8.4.41, 8.4.45 and 8.4.46 are packets of the same day on branches of their own.)
 
 **Grounding.** The R22 card `evidence/review/sec-r22.txt`: the threat model read from the code by trust boundary, the eight worst gaps in order, the control map, the types and gates of the whole layer (DESIGNED), the build order.
 
