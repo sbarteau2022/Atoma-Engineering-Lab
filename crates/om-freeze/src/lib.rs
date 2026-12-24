@@ -28,7 +28,7 @@ pub use boundary::{
     Finding as BoundaryFinding, Layout as BoundaryLayout, FORBIDDEN_DEPS, FORBIDDEN_EXTS,
 };
 pub use claims::{
-    check_claims, check_claims_from_doc, extract_claims, extract_ledger, Claim,
+    check_claims, check_claims_from_doc, extract_claims, extract_ledger, facts_sheet, Claim,
     Finding as ClaimsFinding, LedgerRow,
 };
 pub use doc::{
@@ -40,7 +40,7 @@ pub use freeze::{
     parse_freeze, sha256_hex, utc_date, verify_root, verify_text, workspace_root, Entry, DOCUMENT,
     FREEZE_FILE,
 };
-pub use holes::{check_holes, hole_codes};
+pub use holes::{check_holes, hole_rows};
 pub use intake::{
     check_intake_parity, check_intake_parity_with_doc, extract_section_4, find_manifest_references,
     find_parity_references, Finding as IntakeFinding,

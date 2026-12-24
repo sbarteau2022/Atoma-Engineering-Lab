@@ -139,18 +139,18 @@
 //! (a single name that is one of them is unresolved, reason
 //! [`Reason::NoSuchName`]), `<T>::x` ([`Reason::QualifiedSelf`]).
 
-use crate::manifest::{Extern, Workspace};
-use crate::{line_of_starts, render, symbol_id};
-use om_harness::ir::code_graph::{
+use crate::code_graph::{
     AbiRole, CodePath, HoleKind as UnitHoleKind, IncludeForm, Language, ParseStatus, PathAttr,
     Place, Span, SymbolKind, UnitFacts, Visibility, MAX_SEGMENT_BYTES,
 };
-use om_harness::ir::code_link::{
+use crate::code_link::{
     claimed_bytes, crate_root, hole_bytes, proven_bytes, symbol_cmp, ClaimedLink, CodeGraph,
     FileHole, GraphCrate, GraphSymbol, GraphUnit, HoleKind, Hop, LinkKind, ProvenLink, Reason,
     Site, Standing, TargetKind, UnitStanding, C_FAMILY_PACKAGE, MAX_HOPS, MAX_NAME_BYTES,
     REEXPORT_DEPTH,
 };
+use crate::manifest::{Extern, Workspace};
+use crate::{line_of_starts, render, symbol_id};
 use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
@@ -2356,7 +2356,7 @@ pub fn link(
     graph.check().map_err(|e| LinkError {
         file: "(graph)".to_string(),
         line: 0,
-        what: format!("the graph breaks a rule of om-ir (a bug of this crate): {e}"),
+        what: format!("the graph breaks a rule of code_link (a bug of this crate): {e}"),
     })?;
     Ok(Linked {
         graph,
@@ -2369,9 +2369,9 @@ pub fn link(
 /// The digest of a graph: SHA-256 of `"om-code-graph-v2" 0x00` and its
 /// encoding.
 pub fn graph_digest(g: &CodeGraph) -> Result<Digest32, om_ir::OmError> {
-    Ok(render::sha256(
-        &om_harness::ir::code_link::graph_digest_preimage(&g.encode()?),
-    ))
+    Ok(render::sha256(&crate::code_link::graph_digest_preimage(
+        &g.encode()?,
+    )))
 }
 
 /// A text name of a path, for messages.

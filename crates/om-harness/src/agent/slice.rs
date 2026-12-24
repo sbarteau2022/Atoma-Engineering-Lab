@@ -228,7 +228,7 @@ use crate::ir::harness_loop::{
     slice_rule_fault, slice_rule_matches, slice_rules_overlap, Exclusion, SliceRef, SymbolRule,
     MAX_SLICE_SYMBOLS,
 };
-use om_ir::digest::hex;
+use om_ir::digest::{hex, unhex};
 use om_ir::OmError;
 
 /// The first line of a manifest.
@@ -252,22 +252,8 @@ fn shown(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
 }
 
-/// Lowercase hex of exactly `n` bytes.
-fn unhex(text: &str, n: usize) -> Option<Vec<u8>> {
-    let b = text.as_bytes();
-    if b.len() != 2 * n || !b.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
-        return None;
-    }
-    (0..n)
-        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok())
-        .collect()
-}
-
 fn digest_of(text: &str) -> Option<Digest32> {
-    let v = unhex(text, 32)?;
-    let mut d = [0u8; 32];
-    d.copy_from_slice(&v);
-    Some(Digest32(d))
+    unhex(text).map(Digest32)
 }
 
 fn valid_name(name: &[u8]) -> bool {
@@ -455,10 +441,11 @@ impl Manifest {
         };
         let commit =
             match it.next() {
-                Some((n, l)) => match l
-                    .strip_prefix("commit ")
-                    .and_then(|h| unhex(h, 20).or_else(|| unhex(h, 32)))
-                {
+                Some((n, l)) => match l.strip_prefix("commit ").and_then(|h| {
+                    unhex::<20>(h)
+                        .map(Vec::from)
+                        .or_else(|| unhex::<32>(h).map(Vec::from))
+                }) {
                     Some(c) => c,
                     None => return Err(bad(
                         n,

@@ -6,6 +6,8 @@
 //! `sandbox/tokenizer/reference/`, not a dependency. No source file is
 //! carried.
 
+use std::ops::Range;
+
 use om_ir::text::TokenId;
 use om_ir::OmError;
 use unicode_normalization_alignments::char::canonical_combining_class;
@@ -40,6 +42,10 @@ pub struct IngressReceipt {
     /// The added tokens matched in the input. The transducer inserts no token
     /// of its own.
     pub added: Vec<AddedMatch>,
+    /// How many times the text of an added token stood in a request's content
+    /// and was read as ordinary text (packet GUARD-1). Always 0 for
+    /// [`TransducerProgram::ingress`], which knows no content.
+    pub held: usize,
     pub ids_out: usize,
 }
 
@@ -90,7 +96,24 @@ impl TransducerProgram {
     ///
     /// Refuses input that is not UTF-8, naming the offset of the first bad
     /// byte, and input holding a byte the vocabulary has no piece for.
+    ///
+    /// Every byte may be part of an added token, as in the reference: the
+    /// caller vouches for all of `input`.
     pub fn ingress(&self, input: &[u8]) -> Result<Ingress, OmError> {
+        self.ingress_guarded(input, &[])
+    }
+
+    /// As [`TransducerProgram::ingress`], where the bytes of `content` were
+    /// written by a request and not by the template (packet GUARD-1,
+    /// ONE_MIND.md §3.4.6): an added token that would touch one of them is not
+    /// matched, and its bytes are read as ordinary text together with what
+    /// stands beside them. `content` is in ascending order, disjoint, and has
+    /// no empty range.
+    pub(crate) fn ingress_guarded(
+        &self,
+        input: &[u8],
+        content: &[Range<usize>],
+    ) -> Result<Ingress, OmError> {
         let text = std::str::from_utf8(input).map_err(|e| {
             refuse(
                 "ingress",
@@ -107,15 +130,29 @@ impl TransducerProgram {
         let mut normalized = String::new();
         let mut plain = 0usize;
         let mut at = 0usize;
+        // The first range of content that ends after `at`, and the end of the
+        // last match held, so that one marker is counted once.
+        let mut next = 0usize;
+        let mut held_to = 0usize;
         while at <= input.len() {
             // Added tokens are found in the raw text, leftmost first and the
             // longest at a position; the text between them goes through the
             // normalizer, the split rule and the merges.
-            let found = if at < input.len() {
-                self.added_at(input, at)
-            } else {
-                None
-            };
+            let mut found = None;
+            if at < input.len() {
+                while content.get(next).is_some_and(|c| c.end <= at) {
+                    next += 1;
+                }
+                // How far a match from here may reach: not into content.
+                let limit = content.get(next).map_or(input.len(), |c| c.start.max(at));
+                found = self.added_at(&input[..limit], at);
+                if found.is_none() && limit < input.len() && at >= held_to {
+                    if let Some(id) = self.added_at(input, at) {
+                        receipt.held += 1;
+                        held_to = at + self.bytes_of(id).map_or(0, <[u8]>::len);
+                    }
+                }
+            }
             if found.is_none() && at < input.len() {
                 at += 1;
                 continue;

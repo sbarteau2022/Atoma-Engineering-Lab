@@ -663,8 +663,8 @@ fn a_server_killed_mid_run_leaves_a_record_that_verifies_unclosed() {
         let (status, _, body) = http(addr, "POST", "/v1/generate", &body.to_string());
         assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
     }
-    let checkpoints = run_dir.0.join(om_drive::journal::FILE_CHECKPOINTS);
-    let before = std::fs::metadata(&checkpoints).unwrap().len();
+    let count = || om_drive::journal::read_checkpoints(&run_dir.0).map_or(0, |c| c.all.len());
+    let before = count();
     // A long request on its own connection; the server dies under it.
     std::thread::spawn(move || {
         use std::io::{Read, Write};
@@ -680,9 +680,8 @@ fn a_server_killed_mid_run_leaves_a_record_that_verifies_unclosed() {
         // Read until the server dies under it.
         let _ = s.read_to_end(&mut Vec::new());
     });
-    let want = before + 30 * om_drive::journal::CHECKPOINT_LEN as u64;
     let start = std::time::Instant::now();
-    while std::fs::metadata(&checkpoints).unwrap().len() < want {
+    while count() < before + 30 {
         assert!(start.elapsed() < std::time::Duration::from_secs(120));
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

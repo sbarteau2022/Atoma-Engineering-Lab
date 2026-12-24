@@ -57,6 +57,11 @@
 //! included), 1 on an I/O error or an error of this crate, 2 on a usage
 //! error.
 
+use om_code::code_graph::{
+    AbiRole, FloorReason, HoleKind as UnitHoleKind, IncludeForm, Language, ParseStatus, Place,
+    SymbolKind, UnitFacts,
+};
+use om_code::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, UnitStanding};
 use om_code::link::{
     graph_digest, line_starts, link, AbiOutside, AbiSite, AbiStanding, AbiWhy, LinkUnit, Linked,
 };
@@ -66,11 +71,6 @@ use om_code::{
     c_family_enabled, classify, facts_digest, render::sha256, FileClass, C_FAMILY_FEATURE,
 };
 use om_harness::agent::workspace::{check_path, file_key};
-use om_harness::ir::code_graph::{
-    AbiRole, FloorReason, HoleKind as UnitHoleKind, IncludeForm, Language, ParseStatus, Place,
-    SymbolKind, UnitFacts,
-};
-use om_harness::ir::code_link::{CodeGraph, HoleKind, LinkKind, Reason, Standing, UnitStanding};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
@@ -754,7 +754,7 @@ fn print_path_references(g: &CodeGraph) {
     // Counted by site (a reference, by its file and span), once: a file in
     // two crates links its references twice, and a `use` naming a type and
     // a function is two proven links. A site proven anywhere counts proven.
-    let key = |s: &om_harness::ir::code_link::Site| (s.unit, s.span.start, s.span.end);
+    let key = |s: &om_code::code_link::Site| (s.unit, s.span.start, s.span.end);
     let proven_sites: BTreeSet<_> = g
         .proven
         .iter()
@@ -873,11 +873,8 @@ fn seams_cmd(graph: &str, enums: &[String], symbols: &[String]) -> Result<(), Fa
     let g = CodeGraph::decode(&bytes).map_err(|e| Fail::Error(format!("{graph}: {e}")))?;
     let mut all: Vec<(String, Vec<Seam>)> = Vec::new();
     for name in enums {
-        let found = om_code::seams::find_symbols(
-            &g,
-            name,
-            Some(om_harness::ir::code_graph::SymbolKind::Enum),
-        );
+        let found =
+            om_code::seams::find_symbols(&g, name, Some(om_code::code_graph::SymbolKind::Enum));
         if found.is_empty() {
             return Err(Fail::Error(format!("no enum named {name} in the graph")));
         }

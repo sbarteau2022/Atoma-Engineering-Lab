@@ -2,13 +2,17 @@
 # Raise a limit or add a dependent only in the change that needs it, and say why there. A type that one crate reads
 # belongs in that crate, not in a base crate.
 
+# + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
+# nothing shipped depends on it).
 [om-core]
 src_lines = 7800
-dependents = ["om-discover", "om-drive", "om-server"]
+dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
 
+# + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only, for the end-to-end test that runs om-loop --seal
+# against the reference server in process (it discovers the small checkpoint the server's own tests use).
 [om-discover]
 src_lines = 5100
-dependents = ["om-core", "om-drive", "om-intel", "om-reuse", "om-server", "om-transduce"]
+dependents = ["om-core", "om-drive", "om-harness-model", "om-intel", "om-reuse", "om-server", "om-transduce"]
 
 [om-engine-ir]
 src_lines = 4000
@@ -28,40 +32,76 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # wording its tool had when it was recorded, and holds its type.
 # 63750 to 58000, 2026-12-24: the coordinator (6,379 lines) left for om-coord (ONE_MIND.md §3.3.1, Result 5), which is the
 # new dependent. The limit follows the crate down, so the room the cut made is spent only on purpose.
+# 58000 to 53150, 2026-12-24: the code graph's records and their links (4,810 lines) left for om-code, which alone reads
+# them (Result 9). The room left is about what it was before the cut.
 [om-harness]
-src_lines = 58000
-dependents = ["om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-telemetry"]
+src_lines = 53350
+dependents = ["om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
+# + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
+# src_lines 53150 -> 53350, packet GOV-5, 2026-12-24: the nudge point (LoopPoint::Nudge) and the coordinator chain's Governed entry (tag 0x08).
 
 # 24 to 25 dependents, 2026-12-24: om-coord, cut out of om-harness, which was one already. Its errors and digests are
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,
-# the competition entry (packet PLE-1), which main gained the same day: this list is the two lists joined.
+# the competition entry (packet PLE-1), which main gained the same day: this list is the two lists joined. 27 with
+# om-seal (packet SEAL, a tool crate): its refusals and digests are om-ir's and it names them.
 [om-ir]
 src_lines = 1900
-dependents = ["om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-server", "om-telemetry", "om-torus", "om-transduce"]
+dependents = ["om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
 
 [om-json]
 src_lines = 900
-dependents = ["om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+# + om-ares, packet EDGE-6, 2026-12-24: the app edge reads request bodies and writes its views through the
+# strict reader and writer, as every other edge crate does (ONE_MIND.md §3.4.2.1).
 
 [om-regulator]
 src_lines = 14600
-dependents = ["om-drive", "om-intel", "om-server"]
+dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
+# + om-harness-model, packet GOV-2, 2026-12-24 (DOC-6): the Shadow regulator of a governed plan
+# (`om-loop --governed`) decides the loop's decision points and writes regulator.log in the run folder.
+
+# Packet SYS, 2026-12-24: first entry at 3 dependents. om-harness-model only as a dev-dependency: the system
+# gate verifies the killed and the closed server runs by replay (`verify_unclosed`, `verify_run`).
+[om-drive]
+src_lines = 16700
+dependents = ["om-harness-model", "om-seal", "om-server"]
+
+# Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
+# scheduler admitted under a ticket is the prompt the edge recorded.
+# Packet SYS-1, 2026-12-24: 19600 -> 19900 for teacher forcing (RequestSampling::Forced, its tag, its refusal,
+# the commit of the forced token, no step ahead or drafts for it).
+[om-sched]
+src_lines = 19900
+dependents = ["om-drive", "om-seal", "om-server"]
+
+# Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal decodes the record id and admission log the server
+# writes; om-harness-model only as a dev-dependency (its tests drive the server's chat edge).
+# Packet SYS-1, 2026-12-24: 19000 -> 19400 for relay-load (relay_load.rs, TextEdge::forced_reply, the CLI).
+# Packet CIRC-2, 2026-12-24: 19400 -> 19600 for atom_store.rs and `recall-store --atoms` (the mind's exported atoms
+# read through the served tokenizer into a named recall store).
+[om-server]
+src_lines = 19600
+dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
 src_lines = 3600
 dependents = ["om-harness-model", "om-hosted", "om-reuse"]
 
-# 9400 since BLOCK-1c (2026-12-23): block.rs is 2,173 lines, 1,235 of them its unit tests, kept beside the code
+# + om-harness-model, packet CIRC-5, 2026-12-24: a dev-dependency only, for the first circuit's end-to-end test
+# (the read rule and store parameters lane R serves run B with).
+# 9500 since BLOCK-1c (2026-12-23): block.rs is 2,173 lines, 1,235 of them its unit tests, kept beside the code
 # because they need its private fields, as kernel.rs keeps its own. No dependent was added.
-# 9900 since packet FLUX-CLK-1 (2026-12-23): flux.rs adds about 470 lines. The packet placed it beside feed.rs and
+# 10000 since packet FLUX-CLK-1 (2026-12-23): flux.rs adds about 470 lines. The packet placed it beside feed.rs and
 # clock.rs, whose public state it steps. No dependent was added.
-# 10300 since packet TC-0 (2026-12-23): ff_read.rs adds 365 lines beside mind_read.rs, whose counts it corrects for a
+# 10400 since packet TC-0 (2026-12-23): ff_read.rs adds 365 lines beside mind_read.rs, whose counts it corrects for a
 # gated block. Third raise of one stack (BLOCK-1, FLUX-CLK-1, TC-0): whether the three leave this crate together is
 # put to the owner in ONE_MIND 8.4.40. No dependent was added.
 [om-torus]
-src_lines = 10300
-dependents = ["om-drive", "om-regulator", "om-server"]
+src_lines = 10400
+dependents = ["om-drive", "om-harness-model", "om-regulator", "om-server"]
 
+# + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only (the end-to-end seal test compiles the small
+# vocabulary for the server's text edge).
 [om-transduce]
 src_lines = 1800
-dependents = ["om-dag", "om-intel", "om-reuse", "om-server"]
+dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
