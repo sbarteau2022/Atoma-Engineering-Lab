@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 om-json = { path = "../om-json" }
+sha2 = "0.10.9"
 
 [dev-dependencies]
 # Generates bindings/ares/view.ts from the view types; tests only (G-BND-2).

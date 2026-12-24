@@ -689,7 +689,8 @@ pub enum EventBody {
     },
     /// A person's act on the seat, and the name of the principal.
     SeatAct { act: SeatAct, principal: String },
-    /// The run's last event: the head of its events log.
+    /// The run's last event: the head of the run's own record (its loop
+    /// log, or the coordinator's chain for a coordinated run).
     End { head: Digest },
 }
 
