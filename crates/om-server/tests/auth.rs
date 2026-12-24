@@ -1274,6 +1274,7 @@ fn auth_binary_keeps_its_environment_from_the_other_processes_of_its_user() {
         as_str(&record),
         "--api-key-env",
         VAR,
+        "--unauthenticated-listen",
     ];
     for args in [&serve[..], &relay[..]] {
         let mut srv = Server::start_env(args, &[(VAR, TOKEN)]);

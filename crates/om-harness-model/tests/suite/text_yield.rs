@@ -729,6 +729,18 @@ fn the_new_options_refuse_before_anything_is_written() {
             "--mcp-env-from needs --mcp-server",
         ),
         (
+            with_mcp(&[
+                "--mcp-tool",
+                "echo",
+                "--mcp-env-from",
+                "A=PATH_OF_KEY",
+                "--shell-env",
+                "PATH_OF_KEY",
+            ]),
+            2,
+            "--shell-env PATH_OF_KEY: the variable holds a key of this run",
+        ),
+        (
             with_mcp(&["--mcp-tool", "echo", "--mcp-env-from", "ONLYAKEY"]),
             2,
             "--mcp-env-from needs KEY=VAR",

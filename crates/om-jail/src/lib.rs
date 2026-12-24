@@ -66,14 +66,27 @@
 //! - on Landlock version 6 and later ([`SCOPED`]): the command cannot send
 //!   a signal to a process outside the jail, nor connect to an abstract
 //!   Unix socket made outside it;
-//! - with [`Network::Closed`] ([`NETWORK_CLOSED`]), by the filter:
-//!   `socket(2)` of any family fails with EACCES and `io_uring_setup(2)`
-//!   with EPERM (io_uring makes sockets without that call). `socketpair(2)`
-//!   makes stream and sequenced-packet pairs of the Unix family only: a
-//!   pair has no address and reaches only the processes that hold it, but
-//!   one end of a datagram pair can send to any Unix datagram socket of the
-//!   machine by name, so that type fails with EACCES, and so does every
-//!   other family, whose own code the call would otherwise still reach.
+//! - sockets, by the filter. Under both networks `io_uring_setup(2)` fails
+//!   with EPERM (io_uring makes sockets without `socket(2)`), and
+//!   `socketpair(2)` makes stream and sequenced-packet pairs of the Unix
+//!   family only: a pair has no address and reaches only the processes that
+//!   hold it, but one end of a datagram pair can send to any Unix datagram
+//!   socket of the machine by name, so that type fails with EACCES, and so
+//!   does every other family, whose own code the call would otherwise still
+//!   reach. Then `socket(2)`:
+//!   - with [`Network::Internet`] ([`OTHER_SOCKETS_CLOSED`]) it makes IPv4
+//!     and IPv6 sockets, and the kernel's routing socket, which a C library
+//!     asks which of the two the machine has. Every other family fails with
+//!     EACCES. The internet is open; the machine's own services are not: a
+//!     Unix socket by path is how a container engine, a login session's bus
+//!     and an ssh agent are reached, Landlock has no right for connecting to
+//!     one, and each of them would do for a command what the jail refuses it;
+//!   - with [`Network::Closed`] ([`NETWORK_CLOSED`]) every family fails with
+//!     EACCES.
+//!
+//! With the internet open one more file may be read: the one `/etc/resolv.conf`
+//! leads to, where that is outside the system directories (on a system whose
+//! resolver writes it under `/run`), since without it no name resolves.
 //!
 //! In both filters a call made through another architecture's table ends
 //! the process, and a number outside the table (x32) fails with ENOSYS.
@@ -81,18 +94,20 @@
 //! What the second jail does not do. With the network closed the command has
 //! no loopback either, so a test that listens on 127.0.0.1 fails: a private
 //! loopback needs a network namespace, which this crate does not make. With
-//! the network open, a Unix socket that has a path is reached wherever the
-//! file's mode allows: Landlock has no right for connecting to one, so as
-//! root that includes a container engine's socket, which is the machine.
+//! the internet open, no address is closed: a filter cannot read one, since
+//! it is behind a pointer. So the command can send what it can read to any
+//! host, reaches every service of this machine that listens on loopback and
+//! asks nobody who they are, and on a rented machine reaches the provider's
+//! metadata address, which hands out the machine's own credentials where it
+//! has any. A program that talks to itself through a Unix socket with a name
+//! fails under both networks (a socket pair works).
 //! System V IPC and POSIX message queues are the user's and are not closed.
 //! The keyring calls are closed, not the list: `/proc/keys` and
 //! `/proc/key-users` still show the names and counts of the account's keys,
 //! not what they hold. The three standard streams are the caller's: this
 //! crate marks descriptors from 3 up and passes 0 to 2 as it is given them,
 //! so a caller that hands the command a file or a socket there hands it
-//! that (the executor gives `/dev/null`, a pipe and `/dev/null`). The same
-//! holds for a descriptor a process outside the jail sends over a Unix
-//! socket when the network is open.
+//! that (the executor gives `/dev/null`, a pipe and `/dev/null`).
 //! A tool that needs a user namespace (a browser's own sandbox, `bwrap`,
 //! rootless containers) fails and needs its option that runs without one.
 //! The command can open no terminal by name: `/dev/tty` and `/dev/pts` are
@@ -217,15 +232,17 @@ pub fn full_without_device_nodes(handled: u64) -> u64 {
     handled & !(access::MAKE_CHAR | access::MAKE_BLOCK)
 }
 
-/// Whether the commands of the second jail may open sockets.
+/// Which sockets the commands of the second jail may open. Under both there
+/// is no io_uring, and of socket pairs, which have no name and reach nothing
+/// outside the processes that hold them, a Unix stream or sequenced-packet
+/// pair is made (pipes of the shell's tools) and every other pair refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Network {
-    /// Sockets as the machine gives them.
-    Open,
-    /// No socket by name of any family and no io_uring. Of socket pairs,
-    /// which have no name and reach nothing outside the processes that hold
-    /// them, a Unix stream or sequenced-packet pair is still made (pipes of
-    /// the shell's tools); every other pair is refused.
+    /// IPv4 and IPv6, to any address, and the kernel's routing socket. No
+    /// other family: no service of this machine that is reached by a Unix
+    /// socket.
+    Internet,
+    /// No socket of any family.
     Closed,
 }
 
@@ -233,7 +250,8 @@ pub enum Network {
 /// binds them ([`Jail::closes`]). A rule that changes takes a new name:
 /// the closed network is `-v2` since its filter also refuses datagram
 /// socket pairs (`-v1` lived in one commit of the packet's pull request and
-/// no run was recorded under it).
+/// no run was recorded under it). Each network has one name, so a record
+/// always says which it was.
 pub const DEVICES_CLOSED: &str = "om-jail-devices-closed-v1";
 pub const CAPABILITIES_DROPPED: &str = "om-jail-capabilities-dropped-v1";
 pub const DESCRIPTORS_CLOSED: &str = "om-jail-descriptors-closed-v1";
@@ -243,6 +261,8 @@ pub const KEYRINGS_CLOSED: &str = "om-jail-keyrings-closed-v1";
 /// so two machines that differ there have two identities.
 pub const SCOPED: &str = "om-jail-signals-and-abstract-sockets-scoped-v1";
 pub const NETWORK_CLOSED: &str = "om-jail-network-closed-v2";
+/// [`Network::Internet`]: every family but IPv4, IPv6 and the routing socket.
+pub const OTHER_SOCKETS_CLOSED: &str = "om-jail-other-than-internet-sockets-closed-v1";
 
 /// Landlock scopes (`LANDLOCK_SCOPE_*`, version 6): what a jailed process
 /// may not reach outside its jail.
@@ -274,6 +294,21 @@ fn opens_devices(path: &Path) -> Option<String> {
             DEVICE_FILES.join(", ")
         )
     })
+}
+
+/// Where a C library reads which servers resolve names.
+const RESOLVER: &str = "/etc/resolv.conf";
+
+/// The file `at` leads to, where the system directories do not hold it: many
+/// systems make `/etc/resolv.conf` a link to a file under `/run`, which no
+/// jail grants, and a command that cannot read it resolves no name. Only a
+/// file is given, never a directory, so nothing beside it is granted.
+fn resolver_file(at: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(at).ok()?;
+    let granted = SYSTEM_READ
+        .iter()
+        .any(|dir| std::fs::canonicalize(dir).is_ok_and(|dir| real.starts_with(dir)));
+    (real.is_file() && !granted).then_some(real)
 }
 
 /// The paths a jail grants beyond the working directory, which it always
@@ -322,8 +357,8 @@ impl Jail {
 
     /// This jail as the second jail (see the module's text): no device
     /// node, of `/dev` only [`DEVICE_FILES`], no capability, no inherited
-    /// descriptor, no user namespace, no keyring, and with
-    /// [`Network::Closed`] no socket. Refuses a second call, a granted path
+    /// descriptor, no user namespace, no keyring, and only the sockets of
+    /// `network`. Refuses a second call, a granted path
     /// that would open the devices, a process that is root and cannot drop
     /// its capabilities, and a machine whose kernel or architecture cannot
     /// hold the call filter, naming the flag that runs without.
@@ -361,9 +396,10 @@ impl Jail {
         Ok(self)
     }
 
-    /// The network of this jail's commands: open in the first jail.
-    pub fn network(&self) -> Network {
-        self.second.unwrap_or(Network::Open)
+    /// The network of this jail's commands. `None` is the first jail, which
+    /// limits no socket.
+    pub fn network(&self) -> Option<Network> {
+        self.second
     }
 
     /// The names of what this jail closes beyond its paths, in a fixed
@@ -382,9 +418,10 @@ impl Jail {
         if self.scoped() != 0 {
             names.push(SCOPED);
         }
-        if network == Network::Closed {
-            names.push(NETWORK_CLOSED);
-        }
+        names.push(match network {
+            Network::Internet => OTHER_SOCKETS_CLOSED,
+            Network::Closed => NETWORK_CLOSED,
+        });
         names
     }
 
@@ -451,7 +488,8 @@ impl Jail {
     /// the write paths, the read
     /// paths, the system directories that exist, then the devices: all of
     /// `/dev` in the first jail, the [`DEVICE_FILES`] in the second, where
-    /// no rule grants making a device node. Rights a path
+    /// no rule grants making a device node, and last, with the internet
+    /// open, the file `/etc/resolv.conf` leads to. Rights a path
     /// cannot carry (a directory right on a file) or the kernel does not
     /// handle are masked off.
     pub fn rules(&self, working_dir: &Path) -> Vec<(PathBuf, u64)> {
@@ -481,6 +519,9 @@ impl Jail {
                     .filter(|p| sys::is_char_device(p))
                     .map(|p| (p, DEVICES)),
             ),
+        }
+        if self.second == Some(Network::Internet) {
+            rules.extend(resolver_file(Path::new(RESOLVER)).map(|p| (p, READ)));
         }
         rules
             .into_iter()
@@ -743,7 +784,7 @@ pub(crate) mod sys {
             close_inherited_at_exec()?;
             drop_capabilities()?;
             install(match network {
-                Network::Open => &OPEN_NETWORK,
+                Network::Internet => &INTERNET_NETWORK,
                 Network::Closed => &CLOSED_NETWORK,
             })?;
         }
@@ -1015,12 +1056,13 @@ pub(crate) mod sys {
     const ERRNO: u32 = 0x0005_0000;
     const ALLOW: u32 = 0x7fff_0000;
     /// Offsets in `struct seccomp_data`: the number, the table, and the low
-    /// words of the first two arguments (both architectures are little
+    /// words of the first three arguments (both architectures are little
     /// endian, and each argument is 64 bits from offset 16).
     const NR: u32 = 0;
     const ARCH: u32 = 4;
     const ARG0: u32 = 16;
     const ARG1: u32 = 24;
+    const ARG2: u32 = 32;
     /// `__X32_SYSCALL_BIT`: x32 calls share x86_64's `arch` and set this bit.
     const OUTSIDE_TABLE: u32 = 0x4000_0000;
     /// `CLONE_NEWUSER` of `linux/sched.h`: in the flags of `unshare` and of
@@ -1095,18 +1137,34 @@ pub(crate) mod sys {
         stmt(RET, ALLOW),
     ];
 
-    /// What a closed network puts between the two, twelve instructions:
-    /// `socket` and `io_uring_setup` fail with the error their manual pages
-    /// give for a refused call, and `socketpair` is allowed for stream and
+    /// What a closed network says to `socket`, two instructions: no family.
+    const NO_SOCKET: [libc::sock_filter; 2] = [call(libc::SYS_socket, 0, 1), errno(libc::EACCES)];
+
+    /// What the internet says to `socket`, seven instructions: IPv4 and IPv6
+    /// jump to the tail's last instruction, which allows, and so does the
+    /// routing protocol of the netlink family; every other family, and every
+    /// other netlink protocol, jumps to the last instruction of [`PAIRS`],
+    /// which refuses with EACCES.
+    const INTERNET_SOCKETS: [libc::sock_filter; 7] = [
+        call(libc::SYS_socket, 0, 6),
+        stmt(LOAD, ARG0),
+        jump(JEQ, libc::AF_INET as u32, 19, 0),
+        jump(JEQ, libc::AF_INET6 as u32, 18, 0),
+        jump(JEQ, libc::AF_NETLINK as u32, 0, 11),
+        stmt(LOAD, ARG2),
+        jump(JEQ, libc::NETLINK_ROUTE as u32, 15, 9),
+    ];
+
+    /// What both networks put before the tail, ten instructions:
+    /// `io_uring_setup` fails with the error its manual page gives for a
+    /// refused call, and `socketpair` is allowed for stream and
     /// sequenced-packet pairs of the Unix family only (jumping to the tail's
     /// last instruction) and fails with EACCES for any other family or type.
     /// The family is read because the kernel makes both sockets before it
-    /// asks the family whether it pairs: without the check a closed network
+    /// asks the family whether it pairs: without the check a jailed command
     /// still reached every family's own code, and a family that does pair
     /// (TIPC) gave a pair (second review, JC-3).
-    const SOCKETS: [libc::sock_filter; 12] = [
-        call(libc::SYS_socket, 0, 1),
-        errno(libc::EACCES),
+    const PAIRS: [libc::sock_filter; 10] = [
         call(libc::SYS_io_uring_setup, 0, 1),
         errno(libc::EPERM),
         call(libc::SYS_socketpair, 0, 7),
@@ -1119,7 +1177,7 @@ pub(crate) mod sys {
         errno(libc::EACCES),
     ];
 
-    const fn joined<const N: usize>(parts: [&[libc::sock_filter]; 3]) -> [libc::sock_filter; N] {
+    const fn joined<const N: usize>(parts: [&[libc::sock_filter]; 4]) -> [libc::sock_filter; N] {
         let mut all = [stmt(RET, KILL_PROCESS); N];
         let (mut at, mut part) = (0, 0);
         while part < parts.len() {
@@ -1135,10 +1193,11 @@ pub(crate) mod sys {
         all
     }
 
-    /// The filter of the second jail with the network open.
-    static OPEN_NETWORK: [libc::sock_filter; 19] = joined([&HEAD, &[], &TAIL]);
+    /// The filter of the second jail with the internet open.
+    static INTERNET_NETWORK: [libc::sock_filter; 36] =
+        joined([&HEAD, &INTERNET_SOCKETS, &PAIRS, &TAIL]);
     /// The filter of the second jail with the network closed.
-    static CLOSED_NETWORK: [libc::sock_filter; 31] = joined([&HEAD, &SOCKETS, &TAIL]);
+    static CLOSED_NETWORK: [libc::sock_filter; 31] = joined([&HEAD, &NO_SOCKET, &PAIRS, &TAIL]);
 
     /// Whether this machine can hold the second jail's filter: its
     /// architecture and the two actions it uses.
@@ -1203,11 +1262,11 @@ pub(crate) mod sys {
         use super::*;
 
         /// `filter`'s answer to a call of table `arch`, number `nr` and
-        /// first two arguments `args`, by the meaning `linux/filter.h` gives
+        /// first three arguments `args`, by the meaning `linux/filter.h` gives
         /// the six instructions it uses. A step past the last instruction is
         /// a fault of the filter and panics here; the kernel would refuse to
         /// load it.
-        fn answer(filter: &[libc::sock_filter], arch: u32, nr: u32, args: [u32; 2]) -> u32 {
+        fn answer(filter: &[libc::sock_filter], arch: u32, nr: u32, args: [u32; 3]) -> u32 {
             let (mut at, mut a) = (0usize, 0u32);
             loop {
                 let i = filter[at];
@@ -1217,6 +1276,7 @@ pub(crate) mod sys {
                     (LOAD, ARCH) => a = arch,
                     (LOAD, ARG0) => a = args[0],
                     (LOAD, ARG1) => a = args[1],
+                    (LOAD, ARG2) => a = args[2],
                     (AND, k) => a &= k,
                     (JEQ, k) => at += usize::from(if a == k { i.jt } else { i.jf }),
                     (JGE, k) => at += usize::from(if a >= k { i.jt } else { i.jf }),
@@ -1286,10 +1346,10 @@ pub(crate) mod sys {
             let (thread, fork) = (0x003d_0f00u32, 0x0120_0011u32);
             let (cloexec, nonblock) = (0x8_0000u32, 0x800u32);
             for (name, filter, closed) in [
-                ("open", &OPEN_NETWORK[..], false),
+                ("internet", &INTERNET_NETWORK[..], false),
                 ("closed", &CLOSED_NETWORK[..], true),
             ] {
-                let ask = |n: u32, args: [u32; 2]| answer(filter, native, n, args);
+                let ask = |n: u32, [a, b]: [u32; 2]| answer(filter, native, n, [a, b, u32::MAX]);
                 // Both networks: user namespaces, clone3, setns and the
                 // keyrings.
                 for flags in [CLONE_NEWUSER, CLONE_NEWUSER | 0x11, u32::MAX] {
@@ -1323,45 +1383,53 @@ pub(crate) mod sys {
                 let stream = libc::SOCK_STREAM as u32;
                 let packets = libc::SOCK_SEQPACKET as u32;
                 let datagram = libc::SOCK_DGRAM as u32;
-                if closed {
-                    for args in [[0, 0], [1, stream], [u32::MAX; 2]] {
-                        assert_eq!(ask(socket, args), refused(libc::EACCES), "{name}");
-                        assert_eq!(ask(uring, args), refused(libc::EPERM), "{name}");
-                    }
-                    let unix = libc::AF_UNIX as u32;
-                    for kind in [stream, packets] {
-                        for flags in [0, cloexec, nonblock, cloexec | nonblock] {
-                            assert_eq!(ask(pair, [unix, kind | flags]), ALLOW, "{name} {kind}");
-                            // No other family pairs, whatever the type:
-                            // none (0), IPv4 (2), netlink (16), TIPC (30),
-                            // VSOCK (40) and a number that names none.
-                            for family in [0, 2, 16, 30, 40, u32::MAX] {
-                                assert_eq!(
-                                    ask(pair, [family, kind | flags]),
-                                    refused(libc::EACCES),
-                                    "{name} family {family} {kind}"
-                                );
-                            }
+                let unix = libc::AF_UNIX as u32;
+                for args in [[0, 0], [1, stream], [u32::MAX; 2]] {
+                    assert_eq!(ask(uring, args), refused(libc::EPERM), "{name}");
+                }
+                for kind in [stream, packets] {
+                    for flags in [0, cloexec, nonblock, cloexec | nonblock] {
+                        assert_eq!(ask(pair, [unix, kind | flags]), ALLOW, "{name} {kind}");
+                        // No other family pairs, whatever the type:
+                        // none (0), IPv4 (2), netlink (16), TIPC (30),
+                        // VSOCK (40) and a number that names none.
+                        for family in [0, 2, 16, 30, 40, u32::MAX] {
+                            assert_eq!(
+                                ask(pair, [family, kind | flags]),
+                                refused(libc::EACCES),
+                                "{name} family {family} {kind}"
+                            );
                         }
                     }
-                    // Datagram, raw (3), reliable datagram (4), packet (10)
-                    // and no type at all, with and without the flags, in
-                    // the Unix family and in another.
-                    for kind in [datagram, 3, 4, 10, 0, 6, 15] {
-                        for flags in [0, cloexec, nonblock] {
-                            for family in [unix, 2] {
-                                assert_eq!(
-                                    ask(pair, [family, kind | flags]),
-                                    refused(libc::EACCES),
-                                    "{name} {family} {kind}"
-                                );
-                            }
+                }
+                // Datagram, raw (3), reliable datagram (4), packet (10)
+                // and no type at all, with and without the flags, in
+                // the Unix family and in another.
+                for kind in [datagram, 3, 4, 10, 0, 6, 15] {
+                    for flags in [0, cloexec, nonblock] {
+                        for family in [unix, 2] {
+                            assert_eq!(
+                                ask(pair, [family, kind | flags]),
+                                refused(libc::EACCES),
+                                "{name} {family} {kind}"
+                            );
                         }
                     }
-                } else {
-                    for call in [socket, uring, pair] {
-                        for args in [[0, 0], [1, datagram], [u32::MAX; 2]] {
-                            assert_eq!(ask(call, args), ALLOW, "{name} {call}");
+                }
+                // `socket`, every family there is and some that name none:
+                // the internet makes IPv4 (2) and IPv6 (10) of any type and
+                // protocol, and netlink (16) for the routing protocol (0)
+                // only; the closed network makes none.
+                for family in (0..64).chain([256 + 2, u32::MAX]) {
+                    for kind in [stream, datagram, 3, stream | cloexec, u32::MAX] {
+                        for protocol in [0, 4, 6, 15, u32::MAX] {
+                            let made = !closed
+                                && (matches!(family, 2 | 10) || (family, protocol) == (16, 0));
+                            assert_eq!(
+                                answer(filter, native, socket, [family, kind, protocol]),
+                                if made { ALLOW } else { refused(libc::EACCES) },
+                                "{name} socket({family}, {kind}, {protocol})"
+                            );
                         }
                     }
                 }
@@ -1379,7 +1447,7 @@ pub(crate) mod sys {
                 // 310 unshare, and two words that are no table at all.
                 for arch in [0x4000_0003, 0, native ^ 1] {
                     for n in [0, 102, 310, 359, socket, unshare, clone3, OUTSIDE_TABLE] {
-                        for args in [[0, 0], [CLONE_NEWUSER, datagram]] {
+                        for args in [[0, 0, 0], [CLONE_NEWUSER, datagram, 0], [2, stream, 0]] {
                             assert_eq!(
                                 answer(filter, arch, n, args),
                                 KILL_PROCESS,
@@ -1413,7 +1481,7 @@ pub(crate) mod sys {
         /// checks before it takes a filter.
         #[test]
         fn every_jump_of_both_filters_lands_inside_and_every_path_returns() {
-            for filter in [&OPEN_NETWORK[..], &CLOSED_NETWORK[..]] {
+            for filter in [&INTERNET_NETWORK[..], &CLOSED_NETWORK[..]] {
                 let last = filter.len() - 1;
                 assert_eq!((filter[last].code, filter[last].k), (RET, ALLOW));
                 for (at, i) in filter.iter().enumerate() {
@@ -1428,7 +1496,10 @@ pub(crate) mod sys {
                         other => panic!("instruction {at}: code {other:#x}"),
                     }
                     if i.code == LOAD {
-                        assert!([NR, ARCH, ARG0, ARG1].contains(&i.k), "instruction {at}");
+                        assert!(
+                            [NR, ARCH, ARG0, ARG1, ARG2].contains(&i.k),
+                            "instruction {at}"
+                        );
                     }
                 }
             }
@@ -1474,5 +1545,38 @@ pub(crate) mod sys {
 
     pub fn can_filter() -> Result<(), String> {
         abi().map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The file that names the servers is given where a link leads out of
+    /// what every jail reads, and nothing else is: not a file already
+    /// granted, not a directory, not a link to nothing.
+    #[test]
+    fn the_resolver_file_is_granted_only_where_a_link_leads_out_of_the_system_directories() {
+        let dir = std::env::temp_dir().join(format!("om-jail-resolver-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("run/there")).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let file = dir.join("run/stub-resolv.conf");
+        std::fs::write(&file, "nameserver 127.0.0.53\n").unwrap();
+        let link = |name: &str, to: &Path| {
+            let at = dir.join(name);
+            std::os::unix::fs::symlink(to, &at).unwrap();
+            at
+        };
+        assert_eq!(resolver_file(&link("out", &file)), Some(file.clone()));
+        assert_eq!(resolver_file(&file), Some(file.clone()));
+        assert_eq!(resolver_file(&link("dir", &dir.join("run/there"))), None);
+        assert_eq!(resolver_file(&link("none", &dir.join("absent"))), None);
+        // Under a system directory it is granted already.
+        for held in ["/etc/hosts", "/etc/passwd"] {
+            if Path::new(held).is_file() {
+                assert_eq!(resolver_file(Path::new(held)), None, "{held}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

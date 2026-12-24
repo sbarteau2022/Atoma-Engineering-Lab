@@ -797,13 +797,16 @@ struct Args {
     /// own process, as before; what it started may outlive the call.
     unsupervised_shell: bool,
     /// The jail of the run's commands (HARDEN-1 finding H-7): the second
-    /// jail with the network closed, unless `--networked-shell` or
+    /// jail with the internet open, unless `--offline-shell` or
     /// `--jail-v1-shell`. Not read under `--unjailed-shell`.
     shell_jail: shell::JailChoice,
     /// `--shell-read PATH`: read, list and execute under PATH in the jail.
     shell_read: Vec<PathBuf>,
     /// `--shell-write PATH`: every right under PATH in the jail.
     shell_write: Vec<PathBuf>,
+    /// `--shell-env VAR`: the variables of this process the run's commands
+    /// also have, with their values ([`shell::passed`]).
+    shell_env: Vec<(Vec<u8>, Vec<u8>)>,
     /// Packet HAR-WALL-END: the plan's live policy reads the run control
     /// before a model failure closes the run (plan version 18). True under
     /// `--no-builtin-tools` without `--pre-wall-read-plan`.
@@ -1197,7 +1200,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--networked-shell | --jail-v1-shell] [--unsupervised-shell] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--offline-shell | --jail-v1-shell] [--shell-env VAR...] [--unsupervised-shell] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
@@ -1214,7 +1217,8 @@ fn usage(why: &str) -> ExitCode {
          --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte but for the shell tool\n  \
          --pre-pipefail-shell       the shell tool of before, /bin/sh -c: a check piped into another command reads as a pass\n  \
          --unjailed-shell           the shell of before 2026-12-23: not confined to the run's workspace, with the system message and description of before\n  \
-         --networked-shell          the jail's commands may open sockets; without it they have no network, and a tool that needs one says so in its own words\n  \
+         --offline-shell            the jail's commands have no network at all, for a run whose files must not leave the machine; without it they have the internet, and not this machine's own services that listen on a named socket\n  \
+         --shell-env VAR            the run's commands also get om-loop's own variable VAR (repeatable; they have PATH and TMPDIR); the name is recorded, the value never. On a machine behind a proxy: --shell-env https_proxy\n  \
          --jail-v1-shell            the jail of 2026-12-23, with the plan and the executor identity of then: the network open, every device of /dev, and the capabilities of the user who started the run (for an experiment registered under it)\n  \
          --unsupervised-shell       a shell call ends only the shell's own process, as before 2026-12-23: what the script started may outlive the call\n  \
          --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
@@ -1291,7 +1295,8 @@ fn parse_args() -> Result<Args, String> {
     let mut pre_typed_calls = false;
     let mut pre_pipefail_shell = false;
     let mut unjailed_shell = false;
-    let (mut networked_shell, mut jail_v1_shell) = (false, false);
+    let (mut offline_shell, mut jail_v1_shell) = (false, false);
+    let mut shell_env: Vec<String> = Vec::new();
     let mut unsupervised_shell = false;
     let mut shell_read: Vec<PathBuf> = Vec::new();
     let mut shell_write: Vec<PathBuf> = Vec::new();
@@ -1476,7 +1481,8 @@ fn parse_args() -> Result<Args, String> {
             "--pre-pipefail-shell" => pre_pipefail_shell = true,
             "--unjailed-shell" => unjailed_shell = true,
             "--unsupervised-shell" => unsupervised_shell = true,
-            "--networked-shell" => networked_shell = true,
+            "--offline-shell" => offline_shell = true,
+            "--shell-env" => shell_env.push(value("--shell-env")?),
             "--jail-v1-shell" => jail_v1_shell = true,
             "--shell-read" => shell_read.push(PathBuf::from(value("--shell-read")?)),
             "--shell-write" => shell_write.push(PathBuf::from(value("--shell-write")?)),
@@ -1850,13 +1856,25 @@ fn parse_args() -> Result<Args, String> {
             pre_pipefail_shell,
             shell_jail_flags: unjailed_shell
                 || unsupervised_shell
-                || networked_shell
+                || offline_shell
                 || jail_v1_shell
+                || !shell_env.is_empty()
                 || !shell_read.is_empty()
                 || !shell_write.is_empty(),
         })?;
     }
-    let shell_jail = shell_jail_of(unjailed_shell, networked_shell, jail_v1_shell)?;
+    let shell_jail = shell_jail_of(unjailed_shell, offline_shell, jail_v1_shell)?;
+    // The variables that hold a key: the model's, the library's and the
+    // MCP server's. A command is given none of them.
+    let keys: Vec<&str> = [&api_key_env, &library_key_env]
+        .into_iter()
+        .filter_map(|k| k.as_deref())
+        .chain(
+            mcp.iter()
+                .flat_map(|m| m.env_from.iter().map(|(_, var)| var.as_str())),
+        )
+        .collect();
+    let shell_env = shell::passed(&shell_env, &keys, |name| std::env::var_os(name))?;
     if unjailed_shell && !(shell_read.is_empty() && shell_write.is_empty()) {
         return Err(
             "--unjailed-shell and --shell-read/--shell-write: the paths widen a jail, and the option runs without one"
@@ -2013,6 +2031,7 @@ fn parse_args() -> Result<Args, String> {
         shell_jail,
         shell_read,
         shell_write,
+        shell_env,
         read_before_end,
         legacy_history,
         code,
@@ -2056,26 +2075,22 @@ struct WorkFlags {
 /// HARDEN-1 finding H-7: the jail the options choose. The two options pick
 /// a jail, so each is refused beside `--unjailed-shell`, which runs without
 /// one, and beside the other, whose jail has another network.
-fn shell_jail_of(
-    unjailed: bool,
-    networked: bool,
-    first: bool,
-) -> Result<shell::JailChoice, String> {
-    for (given, flag) in [(networked, "--networked-shell"), (first, "--jail-v1-shell")] {
+fn shell_jail_of(unjailed: bool, offline: bool, first: bool) -> Result<shell::JailChoice, String> {
+    for (given, flag) in [(offline, "--offline-shell"), (first, "--jail-v1-shell")] {
         if given && unjailed {
             return Err(format!(
                 "--unjailed-shell and {flag}: the option picks the shell's jail, and --unjailed-shell runs without one"
             ));
         }
     }
-    match (networked, first) {
+    match (offline, first) {
         (true, true) => Err(
-            "--networked-shell and --jail-v1-shell: the jail of 2026-12-23 has its network open already; give one of them"
+            "--offline-shell and --jail-v1-shell: the jail of 2026-12-23 cannot close its network; give one of them"
                 .to_string(),
         ),
-        (true, false) => Ok(shell::JailChoice::Networked),
+        (true, false) => Ok(shell::JailChoice::Offline),
         (false, true) => Ok(shell::JailChoice::First),
-        (false, false) => Ok(shell::JailChoice::Closed),
+        (false, false) => Ok(shell::JailChoice::Internet),
     }
 }
 
@@ -2136,8 +2151,8 @@ struct NoBuiltinFlags {
     legacy_history: bool,
     pre_live_plan: bool,
     pre_pipefail_shell: bool,
-    /// `--unjailed-shell`, `--unsupervised-shell`, `--networked-shell`,
-    /// `--jail-v1-shell`, `--shell-read` or `--shell-write`.
+    /// `--unjailed-shell`, `--unsupervised-shell`, `--offline-shell`,
+    /// `--jail-v1-shell`, `--shell-env`, `--shell-read` or `--shell-write`.
     shell_jail_flags: bool,
 }
 
@@ -2182,7 +2197,7 @@ fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
     }
     if f.shell_jail_flags {
         return Err(
-            "--no-builtin-tools and --unjailed-shell/--unsupervised-shell/--networked-shell/--jail-v1-shell/--shell-read/--shell-write: the options confine the shell, and the plan would offer none"
+            "--no-builtin-tools and --unjailed-shell/--unsupervised-shell/--offline-shell/--jail-v1-shell/--shell-env/--shell-read/--shell-write: the options are about the shell, and the plan would offer none"
                 .to_string(),
         );
     }
@@ -2459,15 +2474,13 @@ fn plan_for(
     // Finding F-C1: a jailed shell's description says where it can write.
     let shell_description = if args.unjailed_shell {
         shell_description.to_string()
-    } else if args.shell_jail == shell::JailChoice::Closed {
-        // Finding H-7: and that it has no network, with the option's name.
+    } else {
+        // Finding H-7: and what network it has.
         format!(
             "{shell_description}{}{}",
             shell::JAIL_NOTE,
-            shell::NETWORK_NOTE
+            args.shell_jail.note()
         )
-    } else {
-        format!("{shell_description}{}", shell::JAIL_NOTE)
     };
     let shell_tool = ToolDecl {
         offer: ToolOffer {
@@ -2811,15 +2824,12 @@ fn plan_for(
     }
     // Packet KIT-3: the type of a work plan, its gates and the kit are told
     // here and not in the tools' descriptions, which are bounded.
-    let told = args.work_plans.then(|| match args.shell_jail {
-        // Finding H-7: under work plans no shell description says it, so
-        // it is the last of the rules, on a line of its own.
-        shell::JailChoice::Closed => format!(
-            "{}\n{}",
-            work_tool::system().trim_end(),
-            shell::NETWORK_NOTE.trim_start()
-        ),
-        _ => work_tool::system(),
+    let told = args.work_plans.then(|| match args.shell_jail.note() {
+        // Finding H-7: under work plans no shell description says what
+        // network there is, so it is the last of the rules, on a line of
+        // its own.
+        "" => work_tool::system(),
+        note => format!("{}\n{}", work_tool::system().trim_end(), note.trim_start()),
     });
     let kit = args.kit.as_ref().map(|k| k.system(args.work_plans));
     for part in told.into_iter().chain(kit) {
@@ -3073,8 +3083,9 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
 ///   choices (schemes `om-harness-process-executor-jail-v1` and `-tree-v1`).
 ///
 /// From 2026-12-24 (HARDEN-1 finding H-7) that jail is om-jail's second:
-/// no socket unless `--networked-shell`, no device node, only the named
-/// devices, no capability (scheme `om-harness-process-executor-jail-v2`).
+/// of the network the internet only (none under `--offline-shell`), no
+/// device node, only the named devices, no capability (scheme
+/// `om-harness-process-executor-jail-v2`).
 /// `--jail-v1-shell` is the jail of 2026-12-23, which limits files only.
 /// Neither limits signals to the user's other processes (`om-jail` says
 /// what is not governed).
@@ -3110,10 +3121,31 @@ fn executor_lines(args: &Args) -> String {
 /// Review finding JW-1: the paths the operator added to the jail, written
 /// into the record. Before, `run.txt` said how the commands were confined
 /// and not what else they had been given; the start line showed only how
-/// many paths. Empty when none is given.
+/// many paths. The names of the variables it passed (`--shell-env`) are
+/// written too, never their values, and a proxy it did not pass
+/// ([`shell::proxy_line`]). Empty when there is nothing to say.
 fn grant_lines(args: &Args) -> String {
+    let mut out = String::new();
+    if !args.shell_env.is_empty() {
+        let names: Vec<_> = args
+            .shell_env
+            .iter()
+            .map(|(name, _)| format!("{:?}", String::from_utf8_lossy(name)))
+            .collect();
+        out.push_str(&format!(
+            "shell-env: [{}] (--shell-env: variables of om-loop's own environment the run's commands have; the values are not recorded)\n",
+            names.join(", ")
+        ));
+    }
+    if !args.unjailed_shell && !args.no_executor && !args.no_builtin_tools {
+        out.push_str(&shell::proxy_line(
+            args.shell_jail,
+            &args.shell_env,
+            |name| std::env::var_os(name).is_some_and(|v| !v.is_empty()),
+        ));
+    }
     if args.shell_read.is_empty() && args.shell_write.is_empty() {
-        return String::new();
+        return out;
     }
     let shown = |paths: &[PathBuf]| {
         let each: Vec<String> = paths
@@ -3122,11 +3154,20 @@ fn grant_lines(args: &Args) -> String {
             .collect();
         format!("[{}]", each.join(", "))
     };
-    format!(
+    out.push_str(&format!(
         "shell-grants: read={} write={} (--shell-read and --shell-write: paths the jail's commands have besides the workspace)\n",
         shown(&args.shell_read),
         shown(&args.shell_write)
-    )
+    ));
+    out
+}
+
+/// The environment of the run's commands: `PATH`, then what `--shell-env`
+/// passes. The jail adds `TMPDIR`.
+fn commands_env(args: &Args) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut env = vec![(b"PATH".to_vec(), SCRIPT_PATH.to_vec())];
+    env.extend(args.shell_env.iter().cloned());
+    env
 }
 
 /// Packet KIT-3: the `run.txt` lines of a run whose tools run work plans,
@@ -3174,7 +3215,7 @@ fn work_tools(args: &Args, out: &Path) -> Result<Option<Offered>, String> {
     }
     let on = WorkConfig {
         out: out.to_path_buf(),
-        env: vec![(b"PATH".to_vec(), SCRIPT_PATH.to_vec())],
+        env: commands_env(args),
         read: args.shell_read.clone(),
         write: args.shell_write.clone(),
         jail: args.shell_jail,
@@ -3605,6 +3646,12 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     }
     let (held, kept) = run_folder(&args.out)?;
     let out = held.dir().to_path_buf();
+    if let Some(said) = grant_lines(&args)
+        .lines()
+        .find(|l| l.starts_with("shell-network: "))
+    {
+        eprintln!("om-loop: {said}");
+    }
     let end = end.insert(record_lines::FolderEnd {
         out: held,
         lines: format!("{}{reach}", grant_lines(&args)),
@@ -3713,7 +3760,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     } else {
         let config = ProcessConfig {
             working_dir: work.clone(),
-            env: vec![(b"PATH".to_vec(), SCRIPT_PATH.to_vec())],
+            env: commands_env(&args),
             max_output_bytes: 1 << 20,
         };
         // Packet DISPATCH-ID: with a label the identity binds it, not the

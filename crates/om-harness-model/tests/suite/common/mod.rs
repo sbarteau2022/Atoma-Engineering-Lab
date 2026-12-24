@@ -214,7 +214,7 @@ pub fn indexed(dir: &TempDir, out: &Path) {
 }
 
 pub fn record(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
+    names_no_proxy(&mut Command::new(recorder_path()))
         .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
         .arg(out)
         .args(extra)
@@ -301,6 +301,17 @@ pub fn port_for(peer: &Peer) -> HttpModelPort {
     HttpModelPort::connect(config).unwrap().0
 }
 
+/// Takes the variables that name a proxy out of what `command` will have:
+/// a run says when the machine names one, so without this the machine the
+/// test runs on would decide a line of its record.
+pub fn names_no_proxy(command: &mut Command) -> &mut Command {
+    for name in ["http", "https", "all"] {
+        command.env_remove(format!("{name}_proxy"));
+        command.env_remove(format!("{}_PROXY", name.to_uppercase()));
+    }
+    command
+}
+
 /// An address nothing listens on.
 pub fn dead_base() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -368,7 +379,7 @@ pub fn messages(body: &[u8]) -> Vec<serde_json::Value> {
 /// Shared copy of the `om_loop` helper used by the option test modules that
 /// drive `om-loop` with a fixed context window and a token ceiling.
 pub fn om_loop_ceiling(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
+    names_no_proxy(&mut Command::new(recorder_path()))
         .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
         .arg(out)
         .args(["--context-window", "8192", "--token-ceiling", "200000"])
@@ -381,7 +392,7 @@ pub fn om_loop_ceiling(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> 
 /// Shared copy of the `om_loop` helper used by the option test modules that
 /// drive `om-loop` with a fixed context window and unlimited tokens.
 pub fn om_loop_unlimited(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
-    Command::new(recorder_path())
+    names_no_proxy(&mut Command::new(recorder_path()))
         .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
         .arg(out)
         .args(["--context-window", "8192", "--tokens-unlimited"])
@@ -394,7 +405,7 @@ pub fn om_loop_unlimited(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -
 /// Shared copy of the `om_loop` helper used by the modules that pass the
 /// full argument list straight to `om-loop`.
 pub fn om_loop_args(args: &[&str]) -> Output {
-    Command::new(recorder_path())
+    names_no_proxy(&mut Command::new(recorder_path()))
         .args(args)
         .output()
         .expect("om-loop did not start")

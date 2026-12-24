@@ -106,8 +106,10 @@ const USAGE: &str =
                   and written to FILE.head at shutdown. Without
                   --auth-token-env it records that everyone was served.
   --unauthenticated-listen
-                  serve whoever reaches a --listen address that is not
-                  loopback, with no token (the behaviour before 2026-12-23)
+                  serve whoever reaches the listener with no token, where
+                  that must be said: a --listen address that is not loopback
+                  (from 2026-12-23), and a relay that holds an upstream key,
+                  on loopback too (from 2026-12-24)
   --allow-host NAME
                   on serve and relay, any number of times: also answer
                   requests sent to this host name. Without it a request is
@@ -536,6 +538,26 @@ fn check_listen(listen: SocketAddr, token: bool, waived: bool) -> Result<(), Str
          could run the engine, or on a relay spend the upstream key, and read GET /v1/engine. \
          Give --auth-token-env NAME with --auth-log FILE, or say --unauthenticated-listen"
     ))
+}
+
+/// A relay that holds the upstream's key asks for a token on loopback too,
+/// or says by name that it does not (packet HARDEN-1, gap G6). Every program
+/// of this machine reaches a loopback listener, and the commands of an
+/// agent's run do since its jail has the internet open (2026-12-24): what
+/// they post spends the operator's key and adds exchanges that no transcript
+/// of a run holds. A relay with no key and a replay spend nothing and stay
+/// as they were.
+fn check_key_holder(holds_key: bool, auth: &AuthArgs) -> Result<(), String> {
+    if !holds_key || auth.token_env.is_some() || auth.unauthenticated_listen {
+        return Ok(());
+    }
+    Err(
+        "relay: --api-key-env gives it the upstream's key and no token is asked for, so any \
+         program on this machine, an agent's command included, could spend the key. Give \
+         --auth-token-env NAME with --auth-log FILE (om-loop sends that token with its own \
+         --api-key-env NAME), or say --unauthenticated-listen"
+            .into(),
+    )
 }
 
 /// What `om-server relay` was asked for, before anything is opened.
@@ -1686,6 +1708,7 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
         );
     }
     let auth = auth.checked(run_dir.as_deref())?;
+    check_key_holder(api_key_env.is_some() && url.is_some(), &auth)?;
     let source = match (url, replay) {
         (Some(_), Some(_)) => {
             return Err("relay: --upstream-url and --replay were both given; one only".into())
@@ -4098,10 +4121,14 @@ mod tests {
                 "/r",
                 "--api-key-env",
                 "MODEL_KEY",
+                "--unauthenticated-listen",
             ]),
             Ok(Command::Relay(RelayArgs {
                 listen: "127.0.0.1:4800".parse().unwrap(),
-                auth: AuthArgs::default(),
+                auth: AuthArgs {
+                    unauthenticated_listen: true,
+                    ..AuthArgs::default()
+                },
                 edge_threads: EdgeThreads::Auto,
                 source: RelaySource::Live {
                     url: UpstreamUrl {
@@ -4387,6 +4414,44 @@ mod tests {
         assert!(with("TOKEN").is_ok());
         let e = with("KEY").unwrap_err();
         assert!(e.contains("name the same variable"), "{e}");
+    }
+
+    /// Packet HARDEN-1, gap G6: the listen address is the default one,
+    /// loopback, in every case.
+    #[test]
+    fn a_relay_that_holds_a_key_asks_for_a_token_or_says_that_it_does_not() {
+        let with = |more: &[&str]| parse(&[&RELAY[..], more].concat());
+        let e = with(&["--api-key-env", "KEY"]).unwrap_err();
+        for words in [
+            "--api-key-env",
+            "an agent's command included",
+            "--auth-token-env NAME with --auth-log FILE",
+            "om-loop sends that token with its own --api-key-env NAME",
+            "--unauthenticated-listen",
+        ] {
+            assert!(e.contains(words), "{words}: {e}");
+        }
+        // A log alone records that everyone was served: not a token.
+        let e = with(&["--api-key-env", "KEY", "--auth-log", "/a"]).unwrap_err();
+        assert!(e.contains("no token is asked for"), "{e}");
+        for held in [
+            &["--api-key-env", "KEY", "--unauthenticated-listen"][..],
+            &[
+                "--api-key-env",
+                "KEY",
+                "--auth-token-env",
+                "TOKEN",
+                "--auth-log",
+                "/a",
+            ],
+            // With no key there is nothing to spend.
+            &[],
+        ] {
+            assert!(with(held).is_ok(), "{held:?}");
+        }
+        // A replay with a key is refused for what it is, not for this.
+        let e = parse(&["relay", "--replay", "x", "--api-key-env", "K"]).unwrap_err();
+        assert!(e.contains("a replay calls nothing"), "{e}");
     }
 
     #[test]

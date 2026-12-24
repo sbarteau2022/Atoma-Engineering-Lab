@@ -362,12 +362,12 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, version: u8) -> PathB
     }
     // HARDEN-1 finding H-7: a template of version 1 keeps the jail of
     // 2026-12-23 for the runs of both arms; one of version 2 runs them in
-    // the second jail with the network closed.
+    // the second jail with the internet open.
     let wants = match version {
         1 => "os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23) ".to_string(),
         _ => format!(
-            "os=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it){} ",
-            closes_word(om_harness::jail::Network::Closed)
+            "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+            closes_word(om_harness::jail::Network::Internet)
         ),
     };
     for arm in ["baseline", "candidate"] {

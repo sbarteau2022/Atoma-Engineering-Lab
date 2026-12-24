@@ -58,9 +58,11 @@ for eid in "${entries[@]}"; do
   rec="$records/$eid"
   [ -e "$rec" ] && { echo "$eid: $rec exists, skipped"; continue; }
   mkdir -p "$rec"
+  # --unauthenticated-listen: from 2026-12-24 a relay given a key says whom it serves. This one
+  # serves the run's own user, the only one the rules checked above leave here, as it did before.
   "$HAR1_OM_SERVER" relay --listen "127.0.0.1:$port" --edge-threads 2 --upstream-url "$url" \
     --upstream-model "$model" --context-window "$window" --run-dir "$rec/record" \
-    --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds "${RELAY_TIMEOUT:-1800}" 2> "$rec/relay.err" &
+    --api-key-env RL_KEY_PLACEHOLDER --unauthenticated-listen --timeout-seconds "${RELAY_TIMEOUT:-1800}" 2> "$rec/relay.err" &
   relay_pid=$!
   trap 'kill -TERM $relay_pid 2>/dev/null || true' EXIT
   for _ in $(seq 1 100); do grep -q 'listening on ' "$rec/relay.err" && break; sleep 0.1; done

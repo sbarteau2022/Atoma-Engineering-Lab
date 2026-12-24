@@ -621,7 +621,7 @@ fn the_second_jail_has_its_own_identity_and_closes_what_its_names_say() {
     };
     let plain = ProcessExecutor::new(config(&work)).unwrap();
     let first = over(jail());
-    let open = over(jail().second(Network::Open).unwrap());
+    let open = over(jail().second(Network::Internet).unwrap());
     let closed = over(jail().second(Network::Closed).unwrap());
 
     // The identity: the scheme, then the first jail's fields, then for the
@@ -671,6 +671,7 @@ fn the_second_jail_has_its_own_identity_and_closes_what_its_names_say() {
     );
     let mut without_network = always.clone();
     without_network.push("om-jail-network-closed-v2");
+    always.push("om-jail-other-than-internet-sockets-closed-v1");
     assert_eq!(open.jail().unwrap().closes(), always);
     assert_eq!(closed.jail().unwrap().closes(), without_network);
     assert_eq!(

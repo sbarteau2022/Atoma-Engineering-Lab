@@ -861,7 +861,7 @@ mod tests {
     }
 
     /// Second review, finding HV2-2: an ordinary user's run with a command
-    /// that has no jail names it and warns; the default jail, the networked
+    /// that has no jail names it and warns; the default jail, the offline
     /// jail and the first jail keep the line of before.
     #[test]
     fn an_ordinary_user_s_line_names_what_runs_with_no_jail() {

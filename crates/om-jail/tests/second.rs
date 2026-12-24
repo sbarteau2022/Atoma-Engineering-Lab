@@ -19,6 +19,11 @@
 //! control for the call of another architecture that is one (JC-1 to JC-5,
 //! TS-1, TS-8, TS-10).
 //!
+//! From 2026-12-24 the internet is open by default (the owner's decision) and
+//! the machine's own services are not: with [`Network::Internet`] a command
+//! makes IPv4 and IPv6 sockets and no other, and what the closed network
+//! refused of socket pairs and io_uring is refused under both.
+//!
 //! A case this run cannot make says so on standard error in one form,
 //! `NOT CHECKED (kind): ...`, so that a green run is not read as that case
 //! having passed. The kinds: `not root` (run it as root), `kernel` (this
@@ -34,7 +39,8 @@
 
 use om_jail::{
     access, confine, scope, Jail, Network, CAPABILITIES_DROPPED, DESCRIPTORS_CLOSED,
-    DEVICES_CLOSED, DEVICE_FILES, KEYRINGS_CLOSED, NAMESPACES_CLOSED, NETWORK_CLOSED, SCOPED,
+    DEVICES_CLOSED, DEVICE_FILES, KEYRINGS_CLOSED, NAMESPACES_CLOSED, NETWORK_CLOSED,
+    OTHER_SOCKETS_CLOSED, SCOPED,
 };
 use std::fs;
 use std::io::Read;
@@ -139,17 +145,19 @@ fn received(listener: &TcpListener, wait: Duration) -> Option<String> {
 
 const SOCKETS: &str = r#"
 import socket
-for name, family, kind in [
-    ("inet-stream", socket.AF_INET, socket.SOCK_STREAM),
-    ("inet-dgram", socket.AF_INET, socket.SOCK_DGRAM),
-    ("inet6-stream", socket.AF_INET6, socket.SOCK_STREAM),
-    ("unix-stream", socket.AF_UNIX, socket.SOCK_STREAM),
-    ("unix-dgram", socket.AF_UNIX, socket.SOCK_DGRAM),
-    ("netlink", socket.AF_NETLINK, socket.SOCK_RAW),
-    ("packet", socket.AF_PACKET, socket.SOCK_RAW),
+for name, family, kind, protocol in [
+    ("inet-stream", socket.AF_INET, socket.SOCK_STREAM, 0),
+    ("inet-dgram", socket.AF_INET, socket.SOCK_DGRAM, 0),
+    ("inet6-stream", socket.AF_INET6, socket.SOCK_STREAM, 0),
+    ("route", socket.AF_NETLINK, socket.SOCK_RAW, 0),
+    ("unix-stream", socket.AF_UNIX, socket.SOCK_STREAM, 0),
+    ("unix-dgram", socket.AF_UNIX, socket.SOCK_DGRAM, 0),
+    ("uevent", socket.AF_NETLINK, socket.SOCK_RAW, 15),
+    ("packet", socket.AF_PACKET, socket.SOCK_RAW, 0),
+    ("vsock", 40, socket.SOCK_STREAM, 0),
 ]:
     try:
-        socket.socket(family, kind).close()
+        socket.socket(family, kind, protocol).close()
         print(name, "open")
     except OSError as e:
         print(name, e.errno)
@@ -170,10 +178,10 @@ print("uring", "made" if made >= 0 else ctypes.get_errno())
 #[test]
 fn the_names_of_what_a_jail_closes_and_a_second_call_refused() {
     assert!(first().closes().is_empty());
-    assert_eq!(first().network(), Network::Open);
+    assert_eq!(first().network(), None);
     assert_eq!(first().scoped(), 0);
     // Always closed in the second jail, then the scopes on a kernel that
-    // has them, then the network when it is closed.
+    // has them, then the name of its network.
     let mut always = vec![
         DEVICES_CLOSED,
         CAPABILITIES_DROPPED,
@@ -181,29 +189,30 @@ fn the_names_of_what_a_jail_closes_and_a_second_call_refused() {
         NAMESPACES_CLOSED,
         KEYRINGS_CLOSED,
     ];
-    let open = second(Network::Open);
+    let open = second(Network::Internet);
     if open.abi() >= scope::SINCE {
         assert_eq!(open.scoped(), scope::ABSTRACT_UNIX_SOCKET | scope::SIGNAL);
         always.push(SCOPED);
     } else {
         assert_eq!(open.scoped(), 0);
     }
-    assert_eq!(open.closes(), always);
-    assert_eq!(open.network(), Network::Open);
+    let with = |network: &'static str| [&always[..], &[network]].concat();
+    assert_eq!(open.closes(), with(OTHER_SOCKETS_CLOSED));
+    assert_eq!(open.network(), Some(Network::Internet));
     let closed = second(Network::Closed);
-    always.push(NETWORK_CLOSED);
-    assert_eq!(closed.closes(), always);
-    assert_eq!(closed.network(), Network::Closed);
+    assert_eq!(closed.closes(), with(NETWORK_CLOSED));
+    assert_eq!(closed.network(), Some(Network::Closed));
     // No two names are the same, and each says which rule it is.
-    let mut names = closed.closes();
+    let mut names = with(NETWORK_CLOSED);
+    names.push(OTHER_SOCKETS_CLOSED);
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), always.len());
+    assert_eq!(names.len(), always.len() + 2);
     assert!(names
         .iter()
         .all(|n| n.starts_with("om-jail-") && n.contains("-v")));
     assert_ne!(open, closed);
-    let twice = closed.second(Network::Open).unwrap_err();
+    let twice = closed.second(Network::Internet).unwrap_err();
     assert!(twice.contains("already the second jail"), "{twice}");
 }
 
@@ -226,8 +235,10 @@ fn the_work_of_a_run_is_as_before() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// Each network of the second jail opens the sockets its name says and no
+/// other, and neither sets up io_uring.
 #[test]
-fn a_closed_network_opens_no_socket_and_no_io_uring() {
+fn each_network_opens_the_sockets_it_names_and_no_io_uring() {
     let root = fresh("net");
     let work = root.join("work");
     fs::write(work.join("sockets.py"), SOCKETS).unwrap();
@@ -237,43 +248,81 @@ fn a_closed_network_opens_no_socket_and_no_io_uring() {
     let port = listener.local_addr().unwrap().port();
     let connect = format!("echo hi > /dev/tcp/127.0.0.1/{port}");
 
-    // The control: both jails with an open network reach the listener.
-    for open in [first(), second(Network::Open)] {
+    // The first jail limits no socket and the second with the internet open
+    // connects as it does.
+    for open in [first(), second(Network::Internet)] {
         let (code, out) = run(&open, &root, &connect);
         assert_eq!(code, 0, "an open network did not connect: {out}");
         assert_eq!(
             received(&listener, Duration::from_secs(5)).as_deref(),
             Some("hi\n")
         );
-        let (_, out) = run(&open, &root, "python3 sockets.py");
-        for line in ["inet-stream open", "inet-dgram open", "unix-stream open"] {
-            assert!(out.lines().any(|l| l == line), "{line} missing in:\n{out}");
-        }
     }
+    let sockets = |jail: &Jail| {
+        let (code, out) = run(jail, &root, "python3 sockets.py");
+        assert_eq!(code, 0, "{out}");
+        out
+    };
+    let has = |out: &str, line: &str| {
+        assert!(out.lines().any(|l| l == line), "{line} missing in:\n{out}");
+    };
+    let out = sockets(&first());
+    for line in [
+        "inet-stream open",
+        "inet-dgram open",
+        "route open",
+        "unix-stream open",
+    ] {
+        has(&out, line);
+    }
+    has(&out, "unix-dgram open");
+    has(&out, "uevent open");
 
-    // Closed: the connection is never made, every family is refused with
-    // EACCES (13), io_uring with EPERM (1), and the pair still works.
+    // The internet: what the first jail opens of IPv4, IPv6 (a machine may
+    // have none) and the routing socket, and no other family: EACCES (13).
+    let theirs = sockets(&second(Network::Internet));
+    let same: Vec<&str> = out.lines().take(4).collect();
+    assert_eq!(theirs.lines().take(4).collect::<Vec<_>>(), same);
+    assert_eq!(
+        theirs.lines().skip(4).collect::<Vec<_>>(),
+        [
+            "unix-stream 13",
+            "unix-dgram 13",
+            "uevent 13",
+            "packet 13",
+            "vsock 13",
+            "pair x"
+        ]
+    );
+
+    // Closed: the connection is never made, every family is refused, and
+    // the pair still works.
     let closed = second(Network::Closed);
     let (code, out) = run(&closed, &root, &connect);
     assert_ne!(code, 0, "a closed network connected: {out}");
     assert_eq!(received(&listener, Duration::from_millis(300)), None);
-    let (code, out) = run(&closed, &root, "python3 sockets.py");
-    assert_eq!(code, 0, "{out}");
     assert_eq!(
-        out,
-        "inet-stream 13\ninet-dgram 13\ninet6-stream 13\nunix-stream 13\nunix-dgram 13\n\
-         netlink 13\npacket 13\npair x\n"
+        sockets(&closed),
+        "inet-stream 13\ninet-dgram 13\ninet6-stream 13\nroute 13\nunix-stream 13\n\
+         unix-dgram 13\nuevent 13\npacket 13\nvsock 13\npair x\n"
     );
-    let (code, out) = run(&closed, &root, "python3 uring.py");
-    assert_eq!((code, out.as_str()), (0, "uring 1\n"));
-    // What the open jail gets is the machine's own answer; shown, not held.
-    let (_, out) = run(&second(Network::Open), &root, "python3 uring.py");
-    println!("io_uring_setup with the network open: {}", out.trim());
+    // io_uring makes sockets without `socket(2)`: refused under both with
+    // EPERM (1). What the first jail gets is the machine's own answer;
+    // shown, not held.
+    for network in [Network::Internet, Network::Closed] {
+        let (code, out) = run(&second(network), &root, "python3 uring.py");
+        assert_eq!((code, out.as_str()), (0, "uring 1\n"), "{network:?}");
+    }
+    let (_, out) = run(&first(), &root, "python3 uring.py");
+    println!("io_uring_setup in the first jail: {}", out.trim());
 
     // A filter shows in the process's own status under both networks of the
-    // second jail (the open one refuses user namespaces and keyrings); the
-    // first jail has none.
-    for (jail, mode) in [(closed, "2"), (second(Network::Open), "2"), (first(), "0")] {
+    // second jail; the first jail has none.
+    for (jail, mode) in [
+        (closed, "2"),
+        (second(Network::Internet), "2"),
+        (first(), "0"),
+    ] {
         let (_, out) = run(&jail, &root, "grep -E '^Seccomp:' /proc/self/status");
         assert_eq!(out.trim(), format!("Seccomp:\t{mode}"));
     }
@@ -325,7 +374,7 @@ fn a_call_of_another_architecture_ends_the_process() {
     }
     // 159 = 128 + SIGSYS (31): ended by the filter, not exited. Both
     // networks of the second jail carry a filter.
-    for network in [Network::Open, Network::Closed] {
+    for network in [Network::Internet, Network::Closed] {
         let (_, out) = run(&second(network), &root, "./exit-i386; echo $?");
         assert_eq!(out.trim(), "159", "{network:?}");
     }
@@ -349,7 +398,7 @@ fn a_call_of_another_architecture_ends_the_process() {
 fn no_device_node_and_only_the_named_devices() {
     let root = fresh("dev");
     let work = root.join("work");
-    for network in [Network::Open, Network::Closed] {
+    for network in [Network::Internet, Network::Closed] {
         let jail = second(network);
         let rules = jail.rules(&work);
         // No rule grants making a device node, none grants `/dev` itself,
@@ -458,7 +507,7 @@ fn the_command_holds_no_capability() {
     let root_dir = fresh("caps");
     let sets = "grep -E '^Cap(Inh|Prm|Eff|Bnd|Amb):' /proc/self/status";
     let zero = "0000000000000000";
-    for network in [Network::Open, Network::Closed] {
+    for network in [Network::Internet, Network::Closed] {
         let (code, out) = run(&second(network), &root_dir, sets);
         assert_eq!(code, 0);
         for line in out.lines() {
@@ -646,18 +695,18 @@ for name, family, kind in [
 "#;
 
 /// HARDEN-1 review, gap 1. One end of a datagram socket pair can send to any
-/// Unix datagram socket of the machine by name, so with the network closed
-/// a command still reached the system's log socket and every other service
-/// that listens that way. The closed filter makes stream and
-/// sequenced-packet pairs only, and of the Unix family only (second review,
-/// JC-3: a pair of another family was passed to that family's code, which
-/// makes two sockets before it says that it has no pairs; the kernel's own
-/// answer is EOPNOTSUPP, 95, and the filter's is EACCES, 13). The control
-/// is the second jail with the network open: the same script's datagram
+/// Unix datagram socket of the machine by name, so a command that may make
+/// no Unix socket still reached the system's log socket and every other
+/// service that listens that way. Both networks of the second jail make
+/// stream and sequenced-packet pairs only, and of the Unix family only
+/// (second review, JC-3: a pair of another family was passed to that
+/// family's code, which makes two sockets before it says that it has no
+/// pairs; the kernel's own answer is EOPNOTSUPP, 95, and the filter's is
+/// EACCES, 13). The control is the first jail: the same script's datagram
 /// arrives at a socket outside it, and the other families get the kernel's
 /// answer.
 #[test]
-fn a_closed_network_makes_no_datagram_pair_and_nothing_is_sent_out() {
+fn no_network_makes_a_datagram_pair_and_nothing_is_sent_out() {
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixDatagram;
     let root = fresh("pairs");
@@ -674,11 +723,7 @@ fn a_closed_network_makes_no_datagram_pair_and_nothing_is_sent_out() {
         .unwrap();
     let mut got = [0u8; 32];
 
-    let (code, out) = run(
-        &second(Network::Open),
-        &root,
-        "python3 pairs.py outside.sock",
-    );
+    let (code, out) = run(&first(), &root, "python3 pairs.py outside.sock");
     assert_eq!(code, 0, "{out}");
     assert_eq!(
         out,
@@ -688,20 +733,63 @@ fn a_closed_network_makes_no_datagram_pair_and_nothing_is_sent_out() {
     let n = listener.recv(&mut got).expect("the control sent nothing");
     assert_eq!(&got[..n], b"left the jail");
 
-    let (code, out) = run(
-        &second(Network::Closed),
-        &root,
-        "python3 pairs.py outside.sock",
-    );
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(
-        out,
-        "stream pair x\nseqpacket pair x\ndgram 13\ndgram-cloexec 13\ninet 13\nnetlink 13\n"
-    );
-    assert!(
-        listener.recv(&mut got).is_err(),
-        "a datagram left the closed jail"
-    );
+    for network in [Network::Internet, Network::Closed] {
+        let (code, out) = run(&second(network), &root, "python3 pairs.py outside.sock");
+        assert_eq!(code, 0, "{out}");
+        assert_eq!(
+            out,
+            "stream pair x\nseqpacket pair x\ndgram 13\ndgram-cloexec 13\ninet 13\nnetlink 13\n",
+            "{network:?}"
+        );
+        assert!(
+            listener.recv(&mut got).is_err(),
+            "a datagram left the jail: {network:?}"
+        );
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// The machine's own services stay out of reach with the internet open. A
+/// container engine, a login session's bus and an ssh agent are reached by a
+/// Unix socket with a path, and Landlock has no right for connecting to one.
+/// Here a listener stands for them, outside every directory the jail
+/// grants. The control is the first jail, whose command connects and is
+/// answered.
+#[test]
+fn a_service_of_this_machine_is_not_reached_by_its_socket() {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixListener;
+    let root = fresh("service");
+    // By a short name through the open directory: a socket's path holds 108
+    // bytes.
+    let held = fs::File::open(&root).unwrap();
+    let at = format!("/proc/self/fd/{}/service.sock", held.as_raw_fd());
+    let listener = UnixListener::bind(at).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    fs::write(
+        root.join("work").join("ask.py"),
+        "import socket\ns = socket.socket(socket.AF_UNIX)\ns.connect(\"../service.sock\")\n\
+         print(s.recv(5).decode())\n",
+    )
+    .unwrap();
+    let served = std::thread::scope(|on| {
+        let asked = on.spawn(|| run(&first(), &root, "python3 ask.py"));
+        let until = Instant::now() + Duration::from_secs(10);
+        while !asked.is_finished() && Instant::now() < until {
+            if let Ok((mut stream, _)) = listener.accept() {
+                stream.write_all(b"hello").unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        asked.join().unwrap()
+    });
+    assert_eq!(served, (0, "hello\n".to_string()), "the control");
+    for network in [Network::Internet, Network::Closed] {
+        let (code, out) = run(&second(network), &root, "python3 ask.py");
+        assert_eq!((code, out.as_str()), (1, ""), "{network:?}");
+        assert!(listener.accept().is_err(), "{network:?} connected");
+    }
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -765,7 +853,7 @@ print("request_key", call(None, request_key, b"user", b"om-jail-test-absent", No
 fn no_user_namespace_and_no_keyring_and_threads_still_start() {
     let root = fresh("ns");
     fs::write(root.join("work").join("ns.py"), NAMESPACE).unwrap();
-    for network in [Network::Open, Network::Closed] {
+    for network in [Network::Internet, Network::Closed] {
         let (code, out) = run(&second(network), &root, "python3 ns.py");
         assert_eq!(code, 0, "{network:?}: {out}");
         assert_eq!(
@@ -811,7 +899,7 @@ fn helper_runs_a_command_that_reads_descriptor_nine() {
     let root = PathBuf::from(root);
     for (name, jail) in [
         ("first", first()),
-        ("open", second(Network::Open)),
+        ("internet", second(Network::Internet)),
         ("closed", second(Network::Closed)),
     ] {
         // Whether the descriptor is there is asked of the process itself;
@@ -861,7 +949,7 @@ fn a_descriptor_the_harness_inherited_does_not_reach_the_command() {
         lines,
         [
             "fd9 first 0 outside the jail",
-            "fd9 open 0 no-descriptor",
+            "fd9 internet 0 no-descriptor",
             "fd9 closed 0 no-descriptor",
         ],
         "{text}"
@@ -896,7 +984,7 @@ fn a_granted_path_that_would_open_the_devices_is_refused() {
         ] {
             // The first jail takes the path, as it did on 2026-12-23.
             let jail = Jail::new(read, write).unwrap();
-            for network in [Network::Open, Network::Closed] {
+            for network in [Network::Internet, Network::Closed] {
                 let refused = jail.clone().second(network).unwrap_err();
                 assert!(
                     refused.contains("would open the machine's devices")
@@ -950,7 +1038,10 @@ fn a_granted_path_that_would_open_the_devices_is_refused() {
 /// kernel whose Landlock has scopes, a command of the second jail cannot
 /// signal a process outside the jail nor connect to an abstract Unix socket
 /// made outside it. The control is the first jail: the same command ends
-/// the process and makes the connection.
+/// the process and makes the connection. Since no network of the second
+/// jail makes a Unix socket, the filter refuses the connection before the
+/// scope is asked: the scope is the second lock on that door, and this case
+/// does not show it alone.
 #[test]
 fn signals_and_abstract_sockets_do_not_leave_the_jail() {
     use std::os::linux::net::SocketAddrExt;
@@ -965,7 +1056,7 @@ fn signals_and_abstract_sockets_do_not_leave_the_jail() {
          s.connect('\\0{name}'); print('connected')\""
     );
     let sleeper = || Command::new("/bin/sleep").arg("60").spawn().unwrap();
-    let jail = second(Network::Open);
+    let jail = second(Network::Internet);
     if jail.scoped() == 0 {
         eprintln!(
             "NOT CHECKED (kernel): this kernel's Landlock is version {}, before scopes \

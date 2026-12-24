@@ -36,9 +36,11 @@ case "$url" in
   *nvidia*) export RL_KEY_PLACEHOLDER='nvapi-placeholder-not-a-key';;
   *) export RL_KEY_PLACEHOLDER='placeholder-not-a-key';;
 esac
+# --unauthenticated-listen: from 2026-12-24 a relay given a key says whom it serves. This one
+# serves the run's own user, the only one the rules checked above leave here, as it did before.
 "$server" relay --listen "127.0.0.1:$port" --edge-threads 2 --upstream-url "$url" \
   --upstream-model "$model" --context-window "$window" --run-dir "$rec" \
-  --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds "${RELAY_TIMEOUT:-300}" 2> "$dir/relay.err" &
+  --api-key-env RL_KEY_PLACEHOLDER --unauthenticated-listen --timeout-seconds "${RELAY_TIMEOUT:-300}" 2> "$dir/relay.err" &
 relay_pid=$!
 trap 'kill -TERM $relay_pid 2>/dev/null || true' EXIT
 for _ in $(seq 1 100); do grep -q 'listening on ' "$dir/relay.err" && break; sleep 0.1; done

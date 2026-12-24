@@ -4,9 +4,10 @@
 //! text of before, and the jail's flags are checked before anything runs.
 //!
 //! HARDEN-1 finding H-7 (2026-12-24): by default the jail is the second one
-//! with the network closed, the plan and the record say so with the option
-//! that opens it, `--networked-shell` opens it, and `--jail-v1-shell` gives
-//! the jail, the plan text and the executor identity of 2026-12-23.
+//! with the internet open (the owner's decision of that day), the plan says
+//! so and the record names the option that closes it, `--offline-shell`
+//! closes it, and `--jail-v1-shell` gives the jail, the plan text and the
+//! executor identity of 2026-12-23.
 //!
 //! Provenance: written in this repository (2026-12-23). No source file is
 //! carried.
@@ -16,7 +17,7 @@ use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::{EntryKind, LoopPlan};
 use om_harness::jail::Network;
 use om_harness::{Executor, Jail, ProcessConfig, ProcessExecutor};
-use om_harness_model::shell::{DESCRIPTION, JAIL_NOTE, NETWORK_NOTE};
+use om_harness_model::shell::{DESCRIPTION, INTERNET_NOTE, JAIL_NOTE, OFFLINE_NOTE};
 use std::io::Read as _;
 use std::path::Path;
 
@@ -43,7 +44,7 @@ fn a_jailed_shell_writes_its_workspace_and_cannot_write_beside_it() {
     assert!(stdout.contains("shell jail: landlock abi="), "{stdout}");
     assert!(
         stdout.contains(
-            " tmp=shell-tmp os=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it)\n"
+            " tmp=shell-tmp os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)\n"
         ),
         "{stdout}"
     );
@@ -64,16 +65,17 @@ fn a_jailed_shell_writes_its_workspace_and_cannot_write_beside_it() {
     let description = String::from_utf8_lossy(&shell.offer.description).into_owned();
     assert_eq!(
         description,
-        format!("{DESCRIPTION}{JAIL_NOTE}{NETWORK_NOTE}")
+        format!("{DESCRIPTION}{JAIL_NOTE}{INTERNET_NOTE}")
     );
     assert!(
         JAIL_NOTE.ends_with("can change files only there and under $TMPDIR; it can read the system's programs and libraries, and nothing else on the machine."),
         "{JAIL_NOTE}"
     );
+    assert_eq!(INTERNET_NOTE, " Commands can use the internet.");
     assert!(
-        NETWORK_NOTE.contains("have no network")
-            && NETWORK_NOTE.ends_with("the run's option --networked-shell opens it."),
-        "{NETWORK_NOTE}"
+        OFFLINE_NOTE.contains("have no network")
+            && OFFLINE_NOTE.ends_with("was started with --offline-shell, which closes it."),
+        "{OFFLINE_NOTE}"
     );
 }
 
@@ -113,12 +115,13 @@ fn shell_identity(out: &Path, second: Option<Network>) -> Digest32 {
 
 /// HARDEN-1 finding H-7. One script, three runs: it sends a line to a
 /// listener on this machine's loopback and then leaves a file. By default
-/// nothing arrives, the call fails, and the record names the option that
-/// opens the network; under `--networked-shell` and under `--jail-v1-shell`
-/// the line arrives. Each run's plan text, record and executor identity are
-/// those of its jail, and the three identities differ.
+/// the line arrives and the record names the option that closes the
+/// network; under `--offline-shell` nothing arrives and the call fails;
+/// under `--jail-v1-shell` the line arrives. Each run's plan text, record
+/// and executor identity are those of its jail, and the three identities
+/// differ.
 #[test]
-fn the_shell_has_no_network_unless_the_run_opens_it_and_the_record_says_which() {
+fn the_shell_has_the_internet_unless_the_run_closes_it_and_the_record_says_which() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -130,15 +133,15 @@ fn the_shell_has_no_network_unless_the_run_opens_it_and_the_record_says_which() 
     let runs: [(&[&str], Option<Network>, bool, &str); 3] = [
         (
             &[],
-            Some(Network::Closed),
-            false,
-            "os=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it)",
+            Some(Network::Internet),
+            true,
+            "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)",
         ),
         (
-            &["--networked-shell"],
-            Some(Network::Open),
-            true,
-            "os=landlock-jail-2 devices=named capabilities=none network=open (--networked-shell)",
+            &["--offline-shell"],
+            Some(Network::Closed),
+            false,
+            "os=landlock-jail-2 devices=named capabilities=none network=closed (--offline-shell)",
         ),
         (
             &["--jail-v1-shell"],
@@ -173,31 +176,37 @@ fn the_shell_has_no_network_unless_the_run_opens_it_and_the_record_says_which() 
             assert!(out.join("work/sent").exists(), "{flags:?}");
             assert!(told.contains("exit_code=0"), "{flags:?}: {told}");
         } else {
-            assert_eq!(arrived, None, "a command of the default run connected");
+            assert_eq!(arrived, None, "a command of an offline run connected");
             assert!(!out.join("work/sent").exists());
             assert!(told.contains("exit_code=1"), "{told}");
         }
 
-        // The plan says what the jail is, and only the default names the
-        // network; the first jail's text is the one of 2026-12-23.
+        // The plan says what the jail is and what network it has; the
+        // first jail's text is the one of 2026-12-23.
         let (plan, log) = read_run(&out);
         let (_, shell) = plan.tool(b"shell").unwrap();
         let description = String::from_utf8_lossy(&shell.offer.description).into_owned();
         let wants = match second {
-            Some(Network::Closed) => format!("{DESCRIPTION}{JAIL_NOTE}{NETWORK_NOTE}"),
-            _ => format!("{DESCRIPTION}{JAIL_NOTE}"),
+            Some(Network::Internet) => format!("{DESCRIPTION}{JAIL_NOTE}{INTERNET_NOTE}"),
+            Some(Network::Closed) => format!("{DESCRIPTION}{JAIL_NOTE}{OFFLINE_NOTE}"),
+            None => format!("{DESCRIPTION}{JAIL_NOTE}"),
         };
         assert_eq!(description, wants, "{flags:?}");
 
         // The record names the jail and, by default, the option; and, for
-        // the second jail, what it closes by the jail's own names. Only the
-        // closed network's name is among them when the network is closed.
+        // the second jail, what it closes by the jail's own names, of which
+        // one is its network's.
         let closes = second.map(closes_word).unwrap_or_default();
-        assert_eq!(
-            closes.contains(om_harness::jail::NETWORK_CLOSED),
-            *second == Some(Network::Closed),
-            "{flags:?}: {closes}"
-        );
+        for (name, network) in [
+            (om_harness::jail::NETWORK_CLOSED, Network::Closed),
+            (om_harness::jail::OTHER_SOCKETS_CLOSED, Network::Internet),
+        ] {
+            assert_eq!(
+                closes.contains(name),
+                *second == Some(network),
+                "{flags:?}: {closes}"
+            );
+        }
         let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
         let line = format!(
             "shell-confinement: plan-arguments=unconfined {shown}{closes} process-tree=ended-with-each-call\n"
@@ -348,16 +357,16 @@ fn the_jail_flags_are_refused_where_they_cannot_hold() {
             "--unjailed-shell and --shell-read/--shell-write",
         ),
         (
-            &["--unjailed-shell", "--networked-shell"],
-            "--unjailed-shell and --networked-shell: the option picks the shell's jail",
+            &["--unjailed-shell", "--offline-shell"],
+            "--unjailed-shell and --offline-shell: the option picks the shell's jail",
         ),
         (
             &["--jail-v1-shell", "--unjailed-shell"],
             "--unjailed-shell and --jail-v1-shell: the option picks the shell's jail",
         ),
         (
-            &["--networked-shell", "--jail-v1-shell"],
-            "--networked-shell and --jail-v1-shell: the jail of 2026-12-23 has its network open already",
+            &["--offline-shell", "--jail-v1-shell"],
+            "--offline-shell and --jail-v1-shell: the jail of 2026-12-23 cannot close its network",
         ),
         (
             &["--shell-read", "rel"],
@@ -376,5 +385,109 @@ fn the_jail_flags_are_refused_where_they_cannot_hold() {
         let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
         assert!(!result.status.success(), "{flags:?}");
         assert!(stderr.contains(want), "{flags:?}: {stderr}");
+    }
+}
+
+/// The recorder as `record` runs it, in an environment with `set` and with
+/// none of the variables that name a proxy unless `set` holds one, so the
+/// machine the test runs on does not decide what it shows.
+fn record_with(
+    base: &str,
+    out: &Path,
+    task: &Path,
+    set: &[(&str, &str)],
+    extra: &[&str],
+) -> std::process::Output {
+    names_no_proxy(&mut std::process::Command::new(recorder_path()))
+        .args(["--endpoint", base, "--model", "peer-model", "--out"])
+        .arg(out)
+        .args(["--context-window", "8192", "--tokens-unlimited"])
+        .args(extra)
+        .arg(task)
+        .envs(set.iter().copied())
+        .output()
+        .unwrap()
+}
+
+/// `--shell-env` (HARDEN-1, 2026-12-24): a command has the variable the
+/// operator named and no other of om-loop's own, under the shell and under
+/// a work plan alike; the record holds its name and never its value; and a
+/// run that has the internet on a machine that names a proxy says when the
+/// commands were not told of it.
+#[test]
+fn a_command_gets_the_variables_the_run_names_and_the_record_gets_no_value() {
+    let dir = TempDir::new("shell-env");
+    let task = task_file(&dir);
+    let script = "call\tc1\tshell\t{\"script\":\"env > env\"}";
+    let proxy = ("https_proxy", "http://u:pass-4711@127.0.0.1:9");
+    let held = [("OM_T_OTHER", "other-4712"), proxy];
+    let cases: [(&[(&str, &str)], &[&str], bool, bool); 5] = [
+        (&held[..1], &[], false, false),
+        (&held, &[], false, true),
+        (&held, &["--shell-env", "https_proxy"], true, false),
+        (&held, &["--offline-shell"], false, false),
+        (&held, &["--jail-v1-shell"], false, false),
+    ];
+    for (i, (set, flags, given, warned)) in cases.iter().enumerate() {
+        let peer = Peer::start(&[script, "finish-call"]);
+        let out = dir.path().join(format!("run-{i}"));
+        let result = record_with(&peer.base(), &out, &task, set, flags);
+        ok_stdout(&result);
+        let env = std::fs::read_to_string(out.join("work/env")).unwrap();
+        let wants = format!("{}={}", proxy.0, proxy.1);
+        assert_eq!(env.lines().any(|l| l == wants), *given, "{flags:?}: {env}");
+        assert!(!env.contains("OM_T_OTHER"), "{flags:?}: {env}");
+
+        let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
+        let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert_eq!(
+            text.contains("shell-env: [\"https_proxy\"] (--shell-env: "),
+            *given,
+            "{flags:?}: {text}"
+        );
+        for said in [&text, &stderr] {
+            assert_eq!(
+                said.contains("shell-network: om-loop's environment names a proxy (https_proxy)"),
+                *warned,
+                "{flags:?}: {said}"
+            );
+            assert!(!said.contains("pass-4711"), "{flags:?}: {said}");
+        }
+    }
+
+    // Under work plans the same commands' environment is the runner's.
+    let plan = "call\tc1\twork\t{\"order\":\"parallel\",\"scope\":[],\"solutions\":[{\"steps\":[{\"kind\":\"read\",\"run\":\"env\"}]}]}";
+    let peer = Peer::start(&[plan, "finish-call"]);
+    let out = dir.path().join("plans");
+    let flags = ["--work-plans", "--shell-env", "https_proxy"];
+    ok_stdout(&record_with(&peer.base(), &out, &task, &held, &flags));
+    let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
+    assert!(told.contains(proxy.1), "{told}");
+    assert!(!told.contains("OM_T_OTHER"), "{told}");
+
+    // A variable that holds the run's own key is refused, and so is one
+    // that is not set, before anything is written.
+    let dead = dead_base();
+    for (flags, wants) in [
+        (
+            &["--api-key-env", "OM_T_OTHER", "--shell-env", "OM_T_OTHER"][..],
+            "--shell-env OM_T_OTHER: the variable holds a key of this run",
+        ),
+        (
+            &["--shell-env", "OM_T_ABSENT"],
+            "--shell-env OM_T_ABSENT: the variable is not set",
+        ),
+        (
+            &["--shell-env", "OM_T_OTHER=other-4712"],
+            "--shell-env needs the name of one of om-loop's own variables",
+        ),
+    ] {
+        let out = dir.path().join("refused");
+        let result = record_with(&dead, &out, &task, &held, flags);
+        let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert!(!result.status.success(), "{flags:?}");
+        assert!(stderr.contains(wants), "{flags:?}: {stderr}");
+        assert!(!stderr.contains("other-4712"), "{flags:?}: {stderr}");
+        assert!(!out.exists(), "{flags:?}");
     }
 }

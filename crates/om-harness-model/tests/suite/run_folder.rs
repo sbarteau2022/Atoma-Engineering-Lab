@@ -1193,7 +1193,7 @@ fn the_record_of_an_mcp_server_speaks_of_a_jailed_shell_only_when_the_run_has_on
 
 fn with_key(peer: &Peer, base: &str, out: &Path, task: &Path, key: &str, extra: &[&str]) -> Output {
     let _ = peer;
-    Command::new(recorder_path())
+    names_no_proxy(&mut Command::new(recorder_path()))
         .args(["--endpoint", base, "--model", "peer-model", "--out"])
         .arg(out)
         .args(ARGS)

@@ -1638,8 +1638,8 @@ fn a_template_s_version_is_the_jail_its_children_run_in() {
     };
     let mut seen = Vec::new();
     let second = format!(
-        "os=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it){}",
-        closes_word(om_harness::jail::Network::Closed)
+        "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){}",
+        closes_word(om_harness::jail::Network::Internet)
     );
     for (tpl, name, given, confinement) in [
         (
@@ -1705,7 +1705,7 @@ fn a_template_s_version_is_the_jail_its_children_run_in() {
         &picks,
         text.replacen(
             "arg --tokens-unlimited\n",
-            "arg --tokens-unlimited\narg --networked-shell\n",
+            "arg --tokens-unlimited\narg --offline-shell\n",
             1,
         ),
     )
@@ -1715,7 +1715,7 @@ fn a_template_s_version_is_the_jail_its_children_run_in() {
     assert_eq!(code(&o), 1, "{}", shown(&o));
     let e = String::from_utf8_lossy(&o.stderr);
     assert!(
-        e.contains("--networked-shell") && e.contains("om-loop dispatch template v2"),
+        e.contains("--offline-shell") && e.contains("om-loop dispatch template v2"),
         "{e}"
     );
     assert!(!out.exists());

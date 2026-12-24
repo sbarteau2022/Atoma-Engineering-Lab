@@ -63,9 +63,9 @@
 //! are started with `--jail-v1-shell` (unless it gives `--unjailed-shell`)
 //! and keep the network, the plan and the executor identity they were
 //! registered with, and its approach digests are what they were. It may not
-//! give `--networked-shell` or `--jail-v1-shell`. Version 2 is the template
-//! to write now: its children run in the second jail, with no network
-//! unless it gives `arg --networked-shell`, and its approach digests are of
+//! give `--offline-shell` or `--jail-v1-shell`. Version 2 is the template
+//! to write now: its children run in the second jail, with the internet
+//! unless it gives `arg --offline-shell`, and its approach digests are of
 //! another domain, so no slice of a version 2 template shares one with a
 //! slice of version 1.
 //!
@@ -341,7 +341,7 @@ pub const TEMPLATE_HEADER: &[u8] = b"om-loop dispatch template v1\n";
 /// its children run in the second jail.
 pub const TEMPLATE_HEADER_V2: &[u8] = b"om-loop dispatch template v2\n";
 /// The options that pick the jail; a template of version 1 may give neither.
-const JAIL_OPTIONS: [&str; 2] = ["--networked-shell", "--jail-v1-shell"];
+const JAIL_OPTIONS: [&str; 2] = ["--offline-shell", "--jail-v1-shell"];
 /// The first line of a dispatch record.
 pub const RECORD_HEADER: &str = "om-dispatch record v2";
 /// The first line of a record of the version before (packet DISPATCH-ID):
@@ -417,6 +417,9 @@ pub const VALUE_OPTIONS: &[&str] = &[
     // (a toolchain); every child gets the same.
     "--shell-read",
     "--shell-write",
+    // The name of a variable, whose value every child reads from the
+    // dispatcher's environment.
+    "--shell-env",
     "--work-seconds",
 ];
 
@@ -431,7 +434,7 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--pre-typed-calls",
     "--pre-pipefail-shell",
     "--unjailed-shell",
-    "--networked-shell",
+    "--offline-shell",
     "--jail-v1-shell",
     "--work-plans",
     "--rerun-checks",
@@ -3365,7 +3368,7 @@ mod tests {
         assert!(e.contains("--no-builtin-tools"), "{e}");
 
         // The options that pick a jail belong to version 2.
-        for option in ["--networked-shell", "--jail-v1-shell"] {
+        for option in ["--offline-shell", "--jail-v1-shell"] {
             let args = format!("wall-seconds 30\narg {option}\ntask a 2\nhi\n");
             let e = parse_template(&tpl(&args)).unwrap_err();
             assert!(

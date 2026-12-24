@@ -863,8 +863,8 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     // The children of a version 2 template ran in the second jail.
     let run_txt = std::fs::read_to_string(out.join("C1-off/t1/run.txt")).unwrap();
     let wants = format!(
-        "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it){} ",
-        closes_word(om_harness::jail::Network::Closed)
+        "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+        closes_word(om_harness::jail::Network::Internet)
     );
     assert!(run_txt.contains(&wants), "wants {wants}\n{run_txt}");
     assert!(!run_txt.contains("--jail-v1-shell"), "{run_txt}");

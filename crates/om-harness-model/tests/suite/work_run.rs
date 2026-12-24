@@ -41,7 +41,7 @@ fn config(out: &PathBuf, shared: &PathBuf) -> WorkConfig {
         out: out.clone(),
         read: Vec::new(),
         write: vec![shared.clone()],
-        jail: om_harness_model::shell::JailChoice::Closed,
+        jail: om_harness_model::shell::JailChoice::Internet,
         kit: false,
         recall: true,
         tools: vec![(work_tool(), None)],
@@ -924,8 +924,8 @@ fn the_identity_names_the_jail_and_the_first_jail_s_is_the_one_of_before() {
         .runner
         .identity()
     };
-    let closed = under("work-jail-closed", JailChoice::Closed);
-    let open = under("work-jail-open", JailChoice::Networked);
+    let closed = under("work-jail-closed", JailChoice::Offline);
+    let open = under("work-jail-open", JailChoice::Internet);
     let first = under("work-jail-first", JailChoice::First);
     assert!(closed != open && open != first && closed != first);
 
@@ -949,11 +949,11 @@ fn the_identity_names_the_jail_and_the_first_jail_s_is_the_one_of_before() {
     assert_eq!(first, sha(&h));
 }
 
-/// HARDEN-1 finding H-7: a step's command has no network unless the run
-/// opens it. The control is the same step under `--networked-shell`'s jail,
+/// HARDEN-1 finding H-7: a step's command has no network under
+/// `--offline-shell`. The control is the same step under the default jail,
 /// which reaches the listener.
 #[test]
-fn a_step_has_no_network_unless_the_run_opens_it() {
+fn a_step_of_an_offline_run_has_no_network() {
     use om_harness_model::shell::JailChoice;
     use std::io::Read as _;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -968,13 +968,13 @@ fn a_step_has_no_network_unless_the_run_opens_it() {
         )
     };
 
-    let mut closed = Bench::new("work-net-closed");
+    let mut closed = Bench::with("work-net-closed", |c| c.jail = JailChoice::Offline);
     let (passed, report) = closed.call(step());
     assert!(!passed && !report.contains("sent"), "{report}");
     assert!(report.contains("Permission denied"), "{report}");
     assert!(listener.accept().is_err(), "a closed step connected");
 
-    let mut open = Bench::with("work-net-open", |c| c.jail = JailChoice::Networked);
+    let mut open = Bench::with("work-net-open", |c| c.jail = JailChoice::Internet);
     let (passed, report) = open.call(step());
     assert!(passed && report.contains("sent"), "{report}");
     let (mut stream, _) = listener.accept().expect("the open step did not connect");

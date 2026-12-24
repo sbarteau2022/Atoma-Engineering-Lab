@@ -85,20 +85,16 @@ fn a_run_works_by_typed_plans_and_replays() {
         assert_eq!(names, ["finish", "file_read", "work"], "request {n}");
         let system = body["messages"][0]["content"].as_str().unwrap();
         assert!(system.contains("export type WorkPlan"), "{system}");
-        // HARDEN-1 finding H-7: the rules end with the note that a command
-        // has no network, and the name of the run's option that opens it is
-        // the one place the word "shell" stands.
+        // HARDEN-1 finding H-7: the rules end with what network a command
+        // has, and nowhere name a shell, which the run does not offer.
         assert!(
             system.ends_with(&format!(
                 "does not run.\n{}",
-                om_harness_model::shell::NETWORK_NOTE.trim_start()
+                om_harness_model::shell::INTERNET_NOTE.trim_start()
             )),
             "{system}"
         );
-        assert!(
-            !system.replace("--networked-shell", "").contains("shell"),
-            "{system}"
-        );
+        assert!(!system.contains("shell"), "{system}");
     }
 
     // A call that is not one is refused; it ran nothing and left nothing.
@@ -146,8 +142,8 @@ fn a_run_works_by_typed_plans_and_replays() {
     assert_eq!(std::fs::read_to_string(work.join("n.txt")).unwrap(), "1\n");
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
     let confined = format!(
-        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail-2 devices=named capabilities=none network=closed (--networked-shell opens it){} process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
-        closes_word(om_harness::jail::Network::Closed)
+        "work_plans: work=offered (no shell) call_seconds=60 confinement=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} process-tree=ended-with-each-step records=plan/\nwork_checks: ran=2 not_run=2 (",
+        closes_word(om_harness::jail::Network::Internet)
     );
     for line in [
         confined.as_str(),
@@ -163,8 +159,8 @@ fn a_run_works_by_typed_plans_and_replays() {
 /// step in a whole run of the program: one step prints the state the kernel
 /// gives its own process and tries to send a line to a listener on this
 /// machine's loopback. By default the step holds no capability, the call
-/// filter is on and nothing arrives; `--networked-shell` opens the network
-/// and nothing else; `--jail-v1-shell` is the jail of 2026-12-23, with no
+/// filter is on and the line arrives; `--offline-shell` closes the network
+/// and changes nothing else; `--jail-v1-shell` is the jail of 2026-12-23, with no
 /// filter. Before, the one whole-run check read a line the run prints from
 /// its options, which a run that gave its steps another jail would still
 /// have printed.
@@ -182,8 +178,8 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
     ]});
     let dir = TempDir::new("work-plans-jail");
     let runs: [(&[&str], &str, bool); 3] = [
-        (&[], "Seccomp:\t2\n", false),
-        (&["--networked-shell"], "Seccomp:\t2\n", true),
+        (&[], "Seccomp:\t2\n", true),
+        (&["--offline-shell"], "Seccomp:\t2\n", false),
         (&["--jail-v1-shell"], "Seccomp:\t0\n", true),
     ];
     for (i, (jail, filter, reaches)) in runs.iter().enumerate() {
@@ -227,7 +223,7 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
         } else {
             assert_eq!(
                 arrived, None,
-                "{jail:?}: a step of the default run connected"
+                "{jail:?}: a step of an offline run connected"
             );
             assert!(report.contains("network=closed"), "{jail:?}: {report}");
         }

@@ -193,6 +193,7 @@ fn live(upstream: &Upstream, run_dir: &Path, extra: &[&str]) -> (Server, SocketA
         dir,
         "--api-key-env",
         "OM_RELAY_TEST_KEY",
+        "--unauthenticated-listen",
     ];
     args.extend_from_slice(extra);
     let mut srv = Server::start_env(&args, &[("OM_RELAY_TEST_KEY", KEY)]);
@@ -1293,6 +1294,17 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         ),
         (
             with(&["--upstream-url", "http://127.0.0.1:1", "--api-key-env", "OM_RELAY_UNSET_VAR"]),
+            2,
+            "--api-key-env gives it the upstream's key and no token is asked for",
+        ),
+        (
+            with(&[
+                "--upstream-url",
+                "http://127.0.0.1:1",
+                "--unauthenticated-listen",
+                "--api-key-env",
+                "OM_RELAY_UNSET_VAR",
+            ]),
             1,
             "--api-key-env: no variable of the name given is set",
         ),
@@ -1380,6 +1392,7 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         "http://127.0.0.1:1",
         "--api-key-env",
         "OM_RELAY_TEST_KEY",
+        "--unauthenticated-listen",
     ]);
     let (code, _, err) = run_env(&args, &[("OM_RELAY_TEST_KEY", "pw-9f3a\nx: y")]);
     assert_eq!(code, Some(1), "{err}");
@@ -1411,6 +1424,7 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         "http://api.example.invalid/v1",
         "--api-key-env",
         "OM_RELAY_TEST_KEY",
+        "--unauthenticated-listen",
     ]);
     let (code, _, err) = run_env(&args, &[("OM_RELAY_TEST_KEY", KEY)]);
     assert_eq!(code, Some(1), "{err}");
@@ -1430,6 +1444,7 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         "http://localhost:9/v1",
         "--api-key-env",
         "OM_RELAY_TEST_KEY",
+        "--unauthenticated-listen",
     ]);
     let (code, _, err) = run_env(&args, &[("OM_RELAY_TEST_KEY", KEY)]);
     assert_eq!(code, Some(1), "{err}");
