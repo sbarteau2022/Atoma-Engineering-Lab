@@ -61,6 +61,26 @@ jobs:
       - name: Base crates keep to their size and dependents
         run: python3 -I -B scripts/checks/check_crate_limits.py
 
+      # The crate map: a SITREP per crate and the code graph, generated from the tree (ONE_MIND
+      # §3.3.1). Not committed (a copy would be stale after the next edit and would conflict
+      # between open pull requests); each run's summary and artifact hold the map of its own tree.
+      - name: crate_map.py tests
+        run: python3 -I -B scripts/checks/tests/test_crate_map.py
+
+      - name: Crate map
+        run: |
+          python3 -I -B scripts/checks/crate_map.py >> "$GITHUB_STEP_SUMMARY"
+          python3 -I -B scripts/checks/crate_map.py --json > crate-map.json
+
+      # Every other job needs this one: a failed upload of a report must not stop them.
+      - name: Keep the crate map
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: crate-map
+          path: crate-map.json
+          if-no-files-found: error
+
       # A pull_request run checks out the merge ref, whose first parent is the
       # main it was built on.
       - name: Name the crates to test
@@ -151,8 +171,10 @@ jobs:
       - name: Format check (cargo fmt --all -- --check)
         run: cargo fmt --all -- --check
 
+      # --locked: a Cargo.lock that does not match the manifests fails here. The scope job's
+      # crate_map.py reads the lock for edges that leave the workspace and come back.
       - name: Clippy, warnings denied
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # The relay's TLS client is behind a feature the workspace build leaves
       # off; a feature CI never compiles rots (packet RELAY-1).
@@ -205,6 +227,8 @@ jobs:
         if: needs.scope.outputs.packages != ''
         env:
           PACKAGES: ${{ needs.scope.outputs.packages }}
+          # Stable rustdoc passes a compile_fail example on any error; this one checks the code it names.
+          RUSTDOC: ${{ github.workspace }}/scripts/ci/rustdoc-codes
         run: cargo test $PACKAGES
 
       # Packet KIT-3 (ONE_MIND.md 8.4.43): the pinned TypeScript 7.1 beta

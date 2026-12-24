@@ -58,6 +58,7 @@
 //! is per sequence on the CPU, outside the engine's step.
 
 use crate::policy::{acting_gate, cost, refuse, RegulatedPolicy, Shared};
+use om_ir::digest::hex;
 use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
 use om_ir::OmError;
@@ -115,14 +116,10 @@ impl std::fmt::Debug for RecallLane {
         write!(
             f,
             "Recall(store={}, rule={})",
-            hex32(&self.store.digest()),
+            hex(&self.store.digest()),
             self.rule.name()
         )
     }
-}
-
-fn hex32(d: &[u8; 32]) -> String {
-    d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Where a lane's drafts come from.
@@ -215,7 +212,7 @@ impl DraftLane {
                  Hold and Miss draft nothing; \
                  the proposal is bound to the model identity, the prefix chain hash, the regulator policy and the step, \
                  and only a proposal the regulator admits is planned",
-                hex32(&r.store.digest()),
+                hex(&r.store.digest()),
                 p.dims,
                 p.window,
                 p.degree,
@@ -1527,7 +1524,7 @@ mod tests {
         let r = lane(&a, Rule::Torus).rules();
         assert!(
             r.starts_with("lane R (recall)")
-                && r.contains(&hex32(&a.digest()))
+                && r.contains(&hex(&a.digest()))
                 && r.contains("rule torus"),
             "{r}"
         );
