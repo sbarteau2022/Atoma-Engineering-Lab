@@ -1964,6 +1964,7 @@ pub(super) fn says_the_dispatch_was_moved(out: &Path, away: &Path, o: &Output) -
     );
     assert_eq!(files_under(out), Vec::<PathBuf>::new(), "{}", shown(o));
     assert_eq!([mode_of(out), mode_of(away)], [0o700; 2]);
+    says_the_loss_once(&String::from_utf8_lossy(&o.stderr));
     txt
 }
 
@@ -1985,6 +1986,13 @@ pub(super) fn says_the_dispatch_s_name_is_lost(above: &Path, out: &Path, o: &Out
             && !err.contains("is not closed"),
         "{err}"
     );
+    says_the_loss_once(&err);
+}
+
+/// A loss the record holds is said by the command's error once.
+pub(super) fn says_the_loss_once(err: &str) {
+    let said = err.matches("its name is not safe to use").count();
+    assert_eq!(said, 1, "{err}");
 }
 
 /// Finding H4-1, the way out after the end check. The last child's command

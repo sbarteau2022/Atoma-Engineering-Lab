@@ -412,6 +412,28 @@ fn a_run_folder_whose_name_a_command_took_away_is_closed_all_the_same() {
     assert_eq!(files(&out), Vec::<PathBuf>::new());
     assert_eq!([mode(&above.join("away")), mode(&out)], [0o700; 2]);
 
+    // The same with the store copied into the one at the name: the loop ends
+    // well, and the record of a finished run still goes to the folder that
+    // was moved.
+    let (out, away) = (above.join("copied"), above.join("gone"));
+    let peer = Peer::start(&[
+        &shell("cd ../.. && mv copied gone && mkdir copied && cp -a gone/store copied; echo rc=$?"),
+        "finish-call",
+    ]);
+    let result = record(&peer, &out, &task, &more);
+    let said = refused(&result, 1);
+    assert!(!said.contains("the loop could not finish: "), "{said}");
+    assert!(!said.contains("is not closed"), "{said}");
+    let text = run_txt(&away);
+    assert!(text.starts_with("outcome: Finished\n"), "{text}");
+    let lines = folder_lines(&text);
+    assert!(lines.len() == 1 && lines[0].starts_with(lost), "{text}");
+    assert!(away.join("transcript.sha256").is_file());
+    let store = out.join("store");
+    let by_name = files(&out);
+    assert!(by_name.iter().all(|f| f.starts_with(&store)), "{by_name:?}");
+    assert_eq!([mode(&away), mode(&out)], [0o700; 2]);
+
     // The control: the same run with the directory above left alone is whole.
     let out = above.join("control");
     let peer = Peer::start(&[&shell("chmod 777 ..; echo rc=$?"), "finish-call"]);

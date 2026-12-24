@@ -10,7 +10,8 @@
 
 use super::common::*;
 use super::dispatch::{
-    code, files_under, s, shown, swap, RoutedPeer, ALPHA, A_SCRIPT, BRAVO, B_SCRIPT,
+    code, files_under, s, says_the_loss_once, shown, swap, RoutedPeer, ALPHA, A_SCRIPT, BRAVO,
+    B_SCRIPT,
 };
 use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
 use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
@@ -874,6 +875,7 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
         "{err}"
     );
     assert_eq!((mode_of(dir.path()), mode_of(&out)), (0o777, 0o700));
+    says_the_loss_once(&err);
 
     // Moved away by the last run, with another directory put at its name: the
     // results go with the folder, and nothing into the other one.
