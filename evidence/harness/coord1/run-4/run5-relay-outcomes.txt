@@ -1,0 +1,4 @@
+      7 outcome=fault:client_gone
+   1283 outcome=status:200
+      1 outcome=status:502
+     10 outcome=status:503
