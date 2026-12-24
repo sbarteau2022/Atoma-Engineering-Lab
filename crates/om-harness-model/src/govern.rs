@@ -262,27 +262,27 @@ pub fn parse_governed_block(block: &str) -> Result<Governed, String> {
 /// the files as they stand; the freeze commit and the history of the
 /// freeze file are `om-freeze verify`'s (the repository's gate).
 pub fn frozen_block(root: &Path, id: &str) -> Result<(String, Governed), String> {
-    let doc = fs::read_to_string(root.join(om_freeze::DOCUMENT)).map_err(|e| {
+    let doc = fs::read_to_string(root.join(om_prereg::DOCUMENT)).map_err(|e| {
         format!(
             "cannot read {}: {e}",
-            root.join(om_freeze::DOCUMENT).display()
+            root.join(om_prereg::DOCUMENT).display()
         )
     })?;
-    let freeze = fs::read_to_string(root.join(om_freeze::FREEZE_FILE)).map_err(|e| {
+    let freeze = fs::read_to_string(root.join(om_prereg::FREEZE_FILE)).map_err(|e| {
         format!(
             "cannot read {}: {e}",
-            root.join(om_freeze::FREEZE_FILE).display()
+            root.join(om_prereg::FREEZE_FILE).display()
         )
     })?;
-    let entries = om_freeze::parse_freeze(&freeze)?;
-    let block = om_freeze::block(&doc, id)?;
+    let entries = om_prereg::parse_freeze(&freeze)?;
+    let block = om_prereg::block(&doc, id)?;
     let Some(entry) = entries.iter().find(|e| e.id == id) else {
         return Err(format!(
             "the preregistration {id} is not frozen: {} has no line for it; freeze it before the run",
-            om_freeze::FREEZE_FILE
+            om_prereg::FREEZE_FILE
         ));
     };
-    let got = om_freeze::sha256_hex(block.as_bytes());
+    let got = sha256(block.as_bytes()).to_string();
     if got != entry.sha256 {
         return Err(format!(
             "the preregistration {id} changed after it was frozen: recorded {} now {got}",

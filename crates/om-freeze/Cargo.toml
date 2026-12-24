@@ -11,4 +11,5 @@ workspace = true
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-prereg = { path = "../om-prereg" }
 sha2 = "0.10.9"

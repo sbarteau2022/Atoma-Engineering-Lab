@@ -44,6 +44,7 @@
 
 use crate::relay::{verify, Answer};
 use crate::text::{TextEdge, TextRoute};
+use om_ir::digest::hex;
 use om_torus::recall_store::{Rule, Store, Verdict};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -59,10 +60,6 @@ pub struct Inputs<'a> {
     /// The listener's limits, as `prepare` takes them.
     pub max_prompt_tokens: usize,
     pub max_new_tokens: u32,
-}
-
-fn hex(d: &[u8]) -> String {
-    d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `min / median / p90 / max` of a sample, or `none`.

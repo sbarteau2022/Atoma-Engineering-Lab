@@ -1,0 +1,24 @@
+# The four parts of the workspace (ONE_MIND.md §3.3.1), read by crate_map.py, which fails when a crate
+# is in no part or in two, when a normal or build dependency goes against `may_use`, or when a package
+# in Cargo.lock that is no workspace crate depends on one, however many steps away. Dev-dependencies are
+# free: a test may drive the whole system. A new crate names its part in the change that adds it.
+
+[base]
+about = "What every part shares: errors, the digest, raw words"
+may_use = []
+crates = ["om-ir"]
+
+[engine]
+about = "Inference: from the model file and the machine to tokens on the wire"
+may_use = ["base"]
+crates = ["om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-intel", "om-pmath", "om-regulator", "om-sched", "om-server", "om-torus", "om-transduce"]
+
+[harness]
+about = "The agent: plans, tools, receipts, replay, memory"
+may_use = ["base"]
+crates = ["om-code", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-jail", "om-json", "om-memory", "om-mind", "om-prereg", "om-telemetry"]
+
+[tools]
+about = "Checks and measurements; nothing shipped depends on them"
+may_use = ["base", "engine", "harness"]
+crates = ["om-bench", "om-freeze", "om-reuse"]
