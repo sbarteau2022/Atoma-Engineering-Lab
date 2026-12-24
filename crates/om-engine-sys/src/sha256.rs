@@ -59,27 +59,33 @@ mod common_crypto {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn hex(parts: &[&[u8]]) -> String {
-        let d = sha256_parts(parts).expect("bound on macOS");
-        d.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    /// FIPS 180-4's examples, whole and split.
+    /// FIPS 180-4's examples, whole and split, wherever a function is bound.
     #[test]
     fn the_published_vectors() {
         let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-        assert_eq!(hex(&[]), empty);
-        assert_eq!(hex(&[b""]), empty);
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(hex(&[b"abc"]), abc);
-        assert_eq!(hex(&[b"a", b"", b"bc"]), abc);
-        assert_eq!(
-            hex(&[b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"]),
-            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-        );
+        let long = "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1";
+        let cases: [(&[&[u8]], &str); 5] = [
+            (&[], empty),
+            (&[b""], empty),
+            (&[b"abc"], abc),
+            (&[b"a", b"", b"bc"], abc),
+            (
+                &[b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"],
+                long,
+            ),
+        ];
+        for (parts, want) in cases {
+            let got = sha256_parts(parts);
+            assert_eq!(got.is_some(), cfg!(target_os = "macos"));
+            if let Some(d) = got {
+                let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
+                assert_eq!(hex, want);
+            }
+        }
     }
 }
