@@ -171,3 +171,120 @@ arithmetic on those; EXTERNAL is a published claim not reproduced here; DESIGN i
     Kill line for the claim "the sum over pairs cannot address a position, the order b is what addresses":
     B-P1 failing by more than 2 times in any cell with N >= 1024.
   What this simulation cannot show: anything about a model, about content phases, or about speed.
+
+6. RESULTS OF THE SIMULATION, JUDGED AGAINST PART 5 AS WRITTEN (MEASURED; evidence/d2-attention/linux-x86_64/
+   toroidal_accum_sim.txt; one run, 2026-12-24, Linux x86_64 cloud, card at 5b6f887; the run took under two
+   minutes. Nothing in part 5 was edited after the run.)
+  PART A, the sums.
+    A-P1  HOLDS IN PART. A0 (today's arithmetic) reads 0.111 outside the hull at n = 8 and has no readout at all
+          (Z <= 0) at n = 24, as predicted. The growth clause FAILS: the distance is the same at N = 1e3, 1e4 and
+          1e5 (1.12e-2 at n = 2, 1.11e-1 at n = 8). Cause, DERIVED after the run: this script gives every key
+          the same weight at every N, so signal and loss grow together; the probe of part 2 fixed the TOTAL
+          weight, so its keys got lighter with N. Read together: the drift is set by how many units of 2^-31 one
+          key's weight is, not by the count of keys. A light key drifts; many light keys drift the same.
+    A-P2  HOLDS. Rounding to nearest (A1) is no cure on equal keys: 8.72e-3 against 1.12e-2 at n = 2, and WORSE
+          than rounding down at n = 8 (1.41e-1 against 1.11e-1). On RoPE and TPPE keys it is 50 to 1,100 times
+          closer to A3 than A0 (about 1e-12 against 1.3e-9 at n = 2).
+    A-P3  FAILS. A2 (round weight times feature once, then exact) has no readout at n = 24 on equal keys
+          (Z <= 0 at every N), where I predicted it would hold. The small-weight clause was NOT SHOWN: at weight
+          1e-8 with seeded queries no arm left the hull (the test did not put a query at reversal, so it could
+          not discriminate; my error in the test, not evidence for A2). Cause of the n = 24 failure, DERIVED
+          after the run: the half unit lost in each of the 2n+1 words of w x f is multiplied at the read by
+          query features of length 2^(n/2) = 4096, about 1.4e4 units a key, against a floor term w x eps of
+          about 32 units (a key weighs 1.5e-5 here). So A2's hull depends on the weight; A3's does not.
+    A-P4  HOLDS. A3 (nothing rounded) is exactly 0 outside the hull in all 27 cells and the small-weight rows.
+    A-P5  HOLDS. With the leak applied to every sum (L0), after 100,000 empty keys the weight sum is 0 and two
+          feature sums sit at exactly -4095 units for ever; the script's quotient of that state reads 1.000 for
+          a stored 0.7 (the crate refuses Empty there; the stuck words are the same). Forward decay (L1) reads
+          the stored word exactly after 200,000 empty keys.
+    Kill line: NOT triggered. A3 never left the hull, and A2 did not match it. The choice of A3 is supported, on
+    this simulation and on part 2's run of the real code. RoPE and TPPE keys made no difference to any
+    arithmetic arm: the fault is in the sums, not in the carrier.
+  PART B, the carrier (median over 48 targets; share x N = how many times its fair share the wanted key gets).
+    B-P1  HOLDS. Sum over pairs: share x N is 1.2 to 2.3 with RoPE, 1.2 to 3.6 with TPPE, 2.0 to 10.1 with
+          random phases (which is sqrt(pi n) to three digits), all under the bound. At 4,096 keys and n = 32 the
+          wanted key holds 0.047% of the weight with RoPE. The sum over pairs cannot address a position.
+    B-P2  HOLDS. Product over all 32 pairs: RoPE share 0.71 to 0.72 at n = 4 and 0.996 or more at n >= 16, at
+          every N to 16,384; random phases 1.000. (At n = 1 RoPE is 0.36: outside the prediction, reported.)
+    B-P3  FAILS, wrong direction. TPPE's share under the sum is ABOVE RoPE's from 1,024 keys up (3.6 against 2.3
+          at 16,384, n = 32) and below it only at 256. But TPPE's target is not alone: 16, 8, 4, 2 other
+          positions score within 1% of it at n = 1, 4, 16, 32, against 0 for RoPE. More weight near the target,
+          none of it separable.
+    B-P4  HOLDS for n >= 4. Under the full product TPPE's share is 0.08 (n = 4) to 0.22 (n = 32) at every N,
+          RoPE's 0.71 to 1.0. TPPE puts 0.90 to 1.0 of the mass within 8 positions: it finds the neighbourhood
+          and not the position. The cause I gave (the 2:1 lock) is NOT isolated by this run; the 0.1 rad step
+          would do the same, and the run cannot tell them apart.
+    B-P5  HOLDS. Blocks of 2: share x N 1.3 to 2.7 (RoPE), 1.2 to 5.0 (TPPE), 4 to 101 (random, = pi n), above
+          the sum's in every cell and under the bound.
+    Kill line: NOT triggered.
+  What the results do not show: anything about a model, a content phase, a trained head, or speed. Part B is a
+  position address with every key weight 1; a head that learns its weights is a different question (9.3).
+
+7. DESIGN (what follows; DESIGN unless marked)
+  7.1 What the thing is. Two objects that kernel.rs holds in one file:
+      (i) the toroidal KERNEL: the score (1 + cos D)^n and its exact feature map of 2n+1 words (K1, K2). It
+          is sound: PROVED in 3.7.1, pinned across platforms, untouched by the fault.
+      (ii) the ACCUMULATOR: the running sums over keys, the leak and the readout quotient (K4). The fault is
+          here and only here.
+  7.2 Decision: ONE accumulator, exact sums. The pair accumulator becomes the b = 1 case of the exact
+      arithmetic of PR 208's block.rs (A3 with forward decay), and Running / RunningQ leave kernel.rs. Reasons:
+      A3 is the only arm that stayed in the hull (6 A-P4); the cheaper arm fails where predicted to hold
+      (A-P3); rounding to nearest is no cure (A-P2); the leak on every sum sticks (A-P5); two accumulators for
+      one operator is what let one of them drift unseen. Price, READ from PR 208: 16 bytes a sum instead of 8
+      and a slower f64 path (2 to 4 times, its own bench). Bytes are not the constraint at this state size:
+      one head, n = 4, P = 32, b = 1 is 578 sums, 9.2 kB.
+  7.3 The certified words move, once, on purpose. The readouts of the fixed-point path change wherever the
+      old one had drifted, so the pinned vectors (scripts/verify/torus_kernel_vectors.txt) and the replay
+      digest of `om-server d2 verify` change. They are re-pinned in the commit that makes the change, the old
+      digest is recorded beside the new, and the definition of 3.7.9 goes from v1 to v2 with the arithmetic
+      written into it (3.7.12). No served output depends on the old words (part 1).
+  7.4 The Metal twin is parked, not rebuilt. native/rt/rt_torus_kernel.metal copies the faulty arithmetic. No
+      Mac run is planned (standing order 2026-12-23), Metal has no 128-bit integer, and no test yet shows the
+      operator pays on a model. So: its entry refuses with a named cause until a twin in 32-bit limbs exists,
+      a hole is entered for it, and its status reads "not measured on Metal". Rebuild it when 9.3 passes.
+  7.5 What the accumulator is FOR, after part B. Summed over pairs it is a fixed-size SUMMARY of the past with a
+      soft bump of width about 1/sqrt(n) in each pair: good for a far field or a prior, useless as a lookup
+      (share about sqrt(pi n)/N). Addressing needs the product across pairs, and a fixed-size state pays for
+      that in features: with order b the share is about (pi n)^(b/2)/N, so a share near 1 needs b about
+      2 ln N / ln(pi n) (DERIVED: 7 at N = 4,096, n = 4), which is (2n+1)^b = 4,782,969 words a block, a
+      thousand times more words than keys. That agrees with the capacity results of 3.6: a fixed state recalls about as many
+      things as it has numbers. The exact lookup stays with softmax over stored keys (the drafter and page
+      picker of R-055); the accumulator is the lossy far field. This is the same conclusion R-055 reached on
+      the frozen model, now with the reason in closed form.
+  7.6 The carrier. For a position phase the accumulator keeps RoPE's geometric ladder. TPPE as coded
+      (multiscale_spiral_v3) is NOT adopted as an address: under the product it cannot separate a position from
+      its neighbours (B-P4). It is not ruled out as a neighbourhood prior; nothing here tests that.
+  7.7 The fixed-point specification, part by part, with what each part governs: ONE_MIND 3.7.12.
+
+8. NAMES (so nobody has to read the code to know what a file is)
+  In words: "the toroidal attention accumulator". Not "kernel.rs": om-ir already has a kernel vocabulary and
+  om-intel a kernel registry, and neither is this.
+    crates/om-torus/src/kernel.rs            ->  toroidal_feature_map.rs   (K1, K2: coefficients, phi, phi_q)
+    crates/om-torus/src/block.rs (PR 208)    ->  toroidal_accumulator.rs   (exact sums, gain, leak, K4 readout;
+                                                                           order b, b = 1 is the pair case)
+    native/rt/rt_torus_kernel.{h,mm,metal}   ->  rt_toroidal_accumulator.* (parked, 7.4)
+    scripts/verify/torus_kernel_vectors.txt  ->  toroidal_accumulator_vectors.txt
+    types: Kernel -> ToroidalKernel; Running, RunningQ -> removed; BlockKernel's state -> ToroidalAccumulator.
+  No new crate (crate rules 1 to 4: this is om-torus's own code, with om-server and om-engine-sys its only
+  dependents). The rename is its own commit, with no change of behaviour, so a reviewer can read it as one.
+
+9. WHAT THIS MEANS FOR THE OPEN PULL REQUESTS, AND THE NEXT STEPS
+  9.1 PR 208. Its third review accepted the arithmetic, and the finding that holds it (F4, the head test
+      PR-BLOCK-1) says in its own words that it blocks the freeze of that test, not a merge. So 208 can merge
+      with PR-BLOCK-1 left DRAFT and unfrozen, and its "owner question" is answered by 7.2 to 7.4. That is a
+      merge decision and is the owner's.
+  9.2 PRs 209 to 214. READ at their heads 2026-12-24: none of them uses `block` anywhere (0 matches in each
+      diff against 208). They are stacked on 208 by branch, not by code, and can be rebased onto main today.
+  9.3 Predicted next steps, in order (each a packet in ONE_MIND 8.4.47):
+      TAK-1  fold: the pair accumulator becomes the b = 1 case; re-pin the vectors and the digest (7.3);
+             Metal entry refuses (7.4). Gate: PR-TAK-1 (ONE_MIND section 6), cloud, no model.
+      TAK-2  rename (part 8), no behaviour change.
+      TAK-3  the head test PR-BLOCK-1 could not be: on a trained toy task with a planted interaction (the
+             position address of part B is a positive control with a known answer), order b against the best
+             b = 1 head of the SAME state size, judged by distance between attention weights and by task loss,
+             not by rank correlation. Cloud first, Kaggle T4 if a model is needed.
+      TAK-4  a second kernel family as an arm of TAK-3. DERIVED, not run, and written AFTER seeing part B, so it
+             is a post hoc idea and must be preregistered before it is measured: the Fejer kernel has the same
+             2n+1 features with positive weights 1 - m/(n+1), is non-negative, and has peak over mean n + 1
+             against sqrt(pi n) for (1 + cos)^n: 33 against 10 at n = 32, with the same state.
+      TAK-5  the Metal twin in 32-bit limbs, only if TAK-3 shows the operator pays.
