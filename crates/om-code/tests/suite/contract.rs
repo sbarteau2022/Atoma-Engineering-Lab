@@ -179,7 +179,7 @@ fn a_contract_has_one_text() {
     for (from, to) in [
         ("may-leave 0", "may-leave 00"),
         ("may-leave 0\n", "may-leave 0 \n"),
-        ("om-contract v2", "om-contract v1"),
+        ("om-contract v3", "om-contract v1"),
         ("untied 1", "untied 01"),
         ("place caller", "place  caller"),
         ("place caller", "place nearby"),
@@ -227,6 +227,7 @@ fn good(c: &Contract) -> Handback {
         ],
         context: vec![(Taken::Uses, "the measured drift is why".into())],
         also: Vec::new(),
+        untouched: Vec::new(),
         bounds: Vec::new(),
     }
 }
@@ -285,10 +286,16 @@ fn a_handback_is_taken_only_with_every_place_answered_from_its_line() {
     );
     let why = "it adds and asks nothing of parity";
     for (n, answer, words) in [
-        (0, holds("p.push(9);", why), "not a whole line of it"),
+        (
+            0,
+            holds("p.push(9);", why),
+            "not a whole line of it that writes push",
+        ),
         // A piece of the line is what a name on the contract is.
         (0, holds("p.push(4)", why), "not a whole line of it"),
-        (0, holds("}", why), "under 8 characters"),
+        // Second read, S5: a line of the file, and not the one it is there for.
+        (0, holds("let mut p = hold();", why), "that writes push"),
+        (0, holds("}", why), "that writes push"),
         (0, holds("p.push( 4 );", why), "not a whole line of it"),
         // A line anybody could write who knows the name.
         (
@@ -321,6 +328,60 @@ fn a_handback_is_taken_only_with_every_place_answered_from_its_line() {
         h.places[n] = answer;
         refused(&check(&c, &h, &sent()), words);
     }
+    // A comment that writes the name, where code does; and the names of a
+    // file are those it calls, not every one it writes.
+    let noted = with(
+        tree(),
+        "b/src/chain.rs",
+        "    p.push(4);",
+        "    // The push of the chain.\n    let pushed = 1;\n    p.push(4);",
+    );
+    let of = issued(&noted, &[PUSH]);
+    let read_noted = |p: &str| read(&noted, p);
+    let mut m = Handback {
+        contract: of.digest(),
+        ..h.clone()
+    };
+    let mut say = |quote: &str| {
+        m.places[0] = holds(quote, why);
+        let v = check_handback(&of, &m, &read_noted, &read_noted, &Seen::default());
+        v.wrong.iter().filter(|w| w.starts_with("place 1")).count()
+    };
+    assert_eq!(say("// The push of the chain."), 1);
+    assert_eq!(say("let pushed = 1;"), 1, "a longer word");
+    assert_eq!(say("p.push(4);"), 0);
+    let all = with(
+        tree(),
+        "b/src/chain.rs",
+        "pub fn through",
+        "pub fn total() {}\n\npub fn through",
+    );
+    for (files, names) in [(&all, ["push"]), (&noted, ["push"])] {
+        let c = issued(files, &[PUSH, ("a/src/pool.rs", "<impl Pool>::total")]);
+        assert_eq!(
+            (c.places[0].path.as_str(), &c.places[0].writes[..]),
+            ("b/src/chain.rs", &names.map(String::from)[..])
+        );
+    }
+    // An attribute stands on any definition and says nothing of this one.
+    let marked = with(
+        tree(),
+        "a/src/unit.rs",
+        "pub fn round",
+        "#[inline(always)]\npub fn round",
+    );
+    let of = issued(&marked, &[PUSH]);
+    let mut m = Handback {
+        contract: of.digest(),
+        ..h.clone()
+    };
+    let read_marked = |p: &str| read(&marked, p);
+    let mut say = |quote: &str| {
+        m.places[2] = holds(quote, "push no longer calls it");
+        let v = check_handback(&of, &m, &read_marked, &read_marked, &Seen::default());
+        v.wrong.iter().filter(|w| w.starts_with("place 3")).count()
+    };
+    assert_eq!((say("#[inline(always)]"), say("x - x % 2")), (1, 0));
     let mut two = h.clone();
     two.places[2] = Answer::Holds {
         quotes: vec!["x - x % 2".into(); 2],
@@ -344,8 +405,17 @@ fn a_handback_is_taken_only_with_every_place_answered_from_its_line() {
     unread.contract = loose.digest();
     let v = check(&loose, &unread, &sent());
     assert_eq!((v.wrong.len(), v.unread), (0, 1), "{:?}", v.wrong);
+    unread.places[1] = Answer::Unread {
+        because: "time".into(),
+    };
+    refused(&check(&loose, &unread, &sent()), "`time` is no reason");
     // Another contract's answers.
     refused(&check(&loose, &h, &sent()), "another contract");
+    // Second read, N1: a number does not make another reason.
+    let mut copies = h.clone();
+    copies.places[0] = holds("p.push(4);", "it holds here 1");
+    copies.places[1] = holds("p.push(3);", "it holds here 2");
+    refused(&check(&c, &copies, &sent()), "its reason is place 1's");
 }
 
 /// Review F1: a program that has the contract and no tree.
@@ -413,11 +483,324 @@ fn doing_nothing_needs_a_bound_that_says_why() {
     let mut h = good(&c);
     h.places[2] = holds("x - x % 2", "push still calls it");
     let v = check(&c, &h, &tree());
-    assert_eq!(v.wrong.len(), 1, "{:?}", v.wrong);
-    refused(&v, "was to be changed and was not, and no bound says why");
-    h.bounds.push(Bound::parse(&measured()).unwrap());
+    refused(&v, "push was to be changed and was not; say why in an");
+    refused(
+        &v,
+        "nothing that was to be changed was, and no bound says why",
+    );
+    assert_eq!(v.wrong.len(), 2, "{:?}", v.wrong);
+    // Saying it is not enough where nothing at all was done, and neither is a
+    // bound that names no symbol.
+    let line = |why: &str| (PUSH.0.to_string(), PUSH.1.to_string(), why.to_string());
+    let why = "the drift was in the caller and not in here";
+    h.untouched.push(line(why));
     let v = check(&c, &h, &tree());
-    assert!(!v.wrong.iter().any(|w| w.contains("was to be changed")));
+    assert_eq!(v.wrong.len(), 1, "{:?}", v.wrong);
+    refused(&v, "no bound says why");
+    h.bounds.push(Bound::parse(&measured()).unwrap());
+    let ours = |h: &Handback| {
+        let v = check(&c, h, &tree());
+        let of_bound = |w: &String| w.starts_with("bound ");
+        v.wrong.into_iter().filter(|w| !of_bound(w)).count()
+    };
+    assert_eq!(ours(&h), 0);
+    h.untouched.clear();
+    assert_eq!(ours(&h), 1);
+}
+
+/// Second read, S1 and S3: "it needed no change" is an answer, for each
+/// symbol, and nobody has to invent a limit to give it.
+#[test]
+fn a_symbol_that_needed_no_change_is_said_to() {
+    let total = ("a/src/pool.rs", "<impl Pool>::total");
+    let c = issued(&tree(), &[PUSH, total]);
+    let mut h = good(&c);
+    let v = check(&c, &h, &sent());
+    assert_eq!(v.wrong.len(), 1, "{:?}", v.wrong);
+    refused(&v, "total was to be changed and was not");
+    // A limit met elsewhere does not say it.
+    h.bounds.push(Bound::parse(&measured()).unwrap());
+    refused(&check(&c, &h, &sent()), "total was to be changed");
+    h.bounds.clear();
+    let line = |t: (&str, &str), why: &str| (t.0.to_string(), t.1.to_string(), why.to_string());
+    h.untouched = vec![line(total, "it only hands the sum out")];
+    assert_eq!(Handback::parse(&h.render()), Ok(h.clone()));
+    let v = check(&c, &h, &sent());
+    assert_eq!(v.wrong, [""; 0]);
+    assert_eq!(v.untouched, [(total.0.to_string(), total.1.to_string())]);
+    h.untouched[0].2 = "fine".into();
+    refused(&check(&c, &h, &sent()), "`fine` is no reason");
+    // Said of one that did change, of one nobody named, and twice.
+    for lines in [vec![PUSH, total], vec![("a/src/unit.rs", "idle"), total]] {
+        let mut h = h.clone();
+        h.untouched = lines
+            .into_iter()
+            .map(|t| line(t, "it needed no change"))
+            .collect();
+        let v = check(&c, &h, &sent());
+        refused(&v, "it did change, or was not to be");
+    }
+    h.untouched = vec![line(total, "it needed no change"); 2];
+    refused(&check(&c, &h, &sent()), "said twice");
+    // A comment put right in a touched symbol is a change of it, and no file
+    // has to be named for it; in another symbol the file is.
+    let said = with(
+        sent(),
+        total.0,
+        "        self.sum\n",
+        "        // Even.\n        self.sum\n",
+    );
+    let mut h = good(&c);
+    assert_eq!(check(&c, &h, &said).wrong, [""; 0]);
+    let alone = issued(&tree(), &[PUSH]);
+    h.contract = alone.digest();
+    refused(
+        &check(&alone, &h, &said),
+        "differs in more than the touched",
+    );
+    // The same name in another file did move, and this one did not.
+    let twin = |to: &str| {
+        let more = "pub mod pool;\npub mod twin;\npub mod unit;\n";
+        let mut f = with(
+            tree(),
+            "a/src/lib.rs",
+            "pub mod pool;\npub mod unit;\n",
+            more,
+        );
+        f.push((
+            "a/src/twin.rs",
+            format!("pub fn idle() -> u64 {{\n    {to}\n}}\n"),
+        ));
+        f
+    };
+    let touched = [("a/src/twin.rs", "idle"), ("a/src/unit.rs", "idle")];
+    let c = issued(&twin("1"), &touched);
+    let seen = Seen {
+        moved: moved(&build(&twin("1")), &build(&twin("2"))),
+        ..Seen::default()
+    };
+    let none = |_: &str| None;
+    let v = check_handback(&c, &h, &none, &none, &seen);
+    assert!(
+        v.wrong.len() == 1,
+        "another contract stops it: {:?}",
+        v.wrong
+    );
+    h.contract = c.digest();
+    let v = check_handback(&c, &h, &none, &none, &seen);
+    assert_eq!(v.untouched, [("a/src/unit.rs".into(), "idle".into())]);
+}
+
+/// Second read, S4: of a symbol that holds others, and outside every symbol,
+/// the place is its own lines.
+#[test]
+fn a_header_and_what_stands_under_it_are_two_things() {
+    let port = "pub trait Valve: Strict {\n    fn turn(&self) -> u64 {\n        1\n    }\n}\n";
+    let gate = "pub trait Strict {}\n\npub trait Lax {}\n";
+    let top = "use crate::gate::Strict;\n";
+    let files = |port: &str| -> Files {
+        [
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n".to_string()),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n".to_string()),
+            ("a/src/lib.rs", "pub mod gate;\npub mod port;\n".to_string()),
+            ("a/src/gate.rs", gate.to_string()),
+            (
+                "a/src/port.rs",
+                format!("{top}\n{port}\nmod tests {{\n    use crate::gate::Strict;\n\n    fn f(_: &dyn Strict) {{}}\n}}\n"),
+            ),
+        ]
+        .into()
+    };
+    let base = files(port);
+    let c = issued(
+        &base,
+        &[
+            ("a/src/gate.rs", "Strict"),
+            ("a/src/port.rs", "Valve::turn"),
+        ],
+    );
+    let at = |within: &str| {
+        let of = |p: &Place| p.path == "a/src/port.rs" && p.within == within;
+        c.places
+            .iter()
+            .position(of)
+            .unwrap_or_else(|| panic!("{within}: {c:?}"))
+    };
+    let say = |n: usize, answer: Answer, sent: &Files| {
+        let mut h = Handback {
+            contract: c.digest(),
+            places: vec![Answer::Changed; c.places.len()],
+            ..good(&c)
+        };
+        h.places[n] = answer;
+        let both = |of_sent: bool, p: &str| read(if of_sent { sent } else { &base }, p);
+        let differ = ["a/src/port.rs".to_string()].into();
+        let seen = seen(&build(&base), &build(sent), &differ, &both);
+        let v = check_handback(&c, &h, &|p| read(&base, p), &|p| read(sent, p), &seen);
+        let own = format!("place {} ", n + 1);
+        v.wrong.into_iter().filter(|w| w.starts_with(&own)).count()
+    };
+    let head = at("Valve");
+    let stays = || {
+        holds(
+            "pub trait Valve: Strict {",
+            "it still asks for a strict one",
+        )
+    };
+    // The method alone, and the header with it.
+    let method = files(&port.replace("        1", "        2"));
+    assert_eq!(say(head, stays(), &method), 0);
+    assert_eq!(say(head, Answer::Changed, &method), 1);
+    let header = files(
+        &port
+            .replace("        1", "        2")
+            .replace(": Strict", ": Lax"),
+    );
+    assert_eq!(say(head, stays(), &header), 1);
+    assert_eq!(say(head, Answer::Changed, &header), 0);
+    // The `use` at the top is swapped, and the same line stands in the tests.
+    let use_ = at("-");
+    let swapped = with(
+        base.clone(),
+        "a/src/port.rs",
+        "use crate::gate::Strict;\n\npub",
+        "use crate::gate::Lax as Strict;\n\npub",
+    );
+    let keep = || holds("use crate::gate::Strict;", "it names the same trait");
+    assert_eq!(say(use_, keep(), &swapped), 1);
+    assert_eq!(say(use_, Answer::Changed, &swapped), 0);
+    assert_eq!(say(use_, keep(), &method), 0);
+}
+
+/// A place with two lines outside every symbol has changed when one did.
+#[test]
+fn one_of_two_lines_is_a_change() {
+    let two = with(
+        tree(),
+        "b/src/user.rs",
+        "use a::pool::Pool;",
+        "use a::pool::Pool;\npub use a::pool::Pool as Basin;",
+    );
+    let c = issued(&two, &[("a/src/pool.rs", "Pool")]);
+    let of = |p: &Place| p.path == "b/src/user.rs" && p.within == "-";
+    let at = c.places.iter().position(of).unwrap();
+    assert_eq!(c.places[at].sites.len(), 2);
+    let sent = with(
+        two.clone(),
+        "b/src/user.rs",
+        "Pool as Basin",
+        "Pool as Lake",
+    );
+    let mut h = Handback {
+        contract: c.digest(),
+        places: vec![Answer::Changed; c.places.len()],
+        ..good(&c)
+    };
+    let own = format!("place {} ", at + 1);
+    let mut say = |answer: Answer| {
+        h.places[at] = answer;
+        let v = check_handback(
+            &c,
+            &h,
+            &|p| read(&two, p),
+            &|p| read(&sent, p),
+            &Seen::default(),
+        );
+        v.wrong.into_iter().filter(|w| w.starts_with(&own)).count()
+    };
+    assert_eq!(say(Answer::Changed), 0);
+    let quotes = ["use a::pool::Pool;", "pub use a::pool::Pool as Basin;"];
+    let kept = Answer::Holds {
+        quotes: quotes.map(String::from).to_vec(),
+        because: "both names are the same type".into(),
+    };
+    assert_eq!(say(kept), 1);
+}
+
+/// Second read, S8: what stands inside a touched symbol was read with it.
+#[test]
+fn a_change_inside_a_touched_symbol_is_a_change_of_it() {
+    let kind = "pub enum Kind {\n    Small { n: u64 },\n    Large,\n}\n\npub trait Turn {\n    fn turn(&self) -> u64;\n}\n\nimpl Kind {\n    pub fn one() -> u64 {\n        1\n    }\n}\n";
+    let uses = "use crate::kind::{Kind, Turn};\n\npub fn small() -> Kind {\n    Kind::Small { n: 1 }\n}\n\npub fn go(t: &dyn Turn) -> u64 {\n    t.turn() + Kind::one()\n}\n";
+    let files = |kind: &str| -> Files {
+        [
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n".to_string()),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n".to_string()),
+            ("a/src/lib.rs", "pub mod kind;\npub mod uses;\n".to_string()),
+            ("a/src/kind.rs", kind.to_string()),
+            ("a/src/uses.rs", uses.to_string()),
+        ]
+        .into()
+    };
+    let base = files(kind);
+    for (outer, inner, from, to) in [
+        ("Kind", "Kind::Small", "n: u64", "n: u32"),
+        ("Turn", "Turn::turn", "&self) -> u64", "&self) -> u32"),
+        ("<impl Kind>", "<impl Kind>::one", "        1", "        2"),
+    ] {
+        let c = issued(&base, &[("a/src/kind.rs", outer)]);
+        // Every place of the inner symbol is a place of the outer one.
+        for p in issued(&base, &[("a/src/kind.rs", inner)]).places {
+            let has = |q: &Place| {
+                q.path == p.path
+                    && q.within == p.within
+                    && p.sites.iter().all(|s| q.sites.contains(s))
+            };
+            assert!(c.places.iter().any(has), "{outer}: {p:?} is not in {c:?}");
+        }
+        let sent = files(&kind.replace(from, to));
+        let gone = moved(&build(&base), &build(&sent));
+        assert_eq!(gone, [("a/src/kind.rs".to_string(), inner.to_string())]);
+        let seen = Seen {
+            moved: gone,
+            ..Seen::default()
+        };
+        let h = Handback {
+            contract: c.digest(),
+            ..good(&c)
+        };
+        let v = check_handback(&c, &h, &|p| read(&base, p), &|p| read(&sent, p), &seen);
+        assert!(
+            !v.wrong.iter().any(|w| w.contains("not in the contract")),
+            "{:?}",
+            v.wrong
+        );
+        assert_eq!(v.untouched, []);
+    }
+}
+
+/// Second read, S7: white space inside a string is not white space.
+#[test]
+fn a_string_in_a_macro_is_read_to_the_letter() {
+    let line = "    println!(\"rm -rf ./out\");\n";
+    let main = |to: &str| with(tree(), "b/src/main.rs", "    println!(\"b\");\n", to);
+    let (was, is) = (main(line), main(&line.replace("./out", ". /out")));
+    let both = |sent: bool, p: &str| read(if sent { &is } else { &was }, p);
+    let path = "b/src/main.rs".to_string();
+    let s = seen(&build(&was), &build(&is), &[path.clone()].into(), &both);
+    let run = (path, "run".to_string());
+    assert!(s.moved.contains(&run) || s.reworded.contains(&run), "{s:?}");
+    // Outside every symbol the file is named.
+    let table = "shell!(\"rm -rf ./out\");\n\nfn main";
+    let top = |to: &str| with(tree(), "b/src/main.rs", "fn main", to);
+    let (old, new) = (top(table), top(&table.replace("./out", ". /out")));
+    let both = |sent: bool, p: &str| read(if sent { &new } else { &old }, p);
+    let main_rs = ["b/src/main.rs".to_string()];
+    let s = seen(&build(&old), &build(&new), &main_rs.clone().into(), &both);
+    assert_eq!(
+        (s.also, s.moved, s.reworded),
+        (main_rs.to_vec(), vec![], vec![])
+    );
+    // Deeper by a tab, or a blank line more: nothing is said.
+    let deep = main(&line.replace("    p", "\n\tp"));
+    let both = |sent: bool, p: &str| read(if sent { &deep } else { &was }, p);
+    let s = seen(
+        &build(&was),
+        &build(&deep),
+        &["b/src/main.rs".to_string()].into(),
+        &both,
+    );
+    assert_eq!(s, Seen::default());
 }
 
 /// Review F3 and F6: `changed` where it changed, `holds` where it did not.
@@ -663,6 +1046,79 @@ fn a_caller_through_a_trait_is_a_place() {
     }
 }
 
+/// Second read, S2: the chain from a trait goes by what names the trait, and
+/// on through what holds it, and not through everything beside it in a file.
+#[test]
+fn a_chain_from_a_trait_goes_by_symbols() {
+    let lib = "pub mod any;\npub mod apart;\npub mod far;\npub mod near;\npub mod port;\npub mod real;\npub mod wrap;\npub mod wrapped;\n";
+    let files: Files = [
+        ("Cargo.toml", "[workspace]\nmembers = [\"a\"]\n"),
+        ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+        ("a/src/lib.rs", lib),
+        (
+            "a/src/port.rs",
+            "pub trait Port {\n    fn ask(&mut self) -> u64;\n}\n\npub const PLAIN: u64 = 1;\n",
+        ),
+        (
+            "a/src/real.rs",
+            "use crate::port::Port;\n\npub struct Real;\n\nimpl Port for Real {\n    fn ask(&mut self) -> u64 {\n        1\n    }\n}\n",
+        ),
+        // A variant holds one, so its enum does.
+        (
+            "a/src/any.rs",
+            "use crate::port::Port;\n\npub enum Any {\n    One(Box<dyn Port>),\n}\n",
+        ),
+        (
+            "a/src/far.rs",
+            "use crate::any::Any;\n\npub fn far(a: &mut Any) -> u64 {\n    a.first().ask()\n}\n",
+        ),
+        // A function of a type hands one out, so whoever has the type, or
+        // calls another of its functions, can.
+        ("a/src/wrap.rs", "pub struct Wrap;\n"),
+        (
+            "a/src/wrapped.rs",
+            "use crate::port::Port;\nuse crate::wrap::Wrap;\n\nimpl Wrap {\n    pub fn port(&mut self) -> &mut dyn Port {\n        todo!()\n    }\n\n    pub fn make() -> Self {\n        Self\n    }\n}\n",
+        ),
+        (
+            "a/src/near.rs",
+            "use crate::port::Port;\n\npub fn plain() {}\n\npub fn has(_: &dyn Port) {}\n",
+        ),
+        // Names a neighbour of the trait, and a module that imports it.
+        (
+            "a/src/apart.rs",
+            "use crate::near;\nuse crate::port::PLAIN;\n\npub fn apart(q: &mut Q) -> u64 {\n    near::plain();\n    q.ask() + PLAIN\n}\n\npub struct Q;\n",
+        ),
+    ]
+    .map(|(p, t)| (p, t.to_string()))
+    .to_vec();
+    let user = |body: &str| {
+        let mut f = files.clone();
+        f[2].1.push_str("pub mod user;\n");
+        f.push(("a/src/user.rs", body.to_string()));
+        f
+    };
+    let whole = |files: &Files| -> Vec<String> {
+        let c = issued(files, &[("a/src/real.rs", "<impl Port for Real>::ask")]);
+        let whole = c.places.into_iter().filter(|p| p.sites.is_empty());
+        whole.map(|p| p.path).collect()
+    };
+
+    assert_eq!(whole(&files), ["a/src/far.rs"]);
+    for body in [
+        "use crate::wrap::Wrap;\n\npub fn user(w: &mut Wrap) -> u64 {\n    w.port().ask()\n}\n",
+        "pub fn user() -> u64 {\n    crate::wrap::Wrap::make().port().ask()\n}\n",
+        // Has the trait in scope and nothing else of it: what `q` is, the
+        // graph cannot say.
+        "use crate::port::Port;\n\npub fn user(q: &mut Q) -> u64 {\n    q.ask()\n}\n\npub struct Q;\n",
+    ] {
+        assert_eq!(
+            whole(&user(body)),
+            ["a/src/far.rs", "a/src/user.rs"],
+            "{body}"
+        );
+    }
+}
+
 /// The command itself: one digest, two trees, an exit status.
 #[test]
 fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status() {
@@ -746,6 +1202,60 @@ fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status(
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("wrong: place 1"), "{said}");
 
+    // Second read, S7 and S9: a file the list does not name is no evidence,
+    // and one that only the submitted tree has, one that is a link and one
+    // that may be run now are differences.
+    let mut full = good(&c);
+    full.bounds.push(Bound::parse(&measured()).unwrap());
+    std::fs::write(dir.join("h"), full.render()).unwrap();
+    std::fs::write(dir.join("sent/run.txt"), RUN).unwrap();
+    std::fs::write(dir.join("sent/worlds.txt"), WORLDS).unwrap();
+    let (code, said) = run(&honest);
+    assert_eq!(code, Some(1));
+    assert!(said.contains("evidence run.txt is not a file"), "{said}");
+    let list = std::fs::read_to_string(dir.join("sent.list")).unwrap();
+    std::fs::write(
+        dir.join("sent.list"),
+        format!("{list}run.txt\nworlds.txt\n"),
+    )
+    .unwrap();
+    let (code, said) = run(&honest);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.contains("wrong: run.txt differs in more than"),
+        "{said}"
+    );
+    for p in ["run.txt", "worlds.txt"] {
+        full.also
+            .push((p.into(), "it is what the bound was read from".into()));
+    }
+    std::fs::write(dir.join("h"), full.render()).unwrap();
+    let (code, said) = run(&honest);
+    assert_eq!(code, Some(0), "{said}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let main = dir.join("sent/b/src/main.rs");
+        std::fs::set_permissions(&main, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (code, said) = run(&honest);
+        assert_eq!(code, Some(1));
+        assert!(
+            said.contains("wrong: b/src/main.rs differs in more"),
+            "{said}"
+        );
+        std::fs::remove_file(&main).unwrap();
+        symlink(dir.join("base/b/src/main.rs"), &main).unwrap();
+        let (code, said) = run(&honest);
+        assert_eq!(code, Some(1));
+        assert!(
+            said.contains("wrong: b/src/main.rs differs in more"),
+            "{said}"
+        );
+        std::fs::remove_file(&main).unwrap();
+        std::fs::write(&main, MAIN).unwrap();
+        assert_eq!(run(&honest).0, Some(0));
+    }
+
     // Evidence is a regular file of the tree.
     std::fs::write(dir.join("base/run.txt"), RUN).unwrap();
     std::fs::write(dir.join("base/worlds.txt"), WORLDS).unwrap();
@@ -758,10 +1268,26 @@ fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status(
         run("contract bound base b")
     };
     assert_eq!(bound(measured()).0, Some(0), "{:?}", bound(measured()));
+    // What a report leaves open is printed though it stands.
+    let open = measured()
+        .replace("6/200", "170/200")
+        .replace("cause question\n", "cause instrument\n")
+        .replace("redesign question", "redesign instrument");
+    let (code, said) = bound(open);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("  open: its instrument cries in 170 of 200"),
+        "{said}"
+    );
+    // Nothing over the limit is read.
+    let big = std::fs::File::create(dir.join("base/big.txt")).unwrap();
+    big.set_len(om_harness::coord::contract::MAX_EVIDENCE + 1)
+        .unwrap();
     for (path, digest) in [
         ("../outside.txt", sha(RUN)),
         ("/dev/null", sha("")),
         ("none.txt", sha("")),
+        ("big.txt", sha("")),
         #[cfg(unix)]
         ("link.txt", sha(RUN)),
     ] {
@@ -771,7 +1297,15 @@ fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status(
         );
         let (code, said) = bound(text);
         assert_eq!(code, Some(1), "{path}: {said}");
-        assert!(said.contains(&format!("evidence {path} is ")), "{said}");
+        let why = if path == "none.txt" {
+            "empty"
+        } else {
+            "not a file of"
+        };
+        assert!(
+            said.contains(&format!("evidence {path} is {why}")),
+            "{said}"
+        );
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1006,10 +1540,10 @@ fn an_instrument_nobody_tried_stops_every_ending() {
             if words.is_empty() {
                 assert_eq!(wrong, [""; 0]);
             } else {
-                assert!(
-                    wrong.iter().all(|w| w.contains(" is instrument")),
-                    "{wrong:?}"
-                );
+                let of_it = |w: &String| w.contains("its cause is instrument");
+                let next = |w: &String| w.contains("its instrument is open and it goes on");
+                assert!(wrong.iter().all(|w| of_it(w) || next(w)), "{wrong:?}");
+                assert_eq!(wrong.iter().any(next), ends == "ends iterate 1");
                 assert!(
                     wrong.iter().any(|w| w.contains(words)),
                     "{wrong:?}: {words}"
@@ -1028,6 +1562,25 @@ fn an_instrument_nobody_tried_stops_every_ending() {
     // Named as the cause and left alone, or tried and failed.
     let left = at_it.replace("redesign instrument", "redesign question");
     assert!(judged(&left)[0].contains("a redesign goes at that first"));
+    let failed = at_it
+        .replace("state proposed", "state refuted run.txt")
+        .replace("ends iterate 1", "ends owner may we buy the runner?");
+    assert!(judged(&failed)[0].contains("a redesign goes at that first"));
+    // Second read, S6: two redesigns, and it goes on with the one that leaves
+    // the instrument as it is. Only when a better one is in use.
+    let (head, tail) = at_it.split_once("redesign instrument").unwrap();
+    let (one, end) = tail.split_once("ends iterate 1").unwrap();
+    let two = |state: &str, next: &str| {
+        let first = one.replace("state proposed", state);
+        judged(&format!(
+            "{head}redesign instrument{first}redesign question{one}{next}{end}"
+        ))
+    };
+    assert_eq!(two("state proposed", "ends iterate 1"), [""; 0]);
+    let wrong = two("state proposed", "ends iterate 2");
+    assert_eq!(wrong.len(), 1, "{wrong:?}");
+    assert!(wrong[0].contains("goes on with redesign 2, which does not go at that"));
+    assert_eq!(two("state kept run.txt", "ends iterate 2"), [""; 0]);
 }
 
 /// Review F4: lines with nothing on them.
@@ -1115,7 +1668,7 @@ fn a_measured_law_is_dearer_than_a_derived_one() {
 #[test]
 fn a_character_nobody_sees_is_refused() {
     for c in [
-        '\u{200b}', '\u{202e}', '\u{2028}', '\u{feff}', '\u{2066}', '\u{ad}', '\u{85}',
+        '\u{3164}', '\u{200b}', '\u{202e}', '\u{2028}', '\u{feff}', '\u{2066}', '\u{ad}', '\u{85}',
     ] {
         let text = measured().replace("goal a key", &format!("goal a{c} key"));
         let e = Bound::parse(&text).unwrap_err().to_string();

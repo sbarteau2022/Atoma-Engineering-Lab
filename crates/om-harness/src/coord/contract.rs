@@ -20,19 +20,24 @@
 //! graph, what moved comes from both ([`Seen`]), and every answer is held
 //! against them.
 //!
-//! # What an answer proves, and what it does not (version 2)
+//! # What an answer proves, and what it does not (version 3)
 //!
 //! - `changed` is taken only where the place did change, and `holds` only
-//!   where it did not.
+//!   where it did not: by its symbol, and for a symbol that holds others, or a
+//!   place outside every symbol, by its own lines.
 //! - `holds` quotes the whole line of *every* site of the place, as the base
-//!   tree has it. The contract gives line numbers and names, never a line, so
-//!   the quotes cannot be written from the contract. Version 1 took any piece
-//!   of the line, and a name the contract itself listed was such a piece
-//!   (review R15, F1).
+//!   tree has it; for a place that is a whole file, a line that writes a name
+//!   the file was issued for. The contract gives line numbers and names, never
+//!   a line. Version 1 took a name the contract itself listed (review R15,
+//!   F1), and version 2 took `#[cfg(test)]` for a whole file (second read,
+//!   S5). A short line can still be guessed.
 //! - Whatever differs between the trees and is not a touched symbol is named
 //!   in an `also` line: a manifest, a script, a `use`, a macro's constants, a
 //!   new `impl`. The graph cannot say what those touch, so somebody must.
-//! - A symbol that was to be touched and was not is explained by a bound.
+//! - A symbol that was to be touched and was not has an `untouched` line that
+//!   says why, and the check prints it. "It needed no change" is a reason. A
+//!   handback in which *nothing* that was to be touched did change needs a
+//!   bound besides.
 //!
 //! None of it proves that a reason is right, or that a line was understood. A
 //! program that opens the files can still fetch every quote. The reason beside
@@ -202,6 +207,8 @@ pub struct Place {
     pub within: String,
     /// Empty when the graph knows only the file.
     pub sites: Vec<Site>,
+    /// For a whole file: which of the names it was issued for it writes.
+    pub writes: Vec<String>,
 }
 
 /// What the orchestrator hands down.
@@ -253,6 +260,9 @@ pub struct Handback {
     /// Files that differ in more than the touched symbols, ascending, each
     /// with what changed in it and why.
     pub also: Vec<(String, String)>,
+    /// Path and name of every symbol that was to be touched and was not, in
+    /// the contract's order, each with why.
+    pub untouched: Vec<(String, String, String)>,
     pub bounds: Vec<Bound>,
 }
 
@@ -390,7 +400,7 @@ impl<'a> Lines<'a> {
 /// texts that read alike differ.
 fn unseen(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{ad}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        || matches!(c, '\u{ad}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
@@ -449,7 +459,7 @@ fn named(domain: &str, text: &str) -> Digest32 {
 impl Contract {
     pub fn render(&self) -> String {
         let mut o = format!(
-            "om-contract v2\npacket {}\nbase {}\ngraph {}\nmay-leave {}\nunresolved {}\nuntied {}\n",
+            "om-contract v3\npacket {}\nbase {}\ngraph {}\nmay-leave {}\nunresolved {}\nuntied {}\n",
             self.packet, self.base, self.graph, self.may_leave, self.unresolved, self.untied
         );
         for (path, name) in &self.touched {
@@ -461,10 +471,10 @@ impl Contract {
                 .iter()
                 .map(|s| format!("{}:{}-{}", s.line, s.start, s.end))
                 .collect();
-            let sites = if sites.is_empty() {
-                "-".to_string()
-            } else {
-                sites.join(",")
+            let sites = match (sites.as_slice(), p.writes.as_slice()) {
+                ([], []) => "-".to_string(),
+                ([], names) => format!("writes:{}", names.join(",")),
+                _ => sites.join(","),
             };
             let _ = writeln!(
                 o,
@@ -484,7 +494,7 @@ impl Contract {
 
     pub fn parse(text: &str) -> Result<Contract, OmError> {
         let mut l = Lines::new(text)?;
-        if l.take("om-contract")? != "v2" {
+        if l.take("om-contract")? != "v3" {
             return Err(bad(1, "unknown contract version"));
         }
         let packet = l.take("packet")?.to_string();
@@ -515,7 +525,9 @@ impl Contract {
             let (path, v) = split(v, l.at, form)?;
             let (at, within) = split(v, l.at, form)?;
             let mut sites = Vec::new();
-            for s in at.split(',').filter(|_| at != "-") {
+            let names = at.strip_prefix("writes:");
+            let writes = names.map_or(Vec::new(), |n| n.split(',').map(str::to_string).collect());
+            for s in at.split(',').filter(|_| at != "-" && names.is_none()) {
                 let part = s
                     .split_once(':')
                     .and_then(|(line, r)| r.split_once('-').map(|(a, b)| (line, a, b)))
@@ -532,6 +544,7 @@ impl Contract {
                 path: path.to_string(),
                 within: within.to_string(),
                 sites,
+                writes,
             });
         }
         while let Some(v) = l.maybe("context")? {
@@ -719,7 +732,7 @@ impl Bound {
 
 impl Handback {
     pub fn render(&self) -> String {
-        let mut o = format!("om-handback v2\ncontract {}\n", self.contract);
+        let mut o = format!("om-handback v3\ncontract {}\n", self.contract);
         for (n, a) in self.places.iter().enumerate() {
             let n = n + 1;
             let _ = match a {
@@ -742,6 +755,9 @@ impl Handback {
         for (path, because) in &self.also {
             let _ = writeln!(o, "also {path}\nbecause {because}");
         }
+        for (path, name, because) in &self.untouched {
+            let _ = writeln!(o, "untouched {path} {name}\nbecause {because}");
+        }
         for b in &self.bounds {
             o.push_str(&b.render());
         }
@@ -751,7 +767,7 @@ impl Handback {
 
     pub fn parse(text: &str) -> Result<Handback, OmError> {
         let mut l = Lines::new(text)?;
-        if l.take("om-handback")? != "v2" {
+        if l.take("om-handback")? != "v3" {
             return Err(bad(1, "unknown handback version"));
         }
         let mut h = Handback {
@@ -759,6 +775,7 @@ impl Handback {
             places: Vec::new(),
             context: Vec::new(),
             also: Vec::new(),
+            untouched: Vec::new(),
             bounds: Vec::new(),
         };
         while let Some(v) = l.maybe("place")? {
@@ -789,6 +806,12 @@ impl Handback {
         while let Some(v) = l.maybe("also")? {
             h.also.push((v.to_string(), l.take("because")?.to_string()));
         }
+        while let Some(v) = l.maybe("untouched")? {
+            let (path, name) = split(v, l.at, "untouched PATH SYMBOL")?;
+            let (path, name) = (path.to_string(), name.to_string());
+            h.untouched
+                .push((path, name, l.take("because")?.to_string()));
+        }
         while l.key() == "bound" {
             h.bounds.push(Bound::read(&mut l)?);
         }
@@ -811,8 +834,14 @@ fn words(s: &str) -> usize {
         .count()
 }
 
-/// Letters and digits alone, so that a full stop does not make another text.
+/// Letters alone, so that neither a full stop nor a count makes another text.
 fn bare(s: &str) -> String {
+    let kept = s.chars().filter(|c| c.is_alphabetic());
+    kept.flat_map(char::to_lowercase).collect()
+}
+
+/// Letters and digits: `seeds 0-63` and `seeds 64-127` are different data.
+fn exact(s: &str) -> String {
     let kept = s.chars().filter(|c| c.is_alphanumeric());
     kept.flat_map(char::to_lowercase).collect()
 }
@@ -959,7 +988,7 @@ pub fn judge_bound(b: &Bound, read: ReadFile<'_>) -> Vec<String> {
     }
     for (n, r) in b.redesigns.iter().enumerate() {
         let refuted = matches!(r.state, State::Refuted(_));
-        if bare(&r.found_on) == bare(&r.judged_on) && !refuted {
+        if exact(&r.found_on) == exact(&r.judged_on) && !refuted {
             say(format!(
                 "redesign {} is judged on what suggested it ({})",
                 n + 1,
@@ -985,6 +1014,18 @@ pub fn judge_bound(b: &Bound, read: ReadFile<'_>) -> Vec<String> {
                 )),
                 Some(r) if !live(&r) => {
                     say(format!("it goes on with redesign {n}, which was refuted"));
+                }
+                // The instrument first, unless a better one is in use already.
+                Some(r) if r.attacks != Cause::Instrument && !instrument_points(b).is_empty() => {
+                    let mended = b.redesigns.iter().any(|r| {
+                        r.attacks == Cause::Instrument && matches!(r.state, State::Kept(_))
+                    });
+                    if !mended {
+                        say(format!(
+                            "its instrument is open and it goes on with redesign {n}, which does \
+                             not go at that"
+                        ));
+                    }
                 }
                 Some(_) => {}
             }
@@ -1044,6 +1085,9 @@ pub struct Seen {
     /// Every symbol of the base tree whose bytes are not the same in the
     /// submitted one, the innermost ones, removed ones included.
     pub moved: Vec<(String, String)>,
+    /// Every symbol whose code is the same and whose text is not: a comment
+    /// in it changed, or how its lines are broken.
+    pub reworded: Vec<(String, String)>,
     /// Every file that differs in anything else, ascending: outside its
     /// symbols, by a symbol added, or because the graph does not hold it.
     pub also: Vec<String>,
@@ -1059,6 +1103,8 @@ pub struct Verdict {
     pub unread: usize,
     /// How many different reasons the held places have.
     pub reasons: usize,
+    /// What was to be touched and was not.
+    pub untouched: Vec<(String, String)>,
 }
 
 /// The whole lines, without the white space around them, that hold the bytes
@@ -1078,6 +1124,25 @@ fn lines_at(bytes: &[u8], start: usize, end: usize) -> Vec<String> {
 fn lines_of(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
     text.lines().map(|l| l.trim().to_string()).collect()
+}
+
+/// Whether a line writes `name` as a word of its own.
+pub fn writes(line: &str, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    line.match_indices(name)
+        .any(|(at, n)| !line[..at].ends_with(word) && !line[at + n.len()..].starts_with(word))
+}
+
+/// Whether a line of one of the place's sites stands fewer times in the file
+/// than it did: `use a::X;` in a test module does not stand for the one that
+/// went from the top.
+fn lines_went(p: &Place, before: &[u8], after: &[u8]) -> bool {
+    let (was, now) = (lines_of(before), lines_of(after));
+    let count = |of: &[String], l: &String| of.iter().filter(|x| *x == l).count();
+    let sites = p.sites.iter();
+    sites
+        .flat_map(|s| lines_at(before, s.start as usize, s.end as usize))
+        .any(|l| count(&now, &l) < count(&was, &l))
 }
 
 /// What is wrong with the quotes of a place said to hold.
@@ -1113,7 +1178,19 @@ fn quotes_wrong(p: &Place, base: &[u8], quotes: &[String]) -> Option<String> {
     if p.side == Side::Dependency && lines.iter().any(blind) {
         lines.retain(blind);
     }
+    // A whole file: the line it was issued for, and not any line of it.
+    let named = |l: &String| p.writes.iter().any(|n| writes(l, n));
+    let used = |l: &String| named(l) && !l.starts_with("//");
+    if p.sites.is_empty() && lines.iter().any(used) {
+        lines.retain(used);
+    } else if p.sites.is_empty() && lines.iter().any(named) {
+        lines.retain(named);
+    }
     match quotes {
+        [q] if !lines.contains(q) && !p.writes.is_empty() => Some(format!(
+            "{q:?} is not a whole line of it that writes {}",
+            p.writes.join(" or ")
+        )),
         [q] if !lines.contains(q) => {
             Some(format!("{q:?} is not a whole line of it, or only names it"))
         }
@@ -1144,29 +1221,54 @@ pub fn check_handback(
     let has = |list: &[(String, String)], path: &str, name: &str| {
         list.iter().any(|t| t.0 == path && t.1 == name)
     };
+    // A symbol is touched through what is inside it, and the contract was
+    // issued with the neighbourhood of all of that.
+    let inside = |name: &str, of: &str| {
+        name.strip_prefix(of)
+            .is_some_and(|r| r.is_empty() || r.starts_with("::"))
+    };
+    let in_touched =
+        |path: &str, name: &str| c.touched.iter().any(|t| t.0 == path && inside(name, &t.1));
     for (path, name) in &seen.moved {
-        if !has(&c.touched, path, name) {
+        if !in_touched(path, name) {
             v.wrong.push(format!(
                 "{path} {name} changed and is not in the contract, so its neighbourhood was never \
                  read; ask for the contract again with it"
             ));
         }
     }
-    // A type is touched through what is inside it.
-    let inside = |name: &str, of: &str| {
-        name.strip_prefix(of)
-            .is_some_and(|r| r.is_empty() || r.starts_with("::"))
+    let among = |list: &[(String, String)], path: &str, name: &str| {
+        list.iter().any(|m| m.0 == path && inside(&m.1, name))
     };
-    let stirred =
-        |path: &str, name: &str| seen.moved.iter().any(|m| m.0 == path && inside(&m.1, name));
-    if h.bounds.is_empty() {
-        for (path, name) in &c.touched {
-            if !stirred(path, name) {
-                v.wrong.push(format!(
-                    "{path} {name} was to be changed and was not, and no bound says why"
-                ));
-            }
+    // What was to be touched and was not, a comment in it included.
+    let still = |t: &&(String, String)| {
+        !among(&seen.moved, &t.0, &t.1) && !among(&seen.reworded, &t.0, &t.1)
+    };
+    v.untouched = c.touched.iter().filter(still).cloned().collect();
+    for (path, name) in &v.untouched {
+        match h.untouched.iter().find(|u| u.0 == *path && u.1 == *name) {
+            None => v.wrong.push(format!(
+                "{path} {name} was to be changed and was not; say why in an `untouched` line"
+            )),
+            Some(u) if words(&u.2) < MIN_WORDS => v
+                .wrong
+                .push(format!("untouched {path} {name}: `{}` is no reason", u.2)),
+            Some(_) => {}
         }
+    }
+    for (path, name, _) in &h.untouched {
+        if !has(&v.untouched, path, name) {
+            v.wrong.push(format!(
+                "untouched {path} {name}: it did change, or was not to be"
+            ));
+        }
+    }
+    if h.untouched.len() > v.untouched.len() {
+        v.wrong.push("an `untouched` line is said twice".into());
+    }
+    if v.untouched.len() == c.touched.len() && h.bounds.is_empty() {
+        v.wrong
+            .push("nothing that was to be changed was, and no bound says why".into());
     }
     if h.places.len() != c.places.len() {
         v.wrong.push(format!(
@@ -1193,17 +1295,19 @@ pub fn check_handback(
         );
         let before = base(&p.path).unwrap_or_default();
         let after = sent(&p.path);
-        // Whether the place itself is another than it was: its symbol, or,
-        // outside every symbol, a line of one of its sites.
-        let moved = if p.within != "-" {
-            stirred(&p.path, &p.within)
-        } else if p.sites.is_empty() {
+        // Whether the place itself is another than it was. An innermost symbol
+        // is seen by the graphs. Of a symbol that holds others, and outside
+        // every symbol, the place is its own lines: a method that changed
+        // does not change the header it stands under.
+        let own_lines = || lines_went(p, &before, after.as_deref().unwrap_or_default());
+        let whole = p.sites.is_empty();
+        let moved = if whole {
             after.as_deref() != Some(&before[..])
+        } else if p.within == "-" {
+            own_lines()
         } else {
-            let now = lines_of(after.as_deref().unwrap_or_default());
-            let was = p.sites.iter();
-            was.flat_map(|s| lines_at(&before, s.start as usize, s.end as usize))
-                .any(|l| !now.contains(&l))
+            has(&seen.moved, &p.path, &p.within)
+                || (among(&seen.moved, &p.path, &p.within) && own_lines())
         };
         match a {
             Answer::Changed => {
@@ -1221,12 +1325,11 @@ pub fn check_handback(
             }
             Answer::Holds { quotes, because } => {
                 v.held += 1;
-                let own = p.within == "-" && p.sites.is_empty();
-                if has(&seen.moved, &p.path, &p.within) || (p.within == "-" && !own && moved) {
+                if moved && !whole {
                     v.wrong
                         .push(format!("{at} is said to hold as it was and it changed"));
                 }
-                if own {
+                if whole {
                     let now = lines_of(after.as_deref().unwrap_or_default());
                     if quotes.iter().any(|q| !now.contains(q)) {
                         v.wrong
@@ -1264,7 +1367,14 @@ pub fn check_handback(
         }
     }
     let said: Vec<&str> = h.also.iter().map(|a| a.0.as_str()).collect();
-    let need: Vec<&str> = seen.also.iter().map(String::as_str).collect();
+    let reworded = seen.reworded.iter().filter(|r| !in_touched(&r.0, &r.1));
+    let need: BTreeSet<&str> = seen.also.iter().map(String::as_str).collect();
+    let need: Vec<&str> = need
+        .into_iter()
+        .chain(reworded.map(|r| r.0.as_str()))
+        .collect::<BTreeSet<&str>>()
+        .into_iter()
+        .collect();
     for p in need.iter().filter(|p| !said.contains(p)) {
         v.wrong.push(format!(
             "{p} differs in more than the touched symbols; say what and why in an `also` line"
