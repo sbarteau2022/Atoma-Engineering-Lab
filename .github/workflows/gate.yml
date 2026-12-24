@@ -130,6 +130,9 @@ jobs:
       - name: README block editor tests
         run: python3 -I -B scripts/docs/tests/test_readme_block.py
 
+      - name: edge_table.py tests
+        run: python3 -I -B scripts/docs/tests/test_edge_table.py
+
       # PR-HAR-1 adapter: the tests that need no suite download and no network
       # (split vectors, the offer table, canonical JSON, the adapter log, the
       # Clopper-Pearson bound, the relay on loopback, the report). The
@@ -261,6 +264,12 @@ jobs:
           cargo build --package om-harness-model --bin om-loop
           python3 -I -B scripts/checks/ts_types.py target/debug/om-loop
 
+      # Packet EDGE-6 (ONE_MIND.md 3.4.2.1): the same compiler takes every value
+      # the app edge writes and refuses the bodies its reader refuses for shape.
+      - name: TypeScript 7.1 beta and the app edge agree on the view types
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-ares')
+        run: python3 -I -B scripts/checks/ts_views.py
+
       - name: om-freeze verify
         run: cargo run --quiet --package om-freeze -- verify
 
@@ -278,6 +287,13 @@ jobs:
 
       - name: om-freeze check claims
         run: cargo run --quiet --package om-freeze -- check claims
+
+      # Packet EDGE-8 (R-4): the facts sheet is generated from the claims
+      # that pass G-CLAIM, at this commit.
+      - name: facts sheet (R-4)
+        run: |
+          scripts/release/facts.sh "$RUNNER_TEMP/facts.md"
+          cat "$RUNNER_TEMP/facts.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: om-freeze check wiring
         run: cargo run --quiet --package om-freeze -- check wiring
@@ -407,6 +423,44 @@ jobs:
       - name: Test om-harness-model with the edge feature
         run: cargo test -p om-harness-model --features edge
 
+  # Packet SYS (ONE_MIND.md §8.4.50, gate G-SYS-0, task SYS-6): the system gate. Every night, by
+  # hand, and on any change to a crate the gate enters through (the server, the harness, the seal)
+  # or to the scheduler and driver beneath them. scripts/ci/system_gate.sh prints a report leg by
+  # leg; the archived PR-HAR-1-API passes take hours on the CPU oracle and run only by hand
+  # (`system_gate.sh --archived`).
+  system:
+    name: system gate
+    needs: scope
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-server') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-harness-model') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-seal') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-sched') ||
+      contains(fromJSON(needs.scope.outputs.touched), 'om-drive')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the gate job.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      # The suite builds the om-server binary with --offline (see the memory job).
+      - name: Fetch every crate of the lock
+        run: cargo fetch --locked
+
+      - name: System gate
+        run: |
+          set -o pipefail
+          scripts/ci/system_gate.sh 2>&1 | tee system-gate.txt
+          { echo '## System gate'; echo '```'; sed -n '/== system gate report/,$p' system-gate.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   # The persistent embedded mind's engine (SurrealDB 4.1.2 with SurrealKV,
   # ~345 packages) sits behind the non-default `surreal` feature of om-mind
   # (MIND-1, ONE_MIND.md §3.5.4), as Qdrant Edge sits behind `edge`. This job
@@ -497,19 +551,28 @@ jobs:
           got=$(cargo pkgid --locked geo@0.32.0)
           test "$got" = "path+file://$dst#geo@0.32.0" || { echo "cargo resolves geo 0.32.0 to $got, not to the copy at $dst"; exit 1; }
 
-      - name: Clippy om-mind with the surreal feature, warnings denied
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
-        run: cargo clippy -p om-mind --features surreal --all-targets -- -D warnings
+      # om-mind with its engine, and `om-loop mind` with the engine on (om-harness-model's `mind`
+      # forwards om-mind's `surreal`), linted in one command. Apart, the second brought in
+      # om-harness-model's dev-dependency om-server, whose features (tokio `signal`, serde_json
+      # `float_roundtrip`, hyper `server`) change the SurrealDB chain's fingerprints, so nothing
+      # the first built was reused (192 s against 6 s). Together both resolve to the one set the
+      # first circuit's test step below builds.
+      - name: Clippy om-mind (surreal) and om-harness-model (mind), warnings denied
+        run: cargo clippy -p om-mind -p om-harness-model --features om-mind/surreal,om-harness-model/mind --all-targets -- -D warnings
 
       - name: Test om-mind with the surreal feature
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo test -p om-mind --features surreal
 
-      # `om-loop mind` with the engine on (om-harness-model's `mind` forwards
-      # om-mind's `surreal`): it must compile and lint; its behaviour is the
-      # command test in om-mind's gates.
-      - name: Clippy om-harness-model with the mind feature, warnings denied
-        run: cargo clippy -p om-harness-model --features mind --bins -- -D warnings
+
+      # Packet CIRC (ONE_MIND.md §8.4.52, gate G-CIRC-1): the tests that need
+      # the mind's engine. A run its gate passed enrols at close (CIRC-1), and
+      # the first circuit end to end (CIRC-5): run A mints, the export builds
+      # a named recall store, run B's lane R drafts from it, B's tokens equal
+      # the lane off, and each admitted draft is read back to run A.
+      - name: Test the first circuit with the mind feature
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
+        run: "cargo test -p om-harness-model --features mind --test suite -- enrols_its_atoms circuit::"
 
       # LIB-H and OBS-3: the hosted library client and the OTLP export, with
       # TLS (rustls, already in the lock through om-server's upstream-tls) and

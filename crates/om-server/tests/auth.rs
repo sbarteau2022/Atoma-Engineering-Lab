@@ -976,6 +976,7 @@ fn stopped(why: &'static str) -> BackendInfo {
         no_step_ahead: None,
         sched_policy: "fcfs-lazy-lru",
         ingress: 1,
+        record: None,
         faults: Arc::default(),
         liveness: Liveness::from_fn(move || Some(why.to_string())),
     }

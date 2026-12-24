@@ -542,6 +542,7 @@ async fn contract_a_request_refused_for_a_full_queue_takes_no_id() {
         stop_tokens: Vec::new(),
         spans: None,
         lane: om_ir::lane::Lane::interactive(),
+        forced: None,
     };
     let (engine, mut rx) = EngineHandle::channel(1);
     let (first, _events) = engine.try_submit(ask(), 1).unwrap();

@@ -75,6 +75,37 @@ pub const HTTP_MODEL_SCHEME: &str = "om-harness-model-http-v1";
 /// as one is treated as absent; the exchange still keeps the bytes.
 pub const REQUEST_ID_HEADER: &str = "x-om-request-id";
 
+/// Set by om-server beside [`REQUEST_ID_HEADER`] on a reply whose request the
+/// driver admitted (packet SEAL, crates/om-server/src/edge_log.rs): the
+/// driver's ticket, a decimal `u64`, which is the run record's request id.
+pub const TICKET_HEADER: &str = "x-om-ticket";
+
+/// The id of the server's run record that holds the ticket: 64 lowercase hex
+/// digits. Read only together with [`TICKET_HEADER`].
+pub const RECORD_HEADER: &str = "x-om-record";
+
+/// The record and ticket a reply names, when it names both well-formed; one
+/// without the other, or either malformed, is treated as absent (the
+/// exchange keeps the bytes, and a sealed run records the absence).
+pub fn served_at_of(record: Option<&str>, ticket: Option<&str>) -> Option<(Digest32, u64)> {
+    let ticket = ticket?.trim().parse::<u64>().ok()?;
+    let hex = record?.trim().as_bytes();
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (k, pair) in hex.chunks(2).enumerate() {
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        };
+        out[k] = digit(pair[0])? << 4 | digit(pair[1])?;
+    }
+    let record = Digest32(out);
+    (record != Digest32::ZERO).then_some((record, ticket))
+}
+
 /// The most bytes of reply body the port reads.
 pub const MAX_REPLY_BODY: usize = 48 << 20;
 
@@ -163,6 +194,9 @@ pub struct HttpModelPort {
     /// The `x-om-request-id` of the last response, when it carried one that
     /// reads as a decimal `u64`.
     served: Option<u64>,
+    /// [`RECORD_HEADER`] and [`TICKET_HEADER`] of the last response
+    /// ([`served_at_of`]).
+    served_at: Option<(Digest32, u64)>,
     /// [`HttpConfig::reasoning`].
     reasoning: bool,
     /// [`HttpConfig::typed_calls`].
@@ -440,6 +474,7 @@ impl HttpModelPort {
             lane: config.lane,
             exchanges: Vec::new(),
             served: None,
+            served_at: None,
             reasoning: config.reasoning,
             typed_calls: config.typed_calls,
         };
@@ -489,12 +524,17 @@ impl ModelPort for HttpModelPort {
         self.served
     }
 
+    fn served_at(&self) -> Option<(Digest32, u64)> {
+        self.served_at
+    }
+
     fn complete(
         &mut self,
         request: &ModelRequest,
         wall_millis: u64,
     ) -> Result<ModelReply, ModelError> {
         self.served = None;
+        self.served_at = None;
         let body = wire::render_request(&self.model, request, self.lane.as_ref())?;
         let headers = bearer_headers(&self.bearer);
         let answer = http::post(
@@ -518,6 +558,10 @@ impl ModelPort for HttpModelPort {
         self.served = response
             .header(REQUEST_ID_HEADER)
             .and_then(|v| v.trim().parse::<u64>().ok());
+        self.served_at = served_at_of(
+            response.header(RECORD_HEADER),
+            response.header(TICKET_HEADER),
+        );
         self.exchanges.push(Exchange {
             request: body,
             outcome: ExchangeOutcome::Response {

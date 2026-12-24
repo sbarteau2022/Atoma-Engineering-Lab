@@ -24,7 +24,7 @@
 //!                 [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
-//!                [--hooks] [--build-tool NAME...] [--stall-limit N]
+//!                [--hooks] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
@@ -68,40 +68,34 @@
 //!
 //! `--library URL --library-collection NAME` (packet LIB-PORT) gives the
 //! model the tool `library_query`, which asks the hosted research library
-//! (`om-hosted`, the same client and the same rules as `om-loop library
-//! query`): `URL` is `https://` (a build with the feature `hosted-tls`), or
-//! plain `http://` to a loopback host only; `--key-env NAME` names the
-//! variable holding the key, whose value is never printed, logged or
-//! recorded; `--ca FILE` adds trust roots. Each of the other library options
-//! is refused without `--library`. The plan is version 16 and carries the
-//! library's identity, its host and the two bounds: `--library-hits` (the
-//! most hits one query asks for, 8 unless given, 1 to 64) and
+//! (`om-hosted`, by the rules of `om-loop library query`): `URL` is `https://`
+//! (a build with the feature `hosted-tls`), or plain `http://` to a loopback
+//! host only; `--key-env NAME` names the variable holding the key, whose value
+//! is never printed, logged or recorded; `--ca FILE` adds trust roots. The
+//! other library options are refused without `--library`. The plan is version
+//! 16 and carries the library's identity, its host and the two bounds:
+//! `--library-hits` (hits one query asks for, 8 unless given, 1 to 64) and
 //! `--library-bytes` (the longest text one answer is shown as, 8192 unless
-//! given, 256 to 262144). The tool reads only: a run sends the library a
-//! query and the superseding scroll and never a write. A query is asked
-//! once. A library that cannot be reached, refuses the connection's TLS,
-//! answers an error status or answers something unreadable is shown to the
-//! model as a fixed text of its kind and recorded (the receipt, and the
-//! library's words in `run.txt`'s faults), and the run goes on. The query,
-//! the raw reply's digest and the typed answer are in the run's store, so
-//! the replay check answers from the record and never from the network.
-//! Without `--library` no request offers the tool and the plan is the build
-//! before's, byte for byte.
+//! given, 256 to 262144). The tool only reads, and a query is asked once. A
+//! library that cannot be reached or answers something unusable is shown to
+//! the model as a fixed text of its kind and recorded (the receipt, and its
+//! words in `run.txt`'s faults), and the run goes on. The query, the raw
+//! reply's digest and the typed answer are in the run's store, so the replay
+//! check answers from the record and never from the network.
 //!
 //! `--no-executor` gives the engine nothing to run a call with: every `shell`
 //! call is refused at the gate (G-HAR-1). The plan is the same.
 //!
 //! `--executor-label LABEL` (packet DISPATCH-ID) makes the shell executor's
 //! identity bind LABEL, a stable name the caller holds for the scratch
-//! directory, in place of the directory's absolute path (the executor's
-//! scheme `om-harness-process-executor-v2`, `ProcessExecutor::labelled`).
-//! The script still runs in `DIR/work`. A run's chain then does not depend
-//! on where DIR is, which is what `om-loop dispatch` needs of a child: it
-//! gives each child its slice's path under the dispatch's output directory.
-//! A label that is empty, absolute, holds a `..` component or a NUL is
-//! refused before anything is written, and so is the option beside
-//! `--no-executor`. `run.txt` names the scheme and the label. Without the
-//! option the identity, the chain and `run.txt` are what they always were.
+//! directory, in place of the directory's absolute path (the scheme
+//! `om-harness-process-executor-v2`, `ProcessExecutor::labelled`). The script
+//! still runs in `DIR/work`, and the run's chain no longer depends on where
+//! DIR is, which `om-loop dispatch` needs of a child: it gives each the
+//! slice's path under its own output directory. A label that is empty,
+//! absolute, holds a `..` component or a NUL is refused before anything is
+//! written, and so is the option beside `--no-executor`. `run.txt` names the
+//! scheme and the label.
 //!
 //! # Plan options (packet HW-1)
 //!
@@ -123,19 +117,18 @@
 //!   model otherwise. The loop is `run_loop_verified`. It is the one checker
 //!   built; any other name is refused.
 //! - `--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...`: tools of
-//!   an MCP stdio server (`om_harness_mcp::McpStdio`). The program is pinned
-//!   by the SHA-256 of its file, runs in `DIR/work` with only `PATH` in its
-//!   environment (but see `--mcp-env` below), and each named tool must be in
-//!   its `tools/list`. A tool is
-//!   offered under its listed name, with parameters read from its
+//!   an MCP stdio server (`om_harness_mcp::McpStdio`). The program is pinned by
+//!   the SHA-256 of its file and runs in `DIR/work` with only `PATH` in its
+//!   environment (but see `--mcp-env` below). Each named tool must be in its
+//!   `tools/list`; it is offered under that name with parameters read from its
 //!   `inputSchema` (`om_harness_mcp::tool_offer`; what that cannot state
 //!   exactly is refused; a string that states no `maxLength` is bounded at
-//!   16384 bytes and an array that states no `maxItems` at 1024 items; a
-//!   tool with a number, enum, array, object, default or format makes the
-//!   plan version 13, packet HAR-OFFER), and granted `--max-tool-calls` calls, 30 seconds
-//!   (or the wall budget, if less) and 1 MiB of output a call. With
-//!   `--no-executor` the server is still asked for its listing, so the plan
-//!   is the same, and nothing is attached.
+//!   16384 bytes and an array that states no `maxItems` at 1024 items; a tool
+//!   with a number, enum, array, object, default or format makes the plan
+//!   version 13, packet HAR-OFFER), and granted `--max-tool-calls` calls, 30
+//!   seconds (or the wall budget, if less) and 1 MiB of output a call. With
+//!   `--no-executor` the server is still asked for its listing, so the plan is
+//!   the same, and nothing is attached.
 //! - `--judge NAME` (repeatable) and `--campaign NAME`: after the run, the
 //!   campaign judges of packet PH-2 are asked of the run's campaign receipt,
 //!   built from its record ([`om_harness_model::campaign`] says which field
@@ -152,6 +145,21 @@
 //!   after each tool returns (the readings give the latencies `om-loop index`
 //!   projects) and records `om-server`'s `x-om-request-id` when an answer
 //!   carries one.
+//! - `--seal` (packet SEAL, plan version 21): every model attempt records what
+//!   served it: `x-om-request-id`, and om-server's `x-om-record` and
+//!   `x-om-ticket` when the driver admitted the request (recorded as absent
+//!   otherwise). `om-seal` joins these to the server's run record. With
+//!   `--hooks` it replaces the request id `--hooks` alone records.
+//! - `--governed` (packet GOV, plan version 22): at each loop decision point
+//!   the plan has (reset or continue; the recall count) the Shadow regulator
+//!   of `om_harness_model::regulate` decides and writes its receipt to
+//!   `DIR/regulator.log`. The plan's default always runs; the verdict is a
+//!   `Governed` entry no request shows, and `run.txt` counts them.
+//! - `--enrol-mind MIND` (packet CIRC-1): once the run is written and replays,
+//!   [`om_harness_model::enrol::enrol_at_close`]: when it ended in an accepted
+//!   finish its own verifier passed, its text atoms go to `DIR/enrol/` and are
+//!   minted in MIND. Any other run enrols nothing; `run.txt` says which
+//!   (`enrol:`). A run that ends in an error enrols nothing.
 //! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
 //!   offers `note_research` (finding, question, source) and
 //!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
@@ -228,18 +236,17 @@
 //!   (`om_harness::ir::harness_loop::Exclusion`). The loop refuses an excluded path
 //!   before DIR is asked, so its bytes never enter the record, a pinned
 //!   file or a manifest.
-//! - `--slice DECOMP --slice-name NAME` (packet CTX-3; each needs the
-//!   other, and both need `--workspace`): scopes the run to one slice of a
-//!   decomposition (`om_harness::agent::slice`). Before the run opens, the
-//!   workspace's manifest is built under the run's exclusions and must be
-//!   the decomposition's base, and the dispatch check must pass; a refusal
-//!   exits 1 before anything is written. The plan (version 7) carries the
-//!   slice's name, the decomposition's and the resolved slice's digests and
-//!   its rules. `file_read` of a path in neither its interior nor its
-//!   boundary is refused before DIR is asked; the work graph marks each
-//!   file `[interior]` or `[boundary]`; the report names the slice. The
-//!   slice does not police writes inside the run: the run has no write
-//!   tool, and what a slice changed is judged by `om-loop slice submit`.
+//! - `--slice DECOMP --slice-name NAME` (packet CTX-3; each needs the other,
+//!   and both `--workspace`): scopes the run to one slice of a decomposition
+//!   (`om_harness::agent::slice`). Before the run opens, the workspace's
+//!   manifest under the run's exclusions must be the decomposition's base, and
+//!   the dispatch check must pass; a refusal exits 1 before anything is
+//!   written. The plan (version 7) carries the slice's name, the
+//!   decomposition's and the resolved slice's digests and its rules.
+//!   `file_read` of a path in neither its interior nor its boundary is refused
+//!   before DIR is asked; the work graph marks each file `[interior]` or
+//!   `[boundary]`; the report names the slice. Writes inside the run are not
+//!   policed: what a slice changed is judged by `om-loop slice submit`.
 //! - `--graph-depth N` (1 ..= 4; needs `--workspace` and
 //!   `--reset-trigger-permille`): at each reset the loop builds the run's
 //!   work graph (proven links over the record and file identity; not a
@@ -249,23 +256,19 @@
 //!   order. The plan offers `graph_walk` (`node`, `link`): the proven links
 //!   of one type out of and into one node.
 //! - `--code` (packet CODE-4; needs `--workspace`, and not
-//!   `--legacy-history`): before the run the command builds the code graph
-//!   of the workspace as it stands (`om-code`'s index and link over every
-//!   path the workspace lists under the run's exclusions, each byte read
-//!   through the workspace port; no compiler). The plan is version 10: it
-//!   names the graph's digest and offers `symbol_read` (`path`, `name`: one
-//!   symbol's source with its span and digests) and `seam_walk` (`path`,
-//!   `name`: the sites a change to that symbol's surface reaches, by class,
-//!   at most `--code-max-seams N` of them, 1 ..= 4096, default 256). The
-//!   graph is the whole workspace's also under `--slice`: the slice scopes
-//!   which symbols may be asked about, and a version 2 decomposition (one
-//!   that names symbols) is checked against this graph. A symbol read whose
-//!   file's bytes are no longer the ones the graph was built from is
-//!   refused as stale. C-family files are parsed only by a build with the
-//!   cargo feature `c-family` (off by default); without it they are at
-//!   file level only, and `run.txt` says so with their count.
-//!   `--code-max-seams` without `--code` is refused, as is `--code` without
-//!   `--workspace`.
+//!   `--legacy-history`): before the run the command builds the code graph of
+//!   the workspace as it stands (`om-code`'s index and link over every path
+//!   listed under the run's exclusions, read through the workspace port; no
+//!   compiler). The plan is version 10: it names the graph's digest and offers
+//!   `symbol_read` (`path`, `name`: one symbol's source with its span and
+//!   digests) and `seam_walk` (`path`, `name`: the sites a change to that
+//!   symbol's surface reaches, by class, at most `--code-max-seams N` of them,
+//!   1 ..= 4096, default 256). Under `--slice` the graph is still the whole
+//!   workspace's: the slice scopes which symbols may be asked about, and a
+//!   version 2 decomposition (one that names symbols) is checked against it. A
+//!   symbol whose file's bytes are no longer the graph's is refused as stale.
+//!   C-family files are parsed only by a build with the feature `c-family`;
+//!   without it they are at file level, and `run.txt` counts them.
 //! - `--graph-file-budget-permille N` (default 200; needs `--graph-depth`):
 //!   the pinned files' share of the window, at 4 bytes per token. With the
 //!   report's share it must stay under the trigger. Files past it are cut
@@ -274,25 +277,22 @@
 //!   and so `--workspace` and `--reset-trigger-permille`; not beside
 //!   `--pre-live-plan`): the plan is version 15, and a reset hands in each
 //!   file its walk reached by the symbols the record proves the run read in
-//!   that file version (each span checked against the file's bytes, a
-//!   symbol inside another shown by the outer one), as one message: a
-//!   header naming the path, commit, key and size of the whole file, then
-//!   each symbol's name, byte and line span and digests, then its bytes.
-//!   The whole file is the floor; it is pinned whole, the case named, when
-//!   no symbol of it was read (`no_symbol_read`), when a symbol call of it
-//!   was refused as file level only and none was read (`file_level_only`),
-//!   when a symbol of the path was read in another version than the one
-//!   reached or a stale refusal names that version (`stale`: the bytes are
-//!   not the bytes the graph was built from), and when the symbol message
-//!   would not be smaller (`no_saving`). The file budget is spent on the
-//!   message pinned, in the same order and with the same cut. The reset's
-//!   report puts one line per pinned file first in its work graph section,
-//!   and `run.txt` adds, per handed file, `symbol_pin: reset=R key=K
+//!   that file version (each span checked against the file's bytes, a symbol
+//!   inside another shown by the outer one), as one message: a header naming
+//!   the path, commit, key and size of the whole file, then each symbol's
+//!   name, byte and line span and digests, then its bytes. The file is pinned
+//!   whole, the case named, when no symbol of it was read (`no_symbol_read`),
+//!   when a symbol call of it was refused as file level only and none was read
+//!   (`file_level_only`), when a symbol of the path was read in another
+//!   version or a stale refusal names this one (`stale`: the bytes are not the
+//!   graph's), and when the symbol message would not be smaller (`no_saving`).
+//!   The file budget is spent on the message pinned, in the same order and
+//!   with the same cut. The report puts one line per pinned file first in its
+//!   work graph section, and `run.txt` adds, per handed file, `symbol_pin:
+//!   reset=R key=K
 //!   rule=symbols(N)|whole_no_symbol_read|whole_file_level_only|whole_stale|whole_no_saving
-//!   pinned_bytes=P whole_bytes=W saved_bytes=S` and per reset
-//!   `symbol_pins: reset=R files=F pinned_bytes=P whole_bytes=W
-//!   saved_bytes=S cut=C`. Refused without `--graph-depth`, without
-//!   `--code`, and beside `--pre-live-plan`.
+//!   pinned_bytes=P whole_bytes=W saved_bytes=S` and per reset `symbol_pins:
+//!   reset=R files=F pinned_bytes=P whole_bytes=W saved_bytes=S cut=C`.
 //!
 //! # User turns (packet HAR-TURN)
 //!
@@ -767,6 +767,11 @@ struct Args {
     judges: Vec<Judge>,
     campaign: Option<String>,
     hooks: bool,
+    seal: bool,
+    governed: bool,
+    /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
+    /// at close, when its own verifier passed.
+    enrol_mind: Option<PathBuf>,
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
@@ -1186,7 +1191,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1278,6 +1283,9 @@ fn parse_args() -> Result<Args, String> {
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
+    let mut seal = false;
+    let mut governed = false;
+    let mut enrol_mind: Option<PathBuf> = None;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
     let mut pre_typed_calls = false;
@@ -1444,6 +1452,24 @@ fn parse_args() -> Result<Args, String> {
             }
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
+            "--seal" => seal = true,
+            "--governed" => governed = true,
+            "--enrol-mind" => {
+                // Refused before anything is written: without the engine
+                // the mind cannot be opened, and a run whose atoms cannot be
+                // minted is not asked for.
+                if cfg!(not(feature = "mind")) {
+                    return Err("--enrol-mind needs the mind's store, which this build \
+                         does not hold: build om-loop with `--features mind`"
+                        .to_string());
+                }
+                if enrol_mind
+                    .replace(PathBuf::from(value("--enrol-mind")?))
+                    .is_some()
+                {
+                    return Err("--enrol-mind is given twice".to_string());
+                }
+            }
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
             "--pre-typed-calls" => pre_typed_calls = true,
@@ -1967,6 +1993,9 @@ fn parse_args() -> Result<Args, String> {
         judges,
         campaign,
         hooks,
+        seal,
+        governed,
+        enrol_mind,
         build_tools,
         stall_limit,
         memory,
@@ -2733,6 +2762,8 @@ fn plan_for(
     }
     let policy = RunPolicy {
         typed_calls: args.typed_calls,
+        sealed: args.seal,
+        governed: args.governed,
         library,
         hooks: args.hooks,
         phases,
@@ -3745,7 +3776,13 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         Some(g) => Box::new(TestCommandVerifier { gate: g.clone() }),
         None => Box::new(EngineeringVerifier),
     };
+    let mut regulator = if args.governed {
+        Some(om_harness_model::regulate::ShadowRegulator::create(&out).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
     let ran = if memory.is_some()
+        || regulator.is_some()
         || workspace.is_some()
         || turn_port.is_some()
         || library.is_some()
@@ -3763,6 +3800,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
             library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
             bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
+            regulator: regulator.as_mut().map(|r| r as _),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
@@ -3913,6 +3951,19 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         text.push_str(&format!("lane: {}\n", lane_text(&lane)));
     }
     text.push_str(&format!("{replay_text}\n"));
+    if args.governed {
+        // Packet GOV-6: the regulator log against the loop log.
+        let kinds: Vec<_> = run.log.entries().iter().map(|e| &e.body().kind).collect();
+        text.push_str(
+            &match om_harness_model::regulate::verify_governed(&out, &kinds) {
+                Ok(c) => format!(
+                    "governed: {} verdicts, {} would have moved, regulator log replays\n",
+                    c.verdicts, c.moved
+                ),
+                Err(e) => format!("governed: refused: {e}\n"),
+            },
+        );
+    }
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
@@ -3998,8 +4049,23 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     if replay.is_err() || replay.is_ok_and(|r| r.log.head() != head) {
         return Err("the replay check failed (see run.txt)".to_string());
     }
+    // A folder whose name is not safe to use ends the run in an error, and a
+    // run that ends in an error enrols nothing.
     if let Some(unkept) = unkept {
         return Err(unkept.error("the run's folder", "run.txt"));
+    }
+    // Packet CIRC-1: enrolment at close, from the files just written and
+    // replayed, never from the run in memory.
+    if let Some(mind) = &args.enrol_mind {
+        let lines = om_harness_model::enrol::enrol_at_close(&out, mind)?;
+        let mut more = String::new();
+        for l in &lines {
+            more.push_str(l);
+            more.push('\n');
+        }
+        text.push_str(&more);
+        write(&out.join("run.txt"), text.as_bytes())?;
+        print!("{more}");
     }
     Ok(())
 }

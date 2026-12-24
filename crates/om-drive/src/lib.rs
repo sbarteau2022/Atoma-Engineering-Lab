@@ -82,6 +82,7 @@ pub mod ledger;
 pub mod map;
 mod pipeline;
 pub mod policy;
+pub mod recall_source;
 pub mod record;
 pub mod restore;
 pub mod run;

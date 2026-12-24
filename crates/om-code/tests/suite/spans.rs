@@ -8,7 +8,7 @@
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
 use crate::common::{facts_of, parsed, read, slice};
-use om_harness::ir::code_graph::{Place, SymbolKind, UnitFacts};
+use om_code::code_graph::{Place, SymbolKind, UnitFacts};
 use std::collections::BTreeSet;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
@@ -174,16 +174,16 @@ trait HoleLast {
     fn kind_path_last(&self) -> &[u8];
 }
 
-impl HoleLast for om_harness::ir::code_graph::Hole {
+impl HoleLast for om_code::code_graph::Hole {
     fn kind_path_last(&self) -> &[u8] {
         match &self.kind {
-            om_harness::ir::code_graph::HoleKind::MacroCall { path } => {
+            om_code::code_graph::HoleKind::MacroCall { path } => {
                 path.segments.last().map_or(&[][..], |s| &s[..])
             }
-            om_harness::ir::code_graph::HoleKind::FileFloor { .. } => {
+            om_code::code_graph::HoleKind::FileFloor { .. } => {
                 panic!("a Rust unit has no file-floor hole")
             }
-            om_harness::ir::code_graph::HoleKind::LinkageGuard => {
+            om_code::code_graph::HoleKind::LinkageGuard => {
                 panic!("a Rust unit has no linkage-guard hole")
             }
         }

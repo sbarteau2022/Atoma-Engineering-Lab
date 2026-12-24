@@ -28,7 +28,7 @@ pub use boundary::{
     Finding as BoundaryFinding, Layout as BoundaryLayout, FORBIDDEN_DEPS, FORBIDDEN_EXTS,
 };
 pub use claims::{
-    check_claims, check_claims_from_doc, extract_claims, extract_ledger, Claim,
+    check_claims, check_claims_from_doc, extract_claims, extract_ledger, facts_sheet, Claim,
     Finding as ClaimsFinding, LedgerRow,
 };
 pub use doc::{

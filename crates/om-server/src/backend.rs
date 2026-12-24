@@ -79,6 +79,7 @@
 //!   reason ([`crate::engine::Liveness`]). All of `om-drive`'s other limits
 //!   stand.
 
+use crate::edge_log::{EdgeWriter, RecordId};
 use crate::engine::{
     BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Liveness, Submission,
 };
@@ -370,9 +371,15 @@ impl Backend {
             ingress,
             faults: Arc::clone(&faults),
             liveness: Liveness::default(),
+            record: None,
         };
         let typed = sched.prefix_cache && sched.prefix_index == PrefixIndex::Dag;
         let salt = identity.digest().0.to_vec();
+        let identity_digest = identity.digest();
+        let activation_digest = drive
+            .activation
+            .as_ref()
+            .map_or(om_ir::digest::Digest32::ZERO, |a| a.digest());
         let service = Service::spawn_with(
             drive,
             spec,
@@ -384,6 +391,12 @@ impl Backend {
             },
         )?;
         info.liveness = Liveness::watching(service.handle());
+        // Packet SEAL: the record's id and the edge's admission log, beside
+        // the run record the journal just created (crate::edge_log).
+        let record = RecordId::draw(identity_digest, activation_digest)?;
+        record.write(run_dir)?;
+        let edge = EdgeWriter::create(run_dir, record.record)?;
+        info.record = Some(record.record);
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
         let (stop, stopped) = oneshot::channel();
         let bridge = tokio::spawn(bridge(
@@ -395,6 +408,7 @@ impl Backend {
                 ingress,
                 max_positions,
                 faults,
+                edge: std::sync::Mutex::new(edge),
             },
             stopped,
         ));
@@ -577,6 +591,8 @@ struct Bridge {
     /// last). `None`: only the pool bounds it.
     max_positions: Option<u32>,
     faults: Arc<Faults>,
+    /// The edge's admission log (packet SEAL). Only the bridge task appends.
+    edge: std::sync::Mutex<EdgeWriter>,
 }
 
 /// Prefix reuse a backend is started with (`--prefix`, packet DAG-2b).
@@ -648,7 +664,11 @@ async fn bridge(
 
 async fn submit_one(b: &Bridge, sub: Submission) {
     let Submission {
-        request, events, ..
+        request,
+        events,
+        body,
+        ticket,
+        id,
     } = sub;
     // A client that left before its turn is not submitted: there is nothing
     // to cancel and nothing to run.
@@ -670,10 +690,14 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             return;
         }
     }
+    let prompt = request.prompt_tokens.clone();
     let spec = SubmitSpec {
         prompt: request.prompt_tokens,
         max_new_tokens: request.max_new_tokens,
-        sampling: RequestSampling::Greedy,
+        sampling: match request.forced {
+            None => RequestSampling::Greedy,
+            Some(tokens) => RequestSampling::Forced(tokens),
+        },
         stop_tokens: request.stop_tokens,
         cache_salt: b.salt.clone(),
         deadline: None,
@@ -689,6 +713,23 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             return;
         }
     };
+    // Packet SEAL: the admission is on disk before the request's first token
+    // can reach its client. A log that cannot be written ends the request
+    // (dropping its stream cancels it): a reply the record cannot place is
+    // not served.
+    let appended = match b.edge.lock() {
+        Ok(mut w) => w.append(id, stream.ticket(), body, &prompt),
+        Err(_) => Err(OmError::Refused(
+            "server.edge_log: the edge log's lock was poisoned by a panic".to_string(),
+        )),
+    };
+    if let Err(e) = appended {
+        drop(stream);
+        tell(&events, Event::EngineFault(e.to_string()), &b.faults).await;
+        return;
+    }
+    // Set once, here; the edge reads it only after the first event.
+    let _ = ticket.set(stream.ticket());
     tokio::spawn(follow(
         b.handle.clone(),
         stream,

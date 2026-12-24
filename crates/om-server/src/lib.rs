@@ -33,9 +33,11 @@
 //! name that is not this machine's, or made by a web page, is refused before
 //! that (see [`origin`]).
 
+pub mod atom_store;
 pub mod auth;
 pub mod backend;
 pub mod d2;
+pub mod edge_log;
 pub mod engine;
 pub mod http;
 pub mod ids;
@@ -47,6 +49,7 @@ pub mod origin;
 pub mod private;
 pub mod reference;
 pub mod relay;
+pub mod relay_load;
 pub mod relay_report;
 mod reply;
 mod sse;

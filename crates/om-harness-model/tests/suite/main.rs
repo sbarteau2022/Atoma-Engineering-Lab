@@ -14,6 +14,8 @@
 mod common;
 
 mod call_check;
+#[cfg(feature = "mind")]
+mod circuit;
 mod code4_symbols;
 mod coord_runs;
 mod ctx1b_options;
@@ -23,6 +25,7 @@ mod dispatch;
 mod enrol;
 mod gate_runs;
 mod govern;
+mod governed;
 mod har_args;
 mod har_live;
 mod http_client;
@@ -37,10 +40,13 @@ mod no_builtin_tools;
 mod real_endpoint;
 mod recorded_runs;
 mod recorder;
+mod reference_model;
 mod relay_e2e;
 mod run_folder;
+mod seal_e2e;
 mod shell_jail;
 mod symbol_pins_options;
+mod system_gate;
 mod text_yield;
 mod tree_turn;
 mod turn_options;

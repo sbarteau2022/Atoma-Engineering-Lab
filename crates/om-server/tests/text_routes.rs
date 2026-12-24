@@ -1201,6 +1201,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
                 ingress: 1,
                 faults: Arc::default(),
                 liveness: Default::default(),
+                record: None,
             },
         );
         let srv = start(engine, cfg_with(small_edge().named("tiny"))).await;
@@ -1276,6 +1277,7 @@ async fn the_health_check_reports_an_engine_that_has_stopped() {
             ingress: 1,
             faults: Arc::default(),
             liveness: om_server::engine::Liveness::from_fn(move || read.lock().unwrap().clone()),
+            record: None,
         },
     );
     let srv = start(engine, cfg_with(small_edge())).await;
