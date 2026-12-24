@@ -1,0 +1,26 @@
+Night review 2026-12-24, PR 219 (HIST-0: measure history growth, design the hashed-log lifecycle)
+
+Branch claude/project-thread-441lx4, author head b587b68602.
+Merged up to main: 97534f6f8f1eafbb304c4776e41841993a96553e79a4c0bccba04db1eba90f37 (merge commit 62029fcc9029c55c080345e4dccef600a6f334835f9657f7f409a3de687a75e8, no conflicts).
+
+Scope: no crate changes. evidence/history-growth/ (REPORT.md, measure.py, three CSVs),
+ONE_MIND §3.5.5 and index, one adjustment-log row. No cargo test is in scope.
+
+Reproduction: measure.py run from a scratch folder holding project/atoma-engineering-lab
+-> this worktree, python 3 with pandas, numpy (venv), 52 s CPU, rc 0. It unpacks the
+committed archives (corpora c1, c2, c3, HAR-1 live runs, server runs P-4bit/P-8bit) and
+rewrites the three CSVs: sessions.csv, turns.csv and lossless.csv are byte-identical to the
+committed ones (cmp). Its printed totals match the report: "ALL: stored 1792.7 MB -> lossless
+13.38 MB (134x)", "forward steps 8282 ... per step 1620", "cumulative stored request bytes
+~ turn^1.68 (IQR 1.53-1.84)".
+
+Checks at 62029fcc9029c55c080345e4dccef600a6f334835f9657f7f409a3de687a75e8: fold_log --check-pr origin/main rc 0; gen_index --check rc 0; om-freeze
+verify 25 entries ok; check holes, boundary, doc, claims, wiring, prov syn, intake parity
+ok; check_readme OK; check_crate_limits OK.
+
+Mutants: none planted; the PR has no code or reader, and its claims are checked by re-running
+the committed script against the committed archives above.
+Findings: none. Packets HIST-1..5 are proposals awaiting the owner, as the PR says.
+Metal: none.
+
+CERTIFIED: PR 219 at 62029fcc9029c55c080345e4dccef600a6f334835f9657f7f409a3de687a75e8

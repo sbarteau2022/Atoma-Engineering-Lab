@@ -210,6 +210,7 @@ fn refusal_name(refusal: &CallRefusal) -> (String, Option<i64>, Option<Digest32>
                 ArgFault::NotJson => "args_not_json",
                 ArgFault::NotObject => "args_not_object",
                 ArgFault::DuplicateName => "args_duplicate_name",
+                ArgFault::NotInForm => "args_not_in_form",
             }
             .to_string(),
             None,
