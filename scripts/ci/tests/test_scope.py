@@ -111,12 +111,96 @@ class Scope(unittest.TestCase):
     def test_readers_are_found_through_folders_native_files_and_other_crates(self):
         self.put("crates/om-mind/tests/dirs.rs", 'let a = root.join("../../evidence").join("m1/runs");\n'
                  'let b = "../../native/rt";\n#[path = "../../om-bench/tests/shared/mod.rs"]\nmod shared;\n'
-                 '// "../../evidence/quiet/x"\n')
+                 '// "../../evidence/quiet/x"\n    // "../../evidence/indent/x"\n# "../../evidence/hash/x"\n')
         self.commit()
         for path, want in (("evidence/m1/runs/7/log.bin", True), ("evidence/quiet/x/y", False),
+                           ("evidence/indent/x/y", False), ("evidence/hash/x/y", False),
                            ("native/rt/a.cpp", True), ("crates/om-bench/tests/shared/mod.rs", True),
                            ("crates/om-bench/src/lib.rs", False)):
             self.assertEqual("om-mind" in self.scope(path)[0], want, path)
+
+    def test_a_reader_is_found_in_a_binary_file_and_in_a_line_that_is_not_plain_text(self):
+        # The store of a recorded run names a folder: git prints "Binary file … matches" for it and no line.
+        blob = self.root / "crates/om-mind/tests/fixtures/store/blob"
+        blob.parent.mkdir(parents=True)
+        blob.write_bytes(b'om-loop-reply\x03\x00\x00{"run":"ls crates/om-bench/src/"}\x00')
+        # A text file whose line holds a form feed, a line separator and a byte that is not UTF-8 after the name.
+        text = self.root / "crates/om-server/tests/odd.rs"
+        text.parent.mkdir(parents=True)
+        text.write_bytes(b'let p = "../../evidence/quoted.txt"; \x0c \xe2\x80\xa8 caf\xe9\n')
+        # A reader whose own name holds a line feed: the path ends at a NUL, not at the end of a line.
+        self.put("crates/om-core/tests/two\nlines.rs", 'let p = "evidence/quoted.txt";\n')
+        self.commit()
+        self.assertEqual(self.scope("crates/om-bench/src/lib.rs")[0], ["om-bench", "om-mind"])
+        self.assertEqual(self.scope("evidence/quoted.txt")[0], ["om-core", "om-server"])
+        self.assertEqual(self.scope("crates/om-bench/tests/t.rs")[0], ["om-bench"])  # the blob names src/ only
+
+    def test_a_binary_reader_counts_beside_text_hits_and_beside_another_binary_reader(self):
+        # Two stores in two crates hold the name; a comment next to one of them, a comment in a fourth crate and a
+        # real use in a third hold it too. Neither a text hit nor the other store hides a store.
+        for crate in ("om-mind", "om-core"):
+            blob = self.root / f"crates/{crate}/tests/fixtures/store/blob"
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(b'\x00{"run":"ls crates/om-bench/src/"}')
+        self.put("crates/om-mind/tests/fixtures/store/note.rs", '// "crates/om-bench/src/"\n')
+        self.put("crates/om-server/tests/u.rs", 'let d = "crates/om-bench/src/";\n')
+        self.put("crates/om-ir/tests/c.rs", '// "crates/om-bench/src/"\n')
+        self.commit()
+        self.assertEqual(self.scope("crates/om-bench/src/lib.rs")[0], ["om-bench", "om-core", "om-mind", "om-server"])
+
+    def test_two_readers_whose_names_differ_only_in_bytes_that_are_not_text_stay_two(self):
+        # A comment in one file and a store beside it: under a lossy reading of the names the comment hides the store.
+        folder = os.fsencode(self.root / "crates/om-ir/tests")
+        os.makedirs(folder)
+        for name, body in ((b"f\xff", b'// "evidence/quoted.txt"\n'), (b"f\xfe", b'\x00{"read":"evidence/quoted.txt"}')):
+            with open(folder + b"/" + name, "wb") as file:
+                file.write(body)
+        self.commit()
+        self.assertEqual(self.scope("evidence/quoted.txt")[0], ["om-ir"])
+
+    def test_a_git_grep_that_fails_stops_the_script(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import scope
+        with tempfile.TemporaryDirectory() as outside:  # no repository: git grep ends with 128
+            with self.assertRaises(SystemExit):
+                scope.readers(pathlib.Path(outside), {"om-mind": ("crates/om-mind/", set())}, "evidence/quoted.txt")
+
+    def test_git_grep_output_that_is_not_hits_stops_the_script(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import scope
+        self.assertEqual(scope.grep_lines("a/b\nc.rs\x001\x00 x\x00y \na\x0012\x00\n"),
+                         [("a/b\nc.rs", " x\x00y "), ("a", "")])
+        self.assertEqual(scope.grep_lines(""), [])
+        self.assertEqual(scope.grep_lines("a\x0012:x\n"), [("a", "x")])  # a git that ends the line number as grep does
+        for text in ("Binary file crates/a/blob matches\n", "a\x001\x00x\nBinary file b matches\n", "a\x001\x00x",
+                     "a:1:x\n", "a\x00one\x00x\n"):
+            with self.assertRaises(SystemExit, msg=repr(text)):
+                scope.grep_lines(text)
+        # Text that is not a hit, before a hit or before a listed file, is read as the start of that path: the
+        # reading stops on a path that is not under crates/.
+        crates = {"om-mind": ("crates/om-mind/", set())}
+        self.assertEqual(scope.grep_readers("crates/om-mind/t.rs\x001\x00// x\n", "crates/om-mind/t.rs\0", crates), set())
+        self.assertEqual(scope.grep_readers("crates/om-mind/t.rs\x001\x00// x\n",
+                                            "crates/om-mind/t.rs\0crates/om-mind/blob\0", crates), {"om-mind"})
+        for lines, listed in (("Binary file b matches\ncrates/om-mind/t.rs\x001\x00x\n", "crates/om-mind/t.rs\0"),
+                              ("", "warning: w\ncrates/om-mind/blob\0"),
+                              ("", "\x1b[35mcrates/om-mind/blob\x1b[m\0")):
+            with self.assertRaises(SystemExit, msg=repr((lines, listed))):
+                scope.grep_readers(lines, listed, crates)
+
+    def test_the_colour_and_column_settings_of_git_change_nothing(self):
+        # om-mind names evidence/quoted.txt in a comment, evidence/read.txt in a use; om-core's store names the first.
+        blob = self.root / "crates/om-core/tests/fixtures/store/blob"
+        blob.parent.mkdir(parents=True)
+        blob.write_bytes(b'\x00{"read":"evidence/quoted.txt"}')
+        self.commit()
+        for setting in (None, ("color.grep", "always"), ("color.ui", "always"), ("grep.column", "true")):
+            if setting:
+                self.git("config", *setting)
+            self.assertEqual(self.scope("evidence/quoted.txt")[0], ["om-core"], setting)
+            self.assertEqual(self.scope("evidence/read.txt")[0], ["om-mind"], setting)
+            if setting:
+                self.git("config", "--unset", setting[0])
 
     def test_a_patched_package_touches_the_crates_that_reach_it(self):
         self.put("Cargo.lock", self.LOCK)

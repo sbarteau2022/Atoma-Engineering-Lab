@@ -36,7 +36,10 @@ is not `debug = true`), a member that is no crate under crates/, or a manifest t
 either end still selects everything.
 
 Files crates read (audit, 2026-12-23): a changed file selects every crate that names it, or that joins paths onto a
-directory holding it, whatever part of the tree it is in. Three readers are left to the nightly run by choice:
+directory holding it, whatever part of the tree it is in. A binary file that holds such a name counts too (2026-12-24:
+the scope job stopped on git's "Binary file … matches" line for any path a binary file names; the stores of a recorded
+run under crates/om-harness name `crates/om-dag/src/` and `evidence/review/s2b-R15.txt`). Three readers are left to
+the nightly run by choice:
 om-code's parse of every tracked .rs file, the feature builds of om-harness-model when only a crate under it
 changed, and the tests that walk crates/ and read every member's manifest (the two named above) when a crate's own
 Cargo.toml changes and the root manifest does not.
@@ -82,6 +85,42 @@ def workspace(root):
     return out
 
 
+def grep_lines(text):
+    """(path, line) of each hit `git grep -zn` printed: <path> NUL <line number> NUL <line> and a line feed (git's
+    usage text promises the NUL after the path only, so a ':' after the line number is read too). A path may hold a
+    line feed, so the text is not split at them: text that is not a hit stops the script here when no hit follows
+    it, and is otherwise read as the start of the next hit's path, which grep_readers() refuses."""
+    hits = list(re.finditer(r"([^\0]+)\0[0-9]+[\0:]([^\n]*)\n", text))
+    if sum(m.end() - m.start() for m in hits) != len(text):
+        sys.exit("scope.py: git grep printed something that is not <path> NUL <line number> NUL <line>")
+    return [(m.group(1), m.group(2)) for m in hits]
+
+
+def grep_readers(lines, listed, crates):
+    """Crates that two answers of `git grep` over crates/ name as readers: `lines` is the hits in text files
+    (-zn -I), `listed` the files that hold a name at all (-zl). A text file reads the path where a hit is outside
+    a line comment. A file with no line among the hits is one git takes for binary (the store of a recorded run):
+    it has no line to tell a comment from a use, so it counts as a reader, which can only select more."""
+    hits, files = grep_lines(lines), [file for file in listed.split("\0") if file]
+    for file in [file for file, _ in hits] + files:
+        if not file.startswith("crates/"):  # the pathspec; anything git printed before a path is read as its start
+            sys.exit(f"scope.py: git grep named {file!r}, which is not under crates/")
+
+    def owners(file):
+        return {c for c, (where, _) in crates.items() if file.startswith(where)}
+
+    found, texts = set(), set()
+    for file, text in hits:
+        texts.add(file)
+        text = text.lstrip()
+        if not text.startswith("//") and (not text.startswith("#") or text.startswith("#[")):
+            found |= owners(file)
+    for file in files:
+        if file not in texts:
+            found |= owners(file)
+    return found
+
+
 def readers(root, crates, path):
     """Crates whose files name this path outside a line comment (a test that reads it): the path itself, or a
     directory above it where the string ends or goes on with a placeholder, with or without its first component."""
@@ -95,17 +134,19 @@ def readers(root, crates, path):
         if parts[0] == "evidence" and n > 2:
             folder = "/".join(parts[1:n])
             names += [f'"{folder}"', f'"{folder}/{{', f'"{folder}/"']
-    hits = subprocess.run(["git", "-C", str(root), "grep", "-nF", *(a for n in names for a in ("-e", n)), "--", "crates"],
-                          capture_output=True, text=True)
-    if hits.returncode not in (0, 1):
-        sys.exit(f"scope.py: git grep failed: {hits.stderr}")
-    found = set()
-    for line in hits.stdout.splitlines():
-        file, _, text = line.split(":", 2)
-        text = text.lstrip()
-        if not text.startswith("//") and (not text.startswith("#") or text.startswith("#[")):
-            found |= {c for c, (where, _) in crates.items() if file.startswith(where)}
-    return found
+
+    def grep(*flags):
+        # -z: a NUL ends each path, so a path or a line may hold any other byte. Bytes that are not UTF-8 are kept
+        # as Python keeps them in a file name, so two paths that differ stay two and match the map's folders.
+        # --no-color, --no-column: a color.grep, color.ui or grep.column setting in any git config would change
+        # what is printed around a path.
+        r = subprocess.run(["git", "-C", str(root), "grep", "--no-color", "--no-column", "-zF", *flags,
+                            *(a for n in names for a in ("-e", n)), "--", "crates"], capture_output=True)
+        if r.returncode not in (0, 1):
+            sys.exit(f"scope.py: git grep failed: {r.stderr.decode(errors='replace')}")
+        return r.stdout.decode(errors="surrogateescape")
+
+    return grep_readers(grep("-nI"), grep("-l"), crates)
 
 
 def lock_packages(text):
