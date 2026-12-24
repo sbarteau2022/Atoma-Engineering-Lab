@@ -12,11 +12,12 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+om-json = { path = "../om-json" }
 sha2 = "0.10.9"
 
 [dev-dependencies]
-# Only to check the hand-written JSON reader and writer against an
-# independent implementation in unit tests.
+# Tests only: the test server's log and cargo's metadata, read by an
+# implementation that is not the one under test.
 serde_json = "1"
 
 # The test server is an example, not a binary: `cargo build` of this crate or

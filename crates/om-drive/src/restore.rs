@@ -30,6 +30,7 @@
 //! bundled, packet OBS-1).
 
 use crate::policy::refuse;
+use om_ir::digest::hex;
 use om_ir::OmError;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -112,10 +113,6 @@ pub struct RestoreStats {
     pub restored_page_bytes: u64,
     /// Index rows dropped at open because their file was gone or disagreed.
     pub dropped_rows: u64,
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn unhex32(s: &str) -> Option<[u8; 32]> {
