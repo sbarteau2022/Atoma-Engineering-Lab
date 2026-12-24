@@ -4,16 +4,17 @@
 //! nobody looked into, and one canonical binary encoding of it.
 //!
 //! Plain data and its encoding. Nothing here parses source, resolves a name
-//! or hashes: the Rust parser is the crate `om-code`, which also computes
-//! the digests this module only carries (this module hashes nothing, as
-//! [`crate::ir::harness_loop`] states). No JSON and no serde.
+//! or hashes: the parsers are [`crate::rust`] and `crate::c_family`, and the
+//! digests this module only carries are computed by the crate root. No JSON
+//! and no serde.
 //!
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19; no
-//! source carried. The encoding follows the house pattern of
-//! [`crate::ir::harness_loop`]: magic and version first, fixed-width
-//! little-endian integers, `u32` length prefixes, no tag 0, and a strict
-//! decoder that refuses truncation, trailing bytes, unknown tags and
-//! unsorted lists, naming the offset.
+//! source carried. It was `om_harness::ir::code_graph` until 2026-12-24
+//! (ONE_MIND.md §3.3.1, Result 9); the bytes are unchanged. The encoding
+//! follows the house pattern of [`om_harness::ir::harness_loop`]: magic and
+//! version first, fixed-width little-endian integers, `u32` length prefixes,
+//! no tag 0, and a strict decoder that refuses truncation, trailing bytes,
+//! unknown tags and unsorted lists, naming the offset.
 //!
 //! Packet CODE-3 (2026-12-19, written in this repository, no source
 //! carried) added the C family: the language tag `0x02`, the file-floor
@@ -227,9 +228,12 @@
 //! `b`. Equal facts are equal bytes, so the digest of the encoding
 //! ([`FACTS_DIGEST_DOMAIN`]) names the facts.
 
-use crate::ir::harness::{put_bytes, put_u32, refuse, Digest32, Reader};
+use om_harness::ir::harness::{put_bytes, put_u32, refuse, Reader};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cmp::Ordering;
+
+pub use om_harness::agent::code::SymbolKind;
 
 /// First bytes of a unit facts encoding.
 pub const FACTS_MAGIC: &[u8; 13] = b"om-code-facts";
@@ -317,97 +321,6 @@ pub enum ParseStatus {
         line: u32,
         reason: Vec<u8>,
     },
-}
-
-/// What kind of item a symbol is (D2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SymbolKind {
-    /// A module: `mod m;` or `mod m { .. }`.
-    Module,
-    /// A function: a free function, a method, an associated function, a
-    /// trait's function declaration.
-    Function,
-    /// A struct (a union is recorded as a struct; its digests start with
-    /// the `union` keyword, so the two never share a digest).
-    Struct,
-    Enum,
-    /// An enum variant; its parent is the enum.
-    Variant,
-    /// A trait (a trait alias is recorded as a trait).
-    Trait,
-    /// An impl block. Its name is `<impl T>` or `<impl Tr for T>` (`!Tr` for
-    /// a negative impl), with `T` and `Tr` in the token rendering of
-    /// `om-code` (whitespace-free between punctuation, one space between two
-    /// words).
-    Impl,
-    /// A constant, also an associated one.
-    Const,
-    /// A static, also one in an `extern` block.
-    Static,
-    /// A type alias, an associated type, or an opaque type in an `extern`
-    /// block.
-    TypeAlias,
-    /// A `macro_rules!` definition.
-    MacroDef,
-    /// A function declared in an `extern` block.
-    ExternFn,
-}
-
-const SYMBOL_KINDS: [SymbolKind; 12] = [
-    SymbolKind::Module,
-    SymbolKind::Function,
-    SymbolKind::Struct,
-    SymbolKind::Enum,
-    SymbolKind::Variant,
-    SymbolKind::Trait,
-    SymbolKind::Impl,
-    SymbolKind::Const,
-    SymbolKind::Static,
-    SymbolKind::TypeAlias,
-    SymbolKind::MacroDef,
-    SymbolKind::ExternFn,
-];
-
-impl SymbolKind {
-    /// The tag byte of this kind in the encoding and in a symbol identity.
-    pub fn tag(self) -> u8 {
-        match self {
-            SymbolKind::Module => 0x01,
-            SymbolKind::Function => 0x02,
-            SymbolKind::Struct => 0x03,
-            SymbolKind::Enum => 0x04,
-            SymbolKind::Variant => 0x05,
-            SymbolKind::Trait => 0x06,
-            SymbolKind::Impl => 0x07,
-            SymbolKind::Const => 0x08,
-            SymbolKind::Static => 0x09,
-            SymbolKind::TypeAlias => 0x0a,
-            SymbolKind::MacroDef => 0x0b,
-            SymbolKind::ExternFn => 0x0c,
-        }
-    }
-
-    pub fn from_tag(tag: u8) -> Option<SymbolKind> {
-        SYMBOL_KINDS.iter().copied().find(|k| k.tag() == tag)
-    }
-
-    /// The word `om-code` prints for this kind.
-    pub fn name(self) -> &'static str {
-        match self {
-            SymbolKind::Module => "module",
-            SymbolKind::Function => "function",
-            SymbolKind::Struct => "struct",
-            SymbolKind::Enum => "enum",
-            SymbolKind::Variant => "variant",
-            SymbolKind::Trait => "trait",
-            SymbolKind::Impl => "impl",
-            SymbolKind::Const => "const",
-            SymbolKind::Static => "static",
-            SymbolKind::TypeAlias => "type_alias",
-            SymbolKind::MacroDef => "macro_def",
-            SymbolKind::ExternFn => "extern_fn",
-        }
-    }
 }
 
 /// A symbol's visibility as written. No `pub` is [`Visibility::Private`];
@@ -2832,15 +2745,5 @@ mod tests {
         assert_eq!(f.in_file_path(1).as_deref(), Some(&b"E::A"[..]));
         assert_eq!(f.in_file_path(2).as_deref(), Some(&b"f"[..]));
         assert_eq!(f.in_file_path(9), None);
-    }
-
-    #[test]
-    fn kind_tags_are_distinct_and_round_trip() {
-        for (i, k) in SYMBOL_KINDS.iter().enumerate() {
-            assert_eq!(k.tag() as usize, i + 1);
-            assert_eq!(SymbolKind::from_tag(k.tag()), Some(*k));
-        }
-        assert_eq!(SymbolKind::from_tag(0), None);
-        assert_eq!(SymbolKind::from_tag(13), None);
     }
 }
