@@ -534,11 +534,17 @@ fn root_with_an_empty_bounding_set_still_makes_the_second_jail() {
         return;
     };
     let root_dir = fresh("capsh");
+    // The program is started from a copy. Root without capabilities is held
+    // to file modes, and the build may stand under a home closed to others.
+    let open = <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755);
+    fs::set_permissions(&root_dir, open).unwrap();
+    let program = root_dir.join("program");
+    fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
     let helper = |drop: &str| {
         let out = Command::new(capsh)
             .arg(format!("--drop={drop}"))
             .args(["--", "-c", "exec \"$@\"", "sh"])
-            .arg(std::env::current_exe().unwrap())
+            .arg(&program)
             .args([
                 "--exact",
                 "helper_says_whether_this_process_makes_the_second_jail",

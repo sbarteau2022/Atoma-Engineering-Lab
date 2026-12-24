@@ -628,12 +628,17 @@ fn helper_keeps_the_directory_it_is_given() {
     );
 }
 
-/// What the helper printed, started by `program` with `arguments` before
-/// the test program's own.
-fn helper_keeps(program: &str, arguments: &[&str], dir: &Path) -> std::process::Output {
+/// What the helper in the test program `test` printed, started by `program`
+/// with `arguments` before the test program's own.
+fn helper_keeps(
+    program: &str,
+    arguments: &[&str],
+    test: &Path,
+    dir: &Path,
+) -> std::process::Output {
     Command::new(program)
         .args(arguments)
-        .arg(std::env::current_exe().unwrap())
+        .arg(test)
         .args([
             "--exact",
             "helper_keeps_the_directory_it_is_given",
@@ -654,10 +659,11 @@ fn helper_keeps(program: &str, arguments: &[&str], dir: &Path) -> std::process::
 #[test]
 fn directories_made_above_take_no_right_to_write_from_the_umask() {
     let top = fresh("parents");
+    let test = std::env::current_exe().unwrap();
     for (umask, above) in [("000", 0o755), ("002", 0o755), ("077", 0o700)] {
         let dir = top.join(format!("u{umask}/a/record"));
         let script = format!("umask {umask}; exec \"$@\"");
-        let out = helper_keeps("/bin/sh", &["-c", &script, "sh"], &dir);
+        let out = helper_keeps("/bin/sh", &["-c", &script, "sh"], &test, &dir);
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("kept Ok(Made)"), "umask {umask}: {text}");
         for made in [
@@ -703,7 +709,11 @@ fn an_owner_outside_this_user_namespace_is_taken_like_root() {
     let refused = keep(&record).unwrap_err();
     assert!(refused.contains("owner uid 12345"), "{refused}");
     // A namespace that holds root alone: uid 12345 has no account there.
-    let out = helper_keeps(unshare, &["--user", "--map-root-user"], &record);
+    // It is started from a copy: root of that namespace may not enter a home
+    // of another user that is closed to others, and the build may stand there.
+    let test = top.join("program");
+    fs::copy(std::env::current_exe().unwrap(), &test).unwrap();
+    let out = helper_keeps(unshare, &["--user", "--map-root-user"], &test, &record);
     let text = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
         eprintln!(
