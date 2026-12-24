@@ -1,0 +1,28 @@
+Not run: 22 calls did not typecheck.
+- "nosuch" is not a tool you have
+- "typed": the arguments are not one strict JSON document
+- "typed": the arguments are JSON but not an object
+- "typed": the arguments name one member twice
+- "typed": "yes": required and absent; it must be true or false
+- "typed": "none": not a declared parameter; it takes "flag", "free", "many", "mode", "odd", "some", "text", "wide", "yes"
+- "typed": "flag": of the wrong type; it must be true or false
+- "typed": "free": of the wrong type; it must be an object
+- "typed": "free": an object nested deeper than its limit; it must be an object
+- "typed": "mode": not one of its listed values; it must be one of its listed texts ("on", "off")
+- "typed": "odd": not one of its listed values; it must be one of its listed whole numbers (1, 3)
+- "typed": "some": outside its range; it must be a whole number from 1 to 9
+- "typed": "text": longer than its limit; it must be a string of at most 5 bytes
+- "typed": "text": not valid UTF-8; it must be a string of at most 5 bytes
+- "typed": "wide": outside its range; it must be a number from 0.5 to 2
+- "typed": "wide": a number longer than 64 bytes or with an exponent of more than six digits; it must be a number from 0.5 to 2
+- "typed": "many": a list with fewer items than its least; it must be a list of 1 to 2 items
+- "typed": "many": a list or object with more items than its most; it must be a list of 1 to 2 items
+- "typed": "many[0]": of the wrong type; it must be an object with "x"
+- "typed": "many[0].x": required and absent; it must be a string of at most 4 bytes
+- "typed": "many[0].y": not a declared parameter
+- "typed": "many[0].x": of the wrong type; it must be a string of at most 4 bytes
+They did not run, so they have no output to use or describe, and they are not kept in this conversation. Send each whole call again with this fixed.
+
+Not run: a call did not typecheck.
+- "nosuch" is not a tool you have
+It did not run, so it has no output to use or describe, and it is not kept in this conversation. Send the whole call again with this fixed.

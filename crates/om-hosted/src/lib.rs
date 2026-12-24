@@ -36,7 +36,7 @@
 //! # The model boundary
 //!
 //! This crate is at the edge (ONE_MIND.md §3.2): JSON is written and read
-//! here only, with the strict reader and writer of `om-harness-mcp`, and it is
+//! here only, with the strict reader and writer of `om-json`, and it is
 //! the HTTP wire to Qdrant and to an OTLP endpoint. Nothing JSON crosses into
 //! `om-ir`: an answer becomes typed [`entry::LibraryHit`]s, a canonical
 //! binary pull record and `om_memory::Entry` values.

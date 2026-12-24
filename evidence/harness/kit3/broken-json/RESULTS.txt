@@ -1,0 +1,21 @@
+KIT-3, what to tell a model whose call broke as JSON: results (2026-12-24, 02:23Z to 02:25Z)
+
+1. 52 replies, each named in replies.txt. The last word of each line is what `om-loop call check` says.
+
+                                   broken string  typed  other untyped  other call  cut at 4096
+   R  refusal as it is        12               6      4              0           2            0
+   R  refusal names the place 12               5      2              1           0            4
+   S  system message as it is 14               8      4              2           0            0
+   S  one sentence more       14               7      7              0           0            0
+
+2. By the rule of PREREG.txt (fewer broken strings) both would be kept, each by one reply. That is no
+   more than the same request gives when it is sent twice: at temperature 0, 5 of the 13 requests
+   sent twice as recorded gave two different kinds of reply.
+3. S is kept: one sentence, no cost seen, in the rules of `work_tool.rs` word for word as sent here.
+4. R is not built, against the letter of the rule. The rule did not count what else a reply can be,
+   and with R 4 of 12 replies spent all their tokens thinking and 2 instead of 4 typechecked. It
+   would also put a reader of JSON's faults into om-harness, which is at its size limit.
+5. Predictions. R does not hold (6 to 5 is not half). S holds (fewer, not none).
+6. What was learned. Telling the model does not stop it: shown the exact place in exchanges 62 and
+   63, it sent a broken string again in 4 of 4 replies. The fault is made while the tokens are written, so the
+   place to end it is the decoder, with the plan's type as its grammar. That is not built.
