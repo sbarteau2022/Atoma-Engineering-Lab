@@ -400,3 +400,59 @@ arithmetic on those; EXTERNAL is a published claim not reproduced here; DESIGN i
        Kill line for "the Lorentz reading gives TPPE a clean position address at the coded constants": T-P3
        holding. Kill line for my own derivation: T-P2 or T-P3 failing means I do not understand the metric and
        nothing in 11.4 is to be trusted until I do.
+  11.4 RESULTS of scripts/verify/tppe_lorentz_address.py (run once, after commit 7ad5a0e; output in
+       evidence/d2-attention/linux-x86_64/tppe_lorentz_address.txt). Judged against 11.3 as written.
+       T-P1  FAILS as worded. The nearest wrong position is 377 away (3 cycles), not one cycle; I missed that
+             the pair returns closest after 3 turns. The orbit is closed as W4 says (far/near 7.9e-5).
+       T-P2  HOLDS. Offset 1, far/near 6.56 (hand value 6.7).
+       T-P3  FAILS on its numbers. Far/near 0.336 (not under 0.25), offset 377, 23 of 48 targets. The direction
+             is as said: a far position is nearer than any neighbour.
+       T-P4  PART. Far/near stays under 1 (0.261 at span 0.1, 0.487 at span 1); it does not rise toward 0.9.
+       T-P5  HOLDS. Share on the target 1.000 at beta = 1, nothing within 8 but the target.
+       T-P6  HOLDS at span 0.01 (38 times lower without the lift); FAILS at span 1 (0.896 without, 0.487 with).
+       MY OWN KILL LINE IS TRIGGERED (T-P3 failed): my reading of the metric is not to be trusted, and no
+       conclusion about TPPE is drawn from this run. Worse than that: readings R and S are both mine. The owner
+       (11:58Z): "instead of trying to redefine it, check the source ... and re-port the source". So 11.2 to
+       11.4 stand only as a record of a test of my own definitions. They are superseded by 11.5.
+  11.5 THE SOURCE, READ AND RUN (no new definition of mine).
+       Where it is. Spec: MetaHackathon MasterDesignDocument/C06-Frontier-Push/
+       TorodialPhasePositionalEncoder-Spec.md (2026-10-27, status PROPOSED), named by Rust-TS-Tokio
+       native/rt/rt_abi.h as the spec of rt_tppe_desc. Code: PLE-Harness runtime/core_lm/src/geometry/torus.rs
+       (TwisterPhPE v4.1). THE LAB ALREADY HOLDS THAT FILE, byte-identical, at
+       sandbox/hypercore/runtime/core_lm/src/geometry/torus.rs (intake IR-A-CORE-01). Not found in any repo
+       here: the frozen math TwisterPhPE_Whitepaper_v4_1_MATH_FREEZE.md and TPPE-RADIUS-RULING.md.
+       What the source defines (spec sections in brackets):
+       a. Two coupled phases, stepped with a DRIVE each step [1, 2]. In evolve_vector the drives are the
+          CONTENT: each pair of the vector gives df = x0/(3 rms) x 0.15, ds likewise. Not zero.
+       b. An AMPLITUDE channel [4.3]: amp += arc step + drive size, never falling. "Accumulated drive energy,
+          NOT confidence and NOT salience"; it feeds radius and rapidity, never the weights directly.
+       c. A radius that grows every turn, "NOT a corkscrew" [4.1]: r(w) = r_min + span(0.35 w + 0.65 ln(1+w)),
+          plus 0.05 amp on the shell. Rapidity [4.2]: 0.22 + 0.38 w + 0.28 amp + 0.20 ln(1 + rms), unclamped.
+       d. The score that replaces RoPE [4.4, PROPOSED]:
+          cos(theta_q - theta_a) x exp(-|r_q - r_a| / tau_r) x exp(-|amp_q - amp_a| / tau_a).
+          tau_r and tau_a are "preregistered" in the text and set nowhere I can find.
+       e. Its own falsifier [3, gate 14]: angle only against the triple; no difference means the extra channels
+          ship OFF. The spec says the bakeoff was never run.
+       What was tested in the lab against this (R-055 / PR 189, and my parts B, C, 11): zero drives, no
+       amplitude channel, no radial gate, radius only as a gain 1 + 0.05 rho on a dot product. That is item a
+       with the drive removed and items b to d absent. THE SOURCE'S TPE HAS NOT BEEN TESTED HERE BY ANYONE.
+       The source run unmodified (evidence/d2-attention/linux-x86_64/tppe_source_walk.txt): its 3 torus tests
+       pass, among them "expands radius and amplitude with every rotation". Zero-drive walk of evolve():
+       both phases settle within 10 steps to ONE common step, 0.066667 each, held 0.035441 apart; amplitude
+       rises 0.0150 a step (61.46 at 4,096); rapidity by the source's law 40.92 at 4,096.
+       Three things the port has to settle, found by reading and running, none decided here:
+       S1. torus.rs couples the phases ONE TO ONE: k sin(theta_s - theta_f). The spec section 1 and
+           globalmind-runtime tppe.rs couple TWO TO ONE: K sin(theta_f - 2 theta_s). Spec section 2 calls
+           them the same "up to wrap convention". The run says they are not: one to one locks both phases
+           to one rate; two to one (at the coded rates, zero drives) has a lock term of exactly 0 (10.4).
+           ONE_MIND W2 records the owner's ruling that the 2:1 lock is the model's clock.
+       S2. Units. The phases are kept in pi-units (0.1 means 0.1 pi rad to CORDIC), and the same numbers are
+           summed as radians for rotations, radius and rapidity. One of the two is off by a factor of pi.
+       S3. Rapidity is unclamped in torus.rs and passes 11.5 near position 1,100 with zero drives; the spec
+           [4.2] requires the "fold kink" at 11.5 logged, and kv_tier.rs caps address radius at 11.
+       Intake classes (source-intake rule), for the port: HAVE torus.rs in sandbox, compiles and passes on
+       Linux with fixed.rs and lock.rs alone. CORRECT S1, S2, S3, and the f64 accumulators beside a Q32.31
+       state. BUILD the score of item d (it exists only as a formula) and tau_r, tau_a. DROP nothing yet.
+       What I retract from 11.1: "light ray hugging the cone" tested as my reading S. The source's radial term
+       is a gate on |r_q - r_a|, not a Lorentz distance; where the Lorentz distance enters the position score,
+       if it does, is the owner's to say, not mine to choose.
