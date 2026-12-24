@@ -1,0 +1,26 @@
+Traceback (most recent call last):
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 656, in <module>
+    main()
+    ~~~~^^
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 605, in main
+    return self_test()
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 440, in self_test
+    ref = run_text(model, plan, ids, arms, n_attn, out.append, "self-test", untouched)
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 404, in run_text
+    lp = log_probs(model, ids, plan.sparse_from)
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 360, in log_probs
+    h = lm.model(mx.array([ids]))[:, sparse_from:-1]
+        ~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/tmp/k0/pylib-lm/mlx_lm/models/qwen3_5.py", line 296, in __call__
+    hidden_states = layer(hidden_states, mask=mask, cache=c)
+  File "/tmp/k0/pylib-lm/mlx_lm/models/qwen3_5.py", line 237, in __call__
+    r = self.self_attn(self.input_layernorm(x), mask, cache)
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 337, in __call__
+    out = attend(q[0].astype(F32), k[0].astype(F32), v[0].astype(F32), a.scale, a.rope.dims, self._ordinal, self._plan)
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 239, in attend
+    ia, ib = pair_index(D, rotary)
+             ~~~~~~~~~~^^^^^^^^^^^
+  File "/tmp/k0/lab/scripts/verify/frozen_attn.py", line 133, in pair_index
+    return mx.array(a), mx.array(b)
+           ~~~~~~~~^^^
+RuntimeError: cudaMemcpy(data, buf.data, buf.size, kind) failed: invalid argument

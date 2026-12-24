@@ -1,0 +1,38 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "logprobs": null,
+      "message": {
+        "content": "Je l'écris.\n\n<tool_call>\n<function=shell>\n<parameter=script>\ntouch ran\n</function>\n</tool_call>",
+        "role": "assistant"
+      }
+    }
+  ],
+  "created": 0,
+  "id": "chatcmpl-7",
+  "model": "m",
+  "object": "chat.completion",
+  "om": {
+    "decoding": "greedy",
+    "egress": {
+      "bytes": 0,
+      "bytes_held": 0,
+      "ids": 0,
+      "special_ids": 0
+    },
+    "prefix_hit_tokens": 0,
+    "tool_calls": {
+      "at": 14,
+      "id": "call-7-0",
+      "name": "shell",
+      "refused": "\"\\n</parameter>\\n\" is missing (call=0)"
+    }
+  },
+  "usage": {
+    "completion_tokens": 5,
+    "prompt_tokens": 3,
+    "total_tokens": 8
+  }
+}

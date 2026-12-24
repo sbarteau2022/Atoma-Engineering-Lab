@@ -1,0 +1,55 @@
+TOOL-CONTRACT, hosted model: results (2026-12-24, 03:40Z to 03:55Z)
+
+Run: ask.py EXCHANGES OM_LOOP replies.txt, then ask.py EXCHANGES OM_LOOP replies-2.txt kinds, with om-loop
+built at cde3b09. 88 replies, each named in replies.txt and replies-2.txt. nemotron-3.5-super-120b.
+
+1.            typed  untyped  broken  another tool  cut at 4096
+   json         9       3       9          1            0
+   form         9       3       8          1            1
+   grammar      9       8       0          4            1
+   kinds        9       7       0          5            1       (second round, PREREG-2.txt)
+2. By the rule (at least 4 more typed than json) neither round passes. Hosted models stay on JSON with
+   the Rust gate in front of it. No further round on these 11 requests: it would be fitted to them.
+3. The grammar does what it is for: 0 of 44 replies broken, where json has 9 of 22. What it takes away
+   comes back as plans that are well formed and break a rule between members: all 8 of the first round
+   are a plan that only looks and names a scope.
+4. Holding that rule in the grammar as well did not give one more typed plan. All 7 untyped plans of
+   that round still begin with a scope; from there the grammar allows only a plan that changes files and
+   ends with a check. 6 of the 7 change nothing: 5 to 7 looks, then the check the grammar asks for. The
+   gate refuses 4 of them for that check, 2 for the scope, and the seventh for a look inside a plan that
+   changes. A mask keeps the form. It cannot undo the first word, and it pushes what follows away from
+   what the model meant.
+5. Where the plans are typed differs, though the counts are the same. In the 5 requests whose earlier
+   turns show calls of `work`: json 0 of 10, grammar 9 of 10, kinds 9 of 10. In the 6 that show none:
+   json 9 of 12, grammar and kinds 0 of 12. Seen after the fact, so a thing to test and not a result: the
+   form is learned from examples of it, and the one example shown here had a scope.
+6. The endpoint's own reader of calls takes <tool_call> and <function=...> out of a reply even when no
+   tool was declared, and says nothing: empty content, finish_reason "stop". Six single requests showed
+   it, before the run.
+7. Predictions. json at least 6 broken: holds (9). form at most 2 broken: wrong (8). grammar none
+   broken: holds; at most 2 untyped: wrong (8). Second round, no broken: holds; at most 1 untyped: wrong
+   (7); at least 15 typed: wrong (9).
+8. The replies in full: tool-contract/replies.raw.jsonl.gz and replies-2.raw.jsonl.gz in the project's
+   files, not in this repository.
+
+Third round (PREREG-3.txt), 03:48Z to 03:55Z: ask.py EXCHANGES OM_LOOP replies-3.txt json text, the same
+build. 100 replies.
+
+9.             typed  untyped  broken  another tool  no call  cut at 16384
+   json         17       3       4          24          0         2
+   text         13       4       5          24          4         0
+   Of the calls of `work`: json 17 of 24 typed (71%), text 13 of 22 (59%). Text minus json is -12
+   points, with a 95% interval of 27 points either way.
+10. By the rule: text is not at 95%, and it is not above json. The shape with one raw text for the plan
+    is not recommended for this model. 24 calls an arm do not show that it is worse either.
+11. What stopped the text calls. 4 of the 5 broken ones end with a stray </plan>: the model closed the
+    parameter as if its name were a tag of the plan. The fifth stops at a </path> inside the plan. The
+    4 replies with no call have null content and finish_reason "stop", as in 6 above. Tags of ours inside
+    a call whose own marks are tags are confused by the model, and it seems by the endpoint's reader; no
+    text call was broken by an escape, which is what the shape is for. All 4 untyped ones are one rule
+    between members, a scope on a plan that only looks; json broke it once.
+12. What the higher limit did. 2 of 50 json replies are cut at 16,384 tokens; in probe 2, on the same
+    requests, 10 of 50 were cut at 4,096. No form measured here changed as much.
+13. Predictions. json 50 to 70% typed: just outside (71%). text at least 80%: wrong (59%). No arm with
+    more than 2 cut: holds.
+14. The replies in full: tool-contract/replies-3.raw.jsonl.gz in the project's files.
