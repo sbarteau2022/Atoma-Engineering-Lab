@@ -71,7 +71,7 @@ struct Raw {
 }
 
 /// The architecture probe's record with its text copied out of the C buffers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct RawAccelArch {
     kind: u32,
     known: u32,
@@ -273,14 +273,7 @@ fn typed_accel_arch(raw: &RawAccelArch) -> Result<Option<AcceleratorArch>, OmErr
     }
     let kind = match raw.kind {
         abi::RT_ACCEL_NONE => {
-            let empty = raw.known == 0
-                && raw.families_asked == 0
-                && raw.families == 0
-                && raw.features_probed == 0
-                && raw.features == 0
-                && raw.arch_id.is_empty()
-                && raw.note.is_empty();
-            if !empty {
+            if *raw != RawAccelArch::default() {
                 return Err(OmError::Refused(format!(
                     "accelerator_arch: the probe said no device and filled the record anyway \
                      ({raw:?})"
@@ -487,6 +480,17 @@ mod tests {
              max_buffer_bytes=not-reported name=not-reported"
         );
 
+        for (kind, want) in [
+            (abi::RT_ACCEL_MLX_CPU, AcceleratorKind::MlxCpu),
+            (abi::RT_ACCEL_CUDA, AcceleratorKind::Cuda),
+        ] {
+            let raw = RawAccel {
+                kind,
+                ..none.clone()
+            };
+            assert_eq!(typed_accel(&raw).unwrap().unwrap().kind, want);
+        }
+
         let unknown = RawAccel { kind: 7, ..none };
         assert_eq!(
             typed_accel(&unknown).unwrap_err().to_string(),
@@ -565,6 +569,13 @@ mod tests {
         };
         let a = typed_accel_arch(&unread_id).unwrap().unwrap();
         assert_eq!(a.arch_id, None, "known bit clear: no id, never a guess");
+        assert_eq!(a.note, None);
+        let noted = RawAccelArch {
+            note: "bf16: refused".into(),
+            ..unread_id.clone()
+        };
+        let a = typed_accel_arch(&noted).unwrap().unwrap();
+        assert_eq!(a.note.as_deref(), Some("bf16: refused"));
         let bad_id = RawAccelArch {
             known: abi::RT_ACCEL_ARCH_KNOWN_ID,
             arch_id: "Apple M1".into(),
@@ -657,6 +668,18 @@ mod tests {
             typed(&raw).unwrap_err().to_string(),
             "substrate: the platform did not report its memory size (os=2, arch=2, known=0xb)"
         );
+        // Neither a clear bit nor a zero is a count.
+        let mut raw = m1();
+        raw.known &= !abi::RT_SUBSTRATE_KNOWN_CORES;
+        let clear = typed(&raw).unwrap_err().to_string();
+        assert!(clear.contains("did not report its core count"), "{clear}");
+        let mut raw = m1();
+        raw.logical_cores = 0;
+        let zero = typed(&raw).unwrap_err().to_string();
+        assert!(zero.contains("did not report its core count"), "{zero}");
+        let mut raw = m1();
+        raw.memory_bytes = 0;
+        typed(&raw).unwrap_err();
         let mut raw = m1();
         raw.backends = 9;
         assert_eq!(

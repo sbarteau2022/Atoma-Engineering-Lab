@@ -67,7 +67,7 @@ pub const COLLECT_DEADLINE: Duration = Duration::from_secs(60);
 /// of a 14-token prompt passed 60 s (fixed-run1, 2026-12-23, commit 216c3ada;
 /// the T4's FX step time is not measured yet), so 60 s refused a working run.
 #[cfg(any(om_mlx_cpu, om_mlx_cuda))]
-pub const COLLECT_DEADLINE: Duration = Duration::from_secs(30 * 60);
+pub const COLLECT_DEADLINE: Duration = Duration::from_secs(1800);
 
 /// Whether this build holds the paged decode kernel (`AttnRead::PagedDecode`).
 /// It is Metal only: on MLX's CPU or CUDA backend (packets PORT-0, PORT-2) the
@@ -146,10 +146,6 @@ pub struct SnapshotId {
 }
 
 impl SnapshotId {
-    pub fn packed(self) -> u64 {
-        (u64::from(self.generation) << 32) | u64::from(self.index)
-    }
-
     fn raw(self) -> abi::rt_snapshot_ref {
         abi::rt_snapshot_ref {
             index: self.index,
@@ -213,23 +209,17 @@ fn dtype_of(code: u32) -> Result<Dtype, OmError> {
 
 /// How the MLX executor reads past K/V (`RT_MLX_ATTN_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum AttnRead {
     /// Gather the pages and run MLX's own attention. Every step shape.
-    GatherSdpa,
+    GatherSdpa = abi::RT_MLX_ATTN_GATHER_SDPA,
     /// Single-token steps with context read the pages through the paged
     /// kernel; multi-token steps gather. A single-token shape the kernel does
     /// not have is refused by name.
-    PagedDecode,
+    PagedDecode = abi::RT_MLX_ATTN_PAGED_DECODE,
 }
 
 impl AttnRead {
-    pub const fn code(self) -> u32 {
-        match self {
-            AttnRead::GatherSdpa => abi::RT_MLX_ATTN_GATHER_SDPA,
-            AttnRead::PagedDecode => abi::RT_MLX_ATTN_PAGED_DECODE,
-        }
-    }
-
     /// The name a run of record is filed under.
     pub const fn name(self) -> &'static str {
         match self {
@@ -242,38 +232,22 @@ impl AttnRead {
 /// Which path MoE layers take in the MLX executor (`RT_MLX_MOE_*`). Read only
 /// when the model has MoE layers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum MoePath {
     /// Single-token steps take the view-free path.
-    DecodeFast,
+    DecodeFast = abi::RT_MLX_MOE_DECODE_FAST,
     /// Every step takes the general path.
-    General,
-}
-
-impl MoePath {
-    pub const fn code(self) -> u32 {
-        match self {
-            MoePath::DecodeFast => abi::RT_MLX_MOE_DECODE_FAST,
-            MoePath::General => abi::RT_MLX_MOE_GENERAL,
-        }
-    }
+    General = abi::RT_MLX_MOE_GENERAL,
 }
 
 /// The test arms of the MLX executor. Everything else states `Off`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
 pub enum TestArm {
-    Off,
+    Off = abi::RT_MLX_ARM_NONE,
     /// Packet U-1's gate (PR-VERIFY-M-1), not a timed arm: the only setting
     /// under which the engine runs the drafts of [`Engine::run_drafted`].
-    Verify,
-}
-
-impl TestArm {
-    pub const fn code(self) -> u32 {
-        match self {
-            TestArm::Off => abi::RT_MLX_ARM_NONE,
-            TestArm::Verify => abi::RT_MLX_ARM_VERIFY,
-        }
-    }
+    Verify = abi::RT_MLX_ARM_VERIFY,
 }
 
 /// The typed form of `rt_mlx_settings`: every switch the MLX executor has.
@@ -313,11 +287,12 @@ pub struct OverlapStats {
 /// gated-delta input projections) stacked into one launch; `Off` builds every
 /// step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
 pub enum StepProgram {
     #[default]
-    Off,
-    Compiled,
-    Fused,
+    Off = abi::RT_STEP_PROGRAM_OFF,
+    Compiled = abi::RT_STEP_PROGRAM_COMPILED,
+    Fused = abi::RT_STEP_PROGRAM_FUSED,
 }
 
 /// The step program's setting and counts: `programs` keys traced, `steps`
@@ -338,43 +313,33 @@ pub struct StepProgramStats {
 /// `native/rt/rt_pmath.h` (IEEE add, multiply and fma only), the same code
 /// on the CPU and the GPU and not fused by a compiled step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
 pub enum Math {
     #[default]
-    Library,
-    Pinned,
+    Library = abi::RT_MATH_LIBRARY,
+    Pinned = abi::RT_MATH_PINNED,
     /// Pinned math plus the exact quantized matrix-vector product in every
     /// quantized product of the step (packet T-S1d, ONE_MIND 3.4.5.4).
-    Exact,
+    Exact = abi::RT_MATH_EXACT,
     /// The whole step in block fixed point (packet FX-5a, ONE_MIND 3.4.5.5):
     /// integer sums and one defined rounding an op, so the tokens and the
     /// K/V and state bytes do not depend on the device. Chosen at creation
     /// (`MlxSettings::math`) and never changed after; the pools then hold
     /// fixed-point words, so the float page and snapshot calls are refused.
-    Fixed,
-}
-
-impl Math {
-    /// The `RT_MATH_*` code.
-    pub const fn code(self) -> u32 {
-        match self {
-            Math::Library => abi::RT_MATH_LIBRARY,
-            Math::Pinned => abi::RT_MATH_PINNED,
-            Math::Exact => abi::RT_MATH_EXACT,
-            Math::Fixed => abi::RT_MATH_FIXED,
-        }
-    }
+    Fixed = abi::RT_MATH_FIXED,
 }
 
 /// How a verify pass keeps the gated-delta state of its rows (packet
 /// GDN-REPLAY, ONE_MIND 3.4.5.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
 pub enum GdnVerify {
     /// The state after every row is kept; the accepted row's is committed (U-1).
     #[default]
-    Keep,
+    Keep = abi::RT_GDN_VERIFY_KEEP,
     /// No row's state is kept: the accepted rows are replayed from the state
     /// before the pass at commit (llama.cpp d35dc4d, #31669).
-    Replay,
+    Replay = abi::RT_GDN_VERIFY_REPLAY,
 }
 
 /// The verify mode and what replay has run.
@@ -1721,8 +1686,8 @@ impl Engine {
         let pointers: Vec<*const c_char> = prefixes.iter().map(|c| c.as_ptr()).collect();
         let raw_settings = abi::rt_mlx_settings {
             abi_version: abi::RT_ABI_VERSION,
-            attn_read: settings.attn_read.code(),
-            moe_path: settings.moe_path.code(),
+            attn_read: settings.attn_read as u32,
+            moe_path: settings.moe_path as u32,
             profile: u32::from(settings.profile),
             ignored_prefix_count: u32::try_from(pointers.len()).map_err(|_| {
                 refuse(
@@ -1731,8 +1696,8 @@ impl Engine {
                     format!("count={}", pointers.len()),
                 )
             })?,
-            test_arm: settings.test_arm.code(),
-            math: settings.math.code(),
+            test_arm: settings.test_arm as u32,
+            math: settings.math as u32,
             reserved: 0,
             ignored_prefixes: if pointers.is_empty() {
                 std::ptr::null()
@@ -1889,13 +1854,8 @@ impl Engine {
     /// `BUSY` once a step has been submitted or with the overlapped step on,
     /// and with `UNSUPPORTED` on an executor that has no step program.
     pub fn set_step_program(&mut self, mode: StepProgram) -> Result<(), OmError> {
-        let raw = match mode {
-            StepProgram::Off => abi::RT_STEP_PROGRAM_OFF,
-            StepProgram::Compiled => abi::RT_STEP_PROGRAM_COMPILED,
-            StepProgram::Fused => abi::RT_STEP_PROGRAM_FUSED,
-        };
         self.call("set_step_program", |h, err| {
-            sys::set_step_program(h, raw, err)
+            sys::set_step_program(h, mode as u32, err)
         })
     }
 
@@ -1948,7 +1908,7 @@ impl Engine {
     /// once a step has been submitted, and with `UNSUPPORTED` on an executor
     /// that has no pinned math.
     pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
-        self.call("set_math", |h, err| sys::set_math(h, mode.code(), err))
+        self.call("set_math", |h, err| sys::set_math(h, mode as u32, err))
     }
 
     /// The math setting and the pinned ops built (`rt_engine_math_get`).
@@ -1978,11 +1938,9 @@ impl Engine {
     /// commit. Both commit the same bits. `BUSY` while a step is in flight,
     /// `UNSUPPORTED` for `Replay` on an executor with no verify pass.
     pub fn set_gdn_verify(&mut self, mode: GdnVerify) -> Result<(), OmError> {
-        let raw = match mode {
-            GdnVerify::Keep => abi::RT_GDN_VERIFY_KEEP,
-            GdnVerify::Replay => abi::RT_GDN_VERIFY_REPLAY,
-        };
-        self.call("set_gdn_verify", |h, err| sys::set_gdn_verify(h, raw, err))
+        self.call("set_gdn_verify", |h, err| {
+            sys::set_gdn_verify(h, mode as u32, err)
+        })
     }
 
     /// The verify mode and the replays run (`rt_engine_gdn_verify_get`).
@@ -2731,6 +2689,31 @@ mod wait_tests {
         }
     }
 
+    /// The engine's copy goes with the collection, and the answer must be the
+    /// plan's: its id, its sequences and as many logits as it asked for.
+    #[test]
+    fn an_answer_of_another_shape_is_refused_and_a_capture_is_released() {
+        let (mut e, plan) = engine();
+        e.set_capture(true).unwrap();
+        let pending = e.submit(&plan, &[], &[]).unwrap();
+        let ticket = pending.ticket;
+        assert!(e.collect(pending).unwrap().capture.is_some());
+        let again = sys::capture_release(&e.handle, ticket, &mut blank());
+        assert_eq!(again, abi::RT_UNKNOWN_TICKET);
+
+        let pending = e.submit(&plan, &[], &[]).unwrap();
+        let mut got = ResultBuf::new(1, 1, 0);
+        e.await_collect_detail(&pending, &mut got).unwrap();
+        e.check_result_identity(&pending, &got).unwrap();
+        e.check_logits_count(&pending, &got, 0).unwrap();
+        e.check_logits_count(&pending, &got, 1).unwrap_err();
+        got.result.seq_count = 2;
+        e.check_result_identity(&pending, &got).unwrap_err();
+        got.result.seq_count = 1;
+        got.result.plan_id += 1;
+        e.check_result_identity(&pending, &got).unwrap_err();
+    }
+
     /// ESY-3. The child hangs its worker; this process is its watchdog.
     #[test]
     fn a_hung_step_is_refused_and_its_engine_is_left_behind() {
@@ -2801,10 +2784,20 @@ mod wait_tests {
             format!("engine.{site}: a step was not done in time (the engine is not called again)")
         };
         assert_eq!(e.run(&plan).unwrap_err().to_string(), late("submit"));
-        assert_eq!(
-            e.state_counts().unwrap_err().to_string(),
-            late("state_counts")
-        );
+        let snap = plan.seqs[0].snapshot_out.unwrap();
+        for (site, r) in [
+            ("state_counts", e.state_counts().map(drop)),
+            ("overlap_stats", e.overlap_stats().map(drop)),
+            ("step_program_stats", e.step_program_stats().map(drop)),
+            ("math_stats", e.math_stats().map(drop)),
+            ("gdn_verify_stats", e.gdn_verify_stats().map(drop)),
+            ("rows_in_one_pass", e.rows_in_one_pass().map(drop)),
+            ("passes_joined", e.passes_joined().map(drop)),
+            ("end_sequence", e.end_sequence(1)),
+            ("snapshot_lease", e.lease_snapshot(snap).map(drop)),
+        ] {
+            assert_eq!(r.unwrap_err().to_string(), late(site));
+        }
         // Left behind at once, whole: its worker still runs both steps.
         let dropping = Instant::now();
         drop(e);

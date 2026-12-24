@@ -186,3 +186,25 @@ fn every_bound_call_has_the_header_s_arguments_and_answer() {
     }
     assert_eq!(bound, 40);
 }
+
+/// A refusal names its status as the header does.
+#[test]
+fn every_status_is_named_as_the_header_names_it() {
+    use om_engine_sys::engine::{EngineRefusal, RunFailure};
+    let codes = HEADER.split_once("/* Status codes").unwrap().1;
+    let codes = codes.split_once("\n\n").unwrap().0;
+    let mut seen = 0;
+    for line in codes.lines().skip(1) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let name = words[1].strip_prefix("RT_").unwrap();
+        let refusal = RunFailure::Engine(EngineRefusal {
+            site: "submit",
+            status: words[2].parse().unwrap(),
+            message: String::new(),
+        });
+        let text = refusal.to_string();
+        assert!(text.contains(&format!("({name})")), "{line}: {text}");
+        seen += 1;
+    }
+    assert_eq!(seen, 10);
+}
