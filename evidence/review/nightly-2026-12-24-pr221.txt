@@ -1,0 +1,43 @@
+Night review 2026-12-24, PR 221 (tool calls and work plans: open bugs fixed; contracts without JSON, designed)
+
+Branch claude/project-thread-ksurcu, author head 044b0a331d.
+Merged up to main: c277dad7b20c19da20717216132d9a6759febe9aada21a061eaecfe7bea12ebf (holds PR 177, om-ple), merge commit on this branch, no text conflict.
+Toolchain: cargo +1.100.1, CARGO_TARGET_DIR of its own, Linux cloud container.
+
+Scope (scripts/ci/scope.py at the author head): touched om-harness, om-harness-model, om-server,
+om-telemetry; their users om-code, om-freeze, om-frontier, om-harness-mcp, om-hosted, om-reuse;
+after the merge also om-ple (user of om_harness_model::wire).
+
+Scoped checks:
+- At the author head merged with main 97534f6f: fmt --check (4 touched crates) ok; clippy
+  -D warnings (4 touched) ok; cargo test om-server 0 failed (14 binaries); om-harness lib 254,
+  suite 439, trace 22, examples 11; om-harness-model lib 62, suite 221 passed 2 ignored;
+  om-telemetry 4 + 24; om-code, om-freeze, om-frontier, om-harness-mcp, om-hosted, om-reuse:
+  465 passed, 0 failed.
+- At c93d0f2c58c5be07e0adc63618396a25ab28b931fae470669e73d2ec38618f84 (after main with PR 177 merged in and the fix below): clippy -p om-ple -p
+  om-harness-model --all-targets -D warnings ok; om-ple lib 16, serve 6; om-harness-model lib 62,
+  suite 221 passed 2 ignored; fold_log --check-pr rc 0; gen_index --check rc 0; om-freeze verify
+  25 entries ok; check holes, boundary, doc, claims, wiring, prov syn, intake parity ok;
+  check_readme OK; check_crate_limits OK.
+
+Finding and fix:
+F1 integration with PR 177 (merged on main tonight): this branch replaces
+   wire::parse_reply_typed(body, reasoned) by wire::parse_reply(body, Reading); om-ple
+   (crates/om-ple/src/model.rs:451, src/stream.rs:526/562/588) still called the old name, so the
+   workspace did not build once main was merged in. Fixed in om-ple with the same reading as
+   before (typed: true, reasoned: false, left_form: false). om-ple's tests pass.
+
+Mutants, one at a time, each against its tests:
+M1 om-server tools.rs runs_on() always false (a value line shaped like a call runs): caught
+   (a_value_that_holds_a_mark_is_refused, a_damaged_reply_is_refused_or_read_as_it_was_meant)
+M2 text after a call accepted: caught (a_call_that_leaves_the_form_is_refused_with_the_place)
+M3 a parameter given twice accepted: caught (same test)
+M4 "</tool_call>" dropped from LEFT_OPEN: caught (a_call_without_its_first_mark_is_refused)
+M5 om-harness shown.rs: the NotInForm refusal skipped: caught
+   (suite agent_typed::a_call_that_misses_its_type_is_never_run_counted_or_kept)
+Read, not a finding: runs_on checks a closing mark only at a line's start, so "  </parameter>"
+indented inside a value passes; the PR lists the related two-fault case under "Still open".
+The hosted-model rounds in evidence/harness/tool-contract need a hosted model and were not re-run.
+Metal: no engine, executor, MLX or Metal code.
+
+CERTIFIED: PR 221 at c93d0f2c58c5be07e0adc63618396a25ab28b931fae470669e73d2ec38618f84

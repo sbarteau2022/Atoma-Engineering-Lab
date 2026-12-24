@@ -57,13 +57,12 @@
 //! `finish_reason` of `tool_calls` with no call in the message. Members the
 //! reader does not know (`system_fingerprint`, ...) are ignored.
 //!
-//! `message.reasoning_content` has two readers. [`parse_reply`] ignores it,
-//! as every plan of version 1 to 10 has it. [`parse_reply_reasoned`] (packet
-//! HAR-LIVE, a plan with a live policy) reads it: absent or null is no
-//! reasoning; a string, the empty one included, is the reply's reasoning
-//! text, kept as the string's own bytes; any other kind, or a string longer
-//! than `MAX_REASONING_BYTES`, is `Malformed`, naming the kind or the
-//! length. Some providers refuse a later request whose assistant message
+//! `message.reasoning_content` is ignored for a plan of version 1 to 10.
+//! With [`Reading::reasoned`] (packet HAR-LIVE, a plan with a live policy)
+//! absent or null is no reasoning; a string, the empty one included, is the
+//! reply's reasoning text, kept as the string's own bytes; any other kind, or
+//! a string longer than `MAX_REASONING_BYTES`, is `Malformed`, naming the
+//! kind or the length. Some providers refuse a later request whose assistant message
 //! does not carry the text back, so the loop sends it back.
 //!
 //! A call's `arguments` text is parsed as one strict JSON object by the same
@@ -71,11 +70,14 @@
 //! `NotObject`, `DuplicateName`) and the raw text, and the loop refuses it by
 //! name. Integers that fit `i64` are integers; every other number, array and
 //! object is carried as a kind only, except in a reply to a request that
-//! offers a typed parameter ([`parse_reply_typed`], packet HAR-OFFER), where
+//! offers a typed parameter ([`Reading::typed`], packet HAR-OFFER), where
 //! every value is read as itself: a number that is not an `i64` as its text
 //! exactly as written, a list, an object with its members sorted. The
 //! canonical compact JSON of the object is what a tool server is later sent,
 //! the same bytes either way.
+//!
+//! A call that `om-server` could not read out of the model's text is no word
+//! of the reply either: [`Reading::left_form`] (packet KIT-3).
 //!
 //! # Status codes
 //!
@@ -98,7 +100,8 @@
 
 use om_harness::ir::harness_loop::{
     ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest,
-    NativeCall, OtherKind, ParamDecl, ParamType, StopReason, ToolOffer, Usage, MAX_REASONING_BYTES,
+    NativeCall, OtherKind, ParamDecl, ParamType, StopReason, ToolOffer, Usage,
+    MAX_CALL_ARGUMENT_BYTES, MAX_CALL_ID_BYTES, MAX_REASONING_BYTES,
 };
 use om_harness::ModelError;
 use om_harness_mcp::arg_value;
@@ -647,24 +650,6 @@ fn count(node: &Node, key: &str, at: &str) -> Result<u32, ModelError> {
         })
 }
 
-/// Reads a `2xx` body as one reply. `message.reasoning_content` is ignored.
-pub fn parse_reply(body: &[u8]) -> Result<ModelReply, ModelError> {
-    read_reply(body, false, false)
-}
-
-/// Reads a `2xx` body as one reply, and `message.reasoning_content` as its
-/// reasoning text (packet HAR-LIVE; the module docs state the rule).
-pub fn parse_reply_reasoned(body: &[u8]) -> Result<ModelReply, ModelError> {
-    read_reply(body, true, false)
-}
-
-/// Reads a `2xx` body as one reply to a request that offers a typed
-/// parameter (packet HAR-OFFER): each call's arguments read by
-/// [`parse_arguments_typed`]; `reasoned` as for [`parse_reply_reasoned`].
-pub fn parse_reply_typed(body: &[u8], reasoned: bool) -> Result<ModelReply, ModelError> {
-    read_reply(body, reasoned, true)
-}
-
 /// The reasoning text of a reply's message, read strictly.
 fn read_reasoning(message: &Node) -> Result<Option<Vec<u8>>, ModelError> {
     let Some(member) = message.get("reasoning_content") else {
@@ -695,7 +680,108 @@ fn read_reasoning(message: &Node) -> Result<Option<Vec<u8>>, ModelError> {
     Ok(Some(text.as_bytes().to_vec()))
 }
 
-fn read_reply(body: &[u8], reasoned: bool, typed: bool) -> Result<ModelReply, ModelError> {
+/// How a reply is read; each member is what the run's plan asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// `message.reasoning_content` is the reply's reasoning text (packet
+    /// HAR-LIVE, a plan with a live policy); if not, it is ignored.
+    pub reasoned: bool,
+    /// The request offers a typed parameter (packet HAR-OFFER): each call's
+    /// arguments are read by [`parse_arguments_typed`].
+    pub typed: bool,
+    /// The plan's calls are typed (packet KIT-3). `om-server` reads calls out
+    /// of the model's text; of a text that opened one and left the form it
+    /// says so in `om.tool_calls`. From where the first call opens, that text
+    /// is then one call that could not be read ([`ArgFault::NotInForm`]) and
+    /// not words of the reply. An older plan keeps every call it is given in
+    /// its history, and no history can carry this one, so there the text
+    /// stays whole.
+    pub left_form: bool,
+}
+
+/// The place where the call that left its form opens in the reply's text,
+/// and the call; none when the server gives no account of one. Its name is
+/// the mark it opened with when the server read none, or one no call can
+/// have. Of its text it has what a call's arguments can hold. So the reply
+/// has an encoding, and the run goes on.
+fn read_left_form(root: &Node, text: &[u8]) -> Result<Option<(usize, NativeCall)>, ModelError> {
+    const AT: &str = "om.tool_calls";
+    let account = root.get("om").and_then(|om| om.value.get("tool_calls"));
+    let Some(account) = account.map(|m| &m.value) else {
+        return Ok(None);
+    };
+    let Some(refused) = account.get("refused") else {
+        return Ok(None);
+    };
+    let odd = |member: &str, node: &Node| {
+        malformed(
+            "the account of a call that could not be read is not one",
+            format!("at={AT}.{member}, kind={}", node.kind()),
+        )
+    };
+    let left = |opens: usize, id: &[u8], name: &[u8]| {
+        let mut end = text.len().min(opens + MAX_CALL_ARGUMENT_BYTES);
+        while std::str::from_utf8(&text[opens..end]).is_err() {
+            end -= 1;
+        }
+        let call = CallRef {
+            id: id.to_vec(),
+            name: name.to_vec(),
+            raw_arguments: text[opens..end].to_vec(),
+        };
+        let args = CallArgs::Malformed(ArgFault::NotInForm);
+        Ok(Some((opens, NativeCall { call, args })))
+    };
+    if refused.value.as_str().is_none() {
+        return Err(odd("refused", &refused.value));
+    }
+    // An `om-server` built before 2026-12-24 gives the reason alone, and took
+    // the first mark for the opening.
+    if ["at", "id", "name"]
+        .iter()
+        .all(|m| account.get(m).is_none())
+    {
+        let mut places = text.windows(CALL_MARK.len());
+        let opens = places.position(|w| w == CALL_MARK).ok_or_else(|| {
+            malformed(
+                "the server refused a call, and the text opens none",
+                format!("at={AT}"),
+            )
+        })?;
+        return left(opens, CALL_MARK, CALL_MARK);
+    }
+    let at = field(account, "at", AT)?;
+    let mark = |n: usize| {
+        let from = text.get(n..)?;
+        let mut marks = [CALL_MARK].into_iter().chain(LEFT_OPEN);
+        Some((n, marks.find(|m| from.starts_with(m))?))
+    };
+    let (opens, mark) = at
+        .as_i64()
+        .and_then(|n| usize::try_from(n).ok())
+        .and_then(mark)
+        .ok_or_else(|| odd("at", at))?;
+    let id = field(account, "id", AT)?;
+    let Some(id_text) = id.as_str().filter(|s| !s.is_empty()) else {
+        return Err(odd("id", id));
+    };
+    let name = field(account, "name", AT)?;
+    let name = match (&name.value, name.as_str()) {
+        (Value::Null, _) => mark,
+        (_, Some(s)) if s.len() > MAX_CALL_ID_BYTES => mark,
+        (_, Some(s)) if !s.is_empty() => s.as_bytes(),
+        _ => return Err(odd("name", name)),
+    };
+    left(opens, id_text.as_bytes(), name)
+}
+
+/// What a call opens with in the text `om-server` reads.
+const CALL_MARK: &[u8] = b"<tool_call>";
+/// What it opens with when the model left that mark out.
+const LEFT_OPEN: [&[u8]; 3] = [b"<function=", b"<parameter=", b"</tool_call>"];
+
+/// Reads a `2xx` body as one reply (see the module docs).
+pub fn parse_reply(body: &[u8], how: Reading) -> Result<ModelReply, ModelError> {
     let root = json::parse(body).map_err(|e| {
         malformed(
             "the reply is not strict JSON",
@@ -735,7 +821,7 @@ fn read_reply(body: &[u8], reasoned: bool, typed: bool) -> Result<ModelReply, Mo
             format!("kind={}", message.kind()),
         ));
     }
-    let text = match message.get("content").map(|m| &m.value) {
+    let mut text = match message.get("content").map(|m| &m.value) {
         None => Vec::new(),
         Some(n) if matches!(n.value, Value::Null) => Vec::new(),
         Some(n) => match n.as_str() {
@@ -748,7 +834,7 @@ fn read_reply(body: &[u8], reasoned: bool, typed: bool) -> Result<ModelReply, Mo
             }
         },
     };
-    let reasoning = if reasoned {
+    let reasoning = if how.reasoned {
         read_reasoning(message)?
     } else {
         None
@@ -762,7 +848,7 @@ fn read_reply(body: &[u8], reasoned: bool, typed: bool) -> Result<ModelReply, Mo
                     calls.push(read_call(
                         item,
                         &format!("choices[0].message.tool_calls[{i}]"),
-                        typed,
+                        how.typed,
                     )?);
                 }
             }
@@ -773,6 +859,19 @@ fn read_reply(body: &[u8], reasoned: bool, typed: bool) -> Result<ModelReply, Mo
                 ))
             }
         }
+    }
+    if let Some((opens, call)) = match how.left_form {
+        true => read_left_form(&root, &text)?,
+        false => None,
+    } {
+        if !calls.is_empty() {
+            return Err(malformed(
+                "the server gives calls beside one it refused",
+                format!("at=om.tool_calls, calls={}", calls.len()),
+            ));
+        }
+        text.truncate(opens);
+        calls.push(call);
     }
     let finish = field(choice, "finish_reason", "choices[0]")?;
     let Some(finish) = finish.as_str() else {

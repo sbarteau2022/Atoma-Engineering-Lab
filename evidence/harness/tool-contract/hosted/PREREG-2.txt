@@ -1,0 +1,16 @@
+TOOL-CONTRACT, hosted model, second round (2026-12-24, written after replies.txt and before any call of this round)
+
+1. What the first round gave: typed 9, 9 and 9 of 22 for json, form and grammar, so its rule is not met
+   and hosted models stay on JSON unless this round says otherwise. Under the grammar no reply was
+   broken (json: 9, form alone: 8). All 8 untyped plans of the grammar arm broke one rule, and it is a
+   rule between members: a plan that only looks named a scope. The type says it only in a comment, and
+   the example in the form shows a scope.
+2. The change. The grammar holds that rule: a plan is one of two kinds, one that looks (no scope; read
+   and check steps) or one that changes (at least one scope; every solution ends with a check). The text
+   shown to the model is the same as in the first round, word for word.
+3. One arm, `kinds`, the same 11 requests twice: 22 calls. Compared with the first round's json arm.
+4. Rule: that of PREREG.txt, 5: at least 4 more typed than json's 9, so at least 13.
+5. Prediction: no broken reply, at most 1 untyped, at least 15 typed.
+6. What it does not show. The change was made after seeing these same requests fail, so this round says
+   that the cause was read rightly, not how often a plan typechecks on requests not seen before. That is
+   for the trial on whole tasks.

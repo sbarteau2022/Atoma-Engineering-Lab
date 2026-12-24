@@ -3145,6 +3145,7 @@ fn run(args: Args) -> Result<(), String> {
     // Packet HAR-LIVE: the reply's reasoning text is read exactly when the
     // plan sends it back.
     config.reasoning = args.live_grace_millis.is_some();
+    config.typed_calls = args.typed_calls;
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     println!("endpoint: {note}");
     let max_output_tokens = args
