@@ -1,0 +1,293 @@
+//! The Streamable HTTP client (packet MCP-HTTP, contract rules C32 and C33)
+//! against a real server over loopback TCP: the bridge example in front of
+//! the stdio test server, so every tool and fault mode is that server's and
+//! the HTTP side is a real socket. The run against the official TypeScript
+//! SDK's server is `evidence/harness/mcp-http/`.
+//!
+//! Provenance: written in this repository (2026-12-24).
+
+use super::common::*;
+use om_harness::{CallLimits, ToolExecutor, ToolTransport, TransportReply};
+use om_harness_mcp::{HttpAnswer, HttpPost, McpClient, McpHttpConfig, PostFault};
+use om_hosted::endpoint::Endpoint;
+use om_hosted::http::{Client, Fault};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+/// The edge's own client, plain loopback.
+struct Plain(Client);
+
+impl Plain {
+    fn new(url: &str) -> Plain {
+        let ep = Endpoint::parse(url, "--mcp-url").unwrap();
+        Plain(Client::new(ep, None, Duration::from_secs(5), None).unwrap())
+    }
+}
+
+impl HttpPost for Plain {
+    fn post(
+        &mut self,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        max_body: usize,
+        timeout: Duration,
+    ) -> Result<HttpAnswer, PostFault> {
+        match self
+            .0
+            .try_exchange("POST", "", headers, Some(body), max_body, timeout)
+        {
+            Ok(r) => Ok(HttpAnswer {
+                status: r.status,
+                headers: r.headers,
+                body: r.body,
+            }),
+            Err(e) if e.fault == Fault::TooLarge => Err(PostFault::TooLarge(e.text)),
+            Err(e) => Err(PostFault::Failed(e.text)),
+        }
+    }
+    fn delete(&mut self, headers: &[(&str, &str)], timeout: Duration) -> Result<u16, PostFault> {
+        self.0
+            .try_exchange("DELETE", "", headers, None, 4096, timeout)
+            .map(|r| r.status)
+            .map_err(|e| PostFault::Failed(e.text))
+    }
+}
+
+struct Bridge {
+    child: Child,
+    url: String,
+    log: std::path::PathBuf,
+    _dir: TempDir,
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn bridge(http: &[&str], server: &[&str]) -> Bridge {
+    let dir = TempDir::new("mcp-http");
+    let port_file = dir.path().join("port");
+    let log = dir.path().join("requests.log");
+    let child = Command::new(http_server_path())
+        .args(http)
+        .arg("--port-file")
+        .arg(&port_file)
+        .arg("--log")
+        .arg(&log)
+        .arg("--")
+        .arg(server_path())
+        .args(server)
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let port = loop {
+        if let Ok(p) = std::fs::read_to_string(&port_file) {
+            break p;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "the bridge did not start"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    Bridge {
+        child,
+        url: format!("http://127.0.0.1:{port}/mcp"),
+        log,
+        _dir: dir,
+    }
+}
+
+fn connect(b: &Bridge) -> Result<McpClient, om_ir::OmError> {
+    McpClient::connect_http(
+        McpHttpConfig::new(b.url.clone()),
+        Box::new(Plain::new(&b.url)),
+    )
+}
+
+fn limits() -> CallLimits {
+    CallLimits {
+        wall_millis: 5_000,
+        max_output_bytes: 1 << 16,
+    }
+}
+
+fn echo(client: &mut McpClient, text: &str) -> Result<TransportReply, om_ir::OmError> {
+    let id = client.tool_id_of("echo").unwrap();
+    client.call(
+        &id,
+        format!("{{\"text\":\"{text}\"}}").as_bytes(),
+        &limits(),
+    )
+}
+
+/// JSON and SSE answers give the same client: the same tools, the same
+/// identity, the same result bytes; the stdio server behind them gives the
+/// same tool ids, so a grant names one tool whichever way it is reached.
+#[test]
+fn json_and_sse_answers_give_the_same_client() {
+    let mut seen = Vec::new();
+    for mode in [&[][..], &["--sse"][..]] {
+        let b = bridge(mode, &[]);
+        let mut c = connect(&b).unwrap();
+        assert_eq!(c.protocol_version(), "2025-11-25");
+        let r = echo(&mut c, "hi").unwrap();
+        let TransportReply::Returned(bytes) = r else {
+            panic!("{r:?}")
+        };
+        assert!(String::from_utf8_lossy(&bytes).contains("hi"));
+        seen.push((
+            c.identity(),
+            c.tools_digest(),
+            bytes,
+            c.listed_tools().to_vec(),
+        ));
+        drop(c);
+        let log = std::fs::read_to_string(&b.log).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert!(
+            lines[0].starts_with("POST initialize sid=- proto=-"),
+            "{log}"
+        );
+        for l in &lines[1..lines.len() - 1] {
+            assert!(
+                l.contains("sid=bridge-") && l.contains("proto=2025-11-25"),
+                "{l}"
+            );
+            assert!(
+                l.ends_with("accept=application/json, text/event-stream"),
+                "{l}"
+            );
+        }
+        assert!(
+            lines.last().unwrap().starts_with("DELETE  sid=bridge-"),
+            "{log}"
+        );
+    }
+    assert_eq!(seen[0].2, seen[1].2);
+    let stdio = McpClient::start(stdio_config(&[])).unwrap();
+    assert_eq!(stdio.listed_tools(), &seen[0].3[..]);
+    assert_ne!(stdio.identity(), seen[0].0);
+}
+
+fn stdio_config(args: &[&str]) -> om_harness_mcp::McpConfig {
+    let path = server_path();
+    let sha = om_harness_mcp::file_sha256(&path).unwrap();
+    let mut c = om_harness_mcp::McpConfig::new(path, sha, std::env::temp_dir());
+    c.args = args.iter().map(|s| s.to_string()).collect();
+    c
+}
+
+/// A notification in the stream before the answer is passed over; a
+/// tool's `isError` is a failed call, as on stdio.
+#[test]
+fn notifications_pass_and_errors_are_failed_calls() {
+    let b = bridge(&["--sse"], &["--mode", "notify"]);
+    let mut c = connect(&b).unwrap();
+    assert!(matches!(
+        echo(&mut c, "x").unwrap(),
+        TransportReply::Returned(_)
+    ));
+    let b = bridge(&[], &["--mode", "is-error"]);
+    let mut c = connect(&b).unwrap();
+    assert!(matches!(
+        echo(&mut c, "x").unwrap(),
+        TransportReply::Failed(_)
+    ));
+}
+
+/// The stdio rules hold in a stream: a response to another id, a second
+/// response, a changed tool list and garbage end the session with words that
+/// name what was seen, and every later call is refused.
+#[test]
+fn stream_faults_end_the_session() {
+    for (mode, words) in [
+        ("wrong-id", "an id that is not the outstanding request"),
+        ("two-responses", "a second response after the answer"),
+        ("list-changed", "tool list changed"),
+        ("garbage", "not an acceptable JSON-RPC message"),
+    ] {
+        let b = bridge(&["--sse"], &["--mode", mode]);
+        let mut c = connect(&b).unwrap();
+        let e = echo(&mut c, "x").unwrap_err().to_string();
+        assert!(e.contains(words), "{mode}: {e}");
+        assert!(e.contains(&b.url), "{mode}: {e}");
+        let again = echo(&mut c, "x").unwrap_err().to_string();
+        assert!(again.contains("has ended and is not restarted"), "{again}");
+    }
+}
+
+/// A server that forgets the session (404 after the id) ends it: no
+/// restart, as on stdio, and the refusal says the session expired.
+#[test]
+fn an_expired_session_is_not_restarted() {
+    let b = bridge(&["--expire-after", "3"], &[]);
+    let mut c = connect(&b).unwrap();
+    // `notifications/initialized` and tools/list were 1 and 2; the first
+    // call is 3.
+    assert!(matches!(
+        echo(&mut c, "a").unwrap(),
+        TransportReply::Returned(_)
+    ));
+    let e = echo(&mut c, "b").unwrap_err().to_string();
+    assert!(
+        e.contains("session expired (404 after a session id)"),
+        "{e}"
+    );
+    assert!(e.contains("status=404"), "{e}");
+}
+
+/// The call's output bound and deadline are the call's: an answer past the
+/// bound is an output overrun, a server that never answers is a timeout.
+#[test]
+fn bound_and_deadline_are_the_calls() {
+    let b = bridge(&[], &["--mode", "big", "--oversize", "200000"]);
+    let mut c = connect(&b).unwrap();
+    assert!(matches!(
+        echo(&mut c, "x").unwrap(),
+        TransportReply::OutputLimit
+    ));
+    let b = bridge(&[], &[]);
+    let mut c = connect(&b).unwrap();
+    let id = c.tool_id_of("sleep").unwrap();
+    let short = CallLimits {
+        wall_millis: 200,
+        max_output_bytes: 1 << 16,
+    };
+    let started = Instant::now();
+    let r = c.call(&id, b"{\"ms\":3000}", &short).unwrap();
+    assert!(matches!(r, TransportReply::TimedOut), "{r:?}");
+    assert!(started.elapsed() < Duration::from_millis(2000));
+}
+
+/// The executor wraps an HTTP client as it does a stdio one, and a URL the
+/// egress rule refuses never reaches the poster.
+#[test]
+fn the_executor_takes_it_and_refused_urls_are_not_asked() {
+    let b = bridge(&[], &[]);
+    let c = connect(&b).unwrap();
+    let tools = c.tools();
+    let ex = ToolExecutor::new(c).unwrap();
+    assert_ne!(
+        om_harness::Executor::identity(&ex),
+        om_harness::ir::harness::Digest32::ZERO
+    );
+    assert_eq!(tools.len(), 7);
+    for bad in [
+        "http://127.0.0.1:9/a/../mcp",
+        "http://127.0.0.1:9/mcp?k=v",
+        "http://127.0.0.1:9/a;b",
+    ] {
+        let e = McpClient::connect_http(
+            McpHttpConfig::new(bad),
+            Box::new(Plain::new("http://127.0.0.1:9")),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains("the MCP server URL is refused"), "{bad}: {e}");
+    }
+}

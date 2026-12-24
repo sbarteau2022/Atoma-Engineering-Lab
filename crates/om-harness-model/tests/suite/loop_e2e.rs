@@ -28,7 +28,7 @@ use om_harness::{
     replay_loop, run_loop, DirStore, Engine, EnginePort, Executor, FaultSite, LoopLog, LoopRun,
     ProcessConfig, ProcessExecutor, ToolExecutor,
 };
-use om_harness_mcp::{file_sha256, mcp_tool_id, McpConfig, McpStdio};
+use om_harness_mcp::{file_sha256, mcp_tool_id, McpClient, McpConfig};
 use om_harness_model::{HttpConfig, HttpModelPort, WallClock};
 
 const ECHO_SCHEMA: &[u8] =
@@ -98,7 +98,7 @@ impl World {
             work.clone(),
         );
         config.startup_millis = 20_000;
-        let mcp = McpStdio::start(config).unwrap();
+        let mcp = McpClient::start(config).unwrap();
         let echo_id = mcp.tool_id_of("echo").unwrap();
         let sleep_id = mcp.tool_id_of("sleep").unwrap();
         let fail_id = mcp.tool_id_of("fail").unwrap();

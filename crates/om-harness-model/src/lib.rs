@@ -65,6 +65,7 @@ pub mod govern;
 pub mod http;
 pub mod kit;
 pub mod kit_trial;
+pub mod mcp_http;
 pub mod memory;
 pub mod port;
 pub mod record_lines;

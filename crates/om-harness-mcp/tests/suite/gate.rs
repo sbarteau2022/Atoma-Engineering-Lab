@@ -12,7 +12,7 @@ use om_harness::ir::harness::{
 use om_harness::{
     Engine, Escalation, Executor, PacketReport, ProcessConfig, ProcessExecutor, ToolExecutor,
 };
-use om_harness_mcp::{mcp_tool_id, McpStdio};
+use om_harness_mcp::{mcp_tool_id, McpClient};
 use std::time::{Duration, Instant};
 
 const EMPTY_SHA: [u8; 32] = [
@@ -561,9 +561,9 @@ fn attach_refuses_a_second_executor_with_an_identity_already_held_and_a_second_p
     let rig_b = Rig::new("honest-b");
     // The same configuration in another directory is another identity; the
     // same configuration in the same directory is the same identity.
-    let same = McpStdio::start(a.rig.config("honest")).unwrap();
+    let same = McpClient::start(a.rig.config("honest")).unwrap();
     let engine = Engine::without_executor()
-        .attach(ToolExecutor::new(McpStdio::start(a.rig.config("honest")).unwrap()).unwrap())
+        .attach(ToolExecutor::new(McpClient::start(a.rig.config("honest")).unwrap()).unwrap())
         .unwrap();
     let text = message(
         engine

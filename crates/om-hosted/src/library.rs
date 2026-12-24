@@ -237,7 +237,7 @@ impl Library {
                 fault: match e.fault {
                     Fault::Unreachable => LibraryFault::Unreachable,
                     Fault::Tls => LibraryFault::TlsRefused,
-                    Fault::BadAnswer => LibraryFault::BadReply,
+                    Fault::BadAnswer | Fault::TooLarge => LibraryFault::BadReply,
                     Fault::NotSent => LibraryFault::NotAsked,
                 },
                 error: e.into(),
