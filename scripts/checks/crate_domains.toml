@@ -1,6 +1,7 @@
 # The four parts of the workspace (ONE_MIND.md §3.3.1), read by crate_map.py, which fails when a crate
-# is in no part or in two, or when a normal dependency goes against `may_use`. Dev-dependencies are
-# free: a test may drive the whole system. A new crate names its part in the change that adds it.
+# is in no part or in two, when a normal or build dependency goes against `may_use`, or when a path
+# crate outside the workspace depends on a workspace crate. Dev-dependencies are free: a test may drive
+# the whole system. A new crate names its part in the change that adds it.
 
 [base]
 about = "What every part shares: errors, the digest, raw words"

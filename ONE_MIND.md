@@ -490,7 +490,7 @@ Not allowed anywhere: files named after a packet or a session (`p2-21.md`, `note
 
 Owner, 2026-12-24: refactor "with not just a parity, but established gain"; smaller crates, cleaner upgrades, faster tests; and, on the crate graph, "there has to be a way to refactor and condense this".
 
-**The parts.** `scripts/checks/crate_domains.toml` puts every crate in one part and says which parts its shipped code may use. At main c826747 (28 crates, 234,177 source lines, 78 normal dependencies, 24 of them on `om-ir`):
+**The parts.** `scripts/checks/crate_domains.toml` puts every crate in one part and says which parts its shipped code may use. At main c826747 (28 crates, 78 dependencies between them in shipped code, 24 of them on `om-ir`). Source lines are every line of `src/**/*.rs`, comments and in-file tests included; `tests/` folders and the C++ engine in `native/rt` are not counted (234,177 in all):
 
 | Part | Crates | Source lines | May use |
 |---|---|---|---|
@@ -499,7 +499,7 @@ Owner, 2026-12-24: refactor "with not just a parity, but established gain"; smal
 | harness | 10 | 107,898 | base |
 | tools | 3 | 16,790 | base, engine, harness |
 
-The engine and the harness have no normal dependency on each other. One dev-dependency crosses (`om-harness-model` on `om-server`, for tests); dev-dependencies are not restricted. `scripts/checks/crate_map.py` refuses a crate in no part or in two, and a normal dependency its part may not have. The gate's scope job runs it, writes the map (inventory, parts, graph, one situation report a crate) to the run summary and keeps the data as the `crate-map` artifact. The map is not committed: a copy would be stale after the next edit.
+The engine and the harness do not depend on each other in shipped code. One dev-dependency crosses (`om-harness-model` on `om-server`, for tests); dev-dependencies are not restricted. `scripts/checks/crate_map.py` refuses a crate in no part or in two, a normal or build dependency its part may not have, and a path crate outside the workspace that depends on a workspace crate (a bridge no part would see). The gate's scope job runs it, writes the map (inventory, parts, graph, one situation report a crate) to the run summary and keeps the data as the `crate-map` artifact. The map is not committed: a copy would be stale after the next edit.
 
 **Gate for every cut.** *Parity:* the tests that exist before the cut pass after it, same count, none ignored or weakened; encodings, digests and recorded texts are byte-identical. *Gain:* the change names one number before it starts (lines behind a crate's edge, crates retested by an edit, test seconds) and reports it before and after. A cut whose number does not improve is reverted and recorded here.
 
@@ -512,20 +512,28 @@ The engine and the harness have no normal dependency on each other. One dev-depe
 | `om-harness-mcp` tests | 45 s | 12 s | 7.1 s, 4.0 s |
 | `om-code` tests | 22 s | 17 s | 21.3 s, 20.6 s |
 
-The two rounds of the kept arm differ by up to 1.8 times, so the claim is only what clears that: `om-drive` and `om-harness-mcp` are faster, and `om-code` and the cold build are not claimed. The whole workspace at opt-level 1 was rejected: its build took 285 s against 109 s in the same comparison. The CI baseline is run 51356053526: 450.7 s of test run time over 186 test binaries, 2,941 tests.
+The two rounds of the kept arm differ by up to 1.8 times, so the claim is only what clears that: `om-drive` and `om-harness-mcp` are faster, and `om-code` and the cold build are not claimed. The whole workspace at opt-level 1 was rejected: its build took 285 s against 109 s in the same comparison.
 
-**Next cuts, in order, each with its number and kill line (written before the work).**
+In CI, the test step of a full run went from 568 s to 244 s (test run time 494.9 s to 167.0 s). Before is run 51356053526 (main 8bf8377: 3,211 passed, 0 failed, 39 ignored); after is run 51494005775 (this change at 9869e1e: 3,240 passed, 0 failed, 40 ignored). They are two commits on two hosted machines, and suites this change cannot affect ran 1.0 to 1.5 times faster in the second, so only what clears that is claimed: `acting_cost` 129.5 s to 17.6 s, `threaded` 45.7 s to 8.2 s, the `om-harness-mcp` suite 43.4 s to 4.0 s. The longest job is still `om-mind`'s, about 20 minutes, and this does not touch it.
+
+*What it cost, found in review and repaired.* From GCC 15, libstdc++ checks its containers' bounds by itself only at -O0, so opt-level 1 switched those checks off in every Rust test that drives the engine. `om-engine-sys/build.rs` now asks for them by name in a debug build (`_GLIBCXX_ASSERTIONS`; `the_engine_build_holds_its_switches_without_this_checkouts_path` holds it). With a one-float overrun planted in `rt_attention_reference.cpp:117`, the parity trace at -O1 comes out byte-identical and exits 0 without the define, and aborts with it (g++ 13.3). `om-drive`'s tests take 40.0 s and 39.2 s with the checks on. The parity trace of the correct engine is the same with and without them.
+
+**Result 2: one hex printer.** `om_ir::digest::hex` replaces 25 places that turned bytes into hex text themselves (37 outside tests before, 13 after, the shared one included). Nine of those left are in five files that open pull requests change (`dispatch.rs`, `shown.rs`, `sitrep.rs`, `reads.rs`, `om-server/src/main.rs`) and follow when those merge; two are the `Display` of a digest type; `om-bench` keeps its own because it does not depend on `om-ir`. Parity: a test holds the shared one to the format macro's rendering of all 256 byte values, and the tests of the 13 crates this change touches or that hold the engine pass (1,970 passed, 0 failed, 28 ignored), none removed or ignored. *Design adjustment:* the 13 one-shot SHA-256 functions that return the 32 bytes stay (four more return hex). Each is one to five lines over the `sha2` crate, and sharing them would give `om-ir`, which has no dependency today, its first one.
+
+**Next cuts, in order, each with its number and kill line (written before the work).** "Retested" is what `scripts/ci/scope.py` selects for an edit: the crate and its direct dependents.
 
 | Cut | Evidence | Number | Kill line |
 |---|---|---|---|
-| `om_harness::ir` to a types crate | 26,606 lines that name nothing else in the crate | lines of `om-harness`; dependents that still need all of it | no dependent can drop `om-harness` and its test time does not fall |
-| `om_harness::coord` to its own crate | 6.4k lines, used only by `om-harness-model` | crates retested by a `coord` edit | the count does not fall |
-| JSON out of `om-harness-mcp` | `om-hosted` uses that crate only for `json` | dependencies of `om-hosted` | the dependency stays |
-| one SHA-256 function, one hex printer | 13 and 26 definitions outside tests; `Digest32` already prints itself as hex | definitions | any digest or printed byte changes |
+| An interface crate out of `om-harness`: `ir`, and with it the ports and shared types its dependents name (`CodePort`, `LibraryPort`, `ToolTransport`, `LoopLog`'s types, `sha256`) | `ir` is 26,606 lines and names nothing else in the crate | crates retested by an `om-harness` edit outside the interface: 7 | the count does not fall |
+| `om_harness::coord` to its own crate | 6,379 lines, used only by `om-harness-model` | crates retested by a `coord` edit: 7 | the count does not fall |
+| `json` out of `om-harness-mcp` to a small crate of its own | 803 lines over `std` alone; `om-hosted` uses `om-harness-mcp` for nothing else | crates retested by an edit to the rest of `om-harness-mcp`: 3 | the count does not fall |
 | `om-server` through `om-drive` | 11 of the 13 other engine crates are direct dependencies | direct dependencies of `om-server` | `om-drive` only re-exports and holds no interface |
 | links of one or two names | 11 links besides those to `om-ir` | links | the name's new home gains more dependents than the link removed |
 
-The first three wait for pull requests 205 and 206, which change the same files.
+The first three wait for pull requests 205 and 206, which change the same files. Two of them changed in review, before any work on them:
+
+- *Moving `ir` alone would gain nothing.* All six dependents of `om-harness` also name something outside `ir` (`om-code` the code port, `om-hosted` the library port, `om-telemetry` `LoopLog`, `om-frontier` `ProcessExecutor`, `om-harness-mcp` the tool transport, `om-harness-model` most of it), so none could drop the crate. The ports have to go with it. `om-frontier` starts processes through `ProcessExecutor`, which is implementation, so it stays a dependent.
+- *`coord` is not free to move yet.* It implements the sealed trait `DeliverableStore` (`ReplayStore`), and its tests call `LoopLog::empty` and `LoopLog::mint`, which are private to the crate. `ReplayStore` moves into `om_harness::store` first, so the seal stays closed, and the tests get their logs without opening those two functions.
 
 ### 3.4 Pillar A: inference and server
 

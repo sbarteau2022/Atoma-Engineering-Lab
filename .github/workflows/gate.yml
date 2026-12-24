@@ -64,12 +64,17 @@ jobs:
       # The crate map: a SITREP per crate and the code graph, generated from the tree (ONE_MIND
       # §3.3.1). Not committed (a copy would be stale after the next edit and would conflict
       # between open pull requests); each run's summary and artifact hold the map of its own tree.
+      - name: crate_map.py tests
+        run: python3 -I -B scripts/checks/tests/test_crate_map.py
+
       - name: Crate map
         run: |
           python3 -I -B scripts/checks/crate_map.py >> "$GITHUB_STEP_SUMMARY"
           python3 -I -B scripts/checks/crate_map.py --json > crate-map.json
 
+      # Every other job needs this one: a failed upload of a report must not stop them.
       - name: Keep the crate map
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: crate-map
