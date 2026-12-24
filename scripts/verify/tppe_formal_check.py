@@ -234,5 +234,53 @@ ideal = math.sqrt(4*math.pi/600)
 s0, s1 = sphere_min_sep(0.0), sphere_min_sep(1/600)
 check("G5", s0 < 0.2*ideal and s1 > 0.5*ideal, f"600 directions on the sphere, least separation / even spacing: one angle only {s0/ideal:.3f}; with height stepped 1/N {s1/ideal:.3f}")
 
+
+# ---- The tension (owner 2026-12-24 12:46Z: "We can redefine and check the tension"): Paper 3 asks for golden
+#      ratios between channels; the clock is 2:1. What does each ratio buy, and can both hold? ----
+TP = 2*math.pi
+def cells(states, q=16):
+    return len({tuple(int(q*((x % TP)/TP)) for x in st) for st in states})
+NST = 40000; WS = 0.05
+# R1. Octaves add resolution, not places. A stack locked 1:2:4:8 lies on one closed curve: the number of
+#     distinguishable states grows like the top harmonic times q, never like q^k.
+oct2 = cells([(n*WS, 2*n*WS) for n in range(NST)])
+oct4 = cells([(n*WS, 2*n*WS, 4*n*WS, 8*n*WS) for n in range(NST)])
+check("R1", oct2 <= 3*16 and oct4 <= 15*16, f"locked octave stack at 16 levels: 2 phases {oct2} states, 4 phases {oct4} states (a full 4-phase grid has {16**4})")
+# R2. A golden ratio between two channels adds a dimension: the pair of slow phases fills the square.
+gold2 = cells([(n*WS, n*WS*PHI) for n in range(NST)])
+check("R2", gold2 == 256, f"two channels with slow rates 1 : phi at 16 levels: {gold2} of 256 states used")
+# R3. Both at once: two 2:1 clocks whose slow rates are 1 : phi. Each keeps its lock; together they never close.
+both = [(n*WS, 2*n*WS, n*WS*PHI, 2*n*WS*PHI) for n in range(NST)]
+nb = cells(both)
+def near_return(states, skip=50):
+    a = states[-1]
+    return min(math.sqrt(sum(wrap(x-y)**2 for x, y in zip(a, b))) for b in states[:-skip])
+r_one = near_return([(n*WS, 2*n*WS) for n in range(NST)]); r_both = near_return(both)
+check("R3", nb > 4*oct4 and r_both > 5*r_one, f"two golden-spaced 2:1 clocks: {nb} states (octave stack of the same size {oct4}); nearest return {r_both:.4f} against {r_one:.5f} for one clock")
+# R4. The 2:1 coupling captures a golden pair unless it is weak. With the coded K = 0.6 a pair started at
+#     rates phi : 1 is pulled to exactly 2 : 1. It stays golden only for K below (2 - phi) * slow rate.
+def mean_ratio(k_scale, n=60000):
+    f = s = 0.0
+    for _ in range(n):
+        psi = f - 2*s
+        f, s = f + PHI*WS - k_scale*Kf*math.sin(psi), s + WS + k_scale*Ks*math.sin(psi)
+    return f/s
+kcrit = (2-PHI)*WS / K
+r_hi, r_lo = mean_ratio(1.0), mean_ratio(0.5*kcrit)
+check("R4", abs(r_hi - 2.0) < 1e-3 and abs(r_lo - PHI) < 0.05, f"golden pair under the 2:1 coupling: at coded strength ratio becomes {r_hi:.4f}; at half the critical strength it stays {r_lo:.4f} (critical K = {kcrit*K:.4f})")
+# R5. A golden pair has no restoring force: a phase error put on it stays. A locked 2:1 pair removes it.
+def err_after(locked_pair, kick=0.3, n=400):
+    f = s = 0.0; g = h = 0.0; g += kick
+    for _ in range(n):
+        if locked_pair:
+            p1, p2 = f - 2*s, g - 2*h
+            f, s = f + 0.1 - Kf*math.sin(p1), s + 0.05 + Ks*math.sin(p1)
+            g, h = g + 0.1 - Kf*math.sin(p2), h + 0.05 + Ks*math.sin(p2)
+        else:
+            f, s, g, h = f + PHI*WS, s + WS, g + PHI*WS, h + WS
+    return abs(wrap((g - 2*h) - (f - 2*s))) if locked_pair else abs(wrap(g - f))
+e_l, e_g = err_after(True), err_after(False)
+check("R5", e_l < 1e-9 and abs(e_g - 0.3) < 1e-9, f"a 0.3 rad error on the fast phase after 400 steps: locked 2:1 pair {e_l:.1e}, uncoupled golden pair {e_g:.3f}")
+
 print(f"\n{len(fails)} failed" if fails else "\nall checks pass")
 sys.exit(1 if fails else 0)

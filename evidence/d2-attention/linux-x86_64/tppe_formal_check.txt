@@ -25,5 +25,10 @@ PASS  G2  golden turn: largest/smallest gap at most 2.6180 at every count to 3,0
 PASS  G3  worst gap ratio: sqrt2-1 3.41, pi-3 293.63, e-2 9.52; golden 2.62
 PASS  G4  sheet distance between consecutive positions: u=0.5 0.937, u=1.0 1.894, u=3.0 5.860, u=5.0 9.859 (tends to 2u - 0.141)
 PASS  G5  600 directions on the sphere, least separation / even spacing: one angle only 0.052; with height stepped 1/N 0.564
+PASS  R1  locked octave stack at 16 levels: 2 phases 32 states, 4 phases 128 states (a full 4-phase grid has 65536)
+PASS  R2  two channels with slow rates 1 : phi at 16 levels: 256 of 256 states used
+PASS  R3  two golden-spaced 2:1 clocks: 1024 states (octave stack of the same size 128); nearest return 0.0583 against 0.00013 for one clock
+PASS  R4  golden pair under the 2:1 coupling: at coded strength ratio becomes 2.0000; at half the critical strength it stays 1.6650 (critical K = 0.0191)
+PASS  R5  a 0.3 rad error on the fast phase after 400 steps: locked 2:1 pair 0.0e+00, uncoupled golden pair 0.300
 
 all checks pass
