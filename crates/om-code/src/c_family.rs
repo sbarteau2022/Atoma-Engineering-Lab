@@ -161,14 +161,14 @@
 //! surface tokens (what it holds has digests of its own).
 
 use crate::bounds;
-use crate::line_of;
-use crate::render::{sha256, PIECE};
-use om_harness::ir::code_graph::{
+use crate::code_graph::{
     AbiItem, AbiRole, ClaimedRef, CodePath, FloorReason, Hole, HoleKind, IncludeForm, Language,
     ModDecl, ParseStatus, PathAttr, Place, Reference, Span, Symbol, SymbolKind, UnitFacts,
     Visibility, ANONYMOUS_NAMESPACE, MAX_ELEMENTS, MAX_SEGMENTS, MAX_SEGMENT_BYTES,
     MAX_SYMBOL_NAME_BYTES, MAX_UNIT_BYTES,
 };
+use crate::line_of;
+use crate::render::{sha256, PIECE};
 use om_ir::digest::Digest32;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
@@ -1429,7 +1429,7 @@ impl<'s> Collector<'s> {
                 span: r.span,
             })
             .collect();
-        references.sort_by(om_harness::ir::code_graph::reference_cmp);
+        references.sort_by(crate::code_graph::reference_cmp);
         let mut abi: Vec<AbiItem> = abi
             .into_iter()
             .map(|(sym, role, name, signature)| AbiItem {

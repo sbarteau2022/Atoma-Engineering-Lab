@@ -322,6 +322,13 @@ tagged! {
         PageResidency = 3,
         /// How far to speculate.
         Speculation = 4,
+        /// Packet GOV (One governor, ONE_MIND.md §8.4.51): reset the agent's
+        /// context or continue, at the plan's context trigger.
+        ContextReset = 5,
+        /// Packet GOV: how many memories the agent loop recalls.
+        RecallCount = 6,
+        /// Packet GOV: nudge a worker or wait, in the coordinator's monitor.
+        Nudge = 7,
     }
 }
 tagged! {
@@ -987,6 +994,13 @@ pub enum PlanAction {
     /// Packet SC-1b. Evict this many pages, the first `count` of the
     /// candidates in the order `rule` names. A page-residency action.
     Evict { rule: VictimRule, count: u32 },
+    /// Packet GOV. Reset the agent's context (`true`) or continue. A loop
+    /// action: shadow only, never acted on ([`acting_lossless`] refuses it).
+    Reset { reset: bool },
+    /// Packet GOV. Recall this many memories. A loop action.
+    Recall { count: u16 },
+    /// Packet GOV. Nudge the worker (`true`) or wait. A loop action.
+    Nudge { nudge: bool },
 }
 
 impl PlanAction {
@@ -996,7 +1010,20 @@ impl PlanAction {
             PlanAction::StepBudget { .. } => DecisionPoint::StepBudget,
             PlanAction::Pages { .. } | PlanAction::Evict { .. } => DecisionPoint::PageResidency,
             PlanAction::Speculate { .. } => DecisionPoint::Speculation,
+            PlanAction::Reset { .. } => DecisionPoint::ContextReset,
+            PlanAction::Recall { .. } => DecisionPoint::RecallCount,
+            PlanAction::Nudge { .. } => DecisionPoint::Nudge,
         }
+    }
+
+    /// Packet GOV: an action of the agent loop, not of the engine. Its
+    /// choices can change a run's output, so it sits outside the lossless
+    /// class and is decided in shadow only (Q12).
+    pub const fn is_loop(&self) -> bool {
+        matches!(
+            self,
+            PlanAction::Reset { .. } | PlanAction::Recall { .. } | PlanAction::Nudge { .. }
+        )
     }
 
     fn check(&self) -> Result<(), OmError> {
@@ -2123,6 +2150,18 @@ impl ReceiptBody {
                             p8(s, rule.tag());
                             p32(s, count);
                         }
+                        PlanAction::Reset { reset } => {
+                            p8(s, 0x06);
+                            p8(s, 0x01 + u8::from(reset));
+                        }
+                        PlanAction::Recall { count } => {
+                            p8(s, 0x07);
+                            p16(s, count);
+                        }
+                        PlanAction::Nudge { nudge } => {
+                            p8(s, 0x08);
+                            p8(s, 0x01 + u8::from(nudge));
+                        }
                     }
                     p64(s, o.cost.expected_tokens);
                     p64(s, o.cost.expected_micros);
@@ -3069,13 +3108,17 @@ impl ScheduleField {
     }
 
     /// The field of a decision point; `None` for speculation, whose options
-    /// are read against the [`ForwardPolicy`] sets instead.
+    /// are read against the [`ForwardPolicy`] sets instead, and for the
+    /// agent loop's points (packet GOV), which are no field of the engine.
     pub const fn of(point: DecisionPoint) -> Option<ScheduleField> {
         match point {
             DecisionPoint::Admission => Some(ScheduleField::Admission),
             DecisionPoint::StepBudget => Some(ScheduleField::StepBudget),
             DecisionPoint::PageResidency => Some(ScheduleField::PageResidency),
-            DecisionPoint::Speculation => None,
+            DecisionPoint::Speculation
+            | DecisionPoint::ContextReset
+            | DecisionPoint::RecallCount
+            | DecisionPoint::Nudge => None,
         }
     }
 
@@ -3120,6 +3163,10 @@ pub enum ActingRefusal {
         backend: Backend,
         hole: LosslessHole,
     },
+    /// Packet GOV: an option of the agent loop. Its choices can change a
+    /// run's output, so it is decided in shadow only until a frozen
+    /// preregistration opens it (Q12).
+    Loop { option: usize },
 }
 
 impl fmt::Display for ActingRefusal {
@@ -3128,6 +3175,10 @@ impl fmt::Display for ActingRefusal {
             ActingRefusal::NoDefault { default, count } => write!(
                 f,
                 "regulator.acting: the default index is past the options (default={default}, count={count})"
+            ),
+            ActingRefusal::Loop { option } => write!(
+                f,
+                "regulator.acting: acting is refused, the option is an agent-loop action, decided in shadow only until a frozen preregistration opens it (option={option}, rule=Q12)"
             ),
             ActingRefusal::Forward { option, refusal } => write!(
                 f,
@@ -3187,6 +3238,9 @@ pub fn acting_lossless(
             PlanAction::Admit { .. } => ScheduleField::Admission,
             PlanAction::StepBudget { .. } => ScheduleField::StepBudget,
             PlanAction::Pages { .. } | PlanAction::Evict { .. } => ScheduleField::PageResidency,
+            PlanAction::Reset { .. } | PlanAction::Recall { .. } | PlanAction::Nudge { .. } => {
+                return Err(ActingRefusal::Loop { option })
+            }
         };
         if option == default {
             continue;
@@ -3270,6 +3324,16 @@ impl<'a> Reader<'a> {
 
     fn u8(&mut self, field: &str) -> Result<u8, OmError> {
         Ok(self.take(1, field)?[0])
+    }
+    /// Packet GOV: a yes/no byte, `0x01` no or `0x02` yes; any other is
+    /// refused.
+    fn flag(&mut self, field: &str) -> Result<bool, OmError> {
+        let at = self.at();
+        match self.u8(field)? {
+            0x01 => Ok(false),
+            0x02 => Ok(true),
+            tag => Err(self.unknown_tag(field, at, tag)),
+        }
     }
     fn u16(&mut self, field: &str) -> Result<u16, OmError> {
         let b = self.take(2, field)?;
@@ -3506,6 +3570,17 @@ impl<'a> Reader<'a> {
                 0x05 if version != RECEIPT_VERSION_V1 => PlanAction::Evict {
                     rule: self.tagged::<VictimRule>("victim rule")?,
                     count: self.u32("count")?,
+                },
+                // Packet GOV: the loop actions. New tags, so no receipt
+                // written before them changes meaning.
+                0x06 if version != RECEIPT_VERSION_V1 => PlanAction::Reset {
+                    reset: self.flag("reset")?,
+                },
+                0x07 if version != RECEIPT_VERSION_V1 => PlanAction::Recall {
+                    count: self.u16("count")?,
+                },
+                0x08 if version != RECEIPT_VERSION_V1 => PlanAction::Nudge {
+                    nudge: self.flag("nudge")?,
                 },
                 tag => return Err(self.unknown_tag("action", at, tag)),
             };

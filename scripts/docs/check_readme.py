@@ -4,7 +4,7 @@
 Checks: the readme-facts counts (ledger rows, frozen preregistrations, crates),
 every ledger row id and PR id the README cites exists in ONE_MIND.md, every
 relative link and backticked crates/ path resolves, every evidence/review file
-named exists, the block markers read by
+named exists, the edge table is the one scripts/docs/edge_table.py generates (packet SYS), the block markers read by
 scripts/docs/readme_block.py are well formed. Provenance: written for the README-condense task; consumer is
 the scheduled docs agent and CI.
 """
@@ -48,5 +48,7 @@ except readme_block.BlockError as e:
 import subprocess
 if subprocess.run([sys.executable, str(root / "scripts/docs/gen_index.py"), "--check"]).returncode:
     bad.append("ONE_MIND.md contents index is stale: run scripts/docs/gen_index.py")
+if subprocess.run([sys.executable, str(root / "scripts/docs/edge_table.py"), "--check"]).returncode:
+    bad.append("README edge table: see the line above (scripts/docs/edge_table.py)")
 print("README OK" if not bad else "\n".join("STALE: " + b for b in bad))
 sys.exit(1 if bad else 0)

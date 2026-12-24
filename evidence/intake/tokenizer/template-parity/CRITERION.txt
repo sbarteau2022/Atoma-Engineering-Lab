@@ -150,3 +150,9 @@ Amendment, 2026-12-19 (packet HAR-LIVE)
   crates/om-transduce/tests/chat_small.rs against texts written out by hand from the rule, not against the reference.
   A reasoning_content field on a message that is not the assistant's, which the Jinja drops without a word, is an
   invalid request.
+
+Amendment, 2026-12-24 (packet GUARD-1; ONE_MIND.md section 3.4.6, written before the code)
+  Text of the request can no longer become an added token. The text of every rendering is still the reference's. The ids are
+  the reference's for the 95 render cases whose text holds no added token as the renderer copies it; the other 28 have the
+  ids of ../content-guard/, and so do the two identity lines of case r05. The set, reference.txt and identities.txt are
+  unchanged.

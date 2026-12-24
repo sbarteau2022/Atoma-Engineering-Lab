@@ -3,8 +3,8 @@
 //!
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
+use om_code::code_graph::{ParseStatus, UnitFacts};
 use om_harness::agent::workspace::file_key;
-use om_harness::ir::code_graph::{ParseStatus, UnitFacts};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -73,8 +73,8 @@ pub fn repo_facts(path: &str, bytes: &[u8]) -> Arc<UnitFacts> {
 
 /// The linked graph of this repository, its files in `git ls-files` order,
 /// linked once per test process.
-pub fn repo_graph(listed: &[String]) -> &'static om_harness::ir::code_link::CodeGraph {
-    static GRAPH: OnceLock<om_harness::ir::code_link::CodeGraph> = OnceLock::new();
+pub fn repo_graph(listed: &[String]) -> &'static om_code::code_link::CodeGraph {
+    static GRAPH: OnceLock<om_code::code_link::CodeGraph> = OnceLock::new();
     GRAPH.get_or_init(|| link_repo(&root(), listed).graph)
 }
 
@@ -107,7 +107,7 @@ pub fn refused(src: &[u8]) -> (u32, String) {
 }
 
 /// The text of a span of `src`.
-pub fn slice(src: &str, s: om_harness::ir::code_graph::Span) -> &str {
+pub fn slice(src: &str, s: om_code::code_graph::Span) -> &str {
     &src[s.start as usize..s.end as usize]
 }
 
@@ -147,9 +147,9 @@ pub fn link_files(files: &[(&str, &str)]) -> Result<om_code::link::Linked, Strin
 
 /// The symbol named `<root>::<qpath>` of kind `kind`: exactly one.
 pub fn sym(
-    g: &om_harness::ir::code_link::CodeGraph,
+    g: &om_code::code_link::CodeGraph,
     name: &str,
-    kind: om_harness::ir::code_graph::SymbolKind,
+    kind: om_code::code_graph::SymbolKind,
 ) -> u32 {
     let found = om_code::seams::find_symbols(g, name, Some(kind));
     assert_eq!(found.len(), 1, "one {kind:?} named {name}, found {found:?}");
@@ -157,7 +157,7 @@ pub fn sym(
 }
 
 /// The path of a graph unit.
-pub fn unit_path(g: &om_harness::ir::code_link::CodeGraph, unit: u32) -> String {
+pub fn unit_path(g: &om_code::code_link::CodeGraph, unit: u32) -> String {
     String::from_utf8_lossy(&g.units[unit as usize].path).into_owned()
 }
 
