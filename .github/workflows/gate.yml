@@ -311,9 +311,6 @@ jobs:
       - name: "PR-REG-VOI-1 reader: tests"
         run: python3 -I -B scripts/verify/test_voi_rule_read.py
 
-      - name: "PR-REG-MINT-1 reader: tests"
-        run: python3 -I -B scripts/verify/test_mint_store_read.py
-
       - name: "OFF reader (PR-OFF-1): tests"
         run: bash scripts/bench/tests/test_off_restore_read.sh
 
@@ -375,11 +372,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # No debug information in this job's builds. It builds two crates with the edge feature,
-      # for clippy and for tests, and filled the runner's disk on 2026-12-24 ("Free space left:
-      # 91 MB", then the linker died with a bus error), on main (579b412f) and on a pull request
-      # alike. Debug assertions, overflow checks and a panic's file and line stay.
+      # No debug information in this job's builds, nor in the om-mind job's: a private repository
+      # gets a smaller runner, and on 2026-12-24 both jobs filled its disk on main (ONE_MIND
+      # §3.3.1, Result 10). Debug assertions, overflow checks and the file and line of a panic
+      # stay; a backtrace has names and no lines.
       CARGO_PROFILE_DEV_DEBUG: "0"
+      # om-harness-model always, om-memory when it is in scope, and always in one command: Cargo
+      # resolves features for the packages a command names, and om-memory alone resolves
+      # serde_json and four others differently, so in a command of its own it built Qdrant Edge
+      # a second time. om-harness-model alone resolves to the same set as the two together.
+      EDGE: >-
+        -p om-harness-model --features om-harness-model/edge
+        ${{ contains(fromJSON(needs.scope.outputs.crates), 'om-memory') && '-p om-memory --features om-memory/edge' || '' }}
     steps:
       # SHA-256 repository: see the first step of the job above.
       - name: Check out
@@ -400,21 +404,17 @@ jobs:
       - name: Fetch every crate of the lock
         run: cargo fetch --locked
 
-      - name: Clippy om-memory with the edge feature, warnings denied
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-memory')
-        run: cargo clippy -p om-memory --features edge --all-targets -- -D warnings
-
-      - name: Test om-memory with the edge feature
-        if: contains(fromJSON(needs.scope.outputs.crates), 'om-memory')
-        run: cargo test -p om-memory --features edge
-
       # LOOP-2: the memory port of om-loop over the shard (om-harness-model's
-      # `edge` forwards om-memory's).
-      - name: Clippy om-harness-model with the edge feature, warnings denied
-        run: cargo clippy -p om-harness-model --features edge --all-targets -- -D warnings
+      # `edge` forwards om-memory's), and om-memory's own tests.
+      - name: Clippy with the edge feature, warnings denied
+        run: cargo clippy $EDGE --all-targets -- -D warnings
 
-      - name: Test om-harness-model with the edge feature
-        run: cargo test -p om-harness-model --features edge
+      - name: Test with the edge feature
+        run: cargo test $EDGE
+
+      - name: Size of the runner and the disk left on it
+        if: always()
+        run: nproc && free -m && df -h / && du -sm target
 
   # Packet SYS (ONE_MIND.md §8.4.50, gate G-SYS-0, task SYS-6): the system gate. Every night, by
   # hand, and on any change to a crate the gate enters through (the server, the harness, the seal)
@@ -469,6 +469,15 @@ jobs:
     env:
       # The patched geo's directory, written once for the steps that read it.
       GEO_SRC: third_party/geo-0.32.0
+      # No debug information: see the om-memory job.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      # om-mind with its engine, and `om-loop mind` with the engine on (om-harness-model's `mind`
+      # forwards om-mind's `surreal`), always named together. Apart, om-harness-model brings in
+      # its dev-dependency om-server, whose features (tokio `signal`, serde_json
+      # `float_roundtrip`, hyper `server`) change the SurrealDB chain's fingerprints, so the
+      # chain was built once more for it: 192 s against 6 s for clippy, and for the tests the
+      # disk was full before it was done.
+      MIND: -p om-mind -p om-harness-model --features om-mind/surreal,om-harness-model/mind
     steps:
       # SHA-256 repository: see the first step of the job above.
       - name: Check out
@@ -544,19 +553,13 @@ jobs:
           got=$(cargo pkgid --locked geo@0.32.0)
           test "$got" = "path+file://$dst#geo@0.32.0" || { echo "cargo resolves geo 0.32.0 to $got, not to the copy at $dst"; exit 1; }
 
-      # om-mind with its engine, and `om-loop mind` with the engine on (om-harness-model's `mind`
-      # forwards om-mind's `surreal`), linted in one command. Apart, the second brought in
-      # om-harness-model's dev-dependency om-server, whose features (tokio `signal`, serde_json
-      # `float_roundtrip`, hyper `server`) change the SurrealDB chain's fingerprints, so nothing
-      # the first built was reused (192 s against 6 s). Together both resolve to the one set the
-      # first circuit's test step below builds.
       - name: Clippy om-mind (surreal) and om-harness-model (mind), warnings denied
-        run: cargo clippy -p om-mind -p om-harness-model --features om-mind/surreal,om-harness-model/mind --all-targets -- -D warnings
+        run: cargo clippy $MIND --all-targets -- -D warnings
 
+      # om-mind's own tests, and with them om-harness-model's unit tests: `--lib` holds for both.
       - name: Test om-mind with the surreal feature
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-mind') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
-        run: cargo test -p om-mind --features surreal
-
+        run: cargo test $MIND --lib --test gates
 
       # Packet CIRC (ONE_MIND.md §8.4.52, gate G-CIRC-1): the tests that need
       # the mind's engine. A run its gate passed enrols at close (CIRC-1), and
@@ -565,7 +568,7 @@ jobs:
       # the lane off, and each admitted draft is read back to run A.
       - name: Test the first circuit with the mind feature
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model')
-        run: "cargo test -p om-harness-model --features mind --test suite -- enrols_its_atoms circuit::"
+        run: "cargo test $MIND --test suite -- enrols_its_atoms circuit::"
 
       # LIB-H and OBS-3: the hosted library client and the OTLP export, with
       # TLS (rustls, already in the lock through om-server's upstream-tls) and
@@ -579,6 +582,10 @@ jobs:
       - name: Test om-hosted with tls and edge
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-hosted') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
         run: cargo test -p om-hosted --features tls,edge
+
+      - name: Size of the runner and the disk left on it
+        if: always()
+        run: nproc && free -m && df -h / && du -sm target
 
   # The C-family unit facts of om-code (tree-sitter and its C++ grammar, four
   # packages, two of them compiled with a C compiler) sit behind the

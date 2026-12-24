@@ -1,1 +1,0 @@
-| 2026-12-24 | The CI job "om-memory with the edge feature" builds without debug information (`CARGO_PROFILE_DEV_DEBUG=0`). | It filled the runner disk (91 MB left) and the linker died, on main at 579b412f and on PR 218. No test or check changed. |

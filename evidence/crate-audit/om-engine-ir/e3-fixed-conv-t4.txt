@@ -1,0 +1,30 @@
+GPU 0: Tesla T4 (UUID: GPU-c3e3144a-012f-6a6b-6953-626000883a47)
+GPU 1: Tesla T4 (UUID: GPU-7bafb24f-b3aa-9adb-14ea-9f2ce8944d8c)
+
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 10 files:  10%|█         | 1/10 [00:00<00:01,  6.87it/s]Fetching 10 files:  80%|████████  | 8/10 [00:00<00:00, 31.28it/s]Fetching 10 files: 100%|██████████| 10/10 [00:09<00:00,  1.11it/s]
+mlx 0.32.5 Device(gpu, 0)
+largest gap between the two forms, one row: 0.4688 (logits up to 25.5)
+
+arm    width  rows differing in any bit from the row alone  steps that differ  largest gap
+stock      1  0 of 1   0 of 100   0
+stock      2  1 of 2   97 of 200   0.3203
+stock      4  1 of 4   97 of 400   0.3203
+stock      8  8 of 8   800 of 800   0.375
+fixed      1  0 of 1   0 of 100   0
+fixed      2  0 of 2   0 of 200   0
+fixed      4  0 of 4   0 of 400   0
+fixed      8  8 of 8   800 of 800   0.582
+
+width  stock ms  fixed ms  fixed over stock (each round)
+    1  17.173  17.979  1.047  (1.010 1.047 1.046 1.047 1.046)
+    2  25.215  24.794  0.983  (0.978 0.993 0.979 0.983 0.989)
+    4  44.841  43.442  0.969  (0.964 0.970 0.962 0.971 0.973)
+    8  628.742  625.461  0.995  (0.994 0.996 0.992 0.996 0.994)
+DONE
+/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\|'
+  cells[i][c] = re.sub('\\\\\|', '|', cell)
+/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\_'
+  text = re.sub(r'_', '\_', text) # Escape underscores in display text
+[NbConvertApp] Converting notebook __script__.ipynb to html
+[NbConvertApp] Writing 300465 bytes to __results__.html
