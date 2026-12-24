@@ -150,7 +150,7 @@
 //!             min_items:u32  max_items:u32 (1 ..= 4096, min_items <= max_items)
 //!           | 0x08 object count:u32 (<= 32) param13* (strictly ascending by name)
 //!           | 0x09 unchecked_object
-//!             (arrays and objects nest at most 4 deep below a parameter)
+//!             (arrays and objects nest at most 5 deep below a parameter)
 //! value     = the five above
 //!           | 0x06 number text:bytes (1 ..= 1 MiB, JSON number grammar; the edge writes an i64 as 0x02)
 //!           | 0x07 list count:u32 value*  | 0x08 map count:u32 (name:bytes value)* (strictly ascending)
@@ -234,6 +234,24 @@
 //!               model_end:(0x01 none | 0x02 reads the run control)  coord
 //! ```
 //!
+//! Version 20 (packet KIT-3, owner's rule 2026-12-24, ONE_MIND.md section
+//! 8.4.43) is a plan whose calls are typed ([`RunPolicy::typed_calls`]). A
+//! call that names no tool, whose arguments are not one strict JSON object,
+//! that misses its tool's declared types, or that ends a truncated reply is
+//! no call: it is refused, not run and not counted, the assistant message
+//! the history keeps does not hold it, and one `untyped` notice after the
+//! results says what did not fit. Only such a plan declares a work tool
+//! ([`ToolTarget::Work`]), whose argument is a typed
+//! [`WorkPlan`]. The coordination policy is an option here, so a version 20
+//! plan is any earlier plan with typed calls.
+//!
+//! ```text
+//! tail20      = typed_tail  later  pin_rule  library:(0x01 none | 0x02 library)
+//!               session_end:(0x01 finish | 0x02 at the source)
+//!               model_end:(0x01 none | 0x02 reads the run control)
+//!               coordination:(0x01 none | 0x02 coord)
+//! ```
+//!
 //! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
@@ -246,6 +264,7 @@ use crate::ir::harness::{
     CapabilitySet, Digest32, Dispatch, Ended, GrantUse, Reader, RefusalKind, ToolId,
     MAX_CAPABILITIES, MAX_WALL_MILLIS,
 };
+use crate::ir::work_plan::{WorkForm, WorkPlan};
 use om_ir::text::SpanKind;
 use om_ir::OmError;
 use std::fmt;
@@ -378,6 +397,12 @@ pub const LOOP_PLAN_VERSION_WALL_END: u16 = 18;
 /// or answer notice, a `Proposed` call, a redesign refusal or a `Halted`
 /// close.
 pub const LOOP_PLAN_VERSION_COORD: u16 = 19;
+/// The loop plan encoding version of a plan whose calls are typed
+/// ([`RunPolicy::typed_calls`], packet KIT-3): version 19's layout with the
+/// coordination policy as an option (`0x01` none, `0x02` the `coord`
+/// production). Every plan that declares a work tool ([`ToolTarget::Work`])
+/// is one; a plan without the policy keeps its version 1 to 19 bytes.
+pub const LOOP_PLAN_VERSION_TYPED_CALLS: u16 = 20;
 /// The session end byte of a version 19 plan that declares a finish tool.
 const SESSION_END_FINISH: u8 = 0x01;
 /// The model end byte of a version 19 plan that does not read the run
@@ -426,7 +451,7 @@ pub const MAX_ARRAY_ITEMS: u32 = 4096;
 /// Most arrays and objects on the way from a parameter to a value it
 /// declares (packet HAR-OFFER): `points` of type array of object of number
 /// nests 2. An unchecked object counts as one.
-pub const MAX_PARAM_NESTING: usize = 4;
+pub const MAX_PARAM_NESTING: usize = 5;
 /// Deepest nesting of a list or map argument value a reply or a default may
 /// carry: the edge's JSON reader's own bound (`om_json`).
 pub const MAX_VALUE_DEPTH: usize = 64;
@@ -936,6 +961,11 @@ pub enum ToolTarget {
     /// coordination policy declares exactly one; a plan without one
     /// declares none.
     Propose,
+    /// A call that is a typed work plan, or runs one (packet KIT-3). Its
+    /// executor is named by a capability, as [`ToolTarget::Tool`]'s is, and
+    /// is handed the canonical bytes [`WorkForm::call_bytes`] gives, never
+    /// the call's JSON.
+    Work { tool: ToolId, form: WorkForm },
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -1691,6 +1721,14 @@ pub struct CoordPolicy {
 /// plan that asks nothing has the encoding and the digest it had before.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunPolicy {
+    /// A call that does not pass its type is not a call (packet KIT-3): a
+    /// name the plan does not declare, arguments that are not one strict
+    /// JSON object, or arguments that do not match the tool's types. It is
+    /// never run and never counted, the history sent back to the model does
+    /// not hold it, and the model is told what did not fit and that nothing
+    /// ran ([`NoticeRole::Untyped`]). A reply with no typed call is an idle
+    /// turn. The log keeps the refusal, and the store the reply, for replay.
+    pub typed_calls: bool,
     /// Read the run control after each model attempt and after each tool
     /// returns, and record the server's request id when the model port has
     /// one ([`InputPoint::AfterModel`], [`InputPoint::AfterTool`],
@@ -1742,7 +1780,8 @@ pub struct RunPolicy {
 impl RunPolicy {
     /// True when the policy asks nothing.
     pub fn is_empty(&self) -> bool {
-        !self.hooks
+        !self.typed_calls
+            && !self.hooks
             && self.phases.is_none()
             && self.attempts.is_none()
             && self.memory.is_none()
@@ -1874,6 +1913,7 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.typed_calls => LOOP_PLAN_VERSION_TYPED_CALLS,
             _ if p.policy.coord.is_some() => LOOP_PLAN_VERSION_COORD,
             _ if wall_end => LOOP_PLAN_VERSION_WALL_END,
             _ if no_finish => LOOP_PLAN_VERSION_NO_FINISH,
@@ -1943,10 +1983,10 @@ impl LoopPlan {
             put_typed_tail(&mut out, p);
             return out;
         }
-        if let (LOOP_PLAN_VERSION_COORD, Some(coord)) = (version, &p.policy.coord) {
+        if version == LOOP_PLAN_VERSION_COORD || version == LOOP_PLAN_VERSION_TYPED_CALLS {
             // Packet COORD-1: version 18's layout with the session end and
             // the model end each written either way, then the coordination
-            // policy.
+            // policy; packet KIT-3: that policy as an option.
             put_typed_tail(&mut out, p);
             put_later(&mut out, &p.policy);
             put_u8(
@@ -1980,7 +2020,12 @@ impl LoopPlan {
                     MODEL_END_NONE
                 },
             );
-            put_coord(&mut out, coord);
+            if version == LOOP_PLAN_VERSION_TYPED_CALLS {
+                put_u8(&mut out, 0x01 + u8::from(p.policy.coord.is_some()));
+            }
+            if let Some(coord) = &p.policy.coord {
+                put_coord(&mut out, coord);
+            }
             return out;
         }
         if version == LOOP_PLAN_VERSION_NO_FINISH || version == LOOP_PLAN_VERSION_WALL_END {
@@ -2232,10 +2277,11 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
-            LOOP_PLAN_VERSION_COORD => {
+            LOOP_PLAN_VERSION_COORD | LOOP_PLAN_VERSION_TYPED_CALLS => {
                 // Packet COORD-1: version 18's layout with the session end
                 // and the model end each as written, then the coordination
-                // policy. The version is the coordination policy.
+                // policy. The version is the coordination policy. Packet
+                // KIT-3: version 20 has it as an option.
                 let read = read_typed_tail(&mut r, &mut policy)?;
                 let at = r.at();
                 let later = read_later(&mut r)?;
@@ -2259,7 +2305,7 @@ impl LoopPlan {
                         None => {
                             return Err(r.refuse_at(
                                 at,
-                                "a version 19 plan whose resets pin symbols and that has no graph policy",
+                                &format!("a version {version} plan whose resets pin symbols and that has no graph policy"),
                                 "graph=none",
                             ))
                         }
@@ -2280,7 +2326,7 @@ impl LoopPlan {
                         None => {
                             return Err(r.refuse_at(
                                 at,
-                                "a version 19 plan whose session ends at the turn source and that has no turn policy",
+                                &format!("a version {version} plan whose session ends at the turn source and that has no turn policy"),
                                 "turns=none",
                             ))
                         }
@@ -2295,14 +2341,27 @@ impl LoopPlan {
                         None => {
                             return Err(r.refuse_at(
                                 at,
-                                "a version 19 plan whose model end reads the run control and that has no live policy",
+                                &format!("a version {version} plan whose model end reads the run control and that has no live policy"),
                                 "live=none",
                             ))
                         }
                     },
                     other => return Err(r.unknown_tag("model end", at, other)),
                 }
-                policy.coord = Some(read_coord(&mut r)?);
+                policy.typed_calls = version == LOOP_PLAN_VERSION_TYPED_CALLS;
+                let coord = if version == LOOP_PLAN_VERSION_COORD {
+                    true
+                } else {
+                    let (at, tag) = r.tag("plan coordination")?;
+                    match tag {
+                        0x01 => false,
+                        0x02 => true,
+                        other => return Err(r.unknown_tag("plan coordination", at, other)),
+                    }
+                };
+                if coord {
+                    policy.coord = Some(read_coord(&mut r)?);
+                }
                 read
             }
             LOOP_PLAN_VERSION_NO_FINISH | LOOP_PLAN_VERSION_WALL_END => {
@@ -3193,6 +3252,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         other => return Err(r.unknown_tag("memory", at, other)),
     };
     Ok(RunPolicy {
+        typed_calls: false,
         hooks,
         phases,
         attempts,
@@ -3243,12 +3303,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_NO_FINISH
         && found != LOOP_PLAN_VERSION_WALL_END
         && found != LOOP_PLAN_VERSION_COORD
+        && found != LOOP_PLAN_VERSION_TYPED_CALLS
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS}"
             ),
         ));
     }
@@ -3472,7 +3533,7 @@ fn check_type(tool: usize, ty: &ParamType, path: &[u8], nesting: usize) -> Resul
 fn nested(tool: usize, path: &[u8], nesting: usize) -> Result<(), Broken> {
     if nesting >= MAX_PARAM_NESTING {
         return Err(broken(
-            "parameters nest arrays and objects deeper than 4",
+            "parameters nest arrays and objects deeper than 5",
             format!("tool={tool}, path={}", shown(path)),
         ));
     }
@@ -3737,6 +3798,20 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
             }
         }
         ToolTarget::Tool(_) => {}
+        ToolTarget::Work { form, .. } => {
+            let ok = match form {
+                WorkForm::Sent => WorkPlan::takes(&tool.offer.params),
+                WorkForm::Kit(_) => tool.offer.params.iter().all(|p| {
+                    p.required && matches!(p.ty, ParamType::Str { .. } | ParamType::StrEnum { .. })
+                }),
+            };
+            if !ok {
+                return Err(broken(
+                    "a work tool takes a work plan's own parameters, or, for a tool of the kit, required texts only",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::Recall => {
             let int_named = |p: &ParamDecl, name: &[u8]| {
                 p.name == name && matches!(p.ty, ParamType::Int { .. }) && p.required
@@ -3946,6 +4021,13 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
     check_library(&p.policy, library_query)?;
     check_live(&p.policy)?;
     check_coord(p, propose)?;
+    let work = |t: &ToolDecl| matches!(t.target, ToolTarget::Work { .. });
+    if !p.policy.typed_calls && p.tools.iter().any(work) {
+        return Err(broken(
+            "a plan that declares a work tool has typed calls",
+            "typed_calls=false",
+        ));
+    }
     if let Some(v) = &p.verifier {
         if !valid_name(&v.name) {
             return Err(broken(
@@ -5049,6 +5131,11 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl, typed: bool) {
         ToolTarget::SeamWalk => put_u8(out, 0x0f),
         ToolTarget::LibraryQuery => put_u8(out, 0x10),
         ToolTarget::Propose => put_u8(out, 0x11),
+        ToolTarget::Work { tool, form } => {
+            put_u8(out, 0x12);
+            put_u8(out, form.tag());
+            put_tool(out, tool);
+        }
     }
 }
 
@@ -5096,7 +5183,7 @@ fn read_type(r: &mut Reader<'_>, typed: bool, nesting: usize) -> Result<ParamTyp
     if (0x07..=0x09).contains(&tag) && nesting >= MAX_PARAM_NESTING {
         return Err(r.refuse_at(
             at,
-            "parameters nest arrays and objects deeper than 4",
+            "parameters nest arrays and objects deeper than 5",
             format!("nesting={nesting}"),
         ));
     }
@@ -5264,6 +5351,15 @@ fn read_tool_decl(r: &mut Reader<'_>, typed: bool) -> Result<ToolDecl, OmError> 
         0x0f => ToolTarget::SeamWalk,
         0x10 => ToolTarget::LibraryQuery,
         0x11 => ToolTarget::Propose,
+        0x12 => {
+            let (at, tag) = r.tag("work tool form")?;
+            let form =
+                WorkForm::from_tag(tag).ok_or_else(|| r.unknown_tag("work tool form", at, tag))?;
+            ToolTarget::Work {
+                tool: read_tool(r)?,
+                form,
+            }
+        }
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -5348,6 +5444,9 @@ pub enum NoticeRole {
     /// The amend text of the answer to the proposal of redesign `n`
     /// (packet COORD-1).
     Answer(u32),
+    /// What did not typecheck in the last reply (packet KIT-3), under a
+    /// policy of typed calls only.
+    Untyped,
 }
 
 /// A call as it appears in the history: what the endpoint produced, verbatim
@@ -5446,6 +5545,7 @@ fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
             put_u8(out, 0x0d);
             out.extend_from_slice(&n.to_le_bytes());
         }
+        NoticeRole::Untyped => put_u8(out, 0x0e),
     }
 }
 
@@ -5491,6 +5591,7 @@ fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
             "redesign number",
             "an answer notice names redesign 0",
         )?),
+        0x0e => NoticeRole::Untyped,
         other => return Err(r.unknown_tag("notice role", at, other)),
     })
 }
@@ -5826,6 +5927,16 @@ pub enum ArgFault {
     NotObject,
     /// A member name appears twice.
     DuplicateName,
+}
+
+impl ArgFault {
+    pub fn says(self) -> &'static str {
+        match self {
+            ArgFault::NotJson => "the arguments are not one strict JSON document",
+            ArgFault::NotObject => "the arguments are JSON but not an object",
+            ArgFault::DuplicateName => "the arguments name one member twice",
+        }
+    }
 }
 
 /// A value the edge could not state as a scalar. It is carried so a schema
@@ -6678,6 +6789,23 @@ pub enum Disposition {
     /// bus message's encoding, in the store, and the [`EntryKind::Outbox`]
     /// entry that names it follows the turn receipt.
     Proposed { number: u32, message: Digest32 },
+}
+
+impl Disposition {
+    /// Whether the call did not pass its type, so that under
+    /// [`RunPolicy::typed_calls`] the model has neither the call nor a result
+    /// of it.
+    pub fn is_untyped(&self) -> bool {
+        matches!(
+            self,
+            Disposition::Refused(
+                CallRefusal::UnknownTool
+                    | CallRefusal::ArgsMalformed(_)
+                    | CallRefusal::Schema { .. }
+                    | CallRefusal::ReplyTruncated
+            )
+        )
+    }
 }
 
 /// Why a library query gave no usable answer (packet LIB-PORT).
@@ -9863,7 +9991,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 20;
+        bytes[12] = 21;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -11661,6 +11789,7 @@ mod tests {
             name: b"engineering_verify".to_vec(),
         });
         p.policy = RunPolicy {
+            typed_calls: false,
             hooks: true,
             phases: Some(PhasePolicy {
                 build_tools: vec![b"plain".to_vec(), b"run".to_vec()],
@@ -13574,9 +13703,9 @@ mod tests {
                     *items_description = vec![0xc3];
                 }
             }),
-            ("nest arrays and objects deeper than 4", |ps| {
+            ("nest arrays and objects deeper than 5", |ps| {
                 let mut ty = ParamType::UncheckedObject;
-                for _ in 0..4 {
+                for _ in 0..MAX_PARAM_NESTING {
                     ty = ParamType::Array {
                         items: Box::new(ty),
                         items_description: Vec::new(),
@@ -14407,11 +14536,11 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        // (Packet COORD-1 made 19 a known version, so the unknown one is 20.)
-        let mut twenty = bytes.clone();
-        twenty[12] = 20;
-        let e = message(LoopPlan::decode(&twenty).unwrap_err());
-        assert!(e.contains("version=20") && e.contains(",16,17"), "{e}");
+        // (Packet KIT-3 made 20 a known version, so the unknown one is 21.)
+        let mut unknown = bytes.clone();
+        unknown[12] = 21;
+        let e = message(LoopPlan::decode(&unknown).unwrap_err());
+        assert!(e.contains("version=21") && e.contains(",16,17"), "{e}");
     }
 
     /// A plan with no finish tool and a live policy: version 17, or version
@@ -14582,12 +14711,12 @@ mod tests {
         }
         // A version this build does not know is refused naming 18 among
         // the ones it does.
-        // (Packet COORD-1 made 19 a known version, so the unknown one is 20.)
-        let mut twenty = bytes.clone();
-        twenty[12] = 20;
-        let e = message(LoopPlan::decode(&twenty).unwrap_err());
+        // (Packet KIT-3 made 20 a known version, so the unknown one is 21.)
+        let mut unknown = bytes.clone();
+        unknown[12] = 21;
+        let e = message(LoopPlan::decode(&unknown).unwrap_err());
         assert!(
-            e.contains("version=20") && e.contains(",16,17,18,19"),
+            e.contains("version=21") && e.contains(",16,17,18,19,20"),
             "{e}"
         );
     }
@@ -15023,6 +15152,43 @@ mod tests {
                 "edit {i}"
             );
         }
+    }
+
+    /// Packet KIT-3: any plan whose calls are typed is version 20, with or
+    /// without a coordination policy; it round trips and resists damage, and
+    /// without the field it is the plan it was, byte for byte.
+    #[test]
+    fn a_plan_with_typed_calls_is_version_20_and_round_trips() {
+        for (name, base) in [
+            ("parts", parts()),
+            ("policy", policy_parts()),
+            ("library", with_library(parts())),
+            ("wall_end", wall_end_parts(true)),
+            ("no_finish", wall_end_parts(false)),
+            ("coord", with_coord(wall_end_parts(true))),
+        ] {
+            let mut p = base.clone();
+            p.policy.typed_calls = true;
+            let plan = LoopPlan::new(p).unwrap();
+            let bytes = plan.encode();
+            assert_eq!(&bytes[12..14], &[20, 0], "{name}");
+            let back = LoopPlan::decode(&bytes).unwrap();
+            assert_eq!(back, plan, "{name}");
+            assert_eq!(back.encode(), bytes, "{name}");
+            let mut untyped = back.parts().clone();
+            untyped.policy.typed_calls = false;
+            assert_eq!(untyped, base, "{name}");
+            assert_ne!(LoopPlan::new(base).unwrap().encode()[12], 20, "{name}");
+        }
+        let p = RunPolicy {
+            typed_calls: true,
+            ..Default::default()
+        };
+        assert!(!p.is_empty());
+        let mut p = with_coord(parts());
+        p.policy.typed_calls = true;
+        let bytes = LoopPlan::new(p).unwrap().encode();
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
     }
 
     /// Plans without a coordination policy keep the bytes of the build

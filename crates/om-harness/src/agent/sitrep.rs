@@ -1219,7 +1219,16 @@ fn command_bytes(
                 argv,
             }
         }
-        (ToolTarget::Tool(tool), Dispatch::Tool { tool: sent, .. }) => {
+        (
+            ToolTarget::Tool(tool) | ToolTarget::Work { tool, .. },
+            Dispatch::Tool { tool: sent, .. },
+        ) => {
+            let forward = match &decl.target {
+                ToolTarget::Work { form, .. } => &form
+                    .call_bytes(values)
+                    .map_err(|e| place(&format!("a work call that ran is not one: {e}")))?,
+                _ => forward,
+            };
             if tool != sent {
                 return Err(place(
                     "the tool the receipt dispatched is not the tool the plan declares under this name",
@@ -1910,6 +1919,7 @@ fn check_coord_call<S: DeliverableStore + ?Sized>(
                 | ToolTarget::Yield
                 | ToolTarget::Process(_)
                 | ToolTarget::Tool(_)
+                | ToolTarget::Work { .. }
                 | ToolTarget::MemoryCommit
         )
     });
@@ -3178,6 +3188,26 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                                 reply.calls.len()
                             ),
                         ));
+                    }
+                }
+                // Packet KIT-3: under typed calls, the calls refused for their
+                // type are the ones that do not pass it (a summary turn's
+                // calls are all skipped).
+                if let (Some(reply), true, TurnShape::Normal) =
+                    (&reply, parts.policy.typed_calls, t.shape)
+                {
+                    let due = super::shown::misfits(plan, reply);
+                    for (i, (record, due)) in t.calls.iter().zip(due).enumerate() {
+                        let held = &record.disposition;
+                        let due = due.map(|(why, _)| Disposition::Refused(why));
+                        if held.is_untyped() != due.is_some()
+                            || due.as_ref().is_some_and(|due| due != held)
+                        {
+                            return Err(refuse(
+                                "a call's record does not say what its type says of it",
+                                format!("entry={}, call={i}, due={due:?}", at.seq),
+                            ));
+                        }
                     }
                 }
                 for (i, record) in t.calls.iter().enumerate() {
