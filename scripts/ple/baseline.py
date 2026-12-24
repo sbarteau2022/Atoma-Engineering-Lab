@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""One dev task, several harnesses, the same constraints (PLE-2).
+
+    MODEL_API_KEY=... HF_TOKEN=... python3 scripts/ple/baseline.py \\
+        --kit ../ple --out runs/baseline --model Beam-1.0-501B-A23B \\
+        --base-url https://api.reflection.ai/openai/v1
+
+Runs, side by side and each in a fresh container of the task's image:
+
+    rust-solo   om-ple with no subagents
+    rust-team   om-ple whose lead may run three subagents at once
+    google      the kit's own reference harness, sample_submissions/custom-openai
+
+Every one meets the same evaluator (crates/om-ple/examples/one_task.rs), the
+same model, reasoning effort, output limit, time limit and container, and is
+then scored by the task's own grader (tests/test.sh) with no network. Only
+tasks graded by code ("grading: checks") can be run: no judge is called.
+
+What it is not: a leaderboard number. Google's runs give a task 6 hours and go
+through Harbor and an egress proxy; this gives --minutes, and calls the model
+from this machine. One run of one task orders nothing.
+
+The dataset may be used with a model API that does not train on its inputs,
+and may not be posted anywhere (its card, read 2026-12-22): keep --out out of
+git. Keys come from the environment only; behind a proxy that puts the key in,
+any placeholder will do.
+
+Provenance: written in this repository (packet PLE-2, 2026-12-22).
+"""
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.request
+
+LAB = pathlib.Path(__file__).resolve().parents[2]
+DATASET = "google/physical-engineerings-last-exam"
+CA = os.environ.get("SSL_CERT_FILE", "")
+
+
+def sh(*argv, **kw):
+    return subprocess.run([str(a) for a in argv], check=True, **kw)
+
+
+def fetch(task, cache):
+    """The task's folder of the gated dataset."""
+    folder = cache / "tasks" / task
+    if not (folder / "task.toml").is_file():
+        env = {**os.environ, "HF_HUB_DISABLE_XET": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
+        sh("uvx", "--from", "huggingface_hub", "hf", "download", DATASET, "--repo-type",
+           "dataset", "--include", f"tasks/{task}/*", "--local-dir", cache, env=env)
+    return folder
+
+
+def image(task, folder, scratch):
+    """The task's image. Its grader's image has the same packages, so one does
+    for both. Where the Debian mirror is out of reach the four small programs
+    it would add are left out, for every harness alike, and that is said."""
+    ctx = scratch / "image"
+    shutil.copytree(folder / "environment", ctx, dirs_exist_ok=True)
+    text = (ctx / "Dockerfile").read_text()
+    text, bases = re.subn(r"FROM python:3\.12-slim\b", "FROM python:3.12", text)
+    text, apts = re.subn(
+        r"RUN apt-get update.*?(?<!\\)\n",
+        "RUN (apt-get update && apt-get install -y --no-install-recommends jq poppler-utils zip)"
+        " || echo WITHOUT jq, pdftotext and zip\n",
+        text, count=1, flags=re.S)
+    if bases != 1 or apts != 1:
+        sys.exit(f"{task}: its Dockerfile is not one this script knows how to build")
+    proxy = os.environ.get("HTTPS_PROXY", "")
+    if CA:
+        shutil.copy(CA, ctx / "ca.pem")
+        text = text.replace("FROM python:3.12\n", "FROM python:3.12\nCOPY ca.pem /tmp/ca.pem\n", 1)
+        text = text.replace("RUN python -m pip install", "RUN python -m pip install --cert /tmp/ca.pem", 1)
+    (ctx / "Dockerfile").write_text(text)
+    tag = f"ple-{task}"
+    args = [x for k in ("HTTPS_PROXY", "https_proxy") if proxy for x in ("--build-arg", f"{k}={proxy}")]
+    sh("docker", "build", "--network", "host", *args, "-t", tag, ctx)
+    return tag
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_for(port, server, log):
+    for _ in range(300):
+        if server.poll() is not None:
+            break
+        try:
+            socket.create_connection(("127.0.0.1", port), 1).close()
+            return
+        except OSError:
+            time.sleep(0.2)
+    sys.exit(f"a harness did not start; see {log}")
+
+
+def ask_model(base, model):
+    """One small call, so a wrong name or key shows before the clock runs."""
+    body = {"model": model, "stream": False, "max_completion_tokens": 2000,
+            "messages": [{"role": "user", "content": "Reply with the word ready."}]}
+    req = urllib.request.Request(
+        base.rstrip("/") + "/chat/completions", json.dumps(body).encode(),
+        {"Content-Type": "application/json", "User-Agent": "om-ple",
+         "Authorization": "Bearer " + os.environ["MODEL_API_KEY"]})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            print("model:", json.load(r)["choices"][0]["message"].get("content"), flush=True)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"the model endpoint refused a small call: {e.code} {e.read()[:500]!r}")
+
+
+def grade(tag, folder, container, artifact, out):
+    """Runs the task's grader on what the container holds at `artifact`."""
+    held = out / "submission"
+    held.mkdir()
+    got = subprocess.run(["docker", "cp", f"{container}:{artifact}", held / "file"],
+                         capture_output=True, check=False).returncode == 0
+    judge = f"{container}-grade"
+    sh("docker", "create", "--name", judge, "--network", "none", "--cpus", "4", "--memory", "8g",
+       tag, "bash", "/tests/test.sh", stdout=subprocess.DEVNULL)
+    try:
+        logs = out / "verifier"
+        logs.mkdir()
+        sh("docker", "cp", folder / "tests", f"{judge}:/tests")
+        # `docker cp SRC/. DST` makes the last directory of DST.
+        empty = out / "logs" / "verifier"
+        empty.mkdir(parents=True)
+        sh("docker", "cp", out / "logs", f"{judge}:/logs")
+        if got:
+            sh("docker", "cp", held / "file", f"{judge}:{artifact}")
+        with open(out / "grader.log", "wb") as f:
+            subprocess.run(["docker", "start", "-a", judge], stdout=f, stderr=f, check=False, timeout=4800)
+        sh("docker", "cp", f"{judge}:/logs/verifier/.", logs)
+    finally:
+        subprocess.run(["docker", "rm", "-f", judge], stdout=subprocess.DEVNULL, check=False)
+    if (logs / "GRADER_FAILED.txt").exists():
+        return got, None
+    reward = logs / "reward.txt"
+    return got, float(reward.read_text()) if reward.exists() else None
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--kit", type=pathlib.Path, required=True, help="a clone of google-research/ple")
+    ap.add_argument("--out", type=pathlib.Path, required=True, help="a new folder, outside git")
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--base-url", required=True)
+    ap.add_argument("--task", default="wind-diaphragm-shear")
+    ap.add_argument("--minutes", type=int, default=45)
+    ap.add_argument("--effort", default="high")
+    ap.add_argument("--arms", default="rust-solo,rust-team,google")
+    a = ap.parse_args()
+    if not os.environ.get("MODEL_API_KEY"):
+        sys.exit("MODEL_API_KEY is not set (behind a proxy that puts the key in, any placeholder)")
+    out = a.out.resolve()
+    out.mkdir(parents=True)
+    arms = a.arms.split(",")
+
+    target = LAB / "target" / "release"
+    sh("cargo", "build", "--release", "--locked", "-p", "om-ple", "--bins", "--examples", cwd=LAB)
+    sample = a.kit.resolve() / "sample_submissions" / "custom-openai"
+    venv = out / "venv"
+    if "google" in arms:
+        sh("uv", "venv", "-q", "--python", "3.12", venv)
+        sh("uv", "pip", "install", "-q", "--python", venv / "bin" / "python", "-r", sample / "requirements.txt")
+    ask_model(a.base_url, a.model)
+
+    folder = fetch(a.task, out.parent / "dataset")
+    toml = tomllib.loads((folder / "task.toml").read_text())
+    if toml["metadata"]["grading"] != "checks":
+        sys.exit(f"{a.task} needs an LLM judge, which this script does not call")
+    [artifact] = toml["artifacts"]
+    workdir = toml["environment"]["workdir"]
+    tag = image(a.task, folder, out)
+
+    ours = [target / "om-ple"]
+    commands = {"rust-solo": (ours, "0"), "rust-team": (ours, "3"),
+                "google": ([venv / "bin" / "python", sample / "serve.py"], "0")}
+    running, servers = {}, []
+    try:
+        for arm in arms:
+            argv, subagents = commands[arm]
+            d = out / arm
+            d.mkdir()
+            port, name = free_port(), f"ple-{out.name}-{arm}"
+            env = {**os.environ, "PORT": str(port), "MODEL_NAME": a.model, "MODEL_BASE_URL": a.base_url,
+                   # Both harnesses: the same effort, output limit and size at which history is shortened.
+                   "REASONING_EFFORT": a.effort, "OM_PLE_REASONING_EFFORT": a.effort,
+                   "MAX_OUTPUT_TOKENS": "32000", "OM_PLE_MAX_OUTPUT_TOKENS": "32000",
+                   "COMPACT_AT_TOKENS": "209000", "OM_PLE_CONTEXT_WINDOW": "262144",
+                   "OM_PLE_SUBAGENTS": subagents, "TMPDIR": str(d)}
+            log = open(d / "serve.log", "wb")
+            server = subprocess.Popen([str(x) for x in argv], env=env, stdout=log, stderr=log)
+            servers.append(server)
+            wait_for(port, server, d / "serve.log")
+            sh("docker", "run", "-d", "--name", name, "--network", "none", "--cpus", "4", "--memory", "8g",
+               tag, "sleep", "infinity", stdout=subprocess.DEVNULL)
+            running[arm] = (name, d, port)
+        clients = [subprocess.Popen(
+            [str(x) for x in (target / "examples" / "one_task", f"127.0.0.1:{port}", name, workdir,
+                              folder / "instruction.md", a.minutes * 60, d / "result.json")],
+            stdout=open(d / "transcript.log", "wb"), stderr=subprocess.STDOUT)
+            for name, d, port in running.values()]
+        print(f"{len(clients)} runs are going, at most {a.minutes} minutes; "
+              f"follow {out}/*/transcript.log", flush=True)
+        for c in clients:
+            c.wait()
+        table = {}
+        for arm, (name, d, _) in running.items():
+            sh("docker", "stop", "-t", "1", name, stdout=subprocess.DEVNULL)
+            r = json.loads((d / "result.json").read_text())
+            r["delivered"], r["score"] = grade(tag, folder, name, artifact, d)
+            table[arm] = r
+        (out / "results.json").write_text(json.dumps(
+            {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes, "arms": table}, indent=1))
+        cols = ("score", "delivered", "seconds", "model_calls", "requests", "input_tokens",
+                "cache_read_tokens", "output_tokens", "ended")
+        print("harness", *cols, sep=" | ")
+        for arm, r in table.items():
+            print(arm, *(r.get(c) for c in cols), sep=" | ")
+    finally:
+        for s in servers:
+            s.terminate()
+        for name, _, _ in running.values():
+            subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, check=False)
+
+
+if __name__ == "__main__":
+    main()
