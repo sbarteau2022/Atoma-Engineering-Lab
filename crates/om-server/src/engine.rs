@@ -221,6 +221,12 @@ pub struct GenerateRequest {
     /// and no workflow when the body names none. The driven backend records
     /// it with the submit; nothing schedules by it yet.
     pub lane: Lane,
+    /// Packet SYS-1 (RELAY-2): a recorded reply to commit token by token
+    /// (teacher forcing, [`om_sched::RequestSampling::Forced`]). `None` on
+    /// every request the HTTP edge makes: a client never chooses the tokens
+    /// it is answered with. Only the in-process load driver
+    /// ([`crate::relay_load`]) sets it.
+    pub forced: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

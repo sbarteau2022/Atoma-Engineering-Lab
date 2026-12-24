@@ -1172,6 +1172,7 @@ fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end(
                         stop_tokens: Vec::new(),
                         spans: None,
                         lane: om_ir::lane::Lane::interactive(),
+                        forced: None,
                     },
                     1,
                 )
@@ -1297,6 +1298,7 @@ fn pump_live_load_measure() {
                         stop_tokens: Vec::new(),
                         spans: None,
                         lane: om_ir::lane::Lane::interactive(),
+                        forced: None,
                     },
                     256,
                 )

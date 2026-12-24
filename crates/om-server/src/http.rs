@@ -694,6 +694,7 @@ async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
         stop_tokens: body.stop_tokens,
         spans: None,
         lane,
+        forced: None,
     };
     run(state, request, stream, None, digest).await
 }

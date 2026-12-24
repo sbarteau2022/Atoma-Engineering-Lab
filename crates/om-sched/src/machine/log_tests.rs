@@ -231,6 +231,7 @@ impl Fuzz {
         let seed = match sampling {
             RequestSampling::Seeded { seed, .. } => Some(seed),
             RequestSampling::Greedy => None,
+            RequestSampling::Forced(_) => unreachable!("this workload submits no forced request"),
         };
         if !reuse && !prompt.is_empty() {
             self.meta.insert(

@@ -55,14 +55,17 @@ dependents = ["om-drive", "om-intel", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
 # scheduler admitted under a ticket is the prompt the edge recorded.
+# Packet SYS-1, 2026-12-24: 19600 -> 19900 for teacher forcing (RequestSampling::Forced, its tag, its refusal,
+# the commit of the forced token, no step ahead or drafts for it).
 [om-sched]
-src_lines = 19600
+src_lines = 19900
 dependents = ["om-drive", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal decodes the record id and admission log the server
 # writes; om-harness-model only as a dev-dependency (its tests drive the server's chat edge).
+# Packet SYS-1, 2026-12-24: 19000 -> 19400 for relay-load (relay_load.rs, TextEdge::forced_reply, the CLI).
 [om-server]
-src_lines = 19000
+src_lines = 19400
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

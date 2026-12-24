@@ -59,6 +59,8 @@ const USAGE: &str =
                  [--api-key-env VAR] [--timeout-seconds S]
                  [--listen ADDR:PORT] [--edge-threads auto|N]
        om-server relay-verify DIR
+       om-server relay-load RECORD --engine reference|mlx --model DIR --run-dir DIR
+                 --tokenizer-dir DIR [engine flags]
        om-server relay-report DIR [--tokenizer-dir DIR]
                  [--recall-store FILE [--recall-rule R]] [--harness-run DIR]
        om-server recall-store --out FILE [--tokenizer-dir DIR] IDS_FILE...
@@ -401,6 +403,13 @@ enum Command {
         run_dir: PathBuf,
     },
     /// `relay-report`: what a relay record says about server and harness.
+    /// `relay-load RECORD` and the flags of a server with an engine and a
+    /// tokenizer (packet SYS-1): serve the record's exchanges with their
+    /// replies forced, print what was served, close the run record.
+    RelayLoad {
+        record: PathBuf,
+        serve: Box<Command>,
+    },
     RelayReport {
         run_dir: PathBuf,
         tokenizer_dir: Option<PathBuf>,
@@ -710,6 +719,31 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("relay-report") {
         args.next();
         return parse_relay_report(args);
+    }
+    if args.peek().map(String::as_str) == Some("relay-load") {
+        args.next();
+        let record = args
+            .next()
+            .ok_or("relay-load needs the relay record's directory")?;
+        let rest: Vec<String> = args.collect();
+        let serve = parse_args(rest)?;
+        match &serve {
+            Command::Serve {
+                tokenizer_dir: Some(_),
+                engine: Some(_),
+                ..
+            } => {}
+            _ => {
+                return Err(
+                    "relay-load needs an engine (--engine, --model, --run-dir) and --tokenizer-dir"
+                        .into(),
+                )
+            }
+        }
+        return Ok(Command::RelayLoad {
+            record: PathBuf::from(record),
+            serve: Box::new(serve),
+        });
     }
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -1989,6 +2023,7 @@ fn main() -> ExitCode {
     // edge: nothing here runs on the device yet.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let mut relay = None;
+    let mut relay_load: Option<PathBuf> = None;
     let (listen, edge_threads, tokenizer_dir, engine) = match command {
         Command::Help
         | Command::VerifyRun { .. }
@@ -2041,6 +2076,18 @@ fn main() -> ExitCode {
             tokenizer_dir,
             engine,
         } => (listen, edge_threads, tokenizer_dir, engine),
+        Command::RelayLoad { record, serve } => match *serve {
+            Command::Serve {
+                listen,
+                edge_threads,
+                tokenizer_dir,
+                engine,
+            } => {
+                relay_load = Some(record);
+                (listen, edge_threads, tokenizer_dir, engine)
+            }
+            _ => unreachable!("parse_args gives relay-load a server"),
+        },
     };
     // The tokenizer and the chat template are read before anything listens: a
     // checkpoint this build cannot tokenize stops the start, naming why.
@@ -2103,7 +2150,72 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(record) = relay_load {
+        return runtime.block_on(run_relay_load(record, accelerator, text, engine));
+    }
     runtime.block_on(run(listen, machine, accelerator, text, engine, relay))
+}
+
+/// `om-server relay-load` (packet SYS-1): starts the engine as `serve`
+/// would, drives the record through it with the replies forced, prints the
+/// load, and closes the run record. Nothing listens.
+async fn run_relay_load(
+    record: PathBuf,
+    accelerator: intel::AcceleratorAnswer,
+    text: Option<Arc<TextEdge>>,
+    engine: Option<(PathBuf, AttachedEngine)>,
+) -> ExitCode {
+    let (Some(text), Some((run_dir, attached))) = (text, engine) else {
+        eprintln!("om-server: relay-load needs an engine and --tokenizer-dir");
+        return ExitCode::FAILURE;
+    };
+    let device = match &accelerator {
+        intel::AcceleratorAnswer::Device(a) => Some(a),
+        _ => None,
+    };
+    let (label, (backend, engine)) = match start(attached, device, &run_dir) {
+        (label, Ok(x)) => (label, x),
+        (label, Err(e)) => {
+            eprintln!("om-server: cannot start the engine ({label}): {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    eprintln!(
+        "om-server: relay-load of {} on {label}; run record -> {}",
+        record.display(),
+        run_dir.display()
+    );
+    let load = om_server::relay_load::drive(&record, &text, &engine).await;
+    drop(engine);
+    let end = backend.shutdown().await;
+    let load = match load {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("om-server: relay-load FAILED: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    print!("{}", load.render(&record));
+    match end {
+        Ok(end) => match end.record {
+            Some(r) => {
+                println!(
+                    "run record {} manifest_digest={}",
+                    run_dir.display(),
+                    om_ir::digest::hex(&r.digest.0)
+                );
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!("om-server: relay-load: the backend closed with no run record");
+                ExitCode::FAILURE
+            }
+        },
+        Err(e) => {
+            eprintln!("om-server: relay-load: the backend did not close cleanly: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// An engine whose checkpoint is read and whose identity is attached.

@@ -612,7 +612,10 @@ async fn submit_one(b: &Bridge, sub: Submission) {
     let spec = SubmitSpec {
         prompt: request.prompt_tokens,
         max_new_tokens: request.max_new_tokens,
-        sampling: RequestSampling::Greedy,
+        sampling: match request.forced {
+            None => RequestSampling::Greedy,
+            Some(tokens) => RequestSampling::Forced(tokens),
+        },
         stop_tokens: request.stop_tokens,
         cache_salt: b.salt.clone(),
         deadline: None,

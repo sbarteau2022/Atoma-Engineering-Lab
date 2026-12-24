@@ -38,6 +38,7 @@ pub mod intel;
 pub mod mlx;
 pub mod reference;
 pub mod relay;
+pub mod relay_load;
 pub mod relay_report;
 mod reply;
 mod sse;
