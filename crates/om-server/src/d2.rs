@@ -815,8 +815,7 @@ pub fn git_commit(dir: &Path) -> String {
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    let dig = Sha256::digest(bytes);
-    dig.iter().map(|b| format!("{b:02x}")).collect()
+    om_ir::digest::hex(&Sha256::digest(bytes))
 }
 
 pub fn write_receipt(path: &Path, text: &str) -> Result<(), String> {

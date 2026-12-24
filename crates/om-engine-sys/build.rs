@@ -295,6 +295,12 @@ fn main() {
             .warnings(true)
             .extra_warnings(true)
             .warnings_into_errors(true);
+        // libstdc++ checks its containers' bounds by itself only at -O0 (GCC 15; never before),
+        // and the dev profile builds this crate at -O1 (Cargo.toml): ask for the checks by name,
+        // so an overrun aborts in the tests. The release engine never had them.
+        if std::env::var("PROFILE").as_deref() == Ok("debug") {
+            build.define("_GLIBCXX_ASSERTIONS", None);
+        }
         if mlx.is_some() {
             build.define("RT_HAVE_MLX_EXECUTOR", None);
         }

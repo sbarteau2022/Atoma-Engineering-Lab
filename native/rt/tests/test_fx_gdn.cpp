@@ -19,14 +19,15 @@
 #include <vector>
 
 #include "rt_fx_gdn.h"
+#include "tests/fx_gdn_ref.h"
 #include "tests/rt_dd.h"
 #include "tests/rt_test.h"
 
 namespace {
 
+using namespace fxref;
 typedef unsigned __int128 u128;
 typedef __int128 i128;
-typedef long double ld;
 
 struct Rng {
     uint64_t s;
@@ -60,30 +61,6 @@ uint64_t fnv(uint64_t h, uint64_t v) {
     return h;
 }
 
-uint16_t bf(double v) {
-    const float f = float(v);
-    uint32_t u;
-    std::memcpy(&u, &f, 4);
-    return uint16_t((u + 0x7fffu + ((u >> 16) & 1u)) >> 16);
-}
-ld bf_val(uint16_t b) {
-    if (((b >> 7) & 0xff) == 0) return 0.0L;
-    const uint32_t u = uint32_t(b) << 16;
-    float f;
-    std::memcpy(&f, &u, 4);
-    return ld(f);
-}
-uint32_t f32_bits(float f) {
-    uint32_t u;
-    std::memcpy(&u, &f, 4);
-    return u;
-}
-ld f32_val(uint32_t b) {
-    if (((b >> 23) & 0xff) == 0) return 0.0L;
-    float f;
-    std::memcpy(&f, &b, 4);
-    return ld(f);
-}
 
 // ---- An exact signed 256-bit integer, for the reference of rtfx_add2_round. ----
 struct I256 {
@@ -151,34 +128,6 @@ i128 add2_ref(i128 a, int ea, i128 b, int eb, int y) {
     return rne256(V, y - m + 1);
 }
 
-// ---- A layer as a long double reference, and the FX inputs as values. ----
-ld fx_val(int64_t m, int e) { return std::ldexp(ld(m), e); }
-ld silu(ld x) { return x / (1.0L + std::exp(-x)); }
-ld sigm(ld x) { return 1.0L / (1.0L + std::exp(-x)); }
-ld softplus(ld z) { return z > 0 ? z + std::log1p(std::exp(-z)) : std::log1p(std::exp(z)); }
-
-struct Weights {
-    int Hk, Hv, Dk, Dv, K;
-    std::vector<uint16_t> conv_w, norm_w;
-    std::vector<uint32_t> A_log, dt_bias;
-    uint32_t l2_eps, rms_eps;
-    rt::FxGdnSpec spec() const {
-        rt::FxGdnSpec s;
-        s.key_heads = Hk;
-        s.value_heads = Hv;
-        s.key_dim = Dk;
-        s.value_dim = Dv;
-        s.conv_kernel = K;
-        s.conv_w = conv_w.data();
-        s.norm_w = norm_w.data();
-        s.A_log = A_log.data();
-        s.dt_bias = dt_bias.data();
-        s.l2_eps = l2_eps;
-        s.rms_eps = rms_eps;
-        return s;
-    }
-    int cd() const { return 2 * Hk * Dk + Hv * Dv; }
-};
 
 // Realistic-scale weights (stated in the H-FX-3 report): conv taps N(0, 0.4^2) as bf16, norm weight 1 + N(0, 0.2^2),
 // A = exp(A_log) uniform in [1, 16] (the Mamba-2 / Qwen3-Next initialisation), dt_bias = softplus^-1(dt) with dt
@@ -196,25 +145,6 @@ Weights realistic(Rng& r, int Hk, int Hv, int Dk, int Dv, int K) {
     return w;
 }
 
-// An int32 block vector (top bit 29) of the given values.
-void to_block(const std::vector<double>& x, std::vector<int32_t>& m, int32_t& e) {
-    double mx = 0;
-    for (double v : x) mx = std::max(mx, std::fabs(v));
-    m.assign(x.size(), 0);
-    if (mx == 0) {
-        e = 0;
-        return;
-    }
-    int e2 = 0;
-    std::frexp(mx, &e2);  // mx < 2^e2
-    e = e2 - 30;
-    for (size_t i = 0; i < x.size(); ++i) m[i] = int32_t(std::llround(std::ldexp(x[i], -e)));
-}
-
-struct Token {
-    std::vector<int32_t> qkv, z, a, b;
-    int32_t qkv_e, z_e, a_e, b_e;
-};
 // Realistic-scale projections: qkv N(0,1) with 1 in 100 entries x 8 (outlier channels), z N(0,1), a N(0,1),
 // b N(0, 1.5^2).
 Token realistic_token(Rng& r, const Weights& w) {
@@ -236,81 +166,6 @@ Token realistic_token(Rng& r, const Weights& w) {
     return t;
 }
 
-// The float layer in long double, on the FX inputs' exact values. State [Hv][Dv][Dk].
-struct RefLayer {
-    const Weights& w;
-    std::vector<ld> conv;  // [(K-1)][cd]
-    std::vector<ld> S;
-    explicit RefLayer(const Weights& w_)
-        : w(w_),
-          conv(size_t(w_.K - 1) * size_t(w_.cd()), 0.0L),
-          S(size_t(w_.Hv) * size_t(w_.Dv) * size_t(w_.Dk), 0.0L) {}
-    std::vector<ld> step(const Token& t) {
-        const int cd = w.cd(), K = w.K, Hk = w.Hk, Hv = w.Hv, Dk = w.Dk, Dv = w.Dv, kd = Hk * Dk;
-        std::vector<ld> c(static_cast<size_t>(cd));
-        for (int ch = 0; ch < cd; ++ch) {
-            ld s = 0;
-            for (int j = 0; j < K; ++j) {
-                const ld x = j < K - 1 ? conv[size_t(j) * size_t(cd) + size_t(ch)] : fx_val(t.qkv[size_t(ch)], t.qkv_e);
-                s += bf_val(w.conv_w[size_t(ch) * size_t(K) + size_t(j)]) * x;
-            }
-            c[size_t(ch)] = silu(s);
-        }
-        for (int j = 0; j + 1 < K - 1; ++j)
-            for (int ch = 0; ch < cd; ++ch)
-                conv[size_t(j) * size_t(cd) + size_t(ch)] = conv[size_t(j + 1) * size_t(cd) + size_t(ch)];
-        for (int ch = 0; ch < cd; ++ch)
-            conv[size_t(K - 2) * size_t(cd) + size_t(ch)] = fx_val(t.qkv[size_t(ch)], t.qkv_e);
-        const ld l2 = f32_val(w.l2_eps), rms = f32_val(w.rms_eps);
-        std::vector<ld> q(c.begin(), c.begin() + kd), k(c.begin() + kd, c.begin() + 2 * kd),
-            v(c.begin() + 2 * kd, c.end());
-        for (int h = 0; h < Hk; ++h) {
-            ld sq = 0, sk = 0;
-            for (int j = 0; j < Dk; ++j) {
-                sq += q[size_t(h * Dk + j)] * q[size_t(h * Dk + j)];
-                sk += k[size_t(h * Dk + j)] * k[size_t(h * Dk + j)];
-            }
-            const ld fq = 1.0L / (std::sqrt(sq + l2) * std::sqrt(ld(Dk))), fk = 1.0L / std::sqrt(sk + l2);
-            for (int j = 0; j < Dk; ++j) {
-                q[size_t(h * Dk + j)] *= fq;
-                k[size_t(h * Dk + j)] *= fk;
-            }
-        }
-        std::vector<ld> y(size_t(Hv) * size_t(Dv));
-        const int rep = Hv / Hk;
-        for (int h = 0; h < Hv; ++h) {
-            const ld A = std::exp(f32_val(w.A_log[size_t(h)]));
-            const ld g = std::exp(-A * softplus(fx_val(t.a[size_t(h)], t.a_e) + f32_val(w.dt_bias[size_t(h)])));
-            const ld beta = sigm(fx_val(t.b[size_t(h)], t.b_e));
-            ld* Sh = &S[size_t(h) * size_t(Dv) * size_t(Dk)];
-            const ld* kh = &k[size_t(h / rep) * size_t(Dk)];
-            const ld* qh = &q[size_t(h / rep) * size_t(Dk)];
-            std::vector<ld> o(static_cast<size_t>(Dv));
-            for (int i = 0; i < Dv; ++i) {
-                ld r = 0;
-                for (int j = 0; j < Dk; ++j) {
-                    Sh[i * Dk + j] *= g;
-                    r += Sh[i * Dk + j] * kh[j];
-                }
-                const ld d = beta * (v[size_t(h * Dv + i)] - r);
-                ld s = 0;
-                for (int j = 0; j < Dk; ++j) {
-                    Sh[i * Dk + j] += kh[j] * d;
-                    s += Sh[i * Dk + j] * qh[j];
-                }
-                o[size_t(i)] = s;
-            }
-            ld ms = 0;
-            for (int i = 0; i < Dv; ++i) ms += o[size_t(i)] * o[size_t(i)];
-            const ld inv = 1.0L / std::sqrt(ms / Dv + rms);
-            for (int i = 0; i < Dv; ++i) {
-                const ld z = fx_val(t.z[size_t(h * Dv + i)], t.z_e);
-                y[size_t(h * Dv + i)] = silu(z) * o[size_t(i)] * inv * bf_val(w.norm_w[size_t(i)]);
-            }
-        }
-        return y;
-    }
-};
 
 // ---------------------------------------------------------------------------------------------------------------
 

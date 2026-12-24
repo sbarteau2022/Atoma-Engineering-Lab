@@ -1,0 +1,26 @@
+KIT-3: what to tell a model whose call broke as JSON (2026-12-24, written before any model call of it)
+
+1. The hole. In probes 1 and 2 a call to `work` whose `solutions` came as a string was refused with
+   "must be a list of solutions, and a string was sent". Read from the relay's record at 02:21Z: 10
+   such calls, and in all 10 the text is not JSON. 6 have a script with a `\|` in it (JSON knows no
+   such escape), 3 close one bracket too many or too few at the end, 1 has a bare double quote inside
+   a script. The provider reads the member as JSON, fails, and passes the raw text on as a string.
+   Our refusal names the consequence and not the cause. In exchanges 62 and 63 the model answers "I
+   keep making the same mistake - I'm sending a string instead of a list", sends the same `\|` again,
+   and the run ends on three such calls in a row.
+   The call stays refused. Nothing here repairs it, runs it or guesses at it.
+2. Two changes, each judged on its own.
+   (R) The refusal says where the text stops being JSON, and how JSON writes a backslash and a quote.
+   (S) The system message says the same of scripts before any call is made.
+3. Input. The recorded requests of probe 2, changed in that one place only and sent again to the same
+   model with the same settings (temperature 0, 4096 output tokens).
+   R: the 6 requests that follow a broken call (exchanges 36, 48, 58, 62, 63, 72).
+   S: the 7 requests that produced one (35, 47, 57, 61, 62, 63, 71).
+   Each is sent twice as recorded and twice changed: 24 and 28 calls.
+4. Read of each reply: a `work` call that typechecks (`om-loop call check`, build 0f9d79e), a `work`
+   call that does not and whether its `solutions` is a string, another tool's call, or a reply cut at
+   the output limit.
+5. Rule. R is kept if fewer replies hold a broken `solutions` string than with the refusal as it is.
+   S is kept by the same count. A tie or more: not kept.
+6. Predictions. R: at least half as many broken strings as before or fewer. S: fewer, but not none.
+7. What it does not show: that more tasks pass, or anything about typed plans against the shell.

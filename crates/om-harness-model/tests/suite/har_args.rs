@@ -140,11 +140,16 @@ fn h_args_1_after_a_malformed_call_every_later_request_is_read_by_our_own_edge()
         );
     }
 
-    // The default: version 9, every request read, each one the request
-    // before it with messages added at its end.
+    // The held form (packet HAR-ARGS): every request read, each one the
+    // request before it with messages added at its end.
     let peer = Peer::start(&lines);
     let held = dir.path().join("held");
-    ok(&om_loop(&peer, &held, &task, &["--no-lane"]));
+    ok(&om_loop(
+        &peer,
+        &held,
+        &task,
+        &["--no-lane", "--pre-typed-calls"],
+    ));
     let reads = edge_reads(&held);
     assert_eq!(reads, vec![None; 6], "prepared 6 of 6");
     assert_eq!(extensions(&held), vec![None; 5]);
@@ -256,7 +261,7 @@ fn h_args_2_each_fault_in_a_mixed_reply_keeps_the_valid_calls_native() {
         );
         let peer = Peer::start(&[&mixed, "finish-call"]);
         let out = dir.path().join("run");
-        ok(&om_loop(&peer, &out, &task(&dir), &[]));
+        ok(&om_loop(&peer, &out, &task(&dir), &["--pre-typed-calls"]));
         assert_eq!(edge_reads(&out), vec![None, None], "{fault:?}");
 
         let (_, log) = read_run(&out);
@@ -337,7 +342,7 @@ fn h_args_3_arguments_that_imitate_the_framing_stay_quoted() {
     let fixture = format!("call\tc1\tshell\t{raw}");
     let peer = Peer::start(&[&fixture, "finish-call"]);
     let out = dir.path().join("run");
-    ok(&om_loop(&peer, &out, &task(&dir), &[]));
+    ok(&om_loop(&peer, &out, &task(&dir), &["--pre-typed-calls"]));
     assert_eq!(edge_reads(&out), vec![None, None]);
     let m = messages(&requests(&out)[1]);
     assert_eq!(m.len(), 4);
@@ -430,4 +435,141 @@ fn h_notice_10_a_repeat_warning_rides_in_the_tool_message_through_om_loop() {
             .is_some_and(|e| e.contains("a user message was added")),
         "{ext:?}"
     );
+}
+
+/// Packet KIT-3, the owner's rule of 2026-12-24 ("it shouldn't persist a
+/// tool call that is malformed"), through the command and on the wire. The
+/// same six replies as the held arm above, with no option: the third call is
+/// not one strict JSON object, so no later request holds it, its id or a
+/// result of it, the model is told that nothing ran, the calls around it
+/// keep their native form, every request is read by our own edge and extends
+/// the one before it, and the run replays.
+#[test]
+fn kit3_a_malformed_call_is_on_no_later_request_and_nothing_stands_in_for_it() {
+    let dir = TempDir::new("kit3-wire");
+    let script = arm_b();
+    let lines: Vec<&str> = script.iter().map(String::as_str).collect();
+    let peer = Peer::start(&lines);
+    let out = dir.path().join("run");
+    ok(&om_loop(&peer, &out, &task(&dir), &[]));
+    assert_eq!(edge_reads(&out), vec![None; 6]);
+    // Request 4 adds the reply without its call and what the model is told,
+    // which has no tool result to ride in; nothing sent before changed.
+    let grown = extensions(&out);
+    assert_eq!(
+        (&grown[..2], &grown[3..]),
+        (&vec![None; 2][..], &vec![None; 2][..])
+    );
+    assert!(
+        grown[2]
+            .as_ref()
+            .unwrap()
+            .starts_with("a user message was added"),
+        "{grown:?}"
+    );
+    let run = std::fs::read_to_string(out.join("run.txt")).unwrap();
+    assert!(run.contains("outcome: Finished"), "{run}");
+    assert!(run.contains("replay: the same chain"), "{run}");
+    assert!(run.contains("\nuntyped_calls: 1 "), "{run}");
+
+    let sent = requests(&out);
+    for request in &sent[3..] {
+        let m = messages(request);
+        let ids: Vec<&str> = m
+            .iter()
+            .filter_map(|x| x["tool_calls"].as_array())
+            .flatten()
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
+        assert!(!ids.contains(&"c3"), "{ids:?}");
+        assert!(m.iter().all(|x| x["tool_call_id"] != "c3"));
+        let all = serde_json::to_string(&m).unwrap();
+        assert!(
+            !all.contains("one\\\\ntwo"),
+            "the call's text was sent: {all}"
+        );
+        assert!(!all.contains("arguments_head"), "{all}");
+        let told = m
+            .iter()
+            .filter(|x| x["role"] == "user")
+            .filter_map(|x| x["content"].as_str())
+            .find(|t| t.contains("not one strict JSON document"))
+            .expect("the model was told");
+        assert!(
+            told.contains("It did not run, so it has no output"),
+            "{told}"
+        );
+    }
+    let (_, log) = read_run(&out);
+    let t = turns(&log);
+    assert_eq!(
+        t[2].calls[0].disposition,
+        Disposition::Refused(CallRefusal::ArgsMalformed(ArgFault::NotJson))
+    );
+    assert!(!out.join("work").join("b.txt").exists());
+}
+
+/// A reply of `om-server` that opened a call and left the form; its own test
+/// writes it (`reply.rs`).
+const LEFT_FORM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../om-server/tests/fixtures/reply-left-form.json"
+);
+
+/// The same rule on our own server, which reads calls out of the model's
+/// text. When the text left the form of a call, the server gives the whole
+/// text and says where the call opens; no later request holds the call, and
+/// the model is told that nothing ran. The words before it stay.
+#[test]
+fn kit3_a_call_our_own_server_could_not_read_is_on_no_later_request() {
+    let dir = TempDir::new("kit3-form");
+    let peer = Peer::start(&[&format!("file\t{LEFT_FORM}"), "finish-call"]);
+    let out = dir.path().join("run");
+    ok(&om_loop(&peer, &out, &task(&dir), &[]));
+    assert_eq!(edge_reads(&out), vec![None; 2]);
+    let run = std::fs::read_to_string(out.join("run.txt")).unwrap();
+    assert!(run.contains("outcome: Finished"), "{run}");
+    assert!(run.contains("replay: the same chain"), "{run}");
+    assert!(run.contains("\nuntyped_calls: 1 "), "{run}");
+    let m = messages(&requests(&out)[1]);
+    let all = serde_json::to_string(&m).unwrap();
+    assert!(
+        !all.contains("touch ran") && !all.contains("tool_call"),
+        "{all}"
+    );
+    assert!(m.iter().any(|x| x["content"] == "Je l'écris.\n\n"), "{all}");
+    assert!(
+        all.contains("a tool call was opened and does not keep to its form")
+            && all.contains("It did not run, so it has no output"),
+        "{all}"
+    );
+
+    // The run goes on as well when what stood for the name is far too long for
+    // one, and when the server is an older one, which says only why.
+    let whole: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(LEFT_FORM).unwrap()).unwrap();
+    let mut long = whole.clone();
+    long["om"]["tool_calls"]["name"] = "a".repeat(400).into();
+    let mut older = whole;
+    older["om"]["tool_calls"] = serde_json::json!({"refused": "why"});
+    for (name, reply) in [("long", long), ("older", older)] {
+        let file = dir.path().join(name).with_extension("json");
+        std::fs::write(&file, reply.to_string()).unwrap();
+        let peer = Peer::start(&[&format!("file\t{}", file.display()), "finish-call"]);
+        let out = dir.path().join(name);
+        ok(&om_loop(&peer, &out, &task(&dir), &[]));
+        let run = std::fs::read_to_string(out.join("run.txt")).unwrap();
+        assert!(run.contains("outcome: Finished"), "{name}: {run}");
+        assert!(run.contains("\nuntyped_calls: 1 "), "{name}: {run}");
+        let later = String::from_utf8(requests(&out)[1].clone()).unwrap();
+        assert!(!later.contains("touch ran"), "{name}: {later}");
+    }
+
+    // An older plan keeps every call it is given beside its refusal, and no
+    // history can carry this one: there the text stays what the model said.
+    let peer = Peer::start(&[&format!("file\t{LEFT_FORM}"), "finish-call"]);
+    let old = dir.path().join("old");
+    ok(&om_loop(&peer, &old, &task(&dir), &["--pre-typed-calls"]));
+    let all = String::from_utf8(requests(&old)[1].clone()).unwrap();
+    assert!(all.contains("touch ran"), "{all}");
 }

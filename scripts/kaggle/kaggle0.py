@@ -24,12 +24,19 @@ times with it off and on. Those times compare our own arms on one T4; they are n
 With KAGGLE0_MODE=sway they are replaced by the exploratory width sweep of PR-AI-1 (om-drive's `width_sway`): how far
 throughput moves with the scheduler's width, against width 4 on the same T4. No margin, no verdict.
 With KAGGLE0_MODE=math steps 3 and 4 are replaced by the math kernels on CUDA (ONE_MIND §8.4.24, "Same tokens on
-any device"): native/rt/tests/run_tests.sh built with OM_MLX_DEVICE=cuda runs the pinned and exact kernels through
+any device"): native/rt/tests/run_tests.sh built with OM_MLX_DEVICE=cuda runs the pinned, exact and fixed-point kernels through
 rt_mlx_kernel.h (mx::fast::cuda_kernel) and checks them bit for bit against the C++ twin. No weights are needed.
 With KAGGLE0_MODE=rowops they are replaced by row_ops.py: which MLX operation gives a row other bits in a batch than
 alone (run 2 of packet RES found that a pass of several sequences does on this GPU). It also installs mlx-lm.
+With KAGGLE0_MODE=torus they are replaced by packet TORUS-FROZEN (§8.4.32): toroidal attention and TPPE on the
+frozen 8-bit checkpoint, in mlx-lm. Its numbers are token agreement and loss, never a speed.
 With KAGGLE0_MODE=share they are packet RES's steps, then probe SHARE (§8.4.28) with both servers' engines in process:
 where a decode step's time goes, part by part, ours against mlx-lm on this GPU, at 1 and 4 streams.
+With KAGGLE0_MODE=fixed steps 3 and 4 are the 13 PR-MLX-3 cases in fixed-point math (`parity fixed`, packet FX-5a,
+"same output on every device"): both checkpoints, twice (A and B), on this GPU through the FX kernels. The files
+name no device, so the thread compares them byte for byte with the cloud CPU's run of the same commit.
+With KAGGLE0_MODE=fxacc step 4 is PR-FX-ACC-1 part B (ONE_MIND 3.4.5.5): mlx-lm's float32 pass over each case and
+the fixed run's ids (evidence/cloud/fixed), and gate 3 of PR-MLX-3 on the fixed tokens. No build of ours.
 A launcher sets a variable by putting `import os; os.environ["KAGGLE0_MODE"] = "res"` above this file's text (the
 `KAGGLE0_REF` line is read the same way).
 
@@ -37,6 +44,7 @@ Not yet in this notebook (ONE_MIND §8.4.24): om-server with the regulator under
 PORT-1 (accelerator record and kernel-set key off Metal); until then attach refuses with hole Accel01. Our custom
 kernels (paged SDPA, qmv_rows, torus) are Metal only and are not exercised here.
 """
+import hashlib
 import os
 import subprocess
 import sys
@@ -134,6 +142,12 @@ def main():
         return share(lab, env)
     if MODE == "rowops":
         return row_ops(lab, env)
+    if MODE == "torus":
+        return torus_frozen(lab, env)
+    if MODE == "fixed":
+        return fixed_parity(lab, env)
+    if MODE == "fxacc":
+        return fx_accuracy(lab, env)
     parity = f"{lab}/sandbox/mlx-executor/parity"
     if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
         print("[kaggle0] stopping: the parity runner did not build", flush=True)
@@ -206,8 +220,12 @@ def judge_mlx3(lab, binary, env):
 
 
 def math_kernels(lab, env):
-    """The pinned and exact kernels on this GPU against the C++ twin, bit for bit, then the twins' own suites."""
-    for name, tests in (("4-math-cuda", "test_mlx_pmath test_mlx_exact_qmv"), ("4-math-twin", "test_pmath test_exact_qmv")):
+    """The pinned, exact and fixed-point kernels on this GPU against the C++ twin, bit for bit, then the twins' own
+    suites. test_mlx_fx_step is the whole fixed-point served step (packet FX-5a) on this GPU against the host twins."""
+    for name, tests in (("4-math-cuda", "test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops "
+                         "test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step"),
+                        ("4-math-twin", "test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops "
+                         "test_fx_attn test_fx_gdn")):
         step(name, f"cd {lab} && native/rt/tests/run_tests.sh {tests}", env)
         with open(os.path.join(OUT, name + ".log")) as f:
             print(f"[kaggle0] ==== {name}\n" + "".join(f.readlines()[-80:]), flush=True)
@@ -287,6 +305,94 @@ def row_ops(lab, env):
         step(f"4-rowops-{label}", f"python3 {lab}/scripts/kaggle/row_ops.py {WORK}/models/{label} {text}", env)
         with open(os.path.join(OUT, f"4-rowops-{label}.log")) as f:
             print(f"[kaggle0] ==== {label}\n" + f.read()[-6000:], flush=True)
+    return finish(lab)
+
+
+def torus_frozen(lab, env):
+    """Packet TORUS-FROZEN: scripts/verify/frozen_attn.py and tppe_swap.py with the real weights on this GPU."""
+    more = f"{WORK}/pylib-lm"
+    env["PYTHONPATH"] = f"{env['PYTHONPATH']}:{more}"
+    step("1-mlx-lm", f"python3 -m pip install --quiet --target {more} mlx-lm==0.32.2", env)
+    # The texts are read at one commit, so a later edit of a file cannot change what was measured.
+    pin = "eddd0bc5ae0d883c40f6cdbbd6047321ad0c4928a72ab270ea5758f143c94da7"
+    files = ("ONE_MIND.md", "crates/om-ir/src/harness_loop.rs", "evidence/m1/inf1/sitting/raw.jsonl")
+    texts = [f"{WORK}/texts/{f.split('/')[-1]}" for f in files]
+    step("3-texts", f"mkdir -p {WORK}/texts && " + " && ".join(
+        f"git -C {lab} show {pin}:{f} > {t}" for f, t in zip(files, texts)) + f" && sha256sum {' '.join(texts)}", env)
+    fa, all_texts = f"python3 {lab}/scripts/verify/frozen_attn.py", " ".join(texts)
+    eight, four = f"{WORK}/models/8bit", f"{WORK}/models/4bit"
+    # The file's own checks on this GPU first: an operation MLX's CUDA backend lacks or computes otherwise shows here.
+    step("3-self-test", f"{fa} --self-test --device gpu", env, timeout=900)
+    # TPPE at the lengths its predictions were written for, then at 4096 tokens with a 1536-token passage given twice.
+    for name, lengths, limit in (("4-tppe", "", 600), ("4-tppe4096", "TPPE_WINDOW=4096 TPPE_COPY=1536 ", 1800)):
+        for arm in ("rope", "rope_f", "tppe", "tppe_a", "none"):
+            step(f"{name}-{arm}", f"{lengths}TPPE_TOP_OUT={OUT}/{name}-{arm}.top.jsonl "
+                 f"python3 {lab}/scripts/verify/tppe_swap.py {eight} {arm} {all_texts}", env, timeout=limit)
+    # The last step has no mlx-lm reference pass: mlx-lm's attention holds every row at once, 4.3 GB a matrix there.
+    runs = (("5-frozen-1024", eight, 1024, 16, "small", 2400, ""), ("5-probe-1024-4bit", four, 1024, 16, "probe", 600, ""),
+            ("6-frozen-4096", eight, 4096, 64, "small", 5400, ""),
+            ("7-probe-16384", eight, 16384, 64, "probe", 2400, " --no-reference"))
+    for name, model, tokens, page, preset, limit, more_args in runs:
+        step(name, f"{fa} --model {model} --device gpu --tokens {tokens} --page {page} --preset {preset}{more_args} "
+             f"--out {OUT}/{name}.jsonl {all_texts}", env, timeout=limit)
+    for name in ["3-self-test"] + [s[0] for s in status if s[0].startswith(("4-tppe", "5-", "6-", "7-"))]:
+        with open(os.path.join(OUT, name + ".log")) as f:
+            print(f"[kaggle0] ==== {name}\n" + f.read()[-12000:], flush=True)
+    return finish(lab)
+
+
+def fixed_parity(lab, env):
+    """The 13 cases in `--math fixed` on this GPU, A and B per checkpoint; each file printed to the console log
+    in full (the output listing is rate-limited), with its SHA-256."""
+    parity = f"{lab}/sandbox/mlx-executor/parity"
+    if not step("3-build-parity", f"cd {parity} && cargo build --release", env):
+        print("[kaggle0] stopping: the parity runner did not build", flush=True)
+        return finish(lab)
+    binary = f"{WORK}/target/release/sandbox-mlx-executor-parity"
+    commit = subprocess.run(["git", "-C", lab, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    # Both checkpoints' run A first, so the cross-device comparison exists even if the run is stopped before B.
+    # Each case line gets a UTC time stamp: the T4's fixed-point step time is not measured yet.
+    for run in ("A", "B"):
+        for label, (_, digest) in CHECKPOINTS.items():
+            out = f"{OUT}/{label}-fixed-{run}.txt"
+            step(f"3-fixed-{label}-{run}",
+                 f"cd {lab} && {binary} fixed {WORK}/models/{label} {digest} evidence/m1/mlx3/cases-mlx3.txt "
+                 f"{out} {commit} vision_tower. 2>&1 | while IFS= read -r l; do echo \"$(date -u +%H:%M:%S) $l\"; done; "
+                 f"exit ${{PIPESTATUS[0]}}", env)
+    for label in CHECKPOINTS:
+        step(f"3-fixed-replay-{label}",
+             f"cmp {OUT}/{label}-fixed-A.txt {OUT}/{label}-fixed-B.txt && echo identical", env)
+    for label in CHECKPOINTS:
+        for run in ("A", "B"):
+            path = os.path.join(OUT, f"{label}-fixed-{run}.txt")
+            if os.path.exists(path):
+                data = open(path, "rb").read()
+                print(f"[kaggle0] ==== {label}-fixed-{run}.txt sha256 {hashlib.sha256(data).hexdigest()}\n"
+                      + data.decode(errors="replace"), flush=True)
+    return finish(lab)
+
+
+def fx_accuracy(lab, env):
+    """PR-FX-ACC-1 part B (ONE_MIND section 3.4.5.5): mlx-lm's float32 pass and its two bf16 computations over each
+    PR-MLX-3 case followed by the ids the fixed-point run chose (the committed cloud CPU files, which equal the T4's
+    byte for byte), then gate 3 of PR-MLX-3 on the fixed run's 33 tokens. Needs no build of ours."""
+    pylib = env["PYTHONPATH"]
+    step("4-mlx-lm", f"python3 -m pip install --quiet --target {pylib} 'mlx-lm==0.32.2' 'mlx[cuda12]==0.32.5' "
+         f"&& python3 -c 'import mlx_lm, mlx.core as mx; print(mx.__version__, mx.default_device())'", env)
+    for label in CHECKPOINTS:
+        fixed, ours, ref = (f"{lab}/evidence/cloud/fixed/{label}-cpu-A.txt", f"{WORK}/fxacc/{label}/ours",
+                            f"{WORK}/fxacc/{label}/ref")
+        step(f"4-ours-{label}", f"cd {lab} && python3 -I -B scripts/fx/fx_acc_tokens.py ours {fixed} {label} {ours} "
+             f"&& cp {ours}/{label}-ours.txt {OUT}/{label}-fixed-ours.txt", env)
+        step(f"4-ref-{label}", f"mkdir -p {ref} && cd {lab} && python3 -B sandbox/mlx-executor/parity/reference.py "
+             f"mlx3 {WORK}/models/{label} evidence/m1/mlx3/cases-mlx3.txt {ours} {ref} {label} && "
+             f"cp {ref}/{label}-reference3.txt {OUT}/{label}-fixed-reference3.txt", env)
+        step(f"4-judge-{label}", f"cd {lab} && python3 -I -B scripts/fx/fx_acc_tokens.py judge {fixed} "
+             f"{ref}/{label}-reference3.txt {label} {OUT}/{label}-fxacc-report.txt", env)
+    for label in CHECKPOINTS:
+        path = os.path.join(OUT, f"{label}-fxacc-report.txt")
+        if os.path.exists(path):
+            print(f"[kaggle0] ==== {label}-fxacc-report.txt\n" + open(path).read()[-12000:], flush=True)
     return finish(lab)
 
 

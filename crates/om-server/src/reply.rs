@@ -29,9 +29,11 @@
 //! When the request offered tools and the model ended its reply itself, the
 //! calls in the text become `tool_calls` (`tools.rs` states the form read),
 //! `finish_reason` is `tool_calls`, and `content` is the text before the first
-//! call or null. `om.tool_calls` is then `{"read": n}`, or `{"refused": why}`
-//! for a reply that opened a call and left the form: its `content` is the
-//! whole text. A reply ended by length is not read for calls.
+//! call or null. `om.tool_calls` is then `{"read": n}`. A reply that opened a
+//! call and left the form, or that `max_tokens` ended after a call opened, has
+//! none: its `content` is the whole text, and `om.tool_calls` is `{"refused":
+//! why, "at": n, "id": id, "name": name}`, `at` the byte of the content where
+//! the first call opens and `name` null when it was not read.
 //!
 //! A streamed reply (`"stream": true`) is a server-sent-event stream of
 //! unnamed `data:` events, each one JSON object, closed by `data: [DONE]`.
@@ -81,7 +83,7 @@
 use crate::engine::{Event, FinishReason};
 use crate::http::Failure;
 use crate::text::{TextEdge, TextRoute};
-use crate::tools::{read_calls, Offered};
+use crate::tools::{opens, read_calls, LeftForm, Offered};
 use bytes::Bytes;
 use hyper::body::{Body, Frame};
 use om_ir::OmError;
@@ -147,8 +149,17 @@ impl Shape {
         v["choices"] = json!([choice]);
         v["usage"] = self.usage(end);
         v["om"] = self.account(end);
-        if !tools.is_empty() && end.reason == FinishReason::Stop {
-            match read_calls(text, tools) {
+        if !tools.is_empty() {
+            let found = match (end.reason, opens(text)) {
+                (FinishReason::Length, Some(at)) => Err(LeftForm {
+                    why: "max_tokens ended the reply".to_string(),
+                    at,
+                    call: 0,
+                    name: None,
+                }),
+                _ => read_calls(text, tools),
+            };
+            match found {
                 Ok(None) => v["om"]["tool_calls"] = json!({"read": 0}),
                 Ok(Some(found)) => {
                     let calls: Vec<Value> = found
@@ -173,7 +184,14 @@ impl Shape {
                     };
                     choice["message"]["tool_calls"] = json!(calls);
                 }
-                Err(why) => v["om"]["tool_calls"] = json!({"refused": why}),
+                Err(e) => {
+                    v["om"]["tool_calls"] = json!({
+                        "refused": e.why,
+                        "at": e.at,
+                        "id": format!("call-{}-{}", self.id, e.call),
+                        "name": e.name,
+                    })
+                }
             }
         }
         v
@@ -575,9 +593,18 @@ mod tests {
             Value::Null
         );
 
+        // The output limit ended it: none of its calls is one, whole or not.
         assert_eq!(
-            seen(call, FinishReason::Length, &tools),
-            (plain(call), json!("length"), Value::Null)
+            seen(&two, FinishReason::Length, &tools),
+            (
+                plain(&two),
+                json!("length"),
+                json!({"refused": "max_tokens ended the reply", "at": 7, "id": "call-7-0", "name": null})
+            )
+        );
+        assert_eq!(
+            seen("no ca", FinishReason::Length, &tools),
+            (plain("no ca"), json!("length"), json!({"read": 0}))
         );
         assert_eq!(
             seen(call, FinishReason::Stop, &[]),
@@ -593,5 +620,41 @@ mod tests {
             (plain("<tool_call>\nf()"), json!("stop"))
         );
         assert!(om["refused"].as_str().unwrap().contains("call=0"), "{om}");
+        assert_eq!((&om["at"], &om["name"]), (&json!(0), &Value::Null));
+    }
+
+    /// The reply `om-harness-model` tests its reader on is one this server
+    /// writes, byte for byte.
+    #[test]
+    fn a_reply_that_leaves_the_form_says_where_the_call_opens() {
+        let shape = Shape {
+            route: TextRoute::ChatCompletions,
+            id: 7,
+            created: 0,
+            model: "m".into(),
+            prompt_tokens: 3,
+        };
+        let tools: Vec<crate::tools::Json> =
+            serde_json::from_str(r#"[{"type":"function","function":{"name":"shell"}}]"#).unwrap();
+        let (_, tools) = crate::tools::offered(&tools).unwrap();
+        let end = End {
+            reason: FinishReason::Stop,
+            completion_tokens: 5,
+            egress: EgressReceipt::default(),
+            prefix_hit_tokens: 0,
+        };
+        let text = "Je l'écris.\n\n<tool_call>\n<function=shell>\n<parameter=script>\ntouch ran\n</function>\n</tool_call>";
+        let said = shape.collected(text, &end, &tools);
+        assert_eq!(
+            said["om"]["tool_calls"],
+            json!({
+                "refused": "\"\\n</parameter>\\n\" is missing (call=0)",
+                "at": "Je l'écris.\n\n".len(),
+                "id": "call-7-0",
+                "name": "shell",
+            })
+        );
+        let kept = include_str!("../tests/fixtures/reply-left-form.json");
+        assert_eq!(format!("{said:#}\n"), kept);
     }
 }

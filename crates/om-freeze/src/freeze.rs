@@ -11,80 +11,23 @@
 //! has no freeze commit. The hash does not cover the markers. Text after END
 //! is an amendment and is not part of the block. A document that holds the
 //! markers of one id twice is refused.
+//!
+//! The format itself (the markers, the lines of the freeze file) is
+//! the crate `om-prereg`, which the harness reads too; what is here needs the
+//! repository: its files and its history.
 
+use om_ir::digest::hex;
+pub use om_ir::digest::hex as hex_lower;
+pub use om_prereg::{block, parse_freeze, Entry, DOCUMENT, FREEZE_FILE};
+use om_prereg::{check_commit, check_date, check_id};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const DOCUMENT: &str = "ONE_MIND.md";
-pub const FREEZE_FILE: &str = "preregistrations.freeze";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    pub id: String,
-    pub sha256: String,
-    pub commit: String,
-    pub date: String,
-}
-
-impl Entry {
-    pub fn new(id: &str, sha256: &str, commit: &str, date: &str) -> Result<Self, String> {
-        check_id(id)?;
-        check_hash(sha256)?;
-        check_commit(commit)?;
-        check_date(date)?;
-        Ok(Self {
-            id: id.to_string(),
-            sha256: sha256.to_string(),
-            commit: commit.to_string(),
-            date: date.to_string(),
-        })
-    }
-
-    /// One freeze line, without the trailing newline.
-    pub fn line(&self) -> String {
-        format!("{} {} {} {}", self.id, self.sha256, self.commit, self.date)
-    }
-}
-
-/// Bytes strictly between `<!-- PREREG:<id>:BEGIN -->` and `<!-- PREREG:<id>:END -->`.
-pub fn block<'a>(doc: &'a str, id: &str) -> Result<&'a str, String> {
-    check_id(id)?;
-    let begin = format!("<!-- PREREG:{id}:BEGIN -->");
-    let end = format!("<!-- PREREG:{id}:END -->");
-    let Some(at) = doc.find(&begin) else {
-        return Err(format!("missing block {id}"));
-    };
-    let rest = &doc[at + begin.len()..];
-    let Some(end_at) = rest.find(&end) else {
-        return Err(format!("unterminated block {id}"));
-    };
-    if doc.matches(&begin).count() != 1 || doc.matches(&end).count() != 1 {
-        return Err(format!("repeated markers for block {id}"));
-    }
-    Ok(&rest[..end_at])
-}
-
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Hex-lower of arbitrary bytes (lowercase). Shared helper used by intake
-/// and its tests; distinct body from [`hex`] above.
-pub fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
 }
 
 /// Walk up from `start` to the workspace that holds `ONE_MIND.md`.
@@ -246,44 +189,6 @@ fn freeze_at_optional(root: &Path, commit: &str) -> Result<Option<String>, Strin
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|e| format!("{FREEZE_FILE} at {commit} is not UTF-8: {e}"))
-}
-
-pub fn parse_freeze(text: &str) -> Result<Vec<Entry>, String> {
-    if text.is_empty() {
-        return Ok(Vec::new());
-    }
-    if text.contains('\r') {
-        return Err("preregistrations.freeze must use LF line endings".into());
-    }
-    if !text.ends_with('\n') {
-        return Err("preregistrations.freeze must end with a newline".into());
-    }
-    let mut entries = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for (i, line) in text.lines().enumerate() {
-        let n = i + 1;
-        if line.is_empty() {
-            return Err(format!(
-                "line {n}: need id, SHA-256, commit and date separated by single spaces"
-            ));
-        }
-        let entry = parse_line(line, n)?;
-        if !seen.insert(entry.id.clone()) {
-            return Err(format!("second entry for {}", entry.id));
-        }
-        entries.push(entry);
-    }
-    Ok(entries)
-}
-
-fn parse_line(line: &str, n: usize) -> Result<Entry, String> {
-    let parts: Vec<&str> = line.split(' ').collect();
-    if parts.len() != 4 || parts.iter().any(|p| p.is_empty()) {
-        return Err(format!(
-            "line {n}: need id, SHA-256, commit and date separated by single spaces"
-        ));
-    }
-    Entry::new(parts[0], parts[1], parts[2], parts[3]).map_err(|e| format!("line {n}: {e}"))
 }
 
 /// Append one id. Writes nothing when the block does not state it is frozen,
@@ -464,64 +369,6 @@ fn civil_from_unix(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-fn check_id(id: &str) -> Result<(), String> {
-    let ok = id.starts_with(|c: char| c.is_ascii_alphabetic())
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    if ok {
-        Ok(())
-    } else {
-        Err(format!(
-            "id {id}: need letters, digits and hyphens, starting with a letter"
-        ))
-    }
-}
-
-fn check_hash(hash: &str) -> Result<(), String> {
-    if hash.len() == 64 && hash.bytes().all(is_lower_hex) {
-        Ok(())
-    } else {
-        Err(format!("hash {hash}: need 64 lowercase hex characters"))
-    }
-}
-
-fn check_commit(commit: &str) -> Result<(), String> {
-    let n = commit.len();
-    if (n == 40 || n == 64) && commit.bytes().all(is_lower_hex) {
-        Ok(())
-    } else {
-        Err(format!(
-            "commit {commit}: need 40 or 64 lowercase hex characters"
-        ))
-    }
-}
-
-fn is_lower_hex(b: u8) -> bool {
-    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-}
-
-fn check_date(date: &str) -> Result<(), String> {
-    let b = date.as_bytes();
-    if b.len() != 10
-        || b[4] != b'-'
-        || b[7] != b'-'
-        || !b[..4].iter().all(u8::is_ascii_digit)
-        || !b[5..7].iter().all(u8::is_ascii_digit)
-        || !b[8..10].iter().all(u8::is_ascii_digit)
-    {
-        return Err(format!("date {date}: need YYYY-MM-DD"));
-    }
-    let month = two(b[5], b[6]);
-    let day = two(b[8], b[9]);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return Err(format!("date {date}: need YYYY-MM-DD"));
-    }
-    Ok(())
-}
-
-fn two(hi: u8, lo: u8) -> u32 {
-    u32::from(hi - b'0') * 10 + u32::from(lo - b'0')
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,11 +388,5 @@ mod tests {
         assert_eq!(civil_from_unix(1_709_164_800), "2024-02-29");
         assert_eq!(civil_from_unix(1_709_251_200), "2024-03-01");
         assert_eq!(civil_from_unix(1_797_206_400), "2026-12-14");
-    }
-
-    #[test]
-    fn the_hash_excludes_the_markers() {
-        let doc = "<!-- PREREG:PR-X:BEGIN -->\nhello\n<!-- PREREG:PR-X:END -->\n";
-        assert_eq!(block(doc, "PR-X").unwrap(), "\nhello\n");
     }
 }

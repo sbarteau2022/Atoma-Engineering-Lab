@@ -47,6 +47,7 @@
 //! has none.
 
 use om_harness::sha256;
+use om_ir::digest::hex;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use om_telemetry::{DecisionRow, InputRow, ModelCallRow, Projection, RunRow, ToolCallRow};
@@ -587,12 +588,8 @@ fn spans_of(r: &RunRows<'_>) -> Result<Vec<Span>, OmError> {
     Ok(out)
 }
 
-fn hexs(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
 fn write_attrs(out: &mut Vec<u8>, attrs: &Attrs) {
-    use om_harness_mcp::json::write_string;
+    use om_json::write_string;
     out.push(b'[');
     for (i, (k, v)) in attrs.0.iter().enumerate() {
         if i > 0 {
@@ -640,7 +637,7 @@ pub fn encode(
     runs: &[&RunRow],
     anchor_ns: u64,
 ) -> Result<Vec<u8>, OmError> {
-    use om_harness_mcp::json::write_string;
+    use om_json::write_string;
     let mut resource = Attrs::default();
     resource.constant("service.name", "om-loop")?;
     resource.constant("om.time.anchor", "export")?;
@@ -665,13 +662,13 @@ pub fn encode(
             out.push(b',');
         }
         out.extend_from_slice(b"{\"traceId\":\"");
-        out.extend_from_slice(hexs(&s.trace).as_bytes());
+        out.extend_from_slice(hex(&s.trace).as_bytes());
         out.extend_from_slice(b"\",\"spanId\":\"");
-        out.extend_from_slice(hexs(&s.id).as_bytes());
+        out.extend_from_slice(hex(&s.id).as_bytes());
         out.push(b'"');
         if let Some(p) = s.parent {
             out.extend_from_slice(b",\"parentSpanId\":\"");
-            out.extend_from_slice(hexs(&p).as_bytes());
+            out.extend_from_slice(hex(&p).as_bytes());
             out.push(b'"');
         }
         out.extend_from_slice(b",\"name\":");
@@ -715,7 +712,7 @@ pub fn encode(
 /// Every attribute key in an encoded body (resource, spans and events), for
 /// the tests that hold the body to [`EXPORTED`].
 pub fn keys_in(body: &[u8]) -> Result<Vec<String>, OmError> {
-    use om_harness_mcp::json::{parse, Node, Value};
+    use om_json::{parse, Node, Value};
     fn walk(n: &Node, out: &mut Vec<String>) {
         match &n.value {
             Value::Object(members) => {

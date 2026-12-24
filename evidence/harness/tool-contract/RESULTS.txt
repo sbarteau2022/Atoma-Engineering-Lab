@@ -1,0 +1,17 @@
+TOOL-CONTRACT count: results (2026-12-24)
+
+Run: count.py TOKENIZER_JSON tools.json calls.json REPOSITORY, with the package tokenizers 0.23.3; its
+output is counts.txt. The tokenizer.json is that of Qwen3.5-0.8B, sha256 87a7830d..., on branch
+fixtures/qwen35-tokenizer. tools.json and calls.json are taken from relay-exchanges.tar.gz.
+
+1. The list of three tools: 1,092 ids as JSON, 710 as types (0.650), 860 in the call's own form (0.788).
+   `work` alone is 561, 338 and 429; its types stand in the system message as well today, so the model
+   is shown that contract twice.
+2. The 19 calls: 2,395 ids with the list as JSON text, 3,111 with a parameter for each path (1.299).
+3. The path form is dropped for that. A third writing was added after seeing it: a tag for each arm of a
+   choice, a list writing its tag once for each item. 2,085 ids (0.871), with nothing to escape.
+4. No text of these calls and none of 5,099 tracked files holds the line that ends a raw parameter.
+5. Predictions. P1 does not hold (0.650, said at most 0.60) and is not wrong by its own bound (0.75).
+   P2 holds. P3 is wrong over all calls (30% more, said within 10%); its first half, that paths cost
+   more in calls of many short steps, holds. P4 holds (none and none).
+6. What it does not show: whether a model calls as well from another writing. See hosted/ for one model.

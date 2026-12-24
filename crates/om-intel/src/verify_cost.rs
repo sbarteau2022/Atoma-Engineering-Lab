@@ -290,10 +290,7 @@ fn parse() -> Result<Vec<Cell>, String> {
 /// that is not is refused by name.
 fn check_pins(pins: &[(&str, &str, &str)]) -> Result<(), String> {
     for &(path, text, pin) in pins {
-        let got: String = Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let got = om_ir::digest::hex(&Sha256::digest(text.as_bytes()));
         if got != pin {
             return Err(format!(
                 "{path} has SHA-256 {got}, not {pin}: it is not the file ledger row R-042 rests on"

@@ -30,7 +30,7 @@
 //!                [--turns FILE] [--text-yields] [--legacy-history]
 //!                [--no-builtin-tools [--pre-wall-read-plan]]
 //!                [--code [--code-max-seams N]]
-//!                [--summary-grace-seconds N] [--pre-live-plan]
+//!                [--summary-grace-seconds N] [--pre-live-plan] [--pre-typed-calls]
 //!                [--pre-pipefail-shell]
 //!                [--library URL --library-collection NAME [--key-env NAME]
 //!                 [--ca FILE] [--library-hits N] [--library-bytes N]
@@ -568,6 +568,15 @@
 //!   every retry wait not bound by the wall, and the repeat notice the fixed
 //!   instruction, given again at every third repeat.
 //!
+//! # Typed calls and work plans (packet KIT-3)
+//!
+//! Every plan this command builds without an option that asks for an older
+//! one is version 20: a call that does not pass its type is not run and not
+//! kept ([`om_harness_model::call_command`] states the rule).
+//! `--pre-typed-calls` asks for the plan of before, byte for byte.
+//! `--work-plans` offers the tool `work` in the place of `shell`
+//! ([`om_harness_model::work_tool`]).
+//!
 //! # Manifests and slices (packet CTX-3)
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
@@ -587,34 +596,11 @@
 //! Opt-in as well: without `--coord-agent` the plan is byte for byte the
 //! one the options above make, and `run.txt` holds no line about it.
 //!
-//! - `--coord-agent NAME --coord-spool DIR` (each needs the other) and
-//!   `--coord-wait-ms N` (required with them, 0 ..= 86400000): the plan is
-//!   version 19 (`om_harness::ir::harness_loop::CoordPolicy`) and declares the tool
-//!   `propose` (`approach`, `why`, optional `ask_kind` and `ask_text`). The
-//!   run's bus is the spool endpoint of NAME under DIR
-//!   (`om_harness::coord::SpoolEndpoint`: `DIR/NAME/up`, `down` and `tap`,
-//!   each file named by its place and the SHA-256 of its bytes), which must
-//!   hold no file when the run starts. The loop writes every chain entry to
-//!   `tap/` as it is minted, sends its proposals and its done message to
-//!   `up/`, and reads the coordinator's nudges, orders, answers and cancels
-//!   from `down/`. A hard trigger (the stall limit, same-approach refusals
-//!   at `--coord-same-approach N`, default 2, or an order) pauses the run in
-//!   a redesign: build tools are refused until a `propose` call is taken,
-//!   and the pause waits up to N milliseconds for the answer. The record
-//!   holds what the run took in (`Inbox` entries), so the replay check
-//!   answers from it and reads no spool.
-//! - `--coord-on-silence own|close` (default `own`): a pause that hears
-//!   nothing proceeds with the run's own proposal, or closes the run
-//!   `Stalled`. `--coord-max-redesigns N` (1 ..= 8, default 2): a trigger
-//!   past them closes the run `Stalled`. `--coord-nudges`: the
-//!   coordinator's messages are taken in at each turn start (and after each
-//!   tool under `--hooks`); without it only during a pause.
-//! - Refused, naming the options, before anything is written: a
-//!   `--coord-*` setting without `--coord-agent`, no trigger at all
-//!   (neither `--stall-limit` nor `--coord-nudges`), `--legacy-history`,
-//!   `--pre-live-plan`, `--build-tool propose`, and a spool that already
-//!   holds files for NAME. `run.txt` names the settings on a `coord:` line.
-//!   [`om_harness_model::coord_run`] states the rules.
+//! `--coord-agent NAME --coord-spool DIR --coord-wait-ms N` and the options
+//! beside them give the plan a coordination policy and the run the tool
+//! `propose`; `run.txt` names the settings on a `coord:` line.
+//! [`om_harness_model::coord_run`] states the options, the rules and what is
+//! refused.
 //!
 //! `om-loop dispatch --coord FILE` is the coordinator of such runs, one per
 //! slice; `om-loop arms` runs a task set under the arms of PR-COORD-1
@@ -622,17 +608,11 @@
 //!
 //! # The dispatcher (packet DISPATCH)
 //!
-//! `om-loop dispatch` starts one `om-loop` run per slice of a decomposition
-//! that passes the dispatch check, each a child process of this program
-//! scoped to its slice (`--slice`) in its own proven copy of the workspace,
-//! at most `--parallel N` at once, each stopped at the template's wall;
-//! then it checks each slice's submission, merges them with the seam check
-//! into OUT/merged (never the base), and writes a chained record that
-//! `om-loop dispatch verify OUT` proves again with no model and no child.
-//! `--retry-failed PREV` runs only the slices that failed, linked to PREV,
-//! and refuses a slice's unchanged approach unless `--repeat-same-plan`.
-//! The run template, the record and the exit codes are stated in
-//! `om_harness_model::dispatch`.
+//! `om-loop dispatch` starts one `om-loop` run per slice of a decomposition,
+//! each in its own copy of the workspace, merges the slices' submissions and
+//! writes a record that `om-loop dispatch verify OUT` proves again.
+//! [`om_harness_model::dispatch`] states the template, the record, the
+//! retry and the exit codes.
 //!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
@@ -713,6 +693,8 @@ use om_harness_model::slice_command::{
     WORKSPACE_NAME,
 };
 use om_harness_model::turns_file::parse_turns;
+use om_harness_model::work_run::{WorkConfig, MAX_COPY};
+use om_harness_model::work_tool::{self, Offered, WorkTool};
 use om_harness_model::{
     run_lane, shell, DirWorkspace, ExchangeOutcome, HttpConfig, HttpModelPort, ShardMemory,
     WallClock,
@@ -725,6 +707,16 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 struct Args {
+    /// `--kit KIT` (packet KIT-1): the agent's own skills and tools, checked
+    /// against the kit's ledger; the run offers them and a draft of them.
+    kit: Option<om_harness_model::kit::RunKit>,
+    /// `--work-plans` (packet KIT-3): the tool `work`, whose calls are typed
+    /// plans, in the place of `shell`.
+    work_plans: bool,
+    /// `--work-seconds`: the wall of one call of `work` or of a kit tool.
+    work_seconds: u64,
+    /// `--rerun-checks`: a check runs each time, whatever ran before.
+    rerun_checks: bool,
     endpoint: String,
     model: String,
     out: PathBuf,
@@ -787,6 +779,10 @@ struct Args {
     /// before a model failure closes the run (plan version 18). True under
     /// `--no-builtin-tools` without `--pre-wall-read-plan`.
     read_before_end: bool,
+    /// Packet KIT-3: a call that does not pass its type is no call (plan
+    /// version 20), unless `--pre-typed-calls` or another option for an
+    /// older plan asks for the plan of before.
+    typed_calls: bool,
     /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
     /// before, with no prefix-stable policy.
     legacy_history: bool,
@@ -893,6 +889,9 @@ fn later_tool_pair(text: &str) -> Result<(String, u32), String> {
     Ok((name.to_string(), n))
 }
 
+/// The `PATH` of the shell's scripts and of a work plan's.
+const SCRIPT_PATH: &[u8] = b"/usr/bin:/bin:/usr/local/bin";
+
 /// The child's environment when no `--mcp-env` names `PATH`.
 const MCP_DEFAULT_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
 
@@ -959,7 +958,7 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--unsupervised-shell] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--unsupervised-shell] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
@@ -979,6 +978,10 @@ fn usage(why: &str) -> ExitCode {
          --unsupervised-shell       a shell call ends only the shell's own process, as before 2026-12-23: what the script started may outlive the call\n  \
          --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
          --shell-write PATH         the jailed shell may also change files under PATH (absolute; repeatable)\n  \
+         --kit KIT                  offer the agent's own skills and tools (om-loop kit), run in the jail, and a draft of them it may change for review (refused beside --unjailed-shell)\n  \
+         --work-plans               offer the tool work, whose calls are typed plans with a gate for each step, in the place of the shell (needs typed calls and the run's own workspace, OUT/work)\n  \
+         --work-seconds N           one call of work or of a kit tool ends within N seconds (default 300, at most the run's wall)\n  \
+         --rerun-checks             run a plan's check each time; without it a check that ran before on the same files is answered with that result, labelled (needs --work-plans or --kit)\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
          --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does, and the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)\n  \
          --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
@@ -1037,6 +1040,7 @@ fn parse_args() -> Result<Args, String> {
     let mut hooks = false;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
+    let mut pre_typed_calls = false;
     let mut pre_pipefail_shell = false;
     let mut unjailed_shell = false;
     let mut unsupervised_shell = false;
@@ -1044,6 +1048,10 @@ fn parse_args() -> Result<Args, String> {
     let mut shell_write: Vec<PathBuf> = Vec::new();
     let mut summary_grace_seconds: Option<u64> = None;
     let mut build_tools: Vec<String> = Vec::new();
+    let mut kit: Option<PathBuf> = None;
+    let mut work_plans = false;
+    let mut work_seconds: Option<u64> = None;
+    let mut rerun_checks = false;
     let mut stall_limit = None;
     let mut memory_dir: Option<PathBuf> = None;
     let mut recall_k: Option<u32> = None;
@@ -1190,6 +1198,7 @@ fn parse_args() -> Result<Args, String> {
             "--hooks" => hooks = true,
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
+            "--pre-typed-calls" => pre_typed_calls = true,
             "--pre-pipefail-shell" => pre_pipefail_shell = true,
             "--unjailed-shell" => unjailed_shell = true,
             "--unsupervised-shell" => unsupervised_shell = true,
@@ -1201,6 +1210,16 @@ fn parse_args() -> Result<Args, String> {
                     value("--summary-grace-seconds")?,
                 )?)
             }
+            "--kit" => kit = Some(PathBuf::from(value("--kit")?)),
+            "--work-plans" => work_plans = true,
+            "--work-seconds" => {
+                let n = num("--work-seconds", value("--work-seconds")?)?;
+                if n == 0 {
+                    return Err("--work-seconds must be at least 1".to_string());
+                }
+                work_seconds = Some(n);
+            }
+            "--rerun-checks" => rerun_checks = true,
             "--build-tool" => {
                 let name = value("--build-tool")?;
                 if build_tools.contains(&name) {
@@ -1634,7 +1653,29 @@ fn parse_args() -> Result<Args, String> {
         }
         om_harness::check_label(label.as_bytes()).map_err(|e| format!("--executor-label: {e}"))?;
     }
+    // Each option for an older plan asks for a plan before this one.
+    let typed_calls = !(pre_typed_calls || legacy_history || pre_live_plan || pre_wall_read_plan);
+    work_refusal(&WorkFlags {
+        kit: kit.is_some(),
+        work_plans,
+        work_seconds: work_seconds.is_some(),
+        rerun_checks,
+        typed_calls,
+        no_executor,
+        no_builtin_tools,
+        unjailed_shell,
+        unsupervised_shell,
+        pre_pipefail_shell,
+    })?;
+    let kit = match kit {
+        None => None,
+        Some(path) => Some(om_harness_model::kit::RunKit::open(&path)?),
+    };
     Ok(Args {
+        kit,
+        work_plans,
+        work_seconds: work_seconds.unwrap_or(work_tool::DEFAULT_WORK_SECONDS),
+        rerun_checks,
         endpoint: endpoint.ok_or("--endpoint is required")?,
         model: model.ok_or("--model is required")?,
         out: out.ok_or("--out is required")?,
@@ -1672,6 +1713,7 @@ fn parse_args() -> Result<Args, String> {
         slice,
         turns,
         text_yields,
+        typed_calls,
         no_builtin_tools,
         pre_pipefail_shell,
         unjailed_shell,
@@ -1701,6 +1743,65 @@ fn read_before_end(no_builtin_tools: bool, pre_wall_read_plan: bool) -> Result<b
         );
     }
     Ok(no_builtin_tools && !pre_wall_read_plan)
+}
+
+/// What `--work-plans` and `--kit` are held against (packets KIT-1 and
+/// KIT-3).
+struct WorkFlags {
+    kit: bool,
+    work_plans: bool,
+    work_seconds: bool,
+    rerun_checks: bool,
+    typed_calls: bool,
+    no_executor: bool,
+    no_builtin_tools: bool,
+    unjailed_shell: bool,
+    unsupervised_shell: bool,
+    pre_pipefail_shell: bool,
+}
+
+/// A work plan runs typed, in the jail, with its processes ended; whatever
+/// asks for less is refused by both names.
+fn work_refusal(f: &WorkFlags) -> Result<(), String> {
+    let about = [
+        ("--work-seconds", f.work_seconds),
+        ("--rerun-checks", f.rerun_checks),
+    ];
+    if let Some((flag, _)) = about
+        .iter()
+        .find(|(_, given)| *given && !f.work_plans && !f.kit)
+    {
+        return Err(format!(
+            "{flag} needs --work-plans or --kit: no other tool runs work plans"
+        ));
+    }
+    let both = [
+        (!f.typed_calls, "an option for an older plan (--pre-typed-calls, --legacy-history, --pre-live-plan or --pre-wall-read-plan)", "a work plan is a typed call"),
+        (f.no_executor, "--no-executor", "the plans would have nothing to run them"),
+        (f.no_builtin_tools, "--no-builtin-tools", "the tools an agent wrote and the plans it writes need a run that ends with finish"),
+        (f.unjailed_shell, "--unjailed-shell", "what an agent wrote runs only in the jail"),
+    ];
+    let shell = [
+        (
+            f.unsupervised_shell,
+            "--unsupervised-shell",
+            "the option is about the shell, whose place work takes",
+        ),
+        (
+            f.pre_pipefail_shell,
+            "--pre-pipefail-shell",
+            "the option is about the shell, whose place work takes",
+        ),
+    ];
+    let with = |flag: &str, given: bool, all: &[(bool, &str, &str)]| {
+        let hit = all.iter().find(|(is, _, _)| given && *is);
+        hit.map_or(Ok(()), |(_, other, why)| {
+            Err(format!("{flag} and {other}: {why}"))
+        })
+    };
+    with("--kit", f.kit, &both)?;
+    with("--work-plans", f.work_plans, &both)?;
+    with("--work-plans", f.work_plans, &shell)
 }
 
 /// What `--no-builtin-tools` is held against (packet HAR-SUITE-TOOLS).
@@ -1949,6 +2050,9 @@ fn str_param(name: &[u8], max_bytes: u32, description: &[u8]) -> ParamDecl {
 /// What a run resolved against its workspace and its library before the
 /// plan is built: each is in the plan only when the run has it.
 struct PlanScope {
+    /// The declarations of `work` and of the kit's tools; the grants of
+    /// both are among [`McpTools::capabilities`].
+    work: Vec<ToolDecl>,
     slice: Option<SliceRef>,
     code: Option<CodePolicy>,
     library: Option<LibraryPolicy>,
@@ -1963,6 +2067,7 @@ fn plan_for(
     scope: PlanScope,
 ) -> Result<LoopPlan, String> {
     let PlanScope {
+        work,
         slice,
         code,
         library,
@@ -2064,6 +2169,8 @@ fn plan_for(
     // neither; every other plan declares both, first, as it always did.
     let mut tools = if args.no_builtin_tools {
         Vec::new()
+    } else if args.work_plans {
+        vec![finish]
     } else {
         vec![finish, shell_tool]
     };
@@ -2310,7 +2417,25 @@ fn plan_for(
     if args.coord.is_some() {
         tools.push(coord_run::propose_tool());
     }
+    // Packets KIT-1 and KIT-3: `work`, the kit's `skill` tool and its tools,
+    // last, so a plan without them keeps its bytes. None may take a name the
+    // plan already declares.
+    for decl in work {
+        if tools.iter().any(|t| t.offer.name == decl.offer.name) {
+            return Err(format!(
+                "the {} {} has the name of a tool this run already offers",
+                if args.kit.is_some() {
+                    "kit's tool"
+                } else {
+                    "tool"
+                },
+                String::from_utf8_lossy(&decl.offer.name)
+            ));
+        }
+        tools.push(decl);
+    }
     let policy = RunPolicy {
+        typed_calls: args.typed_calls,
         library,
         hooks: args.hooks,
         phases,
@@ -2344,14 +2469,25 @@ fn plan_for(
         b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec()
     };
     if !args.no_builtin_tools && !args.unjailed_shell {
+        let opening = match args.work_plans {
+            true => work_tool::SYSTEM_OPENING,
+            false => shell::JAILED_SYSTEM_OPENING,
+        };
         system = format!(
-            "{} Use the tools by making tool calls. When you are done, call finish on its own.",
-            shell::JAILED_SYSTEM_OPENING
+            "{opening} Use the tools by making tool calls. When you are done, call finish on its own."
         )
         .into_bytes();
     }
     if args.text_yields {
         system.extend_from_slice(b" A reply with no tool call is your answer to the user's current message and hands the turn back; the user's next message, if there is one, follows it.");
+    }
+    // Packet KIT-3: the type of a work plan, its gates and the kit are told
+    // here and not in the tools' descriptions, which are bounded.
+    let told = args.work_plans.then(work_tool::system);
+    let kit = args.kit.as_ref().map(|k| k.system(args.work_plans));
+    for part in told.into_iter().chain(kit) {
+        system.extend_from_slice(b"\n\n");
+        system.extend_from_slice(part.as_bytes());
     }
     LoopPlan::new(LoopPlanParts {
         system,
@@ -2587,14 +2723,17 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
 /// The jail limits files, not the network or signals (`om-jail` says what
 /// Landlock does not govern).
 fn executor_lines(args: &Args) -> String {
-    let mut out = match &args.executor_label {
+    // Under `--work-plans` there is no shell executor to label: the runner's
+    // identity never holds the scratch directory's path.
+    let label = args.executor_label.as_ref().filter(|_| !args.work_plans);
+    let mut out = match label {
         None => String::new(),
         Some(label) => format!(
             "executor: scheme={} label={label} (the identity binds the label, not the scratch directory's path)\n",
             om_harness::PROCESS_EXECUTOR_LABEL_SCHEME
         ),
     };
-    if !args.no_executor && !args.no_builtin_tools {
+    if !args.no_executor && !args.no_builtin_tools && !args.work_plans {
         out.push_str(&format!(
             "shell-confinement: plan-arguments=unconfined os={} process-tree={}\n",
             if args.unjailed_shell {
@@ -2610,6 +2749,60 @@ fn executor_lines(args: &Args) -> String {
         ));
     }
     out
+}
+
+/// Packet KIT-3: the `run.txt` lines of a run whose tools run work plans,
+/// with how many of its checks ran.
+fn work_lines(args: &Args) -> String {
+    if !args.work_plans && args.kit.is_none() {
+        return String::new();
+    }
+    let (ran, not_run) = om_harness_model::work_recall::checks_of(&args.out);
+    format!(
+        "work_plans: work={} call_seconds={} confinement=landlock-jail process-tree=ended-with-each-step records=plan/\n\
+         work_checks: ran={ran} not_run={not_run} ({})\n",
+        if args.work_plans { "offered (no shell)" } else { "not offered (the kit's tools only)" },
+        args.work_seconds.min(args.wall_seconds),
+        if args.rerun_checks {
+            "--rerun-checks: each check runs"
+        } else {
+            "the result of a check that ran before on the same files is used again, labelled"
+        },
+    )
+}
+
+/// Packets KIT-1 and KIT-3: the runner of `work` and of the kit's tools,
+/// with what the plan declares and grants for them.
+fn work_tools(args: &Args, out: &Path) -> Result<Option<Offered>, String> {
+    let wall_millis = args.work_seconds.min(args.wall_seconds) * 1000;
+    let mut tools = Vec::new();
+    if args.work_plans {
+        // A change plan copies the workspace; one too large would refuse
+        // every such plan of the run, so the operator is told now.
+        let bytes = om_harness_model::tree::size(&out.join("work")).map_err(|e| e.to_string())?;
+        if bytes > MAX_COPY {
+            return Err(format!(
+                "--work-plans: the workspace holds {bytes} bytes, and a plan that changes files copies it; the most is {MAX_COPY}"
+            ));
+        }
+        tools.push(WorkTool::work(wall_millis));
+    }
+    if let Some(kit) = &args.kit {
+        tools.extend(kit.tools()?);
+    }
+    if tools.is_empty() {
+        return Ok(None);
+    }
+    let on = WorkConfig {
+        out: out.to_path_buf(),
+        env: vec![(b"PATH".to_vec(), SCRIPT_PATH.to_vec())],
+        read: args.shell_read.clone(),
+        write: args.shell_write.clone(),
+        kit: args.kit.is_some(),
+        recall: !args.rerun_checks,
+        tools: Vec::new(),
+    };
+    work_tool::offer(&tools, on, args.max_tool_calls, wall_millis).map(Some)
 }
 
 /// Packet HAR-SUITE-TOOLS: the `run.txt` line of a run under
@@ -2653,6 +2846,28 @@ fn model_end_lines(plan: &LoopPlan) -> String {
     }
     "model_end: the run control is read before a model failure closes the run (plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed (--pre-wall-read-plan gives the plan of before, version 17)\n"
         .to_string()
+}
+
+/// Packet KIT-3: the `run.txt` line of the calls that did not pass their
+/// types, which `tool_calls` does not count. Empty for a plan whose calls are
+/// not typed.
+fn untyped_line(plan: &LoopPlan, log: &LoopLog) -> String {
+    if !plan.parts().policy.typed_calls {
+        return String::new();
+    }
+    let untyped = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(&t.calls),
+            _ => None,
+        })
+        .flatten()
+        .filter(|c| c.disposition.is_untyped())
+        .count();
+    format!(
+        "untyped_calls: {untyped} (calls that did not pass their type: not run, not counted in tool_calls, in no later request)\n"
+    )
 }
 
 /// Packet HAR-LATE: one `run.txt` line for each tool the plan offers from a
@@ -2853,6 +3068,18 @@ fn run(args: Args) -> Result<(), String> {
             return Err("--slice needs --workspace".to_string())
         }
     };
+    // Packet KIT-3: the plans change OUT/work, so a workspace anywhere else
+    // would be one nothing changes.
+    if let (true, Some((dir, _, _))) = (args.work_plans, &args.workspace) {
+        let real = |d: &Path| fs::canonicalize(d).ok();
+        if real(dir).is_none() || real(dir) != real(&args.out.join("work")) {
+            return Err(format!(
+                "--work-plans and --workspace {}: the plans change {}, so the workspace must be that directory",
+                dir.display(),
+                args.out.join("work").display()
+            ));
+        }
+    }
     let task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;
     if std::str::from_utf8(&task).is_err() {
@@ -2902,6 +3129,12 @@ fn run(args: Args) -> Result<(), String> {
     for dir in [&work, &transcript] {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
+    // Packet KIT-1: the kit beside `work`, read-only to the jail, and the
+    // draft the jail may write.
+    let kit_dirs = match &args.kit {
+        Some(kit) => Some(kit.lay_out(&out, &args.model)?),
+        None => None,
+    };
     let bearer = match &args.api_key_env {
         Some(var) => Some(std::env::var(var).map_err(|_| format!("{var} is not set"))?),
         None => None,
@@ -2912,12 +3145,13 @@ fn run(args: Args) -> Result<(), String> {
     // Packet HAR-LIVE: the reply's reasoning text is read exactly when the
     // plan sends it back.
     config.reasoning = args.live_grace_millis.is_some();
+    config.typed_calls = args.typed_calls;
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     println!("endpoint: {note}");
     let max_output_tokens = args
         .max_output_tokens
         .unwrap_or_else(|| default_max_output(port.context_window()));
-    let (mcp_tools, mcp_executor, mut turn_port) = match &args.mcp {
+    let (mut mcp_tools, mcp_executor, mut turn_port) = match &args.mcp {
         None => (
             McpTools {
                 decls: Vec::new(),
@@ -2950,6 +3184,15 @@ fn run(args: Args) -> Result<(), String> {
     if !args.no_builtin_tools && !args.no_executor && !args.unjailed_shell {
         om_harness::jail::abi()?;
     }
+    let (work_decls, work_executor) = match work_tools(&args, &out)? {
+        None => (Vec::new(), None),
+        Some(offered) => {
+            let mut grants = mcp_tools.capabilities.grants().to_vec();
+            grants.extend(offered.grants);
+            mcp_tools.capabilities = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
+            (offered.decls, Some(offered.executor))
+        }
+    };
     let plan = plan_for(
         &args,
         task.clone(),
@@ -2957,6 +3200,7 @@ fn run(args: Args) -> Result<(), String> {
         max_output_tokens,
         mcp_tools,
         PlanScope {
+            work: work_decls,
             slice,
             code: code_policy,
             library: library_policy,
@@ -2973,8 +3217,13 @@ fn run(args: Args) -> Result<(), String> {
         println!("lane: {}", lane_text(&lane));
     }
 
-    let engine = if args.no_executor {
-        Engine::without_executor()
+    let engine = if args.no_executor || args.work_plans {
+        match mcp_executor {
+            Some(tools) if args.work_plans => Engine::without_executor()
+                .attach(tools)
+                .map_err(|e| e.to_string())?,
+            _ => Engine::without_executor(),
+        }
     } else if args.no_builtin_tools {
         // Packet HAR-SUITE-TOOLS: the plan declares no process tool, so no
         // shell executor is made and none is attached; the MCP server's
@@ -2991,7 +3240,7 @@ fn run(args: Args) -> Result<(), String> {
     } else {
         let config = ProcessConfig {
             working_dir: work.clone(),
-            env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin:/usr/local/bin".to_vec())],
+            env: vec![(b"PATH".to_vec(), SCRIPT_PATH.to_vec())],
             max_output_bytes: 1 << 20,
         };
         // Packet DISPATCH-ID: with a label the identity binds it, not the
@@ -3010,8 +3259,13 @@ fn run(args: Args) -> Result<(), String> {
             let shell_tmp = out.join("shell-tmp");
             fs::create_dir_all(&shell_tmp)
                 .map_err(|e| format!("cannot create {}: {e}", shell_tmp.display()))?;
-            let jail = om_harness::Jail::new(args.shell_read.clone(), args.shell_write.clone())?
-                .with_tmp(shell_tmp)?;
+            let (mut read, mut write) = (args.shell_read.clone(), args.shell_write.clone());
+            if let Some((kit, draft)) = &kit_dirs {
+                // The report of a kit tool's call names files of its record.
+                read.extend([kit.clone(), out.join("plan")]);
+                write.push(draft.clone());
+            }
+            let jail = om_harness::Jail::new(read, write)?.with_tmp(shell_tmp)?;
             println!(
                 "shell jail: landlock abi={} handled={:#x} read={} write={} tmp=shell-tmp",
                 jail.abi(),
@@ -3032,6 +3286,10 @@ fn run(args: Args) -> Result<(), String> {
             Some(tools) => engine.attach(tools).map_err(|e| e.to_string())?,
             None => engine,
         }
+    };
+    let engine = match work_executor {
+        Some(runner) => engine.attach(runner).map_err(|e| e.to_string())?,
+        None => engine,
     };
     let mut store = DirStore::open(out.join("store")).map_err(|e| e.to_string())?;
     let mut clock = WallClock::new(args.cancel_file.clone());
@@ -3123,6 +3381,8 @@ fn run(args: Args) -> Result<(), String> {
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
+            text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
+            text.push_str(&work_lines(&args));
             text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
             text.push_str(&coord_lines(&args));
             text.push_str(&builtin_lines(&args, &plan, &engine));
@@ -3175,6 +3435,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("outcome: {:?}\n", run.outcome));
     text.push_str(&format!("turns: {}\n", run.turns));
     text.push_str(&format!("tool_calls: {}\n", run.tool_calls));
+    text.push_str(&untyped_line(&plan, &run.log));
     text.push_str(&format!("tokens_reported: {}\n", run.tokens));
     text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
     text.push_str(&format!("log_head: {head}\n"));
@@ -3188,6 +3449,8 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
+    text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
+    text.push_str(&work_lines(&args));
     text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
     text.push_str(&coord_lines(&args));
     text.push_str(&builtin_lines(&args, &plan, &engine));
@@ -3320,6 +3583,16 @@ fn main() -> ExitCode {
         Some("govern") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::govern::govern_command(&rest);
+        }
+        // Packet KIT-1: the agent's own skills and tools.
+        Some("kit") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::kit::kit_command(&rest);
+        }
+        // Packet KIT-3: a work call's type, checked with no run.
+        Some("call") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::call_command::call_command(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {
