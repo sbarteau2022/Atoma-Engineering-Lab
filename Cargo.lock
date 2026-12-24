@@ -3615,6 +3615,7 @@ name = "om-freeze"
 version = "0.1.0"
 dependencies = [
  "om-ir",
+ "om-prereg",
  "sha2 0.10.9",
 ]
 
@@ -3651,7 +3652,6 @@ name = "om-harness-model"
 version = "0.1.0"
 dependencies = [
  "om-code",
- "om-freeze",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
@@ -3659,6 +3659,7 @@ dependencies = [
  "om-ir",
  "om-memory",
  "om-mind",
+ "om-prereg",
  "om-server",
  "om-telemetry",
  "serde_json",
@@ -3731,6 +3732,10 @@ dependencies = [
 
 [[package]]
 name = "om-pmath"
+version = "0.1.0"
+
+[[package]]
+name = "om-prereg"
 version = "0.1.0"
 
 [[package]]

@@ -1,0 +1,10 @@
+[package]
+name = "om-prereg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The format of a frozen preregistration: the marked block of ONE_MIND.md and the lines of preregistrations.freeze. Text in, typed entries out; no files, no git, no dependencies."
+
+[lints]
+workspace = true

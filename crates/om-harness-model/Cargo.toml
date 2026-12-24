@@ -37,7 +37,7 @@ om-hosted = { path = "../om-hosted" }
 om-mind = { path = "../om-mind" }
 # `om-loop govern` (packet GOVERN-1): a governed run reads its frozen
 # preregistration block the way the freezer does.
-om-freeze = { path = "../om-freeze" }
+om-prereg = { path = "../om-prereg" }
 
 [features]
 # Off by default, as in om-memory (R22 card, ruling R-2).

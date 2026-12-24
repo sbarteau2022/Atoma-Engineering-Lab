@@ -19,6 +19,7 @@ members = [
     "crates/om-server",
     "crates/om-drive",
     "crates/om-freeze",
+    "crates/om-prereg",
     "crates/om-bench",
     "crates/om-frontier",
     "crates/om-dag",
