@@ -592,7 +592,7 @@ fn parse_raw(stem: &str, text: &str) -> Result<Parsed, ReadFail> {
     while i < lines.len() {
         let header = lines[i];
         i += 1;
-        let (body, next) = take_body(&lines, i).map_err(&malformed)?;
+        let (body, next) = take_body(&lines, i).map_err(malformed)?;
         i = next;
         if header == "corpus" {
             corpus = Some(match body {

@@ -1,0 +1,87 @@
+CI step times read for ONE_MIND §3.3.1, Result 8, after evidence/ci/step-times-2026-12-24.txt. Read on 2026-12-24.
+
+How: python3 -I -B scripts/ci/step_times.py sbarteau2022/atoma-engineering-lab <run id>...
+  as in that file, with the script as corrected below.
+
+1. A correction to that file
+  Its section C holds this line for one of the 17 full runs:
+    51537732043	-	-	3649	
+  3649 s is not how long that run took. Its listing is of the run's second attempt, in which one job (Metal
+  kernels compile) was run again at 08:37:56Z and the other nine were carried over with the times of the first
+  attempt, 07:38:34Z to 07:56:39Z. The script took the first start and the last end, an attempt apart. It now
+  prints, for a run in which GitHub created a job after that job started:
+    51537732043	-	-	-	attempts mixed
+  Every other line of section C is what the corrected script prints today (the 1937 lines were compared).
+  The run's own time over the other 16 full runs is 883 to 1314 s, median 1165.5; the table of Result 8 gave
+  1187 (883 to 3649) over the 17. The lines of that run's jobs and steps are as they were measured, in the
+  attempt that ran them, and the other rows of that table do not change.
+
+2. The first run with the patched geo built from a copy outside the workspace
+  Run 51565981850: pull request 222, head 5832eebe, created 2026-12-24T10:30:13Z, a full run (the pull request
+  edits scripts/ci/scope.py). Its om-mind job found no cache, because the key was new, and saved one
+  (evidence/ci/job-logs-2026-12-24.txt, section 1c). It is the run that saves; it measures no hit.
+51565981850	-	-	1072	
+51565981850	scope	-	41	success
+51565981850	scope	Check out the full history	8	success
+51565981850	scope	scope.py tests	9	success
+51565981850	scope	crate_map.py tests	6	success
+51565981850	scope	Crate map	11	success
+51565981850	om-code with the c-family feature	-	173	success
+51565981850	om-code with the c-family feature	Check out	5	success
+51565981850	om-code with the c-family feature	Cache the Cargo registry and the target directory	9	success
+51565981850	om-code with the c-family feature	Fetch every crate of the lock	5	success
+51565981850	om-code with the c-family feature	Clippy om-code with the c-family feature, warnings denied	11	success
+51565981850	om-code with the c-family feature	Test om-code with the c-family feature	55	success
+51565981850	om-code with the c-family feature	Clippy om-harness-model with the c-family feature, warnings denied	30	success
+51565981850	om-code with the c-family feature	Test om-harness-model with the c-family feature	52	success
+51565981850	MLX executor on the CPU backend (PORT-0)	-	308	success
+51565981850	MLX executor on the CPU backend (PORT-0)	Check out	4	success
+51565981850	MLX executor on the CPU backend (PORT-0)	Cache the Cargo registry and the target directory	3	success
+51565981850	MLX executor on the CPU backend (PORT-0)	Clippy the MLX feature crates in scope on the CPU backend, warnings denied	65	success
+51565981850	MLX executor on the CPU backend (PORT-0)	Test the MLX feature crates in scope on the CPU backend	172	success
+51565981850	MLX executor on the CPU backend (PORT-0)	Build the PR-MLX-3 parity runner on the CPU backend	58	success
+51565981850	fmt / clippy / test / freeze	-	511	success
+51565981850	fmt / clippy / test / freeze	Check out the full history	7	success
+51565981850	fmt / clippy / test / freeze	PR-HAR-1 adapter tests (no suite)	6	success
+51565981850	fmt / clippy / test / freeze	Cache the Cargo registry and the target directory	5	success
+51565981850	fmt / clippy / test / freeze	Format check (cargo fmt --all -- --check)	3	success
+51565981850	fmt / clippy / test / freeze	Clippy, warnings denied	28	success
+51565981850	fmt / clippy / test / freeze	Clippy and the relay tests with upstream-tls, warnings denied	26	success
+51565981850	fmt / clippy / test / freeze	Clippy on the mlx feature's Rust (type check only, no MLX here)	21	success
+51565981850	fmt / clippy / test / freeze	The portable C++ runtime and its tests under clang, warnings denied	28	success
+51565981850	fmt / clippy / test / freeze	Tests of the crates in scope	280	success
+51565981850	fmt / clippy / test / freeze	TypeScript 7.1 beta and the Rust gate agree on the work call's type	5	success
+51565981850	fmt / clippy / test / freeze	om-freeze check wiring	3	success
+51565981850	fmt / clippy / test / freeze	SPEC-S1 reader: tests and mutants	63	success
+51565981850	fmt / clippy / test / freeze	PR-INF-1-M1, -M1b and -M1c runner order and reader tests	19	success
+51565981850	fmt / clippy / test / freeze	Reproduction kit (rows that need no M1)	5	success
+51565981850	om-memory with the edge feature	-	282	success
+51565981850	om-memory with the edge feature	Check out	5	success
+51565981850	om-memory with the edge feature	Install the stable Rust toolchain with clippy	3	success
+51565981850	om-memory with the edge feature	Cache the Cargo registry and the target directory	64	success
+51565981850	om-memory with the edge feature	Fetch every crate of the lock	5	success
+51565981850	om-memory with the edge feature	Clippy om-memory with the edge feature, warnings denied	12	success
+51565981850	om-memory with the edge feature	Test om-memory with the edge feature	50	success
+51565981850	om-memory with the edge feature	Clippy om-harness-model with the edge feature, warnings denied	32	success
+51565981850	om-memory with the edge feature	Test om-harness-model with the edge feature	107	success
+51565981850	om-mind with the surreal feature	-	1025	success
+51565981850	om-mind with the surreal feature	Check out	4	success
+51565981850	om-mind with the surreal feature	Clippy om-mind with the surreal feature, warnings denied	235	success
+51565981850	om-mind with the surreal feature	Test om-mind with the surreal feature	393	success
+51565981850	om-mind with the surreal feature	Clippy om-harness-model with the mind feature, warnings denied	219	success
+51565981850	om-mind with the surreal feature	Clippy om-hosted with tls and edge, warnings denied	41	success
+51565981850	om-mind with the surreal feature	Test om-hosted with tls and edge	105	success
+51565981850	om-mind with the surreal feature	Post Cache the Cargo registry and the target directory	24	success
+51565981850	Metal kernel text (captured on Linux)	-	122	success
+51565981850	Metal kernel text (captured on Linux)	Check out	4	success
+51565981850	Metal kernel text (captured on Linux)	Install MLX 0.32.5 (CPU)	3	success
+51565981850	Metal kernel text (captured on Linux)	Capture every kernel's text	110	success
+51565981850	native engine suites (MLX CPU)	-	730	success
+51565981850	native engine suites (MLX CPU)	Check out	3	success
+51565981850	native engine suites (MLX CPU)	MLX executor suites on MLX's CPU library	723	success
+51565981850	native engine suites (portable)	-	723	success
+51565981850	native engine suites (portable)	Check out	4	success
+51565981850	native engine suites (portable)	Portable suites	714	success
+51565981850	Metal kernels compile (Apple's compiler)	-	124	success
+51565981850	Metal kernels compile (Apple's compiler)	Check out	9	success
+51565981850	Metal kernels compile (Apple's compiler)	Compile every kernel text	104	success

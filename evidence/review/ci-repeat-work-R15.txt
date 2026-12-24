@@ -1,0 +1,176 @@
+Independent review of commit 5832eebe (CI: stop repeating work no change asked for; Result 8), 2026-12-24
+
+What was reviewed: the last commit of pull request 222, 5832eebecf10eef69cf51b9864a5777bc43841e6509e1ba950f793c701fde98a
+(.github/workflows/gate.yml, scripts/ci/scope.py and its test, scripts/ci/step_times.py and its test,
+evidence/ci/step-times-2026-12-24.txt, ONE_MIND.md §3.3.1 Result 8, adjustment-log/2026-12-24-ci-repeat-work.row).
+By whom: a second agent with no part in the work, given the commit and asked to find what is wrong with it; it
+worked in a scratch directory with a build directory and a Cargo home of its own, read the source of
+Swatinem/rust-cache v2 and of Cargo 1.97 and the logs of the 34 runs, and ran its own replay of the CI step.
+Result: no blocker; three things to fix (1, 6, 7), two notes (4, 5) and wording (2, 3, 8). The pull request was
+merged at 5832eebe on the owner's word (2026-12-24 11:07Z, main 8078f715) before the fixes; they are in the
+pull request that brings this file. Part 1 is the reviewer's report as it was handed back, part 2 its replay
+of the step, part 3 its edits of the mutants rule, part 4 what was done about each finding.
+
+1. The report
+
+    FINDINGS (no blocker found)
+
+    1. The cache key does not name the geo tree: after any edit under third_party/geo-0.32.0, every exact-hit run rechecks geo and the chain and never saves. SHOULD-FIX.
+    Evidence: rust-cache v2 src/config.ts L170-172 hashes only workspace members' manifests, L236 only lock packages with `source` or `checksum`; Cargo.lock L1851 geo 0.32.0 has neither; `cargo metadata --no-deps`: "32 members | geo among them: False". restore.ts skips `saveState()` on a full match. A new path costs the whole chain: my replay printed `rc=0 secs=455.2 checking_geo=1 checking_surreal=20`. Editing PATCH.txt is enough; kill line (1) then fires for a non-defect.
+    Fix: `key: geo-${{ hashFiles('third_party/geo-0.32.0/**') }}-...`.
+
+    2. "The cache action ... keeps no artifact of a package whose manifest is under the workspace root ... the change removes both" is wrong for geo. WORDING.
+    Evidence: src/cleanup.ts L65 `keepPkg = new Set(packages.flatMap((p) => [p.name, ...`; L284-289 strip the hash and test the name. Registry geo 0.33.1 is outside the root, so `geo-<hash>` of 0.32.0 was always kept. Simulated on this workspace's metadata without the patch: "'geo' in keepPkg: True ... .fingerprint entries named geo-<hash>: 3 kept by the action: 3".
+    Fix: drop the sentence; file times were the only cause.
+
+    3. The local measurement sentences say more than the author's logs hold. WORDING.
+    Evidence: run.log, 7 of 9 lines are `rc=101 ... a package with a similar name exists`, the scripted control included; control.out has no recorded command and no `Finished` (17 of 20 surrealdb). "The same three with ... a configuration file": run2.log holds `secs=348.2 checking_surreal=4` and 0.5 s only. No recorded build read `$CARGO_HOME/config.toml`.
+    My replay with the YAML's step text and that file (exp_geo.log): 455.2 s; copy remade, `secs=0.4 checking_geo=0 checking_surreal=0`; control, `Dirty geo v0.32.0 ... has changed (... 7m 22s after last build ...)`.
+    Fix: the sentences hold; cite a run that shows them.
+
+    4. The patch is appended and global. NOTE.
+    Evidence: step run twice in one HOME: `TOML parse error ... duplicate key`, rc=101. Another workspace under that CARGO_HOME: `error: cannot update the lock file .../tiny/Cargo.lock because --locked was passed`. No later step of this job builds another workspace today.
+    Fix: a comment, or `--config` per command.
+
+    5. Four keys cost storage and never fall back to each other. NOTE.
+    Evidence: the `key` input is inside restoreKey (config.ts L79-82, L133). Logs of the 34 om-mind jobs: 13 lock hashes, 16 saves, 862 to 2060 MB each; the limit is 10 GB.
+    Fix: record the sizes with the kill lines; the commit holds none.
+
+    6. The one test leaves the rule open. SHOULD-FIX.
+    Evidence (scope_mutants.out): 7 of my 13 mutants pass all 33 tests; 6 give `false` with an input changed: only the last path counts; dropped when a crate, native/, a third file or a crate-read file changes with it; an added input does not count.
+    Fix: test an input beside a crate file, a later-sorted path, native/, two other files; and a re-added input.
+
+    7. step_times.py's run line spans attempts; "1187 (883 to 3649)" is wrong. SHOULD-FIX.
+    Evidence: run 51537732043, live listing: 9 jobs created 08:37-08:38 but started 07:38-07:39 (carried over), one run at 08:37:56. Without it: 883 to 1314, median 1165.5.
+    Fix: print no run line when a job's created_at is after its started_at; correct the cell.
+
+    8. Sentences that do not match their evidence. WORDING.
+    - "PR-INF-1 runner tests (16 to 21 s)": the evidence gives 21 (16 to 28).
+    - "no module of it uses ... re-exports one type": `grep -c SymbolKind` gives agent/code.rs 20 (a field at L136, match logic L525-562), agent/replay.rs 2.
+    - "(21 merges)": two direct first-parent commits also name a harness path (0897d348, 3aa76185).
+    - "The one run ... no cache": two of the 17 (226 s and 266 s).
+    - Held by CI logs or by nothing in the repository: the nine runs read line by line; "70 s of tests"; om-code 25 to 47 s; 41 to 79 s; `om-harness-mcp` 6 of 20; 68 s; the scope lines that select lists A and B.
+    Fix: correct the first two; name the runs or drop the rest.
+
+    CHECKED AND FOUND SOUND
+    - The step under `bash -e` in a depth-1 SHA-256 clone with an empty CARGO_HOME: rc=0.
+    - Cargo 1.97 config.md: "If a given dependency is patched both in a cargo configuration file and a `Cargo.toml` file, the patch in the configuration file is used." fingerprint/mod.rs: "compares the mtime of the input files (the source files) to the mtime of the dep-info file".
+    - One byte changed with the time kept: `secs=0.3 checking_geo=0`. Only the path protects, and the tree hash names it.
+    - The post step's `cargo metadata` with the patch: rc=0. Nothing here came from memory.
+    - Log of exact-hit run 51553356351: only geo, revision and 20 surrealdb rechecked outside the workspace.
+    - The reader imports only statistics and sys; the scope step fails closed; only the word `false` skips.
+    - step_times: section C is byte-equal to live GitHub for 3 runs; 237 jobs paginate.
+    - Every other table cell; 6 of 10; 12 of 17; 21, 18, 16; 4,910; 57,468.
+    - fold_log, eight om-freeze checks, check_readme on a scratch clone: ok. No check enumerates evidence folders but evidence/review.
+
+    COULD NOT CHECK
+    - Whether ubuntu-latest already has a `$CARGO_HOME/config.toml`; the action itself running; cache usage (API 403); doc.rust-lang.org (blocked; Cargo's source at tag rust-1.97.0 read instead).
+
+2. The reviewer's replay of the CI step (its script, then what the script printed)
+
+    #!/usr/bin/env bash
+    # Reviewer's replay of the CI step with the patch in $CARGO_HOME/config.toml. Scratch only.
+    set -u
+    R=/tmp/claude-0/review-r8
+    export HOME=$R/home CARGO_HOME=$R/home/.cargo RUSTUP_HOME=/root/.rustup CARGO_NET_OFFLINE=true
+    export CARGO_TARGET_DIR=/tmp/claude-0/t-review GIT_OPTIONAL_LOCKS=0
+    export PATH=/root/.cargo/bin:$PATH
+    [ -d "$CARGO_TARGET_DIR" ] || cp -a /tmp/claude-0/t-geo "$CARGO_TARGET_DIR"
+    rm -rf "$HOME"; mkdir -p "$CARGO_HOME"; ln -s /root/.cargo/registry "$CARGO_HOME/registry"
+    cd /home/user/atoma-engineering-lab
+    STEP() { bash -e $R/step_from_yaml.sh; }   # GitHub's default: bash -e {0}
+    T() { local s=$(date +%s.%N); "$@" > $R/last.out 2>&1; local rc=$?; local e=$(date +%s.%N); printf 'rc=%s secs=%.1f checking_geo=%s checking_surreal=%s | ' "$rc" "$(echo "$e - $s" | bc)" "$(grep -c 'Checking geo v0.32' $R/last.out)" "$(grep -c 'Checking surrealdb' $R/last.out)"; tail -1 $R/last.out; }
+    CLIPPY=(cargo clippy --locked --offline -p om-harness-model --features mind --bins -- -D warnings)
+    echo "S1 step, first time in this HOME: rc=$(STEP >$R/s1.step.out 2>&1; echo $?)"; cat $R/s1.step.out; cat $CARGO_HOME/config.toml
+    echo "S1 clippy (new path, chain expected to be checked):"; T "${CLIPPY[@]}"
+    echo "S2 next run: new runner (no config.toml, no copy), step again: "; rm -f $CARGO_HOME/config.toml; rm -rf $HOME/patched; sleep 2
+    echo "   step rc=$(STEP >$R/s2.step.out 2>&1; echo $?)"
+    echo "S2 clippy (expected fresh):"; T "${CLIPPY[@]}"
+    echo "S4 one byte of the copy changed, file time kept at 2020 (what the path must protect against):"
+    f=$(ls -d $HOME/patched/geo-0.32.0-*)/src/lib.rs; printf '\n// reviewer byte\n' >> "$f"; touch -d '2020-01-01T00:00:00Z' "$f"
+    T "${CLIPPY[@]}"
+    echo "S3 the step run a second time in the same HOME (config.toml appended twice):"
+    echo "   step rc=$(STEP >$R/s3.step.out 2>&1; echo $?)"; tail -5 $R/s3.step.out; echo "   config.toml lines: $(wc -l < $CARGO_HOME/config.toml)"
+    rm -f $CARGO_HOME/config.toml; rm -rf $HOME/patched; STEP >/dev/null 2>&1
+    echo "S5 cargo metadata as the cache action's post step sees it (names of packages whose manifest is outside the root, geo only):"
+    cargo metadata --locked --offline --all-features --format-version 1 2>$R/meta.err > $R/meta_patched.json; echo "   rc=$?"
+    echo "S6 control: copy made again WITHOUT fixed times, verbose, stopped after 40 s:"
+    rm -rf $HOME/patched/*; src=third_party/geo-0.32.0; d=$HOME/patched/geo-0.32.0-$(git rev-parse HEAD:$src); cp -R $src $d
+    timeout 40 cargo clippy -v --locked --offline -p om-harness-model --features mind --bins -- -D warnings > $R/control_v.out 2>&1; echo "   rc=$?"
+    grep -m3 -E 'Dirty geo|Dirty surrealdb' $R/control_v.out
+    echo DONE
+
+    S1 step, first time in this HOME: rc=0
+    [patch.crates-io]
+    geo = { path = "/tmp/claude-0/review-r8/home/patched/geo-0.32.0-c5212d3c2be5812edd75f1d72e7763635df3e9c84ae23478c80130f2543d2c1b" }
+    S1 clippy (new path, chain expected to be checked):
+    rc=0 secs=455.2 checking_geo=1 checking_surreal=20 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 7m 35s
+    S2 next run: new runner (no config.toml, no copy), step again: 
+       step rc=0
+    S2 clippy (expected fresh):
+    rc=0 secs=0.4 checking_geo=0 checking_surreal=0 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.29s
+    S4 one byte of the copy changed, file time kept at 2020 (what the path must protect against):
+    rc=0 secs=0.3 checking_geo=0 checking_surreal=0 |     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.28s
+    S3 the step run a second time in the same HOME (config.toml appended twice):
+       step rc=101
+      TOML parse error at line 3, column 8
+        |
+      3 | [patch.crates-io]
+        |        ^^^^^^^^^
+      duplicate key
+       config.toml lines: 4
+    S5 cargo metadata as the cache action's post step sees it (names of packages whose manifest is outside the root, geo only):
+       rc=0
+    S6 control: copy made again WITHOUT fixed times, verbose, stopped after 40 s:
+       rc=124
+           Dirty geo v0.32.0 (/tmp/claude-0/review-r8/home/patched/geo-0.32.0-c5212d3c2be5812edd75f1d72e7763635df3e9c84ae23478c80130f2543d2c1b): the file `/tmp/claude-0/review-r8/home/patched/geo-0.32.0-c5212d3c2be5812edd75f1d72e7763635df3e9c84ae23478c80130f2543d2c1b/src/algorithm/validation/geometry.rs` has changed (1798109140.318204306s, 7m 22s after last build at 1798108698.265800190s)
+           Dirty surrealdb-collections v4.1.2: the dependency `revision` was rebuilt
+           Dirty surrealdb-iam v4.1.2: the dependency `revision` was rebuilt
+    DONE
+
+3. The reviewer's 13 edits of the mutants rule, each judged by the 33 tests of commit 5832eebe
+
+    SURVIVED R1 only the last changed path counts | OK | 
+    caught   R2 only the first changed path counts | FAILED (failures=1) | FAIL: test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and_for_nothing_else (__main__.Scope.test_the_reader_mutants_run_for_the_three_files_th
+    SURVIVED R3 dropped when the change also touches a crate | OK | 
+    SURVIVED R4 dropped when the change also touches native/ | OK | 
+    SURVIVED R5 dropped when the change has more than two files | OK | 
+    SURVIVED R6 dropped when another scripts/ file changed with it (a reader of evidence) | OK | 
+    caught   R7 false in the everything that a change selects (why set), true only with --full | FAILED (failures=1) | FAIL: test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and_for_nothing_else (__main__.Scope.test_the_reader_mutants_run_for_the_three_files_th
+    caught   R8 prefix match instead of equality (selects more) | FAILED (failures=1) | FAIL: test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and_for_nothing_else (__main__.Scope.test_the_reader_mutants_run_for_the_three_files_th
+    SURVIVED R9 the reader's basename anywhere (selects more) | OK | 
+    caught   R10 never | FAILED (failures=1) | FAIL: test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and_for_nothing_else (__main__.Scope.test_the_reader_mutants_run_for_the_three_files_th
+    caught   R11 output not lowered | FAILED (failures=1) | FAIL: test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and_for_nothing_else (__main__.Scope.test_the_reader_mutants_run_for_the_three_files_th
+    caught   R12 a deleted input does not count (file must exist) | FAILED (failures=1) | FAIL: test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and_for_nothing_else (__main__.Scope.test_the_reader_mutants_run_for_the_three_files_th
+    SURVIVED R13 an added input does not count (must exist at base) | OK | 
+
+4. What was done about each finding
+
+1. Held (the run's own log lists the lock and the 32 members' manifests as all that its key hashes; geo's
+   directory is not among them). The key now names the files of third_party/geo-0.32.0.
+2. Held (cleanup.ts was read again: the action keeps by package name, and the registry's geo 0.33.1 has the
+   name). The sentence is gone from Result 8 and from the workflow's comment: the file times are the cause.
+3. Held. Result 8 now cites the replay of part 2 for the three local numbers, and the first run on GitHub's
+   runner for the configuration file (run 51565981850: Cargo named the copy in all three commands).
+4. Held. The step now refuses a configuration that already has a patch table, with a sentence that says what
+   to do, and its comment says the patch holds for every Cargo command of the job. Checked here: the step
+   twice in one home fails with that sentence; a configuration with another table and no patch is kept.
+5. Held, and taken further than the fix asked for. The sizes are in evidence/ci/job-logs-2026-12-24.txt (16
+   saves in the 34 runs, 904 to 2,160 megabytes of 10^6 bytes, 27,090 in all; the reviewer's 862 to 2060 are
+   the same in 2^20 bytes). The job goes back to one key, and only a run that builds everything the job can
+   build saves the cache (`save-if`), so a run that builds less restores the whole cache and adds no copy.
+   Result 8 says why and names what would undo it.
+6. Held: 7 of the 13 survived. A second test now covers each (a later-sorted path, a crate, native/, three
+   files, a file a crate's test reads, a file added back), and the first test names the reader's file name
+   under two other directories. All 13 fail now, and so do 9 more written here.
+7. Held (GitHub's listing: the run is a second attempt with nine jobs carried over). The script prints `-`
+   and `attempts mixed` for such a run, a test holds it (5 edits of the rule fail), and the cell is 1165.5
+   (883 to 1314) over 16 runs. The first evidence file keeps its bytes; the correction is
+   evidence/ci/step-times-2026-12-24-after.txt.
+8. The first four are corrected in Result 8. Of the rest: the nine runs are named, and what was read from
+   their logs is evidence/ci/job-logs-2026-12-24.txt (the chain in all 34 runs; om-code 25.50 to 47.08 s;
+   the build before the first test binary, 34 to 79 s in the seven harness runs); "70 s of tests" is
+   dropped, and "68 s" is replaced by the medians of the two om-code steps of the c-family job in the 10
+   harness runs (10 and 52.5 s); the counts for one narrow interface a dependent are now a table, with the
+   two direct commits beside it, evidence/ci/harness-changes-2026-12-24.txt; the scope lines of lists A and
+   B are in sections A and B of the first evidence file, as GitHub's scope job printed them.
