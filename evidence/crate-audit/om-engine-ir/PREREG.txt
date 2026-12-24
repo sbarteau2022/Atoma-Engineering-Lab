@@ -1,0 +1,67 @@
+Crate audit, om-engine-ir: checks of the audit's four predictions (2026-12-24, written before any of the runs)
+
+Order of 12:42Z: predictions are checked before the refactor starts. Each check says what it can and cannot show.
+
+What was read. Full text: HiState (2610.41508, up to its ablation) and Detent (2611.10611, sections 1 and 2). Abstract only:
+2611.38968 (no text at the paper host we can reach) and InferGen (2612.18018). arXiv itself is not reachable from here.
+
+E1. "Cache and recurrent state want different precisions, and that saves memory at little loss" (2611.38968).
+  Why here  the crate's memory sum has one element type for both kinds (`Dtype`: f32, bf16, f16).
+  Script  sandbox/crate-audit/om-engine-ir/precision.py
+  Model   Qwen3.5-0.8B, the owner's baseline, float32 weights on this CPU, transformers 5.27.1.
+  Input   8 recorded agent sessions of evidence/mem/corpus-c3 (s001, s013, ... every twelfth), tokens 2000 to 3536 of
+          each as the model saw them: 1,024 read at once, then 512 fed one at a time.
+  Arms    cache bits / state bits, 32 meaning as computed: 32/32 (reference), 4/32, 32/4, 32/8, 8/8, 4/8, 4/4.
+          Affine, groups of 64 values along the last axis, a 16-bit scale and offset per group. A cache entry is rounded
+          once, when written. The state is rounded after the read and again after every token, as a server that keeps
+          it in that form would. The convolution window stays as computed.
+  Number  mean KL divergence from the reference, nats per token over the 4,096 fed tokens. Bytes per sequence at
+          4,096 tokens against what we hold today (cache bf16, state f32).
+  Says    32/4 loses at least 10 times what 4/32 loses; 4/8 stays at or under 0.03 nats at under half the bytes.
+  Killed  if no arm other than the reference is at or under 0.03 nats and at or under half the bytes, or if 32/4 loses
+          less than 3 times what 4/32 loses (then one precision for both would do).
+  Not shown  longer runs, task success, speed, the paper's error feedback (its form is not in the abstract). The lossy
+          class is closed (Q12): a pass opens a design question for the owner, it switches nothing on.
+
+E2. "Recurrent checkpoints need a storage tier and an eviction rule of their own" (HiState).
+  Known before the run  om-drive/src/restore.rs already writes evicted checkpoints and pages to disk. What is not built is
+          the paper's split: the cache kept in memory first, checkpoints on disk first. And in these sessions no turn
+          rewrites an earlier message (0 of 3,574), so the paper's internal hits do not occur.
+  Script  sandbox/crate-audit/om-engine-ir/tiers.py
+  Input   the 96 recorded sessions: prompt length of each turn, model and tool time. 8 live at once, a new one starts when
+          one ends; the order is drawn from a seed. Sizes of the 0.8B model: cache 12,288 bytes a token, checkpoint
+          20 MB. Read 2.5 GB/s from disk (a figure for the M1's disk that ONE_MIND itself calls unmeasured) and prefill
+          940 tokens/s (R-009, M1). A replay of memory, not a run of our server: no queueing.
+  Arms    none: least recently used, dropped when evicted. built: cache and checkpoint of a turn go to disk together and
+          come back together. own: checkpoints go to disk first, cache stays until memory is short, then least recently used.
+  Number  99th percentile of the time to first token (bytes read back, plus tokens read again and new) of `built` over
+          that of `own`, 2 GB of memory, 50 seeds. 1 and 4 GB, and 5,000 tokens/s, are reported and do not decide.
+  Killed  below 1.3. Says: 1.0 to 1.1, since the longest waits here are new text, not lost text.
+  Not shown  sessions that edit their history, and larger models.
+
+E3. "Repeatable output comes almost free if the kernel never depends on the batch" (Detent).
+  Known before the run  on a Kaggle T4 four of MLX's five shared operations gave no differing row at 2 to 4 rows; only the
+          short convolution of the recurrent layers did (evidence/kaggle/rowops-run1). So the price for us is the price
+          of one convolution whose sum order is fixed.
+  Script  sandbox/crate-audit/om-engine-ir/fixed_conv.py, a private Kaggle T4 script (mlx 0.32.5, mlx-lm 0.32.2).
+  Arms    stock: mlx-lm's Qwen3.5-0.8B 8-bit as it is. fixed: the convolution written as four products added in one
+          order. Widths 1, 2, 4, 8; 5 rounds with the arms in turn, 100 decode steps each, first round thrown away.
+  Number  median step time of fixed over stock at the worst width. And at each width the rows whose logits differ in any
+          bit from the same row run alone, over 100 steps.
+  Killed  above 1.2 at any width, or if fixed still gives a differing row (then the convolution is not the only cause).
+  Says    at most 1.05, and no differing row.
+  Not shown  our own executor, prefill, other GPUs, Metal.
+
+E4. "Support for a model can be derived from the model's own code" (InferGen).
+  Script  sandbox/crate-audit/om-engine-ir/derive.py, beside sandbox/crate-audit/om-engine-ir/describe (om-discover's answer).
+  Method  run the reference model with real weights and watch only tensors: which cache tensors grow, the shapes and scale
+          that reach the attention call, how a query turns with its position, constants added inside norms, calls of tanh and
+          top-k. The configuration is read by the model's code, never by the script; a module's name is not used either.
+  Number  fields of `ModelFacts` for Qwen3.5-0.8B equal to om-discover's, of all its fields, over 24 layers.
+          A field the script cannot see counts as a miss and is named.
+  Killed  if any field misses. Says: every number is found; the label `gated_delta` is the likely miss, since a recurrence's
+          shape does not name its update rule.
+  Not shown  a model we do not support already.
+
+What each outcome does. Pass: a row in ONE_MIND 3.3.2 with the packet it opens. Kill: a row saying so, and no packet.
+None of the four changes the fix packet of this crate (EIR-1 to EIR-6), which has its own kill lines, written after this.
