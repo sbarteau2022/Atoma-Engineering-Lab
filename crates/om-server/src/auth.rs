@@ -43,9 +43,16 @@
 //!   elsewhere, and nothing more (SEC-5).
 //! - A refused bearer value is recorded as its digest. A short password sent
 //!   by mistake could be guessed from that, so the log is made mode 0600.
-//! - A flood of refused requests is a flood of frames, at least 130 bytes
-//!   each, and a full disk serves nobody (SEC-2). An answer carries its frame's
-//!   number, which tells a caller how many came before.
+//! - Under a token, a caller who shows no right credential cannot make the
+//!   log grow faster than [`REFUSALS_PER_SECOND`] frames a second (packet
+//!   HARDEN-1): past that rate a refusal is answered 429, counted
+//!   ([`Gate::unrecorded`]) and not written, and the public health route is
+//!   served and not written. Before, each was a frame of at least 130 bytes,
+//!   so anyone who could reach the listener could fill the disk, and a full
+//!   disk serves nobody. The count is in memory and is printed at the stop;
+//!   it is not in the chain. An admission of the operator is always a frame.
+//!   An answer carries its frame's number, which tells a caller how many came
+//!   before.
 //! - A request the HTTP parser refuses (400) never was one: no frame.
 //! - A frame is written, not synced, before the answer. A crash can lose the
 //!   frames the operating system had not yet written.
@@ -72,6 +79,28 @@ pub const MIN_TOKEN_BYTES: usize = 32;
 /// Longest token, configured or shown.
 pub const MAX_TOKEN_BYTES: usize = 512;
 pub const MAX_DECISION_BYTES: usize = 158;
+/// Under a token: frames a second, sustained, for decisions about callers who
+/// showed no right credential. 32 frames are at most 6 KiB, 500 MiB a day.
+pub const REFUSALS_PER_SECOND: u32 = 32;
+/// The same, at once, after a quiet time.
+pub const REFUSAL_BURST: u32 = 256;
+
+/// How fast the log may grow for callers who showed no right credential.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RefusalRate {
+    /// Frames a second, sustained.
+    pub per_second: u32,
+    /// Frames at once, after a quiet time.
+    pub burst: u32,
+}
+
+impl RefusalRate {
+    /// The rate the binary runs with.
+    pub const STATED: RefusalRate = RefusalRate {
+        per_second: REFUSALS_PER_SECOND,
+        burst: REFUSAL_BURST,
+    };
+}
 
 const SCHEME: &[u8] = b"Bearer";
 
@@ -509,7 +538,84 @@ impl<R> Admitted<R> {
     }
 }
 
+/// What [`Gate::check`] did with one request.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Checked {
+    /// Decided, and the decision is in the log.
+    Recorded(Recorded),
+    /// Decided, counted and not written: the caller showed no right
+    /// credential, and more such requests arrive than are recorded.
+    Spared(Spared),
+}
+
+/// A decision that was counted and not written. Only [`Gate::check`] makes
+/// one, and it never holds the admission of a credential:
+///
+/// ```compile_fail,E0451
+/// use om_server::auth::Spared;
+/// let forged = Spared { refused: None };
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spared {
+    /// `None`: the route is public and the caller anonymous.
+    refused: Option<DenyCause>,
+}
+
+impl Spared {
+    /// The request, if the route is public. Refused, the request is dropped
+    /// here with its body unread.
+    pub fn pass<R>(self, request: R) -> Result<Admitted<R>, DenyCause> {
+        match self.refused {
+            None => Ok(Admitted { request, seq: None }),
+            Some(cause) => Err(cause),
+        }
+    }
+}
+
+/// How many frames may still be written for callers with no right credential:
+/// a bucket of `rate.burst` that fills at `rate.per_second`.
+struct Spare {
+    rate: RefusalRate,
+    /// Thousandths of a frame.
+    milli: u64,
+    at: Option<std::time::Instant>,
+}
+
+impl Spare {
+    fn full(rate: RefusalRate) -> Spare {
+        Spare {
+            rate,
+            milli: u64::from(rate.burst) * 1000,
+            at: None,
+        }
+    }
+
+    fn take(&mut self, now: std::time::Instant) -> bool {
+        let since = self
+            .at
+            .map_or(0, |at| now.saturating_duration_since(at).as_millis());
+        let gained = u64::try_from(since)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::from(self.rate.per_second));
+        let full = u64::from(self.rate.burst) * 1000;
+        self.milli = self.milli.saturating_add(gained).min(full);
+        // The clock moves on only when it is read forward, so a `now` behind
+        // the last one gains nothing and loses nothing.
+        if self.at.is_none_or(|at| now > at) {
+            self.at = Some(now);
+        }
+        if self.milli < 1000 {
+            return false;
+        }
+        self.milli -= 1000;
+        true
+    }
+}
+
 struct Log {
+    spare: Spare,
+    /// Decisions counted and not written.
+    unrecorded: u64,
     file: File,
     /// Bytes of whole frames and the header.
     len: u64,
@@ -580,8 +686,24 @@ pub fn head_path(log: &Path) -> PathBuf {
 
 impl Gate {
     /// `log` must not exist or must be empty, and no head may stand beside
-    /// it. The header is written and synced before this returns.
+    /// it. The header is written and synced before this returns. Refusals are
+    /// recorded at [`RefusalRate::STATED`].
     pub fn open(policy: EdgePolicy, log: &Path) -> Result<Gate, OmError> {
+        Gate::open_at_rate(policy, log, RefusalRate::STATED)
+    }
+
+    /// As [`Gate::open`], recording refusals at `rate`. Neither number may be
+    /// zero: a gate that records no refusal has no record of an attack.
+    pub fn open_at_rate(
+        policy: EdgePolicy,
+        log: &Path,
+        rate: RefusalRate,
+    ) -> Result<Gate, OmError> {
+        if rate.per_second == 0 || rate.burst == 0 {
+            return Err(refused(
+                "the rate at which refusals are recorded may not be zero",
+            ));
+        }
         let say =
             |what: &str, e: std::io::Error| refused(format_args!("{}: {what}: {e}", log.display()));
         if head_path(log).exists() {
@@ -594,12 +716,30 @@ impl Gate {
         options.append(true).create(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        // A log is a file of its own on a disk. A link would put the record
+        // where its name does not say, and a device (/dev/null) takes every
+        // frame and keeps none while the gate goes on admitting.
+        if let Ok(named) = std::fs::symlink_metadata(log) {
+            if !named.is_file() {
+                return Err(refused(format_args!(
+                    "{}: not a regular file (a link, a directory or a device); the log is a \
+                     file of its own",
+                    log.display()
+                )));
+            }
+        }
         let mut file = options
             .open(log)
             .map_err(|e| say("cannot open the log", e))?;
         let there = file
             .metadata()
             .map_err(|e| say("cannot read the log's size", e))?;
+        if !there.is_file() {
+            return Err(refused(format_args!(
+                "{}: not a regular file; the log is a file of its own",
+                log.display()
+            )));
+        }
         if there.len() != 0 {
             return Err(refused(format_args!(
                 "{}: the file is not empty; a log is written once",
@@ -610,7 +750,12 @@ impl Gate {
         file.write_all(&header)
             .and_then(|()| file.sync_all())
             .map_err(|e| say("cannot write the log's header", e))?;
-        Ok(Gate::over(policy, log, file, header.len() as u64))
+        let gate = Gate::over(policy, log, file, header.len() as u64);
+        gate.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .spare = Spare::full(rate);
+        Ok(gate)
     }
 
     fn over(policy: EdgePolicy, path: &Path, file: File, len: u64) -> Gate {
@@ -619,6 +764,8 @@ impl Gate {
             policy,
             path: path.to_path_buf(),
             log: Mutex::new(Log {
+                spare: Spare::full(RefusalRate::STATED),
+                unrecorded: 0,
                 file,
                 len,
                 frames: 0,
@@ -638,7 +785,47 @@ impl Gate {
 
     /// Decides, appends the frame, then returns. An `Err` means no frame
     /// stands in the log for this request, and the caller admits nothing.
-    pub fn check(&self, route: RouteClass, shown: Shown<'_>) -> Result<Recorded, OmError> {
+    /// Under a token, a decision about a caller who showed no right credential
+    /// is written only while the rate has room at `now` ([`Checked::Spared`]
+    /// otherwise); the operator's admission always is, and under an open
+    /// policy every decision is.
+    pub fn check(
+        &self,
+        route: RouteClass,
+        shown: Shown<'_>,
+        now: std::time::Instant,
+    ) -> Result<Checked, OmError> {
+        self.decide_and_write(route, shown, Some(now))
+    }
+
+    /// As [`Gate::check`] with no rate, for tests of the log itself.
+    #[cfg(test)]
+    fn record(&self, route: RouteClass, shown: Shown<'_>) -> Result<Recorded, OmError> {
+        match self.decide_and_write(route, shown, None)? {
+            Checked::Recorded(r) => Ok(r),
+            Checked::Spared(_) => unreachable!("no rate was given"),
+        }
+    }
+
+    /// The rate at which decisions about callers with no right credential
+    /// are written.
+    pub fn rate(&self) -> RefusalRate {
+        let log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        log.spare.rate
+    }
+
+    /// Decisions counted and not written since the start.
+    pub fn unrecorded(&self) -> u64 {
+        let log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        log.unrecorded
+    }
+
+    fn decide_and_write(
+        &self,
+        route: RouteClass,
+        shown: Shown<'_>,
+        now: Option<std::time::Instant>,
+    ) -> Result<Checked, OmError> {
         let shown = if self.policy.public.holds(route) {
             Presented::Unread
         } else {
@@ -655,6 +842,18 @@ impl Gate {
         if !log.stands() {
             log.shut = Some(NOT_OURS);
             return Err(refused(format_args!("{NOT_OURS}; nothing is admitted")));
+        }
+        let known = matches!(verdict, Verdict::Admit(Principal::Operator { .. }));
+        if let (Some(now), false, false) = (now, known, self.policy.is_open()) {
+            if !log.spare.take(now) {
+                log.unrecorded = log.unrecorded.saturating_add(1);
+                return Ok(Checked::Spared(Spared {
+                    refused: match verdict {
+                        Verdict::Deny(cause) => Some(cause),
+                        Verdict::Admit(_) => None,
+                    },
+                }));
+            }
         }
         let seq = log.frames;
         let next = seq
@@ -688,7 +887,7 @@ impl Gate {
         log.len += frame.len() as u64;
         log.frames = next;
         log.head = digest;
-        Ok(Recorded { seq, verdict })
+        Ok(Checked::Recorded(Recorded { seq, verdict }))
     }
 
     /// Frames written and the last frame's digest (zero for none).
@@ -1167,7 +1366,7 @@ mod tests {
             (RouteClass::Unknown, Shown::Many),
             (RouteClass::Describe, Shown::Absent),
         ] {
-            gate.check(route, shown).unwrap();
+            gate.record(route, shown).unwrap();
         }
     }
 
@@ -1225,7 +1424,7 @@ mod tests {
             RouteClass::Health,
             RouteClass::Generate,
         ] {
-            gate.check(route, Shown::Absent).unwrap();
+            gate.record(route, Shown::Absent).unwrap();
         }
         let (_, head) = gate.finish().unwrap();
         let mut bytes = std::fs::read(&path).unwrap();
@@ -1280,7 +1479,7 @@ mod tests {
             let dir = Dir::new(name);
             let path = dir.0.join("auth.log");
             let gate = Gate::open(EdgePolicy::open(), &path).unwrap();
-            let ask = || gate.check(RouteClass::Generate, Shown::Absent);
+            let ask = || gate.record(RouteClass::Generate, Shown::Absent);
             ask().unwrap();
             take(&path);
             // A moved log is still written to; the stop says that it moved.
@@ -1377,7 +1576,7 @@ mod tests {
         gate.finish().unwrap();
         assert!(gate.finish().is_err(), "a head is written once");
         // A connection that outlived the drain is not decided on any more.
-        let late = gate.check(RouteClass::Health, Shown::Absent).unwrap_err();
+        let late = gate.record(RouteClass::Health, Shown::Absent).unwrap_err();
         assert!(late.to_string().contains("the log is closed"), "{late}");
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(
@@ -1400,7 +1599,7 @@ mod tests {
     fn auth_admits_nothing_after_a_panic_with_the_log() {
         let dir = Dir::new("panic");
         let gate = Gate::open(EdgePolicy::open(), &dir.0.join("auth.log")).unwrap();
-        gate.check(RouteClass::Health, Shown::Absent).unwrap();
+        gate.record(RouteClass::Health, Shown::Absent).unwrap();
         std::thread::scope(|s| {
             let held = s.spawn(|| {
                 let _log = gate.log.lock().unwrap();
@@ -1408,9 +1607,186 @@ mod tests {
             });
             assert!(held.join().is_err());
         });
-        let after = gate.check(RouteClass::Health, Shown::Absent).unwrap_err();
+        let after = gate.record(RouteClass::Health, Shown::Absent).unwrap_err();
         assert!(after.to_string().contains("lost to a panic"), "{after}");
         assert_eq!(gate.head().0, 1);
+    }
+
+    /// Packet HARDEN-1. Under a token, callers with no right credential get
+    /// `REFUSAL_BURST` frames at once and `REFUSALS_PER_SECOND` a second after
+    /// that; the rest are counted. The operator is written through all of it,
+    /// and the log still verifies.
+    #[test]
+    fn auth_a_flood_without_the_credential_is_counted_not_written() {
+        use std::time::{Duration, Instant};
+        let dir = Dir::new("flood");
+        let path = dir.0.join("auth.log");
+        let gate = Gate::open(token_policy(), &path).unwrap();
+        let (right, wrong) = (
+            bearer(TOKEN),
+            bearer(b"not-the-token-of-this-server-at-all"),
+        );
+        let t0 = Instant::now();
+        let mut written = 0u64;
+        let mut spared = (0u64, 0u64);
+        // 4,000 at one instant: refusals on a gated route, and the public one.
+        for i in 0..4000u32 {
+            let (route, shown) = match i % 4 {
+                0 => (RouteClass::Generate, Shown::One(&wrong)),
+                1 => (RouteClass::Unknown, Shown::Absent),
+                2 => (RouteClass::Describe, Shown::Many),
+                _ => (RouteClass::Health, Shown::Absent),
+            };
+            match gate.check(route, shown, t0).unwrap() {
+                Checked::Recorded(r) => {
+                    assert_eq!(r.seq(), written);
+                    written += 1;
+                }
+                Checked::Spared(s) => {
+                    // A public route is served; anything else is refused.
+                    match s.pass(()) {
+                        Ok(admitted) => {
+                            assert_eq!(route, RouteClass::Health);
+                            assert_eq!(admitted.seq(), None);
+                            spared.0 += 1;
+                        }
+                        Err(cause) => {
+                            assert_ne!(route, RouteClass::Health);
+                            assert_eq!(
+                                Verdict::Deny(cause),
+                                decide(gate.policy(), route, &presented(shown))
+                            );
+                            spared.1 += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(written, u64::from(REFUSAL_BURST));
+        assert_eq!(spared.0 + spared.1, 4000 - written);
+        assert!(spared.0 > 0 && spared.1 > 0);
+        assert_eq!(gate.unrecorded(), 4000 - written);
+
+        // The operator is recorded while the rate has no room at all.
+        for _ in 0..500 {
+            match gate
+                .check(RouteClass::Generate, Shown::One(&right), t0)
+                .unwrap()
+            {
+                Checked::Recorded(r) => {
+                    assert!(matches!(
+                        r.verdict(),
+                        Verdict::Admit(Principal::Operator { .. })
+                    ));
+                    written += 1;
+                }
+                Checked::Spared(_) => panic!("the operator's admission was not written"),
+            }
+        }
+        assert_eq!(gate.unrecorded(), 4000 - u64::from(REFUSAL_BURST));
+
+        // One second gives back the rate, an hour gives back the burst and no
+        // more, and a clock read backwards gives nothing.
+        let after = |d: Duration, asks: u32| {
+            (0..asks)
+                .filter(|_| {
+                    let now = t0 + d;
+                    matches!(
+                        gate.check(RouteClass::Generate, Shown::Absent, now)
+                            .unwrap(),
+                        Checked::Recorded(_)
+                    )
+                })
+                .count() as u32
+        };
+        assert_eq!(after(Duration::from_millis(999), 100), 31);
+        assert_eq!(after(Duration::from_millis(1000), 100), 1);
+        assert_eq!(after(Duration::from_secs(2), 100), REFUSALS_PER_SECOND);
+        assert_eq!(after(Duration::from_secs(1), 100), 0);
+        assert_eq!(after(Duration::from_secs(3600), 1000), REFUSAL_BURST);
+
+        let (frames, head) = gate.head();
+        assert_eq!(frames, written + 31 + 1 + 32 + 256);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(verify_log(&bytes, gate.policy(), &head), Ok(frames));
+        assert!(
+            (bytes.len() as u64) < 1200 * (4 + MAX_DECISION_BYTES as u64 + 32),
+            "a flood of 5,900 requests wrote {} bytes",
+            bytes.len()
+        );
+    }
+
+    #[test]
+    fn auth_a_rate_of_nothing_is_refused_and_a_stated_one_is_kept() {
+        let dir = Dir::new("rate");
+        let path = dir.0.join("auth.log");
+        for (per_second, burst) in [(0, 1), (1, 0), (0, 0)] {
+            let rate = RefusalRate { per_second, burst };
+            let e = Gate::open_at_rate(token_policy(), &path, rate).unwrap_err();
+            assert!(e.to_string().contains("may not be zero"), "{e}");
+            assert!(!path.exists(), "a refused gate made its log");
+        }
+        let rate = RefusalRate {
+            per_second: 2,
+            burst: 3,
+        };
+        let gate = Gate::open_at_rate(token_policy(), &path, rate).unwrap();
+        assert_eq!(gate.rate(), rate);
+        let now = std::time::Instant::now();
+        let written = (0..10)
+            .filter(|_| {
+                matches!(
+                    gate.check(RouteClass::Generate, Shown::Absent, now)
+                        .unwrap(),
+                    Checked::Recorded(_)
+                )
+            })
+            .count();
+        assert_eq!((written, gate.unrecorded()), (3, 7));
+        let other = Dir::new("rate-stated");
+        let stated = Gate::open(token_policy(), &other.0.join("auth.log")).unwrap();
+        assert_eq!(stated.rate(), RefusalRate::STATED);
+    }
+
+    /// Under an open policy the record is of everyone who was served, and
+    /// serving is what bounds it: no decision is left out.
+    #[test]
+    fn auth_an_open_gate_writes_every_decision_at_any_rate() {
+        let dir = Dir::new("open-rate");
+        let gate = Gate::open(EdgePolicy::open(), &dir.0.join("auth.log")).unwrap();
+        let now = std::time::Instant::now();
+        for i in 0..1000u64 {
+            let got = gate
+                .check(RouteClass::Generate, Shown::Absent, now)
+                .unwrap();
+            assert!(matches!(got, Checked::Recorded(r) if r.seq() == i));
+        }
+        assert_eq!(gate.unrecorded(), 0);
+    }
+
+    /// Packet HARDEN-1. A log that is a link, a directory or a device is
+    /// refused before anything is written: `/dev/null` would take every frame,
+    /// keep none, and the gate would go on admitting.
+    #[cfg(unix)]
+    #[test]
+    fn auth_log_is_a_file_of_its_own() {
+        let dir = Dir::new("regular");
+        let real = dir.0.join("real.log");
+        let link = dir.0.join("link.log");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for not_a_file in [link.as_path(), dir.0.as_path(), Path::new("/dev/null")] {
+            let e = Gate::open(token_policy(), not_a_file)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("not a regular file"), "{e}");
+        }
+        // The link was not followed: nothing was made at its far end.
+        assert!(!real.exists());
+        std::fs::write(&real, b"").unwrap();
+        let e = Gate::open(token_policy(), &link).unwrap_err().to_string();
+        assert!(e.contains("not a regular file"), "{e}");
+        assert_eq!(std::fs::read(&real).unwrap(), b"");
+        assert!(Gate::open(token_policy(), &real).is_ok());
     }
 
     /// `/dev/full` refuses every write: the right credential is not admitted,
@@ -1422,13 +1798,13 @@ mod tests {
         let file = OpenOptions::new().append(true).open(full).unwrap();
         let gate = Gate::over(token_policy(), full, file, 0);
         let right = bearer(TOKEN);
-        let first = gate.check(RouteClass::Generate, Shown::One(&right));
+        let first = gate.record(RouteClass::Generate, Shown::One(&right));
         assert!(first
             .unwrap_err()
             .to_string()
             .contains("nothing is admitted"));
         assert_eq!(gate.head(), (0, Digest32::ZERO));
-        let second = gate.check(RouteClass::Health, Shown::Absent);
+        let second = gate.record(RouteClass::Health, Shown::Absent);
         assert!(second
             .unwrap_err()
             .to_string()
@@ -1457,7 +1833,7 @@ mod tests {
         for path in ["/v1/generate", "/healthz"] {
             let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
             let ask = format!(
-                "POST {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {}\r\n\
+                "POST {path} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {}\r\n\
                  connection: close\r\ncontent-length: {}\r\n\r\n{body}",
                 std::str::from_utf8(TOKEN).unwrap(),
                 body.len()
@@ -1492,7 +1868,7 @@ mod tests {
             let path = PathBuf::from(path);
             let gate = Gate::open(token_policy(), &path).unwrap();
             let right = bearer(TOKEN);
-            let ask = || gate.check(RouteClass::Generate, Shown::One(&right));
+            let ask = || gate.record(RouteClass::Generate, Shown::One(&right));
             let mut admitted = 0;
             let refused = loop {
                 match ask() {

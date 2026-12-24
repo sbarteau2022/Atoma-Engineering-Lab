@@ -185,6 +185,8 @@ fn write_out(out: &Path, head: &str, traces: &[Trace]) -> Result<String, String>
         ));
     }
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // Packet HARDEN-1: the candidates are text from recorded runs.
+    crate::private::keep(out)?;
     let mut text = String::from(head);
     let mut seen = std::collections::BTreeSet::new();
     let (mut scanned, mut kept, mut over, mut twice) = (0u32, 0u32, 0u32, 0u32);
@@ -469,6 +471,20 @@ mod live {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Packet HARDEN-1: a tap's output directory is closed to every other
+    /// account when it is made.
+    #[cfg(unix)]
+    #[test]
+    fn private_the_tap_output_is_closed_to_other_accounts() {
+        use std::os::unix::fs::PermissionsExt;
+        let out = std::env::temp_dir().join(format!("om-tap-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        write_out(&out, "", &[]).unwrap();
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o700);
+        std::fs::remove_dir_all(&out).unwrap();
+    }
 
     #[test]
     fn entropy_of_known_distributions() {

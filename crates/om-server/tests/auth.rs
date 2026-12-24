@@ -21,7 +21,7 @@ use hyper::body::{Body, Frame};
 use hyper::client::conn::{http1, http2};
 use hyper::{Method, Request, Version};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use om_server::auth::{head_path, verify_log, CredentialDigest, EdgePolicy, Gate};
+use om_server::auth::{head_path, verify_log, CredentialDigest, EdgePolicy, Gate, RefusalRate};
 use om_server::engine::Liveness;
 use om_server::{BackendInfo, EngineHandle, EngineKind, Event, FinishReason, ServerConfig};
 use std::net::SocketAddr;
@@ -94,7 +94,7 @@ impl Conn {
         };
         let mut req = Request::builder().method(method).uri(uri);
         if let Conn::One(_) = self {
-            req = req.header("host", "test");
+            req = req.header("host", "localhost");
         }
         for a in auth {
             req = req.header("authorization", *a);
@@ -270,7 +270,7 @@ async fn auth_refuses_before_the_body_is_read() {
             "content-length: 99999999999",
             "transfer-encoding: chunked",
         ] {
-            let head = format!("POST {path} HTTP/1.1\r\nhost: x\r\n{framing}\r\n\r\n");
+            let head = format!("POST {path} HTTP/1.1\r\nhost: localhost\r\n{framing}\r\n\r\n");
             let said = tokio::time::timeout(limit, raw(srv.addr, head.as_bytes()))
                 .await
                 .unwrap_or_else(|_| panic!("{path} {framing}: waited for the body"));
@@ -298,7 +298,7 @@ async fn auth_refuses_before_the_body_is_read() {
     };
     let srv = start(engine, cfg).await;
     let mut s = TcpStream::connect(srv.addr).await.unwrap();
-    s.write_all(b"POST /v1/generate HTTP/1.1\r\nhost: x\r\ncontent-length: 9\r\n\r\n")
+    s.write_all(b"POST /v1/generate HTTP/1.1\r\nhost: localhost\r\ncontent-length: 9\r\n\r\n")
         .await
         .unwrap();
     let early = tokio::time::timeout(Duration::from_millis(500), s.read_u8()).await;
@@ -418,7 +418,19 @@ async fn auth_every_decision_is_one_frame() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn auth_frames_are_one_each_when_requests_race() {
     let dir = Dir::new("auth-race");
-    let (gate, cfg) = gated(&dir, token_policy());
+    // 640 requests at once, most of them refused: a rate that leaves none of
+    // them out, so that every one is a frame and the numbers can be counted.
+    let wide = RefusalRate {
+        per_second: 1,
+        burst: 1_000_000,
+    };
+    let gate = Gate::open_at_rate(token_policy(), &dir.file("auth.log"), wide).unwrap();
+    let gate = Arc::new(gate);
+    let cfg = ServerConfig {
+        auth: Some(gate.clone()),
+        text: Some(text_edge()),
+        ..ServerConfig::default()
+    };
     let srv = start(EngineHandle::unlinked(), cfg).await;
     let mut calls = Vec::new();
     for n in 0..16 {
@@ -605,6 +617,76 @@ async fn auth_no_gate_changes_no_answer() {
     srv.shutdown().await.unwrap();
 }
 
+/// Packet HARDEN-1, over the wire. A caller with no right credential cannot
+/// make the log grow as fast as it asks: past the rate it is answered 429 and
+/// counted. Through the same flood the health route answers, the operator is
+/// served and recorded, and the log verifies.
+#[tokio::test]
+async fn auth_a_flood_without_the_credential_does_not_fill_the_log() {
+    const ASKS: u64 = 60;
+    for v in BOTH {
+        let dir = Dir::new("auth-flood");
+        let rate = RefusalRate {
+            per_second: 1,
+            burst: 8,
+        };
+        let gate = Gate::open_at_rate(token_policy(), &dir.file("auth.log"), rate).unwrap();
+        let gate = Arc::new(gate);
+        let cfg = ServerConfig {
+            auth: Some(gate.clone()),
+            ..ServerConfig::default()
+        };
+        let srv = start(EngineHandle::unlinked(), cfg).await;
+        let began = std::time::Instant::now();
+        let mut c = Conn::open(v, srv.addr).await;
+        let wrong = bearer("this-is-not-the-token-of-this-server-0000");
+        let (mut written, mut spared) = (0u64, 0u64);
+        for n in 0..ASKS {
+            let auth: &[&str] = if n % 2 == 0 { &[&wrong] } else { &[] };
+            let a = c
+                .ask(Method::POST, "/v1/generate", auth, ASK.as_bytes())
+                .await;
+            if a.status == 401 {
+                assert_eq!(a.header("x-om-auth-seq"), written.to_string());
+                written += 1;
+            } else {
+                assert_eq!(a.status, 429, "{v:?} request {n}");
+                assert_eq!(a.json()["error"]["code"], "refusals_over_rate");
+                assert_eq!(a.header("retry-after"), "1");
+                assert!(a.headers.get("x-om-auth-seq").is_none());
+                assert!(a.headers.get("www-authenticate").is_none());
+                spared += 1;
+            }
+        }
+        // The burst, and one more for each second the test took.
+        let most = 8 + began.elapsed().as_secs() + 1;
+        assert!((8..=most).contains(&written), "{v:?}: {written} written");
+        assert_eq!(written + spared, ASKS);
+        assert_eq!(gate.unrecorded(), spared);
+
+        // The health route is public and is answered through the flood.
+        let health = c.ask(Method::GET, "/healthz", &[], b"").await;
+        assert_eq!(health.status, 200, "{v:?}");
+        written += u64::from(health.headers.contains_key("x-om-auth-seq"));
+
+        // The operator is served, and always written.
+        let right = bearer(TOKEN);
+        for _ in 0..20 {
+            let a = c.ask(Method::GET, "/v1/engine", &[&right], b"").await;
+            assert_eq!(a.status, 200, "{v:?}");
+            assert_eq!(a.header("x-om-auth-seq"), written.to_string());
+            written += 1;
+            let auth = &a.json()["auth"];
+            assert_eq!(auth["refusals_recorded_per_second"], 1);
+            assert_eq!(auth["refusals_recorded_at_once"], 8);
+            assert_eq!(auth["unrecorded"], gate.unrecorded());
+        }
+        assert!(gate.unrecorded() >= spared);
+        assert_eq!(frames(&dir, &gate), written);
+        srv.shutdown().await.unwrap();
+    }
+}
+
 /// No spelling of a path is classed as the public route and served as another,
 /// and no method, target form or protocol word goes round the gate.
 #[tokio::test]
@@ -616,12 +698,14 @@ async fn auth_paths_have_no_second_spelling() {
     for (line, status) in [
         ("GET /healthz HTTP/1.1", 200),
         ("GET /healthz?token=1 HTTP/1.1", 200),
-        ("GET http://x/healthz HTTP/1.1", 200),
+        ("GET http://localhost/healthz HTTP/1.1", 200),
         ("GET /healthz HTTP/1.0", 200),
         ("DELETE /healthz HTTP/1.1", 405),
-        ("GET http://x/v1/engine HTTP/1.1", 401),
-        ("GET http://healthz/v1/engine HTTP/1.1", 401),
-        ("GET http://x HTTP/1.1", 401),
+        ("GET http://localhost/v1/engine HTTP/1.1", 401),
+        // A target whose host is not the Host field's is no request (packet
+        // HARDEN-1): refused before the gate, with no frame.
+        ("GET http://healthz/v1/engine HTTP/1.1", 400),
+        ("GET http://localhost HTTP/1.1", 401),
         ("GET //healthz HTTP/1.1", 401),
         ("GET /healthz/ HTTP/1.1", 401),
         ("GET /healthz/../v1/engine HTTP/1.1", 401),
@@ -633,7 +717,8 @@ async fn auth_paths_have_no_second_spelling() {
         ("HEAD /v1/engine HTTP/1.1", 401),
         ("OPTIONS /v1/generate HTTP/1.1", 401),
         ("OPTIONS * HTTP/1.1", 401),
-        ("CONNECT healthz:80 HTTP/1.1", 401),
+        ("CONNECT healthz:80 HTTP/1.1", 400),
+        ("CONNECT localhost HTTP/1.1", 401),
         ("TRACE /v1/engine HTTP/1.1", 401),
         ("GET /v1/engine HTTP/1.0", 401),
     ] {
@@ -645,13 +730,13 @@ async fn auth_paths_have_no_second_spelling() {
         ] {
             let said = raw(
                 srv.addr,
-                format!("{line}\r\nhost: x\r\nconnection: close\r\n{more}\r\n").as_bytes(),
+                format!("{line}\r\nhost: localhost\r\nconnection: close\r\n{more}\r\n").as_bytes(),
             )
             .await;
             // An HTTP/1.0 answer says 1.0; every other says 1.1.
             let said = said.replace("HTTP/1.0 ", "HTTP/1.1 ");
             assert_eq!(statuses(&said), [status], "{line} {more}: {said}");
-            asked += 1;
+            asked += u64::from(status != 400);
         }
     }
     assert_eq!(frames(&dir, &gate), asked);
@@ -688,7 +773,7 @@ async fn auth_header_shapes_on_the_wire() {
     ] {
         let said = raw(
             srv.addr,
-            format!("GET /v1/engine HTTP/1.1\r\nhost: x\r\nconnection: close\r\n{fields}\r\n\r\n")
+            format!("GET /v1/engine HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n{fields}\r\n\r\n")
                 .as_bytes(),
         )
         .await;
@@ -707,10 +792,12 @@ async fn auth_unread_body_is_never_a_request() {
     let dir = Dir::new("auth-body");
     let (gate, cfg) = gated(&dir, token_policy());
     let srv = start(EngineHandle::unlinked(), cfg).await;
-    let inner =
-        format!("GET /v1/engine HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {TOKEN}\r\n\r\n");
-    let head =
-        |n: usize| format!("POST /v1/generate HTTP/1.1\r\nhost: x\r\ncontent-length: {n}\r\n\r\n");
+    let inner = format!(
+        "GET /v1/engine HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {TOKEN}\r\n\r\n"
+    );
+    let head = |n: usize| {
+        format!("POST /v1/generate HTTP/1.1\r\nhost: localhost\r\ncontent-length: {n}\r\n\r\n")
+    };
     // Whole, and longer than what was sent.
     for n in [inner.len(), inner.len() + 1, 1 << 20] {
         let before = gate.head().0;
@@ -731,15 +818,15 @@ async fn auth_unread_body_is_never_a_request() {
     // Both framings at once: chunked decides, or the parser refuses. Either
     // way what follows the last chunk is a request of its own, asked its own
     // credential.
-    let two = "POST /v1/generate HTTP/1.1\r\nhost: x\r\ncontent-length: 4\r\n\
-               transfer-encoding: chunked\r\n\r\n0\r\n\r\nGET /v1/engine HTTP/1.1\r\nhost: x\r\n\r\n";
+    let two = "POST /v1/generate HTTP/1.1\r\nhost: localhost\r\ncontent-length: 4\r\n\
+               transfer-encoding: chunked\r\n\r\n0\r\n\r\nGET /v1/engine HTTP/1.1\r\nhost: localhost\r\n\r\n";
     let said = raw(srv.addr, two.as_bytes()).await;
     assert!(
         statuses(&said).iter().all(|s| *s == 401 || *s == 400),
         "{said}"
     );
     // Two requests in one write: each is asked.
-    let bare = "GET /v1/engine HTTP/1.1\r\nhost: x\r\n\r\n";
+    let bare = "GET /v1/engine HTTP/1.1\r\nhost: localhost\r\n\r\n";
     let said = raw(srv.addr, format!("{inner}{bare}{inner}").as_bytes()).await;
     assert_eq!(statuses(&said), [200, 401, 200], "{said}");
     frames(&dir, &gate);
@@ -839,7 +926,7 @@ fn get(port: u16, path: &str, token: Option<&str>) -> (String, String) {
     let auth = token.map_or(String::new(), |t| format!("authorization: Bearer {t}\r\n"));
     write!(
         s,
-        "GET {path} HTTP/1.1\r\nhost: x\r\n{auth}connection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nhost: localhost\r\n{auth}connection: close\r\n\r\n"
     )
     .unwrap();
     let mut said = String::new();
@@ -1096,10 +1183,7 @@ fn auth_binary_serves_records_and_the_record_can_be_checked() {
         let full = [&serve[..5], &["/dev/full"]].concat();
         let (code, _, err) = run_with_token(&full, TOKEN);
         assert_eq!(code, 1);
-        assert!(
-            err.contains("/dev/full: cannot write the log's header"),
-            "{err}"
-        );
+        assert!(err.contains("/dev/full: not a regular file"), "{err}");
         assert_no_token("the refusal", err.as_bytes());
     }
 }

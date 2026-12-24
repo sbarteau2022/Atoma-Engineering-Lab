@@ -142,14 +142,44 @@ impl UpstreamUrl {
     }
 }
 
+/// The upstream's key (packet HARDEN-1): the bearer token the relay sends
+/// with every forwarded request.
+///
+/// It has no `Display`, and its `Debug` prints that a key is held and never
+/// the key, so no `{:?}` of a [`Mode`], a [`RelayConfig`] or anything that
+/// holds one can put it in a log, a panic message or a test failure. The
+/// value is read in two places, both through [`UpstreamKey::expose`]: the
+/// one `Authorization` header of a forwarded request, and the check at start
+/// that a client's token is not this key.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UpstreamKey(String);
+
+impl UpstreamKey {
+    pub fn new(value: String) -> UpstreamKey {
+        UpstreamKey(value)
+    }
+
+    /// The key itself. Every caller is a place the key can leave from: keep
+    /// them to the two the type's docs name.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for UpstreamKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UpstreamKey(withheld)")
+    }
+}
+
 /// Whether the relay calls the upstream or answers from a record.
 #[derive(Clone, Debug)]
 pub enum Mode {
     Live {
         url: UpstreamUrl,
         /// The bearer token, read once at start from the environment variable
-        /// the operator named. Never written anywhere.
-        bearer: Option<String>,
+        /// the operator named. Never written anywhere, and not printable.
+        bearer: Option<UpstreamKey>,
         /// The whole exchange with the upstream, connect to last byte.
         timeout: Duration,
     },
@@ -327,6 +357,9 @@ impl Record {
                 dir.display()
             ));
         }
+        // Packet HARDEN-1: the record holds every request and answer whole;
+        // no other account of the machine enters its directory.
+        crate::private::keep(dir)?;
         std::fs::create_dir(dir.join("exchanges"))
             .map_err(|e| format!("{}: {e}", dir.display()))?;
         let mode = match &cfg.mode {
@@ -834,7 +867,11 @@ impl Relay {
                     biased;
                     got = tokio::time::timeout(
                         *timeout,
-                        call(url, bearer.as_deref(), forwarded.clone()),
+                        call(
+                            url,
+                            bearer.as_ref().map(UpstreamKey::expose),
+                            forwarded.clone(),
+                        ),
                     ) => got.unwrap_or(Err(Fault::Timeout)),
                     () = client_gone => Err(Fault::ClientGone),
                     _ = stopping.wait_for(|s| *s) => Err(Fault::Shutdown),
@@ -1202,6 +1239,56 @@ mod tests {
         }
         drop(relay);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Packet HARDEN-1: the record's directory, made by the relay or found
+    /// empty and open, is closed to every other account before a line is
+    /// written into it.
+    #[cfg(unix)]
+    #[test]
+    fn private_the_relay_record_is_closed_to_other_accounts() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("om-relay-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (made, found) = (base.join("made"), base.join("found"));
+        std::fs::create_dir_all(&found).unwrap();
+        std::fs::set_permissions(&found, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for dir in [&made, &found] {
+            let cfg = RelayConfig {
+                mode: Mode::Live {
+                    url: UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+                    bearer: None,
+                    timeout: Duration::from_secs(1),
+                },
+                model: "m".into(),
+                context_window: 8,
+                run_dir: dir.to_path_buf(),
+            };
+            Record::create(dir, &cfg).unwrap();
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode, 0o700, "{}", dir.display());
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Packet HARDEN-1: nothing that holds the upstream's key prints it.
+    #[test]
+    fn the_upstream_key_is_in_no_debug_text() {
+        let key = UpstreamKey::new("sk-relay-test-key-0123456789".to_string());
+        let mode = Mode::Live {
+            url: UpstreamUrl::parse("https://api.example.com/v1").unwrap(),
+            bearer: Some(key.clone()),
+            timeout: Duration::from_secs(1),
+        };
+        for printed in [
+            format!("{key:?}"),
+            format!("{mode:?}"),
+            format!("{mode:#?}"),
+        ] {
+            assert!(!printed.contains("sk-relay"), "{printed}");
+            assert!(printed.contains("UpstreamKey(withheld)"), "{printed}");
+        }
+        assert_eq!(key.expose(), "sk-relay-test-key-0123456789");
     }
 
     /// Review N-135-1: only an address written as IPv4 loopback is this

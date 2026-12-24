@@ -20,18 +20,34 @@
 //! `lane` is interactive with no agent and no workflow; a class above 7 is
 //! refused by name (400). The rules are in [`crate::text`], "The lane".
 //!
-//! With a gate ([`ServerConfig::auth`]) every request is decided on and
-//! recorded before anything else happens to it: a refused one is answered 401
-//! with its body unread, one that could not be recorded 503, and every answer
-//! to a recorded request names its frame in `x-om-auth-seq` ([`crate::auth`],
-//! packet SEC-1). What the HTTP parser itself refuses (400, 431) reaches no
-//! gate and has no frame.
+//! Before anything else, on every server, a request is held to where it was
+//! sent and what sent it ([`crate::origin`], packet HARDEN-1): its host must
+//! be an address, `localhost` or a name the operator gave
+//! ([`ServerConfig::origin`], `--allow-host`), or it is answered 421; its
+//! target and its `Host` field must agree, or 400; and a request a web page
+//! made (an `Origin` field, or a `Sec-Fetch-Site` that is not `none` or
+//! `same-origin`) is answered 403. Such a request reaches no gate, no route
+//! and no engine, and has no frame.
 //!
-//! Status codes: 400 invalid input, 401 no or wrong credential (only with a
-//! gate), 404 unknown path, 405 wrong method,
-//! 408 a body that did not arrive in time, 413 body too large, 422 a feature
-//! that is not built, 429 engine queue full, or as many bytes of bodies held as
-//! may be (both with `retry-after`), 500 the engine's ids could not be written as text,
+//! With a gate ([`ServerConfig::auth`]) every request is then decided on
+//! and recorded before anything else happens to it: a refused one is
+//! answered 401 with its body unread, one that could not be recorded 503,
+//! and every answer to a recorded request names its frame in `x-om-auth-seq`
+//! ([`crate::auth`], packet SEC-1). Decisions about callers who show no
+//! right credential are recorded at a stated rate and no faster (packet
+//! HARDEN-1): past it a refusal is answered 429 with `retry-after`, counted
+//! and not written, so a caller with no credential cannot fill the disk the
+//! log is on. What the HTTP parser itself refuses (400, 431) reaches no gate
+//! and has no frame.
+//!
+//! Status codes: 400 invalid input, or a target and a `Host` that differ,
+//! 401 no or wrong credential (only with a gate), 403 a request from a web
+//! page, 404 unknown path, 405 wrong method,
+//! 408 a body that did not arrive in time, 413 body too large, 421 a host
+//! name this server was not told it is reached by, 422 a feature
+//! that is not built, 429 engine queue full, as many bytes of bodies held as
+//! may be, or more refusals than the gate records (each with `retry-after`),
+//! 500 the engine's ids could not be written as text,
 //! 501 hole, 503 engine stopped or faulted.
 //!
 //! When the engine is the reference executor ([`crate::reference`]) every
@@ -41,13 +57,14 @@
 //! text routes answer ids only, whole or streamed as `/v1/generate` does: no
 //! text is made of a reference executor's tokens.
 
-use crate::auth::{Admitted, Gate, RouteClass, Shown};
+use crate::auth::{Admitted, Checked, Gate, RouteClass, Shown};
 use crate::engine::{
     reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
     REFERENCE_HEADER,
 };
 use crate::intake::{gather, HeldBody, Untaken};
 use crate::limits::{EdgeLimits, BODY_UNIT};
+use crate::origin::{Field, HostPolicy, Refusal, Seen};
 use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
 use crate::text::{Prepared, TextEdge, TextRoute};
@@ -110,6 +127,9 @@ pub struct ServerConfig {
     /// Who may ask ([`crate::auth`]). `None`: every request is served and
     /// none is recorded, as before packet SEC-1.
     pub auth: Option<Arc<Gate>>,
+    /// The host names requests may be sent to, beside addresses and
+    /// `localhost` ([`crate::origin`]). Judged on every server, gate or none.
+    pub origin: HostPolicy,
 }
 
 impl Default for ServerConfig {
@@ -126,6 +146,7 @@ impl Default for ServerConfig {
             text: None,
             relay: None,
             auth: None,
+            origin: HostPolicy::local(),
         }
     }
 }
@@ -232,6 +253,11 @@ pub async fn serve(
 }
 
 async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+    // Where it was sent and what sent it, before who asks: a request a web
+    // page made is not one, and costs the gate no frame.
+    if let Err(refusal) = crate::origin::judge(&state.cfg.origin, &seen(&req)) {
+        return Ok(labelled(&state, misdirected(&refusal)));
+    }
     let Some(gate) = &state.cfg.auth else {
         let resp = answer(&state, Admitted::ungated(req)).await;
         return Ok(labelled(&state, resp));
@@ -256,6 +282,41 @@ async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Bod
     Ok(labelled(&state, resp))
 }
 
+/// One header field's values, for [`crate::origin::judge`].
+fn field<'a>(req: &'a Request<Incoming>, name: &'static str) -> Field<'a> {
+    let mut all = req.headers().get_all(name).iter();
+    match (all.next(), all.next()) {
+        (None, _) => Field::Absent,
+        (Some(v), None) => Field::One(v.as_bytes()),
+        (Some(_), Some(_)) => Field::Many,
+    }
+}
+
+/// What [`crate::origin::judge`] looks at of one request.
+fn seen(req: &Request<Incoming>) -> Seen<'_> {
+    Seen {
+        authority: req.uri().authority().map(|a| a.as_str().as_bytes()),
+        host: field(req, "host"),
+        origin: field(req, "origin"),
+        fetch_site: field(req, "sec-fetch-site"),
+    }
+}
+
+/// 403 for a request a page made, 421 for a name that is not served, 400 for
+/// a host that cannot be read. The body of the request is not read.
+fn misdirected(refusal: &Refusal) -> Response<Body> {
+    let status = match refusal {
+        Refusal::CrossOrigin | Refusal::CrossSite => StatusCode::FORBIDDEN,
+        Refusal::HostNotServed(_) => StatusCode::MISDIRECTED_REQUEST,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    json(
+        status,
+        serde_json::json!({"error": {"code": refusal.code(), "message": refusal.to_string()}})
+            .to_string(),
+    )
+}
+
 /// The number of the decision's frame in the gate's log.
 const AUTH_SEQ: &str = "x-om-auth-seq";
 
@@ -272,8 +333,26 @@ fn admit(
         (Some(v), None) => Shown::One(v.as_bytes()),
         (Some(_), Some(_)) => Shown::Many,
     };
-    let recorded = match gate.check(RouteClass::of(req.uri().path()), shown) {
-        Ok(r) => r,
+    let class = RouteClass::of(req.uri().path());
+    let recorded = match gate.check(class, shown, std::time::Instant::now()) {
+        Ok(Checked::Recorded(r)) => r,
+        // Over the rate at which callers with no right credential are
+        // recorded: a public route is served, the rest is answered at once.
+        Ok(Checked::Spared(spared)) => {
+            return spared.pass(req).map_err(|_| {
+                let mut resp = json(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    serde_json::json!({"error": {"code": "refusals_over_rate",
+                        "message": format!("edge.auth: refused and not recorded: more requests \
+                            without this server's credential arrive than it records \
+                            ({} a second)", gate.rate().per_second)}})
+                    .to_string(),
+                );
+                resp.headers_mut()
+                    .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+                Box::new(resp)
+            })
+        }
         Err(e) => {
             return Err(Box::new(json(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -397,10 +476,18 @@ fn engine_info(state: &State) -> Response<Body> {
     if let Some(relay) = &c.relay {
         info["relay"] = crate::relay::info_json(relay);
     }
+    info["origin"] = serde_json::json!({
+        "hosts": c.origin.names(),
+        "always": ["an address", "localhost"],
+        "from_a_web_page": "refused",
+    });
     if let Some(gate) = &c.auth {
         info["auth"] = serde_json::json!({
             "open": gate.policy().is_open(),
             "policy": gate.policy_digest().to_string(),
+            "refusals_recorded_per_second": gate.rate().per_second,
+            "refusals_recorded_at_once": gate.rate().burst,
+            "unrecorded": gate.unrecorded(),
         });
     }
     json(StatusCode::OK, info.to_string())

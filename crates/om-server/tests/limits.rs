@@ -120,7 +120,11 @@ fn the_fields_a_peer_is_not_told_are_set_too() {
     let get = |fields: &str| {
         let mut s = TcpStream::connect(srv.addr).unwrap();
         s.set_read_timeout(Some(LONG)).unwrap();
-        write!(s, "GET /healthz HTTP/1.1\r\nHost: x\r\n{fields}\r\n").unwrap();
+        write!(
+            s,
+            "GET /healthz HTTP/1.1\r\nHost: localhost\r\n{fields}\r\n"
+        )
+        .unwrap();
         first_line(&mut s)
     };
     let many = |n: usize| (0..n).map(|n| format!("X-{n}: y\r\n")).collect::<String>();
@@ -184,7 +188,7 @@ fn a_head_that_stalls_ends_the_connection() {
     let (_rt, srv, _asked) = serving(small());
     let mut s = TcpStream::connect(srv.addr).unwrap();
     s.set_read_timeout(Some(LONG)).unwrap();
-    write!(s, "GET /healthz HTTP/1.1\r\nHost: x\r\nX-Slow: ").unwrap();
+    write!(s, "GET /healthz HTTP/1.1\r\nHost: localhost\r\nX-Slow: ").unwrap();
     let mut rest = Vec::new();
     s.read_to_end(&mut rest)
         .expect("closed, and not by the test's clock");

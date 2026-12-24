@@ -23,6 +23,22 @@
 //! for in the entry and in its `meta` object. Finding none leaves the window
 //! unreported and the run refuses to open, saying so.
 //!
+//! # The token (packet HARDEN-1)
+//!
+//! A bearer token is held in [`om_hosted::endpoint::Secret`], the one key
+//! type of the harness: it has no `Display` and its `Debug` prints the name
+//! of the variable it was read from, never the value, so no `{:?}` of a
+//! [`HttpConfig`] or of a port can print it. This client has no TLS, so a
+//! request that carries a token is in the clear. [`HttpModelPort::connect`]
+//! therefore refuses a configuration with a token whose host is not written
+//! as a loopback address (`127.0.0.0/8` or `[::1]`), before anything is
+//! sent, the `/v1/models` probe included. A name is not taken, `localhost`
+//! included: it is resolved again at every request, and a hosts file or a
+//! resolver can point it at another machine (the rule `om-server relay`
+//! holds its own upstream to, review N-135-1). To reach an endpoint on
+//! another machine with a key, run `om-server relay` on this one: it holds
+//! the key and forwards over https.
+//!
 //! # Identity
 //!
 //! SHA-256 over the scheme text `om-harness-model-http-v1`, the base URL, the
@@ -45,6 +61,7 @@ use crate::http::{self, HttpError, Url};
 use crate::wire;
 use om_harness::ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
 use om_harness::{sha256, ModelError, ModelPort};
+use om_hosted::endpoint::{is_loopback_literal, Secret};
 use om_ir::digest::Digest32;
 use om_ir::lane::Lane;
 use om_json as json;
@@ -71,14 +88,15 @@ pub enum WindowSource {
 }
 
 /// How to reach the endpoint.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct HttpConfig {
     /// `http://host[:port]` of the server; the paths `/v1/chat/completions`
     /// and `/v1/models` are appended. A trailing slash is dropped.
     pub base: String,
     pub model: String,
-    /// Sent as `Authorization: Bearer <token>` when set.
-    pub bearer: Option<String>,
+    /// Sent as `Authorization: Bearer <token>` when set, and then only to a
+    /// host written as a loopback address (the module docs say why).
+    pub bearer: Option<Secret>,
     /// The window to use instead of asking the endpoint.
     pub context_window: Option<u32>,
     /// Wall budget of the `/v1/models` probe.
@@ -130,7 +148,7 @@ pub enum ExchangeOutcome {
 pub struct HttpModelPort {
     chat: Url,
     model: String,
-    bearer: Option<String>,
+    bearer: Option<Secret>,
     window: Option<u32>,
     window_source: Option<WindowSource>,
     /// The identity's bytes without the lane, so that a lane set after
@@ -316,6 +334,21 @@ impl HttpModelPort {
                 ),
             ));
         }
+        // Packet HARDEN-1. A token is never sent in the clear to another
+        // machine, and this client has no TLS. Checked before the probe.
+        if config.bearer.is_some() && !is_loopback_literal(&base.host) {
+            return Err(ModelError::new(
+                ModelFailureKind::Unrenderable,
+                format!(
+                    "{}: a bearer token is not sent over plain http to a host that is not this \
+                     machine, and this client has no TLS; point --endpoint at an om-server relay \
+                     on 127.0.0.1 (it holds the key and forwards over https), or write this \
+                     machine as 127.0.0.1 or [::1] (a name, localhost included, is resolved at \
+                     every request and is not trusted)",
+                    config.base
+                ),
+            ));
+        }
         let chat = base.with_path("/v1/chat/completions");
         let headers = bearer_headers(&config.bearer);
         let (window, window_source, note) = match config.context_window {
@@ -417,10 +450,10 @@ impl HttpModelPort {
     }
 }
 
-fn bearer_headers(bearer: &Option<String>) -> Vec<(String, String)> {
+fn bearer_headers(bearer: &Option<Secret>) -> Vec<(String, String)> {
     bearer
         .as_ref()
-        .map(|t| vec![("Authorization".to_string(), format!("Bearer {t}"))])
+        .map(|t| vec![t.bearer_header()])
         .unwrap_or_default()
 }
 

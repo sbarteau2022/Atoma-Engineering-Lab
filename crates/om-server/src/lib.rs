@@ -29,7 +29,9 @@
 //! model and every exchange is recorded and chained (see [`relay`]).
 //!
 //! With a gate configured, every route is behind one typed, recorded decision
-//! about who is asking (see [`auth`]).
+//! about who is asking (see [`auth`]). On every server a request sent to a
+//! name that is not this machine's, or made by a web page, is refused before
+//! that (see [`origin`]).
 
 pub mod auth;
 pub mod backend;
@@ -41,6 +43,8 @@ mod intake;
 pub mod intel;
 pub mod limits;
 pub mod mlx;
+pub mod origin;
+pub mod private;
 pub mod reference;
 pub mod relay;
 pub mod relay_report;

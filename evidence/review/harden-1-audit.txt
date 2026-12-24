@@ -1,0 +1,72 @@
+HARDEN-1: planted-fault audit, by the builder (2026-12-24)
+===========================================================
+
+Packet HARDEN-1, ONE_MIND.md section 8.4.48. The faults were planted on main 9c8febe merged
+with submit/xport-1-edge-limits 5d08056. The packet was then moved, unchanged but for one
+import, onto submit/xport-1-edge-limits e587393 merged with main 97534f6 (the crate
+refactor), and the scoped tests were run again there; the faults were not planted again.
+
+Method. Each row is one fault planted in the source by exact text replacement, one at a
+time; the scoped tests are run against the faulted tree; the file is restored. A fault is
+"caught" when at least one test fails and the build did not break. The first test binary
+that fails ends the run, so a fault that several binaries catch names only the first.
+Nobody but the builder ran this. It is not an independent review.
+
+Commands.
+  server:  cargo test -p om-server --lib --test origin --test auth -- origin auth private upstream_key
+  harness: cargo test -p om-harness-model --test suite -- http_client the_run_folder_is_closed
+Baseline, no fault: server 32 + 18 + 5 pass, harness 17 + 1 pass.
+
+Result. 26 faults. 25 caught at first. 1 missed (H05), and caught after its test was
+written again: the test opened its folder to everybody (0755), so a fix that closed
+only folders open to "other" still passed. The test now has a folder open to the group
+alone (0750). No fault broke the build.
+
+ID   FAULT PLANTED                                             RESULT   FIRST TEST THAT FAILED
+---  --------------------------------------------------------  -------  ----------------------
+S01  a request with an Origin field is let through             caught   origin::tests::origin_a_request_a_page_made_is_refused_whatever_its_host
+S02  any Sec-Fetch-Site value is let through                   caught   origin::tests::origin_a_request_a_page_made_is_refused_whatever_its_host
+S03  any host name is answered to                              caught   origin::tests::origin_a_name_is_not_an_address_however_it_is_spelled
+S04  a target and a Host field that differ are let through     caught   origin::tests::origin_host_and_target_must_agree_and_one_of_them_must_be_there
+S05  two Host fields: none is read and the target decides      caught   origin::tests::origin_host_and_target_must_agree_and_one_of_them_must_be_there
+S06  a name that starts like an address is read as one         caught   origin::tests::origin_a_name_is_not_an_address_however_it_is_spelled
+S07  the server never asks the origin rule                     caught   auth_paths_have_no_second_spelling
+S08  the refusal bucket never runs dry                         caught   auth::tests::auth_a_flood_without_the_credential_is_counted_not_written
+S09  the bucket refills a thousand times too fast              caught   auth::tests::auth_a_flood_without_the_credential_is_counted_not_written
+S10  the operator's own admissions are spared too              caught   auth::tests::auth_a_flood_without_the_credential_is_counted_not_written
+S11  an open gate's decisions are spared too                   caught   auth::tests::auth_an_open_gate_writes_every_decision_at_any_rate
+S12  a spared refusal is not counted                           caught   auth::tests::auth_a_flood_without_the_credential_is_counted_not_written
+S13  a spared refusal is admitted                              caught   auth::tests::auth_a_flood_without_the_credential_is_counted_not_written
+S14  the log may be a link or a device                         caught   auth::tests::auth_log_is_a_file_of_its_own
+S15  a rate of nothing is accepted                             caught   auth::tests::auth_a_rate_of_nothing_is_refused_and_a_stated_one_is_kept
+S16  a directory open to the group is left open                caught   private::tests::private_a_directory_open_to_others_is_closed_and_a_closed_one_is_left
+S17  the run directory is not closed                           caught   backend::tests::private_the_run_directory_is_closed_to_other_accounts
+S18  the relay's record is not closed                          caught   relay::tests::private_the_relay_record_is_closed_to_other_accounts
+S19  the tap's output is not closed                            caught   tap::tests::private_the_tap_output_is_closed_to_other_accounts
+S20  the upstream key prints under Debug                       caught   relay::tests::the_upstream_key_is_in_no_debug_text
+H01  a token goes to any host                                  caught   http_client::a_token_is_not_sent_in_the_clear_to_a_host_that_is_not_this_machine
+H02  a token goes to the name localhost                        caught   http_client::a_token_is_not_sent_in_the_clear_to_a_host_that_is_not_this_machine
+H03  the rule is checked after the probe                       caught   http_client::a_token_is_not_sent_in_the_clear_to_a_host_that_is_not_this_machine
+H04  the run's folder is not closed                            caught   recorder::the_run_folder_is_closed_to_other_accounts
+H05  a folder open to the group is left open                   MISSED, then caught recorder::the_run_folder_is_closed_to_other_accounts
+H06  the token's header is sent without the token              caught   http_client::the_request_has_the_head_the_client_documents
+
+Where each fault was planted.
+  S01 to S06  crates/om-server/src/origin.rs (judge, host_of)
+  S07         crates/om-server/src/http.rs (route: the call of origin::judge)
+  S08 to S15  crates/om-server/src/auth.rs (Spare::take, decide_and_write, Spared::pass,
+              Gate::open_at_rate)
+  S16         crates/om-server/src/private.rs (keep)
+  S17 to S19  the calls of private::keep in backend.rs, relay.rs, tap.rs
+  S20         crates/om-server/src/relay.rs (Debug of UpstreamKey)
+  H01 to H03  crates/om-harness-model/src/port.rs (HttpModelPort::connect; H03 moves the
+              check to after the /v1/models probe)
+  H04, H05    crates/om-harness-model/src/main.rs (keep_private and its call)
+  H06         crates/om-harness-model/src/port.rs (bearer_headers)
+
+What no fault was planted for. om_hosted::endpoint::Secret's own Debug and from_env (that
+crate's tests hold them; HARDEN-1 added one method). The 429 answer's body and its
+retry-after header (the wire test auth_a_flood_without_the_credential_does_not_fill_the_log
+reads the status and the count; a fault in the message text alone would pass). The
+--allow-host flag's parsing beyond the binary test origin_binary_refuses_an_allow_host_
+that_is_no_bare_name. The engine-info fields that report the rule.

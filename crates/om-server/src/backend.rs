@@ -452,7 +452,8 @@ impl Backend {
 }
 
 /// The run directory must be new or empty, and must be makeable now: a
-/// refusal here is at start, not after a day of serving.
+/// refusal here is at start, not after a day of serving. It is left closed
+/// to every other account ([`crate::private`]).
 fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
     let site = "server.run_dir";
     let at = || format!("path={}", dir.display());
@@ -465,7 +466,6 @@ fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
                     at(),
                 ));
             }
-            Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             std::fs::create_dir_all(dir).map_err(|e| {
@@ -474,14 +474,19 @@ fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
                     "cannot create the run directory",
                     format!("{}, error=\"{e}\"", at()),
                 )
-            })
+            })?;
         }
-        Err(e) => Err(refuse(
-            site,
-            "cannot read the run directory",
-            format!("{}, error=\"{e}\"", at()),
-        )),
+        Err(e) => {
+            return Err(refuse(
+                site,
+                "cannot read the run directory",
+                format!("{}, error=\"{e}\"", at()),
+            ))
+        }
     }
+    // Packet HARDEN-1: the record holds what clients sent; no other account
+    // of the machine enters its directory.
+    crate::private::keep(dir).map_err(|why| refuse(site, "the run directory is not private", why))
 }
 
 struct Bridge {
@@ -881,6 +886,25 @@ mod tests {
 
     fn refused(kind: RefusalKind, request: u64, detail: [u64; 3]) -> SubmitError {
         SubmitError::Rejected(DriveError::Refused(Refusal::new(kind, request, detail)))
+    }
+
+    /// Packet HARDEN-1: the run directory, made here or found empty and
+    /// open, is closed to every other account before the record starts.
+    #[cfg(unix)]
+    #[test]
+    fn private_the_run_directory_is_closed_to_other_accounts() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("om-run-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (made, found) = (base.join("made"), base.join("found"));
+        std::fs::create_dir_all(&found).unwrap();
+        std::fs::set_permissions(&found, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for dir in [&made, &found] {
+            prepare_run_dir(dir).unwrap();
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode, 0o700, "{}", dir.display());
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

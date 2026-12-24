@@ -23,7 +23,7 @@ use om_server::auth::{head_path, verify_frames, verify_log, CredentialDigest, Ed
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
-use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamUrl};
+use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamKey, UpstreamUrl};
 use om_server::tap::{self, TapArgs};
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
 use std::net::SocketAddr;
@@ -35,6 +35,7 @@ use tokio::net::TcpListener;
 const USAGE: &str =
     "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N] [--tokenizer-dir DIR]
                  [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+                 [--allow-host NAME]...
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
@@ -61,6 +62,7 @@ const USAGE: &str =
                  [--api-key-env VAR] [--timeout-seconds S]
                  [--listen ADDR:PORT] [--edge-threads auto|N]
                  [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+                 [--allow-host NAME]...
        om-server auth-verify FILE [--auth-token-env NAME] [--head HEX | --without-head]
        om-server relay-verify DIR
        om-server relay-report DIR [--tokenizer-dir DIR]
@@ -95,6 +97,15 @@ const USAGE: &str =
   --unauthenticated-listen
                   serve whoever reaches a --listen address that is not
                   loopback, with no token (the behaviour before 2026-12-23)
+  --allow-host NAME
+                  on serve and relay, any number of times: also answer
+                  requests sent to this host name. Without it a request is
+                  taken only when its Host (or :authority) is an address
+                  written as an address, or localhost; any other name is
+                  answered 421, so a web page that points its own name at
+                  this machine reaches nothing. A request that carries Origin
+                  or a cross-site Sec-Fetch-Site is answered 403 on every
+                  server: no web page is a client
   --edge-threads  worker threads of the HTTP edge; auto (default) takes the
                   value AtomaIntelligence resolves for this machine (rule AI-T1)
   --tokenizer-dir read tokenizer.json, tokenizer_config.json and
@@ -357,6 +368,9 @@ struct AuthArgs {
     token_env: Option<String>,
     log: Option<PathBuf>,
     unauthenticated_listen: bool,
+    /// The host names, beside addresses and localhost, requests may be sent
+    /// to (packet HARDEN-1).
+    hosts: om_server::origin::HostPolicy,
 }
 
 impl AuthArgs {
@@ -373,6 +387,12 @@ impl AuthArgs {
                 self.log = Some(PathBuf::from(v));
             }
             "--unauthenticated-listen" => self.unauthenticated_listen = true,
+            "--allow-host" => {
+                let v = args.next().ok_or("--allow-host needs a host name")?;
+                self.hosts
+                    .allow(&v)
+                    .map_err(|why| format!("--allow-host {v}: {why}"))?;
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -1632,7 +1652,7 @@ fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
             let bearer = match api_key_env {
                 None => None,
                 Some(name) => match std::env::var(&name) {
-                    Ok(v) if !v.trim().is_empty() => Some(v.trim().to_string()),
+                    Ok(v) if !v.trim().is_empty() => Some(UpstreamKey::new(v.trim().to_string())),
                     Ok(_) => return Err(format!("--api-key-env {name}: the variable is empty")),
                     Err(std::env::VarError::NotPresent) => {
                         // Not the name: a key given in its place can be one.
@@ -1645,7 +1665,8 @@ fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
                     }
                 },
             };
-            let same = |b: &String| EdgePolicy::token(CredentialDigest::of(b.as_bytes()));
+            let same =
+                |b: &UpstreamKey| EdgePolicy::token(CredentialDigest::of(b.expose().as_bytes()));
             if gate.is_some_and(|g| bearer.as_ref().map(same).as_ref() == Some(g.policy())) {
                 return Err(
                     "--auth-token-env and --api-key-env hold the same value: every client would \
@@ -2271,6 +2292,10 @@ fn main() -> ExitCode {
         };
     }
     // Who may ask is settled before anything is read, loaded or bound.
+    let hosts = match &command {
+        Command::Serve { auth, .. } | Command::Relay(RelayArgs { auth, .. }) => auth.hosts.clone(),
+        _ => om_server::origin::HostPolicy::local(),
+    };
     let gate = match &command {
         Command::Serve { listen, auth, .. } | Command::Relay(RelayArgs { listen, auth, .. }) => {
             let token = auth.token_env.is_some();
@@ -2417,7 +2442,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(run(listen, machine, accelerator, text, engine, relay, gate))
+    runtime.block_on(run(
+        listen,
+        machine,
+        accelerator,
+        text,
+        engine,
+        relay,
+        (gate, hosts),
+    ))
 }
 
 /// An engine whose checkpoint is read and whose identity is attached.
@@ -2670,7 +2703,7 @@ async fn run(
     text: Option<Arc<TextEdge>>,
     engine: Option<(PathBuf, AttachedEngine)>,
     relay: Option<Arc<Relay>>,
-    gate: Option<Arc<Gate>>,
+    (gate, hosts): (Option<Arc<Gate>>, om_server::origin::HostPolicy),
 ) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
@@ -2775,6 +2808,7 @@ async fn run(
         text,
         relay: relay.clone(),
         auth: gate.clone(),
+        origin: hosts,
         ..ServerConfig::default()
     };
     let served = serve(listener, engine, cfg, shutdown).await;
@@ -2798,6 +2832,14 @@ async fn run(
         let finished = gate.finish();
         let (decisions, head) = gate.head();
         eprintln!("om-server: auth: {decisions} decisions, head {head}");
+        let unrecorded = gate.unrecorded();
+        if unrecorded > 0 {
+            eprintln!(
+                "om-server: auth: {unrecorded} more requests with no right credential came \
+                 faster than {} a second and were counted, not recorded",
+                gate.rate().per_second
+            );
+        }
         if let Err(e) = finished {
             eprintln!("om-server: {e}");
             code = ExitCode::FAILURE;
@@ -3944,6 +3986,7 @@ mod tests {
                     token_env: Some("OM_TOKEN".into()),
                     log: Some("/a.log".into()),
                     unauthenticated_listen: false,
+                    hosts: Default::default(),
                 })
             );
             // A log alone records an open server; the waiver stands alone.
@@ -3953,6 +3996,18 @@ mod tests {
                     token_env: None,
                     log: Some("/a.log".into()),
                     unauthenticated_listen: true,
+                    hosts: Default::default(),
+                })
+            );
+            // A host name is taken on both commands, any number of times.
+            let mut hosts = om_server::origin::HostPolicy::local();
+            hosts.allow("a.example").unwrap();
+            hosts.allow("b.example").unwrap();
+            assert_eq!(
+                with(&["--allow-host", "a.example", "--allow-host", "B.example"]),
+                Ok(AuthArgs {
+                    hosts,
+                    ..AuthArgs::default()
                 })
             );
             for (more, words) in [

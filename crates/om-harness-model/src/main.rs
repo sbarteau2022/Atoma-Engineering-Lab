@@ -365,7 +365,10 @@
 //!   `PATH=/usr/bin:/bin:/usr/local/bin`; `--mcp-env PATH=...` replaces that.
 //!   KEY is the text before the first `=` (so it holds none; VALUE may), and
 //!   an empty KEY, a missing `=`, a NUL byte and a KEY given twice are
-//!   refused naming `--mcp-env`.
+//!   refused naming `--mcp-env`. Do not pass a secret this way: VALUE is on
+//!   om-loop's command line, where any local account reads it from the
+//!   process list, and it is written to `run.txt` (packet HARDEN-1 names
+//!   the by-name form that is owed, ONE_MIND.md §8.4.48).
 //!
 //!   Both are part of the server's identity, and so of every grant's
 //!   executor in the plan and of the turn port's identity, and each is a
@@ -615,9 +618,20 @@
 //! retry and the exit codes.
 //!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
-//! (the token itself never appears on a command line or in the output).
+//! (the token itself never appears on a command line or in the output). A
+//! token is sent only to an `--endpoint` written as a loopback address
+//! (`127.0.0.0/8` or `[::1]`): this client has no TLS, so anywhere else the
+//! token would cross the network in the clear, and the run is refused before
+//! anything is sent (packet HARDEN-1). `om-server relay` on this machine is
+//! the way to an endpoint elsewhere: it holds the key and forwards over
+//! https.
 //!
 //! # What it writes under DIR
+//!
+//! DIR itself is closed to every other account of the machine (mode 0700,
+//! packet HARDEN-1) before anything is written: what follows holds the
+//! prompts, the replies and every tool's output. The files keep the
+//! process's umask, so DIR is what keeps them.
 //!
 //! - `plan.bin`: the plan's canonical bytes (its digest is in the log's first
 //!   entry);
@@ -892,6 +906,34 @@ fn later_tool_pair(text: &str) -> Result<(String, u32), String> {
 /// The `PATH` of the shell's scripts and of a work plan's.
 const SCRIPT_PATH: &[u8] = b"/usr/bin:/bin:/usr/local/bin";
 
+/// Packet HARDEN-1. Closes the run's folder to every other account of the
+/// machine (mode 0700) when anybody else has a right on it: it holds the
+/// prompts, the replies and every tool's output, and it was made with the
+/// process's umask, which on most machines lets any local account read it
+/// (threat model `evidence/review/sec-r22.txt`, gap 7). The files inside
+/// keep the umask: the folder is what keeps them, so a copy made somewhere
+/// others can enter is readable there. A folder that cannot be closed is
+/// refused before anything is written into it.
+fn keep_private(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let say = |what: &str, e: std::io::Error| {
+        format!(
+            "{}: {what}: {e}; a run's folder holds its prompts, replies and tool output and is \
+             kept from other accounts (mode 0700)",
+            dir.display()
+        )
+    };
+    let mode = fs::metadata(dir)
+        .map_err(|e| say("cannot read the folder's mode", e))?
+        .permissions()
+        .mode();
+    if mode & 0o077 != 0 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| say("cannot close the folder to other accounts", e))?;
+    }
+    Ok(())
+}
+
 /// The child's environment when no `--mcp-env` names `PATH`.
 const MCP_DEFAULT_PATH: &str = "/usr/bin:/bin:/usr/local/bin";
 
@@ -987,7 +1029,7 @@ fn usage(why: &str) -> ExitCode {
          --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
          --turns-tool NAME          the user turns come from the MCP server's tool NAME, never offered to the model\n  \
          --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
-         --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH)\n  \
+         --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH); VALUE is recorded in run.txt, so not for a secret\n  \
          --mcp-tool-from-turn NAME=N  the MCP server's tool NAME, offered from user turn N (from 2) on (plan version 14; needs --turns or --turns-tool)\n  \
          --symbol-pins              a reset pins the symbols the run read of each file it hands in, not the whole file (plan version 15; needs --code and --graph-depth)\n  \
          --library URL              the tool library_query asks the hosted research library at URL, read-only (plan version 16; https, or http to loopback; needs --library-collection)\n  \
@@ -3098,6 +3140,7 @@ fn run(args: Args) -> Result<(), String> {
     fs::create_dir_all(&args.out)
         .map_err(|e| format!("cannot create {}: {e}", args.out.display()))?;
     let out = fs::canonicalize(&args.out).map_err(|e| e.to_string())?;
+    keep_private(&out)?;
     for existing in [
         "loop.log",
         "loop.head",
@@ -3135,8 +3178,14 @@ fn run(args: Args) -> Result<(), String> {
         Some(kit) => Some(kit.lay_out(&out, &args.model)?),
         None => None,
     };
+    // Packet HARDEN-1: the token is held in the harness's one key type,
+    // which no `{:?}` prints. A variable that is missing, empty or not UTF-8
+    // is refused by name.
     let bearer = match &args.api_key_env {
-        Some(var) => Some(std::env::var(var).map_err(|_| format!("{var} is not set"))?),
+        Some(var) => Some(
+            om_hosted::endpoint::Secret::from_env(var)
+                .map_err(|e| format!("--api-key-env {var}: {e}"))?,
+        ),
         None => None,
     };
     let mut config = HttpConfig::new(&args.endpoint, &args.model);
