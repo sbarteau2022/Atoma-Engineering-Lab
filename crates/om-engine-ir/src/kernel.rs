@@ -1062,6 +1062,18 @@ mod tests {
 
     #[test]
     fn a_band_prints_its_phase_its_ranges_and_its_id() {
+        let phases: Vec<String> = Phase::ALL
+            .iter()
+            .map(|p| format!("{p:?} {}", Band::of(*p, 1, 0).unwrap()))
+            .collect();
+        assert_eq!(
+            phases,
+            [
+                "PrefillChunk prefill rows=1 context=0..=1 id=0x5040",
+                "Decode decode rows=1 context=0..=1 id=0x6040",
+                "Verify verify rows=1 context=0..=1 id=0x7040",
+            ]
+        );
         assert_eq!(
             Band::of(Phase::Decode, 1, 8192).unwrap().to_string(),
             "decode rows=1 context=4097..=8192 id=0x604d"
@@ -1090,27 +1102,57 @@ mod tests {
         .holds(ctx));
     }
 
+    /// Receipts and registry digests hold these ids and names: a row may be
+    /// added at the end, and none may change.
     #[test]
-    fn operation_and_variant_ids_are_distinct_nonzero_and_round_trip() {
-        let mut ids = std::collections::BTreeSet::new();
+    fn every_operation_and_variant_keeps_its_id_and_name() {
+        let mut rows = Vec::new();
         for o in Operation::ALL {
-            assert_ne!(o.id().0, 0);
-            assert!(ids.insert(o.id()), "{o}");
             assert_eq!(Operation::from_id(o.id()), Some(*o));
+            rows.push(format!("{} {o:?} {o} {}", o.id().0, o.reads_weights()));
         }
-        assert_eq!(Operation::from_id(OperationId(0)), None);
-        assert_eq!(Operation::from_id(OperationId(14)), None);
-        let mut ids = std::collections::BTreeSet::new();
         for v in KernelVariant::ALL {
-            assert_ne!(v.id().0, 0);
-            assert!(ids.insert(v.id()), "{v}");
             assert_eq!(KernelVariant::from_id(v.id()), Some(*v));
+            rows.push(format!("{} {v:?} {v}", v.id().0));
         }
-        assert_eq!(KernelVariant::from_id(VariantId(0)), None);
         assert_eq!(
-            KernelVariant::from_id(VariantId(KernelVariant::ALL.len() as u16 + 1)),
-            None
+            rows,
+            [
+                "1 Embed embed true",
+                "2 Norm norm true",
+                "3 Linear linear true",
+                "4 Position position false",
+                "5 AttentionPaged attention_paged false",
+                "6 AttentionSliding attention_sliding false",
+                "7 GatedDeltaUpdate gated_delta_update false",
+                "8 Mamba2Update mamba2_update false",
+                "9 MoeRoute moe_route true",
+                "10 MoeExperts moe_experts true",
+                "11 Head head true",
+                "12 Activation activation false",
+                "13 Sample sample false",
+                "1 ReferenceAttention reference-attention",
+                "2 ReferencePosition reference-position",
+                "3 MlxEmbed mlx-embed",
+                "4 MlxRmsNorm mlx-rms-norm",
+                "5 MlxQmv mlx-qmv",
+                "6 MlxQmm mlx-qmm",
+                "7 RtQmvRows rt-qmv-rows",
+                "8 MlxRope mlx-rope",
+                "9 MlxSdpa mlx-sdpa",
+                "10 RtPagedSdpa rt-paged-sdpa",
+                "11 MlxGatedDelta mlx-gated-delta",
+                "12 MlxSwiglu mlx-swiglu",
+                "13 MlxArgmax mlx-argmax",
+                "14 MlxQmatmulDispatch mlx-qmatmul-dispatch"
+            ]
         );
+        for none in [0, Operation::ALL.len() as u16 + 1] {
+            assert_eq!(Operation::from_id(OperationId(none)), None);
+        }
+        for none in [0, KernelVariant::ALL.len() as u16 + 1] {
+            assert_eq!(KernelVariant::from_id(VariantId(none)), None);
+        }
     }
 
     #[test]
@@ -1167,9 +1209,18 @@ mod tests {
         assert!(accept.reads_quantized());
         assert!(!WeightAccept::Dense(&[Dtype::Bf16]).reads_quantized());
         assert!(!WeightAccept::ReadsNone.reads_quantized());
-        assert_eq!(DequantForm::Factored.to_string(), "factored");
-        assert_eq!(DequantForm::PerWeight.name(), "per_weight");
-        assert_eq!(DequantForm::ExpandedOnce.name(), "expanded_once");
+        let forms = [
+            DequantForm::Factored,
+            DequantForm::PerWeight,
+            DequantForm::ExpandedOnce,
+            DequantForm::ByMatrix,
+        ];
+        assert_eq!(
+            forms.map(|f| f.to_string()),
+            ["factored", "per_weight", "expanded_once", "by_matrix"]
+        );
+        let devices = [Device::Cpu, Device::Accelerator(AcceleratorKind::Cuda)];
+        assert_eq!(devices.map(Device::name), ["cpu", "cuda"]);
     }
 
     #[test]

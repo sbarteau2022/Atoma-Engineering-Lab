@@ -510,6 +510,57 @@ impl fmt::Display for CertKey {
 mod tests {
     use super::*;
 
+    /// Device fingerprints and registry digests hold these names, and the
+    /// probe answers in these bits: `rt_abi.h` is read for them.
+    #[test]
+    fn every_bit_is_the_probes_and_every_name_is_kept() {
+        const ABI: &str = include_str!("../../../native/rt/rt_abi.h");
+        let mut rows = Vec::new();
+        let mut row = |prefix: &str, v: &dyn fmt::Debug, bit: u32, name: &str| {
+            let define = format!("#define {prefix}_{} {bit}u", name.to_uppercase());
+            assert!(ABI.contains(&define), "{define}");
+            rows.push(format!("{bit} {v:?} {name}"));
+        };
+        for b in Backend::ALL {
+            row("RT_BACKEND", b, b.bit(), b.name());
+        }
+        for f in GpuFamily::ALL {
+            row("RT_GPU_FAMILY", f, f.bit(), f.name());
+        }
+        for f in AccelFeature::ALL {
+            row("RT_ACCEL_FEATURE", f, f.bit(), f.name());
+        }
+        assert_eq!(
+            rows,
+            [
+                "1 Reference reference",
+                "2 Mlx mlx",
+                "1 Apple7 apple7",
+                "2 Apple8 apple8",
+                "4 Apple9 apple9",
+                "8 Apple10 apple10",
+                "16 Metal3 metal3",
+                "32 Metal4 metal4",
+                "1 SimdgroupMatrix simdgroup_matrix",
+                "2 Bf16 bf16",
+                "4 TensorOps tensor_ops"
+            ]
+        );
+        let names = [
+            Os::Linux.name(),
+            Os::Macos.name(),
+            Arch::X86_64.name(),
+            Arch::Arm64.name(),
+            AcceleratorKind::Metal.name(),
+            AcceleratorKind::MlxCpu.name(),
+            AcceleratorKind::Cuda.name(),
+        ];
+        assert_eq!(
+            names,
+            ["linux", "macos", "x86_64", "arm64", "metal", "mlx-cpu", "cuda"]
+        );
+    }
+
     #[test]
     fn an_unknown_backend_bit_is_refused_with_its_value() {
         let e = Backends::from_bits(0b101).unwrap_err();
