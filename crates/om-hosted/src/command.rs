@@ -233,7 +233,7 @@ fn query(f: &BTreeMap<String, String>) -> Result<(), Bad> {
 fn submit(f: &BTreeMap<String, String>) -> Result<(), Bad> {
     let role = Role::parse(need(f, "--role")?)?;
     let receipt = parse_hex(need(f, "--receipt")?)
-        .ok_or_else(|| "--receipt is 64 hex characters".to_string())?;
+        .ok_or_else(|| "--receipt is 64 lowercase hex characters".to_string())?;
     let text_file = need(f, "--text-file")?;
     let text = std::fs::read_to_string(text_file).map_err(|e| {
         OmError::Refused(format!(

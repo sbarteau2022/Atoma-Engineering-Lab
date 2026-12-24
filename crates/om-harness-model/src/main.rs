@@ -929,18 +929,9 @@ fn turn_port_name_ok(name: &str) -> bool {
 const VERIFIERS: [&str; 2] = ["engineering_verify", TEST_COMMAND];
 
 fn digest_hex(name: &str, text: &str) -> Result<Digest32, String> {
-    let bytes = text.as_bytes();
-    if bytes.len() != 64 || !bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        return Err(format!(
-            "{name} needs 64 lowercase hex digits, got {text:?}"
-        ));
-    }
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
-            .map_err(|_| format!("{name} needs hex digits, got {text:?}"))?;
-    }
-    Ok(Digest32(out))
+    om_ir::digest::unhex(text)
+        .map(Digest32)
+        .ok_or_else(|| format!("{name} needs 64 lowercase hex digits, got {text:?}"))
 }
 
 fn usage(why: &str) -> ExitCode {
