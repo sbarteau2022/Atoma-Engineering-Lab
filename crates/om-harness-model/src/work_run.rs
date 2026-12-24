@@ -427,7 +427,7 @@ impl Call<'_> {
                 let now = self.read(&self.work, &|_| None).map_err(underneath)?;
                 self.same(&now, start).map_err(underneath)?;
                 start
-                    .turn_into(to, &own.work(), &self.work)
+                    .turn_into(to, &own.work(), &self.work, &self.dir.join("putting"))
                     .map_err(underneath)?;
                 let is = self
                     .read(&self.work, &|p| start.0.get(p))
@@ -675,7 +675,7 @@ impl Call<'_> {
         let mut part = self.copy(&name, start)?;
         let to = match (&lane.result, &lane.own) {
             (Some((to, _)), Some(own)) => {
-                start.turn_into(to, &own.work(), &part.work())?;
+                start.turn_into(to, &own.work(), &part.work(), &part.dir.join("putting"))?;
                 to
             }
             _ => start,

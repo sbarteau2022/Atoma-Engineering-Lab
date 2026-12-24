@@ -64,6 +64,10 @@ pub enum Node {
 }
 
 impl Node {
+    fn is_dir(&self) -> bool {
+        matches!(self, Node::Dir { .. })
+    }
+
     /// Whether two nodes are the same to the tree digest.
     pub fn same(&self, other: &Node) -> bool {
         match (self, other) {
@@ -417,23 +421,88 @@ impl Tree {
     }
 
     /// Makes the tree at `root`, which is this one, into `to`, whose new
-    /// files are under `from`. They get their permissions and the time now.
-    pub fn turn_into(&self, to: &Tree, from: &Path, root: &Path) -> Result<(), Fault> {
+    /// files are under `from`: all of it, or on a fault nothing. New files get
+    /// their permissions and the time now.
+    ///
+    /// `aside` is a directory to make, on the file system of `root`. Every new
+    /// file is in it, checked, before anything at `root` changes; from then on
+    /// files are only renamed, and what was at `root` is kept in it until the
+    /// end. It is there only while this runs. So if the harness is killed
+    /// meanwhile, `aside/old` holds what `root` lacks, each file under the
+    /// number `aside/paths` gives its path.
+    pub fn turn_into(
+        &self,
+        to: &Tree,
+        from: &Path,
+        root: &Path,
+        aside: &Path,
+    ) -> Result<(), Fault> {
+        fs::create_dir(aside).map_err(|e| fault("create", aside, e))?;
+        let mut done = Vec::new();
+        let Err(why) = self.put_in(to, from, root, aside, &mut done) else {
+            return remove(aside);
+        };
+        let back = put_back(&done, root, aside);
+        let (Fault::Moved(what) | Fault::Io(what)) = &why;
+        if let Err(back) = back {
+            return Err(Fault::Io(format!(
+                "{what}; and what was changed could not be put back: {back}. What {} had before \
+                 is in {}",
+                root.display(),
+                aside.display()
+            )));
+        }
+        let what = format!("{what}; nothing was changed");
+        Err(match why {
+            Fault::Moved(_) => Fault::Moved(what),
+            Fault::Io(_) => Fault::Io(what),
+        })
+    }
+
+    /// [`Tree::turn_into`] up to its first fault, with what it did in `done`.
+    fn put_in<'a>(
+        &'a self,
+        to: &'a Tree,
+        from: &Path,
+        root: &Path,
+        aside: &Path,
+        done: &mut Vec<Did<'a>>,
+    ) -> Result<(), Fault> {
         let paths = self.differs(to);
-        let is_file = |n: Option<&Node>| matches!(n, Some(Node::File { .. }));
-        for path in paths.iter().rev() {
-            let (was, is) = (self.0.get(*path), to.0.get(*path));
-            if let Some(node) = was.filter(|_| !(is_file(was) && is_file(is))) {
-                take_away(&at(root, path), node)?;
+        for dir in [aside.join("old"), aside.join("new")] {
+            fs::create_dir(&dir).map_err(|e| fault("create", &dir, e))?;
+        }
+        let list = aside.join("paths");
+        let named = paths.iter().enumerate();
+        let named = named.map(|(i, path)| format!("{i} {}\n", one_line(path)));
+        fs::write(&list, named.collect::<String>()).map_err(|e| fault("write", &list, e))?;
+        let all = || paths.iter().copied().enumerate();
+        for (i, path) in all() {
+            if let Some(node) = to.0.get(path).filter(|n| !n.is_dir()) {
+                copy_file(&at(from, path), &aside.join(format!("new/{i}")), node)?;
             }
         }
-        for path in paths {
-            let dst = at(root, path);
-            match to.0.get(path) {
-                None => {}
-                Some(Node::Dir { .. }) => make_dir(&dst)?,
-                Some(node) => copy_file(&at(from, path), &dst, node)?,
+        for (i, path) in all().rev() {
+            let Some(was) = self.0.get(path) else {
+                continue;
+            };
+            let (place, old) = (at(root, path), aside.join(format!("old/{i}")));
+            match was.is_dir() {
+                true => take_away(&place, was)?,
+                false => shift(&place, &old)?,
             }
+            done.push(Did::Took(i, path, was));
+        }
+        for (i, path) in all() {
+            let Some(is) = to.0.get(path) else {
+                continue;
+            };
+            let place = at(root, path);
+            match is.is_dir() {
+                true => make_dir(&place)?,
+                false => shift(&aside.join(format!("new/{i}")), &place)?,
+            }
+            done.push(Did::Put(path, is));
         }
         Ok(())
     }
@@ -505,6 +574,42 @@ fn node_of(full: &Path, meta: &Metadata, known: Option<&Node>) -> Result<Node, F
         len: bytes.len() as u64,
         sha256: sha256(&bytes),
     })
+}
+
+/// One thing [`Tree::turn_into`] did at a path.
+enum Did<'a> {
+    /// Took away what was there; a file is at `old/` and the number.
+    Took(usize, &'a [u8], &'a Node),
+    /// Put this there.
+    Put(&'a [u8], &'a Node),
+}
+
+/// Takes back what was done, last first, and then removes `aside`.
+fn put_back(done: &[Did], root: &Path, aside: &Path) -> Result<(), Fault> {
+    for did in done.iter().rev() {
+        match did {
+            Did::Put(path, is) => take_away(&at(root, path), is)?,
+            Did::Took(_, path, Node::Dir { .. }) => make_dir(&at(root, path))?,
+            Did::Took(i, path, _) => shift(&aside.join(format!("old/{i}")), &at(root, path))?,
+        }
+    }
+    // Once their entries are back, those of a directory before its own.
+    for did in done {
+        if let Did::Took(_, path, Node::Dir { mode, mtime }) = did {
+            set_mtime(&at(root, path), *mtime)?;
+            set_mode(&at(root, path), *mode)?;
+        }
+    }
+    remove(aside)
+}
+
+/// Renames a file or link to a path where nothing is.
+fn shift(from: &Path, to: &Path) -> Result<(), Fault> {
+    let (source, place) = (Place::of(from)?, Place::of(to)?);
+    if fs::symlink_metadata(&place.path).is_ok() {
+        return Err(Fault::Moved(format!("{} is there already", to.display())));
+    }
+    fs::rename(&source.path, &place.path).map_err(|e| fault("put a file at", to, e))
 }
 
 /// Copies one file, which must hold the bytes `node` says, with its
