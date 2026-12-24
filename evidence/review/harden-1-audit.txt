@@ -671,3 +671,177 @@ from the run after that. The mode of the root directory was 0755 after every ste
 Not shown: a system that is not Unix (there the hold holds nothing, and says so in its text), a
 run that ends by a panic or a signal, and the time between a command's change and the end of the
 run, during which the folder stands as the command left it.
+
+
+================================================================================
+Part 7. The server's HTTP contract (2026-12-24)
+================================================================================
+
+What was found and what was done is in evidence/review/http-conformance/CARD.txt. Here are the
+planted faults on those fixes: one at a time, in a copy of the repository with a build folder of
+its own, run as root. A fault counts as caught when the named tests ran and at least one failed.
+All 40 were caught at the first run. The last column is how many tests failed for it.
+
+  HH1   the body of head stays on http2                            1
+  HH2   head on http2 says no length                               1
+  HH3   any transfer coding passes                                 1
+  HH4   two transfer coding fields pass                            1
+  HH5   the 501 does not end the connection                        1
+  HH6   an unreadable body s 400 does not say close                1
+  HH7   no host field passes on http11                             1
+  HH8   the scheme is not read                                     1
+  HH9   https over http2 is refused                                1
+  HH10  the scheme rule is out                                     2
+  HH11  the challenge never says invalid                           1
+  HH12  the challenge always says invalid                          1
+  HH13  head of the engine route is 405                            1
+  HH14  head of the models route is 405                            1
+  HH15  no no store                                                1
+  HH16  no nosniff                                                 1
+  HH17  any media type passes                                      2
+  HH18  two media types pass                                       1
+  HH19  a type that begins like json passes                        1
+  HH20  a body that is no object passes                            1
+  HH21  a refused request takes an id                              1
+  HR1   an old 101 is given as an answer                           1
+  HR2   a 401 of the upstream has no challenge                     1
+  HR3   a relay states token limits                                1
+  HR4   a status below 200 passes                                  1
+  HR5   a redirect passes                                          1
+  HR6   a 407 passes                                               1
+  HR7   a coded body passes                                        1
+  HR8   identity is taken for a coding                             1
+  HR9   the relay names no coding                                  1
+  HR10  the relay does not say close                               1
+  HR11  only stream true is refused                                1
+  HR12  the key is not read at the start                           1
+  HR13  the path is not read at the start                          1
+  HR14  a url with a credential is said back                       1
+  HR15  a passed header is not recorded                            1
+  HR16  a recorded header is not read back                         1
+  HR17  a long header passes                                       1
+  HR18  a header goes on as it came                                1
+  HR19  the curve stands first                                     1
+
+HH1 to HH21 were run against tests/contract.rs (HH7 to HH10 also against tests/origin.rs and the
+unit tests), HR1 to HR18 against tests/relay.rs, and HR19 against tests/relay.rs built with the
+feature upstream-tls. HR12 showed a fault of the test: with its fix out the relay starts and
+serves, and the test waited for it without a limit. The start refusals of that test now stop a
+program that serves after 20 seconds and fail. HR12 was ended by hand; HR13 to HR19 ran with the
+mended test.
+
+
+================================================================================
+Part 8. A secret for an MCP server, by name (2026-12-24)
+================================================================================
+
+`om-loop --mcp-env-from KEY=VAR` (ONE_MIND.md section 8.4.48). Planted faults: one at a time, in
+a copy with a build folder of its own, run as root. ME1 to ME8 were run against the identity
+tests of om-harness-mcp, ME9 to ME13 against the text_yield tests of om-harness-model. Each was
+caught at the first run in which it stood in the code: ME9 and ME10 had not applied in the first
+pass (the text to change was not found) and were run again. The last column is how many tests
+failed for it.
+
+  ME1   debug shows the value                                         1
+  ME2   the names are not in the identity                             1
+  ME3   the value is in the identity                                  1
+  ME4   the child does not get it                                     1
+  ME5   a key given both ways passes                                  1
+  ME6   a key given twice by name passes                              1
+  ME7   an empty variable passes                                      1
+  ME8   a key no variable can have passes                             1
+  ME9   run txt does not say it                                       1
+  ME10  run txt says the value                                        1
+  ME11  the default path beats the named one                          1
+  ME12  one key by value and by name passes the arguments             1
+  ME13  it is taken without a server                                  1
+
+
+================================================================================
+Part 9. What the independent read of J-12 and of the HTTP fixes led to (2026-12-24)
+================================================================================
+
+The points are in ONE_MIND.md section 8.4.48 (row J-14) and in part 6 of
+evidence/review/http-conformance/CARD.txt. Planted faults: 46, one at a time, in a copy with a
+build folder of its own, run as root. The unplanted copy passed every list of tests first. A star
+marks a fault that no test caught in the first pass. The last column is how many tests failed for
+it in the pass that counts.
+
+  RN1   a not passed answer is called protocol                        2
+  RN2   the record does not hold the status                           2
+  RN3   a record without the status is read                           1  *
+  RN4   a replay says other words                                     1
+  RN5   an old status below 200 is an answer                          1
+  RN6   only the first coding line is read                            1
+  RN7   only the first coding of a list is read                       1
+  RN8   a transfer coding passes                                      1
+  RN9   a coding with no body is a fault                              1
+  RN10  the second allow line is lost                                 1
+  RN11  any byte in a base path                                       1  *
+  RN12  a bad port is said back                                       1
+  RN13  a bad host is said back                                       1
+  RN14  the report hides the reason                                   1
+  RN15  an argument with no flag is said back                         1
+  RN16  the harness asks again                                        1
+  EN1   an unread body is not said                                    3
+  EN2   a read body closes too                                        1
+  EN3   a coded body is parsed                                        1
+  EN4   identity is refused                                           1
+  EN5   the 415 does not say what is taken                            1
+  EN6   the type is not named                                         1
+  EN7   a malformed credential is called a token                      1
+  EN8   a refused body has no label                                   1
+  EN9   a missing tokenizer has no label                              1
+  EN10  a relay judges by limits it does not list                     1
+  FN1   the way goes by the name                                      1
+  FN2   no look at the way                                            1
+  FN3   the moved folder s openness is not said                       1
+  FN4   a made folder that was open loses its line                    2
+  FN5   a lost name is called not closed                              4
+  FN6   the second look stops at a lost name                          1
+  FN7   the first loss is forgotten                                   1
+  FN8   the lost name is said twice                                   3
+  FN9   the directories between are not closed before a run           2
+  FN10  the directories between are not closed at the end             1
+  FN11  a folder is held twice                                        1
+  FN12  a run still going is not closed on the way out                1
+  FN13  the command s folder is not asked a last time                 1
+  FN14  a loss that is recorded is said again                         3  *
+  FN15  the results go by the name                                    1
+  FN16  the run s files go by the name                                1
+  FN17  the run s record goes by the name                             1  *
+  FN18  the record of an error goes by the name                       1
+  FN19  the dispatch s record goes by the name                        2
+  FN20  the coordinator goes by the name                              1
+
+The four with a star. RN3: no test read a record line with the reason missing; a unit test of
+the reader does now. RN11: it had been run against the unit tests alone; the relay's own tests
+catch it as they stood. FN14: no test held that a loss the record has is said once; the tests of
+the dispatch and of the arms run count it now. FN17: no test had a run whose loop ended well
+while its folder was moved; one does now.
+
+FN14 to FN20 were reached after the cases with a moved folder had been added to the tests of the
+dispatch, the coordinated dispatch and the arms run. They were added because root writes by a
+lost name as well as by the held folder unless something else stands at that name, so without
+them a run as root would not have noticed FN15, FN19 and FN20.
+
+Runs after this round, on the code merged with main at f1c5c267 (2026-12-24, x86-64, kernel 6.18).
+Root and an ordinary user (uid 12345), the root directory at mode 0755 after every run.
+
+  om-server            337 as root (3 documentation tests among them), 334 as an ordinary user
+                       12 ignored in each; its relay tests built with upstream-tls 21
+  om-private           30 as root, as an ordinary user and as uid 0 with no capability
+  om-jail              28 as root
+  om-harness           executor:: 24 as root
+  om-harness-model     349 as root and 349 as an ordinary user (81 unit, 268 in the suite, 3 ignored)
+  om-harness-mcp       140 as root
+  om-seal              6 as root
+  committed records    31 of 31 exchanges of 13 records replay as recorded
+
+One test failed on the first run of the merged code and was mended, not the code: the system gate
+that came with main (PR 228) gives its engine the default pool of 256 pages, 4,096 tokens, and its
+prompt with 2,048 tokens of answer was within one page of that. This packet's two sentences in the
+shell tool's description (the network is closed, and which option opens it) made it one page too
+many, and the engine refused the first request, as it should. The test's engine now has the 8,192
+tokens the harness is told it has. The same test left its server process running when it failed;
+it ends it now.
