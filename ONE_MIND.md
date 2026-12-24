@@ -372,28 +372,44 @@ Collected from the project instructions and the owner's recorded rules. Each has
 
 ### 3.1 The system in one picture
 
+As built (redrawn 2026-12-24, packet DOC-1; the earlier picture drew `app → om-server → om-harness`, an arrow the code never had: the harness is a client of the server, and no process served a run to a front end).
+
 ```text
- Ares SpecialOps (TS 7.1, React)            chat | co-work coding | product | telemetry views
-        │  ts-rs generated types, FlatBuffers stream frames
+ Ares front end (TS 7.1, React)     PLANNED (EDGE-7): compiles only against bindings/ares/view.ts,
+        │                           which ts-rs generates from om-ares's view types (EDGE-6, built)
+        │  HTTP, JSON read and written by om-json; credential in the header only
+ ───────┼──────────────────────────────────────────────  app edge (loopback; JSON allowed)
+        ▼
+ om-ares        Routes and view types (built); the listener waits for the gate crate om-gate
+        │       (EDGE-2). Starts om-loop processes; a person's seat act goes to the
+        │       coordinator's seat queue, never to an agent's (EDGE-4, built).
+        ▼
+ om-loop        The harness entry (om-harness-model): the agent loop (om-harness), the brigade
+        │       coordinator and its spool bus (om-coord), MCP tools (om-harness-mcp), memory;
+        │       a verified close enrols its atoms in om-mind (feature surreal; CIRC, built).
+        │            ▲ shadow verdicts at reset, recall count and nudge, receipted (GOV, built)
+        │       om-regulator   one regulator, reached from om-loop by a named crossing
+        │  HTTP/1.1 chat client of an OpenAI-compatible endpoint; the server's ticket and
+        │  record id come back on each admitted reply (SEAL)
  ───────┼──────────────────────────────────────────────  process edge (JSON allowed here only)
         ▼
- om-server      HTTP / MCP edge. Decodes each external frame exactly once into typed IR.
+ om-server      HTTP edge: decodes each request once into typed IR; chained edge log and run
+        │       record per run; also relays to API models (no engine behind a relay)
+ ═══════╪═══════════════════════════════════════════════  MODEL BOUNDARY (typed IR only)
         ▼
- om-harness     Agent loop, tools, lanes, missions, receipts, replay, recursive improvement
-        │            ▲ typed verdict: continue | revise | stop | reject
-        │       om-regulator   Deterministic FEP regulator (Meta Cognitive Automaton). Q32.31.
-        ▼            ▲ prediction error, receipts
- ═══════╪════════════╪═════════════════════════════════  MODEL BOUNDARY (typed IR only)
-        ▼            │
- om-sched       Rust + Tokio scheduler: admission, chunked prefill, hybrid continuous batching,
-        │       governors, propose → verify → accept → write-back loop
+ om-drive       Scheduler driver: runs om-sched's plans on the engine; om-regulator at its four
+ om-sched       decision points, in shadow. Admission, chunked prefill, continuous batching,
+        │       propose → verify → accept; draft lane R reads a recall store built from
+        │       om-mind's exported atoms through the served tokenizer (CIRC, built)
         ▼
- om-dag  ◄────► om-store     Recurrent context-relational typed IR DAG = KV reuse structure
-        │                    and storage policy. Tiers: GPU page pool, SSD page files, embedded graph
-        │                    store; each store has a canonical home on a server (§3.5.1).
+ om-dag         Typed context DAG (flag --prefix dag, off by default)
         ▼  C ABI (typed structs, zero JSON in C++)
- native/rt      C++20 / ObjC++ / Metal now, CUDA later. Layer-primitive dispatch on model
+ native/rt      C++20 / ObjC++ / Metal now, CUDA later. Layer-primitive dispatch on the model
                 description discovered at load. Reference CPU oracle for bitwise gates.
+
+ Beside both halves, depending on each: om-seal (tool) binds one loop log to the server runs
+ that served its calls and verifies both sides (SEAL); scripts/ci/system_gate.sh runs the
+ harness against our own server in CI, kills it mid-run and replays every log (SYS).
 ```
 
 ### 3.2 The model boundary (proposed definition, Q2 in §13)
