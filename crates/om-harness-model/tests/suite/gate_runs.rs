@@ -18,9 +18,9 @@ use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const COMMIT: &str = "1111111111111111111111111111111111111111";
+pub(super) const COMMIT: &str = "1111111111111111111111111111111111111111";
 
-const TASK_A: &str = "MARKER-ALPHA: a() must return ten; the test command checks it.";
+pub(super) const TASK_A: &str = "MARKER-ALPHA: a() must return ten; the test command checks it.";
 const TASK_B: &str = "MARKER-BRAVO: b() must return twenty; the test command checks it.";
 
 /// A gate that passes when `file` holds `text` (grep exits 1 when it does
@@ -31,7 +31,7 @@ pub(super) fn gate_text(text: &str, file: &str) -> String {
     )
 }
 
-fn write(path: &Path, text: &str) {
+pub(super) fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
@@ -53,7 +53,7 @@ pub(super) fn attempt(id: &str, answers: u32) -> String {
     )
 }
 
-fn shell(id: &str, script: &str) -> String {
+pub(super) fn shell(id: &str, script: &str) -> String {
     call(id, "shell", serde_json::json!({ "script": script }))
 }
 
@@ -78,7 +78,7 @@ fn attempts(log: &LoopLog) -> Vec<GateResult> {
         .collect()
 }
 
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+pub(super) fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
     Command::new(recorder_path())
         .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
         .arg(out)
@@ -378,7 +378,7 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
     let policy = d.join("coord.txt");
     std::fs::write(
         &policy,
-        "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 16\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges off\n",
+        "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 16\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges off\ngoverned on\n",
     )
     .unwrap();
     let out = d.join("out");
@@ -414,6 +414,21 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
         assert_eq!((r[3].as_str(), r[4].as_str()), ("2", "2"), "{cell}: {text}");
         assert_eq!(&r[8..], ["2", "2", "0", "0"], "{cell}: {text}");
     }
+    // Packet GOV-5: `governed on` governs the coordinator of the C2 cells
+    // (no nudge fires on these thresholds, so no verdict), its regulator log
+    // bound to the chain before the table names the cell; C0 and C1 have no
+    // coordinator.
+    for cell in ["C2-off", "C2-on"] {
+        assert!(
+            row(cell)[2].ends_with(",governed=0,moved=0)"),
+            "{cell}: {text}"
+        );
+        assert!(
+            out.join(cell).join("coord/regulator.log").is_file(),
+            "{cell}"
+        );
+    }
+    assert_eq!(row("C1-on")[2], "none", "{text}");
     for (task, ws) in [("t1", "alpha"), ("t2", "bravo")] {
         let tree = tree_digest(&d.join("ws").join(ws)).unwrap();
         assert!(
@@ -522,4 +537,97 @@ fn a_dir_source_whose_tree_moved_is_refused() {
     assert_eq!(ok, tree_digest(&d.join("ws/bravo")).unwrap());
     let unused: PathBuf = d.join("start/t1");
     assert!(!unused.exists());
+}
+
+/// Packet CIRC-1: `--enrol-mind` on a build without the mind's store is
+/// refused before anything is written, naming the feature that holds it.
+#[cfg(not(feature = "mind"))]
+#[test]
+fn enrol_at_close_is_refused_by_a_build_without_the_mind() {
+    let peer = Peer::start(&[]);
+    let dir = TempDir::new("enrol-no-mind");
+    let out = dir.path().join("run");
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, TASK_A).unwrap();
+    let mind = dir.path().join("mind");
+    let o = om_loop(&peer, &out, &task, &["--enrol-mind", s(&mind)]);
+    assert_eq!(code(&o), 2, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("--features mind"),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists() && !mind.exists());
+}
+
+/// Packet CIRC-1: a run its own gate passed enrols its atoms in the mind at
+/// close, from the files it wrote; a run that is not knowledge enrols
+/// nothing and says why, and the run still succeeds.
+#[cfg(feature = "mind")]
+#[test]
+fn a_run_its_gate_passed_enrols_its_atoms_at_close() {
+    let dir = TempDir::new("enrol-at-close");
+    let mind = dir.path().join("mind");
+    let gate = gate_text("10", "src/a.rs");
+    let gate_file = dir.path().join("gate.txt");
+    std::fs::write(&gate_file, &gate).unwrap();
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, TASK_A).unwrap();
+    let go = |name: &str, lines: &[String], stall: &str| {
+        let fixtures: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let peer = Peer::start(&fixtures);
+        let out = dir.path().join(name);
+        let work = out.join("work");
+        write(&work.join("src/a.rs"), "pub fn a() -> u32 {\n    1\n}\n");
+        let o = om_loop(
+            &peer,
+            &out,
+            &task,
+            &[
+                "--verifier",
+                "test_command",
+                "--gate",
+                s(&gate_file),
+                "--stall-limit",
+                stall,
+                "--workspace",
+                s(&work),
+                "--workspace-commit",
+                COMMIT,
+                "--enrol-mind",
+                s(&mind),
+            ],
+        );
+        assert!(o.status.success(), "{}", shown(&o));
+        (
+            out.clone(),
+            std::fs::read_to_string(out.join("run.txt")).unwrap(),
+        )
+    };
+    let edit = "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs";
+    let (out, text) = go(
+        "passed",
+        &[attempt("f0", 0), shell("c1", edit), attempt("f1", 1)],
+        "2",
+    );
+    assert!(text.contains("outcome: Finished"), "{text}");
+    let receipt = std::fs::read(out.join("enrol/receipt.txt")).unwrap();
+    let n = std::fs::read_dir(out.join("enrol")).unwrap().count() - 1;
+    assert!(n >= 1, "{text}");
+    assert!(
+        text.contains(&format!("enrol: {n} atoms into {}\n", mind.display())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("receipt {}\n", sha(&receipt))),
+        "{text}"
+    );
+    // Not knowledge: the gate never passed.
+    let (out, text) = go("stalled", &[attempt("f0", 0)], "1");
+    assert!(!text.contains("outcome: Finished"), "{text}");
+    assert!(
+        text.contains("enrol: nothing: the run did not end in an accepted finish"),
+        "{text}"
+    );
+    assert!(!out.join("enrol").exists());
 }

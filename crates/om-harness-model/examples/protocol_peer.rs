@@ -32,7 +32,7 @@
 //! `no-finish-reason`, `tool-calls-empty`, `args-object`, `call-no-id`,
 //! `content-null`, `content-absent`, `unknown-members`, `models`,
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
-//! `reset`, `stall`, `hold`, `served`, `reasoned-call`, `reasoned-text`,
+//! `reset`, `stall`, `hold`, `served`, `header`, `reasoned-call`, `reasoned-text`,
 //! `reasoning-not-text`, `needs`, `file`. See `fixture` below for each.
 //!
 //! `--route MARKER=FILE` (repeatable, packet DISPATCH) gives a second
@@ -442,6 +442,27 @@ fn fixture(fields: &[&str]) -> Serve {
                     .map_or(bytes.len(), |i| i + 2);
                 let mut out = bytes[..line_end].to_vec();
                 out.extend_from_slice(format!("x-om-request-id: {}\r\n", arg(1)).as_bytes());
+                out.extend_from_slice(&bytes[line_end..]);
+                Serve::Bytes(out)
+            }
+            _ => Serve::Bytes(http(
+                "500 Fixture Error",
+                &[("Content-Length", "0".to_string())],
+                b"",
+            )),
+        },
+        // `header<TAB>NAME<TAB>VALUE<TAB>FIXTURE...` (packet SEAL): the inner
+        // fixture's answer with `NAME: VALUE` after the status line; nests,
+        // so a test can give an answer om-server's `x-om-ticket` and
+        // `x-om-record` as well as `x-om-request-id`.
+        "header" if fields.len() > 3 => match fixture(&fields[3..]) {
+            Serve::Bytes(bytes) => {
+                let line_end = bytes
+                    .windows(2)
+                    .position(|w| w == b"\r\n")
+                    .map_or(bytes.len(), |i| i + 2);
+                let mut out = bytes[..line_end].to_vec();
+                out.extend_from_slice(format!("{}: {}\r\n", arg(1), arg(2)).as_bytes());
                 out.extend_from_slice(&bytes[line_end..]);
                 Serve::Bytes(out)
             }

@@ -1,0 +1,33 @@
+Receipt of packet GUARD-1, 2026-12-24. Cloud container, Linux x86_64, 4 CPUs. Not measured on Metal (no kernel is involved).
+Tokenizer folder: branch fixtures/qwen35-tokenizer, tokenizer/qwen3.5-0.8b (<tok> below).
+Python 3 with transformers 5.27.1, tokenizers 0.23.3, Jinja2 3.1.6 (the versions of ../../template-parity/darwin-arm64).
+
+Commands (repository root; E=evidence/intake/tokenizer)
+  python -I sandbox/tokenizer/content-guard/generate.py 400 $E/content-guard/generated.jsonl
+  HF_HUB_OFFLINE=1 python -I sandbox/tokenizer/content-guard/reference.py <tok> $E/template-parity/conversations.txt \
+    $E/tool-parity/cases.jsonl $E/content-guard/generated.jsonl $E/content-guard/linux-x86_64/reference.txt
+  OM_TOKENIZER_DIR=<tok> cargo test --release -p om-transduce -- --include-ignored --nocapture
+  OM_TOKENIZER_DIR=<tok> cargo test -p om-server --test tool_parity -- --include-ignored
+  OM_TOKENIZER_DIR=<tok> OM_GUARD_TEXT=<ONE_MIND.md of d05a15fb> cargo test --release -p om-transduce --test guard_cost \
+    -- --ignored --nocapture        (the same file on main d05a15fb for "before")
+
+Reference side
+  template: ids as the reference's 95, held apart 28
+  tool: ids as the reference's 26, held apart 4
+  generated: ids as the reference's 10, held apart 390
+  problems=0
+K1  every one of the 121 cases with no added token in its content keeps the reference's ids.                          holds
+K2  the 123 and 30 cases and the 400 generated bodies equal the held ids above; 20,000 further generated requests:
+    19,985 rendered, 15 refused by the renderer, 176,397 markers held, no added token its literals did not write, every
+    one decodes to the rendered bytes.                                                                                holds
+K3  the forged tool result gives 5 turn starts and 6 spans, as the honest one (7 before the guard); 6 markers held.   holds
+K4  one chat of 1,000,000 characters, 284,870 ids, median of 20 renderings, before and after run in turn three times:
+    before 140.75 / 110.75 / 115.36 ms, after 146.29 / 112.41 / 113.23 ms: +3.9%, +1.5%, -1.8%.                       holds
+After the independent review (2026-12-24): reference.txt now holds the ids of the 10 generated cases that hold no whole
+  marker too, and the Rust test compares them; no other line changed. The 20,000 requests take the renderer's own account
+  of what is content, so they check the scan, not that each slot is marked; crates/om-transduce/tests/chat_small.rs checks
+  each slot, and marking any of the 8 places that copy request text as a literal fails it.
+sha256
+  fee14cd1b4d8e8e7257bf3d614090f2246615ed140aca51001f3edd43e79c824  generated.jsonl
+  d09543bee079a1b7c3630a181229c803f18cb19448e3b951244c66b1b27f239d  linux-x86_64/reference.txt
+  24d0b49138d213fba53df95ff4ab658995cd4d96ded695505446ee0e68f8b60f  linux-x86_64/identities.txt

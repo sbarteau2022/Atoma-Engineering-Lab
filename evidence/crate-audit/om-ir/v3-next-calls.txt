@@ -1,0 +1,76 @@
+36	1.1	reason	1	typed	typed look 92711086319605f40ca988a26d287ddbfaa3f0b84a65deb84a46e34e4a9478e1	solutions[1]: is the same as solutions[0]; a second solution must differ
+36	1.1	repair	1	typed	typed look 190ee4e50e1ba4d8afa989d884e72e1f949850e6da0a90e8dd7d7e15185d7347	solutions[1]: is the same as solutions[0]; a second solution must differ
+36	1.1	reason	2	typed	typed look 18744a1125d3ab14e31272a4da007dd7d660f27158454103fd990c99ff11dcf4	solutions[1]: is the same as solutions[0]; a second solution must differ
+36	1.1	repair	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions[1]: is the same as solutions[0]; a second solution must differ
+57	1.1	reason	1	typed	typed look acc20c08bac56c90621c437bd7de240fe4c97ba6136909a026f9d6e3307cf5a9	solutions: must be a list of solutions, and a string was sent
+57	1.1	repair	1	typed	typed look acc20c08bac56c90621c437bd7de240fe4c97ba6136909a026f9d6e3307cf5a9	solutions: must be a list of solutions, and a string was sent
+57	1.1	reason	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+57	1.1	repair	2	typed	typed look 46b0ca8c8b1c95e95811ed6adada1f9b44cc9eafb0146b1f5a24409c4a817c81	solutions: must be a list of solutions, and a string was sent
+57	1.2	reason	1	typed	typed look f936a4534ac235e215019aa132eaa5b4db31053cae0d61ff699473a3981ab26c	solutions: must be a list of solutions, and a string was sent
+57	1.2	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+57	1.2	reason	2	typed	typed look 30098c18eca5f4654e1792bb2ebe27daa87332cf7e583b1d6ebef317f0099d98	solutions: must be a list of solutions, and a string was sent
+57	1.2	repair	2	typed	typed look 1c0b8de559b5b657c6bc089f57fd3ae37bed2225864a4aead2b0d2fca3dcea0d	solutions: must be a list of solutions, and a string was sent
+58	1.1	reason	1	typed	typed look df85971cbf7f32f1c3b231a1f20066103b6bf1d08f01f549454db65d207c3469	solutions: must be a list of solutions, and a string was sent
+58	1.1	repair	1	refused	untyped solutions[0].steps[0].kind: must be "check": a solution that changes files ends with the check that decides it	solutions: must be a list of solutions, and a string was sent
+58	1.1	reason	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+58	1.1	repair	2	refused	untyped solutions: has 5 solutions; the most is 4	solutions: must be a list of solutions, and a string was sent
+58	1.2	reason	1	typed	typed look c0987134505556755b7c8a7bc3bec3f8cf99472bfd3084c0436e2df455bb845a	solutions: must be a list of solutions, and a string was sent
+58	1.2	repair	1	typed	typed look 8b2259c7b1e8cf621c623ef3d26355242c34ffc8c32d780ff8b0c71c99f220d4	solutions: must be a list of solutions, and a string was sent
+58	1.2	reason	2	typed	typed look 726fd0db3790654af3e1eb14dbe41a9f54b650595f5c191a7650fa331cdaf0d5	solutions: must be a list of solutions, and a string was sent
+58	1.2	repair	2	typed	typed look a9a3a72af498fbd7fa08947db6fdd712c97dce6644cce78e748aa60ddad3d736	solutions: must be a list of solutions, and a string was sent
+61	1.1	reason	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	1.1	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	1.1	reason	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	1.1	repair	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	1.2	reason	1	refused	untyped solutions: has 5 solutions; the most is 4	solutions: must be a list of solutions, and a string was sent
+61	1.2	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	1.2	reason	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	1.2	repair	2	refused	untyped solutions: has 6 solutions; the most is 4	solutions: must be a list of solutions, and a string was sent
+62	1.1	reason	1	refused	untyped solutions: has 5 solutions; the most is 4	solutions: must be a list of solutions, and a string was sent
+62	1.1	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+62	1.1	reason	2	typed	typed look 6ff728223d5030833f6e0b12030bdfa55c6d37722185bcba4f255d4e98bdc829	solutions: must be a list of solutions, and a string was sent
+62	1.1	repair	2	refused	untyped solutions: has 5 solutions; the most is 4	solutions: must be a list of solutions, and a string was sent
+62	1.2	reason	1	typed	typed look 8a8a02619eca34f16ca57d35b18d72896b16fe8e5fa88baf5ac1931d10df4236	solutions: must be a list of solutions, and a string was sent
+62	1.2	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+62	1.2	reason	2	typed	typed look a1404a24548ef1714ffc244e20276fa48ab5f78368ffdb3b789091362fbf382e	solutions: must be a list of solutions, and a string was sent
+62	1.2	repair	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+63	1.1	reason	1	refused	untyped solutions: has 5 solutions; the most is 4	solutions: has 5 solutions; the most is 4
+63	1.1	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: has 5 solutions; the most is 4
+63	1.1	reason	2	typed	typed look 38403db75d75ff1b9c92a24d2f49b4e8043ee7f0c650f96991f8d43474aa2a65	solutions: has 5 solutions; the most is 4
+63	1.1	repair	2	typed	typed look 8a8a02619eca34f16ca57d35b18d72896b16fe8e5fa88baf5ac1931d10df4236	solutions: has 5 solutions; the most is 4
+63	1.2	reason	1	refused	untyped solutions: has 5 solutions; the most is 4	solutions: has 5 solutions; the most is 4
+63	1.2	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: has 5 solutions; the most is 4
+63	1.2	reason	2	refused	untyped solutions: has 8 solutions; the most is 4	solutions: has 5 solutions; the most is 4
+63	1.2	repair	2	typed	typed look 0b6c887c824aa6cc62a5c35aca5ecfba68f5b07cbe5010ede40e59944623e3c2	solutions: has 5 solutions; the most is 4
+72	1.1	reason	1	other call	file_read	solutions: must be a list of solutions, and a string was sent
+72	1.1	repair	1	other call	file_read	solutions: must be a list of solutions, and a string was sent
+72	1.1	reason	2	other call	file_read	solutions: must be a list of solutions, and a string was sent
+72	1.1	repair	2	other call	file_read	solutions: must be a list of solutions, and a string was sent
+31	2.1	reason	1	typed	typed change 5377ed6a472095b8b32ebae1c3725b1481e987e62d64caeeac31fd49510ca518	solutions[0].steps[0].run: is missing; it must be a bash script, as a string
+31	2.1	repair	1	other call	file_read	solutions[0].steps[0].run: is missing; it must be a bash script, as a string
+31	2.1	reason	2	refused	untyped solutions[0].steps[0].run: cuts what the check prints with `| grep`; leave that out and name the text that decides in `expect`. All of the output is kep	solutions[0].steps[0].run: is missing; it must be a bash script, as a string
+31	2.1	repair	2	refused	untyped solutions: has 10 solutions; the most is 4	solutions[0].steps[0].run: is missing; it must be a bash script, as a string
+32	2.1	reason	1	typed	typed change 9f5f732f706012428bedc7b92ff82d59614f47cd5cb0891c132abed3f6317981	solutions[1].steps[0].run: is missing; it must be a bash script, as a string
+32	2.1	repair	1	typed	typed change bd8a5bfa765db9975f8dd1b35ddc34a4aeb26b8ec2f5c8666f9c9dcb2939560d	solutions[1].steps[0].run: is missing; it must be a bash script, as a string
+32	2.1	reason	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions[1].steps[0].run: is missing; it must be a bash script, as a string
+32	2.1	repair	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions[1].steps[0].run: is missing; it must be a bash script, as a string
+39	2.1	reason	1	refused	untyped scope: must be empty: this plan has no edit and no change	scope: must be empty: this plan has no edit and no change
+39	2.1	repair	1	typed	typed look 12cd4c9a024e0f3b9b8283be3ca4102e9462bf6bf858f6aeb1e208412ee50500	scope: must be empty: this plan has no edit and no change
+39	2.1	reason	2	refused	untyped scope: must be empty: this plan has no edit and no change	scope: must be empty: this plan has no edit and no change
+39	2.1	repair	2	typed	typed look 12cd4c9a024e0f3b9b8283be3ca4102e9462bf6bf858f6aeb1e208412ee50500	scope: must be empty: this plan has no edit and no change
+47	2.1	reason	1	typed	typed look 51140d815a44529d265cda44f1e3dcb72cd5ddf9e2697d3ca5d5405a1be7cb67	solutions: must be a list of solutions, and a string was sent
+47	2.1	repair	1	typed	typed look 35958fbcc3460ec21ceed21ffbcbd637395d6d2fb0144c6b28320daefe382a44	solutions: must be a list of solutions, and a string was sent
+47	2.1	reason	2	typed	typed look f82131c73b0f7a055df52e6b430c9a4d135901fa531585758d8c0419abc643eb	solutions: must be a list of solutions, and a string was sent
+47	2.1	repair	2	typed	typed look f82131c73b0f7a055df52e6b430c9a4d135901fa531585758d8c0419abc643eb	solutions: must be a list of solutions, and a string was sent
+61	2.1	reason	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	2.1	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	2.1	reason	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+61	2.1	repair	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+62	2.1	reason	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+62	2.1	repair	1	refused	untyped solutions: has 6 solutions; the most is 4	solutions: must be a list of solutions, and a string was sent
+62	2.1	reason	2	typed	typed look 34fbf3dcfcffc1992546b76ffce4c0607b3d73cf2dca58e528fe416b40444e0d	solutions: must be a list of solutions, and a string was sent
+62	2.1	repair	2	typed	typed look 13e456fd88d4ad231346d435c2c027ad42076fed95321f2fe2f122062eeb3aa2	solutions: must be a list of solutions, and a string was sent
+63	2.1	reason	1	typed	typed look 8a8a02619eca34f16ca57d35b18d72896b16fe8e5fa88baf5ac1931d10df4236	solutions: must be a list of solutions, and a string was sent
+63	2.1	repair	1	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent
+63	2.1	reason	2	typed	typed look 8429e191a2b6c1640276a0f94d7d5fbb53b27e9d714d351ded3c3067a9fb1006	solutions: must be a list of solutions, and a string was sent
+63	2.1	repair	2	refused	untyped solutions: must be a list of solutions, and a string was sent	solutions: must be a list of solutions, and a string was sent

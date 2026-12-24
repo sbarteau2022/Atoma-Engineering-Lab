@@ -142,6 +142,7 @@ fn try_run(
         workspace: Some(files as &mut dyn WorkspacePort),
         turns: None,
         bus: None,
+        regulator: None,
     };
     run_loop_ports(
         plan,
