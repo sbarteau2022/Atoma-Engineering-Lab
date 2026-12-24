@@ -8,7 +8,7 @@ assume broken an index on the wire can be read by whoever watches it (Remark 5 o
 cause assumption
 why the window exists to keep the index off the wire, and it is kept off because a sent index was taken to be a readable one; masked with a block sampled from the ciphertext it is sent and not readable, so nothing has to be searched for
 evidence 701033db35ea77da3a7cf2cf57c0ea496baafb054b78c6c8c3d33553210ec913 evidence/xport/atlas/run.txt
-evidence 2dffc7e50c4cacdf30ec14ec73b10d9202622eb0bf43ff58192cb738f72182d1 evidence/review/xport-r22.txt
+evidence a4901df79b66b7ec0708b82f11ab0d4a8e373aa1ba7f026ccf26a9093d5ab15c evidence/review/xport-r22.txt
 applies om-harness::coord::spool
 there a reader finds the next message by its number in the file name and never by trying; a transport that hid the number would have to search in the same way
 applies om-server HTTP/2 prior knowledge
