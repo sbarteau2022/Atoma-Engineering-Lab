@@ -662,6 +662,7 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
             | EntryKind::Close { .. }
             | EntryKind::Attempt(_)
             | EntryKind::Served { .. }
+            | EntryKind::Sealed { .. }
             | EntryKind::Reset(_)
             | EntryKind::UserTurn(_)
             | EntryKind::TextYield(_)

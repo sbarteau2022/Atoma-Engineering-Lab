@@ -85,6 +85,10 @@ struct RecordedModel {
     served: VecDeque<Option<u64>>,
     /// The id of the attempt just answered.
     current: Option<u64>,
+    /// Packet SEAL: each attempt's recorded `Sealed` entry, in order.
+    sealed: VecDeque<(Option<u64>, Option<(Digest32, u64)>)>,
+    /// What served the attempt just answered, under a sealed plan.
+    current_at: Option<(Digest32, u64)>,
     fault: Option<String>,
 }
 
@@ -103,6 +107,10 @@ impl ModelPort for RecordedModel {
         _wall_millis: u64,
     ) -> Result<ModelReply, ModelError> {
         self.current = self.served.pop_front().flatten();
+        if let Some((id, at)) = self.sealed.pop_front() {
+            self.current = id;
+            self.current_at = at;
+        }
         match self.answers.pop_front() {
             Some(Ok(reply)) => Ok(reply),
             Some(Err(kind)) => Err(ModelError::new(
@@ -123,6 +131,10 @@ impl ModelPort for RecordedModel {
 
     fn served_id(&self) -> Option<u64> {
         self.current
+    }
+
+    fn served_at(&self) -> Option<(Digest32, u64)> {
+        self.current_at
     }
 }
 
@@ -596,6 +608,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
     let mut steps = VecDeque::new();
     let mut verify_answers = VecDeque::new();
     let mut served = VecDeque::new();
+    let mut sealed = VecDeque::new();
     let mut memory_answers = VecDeque::new();
     let mut memory_identity = None;
     let mut workspace_answers = VecDeque::new();
@@ -684,6 +697,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     ))
                 }
             },
+            EntryKind::Sealed { request_id, at, .. } => sealed.push_back((*request_id, *at)),
             EntryKind::Turn(turn) => {
                 for kind in &turn.failures {
                     answers.push_back(Err(*kind));
@@ -999,6 +1013,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         answers,
         served,
         current: None,
+        sealed,
+        current_at: None,
         fault: None,
     };
     let mut control = RecordedControl {

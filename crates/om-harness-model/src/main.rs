@@ -23,7 +23,7 @@
 //!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
-//!                [--hooks] [--build-tool NAME...] [--stall-limit N]
+//!                [--hooks] [--seal] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
@@ -151,6 +151,12 @@
 //!   after each tool returns (the readings give the latencies `om-loop index`
 //!   projects) and records `om-server`'s `x-om-request-id` when an answer
 //!   carries one.
+//! - `--seal` (packet SEAL): the plan is version 21 and every model attempt
+//!   records what served it: `x-om-request-id`, and om-server's
+//!   `x-om-record` and `x-om-ticket` when the driver admitted the request
+//!   (absent otherwise, and recorded as absent). `om-seal` joins these to
+//!   the server's run record. With `--hooks` the entry follows the reading
+//!   after the attempt; it replaces the request id `--hooks` alone records.
 //! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
 //!   offers `note_research` (finding, question, source) and
 //!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
@@ -747,6 +753,7 @@ struct Args {
     judges: Vec<Judge>,
     campaign: Option<String>,
     hooks: bool,
+    seal: bool,
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
@@ -952,7 +959,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1038,6 +1045,7 @@ fn parse_args() -> Result<Args, String> {
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
+    let mut seal = false;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
     let mut pre_typed_calls = false;
@@ -1196,6 +1204,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
+            "--seal" => seal = true,
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
             "--pre-typed-calls" => pre_typed_calls = true,
@@ -1704,6 +1713,7 @@ fn parse_args() -> Result<Args, String> {
         judges,
         campaign,
         hooks,
+        seal,
         build_tools,
         stall_limit,
         memory,
@@ -2436,6 +2446,7 @@ fn plan_for(
     }
     let policy = RunPolicy {
         typed_calls: args.typed_calls,
+        sealed: args.seal,
         library,
         hooks: args.hooks,
         phases,

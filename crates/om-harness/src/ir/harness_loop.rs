@@ -403,6 +403,11 @@ pub const LOOP_PLAN_VERSION_COORD: u16 = 19;
 /// production). Every plan that declares a work tool ([`ToolTarget::Work`])
 /// is one; a plan without the policy keeps its version 1 to 19 bytes.
 pub const LOOP_PLAN_VERSION_TYPED_CALLS: u16 = 20;
+/// The loop plan encoding version of a sealed plan ([`RunPolicy::sealed`],
+/// packet SEAL): version 20's layout with its calls typed or not
+/// (`typed:(0x01 untyped | 0x02 typed)` after the coordination byte). Only
+/// a chain of a version 21 plan holds a [`EntryKind::Sealed`] entry.
+pub const LOOP_PLAN_VERSION_SEALED: u16 = 21;
 /// The session end byte of a version 19 plan that declares a finish tool.
 const SESSION_END_FINISH: u8 = 0x01;
 /// The model end byte of a version 19 plan that does not read the run
@@ -1729,6 +1734,10 @@ pub struct RunPolicy {
     /// ran ([`NoticeRole::Untyped`]). A reply with no typed call is an idle
     /// turn. The log keeps the refusal, and the store the reply, for replay.
     pub typed_calls: bool,
+    /// Packet SEAL (plan version 21): after every model attempt, record
+    /// which server record and driver ticket served it, as the port reports
+    /// them ([`EntryKind::Sealed`]), with or without hooks.
+    pub sealed: bool,
     /// Read the run control after each model attempt and after each tool
     /// returns, and record the server's request id when the model port has
     /// one ([`InputPoint::AfterModel`], [`InputPoint::AfterTool`],
@@ -1781,6 +1790,7 @@ impl RunPolicy {
     /// True when the policy asks nothing.
     pub fn is_empty(&self) -> bool {
         !self.typed_calls
+            && !self.sealed
             && !self.hooks
             && self.phases.is_none()
             && self.attempts.is_none()
@@ -1913,6 +1923,7 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.sealed => LOOP_PLAN_VERSION_SEALED,
             _ if p.policy.typed_calls => LOOP_PLAN_VERSION_TYPED_CALLS,
             _ if p.policy.coord.is_some() => LOOP_PLAN_VERSION_COORD,
             _ if wall_end => LOOP_PLAN_VERSION_WALL_END,
@@ -1983,7 +1994,7 @@ impl LoopPlan {
             put_typed_tail(&mut out, p);
             return out;
         }
-        if version == LOOP_PLAN_VERSION_COORD || version == LOOP_PLAN_VERSION_TYPED_CALLS {
+        if version == LOOP_PLAN_VERSION_COORD || version >= LOOP_PLAN_VERSION_TYPED_CALLS {
             // Packet COORD-1: version 18's layout with the session end and
             // the model end each written either way, then the coordination
             // policy; packet KIT-3: that policy as an option.
@@ -2020,8 +2031,11 @@ impl LoopPlan {
                     MODEL_END_NONE
                 },
             );
-            if version == LOOP_PLAN_VERSION_TYPED_CALLS {
+            if version >= LOOP_PLAN_VERSION_TYPED_CALLS {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.coord.is_some()));
+            }
+            if version == LOOP_PLAN_VERSION_SEALED {
+                put_u8(&mut out, 0x01 + u8::from(p.policy.typed_calls));
             }
             if let Some(coord) = &p.policy.coord {
                 put_coord(&mut out, coord);
@@ -2277,7 +2291,7 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
-            LOOP_PLAN_VERSION_COORD | LOOP_PLAN_VERSION_TYPED_CALLS => {
+            LOOP_PLAN_VERSION_COORD | LOOP_PLAN_VERSION_TYPED_CALLS | LOOP_PLAN_VERSION_SEALED => {
                 // Packet COORD-1: version 18's layout with the session end
                 // and the model end each as written, then the coordination
                 // policy. The version is the coordination policy. Packet
@@ -2359,6 +2373,15 @@ impl LoopPlan {
                         other => return Err(r.unknown_tag("plan coordination", at, other)),
                     }
                 };
+                if version == LOOP_PLAN_VERSION_SEALED {
+                    policy.sealed = true;
+                    let (at, tag) = r.tag("plan typed calls")?;
+                    policy.typed_calls = match tag {
+                        0x01 => false,
+                        0x02 => true,
+                        other => return Err(r.unknown_tag("plan typed calls", at, other)),
+                    };
+                }
                 if coord {
                     policy.coord = Some(read_coord(&mut r)?);
                 }
@@ -3253,6 +3276,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
     };
     Ok(RunPolicy {
         typed_calls: false,
+        sealed: false,
         hooks,
         phases,
         attempts,
@@ -3304,12 +3328,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_WALL_END
         && found != LOOP_PLAN_VERSION_COORD
         && found != LOOP_PLAN_VERSION_TYPED_CALLS
+        && found != LOOP_PLAN_VERSION_SEALED
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED}"
             ),
         ));
     }
@@ -7361,6 +7386,24 @@ pub enum EntryKind {
         attempt: u32,
         request_id: u64,
     },
+    /// What served model attempt `attempt` of turn `turn` of a sealed plan
+    /// (packet SEAL, version 21): the server's request id, and the run
+    /// record and driver ticket, each as the port reported them (om-server's
+    /// `x-om-request-id`, `x-om-record`, `x-om-ticket`). Minted after every
+    /// attempt, answered or failed, after its `AfterModel` reading when the
+    /// plan has hooks.
+    ///
+    /// ```text
+    /// 0x11 turn:u32 (>= 1) attempt:u32 (>= 1)
+    ///      request_id:(0x01 none | 0x02 u64)
+    ///      at:(0x01 none | 0x02 record:digest (not zero) ticket:u64)
+    /// ```
+    Sealed {
+        turn: u32,
+        attempt: u32,
+        request_id: Option<u64>,
+        at: Option<(Digest32, u64)>,
+    },
     /// One reset of the context window (packet CTX-1b). Minted at the start
     /// of turn `turn`, after its `TurnStart` reading and before its request
     /// is built.
@@ -8643,6 +8686,31 @@ impl LoopEntryBody {
                 out.extend_from_slice(&attempt.to_le_bytes());
                 out.extend_from_slice(&request_id.to_le_bytes());
             }
+            EntryKind::Sealed {
+                turn,
+                attempt,
+                request_id,
+                at,
+            } => {
+                put_u8(&mut out, 0x11);
+                out.extend_from_slice(&turn.to_le_bytes());
+                out.extend_from_slice(&attempt.to_le_bytes());
+                match request_id {
+                    None => put_u8(&mut out, 0x01),
+                    Some(id) => {
+                        put_u8(&mut out, 0x02);
+                        out.extend_from_slice(&id.to_le_bytes());
+                    }
+                }
+                match at {
+                    None => put_u8(&mut out, 0x01),
+                    Some((record, ticket)) => {
+                        put_u8(&mut out, 0x02);
+                        put_digest(&mut out, &record);
+                        out.extend_from_slice(&ticket.to_le_bytes());
+                    }
+                }
+            }
             EntryKind::Reset(b) => {
                 put_u8(&mut out, 0x09);
                 out.extend_from_slice(&b.turn.to_le_bytes());
@@ -8977,6 +9045,31 @@ impl LoopEntryBody {
                     turn,
                     attempt,
                     request_id: r.u64("request id")?,
+                }
+            }
+            0x11 => {
+                let turn = nonzero_u32(&mut r, "turn", "a sealed call names turn 0")?;
+                let attempt = nonzero_u32(&mut r, "attempt", "a sealed call names attempt 0")?;
+                let (at, tag) = r.tag("sealed request id")?;
+                let request_id = match tag {
+                    0x01 => None,
+                    0x02 => Some(r.u64("request id")?),
+                    other => return Err(r.unknown_tag("sealed request id", at, other)),
+                };
+                let (at, tag) = r.tag("sealed record")?;
+                let at = match tag {
+                    0x01 => None,
+                    0x02 => Some((
+                        read_nonzero_digest(&mut r, "record", "a sealed call names record zero")?,
+                        r.u64("ticket")?,
+                    )),
+                    other => return Err(r.unknown_tag("sealed record", at, other)),
+                };
+                EntryKind::Sealed {
+                    turn,
+                    attempt,
+                    request_id,
+                    at,
                 }
             }
             0x09 => EntryKind::Reset(read_reset_body(&mut r)?),
@@ -9998,7 +10091,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 21;
+        bytes[12] = 22;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -11801,6 +11894,7 @@ mod tests {
         });
         p.policy = RunPolicy {
             typed_calls: false,
+            sealed: false,
             hooks: true,
             phases: Some(PhasePolicy {
                 build_tools: vec![b"plain".to_vec(), b"run".to_vec()],
@@ -14547,11 +14641,11 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        // (Packet KIT-3 made 20 a known version, so the unknown one is 21.)
+        // (Packet SEAL made 21 a known version, so the unknown one is 22.)
         let mut unknown = bytes.clone();
-        unknown[12] = 21;
+        unknown[12] = 22;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
-        assert!(e.contains("version=21") && e.contains(",16,17"), "{e}");
+        assert!(e.contains("version=22") && e.contains(",16,17"), "{e}");
     }
 
     /// A plan with no finish tool and a live policy: version 17, or version
@@ -14722,12 +14816,12 @@ mod tests {
         }
         // A version this build does not know is refused naming 18 among
         // the ones it does.
-        // (Packet KIT-3 made 20 a known version, so the unknown one is 21.)
+        // (Packet SEAL made 21 a known version, so the unknown one is 22.)
         let mut unknown = bytes.clone();
-        unknown[12] = 21;
+        unknown[12] = 22;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
         assert!(
-            e.contains("version=21") && e.contains(",16,17,18,19,20"),
+            e.contains("version=22") && e.contains(",16,17,18,19,20"),
             "{e}"
         );
     }

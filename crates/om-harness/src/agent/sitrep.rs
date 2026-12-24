@@ -2342,6 +2342,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         | EntryKind::Close { .. }
         | EntryKind::Attempt(_)
         | EntryKind::Served { .. }
+        | EntryKind::Sealed { .. }
         | EntryKind::Reset(_)
         | EntryKind::Handed(_)
         | EntryKind::UserTurn(_)
@@ -2512,6 +2513,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 | EntryKind::Close { .. }
                 | EntryKind::Attempt(_)
                 | EntryKind::Served { .. }
+                | EntryKind::Sealed { .. }
                 | EntryKind::Reset(_)
                 | EntryKind::UserTurn(_)
                 | EntryKind::TextYield(_)
@@ -2852,6 +2854,28 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                     request_id: *request_id,
                     at,
                 });
+            }
+            EntryKind::Sealed { turn, attempt, .. } => {
+                // Packet SEAL: only a version 21 plan mints one, after its
+                // attempt's reading when the plan has hooks.
+                if !parts.policy.sealed {
+                    return Err(refuse(
+                        "a sealed call under a plan that is not sealed",
+                        format!("entry={}, turn={turn}", at.seq),
+                    ));
+                }
+                let follows = !policy.hooks
+                    || matches!(
+                        previous,
+                        Some(EntryKind::Input { turn: t, point: InputPoint::AfterModel(a), .. })
+                            if t == turn && a == attempt
+                    );
+                if !follows {
+                    return Err(refuse(
+                        "a sealed call does not follow the reading after its model attempt",
+                        format!("entry={}, turn={turn}, attempt={attempt}", at.seq),
+                    ));
+                }
             }
             EntryKind::Attempt(a) => {
                 let (Some(limit), Some(gate)) = (policy.stall_limit, gate) else {

@@ -2948,6 +2948,7 @@ mod tests {
             ingress: 64,
             faults: Arc::default(),
             liveness: om_server::engine::Liveness::default(),
+            record: None,
         };
         let bound: SocketAddr = "127.0.0.1:9".parse().unwrap();
         let lines = start_lines(bound, "L", &info(2, 1, Some("draft_lane")));

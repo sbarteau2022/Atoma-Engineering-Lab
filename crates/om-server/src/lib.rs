@@ -30,6 +30,7 @@
 
 pub mod backend;
 pub mod d2;
+pub mod edge_log;
 pub mod engine;
 pub mod http;
 pub mod ids;

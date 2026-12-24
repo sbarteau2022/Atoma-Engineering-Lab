@@ -1222,10 +1222,24 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// The reading after model attempt `attempt` returned, and the server's
     /// request id for it when the port has one. Hooks only.
     fn after_model(&mut self, attempt: u32) {
+        let sealed = self.plan.parts().policy.sealed;
+        if self.hooks() {
+            self.read(InputPoint::AfterModel(attempt));
+        }
+        if sealed {
+            // Packet SEAL: every attempt, answered or not, says what served
+            // it, with or without hooks.
+            self.mint(EntryKind::Sealed {
+                turn: self.turn_number(),
+                attempt,
+                request_id: self.model.served_id(),
+                at: self.model.served_at(),
+            });
+            return;
+        }
         if !self.hooks() {
             return;
         }
-        self.read(InputPoint::AfterModel(attempt));
         if let Some(request_id) = self.model.served_id() {
             self.mint(EntryKind::Served {
                 turn: self.turn_number(),

@@ -642,6 +642,18 @@ impl<'a> Builder<'a> {
             {
                 self.served.insert((*turn, *attempt), *request_id);
             }
+            // Packet SEAL: a sealed call's request id is the same column; its
+            // record and ticket stay in the loop log, which om-seal reads to
+            // join the call to the server's steps.
+            if let EntryKind::Sealed {
+                turn,
+                attempt,
+                request_id: Some(request_id),
+                ..
+            } = &entry.body().kind
+            {
+                self.served.insert((*turn, *attempt), *request_id);
+            }
         }
 
         let mut last_turn: Option<&TurnBody> = None;
@@ -662,7 +674,7 @@ impl<'a> Builder<'a> {
                     (DecisionKind::Open, "opened", Some(i64::from(*w))),
                     &[("plan", *p), ("model", *m)],
                 ),
-                EntryKind::Input { .. } | EntryKind::Served { .. } => {}
+                EntryKind::Input { .. } | EntryKind::Served { .. } | EntryKind::Sealed { .. } => {}
                 EntryKind::Attempt(a) => {
                     let input = self.input_at(a.turn, InputPoint::AfterTool(a.call));
                     let (choice, result) = match a.result {

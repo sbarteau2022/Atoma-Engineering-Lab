@@ -165,6 +165,10 @@ pub struct BackendInfo {
     /// Whether the driver thread still runs, and why it ended if not
     /// (packet WAL-1, audit B1 item 5): what `/healthz` answers from.
     pub liveness: Liveness,
+    /// The id of the run record this backend writes (packet SEAL,
+    /// [`crate::edge_log`]), sent as `x-om-record` on every reply of a
+    /// request the driver admitted. `None` for a backend that writes none.
+    pub record: Option<om_ir::digest::Digest32>,
 }
 
 /// Reads whether the engine behind a backend is alive. The default never
@@ -263,7 +267,17 @@ pub struct Submission {
     pub id: u64,
     pub request: GenerateRequest,
     pub events: mpsc::Sender<Event>,
+    /// SHA-256 of the HTTP body the request was read from (packet SEAL):
+    /// what the edge log states beside the ticket.
+    pub body: om_ir::digest::Digest32,
+    /// Set by the backend to the driver's ticket once the driver admitted
+    /// the request, before its first event is sent (packet SEAL).
+    pub ticket: Ticket,
 }
+
+/// Where the driver's ticket of a request is left for the edge: set once, by
+/// the backend, before the request's first event.
+pub type Ticket = Arc<std::sync::OnceLock<u64>>;
 
 #[derive(Clone, Debug)]
 enum Link {
@@ -343,18 +357,34 @@ impl EngineHandle {
         request: GenerateRequest,
         event_buffer: usize,
     ) -> Result<(u64, mpsc::Receiver<Event>), OmError> {
+        self.try_submit_body(request, event_buffer, om_ir::digest::Digest32::ZERO)
+            .map(|(id, rx, _)| (id, rx))
+    }
+
+    /// As [`EngineHandle::try_submit`], stating the digest of the HTTP body
+    /// the request was read from, and returning where the driver's ticket
+    /// will be once the request is admitted (packet SEAL).
+    pub fn try_submit_body(
+        &self,
+        request: GenerateRequest,
+        event_buffer: usize,
+        body: om_ir::digest::Digest32,
+    ) -> Result<(u64, mpsc::Receiver<Event>, Ticket), OmError> {
         let tx = match &self.link {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
             Link::Linked(tx) | Link::Driven(tx, _) => tx,
         };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (events, rx) = mpsc::channel(event_buffer.max(1));
+        let ticket = Ticket::default();
         match tx.try_send(Submission {
             id,
             request,
             events,
+            body,
+            ticket: Arc::clone(&ticket),
         }) {
-            Ok(()) => Ok((id, rx)),
+            Ok(()) => Ok((id, rx, ticket)),
             Err(mpsc::error::TrySendError::Full(_)) => Err(OmError::Busy),
             Err(mpsc::error::TrySendError::Closed(_)) => Err(OmError::EngineGone),
         }

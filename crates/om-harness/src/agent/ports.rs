@@ -83,6 +83,16 @@ pub trait ModelPort {
     fn served_id(&self) -> Option<u64> {
         None
     }
+
+    /// The run record and driver ticket that served the last [`complete`]
+    /// call, when the server named them (packet SEAL: om-server's
+    /// `x-om-record` and `x-om-ticket`). Read under a sealed plan and
+    /// recorded in its [`crate::ir::harness_loop::EntryKind::Sealed`] entry.
+    ///
+    /// [`complete`]: ModelPort::complete
+    fn served_at(&self) -> Option<(Digest32, u64)> {
+        None
+    }
 }
 
 /// One reading of the run control.

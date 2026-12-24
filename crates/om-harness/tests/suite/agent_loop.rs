@@ -44,6 +44,7 @@ fn kinds(run: &LoopRun) -> Vec<&'static str> {
             EntryKind::Archive { .. } => "archive",
             EntryKind::Attempt(_) => "attempt",
             EntryKind::Served { .. } => "served",
+            EntryKind::Sealed { .. } => "sealed",
             EntryKind::Reset(_) => "reset",
             EntryKind::Handed(_) => "handed",
             EntryKind::UserTurn(_) => "user_turn",
