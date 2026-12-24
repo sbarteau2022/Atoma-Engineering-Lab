@@ -1,0 +1,499 @@
+//! The server end to end, over real sockets: a stand-in evaluator on one
+//! side and a stand-in model endpoint on the other. The loop, the protocol,
+//! the tools and both edges between them are the ones an entry runs.
+//!
+//! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
+//! source file is carried. The stand-ins say what the kit's
+//! `docs/protocol.md` and `docs/models.md` say an evaluator and a gateway
+//! say; they test the plumbing and measure nothing.
+
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine as _;
+use om_ple::egress::Proxies;
+use om_ple::model::Settings;
+use om_ple::Server;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tungstenite::{Message, WebSocket};
+
+/// Listens and answers the n-th POST with `reply(n, request body)`: a
+/// status and a body (an SSE one when the status is 200).
+fn model(
+    reply: impl Fn(usize, &Value) -> (u16, String) + Send + 'static,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    std::thread::spawn(move || {
+        for (n, stream) in listener.incoming().enumerate() {
+            let mut reader = BufReader::new(stream.unwrap());
+            let (mut len, mut authorized) = (0, false);
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.trim_end();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(v) = line.strip_prefix("Content-Length: ") {
+                    len = v.parse().unwrap();
+                }
+                authorized |= line == "Authorization: Bearer test-key";
+            }
+            assert!(authorized, "a request came without the key");
+            let mut body = vec![0; len];
+            reader.read_exact(&mut body).unwrap();
+            let body: Value = serde_json::from_slice(&body).unwrap();
+            let (status, text) = reply(n, &body);
+            record.lock().unwrap().push(body);
+            let kind = if status == 200 {
+                "text/event-stream"
+            } else {
+                "application/json"
+            };
+            let _ = write!(
+                reader.get_mut(),
+                "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{text}",
+                text.len()
+            );
+        }
+    });
+    (base, seen)
+}
+
+fn sse(chunks: &[Value]) -> (u16, String) {
+    let mut out: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+    out.push_str("data: [DONE]\n\n");
+    (200, out)
+}
+
+fn usage() -> Value {
+    json!({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 10,
+        "prompt_tokens_details": {"cached_tokens": 40}}})
+}
+
+/// A reply that makes one call, with a signature on it as Gemini's have.
+fn call(id: &str, name: &str, arguments: Value) -> (u16, String) {
+    let text = arguments.to_string();
+    let (a, b) = text.split_at(1);
+    sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": id, "type": "function",
+            "function": {"name": name, "arguments": a},
+            "extra_content": {"google": {"thought_signature": format!("sig-{id}")}}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": b}}]},
+            "finish_reason": "tool_calls"}]}),
+        usage(),
+    ])
+}
+
+fn say(text: &str) -> (u16, String) {
+    sse(&[
+        json!({"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]}),
+        usage(),
+    ])
+}
+
+/// Starts a server for `name` at `base` and connects to it as the evaluator.
+fn connect(name: &str, base: &str) -> WebSocket<TcpStream> {
+    connect_with(name, base, "0")
+}
+
+fn connect_with(name: &str, base: &str, subagents: &str) -> WebSocket<TcpStream> {
+    let settings = Settings::read(|key| match key {
+        "OM_PLE_SUBAGENTS" => Some(subagents.to_string()),
+        "MODEL_NAME" => Some(name.to_string()),
+        "MODEL_BASE_URL" => Some(base.to_string()),
+        _ => None,
+    })
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = Server {
+        settings,
+        key: "test-key".to_string(),
+        proxies: Proxies::default(),
+        records: std::env::temp_dir().join(format!("om-ple-test-{}", address.port())),
+    };
+    std::thread::spawn(move || server.serve(&listener));
+    let stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let (ws, _) = tungstenite::client(format!("ws://{address}/"), stream).unwrap();
+    ws
+}
+
+fn send(ws: &mut WebSocket<TcpStream>, value: Value) {
+    ws.send(Message::text(value.to_string())).unwrap();
+}
+
+/// The next JSON frame.
+fn next(ws: &mut WebSocket<TcpStream>) -> Value {
+    loop {
+        if let Message::Text(text) = ws.read().unwrap() {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+fn task(seconds: u64, servers: Value) -> Value {
+    json!({"type": "task", "protocol": 1, "session": "s", "instruction": "Size the beam.",
+        "workdir": "/app", "mcp_servers": servers,
+        "limits": {"agent_timeout_sec": seconds, "exec_timeout_sec": 600,
+            "max_output_bytes": 100_000, "max_write_bytes": 1_000_000}})
+}
+
+/// What the evaluator saw of a run.
+#[derive(Default)]
+struct Seen {
+    commands: Vec<String>,
+    files: HashMap<String, Vec<u8>>,
+    usage: Vec<Value>,
+    logs: Vec<String>,
+    done: String,
+}
+
+/// Plays the evaluator until `done`: commands print their own text, files
+/// are kept in memory, and `http` is one MCP server that answers in SSE.
+fn evaluate(ws: &mut WebSocket<TcpStream>, files: HashMap<String, Vec<u8>>) -> Seen {
+    let mut seen = Seen {
+        files,
+        ..Seen::default()
+    };
+    loop {
+        let frame = next(ws);
+        let id = frame["id"].clone();
+        let path = frame["path"].as_str().unwrap_or("").to_string();
+        match frame["type"].as_str().unwrap() {
+            "exec" => {
+                let command = frame["command"].as_str().unwrap().to_string();
+                let output = if command.starts_with("date ") {
+                    "1000.5\n".to_string()
+                } else if command.starts_with("find ") {
+                    "/app/loads.csv\n/app/stray.txt\n".to_string()
+                } else {
+                    format!("ran {command}")
+                };
+                send(
+                    ws,
+                    json!({"type": "result", "id": id, "ok": true, "exit_code": 0,
+                        "output": output, "truncated": false, "timed_out": false}),
+                );
+                seen.commands.push(command);
+            }
+            "read_file" => {
+                let answer = match seen.files.get(&path) {
+                    Some(bytes) => json!({"type": "result", "id": id, "ok": true,
+                        "content_b64": B64.encode(bytes), "size": bytes.len(), "truncated": false}),
+                    None => {
+                        json!({"type": "result", "id": id, "ok": false, "error": "no such file"})
+                    }
+                };
+                send(ws, answer);
+            }
+            "write_file" => {
+                let bytes = B64.decode(frame["content_b64"].as_str().unwrap()).unwrap();
+                send(
+                    ws,
+                    json!({"type": "result", "id": id, "ok": true, "size": bytes.len()}),
+                );
+                seen.files.insert(path, bytes);
+            }
+            "http" => send(ws, mcp(&frame, id)),
+            "usage" => seen.usage.push(frame),
+            "log" => seen.logs.push(frame["text"].as_str().unwrap().to_string()),
+            "done" => {
+                seen.done = frame["final_message"].as_str().unwrap().to_string();
+                return seen;
+            }
+            other => panic!("an unknown frame came: {other}"),
+        }
+    }
+}
+
+fn mcp(frame: &Value, id: Value) -> Value {
+    let body: Value =
+        serde_json::from_slice(&B64.decode(frame["body_b64"].as_str().unwrap()).unwrap()).unwrap();
+    let method = body["method"].as_str().unwrap();
+    if method != "initialize" {
+        assert_eq!(frame["headers"]["Mcp-Session-Id"], "m1");
+        assert_eq!(frame["headers"]["MCP-Protocol-Version"], "2025-06-18");
+    }
+    let result = match method {
+        "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {}}),
+        "tools/list" => json!({"tools": [{"name": "beam_mass", "description": "Mass of a beam",
+            "inputSchema": {"type": "object", "properties": {"length": {"type": "number"}}}}]}),
+        "tools/call" => {
+            assert_eq!(body["params"]["arguments"], json!({"length": 2.5}));
+            json!({"content": [{"type": "text", "text": "19.6 kg"}]})
+        }
+        _ => json!({}),
+    };
+    let reply = json!({"jsonrpc": "2.0", "id": body["id"], "result": result});
+    json!({"type": "result", "id": id, "ok": true, "status": 200,
+        "headers": {"Content-Type": "text/event-stream", "Mcp-Session-Id": "m1"},
+        "body_b64": B64.encode(format!("event: message\ndata: {reply}\n\n")), "truncated": false})
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-not-really-a-picture";
+
+#[test]
+fn a_task_runs_from_its_first_frame_to_done() {
+    let (base, asked) = model(|n, _| match n {
+        0 => (429, r#"{"error":{"message":"slow down"}}"#.to_string()),
+        1 => call("a", "bash", json!({"command": "ls"})),
+        2 => call(
+            "b",
+            "write_file",
+            json!({"path": "out.md", "content": "mass 10\n"}),
+        ),
+        3 => call(
+            "c",
+            "edit_file",
+            json!({"path": "out.md", "old": "10", "new": "19.6"}),
+        ),
+        4 => call("d", "view_image", json!({"path": "plan.png"})),
+        5 => call("e", "mcp_find", json!({"query": "mass"})),
+        6 => call(
+            "f",
+            "mcp_call",
+            json!({"server": "cad", "tool": "beam_mass", "arguments": {"length": 2.5}}),
+        ),
+        7 => call("g", "read_file", json!({"path": "missing.txt"})),
+        _ => call("h", "finish", json!({"summary": "The mass is 19.6 kg."})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    let servers = json!([{"name": "cad", "transport": "streamable-http", "url": "http://127.0.0.1:8000/mcp"}]);
+    send(&mut ws, task(3600, servers));
+    let files = HashMap::from([("plan.png".to_string(), PNG.to_vec())]);
+    let seen = evaluate(&mut ws, files);
+
+    assert_eq!(seen.done, "The mass is 19.6 kg.", "logs: {:?}", seen.logs);
+    assert_eq!(seen.commands, ["ls"]);
+    assert_eq!(seen.files["out.md"], b"mass 19.6\n");
+    assert_eq!(seen.usage.len(), 8);
+    assert_eq!(seen.usage[0]["cache_read_tokens"], 40);
+    assert!(!seen.logs.concat().contains("test-key"));
+
+    let asked = asked.lock().unwrap();
+    let first = &asked[1];
+    assert_eq!(asked[0], *first, "a retry asks the same");
+    assert_eq!(first["stream"], true);
+    assert!(first.get("temperature").is_none());
+    let prompt = first["messages"][1]["content"].as_str().unwrap();
+    assert!(prompt.starts_with("Size the beam."));
+    assert!(prompt.contains("- cad: beam_mass"));
+
+    let last = asked.last().unwrap()["messages"].as_array().unwrap();
+    // Every request but the retried one only adds to the one before it.
+    for pair in asked[1..].windows(2) {
+        let (a, b) = (&pair[0]["messages"], &pair[1]["messages"]);
+        let a = a.as_array().unwrap();
+        assert_eq!(a[..], b.as_array().unwrap()[..a.len()]);
+    }
+    // The endpoint's id and signature go back with the call they came on.
+    let sent = &last[2]["tool_calls"][0];
+    assert_eq!(sent["id"], "a");
+    assert_eq!(
+        sent["extra_content"]["google"]["thought_signature"],
+        "sig-a"
+    );
+    assert_eq!(last[3]["tool_call_id"], "a");
+    let results: Vec<&str> = last
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert!(results[0].starts_with("exit_code=0"));
+    assert!(results[0].ends_with("ran ls"));
+    assert!(results[4].contains("\"length\""));
+    assert_eq!(results[5], "19.6 kg");
+    assert!(results[6].contains("no such file"));
+    let picture = last
+        .iter()
+        .find_map(|m| m["content"][0]["image_url"]["url"].as_str())
+        .unwrap();
+    assert_eq!(
+        picture,
+        format!("data:image/png;base64,{}", B64.encode(PNG))
+    );
+}
+
+#[test]
+fn a_model_with_no_eyes_is_offered_none() {
+    let (base, asked) = model(|_, _| call("a", "finish", json!({"summary": "ok"})));
+    let mut ws = connect("Beam-1.0-501B-A23B", &base);
+    send(&mut ws, task(3600, json!([])));
+    assert_eq!(evaluate(&mut ws, HashMap::new()).done, "ok");
+    let asked = asked.lock().unwrap();
+    let names: Vec<&str> = asked[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "finish",
+            "bash",
+            "read_file",
+            "write_file",
+            "edit_file",
+            "recall"
+        ]
+    );
+}
+
+#[test]
+fn a_refused_request_still_ends_in_done() {
+    let (base, _) = model(|_, _| (400, r#"{"error":{"message":"no such model"}}"#.to_string()));
+    let mut ws = connect("claude-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert!(seen.done.starts_with("No final answer was made"));
+    assert!(
+        seen.logs.concat().contains("no such model"),
+        "logs: {:?}",
+        seen.logs
+    );
+}
+
+#[test]
+fn when_the_time_is_up_the_model_is_asked_for_its_answer() {
+    let (base, asked) = model(|n, body| {
+        if body["tool_choice"] == "none" {
+            return say("Half done: the mass is 19.6 kg.");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        call(
+            &format!("c{n}"),
+            "bash",
+            json!({"command": format!("step {n}")}),
+        )
+    });
+    let mut ws = connect("gemini-test", &base);
+    let started = Instant::now();
+    send(&mut ws, task(10, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(
+        seen.done, "Half done: the mass is 19.6 kg.",
+        "logs: {:?}",
+        seen.logs
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let asked = asked.lock().unwrap();
+    // The tools stay, so the endpoint takes the calls of the history.
+    assert_eq!(asked.last().unwrap()["tools"], asked[0]["tools"]);
+}
+
+#[test]
+fn a_cancel_ends_the_task_with_what_the_model_last_said() {
+    let (base, _) = model(|n, _| {
+        if n > 0 {
+            std::thread::sleep(Duration::from_secs(30));
+        }
+        sse(&[
+            json!({"choices": [{"delta": {"content": "Starting with the loads.",
+                "tool_calls": [{"index": 0, "id": "a", "function":
+                    {"name": "bash", "arguments": "{\"command\":\"ls\"}"}}]},
+                "finish_reason": "tool_calls"}]}),
+            usage(),
+        ])
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    let mut answered = false;
+    while !answered {
+        let frame = next(&mut ws);
+        if frame["type"] == "exec" {
+            send(
+                &mut ws,
+                json!({"type": "result", "id": frame["id"], "ok": true, "exit_code": 0,
+                    "output": "", "truncated": false, "timed_out": false}),
+            );
+            answered = true;
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let cancelled = Instant::now();
+    send(&mut ws, json!({"type": "cancel", "reason": "timeout"}));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "Starting with the loads.");
+    assert!(cancelled.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn the_lead_gives_out_packets_and_checks_what_comes_back() {
+    let (base, asked) = model(|_, body| {
+        let messages = body["messages"].as_array().unwrap();
+        let prompt = messages[1]["content"].as_str().unwrap();
+        let first = messages.len() == 2;
+        if prompt.starts_with("Your packet, \"loads\"") {
+            return match (first, messages.len()) {
+                (true, _) => call(
+                    "l1",
+                    "write_file",
+                    json!({"path": "loads.csv", "content": "w,12\n"}),
+                ),
+                (_, 4) => call(
+                    "l2",
+                    "write_file",
+                    json!({"path": "report.md", "content": "mine now"}),
+                ),
+                _ => call("l3", "finish", json!({"summary": "w is 12 kN/m."})),
+            };
+        }
+        if prompt.starts_with("Your packet, \"check\"") {
+            return call("c1", "finish", json!({"summary": "The span is 6 m."}));
+        }
+        if first {
+            return call(
+                "d",
+                "delegate",
+                json!({"minutes": 10, "packets": [
+                    {"name": "loads", "brief": "Find w.", "owns": ["loads.csv"]},
+                    {"name": "check", "brief": "Find the span.", "owns": []}]}),
+            );
+        }
+        call("e", "finish", json!({"summary": "M is 54 kNm."}))
+    });
+    let mut ws = connect_with("Beam-1.0-501B-A23B", &base, "3");
+    send(&mut ws, task(3600, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "M is 54 kNm.", "logs: {:?}", seen.logs);
+    assert_eq!(seen.files["loads.csv"], b"w,12\n");
+    assert!(
+        !seen.files.contains_key("report.md"),
+        "a packet wrote what it does not own"
+    );
+    // Every agent's calls are paid for, so every one is reported.
+    assert_eq!(seen.usage.len(), 6);
+    assert!(seen.logs.iter().any(|l| l.starts_with("[loads] ")));
+
+    let asked = asked.lock().unwrap();
+    let has_delegate = |body: &Value| {
+        let tools = body["tools"].as_array().unwrap();
+        tools.iter().any(|t| t["function"]["name"] == "delegate")
+    };
+    for body in asked.iter() {
+        let prompt = body["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(has_delegate(body), !prompt.starts_with("Your packet"));
+        assert!(prompt.contains("Size the beam."));
+    }
+    let last = asked.last().unwrap()["messages"].as_array().unwrap();
+    let report = last[3]["content"].as_str().unwrap();
+    for part in [
+        "== loads report ==\nw is 12 kN/m.",
+        "== check report ==\nThe span is 6 m.",
+        "Files of loads changed: 1\n- /app/loads.csv",
+        "no packet owned them; check these:\n- /app/stray.txt",
+    ] {
+        assert!(report.contains(part), "{part:?} is not in {report}");
+    }
+}

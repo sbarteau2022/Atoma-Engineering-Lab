@@ -28,15 +28,15 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # wording its tool had when it was recorded, and holds its type.
 [om-harness]
 src_lines = 63750
-dependents = ["om-code", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-telemetry"]
+dependents = ["om-code", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-telemetry"]
 
 [om-ir]
 src_lines = 1900
-dependents = ["om-code", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-regulator", "om-reuse", "om-sched", "om-server", "om-telemetry", "om-torus", "om-transduce"]
+dependents = ["om-code", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-server", "om-telemetry", "om-torus", "om-transduce"]
 
 [om-json]
 src_lines = 900
-dependents = ["om-harness-mcp", "om-harness-model", "om-hosted"]
+dependents = ["om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
 
 [om-regulator]
 src_lines = 14600
