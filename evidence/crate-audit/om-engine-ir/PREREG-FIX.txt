@@ -1,0 +1,24 @@
+Crate audit, om-engine-ir: what the fixes must show (2026-12-24, written before any of them; findings EIR-1 to EIR-6 of the
+Master SITREP). The crate stays whole. Built by two subagents on disjoint files, then judged by a reviewer who built neither.
+
+A. model.rs, model/description.rs, model/numerics.rs, and om-intel's resolve.rs where it reads them.
+  EIR-1  A description whose per-token cache or per-sequence state is so large that a byte count could wrap is refused by
+         name, in the one place every description passes (`validate`). Changed against the audit's own proposal (checked
+         arithmetic at each product): one bound at the door makes every later product safe and is less code. The bound is
+         derived from the widest product downstream, written beside it, and far above any real model.
+         Must fail before: a two-layer description with 2,147,483,648 heads of size 2,147,483,648 is accepted today and
+         costs 0 bytes a token. Must hold after: refused by name; every reader of an unvalidated ModelFacts in om-intel
+         either validates first or cannot be reached with one; every real configuration in testdata keeps its identity
+         digest bit for bit.
+  EIR-2  A layer that reads another's pages must match its kind and window too. Killed if a real configuration breaks it.
+  EIR-3  A rule is stated once: what `facts().validate()` checks is not checked again by the description.
+         Number: fewer lines in the shipped part of description.rs, and no input refused before that is accepted after.
+B. kernel.rs, substrate.rs, fact.rs, ids.rs, lib.rs.
+  EIR-5  The hand-kept lists of operations and kernel variants come from one list each, so a variant cannot be missing.
+         Killed for a list whose macro is longer than what it replaces.
+  EIR-6  Comments that describe a past state of the repository say what is so now, or go.
+A and B together
+  EIR-4  At most 40 of the viable mutants survive (102 of 437 today). Tests are added only for a rule somebody relies on; a
+         mutant that changes nothing observable is named as such, not chased.
+  Always  no digest, frozen byte form or refusal code changes; tests of the crate and its direct dependents pass; clippy on
+          the toolchain CI uses is clean; the crate stays under its 4,000 lines.
