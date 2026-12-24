@@ -11,6 +11,7 @@ Prints the scope and, when GITHUB_OUTPUT is set, writes it there:
   native    true when the C++ runtime (native/) or the parity runner changed
   native_suites  true when something the C++ engine's own suites read changed (NATIVE_INPUTS below)
   mlx_packages, mlx_features  the scoped crates that have an `mlx` feature, as `-p` arguments and a feature list
+  spec_s1_mutants  true when a file the mutants of the SPEC-S1 reader are made from changed (MUTANT_INPUTS below)
   full      true when nothing was left out
 
 Owner's rules: tests are scoped to the implementation (2026-12-19), and the suite runs end to end over night, or
@@ -44,6 +45,12 @@ om-code's parse of every tracked .rs file, the feature builds of om-harness-mode
 changed, and the tests that walk crates/ and read every member's manifest (the two named above) when a crate's own
 Cargo.toml changes and the root manifest does not.
 
+The mutants of the SPEC-S1 reader (2026-12-24, ONE_MIND §3.3.1 Result 8): the gate ran them in every run, 53 to
+85 s of its slowest job over the 17 harness pull request runs read. A mutant is one edit of the reader, judged by
+the reader's test, so the three files named in MUTANT_INPUTS are all the step reads, apart from the PR-SPEC-S1 block
+of ONE_MIND.md that the test quotes, whose bytes om-freeze holds in every run. The reader's test itself still runs
+in every run; the mutants run when one of the three files changed, and in every full run.
+
 Provenance: written in this repository (2026-12-22).
 """
 import argparse, json, os, pathlib, re, subprocess, sys, tomllib
@@ -59,6 +66,9 @@ MLX = ("om-engine-sys", "om-core", "om-drive", "om-server")  # the crates with a
 # mlx_cpu_root.sh takes the MLX version from the one line of mlx.rs named here.
 NATIVE_INPUTS = ("scripts/fx/gen_fx_tables.py", "scripts/verify/mlx_cpu_root.sh", "crates/om-fixed/src/cordic.rs")
 MLX_PIN = ("crates/om-server/src/mlx.rs", "pub const PROVEN_MLX_VERSION")
+# What scripts/bench/tests/spec_s1_reader_mutants.sh reads: the reader it edits, the test that judges each edit, itself.
+MUTANT_INPUTS = ("scripts/bench/spec_s1_read.py", "scripts/bench/tests/test_spec_s1_read.sh",
+                 "scripts/bench/tests/spec_s1_reader_mutants.sh")
 
 
 def git(root, *args):
@@ -235,6 +245,7 @@ def package_of(root, path):
 def scope(root, changed, base=None):
     crates = workspace(root)
     touched, read, patched, native, suites, lock, manifest, why = set(), set(), set(), False, False, False, False, None
+    mutants = any(path in MUTANT_INPUTS for path in changed)
     for path in changed:
         owner = next((c for c, (where, _) in crates.items() if path.startswith(where)), None)
         suites |= path.startswith("native/") or path in NATIVE_INPUTS
@@ -279,12 +290,13 @@ def scope(root, changed, base=None):
         return everything(root) | {"why": why}
     dependents = {c for c, (_, deps) in crates.items() if deps & touched}
     return {"crates": sorted(touched | read | dependents), "touched": sorted(touched), "native": native,
-            "native_suites": suites, "full": False, "why": f"{len(changed)} files"}
+            "native_suites": suites, "mutants": mutants, "full": False, "why": f"{len(changed)} files"}
 
 
 def everything(root):
     names = sorted(workspace(root))
-    return {"crates": names, "touched": names, "native": True, "native_suites": True, "full": True, "why": "asked"}
+    return {"crates": names, "touched": names, "native": True, "native_suites": True, "mutants": True, "full": True,
+            "why": "asked"}
 
 
 def main():
@@ -308,6 +320,7 @@ def main():
         "native_suites": str(s["native_suites"]).lower(),
         "mlx_packages": " ".join(f"-p {c}" for c in mlx),
         "mlx_features": ",".join(f"{c}/mlx" for c in mlx),
+        "spec_s1_mutants": str(s["mutants"]).lower(),
         "full": str(s["full"]).lower(),
     }
     print(f"scope: {'everything' if s['full'] else 'scoped'} ({s['why']})")

@@ -430,6 +430,27 @@ opt-level = 1
         _, out = self.run_script("--base", "HEAD^1")
         self.assertEqual(json.loads(out["touched"]), ["om-bench", "om-mind"])
 
+    def test_the_reader_mutants_run_for_the_three_files_they_are_made_from_and_for_nothing_else(self):
+        for path in ("scripts/bench/spec_s1_read.py", "scripts/bench/tests/test_spec_s1_read.sh",
+                     "scripts/bench/tests/spec_s1_reader_mutants.sh"):
+            self.put(path, "")
+        self.commit()
+        for path, want in (("scripts/bench/spec_s1_read.py", "true"), ("scripts/bench/tests/test_spec_s1_read.sh", "true"),
+                           ("scripts/bench/tests/spec_s1_reader_mutants.sh", "true"), ("ONE_MIND.md", "false"),
+                           ("scripts/bench/inf1_read.py", "false"), ("scripts/bench/spec_s1_read.py.orig", "false"),
+                           ("crates/om-ir/src/lib.rs", "false"), ("evidence/read.txt", "false")):
+            crates, out = self.scope(path)
+            self.assertEqual(out["spec_s1_mutants"], want, path)
+            self.assertEqual(out["full"], "false", path)
+        # One of the three beside other files, and a deleted one, count; a change that selects everything runs them.
+        self.assertEqual(self.scope("ONE_MIND.md", "scripts/bench/spec_s1_read.py")[1]["spec_s1_mutants"], "true")
+        (self.root / "scripts/bench/tests/test_spec_s1_read.sh").unlink()
+        self.commit()
+        self.assertEqual(self.run_script("--base", "HEAD^1")[1]["spec_s1_mutants"], "true")
+        _, out = self.scope("scripts/ci/scope.py")
+        self.assertEqual((out["spec_s1_mutants"], out["full"]), ("true", "true"))
+        self.assertEqual(self.run_script("--full")[1]["spec_s1_mutants"], "true")
+
     def test_full_is_everything_and_a_missing_base_fails(self):
         _, out = self.run_script("--full")
         self.assertEqual((json.loads(out["crates"]), out["full"]), (sorted(CRATES), "true"))
