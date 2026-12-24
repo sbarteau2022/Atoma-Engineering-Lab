@@ -109,7 +109,7 @@ impl H2 {
         let until = Instant::now() + wait;
         while let Some(f) = self.read(until) {
             if f.kind == SETTINGS && f.flags & ACK == 0 {
-                for s in f.payload.chunks_exact(6) {
+                for s in f.payload.as_chunks::<6>().0 {
                     let value = u32::from_be_bytes([s[2], s[3], s[4], s[5]]);
                     self.settings
                         .push((u16::from_be_bytes([s[0], s[1]]), value));
