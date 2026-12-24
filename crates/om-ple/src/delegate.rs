@@ -112,14 +112,21 @@ fn packets(workdir: &str, args: &Node, most: u32) -> Result<Vec<Packet>, String>
                 "the packet name {name:?} holds more than letters, digits, - and _"
             ));
         }
-        let owns = packet
+        let mut owns = Vec::new();
+        for entry in packet
             .get("owns")
             .and_then(|m| m.value.as_array())
             .into_iter()
             .flatten()
-            .filter_map(Node::as_str)
-            .map(|path| absolute(workdir, path))
-            .collect();
+        {
+            // A path that is not text is refused, not dropped: a dropped one
+            // would leave the packet owning less than the lead gave it.
+            let path = entry
+                .as_str()
+                .filter(|p| !p.trim().is_empty())
+                .ok_or_else(|| format!("the packet {name:?} owns something that is not a path"))?;
+            owns.push(absolute(workdir, path));
+        }
         let packet = Packet {
             name: name.to_string(),
             brief: text("brief")?.to_string(),
@@ -129,8 +136,22 @@ fn packets(workdir: &str, args: &Node, most: u32) -> Result<Vec<Packet>, String>
             if other.name == packet.name {
                 return Err(format!("two packets are named {name:?}"));
             }
-            for a in &packet.owns {
-                if let Some(b) = other.owns.iter().find(|b| within(a, b) || within(b, a)) {
+            // A packet's scratch folder is its own too: no other packet may
+            // own a path that holds it or lies in it.
+            let mine: Vec<String> = packet
+                .owns
+                .iter()
+                .cloned()
+                .chain([packet.scratch()])
+                .collect();
+            let theirs: Vec<String> = other
+                .owns
+                .iter()
+                .cloned()
+                .chain([other.scratch()])
+                .collect();
+            for a in &mine {
+                if let Some(b) = theirs.iter().find(|b| within(a, b) || within(b, a)) {
                     return Err(format!(
                         "the packets {:?} and {name:?} would both write {}; give each file one owner",
                         other.name,
@@ -322,6 +343,18 @@ mod tests {
                 .is_err()
         );
         assert!(read("[]").is_err());
+        // An owned path that is not text is refused, not dropped.
+        let why = read(r#"[{"name":"a","brief":"x","owns":["out",7]}]"#).unwrap_err();
+        assert!(why.contains("not a path"), "{why}");
+        assert!(read(r#"[{"name":"a","brief":"x","owns":[""]}]"#).is_err());
+        // No packet may own another's scratch folder, or a folder holding it.
+        for owns in [r#""/tmp/packets/b/x""#, r#""/tmp""#] {
+            let why = read(&format!(
+                r#"[{{"name":"a","brief":"x","owns":[{owns}]}},{{"name":"b","brief":"y","owns":[]}}]"#
+            ))
+            .unwrap_err();
+            assert!(why.contains("/tmp/packets/b"), "{why}");
+        }
     }
 
     #[test]
