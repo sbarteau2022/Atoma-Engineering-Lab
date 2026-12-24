@@ -128,3 +128,18 @@ The hosted global store is read by every client. A lesson that carries one clien
 - **HIST-4** Vault sync on the om-mind clone pattern: per-client, hash-confirmed before any local delete, withdrawal propagated to lessons.
 - **HIST-6** Crossing rule for the shared store (§6b): lesson classes, keyed source digests, k-client admission, per-class opt-in and withdrawal. Security review first.
 - **HIST-5** Degree bound on any link table before one is built.
+
+## 9. Security review of §6b (2026-12-24, security thread) and what changes
+
+Full review: `/mnt/project-files/reports/security/hist-6b-review.md` (11 points; it will also land under `evidence/review/` with that thread's PR). Verdict: the shape holds. Accepted changes, which supersede §6b where they differ:
+
+1. **Class by provenance, not by field type.** Any lesson computed from a client's prompt, file, tool output or model output is a content lesson, even when it is only numbers (embeddings, activations, token ids, context keys). Atoms minted from trajectories on client work are content lessons. Use the SEC-6 Class/Provenance types (sec-r22 §5.6).
+2. **System lessons are restricted too:** model ids only from a public registry (a private weights digest names the client); hardware coarsened to a class list; aggregates only (no per-run trace, order or fine timestamp); names only from a registry compiled into the release (kit tool, skill and MCP names are client content); failure kinds as enums; no per-client counts.
+3. **k = 5 distinct verified tenants (organizations, not seats) per cell** (hardware class, model id, lesson kind); never below 3; 20 where accounts self-register. One clipped, quantized value per tenant per cell per epoch; the store publishes a median. Admission and withdrawal only at epoch boundaries. k and the epoch live in a typed policy record whose digest is in the store's head.
+4. **Keyed digest per lesson:** HMAC(K_client, lesson_id || run_hash), so two lessons from one run are not linkable. A vault names objects by keyed hash too.
+5. **The store steers every client (memory poisoning).** A shared lesson may only reorder options that the device then verifies itself; it never skips a check and never carries free text.
+6. **Content lessons do not cross in the first build.** The opt-in then gates only the client's own vault and their own training use. When crossing is built, consent is itself a chained record (who, when, which class, which rule version).
+7. **Withdrawal cannot recall copies already synced** to other devices; say so in the client terms, and withdraw at the next epoch.
+8. **Retention classes before eviction.** A record in a regulated class (EU AI Act Art. 19: high-risk logs kept at least six months) is not evicted before its floor even at the cap; it goes to the vault first, or the device stops recording new regulated runs and says so. The class is a deployment setting.
+9. **"Signed" tombstones need SEC-5** (signing), which is not built; until then a tombstone is chained but unsigned.
+10. **Vault requirements:** per-object data keys wrapped by a client-held key (AES-256-GCM, unique nonce); chain hashes over plaintext on the device, so checking needs no decryption by the vault; deletion by key destruction with a deletion record for the client; a chained access record of every read, write and delete. Remaining items in the review §11.
