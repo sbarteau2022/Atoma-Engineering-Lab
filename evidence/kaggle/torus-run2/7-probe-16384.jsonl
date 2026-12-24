@@ -1,0 +1,2 @@
+{"kind": "run", "model": "/tmp/k0/models/8bit", "mlx": "0.32.5", "mlx_lm": "0.32.2", "device": "gpu", "tokens": 16384, "page": 64, "sparse_from": 12288, "attention_layers": 6, "query_heads": 8, "kv_heads": 2, "head_dim": 256, "rotary_dims": 64, "rotary_base": 10000000, "scale": 0.0625, "block_rows": 256, "reference": "none", "arms": []}
+{"kind": "text", "text": "ONE_MIND.md", "sha256_of_bytes_read": "31b9885bbe1368b44795b49664780ea9196a484392ab31e7476fefb0e98d0e81", "offset": 0}

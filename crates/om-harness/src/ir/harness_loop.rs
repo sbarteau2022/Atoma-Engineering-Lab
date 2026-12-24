@@ -5927,6 +5927,8 @@ pub enum ArgFault {
     NotObject,
     /// A member name appears twice.
     DuplicateName,
+    /// No arguments were read: the text opened a call and left its form.
+    NotInForm,
 }
 
 impl ArgFault {
@@ -5935,6 +5937,7 @@ impl ArgFault {
             ArgFault::NotJson => "the arguments are not one strict JSON document",
             ArgFault::NotObject => "the arguments are JSON but not an object",
             ArgFault::DuplicateName => "the arguments name one member twice",
+            ArgFault::NotInForm => "a tool call was opened and does not keep to its form",
         }
     }
 }
@@ -6139,6 +6142,7 @@ impl ModelReply {
                             ArgFault::NotJson => 0x01,
                             ArgFault::NotObject => 0x02,
                             ArgFault::DuplicateName => 0x03,
+                            ArgFault::NotInForm => 0x04,
                         },
                     );
                 }
@@ -6212,6 +6216,7 @@ impl ModelReply {
                         0x01 => ArgFault::NotJson,
                         0x02 => ArgFault::NotObject,
                         0x03 => ArgFault::DuplicateName,
+                        0x04 => ArgFault::NotInForm,
                         other => return Err(r.unknown_tag("argument fault", fat, other)),
                     })
                 }
@@ -7543,6 +7548,7 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
                     ArgFault::NotJson => 0x01,
                     ArgFault::NotObject => 0x02,
                     ArgFault::DuplicateName => 0x03,
+                    ArgFault::NotInForm => 0x04,
                 },
             );
         }
@@ -7741,6 +7747,7 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                 0x01 => ArgFault::NotJson,
                 0x02 => ArgFault::NotObject,
                 0x03 => ArgFault::DuplicateName,
+                0x04 => ArgFault::NotInForm,
                 other => return Err(r.unknown_tag("argument fault", fat, other)),
             })
         }
@@ -10820,6 +10827,7 @@ mod tests {
             ArgFault::NotJson,
             ArgFault::NotObject,
             ArgFault::DuplicateName,
+            ArgFault::NotInForm,
         ] {
             let mut p = reply();
             p.calls[1].args = CallArgs::Malformed(fault);
@@ -10920,6 +10928,9 @@ mod tests {
             ))),
             record(Disposition::Refused(CallRefusal::ArgsMalformed(
                 ArgFault::DuplicateName,
+            ))),
+            record(Disposition::Refused(CallRefusal::ArgsMalformed(
+                ArgFault::NotInForm,
             ))),
             record(Disposition::Refused(CallRefusal::FinishBesideOthers)),
             record(Disposition::Refused(CallRefusal::ReplyTruncated)),
