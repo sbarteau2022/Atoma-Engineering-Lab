@@ -1161,7 +1161,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(resp.headers()["allow"], "GET");
+    assert_eq!(resp.headers()["allow"], "GET, HEAD");
     srv.shutdown().await.expect("serve result");
     // An engine that states the most positions a request may take: the entry
     // carries it, under the name the harness reads. One that states none

@@ -11,6 +11,17 @@
 //! exchange is written under the run directory and chained before the client
 //! is answered, so nothing is answered that is not recorded.
 //!
+//! - **Of the upstream's other headers** only those of [`PASSED_HEADERS`] go
+//!   on, and only as the record holds them, so a replay gives what the live
+//!   run gave. The rest is dropped: a header the record does not hold would
+//!   be an answer nobody can check.
+//! - **An answer the relay cannot pass on is a `protocol` fault** (502): a
+//!   status below 200; a redirect, which would send the client, with its
+//!   request, past the record; 407, which is about a proxy the client does
+//!   not see; and a body in a content coding, which the relay asks not to
+//!   get and does not undo. A 401 of the upstream is passed with a challenge
+//!   of the relay's own (`Bearer realm="upstream"`), so a client can tell it
+//!   from a 401 of this server's gate.
 //! - **Record** ([`Record`]): `exchanges/NNNNNN.request.json` (the client's
 //!   bytes), `NNNNNN.forwarded.json` (what was sent upstream: the same object
 //!   with `model` set to the upstream's id and a `lane` member, this server's
@@ -39,12 +50,18 @@
 //! What it is not: the relay drafts nothing, caches nothing and schedules
 //! nothing; the upstream runs on someone else's machine. It answers whole
 //! replies only (a body that asks for a stream is refused, naming this), one
-//! connection per exchange, no retries (the caller's policy decides those).
+//! connection per exchange (it says `connection: close`), no retries (the
+//! caller's policy decides those). It sends no `Via`: what goes upstream is a
+//! request of the relay's own, with no header of the client's in it, and its
+//! `user-agent` names the relay.
 //! It is outside the model boundary, as the whole crate is: JSON stays here.
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
-use hyper::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, HOST};
+use hyper::header::{
+    HeaderValue, ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONNECTION, CONTENT_ENCODING,
+    CONTENT_TYPE, HOST,
+};
 use hyper::{Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use om_ir::digest::hex;
@@ -58,11 +75,22 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+/// The route of an exchange, after the upstream's base path.
+const CHAT_PATH: &str = "/chat/completions";
+
 /// The first bytes of every chain digest.
 pub const CHAIN_TAG: &[u8] = b"om-relay-v1";
 
 /// The largest upstream reply body the relay reads (a larger one is a fault).
 pub const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
+
+/// The headers of an upstream answer that are recorded and passed on, each
+/// with the name of its field in `relay.log`: when to ask again (429, 503),
+/// and what a route takes (405).
+pub const PASSED_HEADERS: [(&str, &str); 2] = [("retry-after", "retry_after"), ("allow", "allow")];
+
+/// The longest value of such a header; a longer one is not passed.
+pub const MAX_PASSED_HEADER_BYTES: usize = 256;
 
 /// Where the upstream is: `http://host[:port][/path]` or `https://...`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,7 +105,15 @@ pub struct UpstreamUrl {
 impl UpstreamUrl {
     /// Reads a base URL. User info, a query and a fragment are refused: a
     /// credential belongs in `--api-key-env`, never in a URL that is logged.
+    /// Such a URL is not said back either, since it may hold one.
     pub fn parse(s: &str) -> Result<UpstreamUrl, String> {
+        if s.contains(['?', '#', '@']) {
+            return Err(
+                "(not shown): a query, a fragment or user info is not taken (a \
+                 key goes in --api-key-env)"
+                    .into(),
+            );
+        }
         let (tls, rest) = if let Some(r) = s.strip_prefix("https://") {
             (true, r)
         } else if let Some(r) = s.strip_prefix("http://") {
@@ -87,11 +123,6 @@ impl UpstreamUrl {
                 "{s}: need http://HOST[:PORT][/PATH] or https://..."
             ));
         };
-        if rest.contains(['?', '#', '@']) {
-            return Err(format!(
-                "{s}: a query, a fragment or user info is not taken (a key goes in --api-key-env)"
-            ));
-        }
         let (authority, path) = match rest.find('/') {
             Some(i) => (&rest[..i], &rest[i..]),
             None => (rest, ""),
@@ -113,11 +144,22 @@ impl UpstreamUrl {
                 "{s}: host {host:?} is not a DNS name or an IPv4 address"
             ));
         }
+        let prefix = path.trim_end_matches('/').to_string();
+        // Read here as it will be sent, so that a path no request can carry
+        // is refused at the start and not at each exchange.
+        if format!("{prefix}{CHAT_PATH}")
+            .parse::<hyper::Uri>()
+            .is_err()
+        {
+            return Err(format!(
+                "{s:?}: the path holds a character a URL cannot (write it percent-encoded)"
+            ));
+        }
         Ok(UpstreamUrl {
             tls,
             host: host.to_ascii_lowercase(),
             port,
-            prefix: path.trim_end_matches('/').to_string(),
+            prefix,
         })
     }
 
@@ -207,6 +249,9 @@ pub struct RelayConfig {
 pub struct Answer {
     pub status: u16,
     pub content_type: String,
+    /// The upstream's values for [`PASSED_HEADERS`], by header name, in that
+    /// order. Empty in a record made before they were kept.
+    pub passed: Vec<(&'static str, String)>,
     pub body: Vec<u8>,
 }
 
@@ -430,6 +475,11 @@ impl Record {
                     hex(&sha(&a.body)),
                     a.body.len()
                 );
+                for (header, name) in PASSED_HEADERS {
+                    if let Some((_, v)) = a.passed.iter().find(|(h, _)| *h == header) {
+                        let _ = write!(line, "\t{name}={}", field(v));
+                    }
+                }
             }
             Err(f) => {
                 let _ = write!(line, "\toutcome=fault:{}", f.word());
@@ -566,6 +616,10 @@ pub fn verify(dir: &Path) -> Result<Verified, String> {
                     .parse()
                     .map_err(|_| format!("relay.log line {at}: status {status}"))?,
                 content_type: get(&f, "content_type").unwrap_or("").to_string(),
+                passed: PASSED_HEADERS
+                    .iter()
+                    .filter_map(|(header, name)| Some((*header, get(&f, name)?.to_string())))
+                    .collect(),
                 body,
             })
         } else if let Some(word) = outcome.strip_prefix("fault:") {
@@ -678,6 +732,9 @@ impl Relay {
         let mut recorded: HashMap<[u8; 32], Replayable> = HashMap::new();
         match &cfg.mode {
             Mode::Live { url, bearer, .. } => {
+                if let Some(key) = bearer {
+                    bearer_value(key.expose()).map_err(|e| format!("the upstream key: {e}"))?;
+                }
                 // A token is never sent in the clear to another machine.
                 if bearer.is_some() && !url.tls && !literal_loopback(&url.host) {
                     return Err(format!(
@@ -791,11 +848,16 @@ impl Relay {
                 )))
             }
         }
-        if obj.get("stream").and_then(serde_json::Value::as_bool) == Some(true) {
-            return Err(Unforwardable(
-                "stream true: the relay answers whole replies only; streamed replies are not built"
-                    .into(),
-            ));
+        match obj.get("stream") {
+            None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => {}
+            // An upstream may read 1 or "true" as true, so the relay does not
+            // pass on what it would have to guess at.
+            Some(other) => {
+                return Err(Unforwardable(format!(
+                    "stream {other}: the relay answers whole replies only; streamed replies are \
+                     not built"
+                )))
+            }
         }
         // Packet SC-3: the lane is this server's scheduling member, read by
         // the engine routes' rules and not forwarded. The relay schedules
@@ -900,6 +962,7 @@ pub fn info_json(relay: &Relay) -> serde_json::Value {
         "model": c.model,
         "context_window": c.context_window,
         "run_dir": c.run_dir.display().to_string(),
+        "max_reply_bytes": MAX_REPLY_BYTES,
         "exchanges": count,
         "head": hex(&head),
     })
@@ -988,6 +1051,22 @@ async fn tunnel(proxy: &(String, u16), host: &str, port: u16) -> Result<TcpStrea
     Ok(s)
 }
 
+/// The key exchange groups the relay offers an https upstream, in its order:
+/// ML-KEM-768 with X25519 first, so that a recording of the connection cannot
+/// be read by breaking the curve alone, then the curves for an upstream that
+/// has no such pair. The library's own default today, stated here so that an
+/// upgrade cannot take the first one away unseen.
+#[cfg(feature = "upstream-tls")]
+pub fn tls_groups() -> Vec<&'static dyn tokio_rustls::rustls::crypto::SupportedKxGroup> {
+    use tokio_rustls::rustls::crypto::aws_lc_rs::kx_group;
+    vec![
+        kx_group::X25519MLKEM768,
+        kx_group::SECP384R1,
+        kx_group::X25519,
+        kx_group::SECP256R1,
+    ]
+}
+
 #[cfg(feature = "upstream-tls")]
 async fn tls(stream: TcpStream, host: &str) -> Result<Box<dyn Io>, Fault> {
     use tokio_rustls::rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
@@ -1003,7 +1082,10 @@ async fn tls(stream: TcpStream, host: &str) -> Result<Box<dyn Io>, Fault> {
             found.errors.len()
         )));
     }
-    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let provider = Arc::new(tokio_rustls::rustls::crypto::CryptoProvider {
+        kx_groups: tls_groups(),
+        ..tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()
+    });
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| Fault::Tls(e.to_string()))?
@@ -1044,7 +1126,39 @@ async fn connect(url: &UpstreamUrl) -> Result<Box<dyn Io>, Fault> {
 
 /// One `POST <prefix>/chat/completions` on a new connection.
 async fn call(url: &UpstreamUrl, bearer: Option<&str>, body: Vec<u8>) -> Result<Answer, Fault> {
-    request(url, "POST", "/chat/completions", bearer, body).await
+    request(url, "POST", CHAT_PATH, bearer, body).await
+}
+
+/// The `Authorization` value of an upstream key. The refusal names no byte of
+/// the key.
+fn bearer_value(key: &str) -> Result<HeaderValue, String> {
+    let mut v = HeaderValue::from_str(&format!("Bearer {key}")).map_err(|_| {
+        "it holds a byte a header cannot carry (a line end, say); its value is not shown"
+            .to_string()
+    })?;
+    v.set_sensitive(true);
+    Ok(v)
+}
+
+/// Why an answer with this status and coding cannot be passed on, if so. The
+/// module's text says why for each.
+fn not_passed(status: StatusCode, coding: Option<&HeaderValue>) -> Option<String> {
+    if status.is_informational() || status.is_redirection() {
+        return Some(format!(
+            "it answered {status}, which the relay does not follow"
+        ));
+    }
+    if status == StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+        return Some(format!(
+            "it answered {status}, and this client is no proxy's"
+        ));
+    }
+    match coding {
+        Some(c) if !c.as_bytes().trim_ascii().eq_ignore_ascii_case(b"identity") => {
+            Some("its body is in a content coding, which the relay asked not to get".into())
+        }
+        _ => None,
+    }
 }
 
 /// One request on a new connection; public so the transport can be checked
@@ -1069,14 +1183,15 @@ pub async fn request(
         .uri(format!("{}{path}", url.prefix))
         .header(HOST, url.host_header())
         .header(ACCEPT, "application/json")
+        .header(ACCEPT_ENCODING, "identity")
+        .header(CONNECTION, "close")
         .header("user-agent", "om-server-relay");
     if !body.is_empty() {
         req = req.header(CONTENT_TYPE, "application/json");
     }
     if let Some(token) = bearer {
-        let mut v = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| Fault::Protocol("the bearer token is not a header value".into()))?;
-        v.set_sensitive(true);
+        let v = bearer_value(token)
+            .map_err(|e| Fault::Protocol(format!("nothing was sent; the bearer token: {e}")))?;
         req = req.header(AUTHORIZATION, v);
     }
     let req = req
@@ -1086,13 +1201,21 @@ pub async fn request(
         .send_request(req)
         .await
         .map_err(|e| Fault::Protocol(e.to_string()))?;
-    let status = resp.status().as_u16();
-    let content_type = resp
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
+    let status = resp.status();
+    if let Some(why) = not_passed(status, resp.headers().get(CONTENT_ENCODING)) {
+        return Err(Fault::Protocol(why));
+    }
+    // As the record will hold it, so that a replay's answer is the same.
+    let text = |name: &str| {
+        let v = resp.headers().get(name)?.to_str().ok()?;
+        Some(field(v))
+    };
+    let content_type = text(CONTENT_TYPE.as_str()).unwrap_or_default();
+    let passed = PASSED_HEADERS
+        .iter()
+        .filter_map(|(header, _)| Some((*header, text(header)?)))
+        .filter(|(_, v)| v.len() <= MAX_PASSED_HEADER_BYTES)
+        .collect();
     let body = match Limited::new(resp.into_body(), MAX_REPLY_BYTES)
         .collect()
         .await
@@ -1108,8 +1231,9 @@ pub async fn request(
     };
     drop(driver);
     Ok(Answer {
-        status,
+        status: status.as_u16(),
         content_type,
+        passed,
         body,
     })
 }

@@ -1,5 +1,5 @@
 //! Every transport limit of the listener, as one checked record (packet
-//! XPORT-1, ONE_MIND.md §3.4.2.1).
+//! XPORT-1, ONE_MIND.md §3.4.2).
 //!
 //! Provenance: written in this repository (2026-12-24, packet XPORT-1, card
 //! `evidence/review/xport-r22.txt` on the branch of packet XPORT-0). No code
@@ -13,10 +13,19 @@
 //! place that sets the two protocol builders; and `GET /v1/engine` reports
 //! every field by [`LimitField::name`].
 //!
-//! Left to the libraries, because `hyper` 1.13 offers no option for them, and
-//! so moved by an upgrade: `h2`'s budget for DATA frames that carry little, the
-//! count and time for which it remembers a reset stream, and the size of its
-//! HPACK table; `hyper`'s 16 KiB each for trailers and for chunk extensions.
+//! Left to the libraries, and so moved by an upgrade. The builder this server
+//! uses (`hyper-util` 0.1, which serves both protocols on one port) passes no
+//! option for the size of `h2`'s HPACK table and for `hyper`'s 16 KiB of
+//! trailers. `hyper` 1.13 itself has none for its 16 KiB of chunk extensions,
+//! for `h2`'s budget for DATA frames that carry little and for the count and
+//! time for which it remembers a reset stream. The budget and the count follow
+//! from numbers stated here: half of `h2_connection_window_bytes` and twice
+//! `h2_max_concurrent_streams`. So do two more of `h2`'s: how many frames one
+//! header block may be cut into (about one and a quarter times what
+//! `h2_max_header_list_bytes` needs, at least five and the last), and four
+//! times that field as the size past which a header list ends the connection
+//! and not the request alone. The kernel's queue behind `max_connections`
+//! holds 128, which is `mio`'s number.
 //!
 //! It does not bound a client that opens streams and never reads: its send
 //! buffers are bounded by the stream, and no clock ends it (packet XPORT-2).
@@ -73,7 +82,11 @@ fn millis(d: Duration) -> u64 {
 limits! {
     /// Connections open at once. The next one waits in the kernel's queue.
     max_connections: u32, MaxConnections, "max_connections", count;
-    /// HTTP/1.1: time to receive a request head.
+    /// HTTP/1.1: time to receive a request head. The same clock runs while a
+    /// kept connection waits for its next request, so it is also the idle
+    /// time after which one is closed, and while the first bytes of a
+    /// connection decide between the two protocols. A client that keeps
+    /// connections, or a proxy in front, sets its own idle time below it.
     h1_header_read_timeout: Duration, H1HeaderReadTimeout, "h1_header_read_timeout_ms", millis;
     /// HTTP/1.1: header fields in one head (431 above it).
     h1_max_headers: u32, H1MaxHeaders, "h1_max_headers", count;

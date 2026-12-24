@@ -54,7 +54,16 @@ fn the_engine_route_reports_every_limit_the_binary_runs_with() {
             "{field:?}"
         );
     }
-    assert_eq!(limits.len(), LimitField::ALL.len() + 3, "{limits:?}");
+    for (name, at_least) in [
+        ("max_body_bytes", 1),
+        ("max_prompt_tokens", 1),
+        ("max_new_tokens", 1),
+        ("event_buffer", 1),
+        ("drain_timeout_ms", 1),
+    ] {
+        assert!(limits[name].as_u64().unwrap() >= at_least, "{name}");
+    }
+    assert_eq!(limits.len(), LimitField::ALL.len() + 5, "{limits:?}");
     ends_clean(srv);
 }
 

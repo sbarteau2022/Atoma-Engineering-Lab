@@ -347,16 +347,20 @@ impl EngineHandle {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
             Link::Linked(tx) | Link::Driven(tx, _) => tx,
         };
+        // The place first and the id after, so that a request refused for
+        // want of one takes no id and leaves no gap in them.
+        let place = match tx.try_reserve() {
+            Ok(place) => place,
+            Err(mpsc::error::TrySendError::Full(())) => return Err(OmError::Busy),
+            Err(mpsc::error::TrySendError::Closed(())) => return Err(OmError::EngineGone),
+        };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (events, rx) = mpsc::channel(event_buffer.max(1));
-        match tx.try_send(Submission {
+        place.send(Submission {
             id,
             request,
             events,
-        }) {
-            Ok(()) => Ok((id, rx)),
-            Err(mpsc::error::TrySendError::Full(_)) => Err(OmError::Busy),
-            Err(mpsc::error::TrySendError::Closed(_)) => Err(OmError::EngineGone),
-        }
+        });
+        Ok((id, rx))
     }
 }

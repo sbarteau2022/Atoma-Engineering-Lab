@@ -9,7 +9,7 @@
 //! | Method and path | What it does |
 //! |---|---|
 //! | `GET /healthz` | 200 `ok` while the listener is up |
-//! | `GET /v1/engine` | whether an engine is linked, and the limits in force |
+//! | `GET /v1/engine` | whether an engine is linked, and the limits this server applies |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
 //! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see [`crate::reply`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
 //! | `GET /v1/models` | the one model served by name, or an empty list when the server has no tokenizer loaded |
@@ -19,6 +19,18 @@
 //! up to 7) and its agent and workflow ids (packet SC-3). A body with no
 //! `lane` is interactive with no agent and no workflow; a class above 7 is
 //! refused by name (400). The rules are in [`crate::text`], "The lane".
+//!
+//! What every answer and every body is held to (the conformance pass of
+//! packet HARDEN-1, `evidence/review/http-conformance/`): a `GET` route
+//! answers `HEAD` too, with the head of the `GET` and no body, on both
+//! protocols; every answer carries `cache-control: no-store` and
+//! `x-content-type-options: nosniff`; a body whose `Content-Type` is not
+//! `application/json` is answered 415 and not read (a body with no
+//! `Content-Type` is taken as JSON); a body that is not a JSON object is 400;
+//! and a `Transfer-Encoding` other than `chunked` is 501 and ends the
+//! connection, whoever sent it. Over HTTP/2 no `100 Continue` is sent, since
+//! hyper 1.13 sends none there: a client that asks for one waits its own
+//! limit and then sends its body.
 //!
 //! Before anything else, on every server, a request is held to where it was
 //! sent and what sent it ([`crate::origin`], packet HARDEN-1): its host must
@@ -43,21 +55,26 @@
 //! Status codes: 400 invalid input, or a target and a `Host` that differ,
 //! 401 no or wrong credential (only with a gate), 403 a request from a web
 //! page, 404 unknown path, 405 wrong method,
-//! 408 a body that did not arrive in time, 413 body too large, 421 a host
-//! name this server was not told it is reached by, 422 a feature
+//! 408 a body that did not arrive in time, 413 body too large, 415 a body
+//! that says it is not JSON, 421 a host name this server was not told it is
+//! reached by, or an `https` target over HTTP/1.1, which this listener does
+//! not speak, 422 a feature
 //! that is not built, 429 engine queue full, as many bytes of bodies held as
 //! may be, or more refusals than the gate records (each with `retry-after`),
 //! 500 the engine's ids could not be written as text,
-//! 501 hole, 503 engine stopped or faulted.
+//! 501 hole, or a transfer coding that is not built, 503 engine stopped or
+//! faulted.
 //!
 //! When the engine is the reference executor ([`crate::reference`]) every
 //! response carries the header `x-om-engine: reference-executor;
-//! loads-no-weights`, and every JSON body and event stream of the generation
-//! routes carries an `engine` object that says the same in words, and the
-//! text routes answer ids only, whole or streamed as `/v1/generate` does: no
-//! text is made of a reference executor's tokens.
+//! loads-no-weights`, and every JSON body and event stream a generation route
+//! makes of a request it has read carries an `engine` object that says the
+//! same in words (a refusal made before that, such as 401, 405, 413 or 415,
+//! has the header alone), and the text routes answer ids only, whole or
+//! streamed as `/v1/generate` does: no text is made of a reference executor's
+//! tokens.
 
-use crate::auth::{Admitted, Checked, Gate, RouteClass, Shown};
+use crate::auth::{Admitted, Checked, DenyCause, Gate, RouteClass, Shown};
 use crate::engine::{
     reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
     REFERENCE_HEADER,
@@ -71,10 +88,10 @@ use crate::text::{Prepared, TextEdge, TextRoute};
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use hyper::body::{Body as _, Incoming};
 use hyper::header::{
-    HeaderValue, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER,
-    WWW_AUTHENTICATE,
+    HeaderValue, ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH,
+    CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Version};
@@ -253,33 +270,77 @@ pub async fn serve(
 }
 
 async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
-    // Where it was sent and what sent it, before who asks: a request a web
-    // page made is not one, and costs the gate no frame.
+    // hyper takes the body off an answer to HEAD on HTTP/1.1 and sends it on
+    // HTTP/2, where the client then breaks off the stream. Taken off here,
+    // once, whatever made the answer.
+    let no_body = req.method() == Method::HEAD && req.version() == Version::HTTP_2;
+    let mut resp = served(&state, req).await;
+    if no_body {
+        // The length of the body a GET would have had, as on HTTP/1.1.
+        let length = resp.body().size_hint().exact();
+        *resp.body_mut() = Full::default().boxed();
+        if let Some(n) = length {
+            resp.headers_mut()
+                .insert(CONTENT_LENGTH, HeaderValue::from(n));
+        }
+    }
+    Ok(labelled(&state, resp))
+}
+
+async fn served(state: &State, req: Request<Incoming>) -> Response<Body> {
+    // How the message is framed, where it was sent and what sent it, before
+    // who asks: a request a web page made is not one, and costs the gate no
+    // frame.
+    if other_transfer_coding(&req) {
+        return transfer_coding();
+    }
     if let Err(refusal) = crate::origin::judge(&state.cfg.origin, &seen(&req)) {
-        return Ok(labelled(&state, misdirected(&refusal)));
+        return misdirected(&refusal);
     }
     let Some(gate) = &state.cfg.auth else {
-        let resp = answer(&state, Admitted::ungated(req)).await;
-        return Ok(labelled(&state, resp));
+        return answer(state, Admitted::ungated(req)).await;
     };
-    // hyper takes the body off an answer to HEAD on HTTP/1.1 and sends it on
-    // HTTP/2, where the client then breaks off the stream.
-    let no_body = req.method() == Method::HEAD && req.version() == Version::HTTP_2;
-    let mut resp = match admit(gate, req) {
+    match admit(gate, req) {
         Err(refusal) => *refusal,
         Ok(req) => {
             let seq = req.seq();
-            let mut resp = answer(&state, req).await;
+            let mut resp = answer(state, req).await;
             if let Some(seq) = seq {
                 resp.headers_mut().insert(AUTH_SEQ, HeaderValue::from(seq));
             }
             resp
         }
-    };
-    if no_body {
-        *resp.body_mut() = Full::default().boxed();
     }
-    Ok(labelled(&state, resp))
+}
+
+/// Whether the request names a transfer coding other than one `chunked`.
+/// hyper reads such a body by its last coding alone, so `gzip, chunked` came
+/// to a route as if nothing but the chunks had to be undone (RFC 9112, 6.1:
+/// a coding the server does not understand is 501).
+fn other_transfer_coding(req: &Request<Incoming>) -> bool {
+    match field(req, "transfer-encoding") {
+        Field::Absent => false,
+        Field::One(v) => !v.trim_ascii().eq_ignore_ascii_case(b"chunked"),
+        Field::Many => true,
+    }
+}
+
+/// 501 for [`other_transfer_coding`]. The body's length is not known, so
+/// nothing after this request on the connection can be read as one.
+fn transfer_coding() -> Response<Body> {
+    ends_connection(json(
+        StatusCode::NOT_IMPLEMENTED,
+        r#"{"error":{"code":"transfer_coding","message":"the only transfer coding this server reads is chunked"}}"#
+            .into(),
+    ))
+}
+
+/// The answer with `connection: close`, which HTTP/1.1 asks of an answer the
+/// connection ends with. hyper drops the field on HTTP/2, which has none.
+fn ends_connection(mut resp: Response<Body>) -> Response<Body> {
+    resp.headers_mut()
+        .insert(CONNECTION, HeaderValue::from_static("close"));
+    resp
 }
 
 /// One header field's values, for [`crate::origin::judge`].
@@ -295,6 +356,14 @@ fn field<'a>(req: &'a Request<Incoming>, name: &'static str) -> Field<'a> {
 /// What [`crate::origin::judge`] looks at of one request.
 fn seen(req: &Request<Incoming>) -> Seen<'_> {
     Seen {
+        // HTTP/2 carries the host as `:authority` and HTTP/1.0 may name none.
+        host_required: req.version() == Version::HTTP_11,
+        // On HTTP/2 every request has a scheme, and a front that ends TLS
+        // passes on the `https` it was asked for.
+        scheme: match (req.version(), req.uri().scheme_str()) {
+            (Version::HTTP_2, Some("https")) => None,
+            (_, scheme) => scheme,
+        },
         authority: req.uri().authority().map(|a| a.as_str().as_bytes()),
         host: field(req, "host"),
         origin: field(req, "origin"),
@@ -307,7 +376,7 @@ fn seen(req: &Request<Incoming>) -> Seen<'_> {
 fn misdirected(refusal: &Refusal) -> Response<Body> {
     let status = match refusal {
         Refusal::CrossOrigin | Refusal::CrossSite => StatusCode::FORBIDDEN,
-        Refusal::HostNotServed(_) => StatusCode::MISDIRECTED_REQUEST,
+        Refusal::HostNotServed(_) | Refusal::OtherScheme => StatusCode::MISDIRECTED_REQUEST,
         _ => StatusCode::BAD_REQUEST,
     };
     json(
@@ -369,10 +438,21 @@ fn admit(
             .to_string(),
         );
         let headers = resp.headers_mut();
-        headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge(cause)));
         headers.insert(AUTH_SEQ, HeaderValue::from(recorded.seq()));
         Box::new(resp)
     })
+}
+
+/// The challenge of a 401 (RFC 6750, 3): the realm always, and that the
+/// token is not a right one only when one was shown. The body says as much.
+fn challenge(cause: DenyCause) -> &'static str {
+    match cause {
+        DenyCause::NoCredential => r#"Bearer realm="om-server""#,
+        DenyCause::MalformedCredential
+        | DenyCause::CredentialTooLong
+        | DenyCause::WrongCredential => r#"Bearer realm="om-server", error="invalid_token""#,
+    }
 }
 
 async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
@@ -403,8 +483,8 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
             _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/engine" => match *method {
-            Method::GET => engine_info(state),
-            _ => method_not_allowed("GET"),
+            Method::GET | Method::HEAD => engine_info(state),
+            _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/generate" => match *method {
             Method::POST => generate(state, req).await,
@@ -422,8 +502,8 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
             _ => method_not_allowed("POST"),
         },
         "/v1/models" => match *method {
-            Method::GET => models(state),
-            _ => method_not_allowed("GET"),
+            Method::GET | Method::HEAD => models(state),
+            _ => method_not_allowed("GET, HEAD"),
         },
         _ => json(
             StatusCode::NOT_FOUND,
@@ -432,8 +512,13 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
     }
 }
 
-/// On a reference-executor server, every response says so in a header.
+/// What every response carries: that nothing keeps it (each describes the
+/// state of the moment, or holds a caller's own text), that its type is the
+/// one it states, and, on a reference-executor server, that it is one.
 fn labelled(state: &State, mut resp: Response<Body>) -> Response<Body> {
+    let headers = resp.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if state.engine.is_reference() {
         resp.headers_mut()
             .insert("x-om-engine", HeaderValue::from_static(REFERENCE_HEADER));
@@ -457,8 +542,7 @@ fn engine_info(state: &State) -> Response<Body> {
             "protocols": ["http/1.1", "h2c"],
             "limits": {
                 "max_body_bytes": c.max_body_bytes,
-                "max_prompt_tokens": c.max_prompt_tokens,
-                "max_new_tokens": c.max_new_tokens,
+                "drain_timeout_ms": u64::try_from(c.drain_timeout.as_millis()).unwrap_or(u64::MAX),
             },
             "holes": HoleId::ALL.iter().map(|h| h.code()).collect::<Vec<_>>(),
             "machine": c.machine.as_ref().map(crate::intel::machine_json),
@@ -469,6 +553,13 @@ fn engine_info(state: &State) -> Response<Body> {
     });
     if let Some(shown) = info["limits"].as_object_mut() {
         shown.extend(c.limits.json());
+        // A relay counts no token (it has no tokenizer) and buffers no
+        // event, so it reports none of these three as a limit of its own.
+        if c.relay.is_none() {
+            shown.insert("max_prompt_tokens".into(), c.max_prompt_tokens.into());
+            shown.insert("max_new_tokens".into(), c.max_new_tokens.into());
+            shown.insert("event_buffer".into(), c.event_buffer.into());
+        }
     }
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
@@ -563,13 +654,31 @@ struct GenerateBody {
     lane: Option<crate::text::WireLane>,
 }
 
-/// The request body, or the response that refuses it: too large, or unreadable.
+/// Whether the request says its body is something else than JSON. A request
+/// that names no type is taken as JSON (RFC 9110, 8.3 leaves that to the
+/// server); two fields name none that can be relied on.
+fn other_media_type(req: &Request<Incoming>) -> bool {
+    match field(req, "content-type") {
+        Field::Absent => false,
+        Field::One(v) => {
+            let named = v.split(|&b| b == b';').next().unwrap_or(b"").trim_ascii();
+            !named.eq_ignore_ascii_case(b"application/json")
+        }
+        Field::Many => true,
+    }
+}
+
+/// The request body, or the response that refuses it: not JSON by its type,
+/// too large, unreadable, or not a JSON object.
 async fn read_body(
     state: &State,
     req: Admitted<Request<Incoming>>,
 ) -> Result<HeldBody, Response<Body>> {
     let limit = state.cfg.max_body_bytes;
     let req = req.into_request();
+    if other_media_type(&req) {
+        return Err(media_type());
+    }
     let declared = req
         .headers()
         .get(CONTENT_LENGTH)
@@ -580,11 +689,20 @@ async fn read_body(
     // again.
     let body = gather(req.into_body(), declared, limit, &state.bodies);
     match tokio::time::timeout(wait, body).await {
-        Ok(Ok(held)) => Ok(held),
+        // Asked here, for every route: a reader made from a struct also takes
+        // a JSON array, its members by position.
+        Ok(Ok(held)) => match held.bytes.iter().find(|b| !b" \t\r\n".contains(b)) {
+            Some(b'{') => Ok(held),
+            _ => Err(error_response(&OmError::Invalid(
+                "the body is not a JSON object".into(),
+            ))),
+        },
         Ok(Err(Untaken::TooLarge)) => Err(too_large(limit)),
         Ok(Err(Untaken::NoRoom)) => Err(bodies_full()),
-        Ok(Err(Untaken::Broken(e))) => Err(error_response(&OmError::Invalid(format!(
-            "could not read the request body: {e}"
+        // hyper closes the connection after a body it could not read, and
+        // says so to the client only when told to.
+        Ok(Err(Untaken::Broken(e))) => Err(ends_connection(error_response(&OmError::Invalid(
+            format!("could not read the request body: {e}"),
         )))),
         Err(_) => Err(json(
             StatusCode::REQUEST_TIMEOUT,
@@ -671,12 +789,12 @@ async fn text_route(
 
 /// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
 /// model and the exchange is recorded before the client is answered with the
-/// upstream's status, content type and body. The exchange runs in its own
-/// task, so it is recorded even when the client leaves while it waits: this
-/// handler is then dropped, which the task sees as `client_gone`, and it
-/// drops the upstream call and records the exchange as that fault. The call
-/// was made and is part of the history; its late answer, which nobody saw,
-/// is not.
+/// upstream's status, content type, body and
+/// [`crate::relay::PASSED_HEADERS`]. The exchange runs in its own task, so it
+/// is recorded even when the client leaves while it waits: this handler is
+/// then dropped, which the task sees as `client_gone`, and it drops the
+/// upstream call and records the exchange as that fault. The call was made
+/// and is part of the history; its late answer, which nobody saw, is not.
 async fn relay_route(
     state: &State,
     req: Admitted<Request<Incoming>>,
@@ -719,12 +837,29 @@ async fn relay_route(
     let resp = match relayed.outcome {
         Ok(answer) => {
             let mut resp = Response::new(Full::new(Bytes::from(answer.body)).boxed());
-            *resp.status_mut() =
-                StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
+            // A record of an earlier build may hold a status below 200, which
+            // is no final answer and cannot be given as one.
+            let status = StatusCode::from_u16(answer.status)
+                .ok()
+                .filter(|s| !s.is_informational())
+                .unwrap_or(StatusCode::BAD_GATEWAY);
+            *resp.status_mut() = status;
+            let headers = resp.headers_mut();
             if let Ok(v) = HeaderValue::from_str(&answer.content_type) {
                 if !answer.content_type.is_empty() {
-                    resp.headers_mut().insert(CONTENT_TYPE, v);
+                    headers.insert(CONTENT_TYPE, v);
                 }
+            }
+            for (name, value) in answer.passed {
+                if let Ok(v) = HeaderValue::from_str(&value) {
+                    headers.insert(name, v);
+                }
+            }
+            if status == StatusCode::UNAUTHORIZED {
+                headers.insert(
+                    WWW_AUTHENTICATE,
+                    HeaderValue::from_static(r#"Bearer realm="upstream""#),
+                );
             }
             resp
         }
@@ -801,7 +936,6 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
         let mut resp = Response::new(TextSse::new(shape, writer, first, events).boxed());
         let h = resp.headers_mut();
         h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return with_request_id(resp, id);
     }
     let mut writer = writer;
@@ -924,7 +1058,6 @@ async fn run(
         let mut resp = Response::new(SseBody::new(first, events, reference).boxed());
         let h = resp.headers_mut();
         h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         return with_request_id(resp, id);
     }
     let mut tokens: Vec<u32> = Vec::new();
@@ -1078,6 +1211,17 @@ fn bodies_full() -> Response<Body> {
     );
     resp.headers_mut()
         .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    resp
+}
+
+fn media_type() -> Response<Body> {
+    let mut resp = json(
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        r#"{"error":{"code":"media_type","message":"the request body must be application/json"}}"#
+            .into(),
+    );
+    resp.headers_mut()
+        .insert(ACCEPT, HeaderValue::from_static("application/json"));
     resp
 }
 

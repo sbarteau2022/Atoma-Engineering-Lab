@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 enum Reply {
     /// A whole reply with this status and JSON body.
     Json(u16, String),
+    /// These bytes, head and body, as they stand.
+    Raw(String),
     /// Reads the request, then closes without a byte.
     Close,
     /// Reads the request, then says nothing for this long.
@@ -85,6 +87,9 @@ impl Upstream {
                             "HTTP/1.1 {status} Fixture\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                             body.len()
                         );
+                    }
+                    Reply::Raw(bytes) => {
+                        let _ = s.write_all(bytes.as_bytes());
                     }
                     Reply::Close => {}
                     Reply::Stall(d) => std::thread::sleep(d),
@@ -245,6 +250,15 @@ fn an_exchange_is_answered_byte_for_byte_recorded_before_the_answer_and_verifies
             r#"{"stream":true,"messages":[]}"#,
             "the relay answers whole replies only",
         ),
+        // What an upstream may take for true is not passed on.
+        (
+            r#"{"stream":1,"messages":[]}"#,
+            "stream 1: the relay answers whole replies only",
+        ),
+        (
+            r#"{"stream":"true","messages":[]}"#,
+            "the relay answers whole replies only",
+        ),
         ("[1,2]", "the body is not a JSON object"),
         ("{not json", "the body is not JSON"),
     ] {
@@ -284,9 +298,15 @@ fn an_exchange_is_answered_byte_for_byte_recorded_before_the_answer_and_verifies
         head.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
         "{head}"
     );
-    assert!(head
-        .to_lowercase()
-        .contains(&format!("authorization: bearer {KEY}")));
+    let lower = head.to_lowercase();
+    for line in [
+        format!("\r\nauthorization: bearer {KEY}\r\n"),
+        "\r\naccept-encoding: identity\r\n".into(),
+        "\r\nconnection: close\r\n".into(),
+        "\r\nuser-agent: om-server-relay\r\n".into(),
+    ] {
+        assert!(lower.contains(&line), "{line:?}: {head}");
+    }
     let forwarded: serde_json::Value = serde_json::from_slice(body_of(&sent[0])).unwrap();
     let mut want: serde_json::Value = serde_json::from_str(ask_1).unwrap();
     want["model"] = "up-model".into();
@@ -297,6 +317,12 @@ fn an_exchange_is_answered_byte_for_byte_recorded_before_the_answer_and_verifies
     let engine: serde_json::Value = serde_json::from_str(&engine).unwrap();
     assert_eq!(engine["relay"]["exchanges"], 2, "{engine}");
     assert_eq!(engine["relay"]["model"], "up-model");
+    assert_eq!(engine["relay"]["max_reply_bytes"], relay::MAX_REPLY_BYTES);
+    // It counts no token and buffers no event, and claims no such limit.
+    assert!(engine["limits"]["max_body_bytes"].is_u64(), "{engine}");
+    for name in ["max_prompt_tokens", "max_new_tokens", "event_buffer"] {
+        assert!(engine["limits"].get(name).is_none(), "{name}: {engine}");
+    }
 
     let (code, lines) = srv.terminate();
     assert_eq!(code, 0, "{lines:#?}");
@@ -521,6 +547,191 @@ fn what_goes_wrong_upstream_is_recorded_and_answered_as_what_it_was() {
     assert!(text.contains("  exchanges: 3\n"), "{text}");
     assert!(text.contains("  by status: 500 1\n"), "{text}");
     assert!(text.contains("  faults: protocol 1, timeout 1\n"), "{text}");
+}
+
+/// A relay that answers from the record in `from`.
+fn replaying(from: &Path, run_dir: &Path) -> (Server, SocketAddr) {
+    let mut srv = Server::start(&[
+        "relay",
+        "--listen",
+        "127.0.0.1:0",
+        "--edge-threads",
+        "2",
+        "--replay",
+        from.to_str().unwrap(),
+        "--upstream-model",
+        "up-model",
+        "--context-window",
+        "4096",
+        "--run-dir",
+        run_dir.to_str().unwrap(),
+    ]);
+    let line = srv.wait_for("listening on");
+    (srv, listen_addr(&line))
+}
+
+/// The value of a header in a block of them, if it is there.
+fn header_of(headers: &str, name: &str) -> Option<String> {
+    headers.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+    })
+}
+
+/// Packet HARDEN-1: of the upstream's headers the client gets those the
+/// record holds, and a replay gives the same ones. When to ask again (429)
+/// and what a route takes (405) were dropped before; a 401 went on without
+/// the challenge RFC 9110, 15.5.2 asks for.
+#[test]
+fn the_upstream_s_headers_that_go_on_are_the_ones_the_record_holds() {
+    let said = |line: &str, fields: &str| {
+        Reply::Raw(format!(
+            "HTTP/1.1 {line}\r\ncontent-type: application/json\r\n{fields}set-cookie: a=b\r\n\
+             x-upstream: 1\r\ncontent-length: 2\r\n\r\n{{}}"
+        ))
+    };
+    let long = "x".repeat(relay::MAX_PASSED_HEADER_BYTES + 1);
+    let upstream = Upstream::start(vec![
+        said("429 Too Many Requests", "Retry-After: 7\r\n"),
+        said("405 Method Not Allowed", "allow: GET,\tHEAD\r\n"),
+        said(
+            "401 Unauthorized",
+            "www-authenticate: Basic realm=\"x\"\r\n",
+        ),
+        said(
+            "503 Service Unavailable",
+            &format!("retry-after: {long}\r\n"),
+        ),
+    ]);
+    let run = Dir::new("relay-headers");
+    let again = Dir::new("relay-headers-replay");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    let ask = |n: u32| format!(r#"{{"messages":[{{"role":"user","content":"ask {n}"}}]}}"#);
+    let names = ["retry-after", "allow", "www-authenticate"];
+    let want: [(&str, [Option<&str>; 3]); 4] = [
+        ("HTTP/1.1 429 Too Many Requests", [Some("7"), None, None]),
+        (
+            "HTTP/1.1 405 Method Not Allowed",
+            [None, Some("GET, HEAD"), None],
+        ),
+        (
+            "HTTP/1.1 401 Unauthorized",
+            [None, None, Some(r#"Bearer realm="upstream""#)],
+        ),
+        ("HTTP/1.1 503 Service Unavailable", [None, None, None]),
+    ];
+    let check = |addr: SocketAddr, how: &str| {
+        for (n, (line, values)) in want.iter().enumerate() {
+            let (status, headers, body) =
+                http(addr, "POST", "/v1/chat/completions", &ask(n as u32));
+            assert_eq!((status.as_str(), body.as_str()), (*line, "{}"), "{how}");
+            for (name, value) in names.iter().zip(values) {
+                assert_eq!(header_of(&headers, name).as_deref(), *value, "{how} {line}");
+            }
+            for dropped in ["set-cookie", "x-upstream"] {
+                assert_eq!(header_of(&headers, dropped), None, "{how} {line}");
+            }
+        }
+    };
+    check(addr, "live");
+    assert_eq!(srv.terminate().0, 0);
+    let log = std::fs::read_to_string(run.0.join("relay.log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert!(lines[1].contains("\tretry_after=7\tchain="), "{log}");
+    assert!(lines[2].contains("\tallow=GET, HEAD\tchain="), "{log}");
+    assert!(!log.contains("Basic") && !log.contains(&long), "{log}");
+
+    let (srv, addr) = replaying(&run.0, &again.0);
+    check(addr, "replay");
+    assert_eq!(srv.terminate().0, 0);
+    assert_eq!(
+        outcomes(&relay::verify(&again.0).unwrap()),
+        outcomes(&relay::verify(&run.0).unwrap())
+    );
+}
+
+/// Packet HARDEN-1: a redirect would send the client past the record; 407 is
+/// about a proxy it does not see; a coded body went on without a word that
+/// it was coded; 101 is no answer to a request that asked for no upgrade.
+#[test]
+fn an_answer_the_relay_cannot_pass_on_is_a_recorded_protocol_fault() {
+    let said = |line: &str, field: &str| {
+        Reply::Raw(format!(
+            "HTTP/1.1 {line}\r\n{field}\r\ncontent-length: 2\r\n\r\n{{}}"
+        ))
+    };
+    let cases = [
+        ("307 Temporary Redirect", "location: http://127.0.0.1:1/x"),
+        ("304 Not Modified", "etag: \"a\""),
+        (
+            "407 Proxy Authentication Required",
+            "proxy-authenticate: Basic",
+        ),
+        ("200 OK", "content-encoding: gzip"),
+        (
+            "101 Switching Protocols",
+            "upgrade: x\r\nconnection: upgrade",
+        ),
+    ];
+    let mut replies: Vec<Reply> = cases.iter().map(|(l, f)| said(l, f)).collect();
+    // The control: a coding that is none.
+    replies.push(said("200 OK", "content-encoding: identity"));
+    let upstream = Upstream::start(replies);
+    let run = Dir::new("relay-not-passed");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    let ask = r#"{"messages":[]}"#;
+    for (line, _) in cases {
+        let (status, headers, body) = http(addr, "POST", "/v1/chat/completions", ask);
+        assert_eq!(status, "HTTP/1.1 502 Bad Gateway", "{line}: {body}");
+        assert!(body.contains(r#""code":"upstream_protocol""#), "{body}");
+        for name in ["location", "proxy-authenticate", "content-encoding"] {
+            assert_eq!(header_of(&headers, name), None, "{line}");
+        }
+    }
+    let (status, _, body) = http(addr, "POST", "/v1/chat/completions", ask);
+    assert_eq!((status.as_str(), body.as_str()), ("HTTP/1.1 200 OK", "{}"));
+    assert_eq!(srv.terminate().0, 0);
+    let mut want = vec!["fault:protocol".to_string(); cases.len()];
+    want.push("status:200".into());
+    assert_eq!(outcomes(&relay::verify(&run.0).unwrap()), want);
+}
+
+/// A record of an earlier build can hold a status below 200. It is replayed
+/// as the fault it was, not as a final answer it cannot be; what it holds of
+/// a redirect is answered as recorded, without a place to go.
+#[test]
+fn a_recorded_status_that_is_no_final_answer_is_replayed_as_a_gateway_fault() {
+    let (src, dst) = (Dir::new("relay-old"), Dir::new("relay-old-replay"));
+    let cfg = relay::RelayConfig {
+        mode: relay::Mode::Live {
+            url: relay::UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+            bearer: None,
+            timeout: Duration::from_secs(1),
+        },
+        model: "up-model".into(),
+        context_window: 4096,
+        run_dir: src.0.clone(),
+    };
+    let mut record = relay::Record::create(&src.0, &cfg).unwrap();
+    let forwarded = serde_json::json!({"messages": [], "model": "up-model"}).to_string();
+    for status in [101, 302] {
+        let answer = relay::Answer {
+            status,
+            content_type: String::new(),
+            passed: Vec::new(),
+            body: b"{}".to_vec(),
+        };
+        record
+            .exchange(b"{}", forwarded.as_bytes(), &Ok(answer), None)
+            .unwrap();
+    }
+    let (srv, addr) = replaying(&src.0, &dst.0);
+    for want in ["HTTP/1.1 502 Bad Gateway", "HTTP/1.1 302 Found"] {
+        let (status, headers, _) = http(addr, "POST", "/v1/chat/completions", r#"{"messages":[]}"#);
+        assert_eq!(status, want);
+        assert_eq!(header_of(&headers, "location"), None);
+    }
+    assert_eq!(srv.terminate().0, 0);
 }
 
 /// Card 4.7 b (finding F-L5 of the live runs): a replay answers a recorded
@@ -1023,6 +1234,50 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
     );
     assert!(!err.contains(secret) && !out.contains(secret), "{err}");
 
+    // A URL that carries a credential is refused, and not said back.
+    for url in [
+        "https://user:pw-9f3a@host/v1",
+        "ftp://user:pw-9f3a@host/v1",
+        "https://host/v1?key=pw-9f3a",
+    ] {
+        let mut args = vec!["relay", "--upstream-url", url];
+        args.extend_from_slice(&base);
+        let (code, out, err) = run_cli(&args);
+        assert_eq!(code, 2, "{err}");
+        assert!(err.contains("--upstream-url (not shown): "), "{err}");
+        assert!(
+            !err.contains("pw-9f3a") && !out.contains("pw-9f3a"),
+            "{err}"
+        );
+    }
+
+    // A path or a key no request can carry is refused here, not at each
+    // exchange, and before the record is made.
+    let (code, _, err) = run_cli(&with(&["--upstream-url", "http://127.0.0.1:1/a b"]));
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("the path holds a character a URL cannot"),
+        "{err}"
+    );
+    let out = std::process::Command::new(BIN)
+        .args(with(&[
+            "--upstream-url",
+            "http://127.0.0.1:1",
+            "--api-key-env",
+            "OM_RELAY_TEST_KEY",
+        ]))
+        .env("OM_RELAY_TEST_KEY", "pw-9f3a\nx: y")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("the upstream key: it holds a byte a header cannot carry"),
+        "{err}"
+    );
+    assert!(!err.contains("pw-9f3a"), "{err}");
+    assert_eq!(std::fs::read_dir(&run.0).unwrap().count(), 0);
+
     // An https upstream needs the feature, and the refusal names the build.
     // (A build with the feature starts and listens, so there is nothing to
     // refuse; its transport is the hand-run test at the end of this file.)
@@ -1398,6 +1653,21 @@ fn a_request_that_leaves_only_the_generation_prompt_is_not_a_rewrite() {
 /// With either variable unset it panics, naming both: an ignored test that
 /// runs and quietly passes without a host would be a lie about what was
 /// tested.
+/// The pair with a lattice key stands first in what the relay offers, so a
+/// server that has it uses it, and the curves follow for one that has not.
+#[cfg(feature = "upstream-tls")]
+#[test]
+fn the_tls_groups_offer_the_post_quantum_pair_first() {
+    let offered: Vec<String> = relay::tls_groups()
+        .iter()
+        .map(|g| format!("{:?}", g.name()))
+        .collect();
+    assert_eq!(
+        offered,
+        ["X25519MLKEM768", "secp384r1", "X25519", "secp256r1"]
+    );
+}
+
 #[cfg(feature = "upstream-tls")]
 #[test]
 #[ignore = "needs the network: set OM_RELAY_TLS_URL and OM_RELAY_TLS_PATH"]

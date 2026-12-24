@@ -266,6 +266,8 @@ async fn origin_a_target_and_a_host_field_that_differ_are_refused() {
             "400",
         ),
         ("GET /healthz HTTP/1.0\r\n", "400"),
+        // RFC 9112, 3.2: the field is asked for whatever the target names.
+        ("GET http://localhost/healthz HTTP/1.1\r\n", "400"),
         (
             "GET http://localhost/healthz HTTP/1.1\r\nhost: localhost\r\n",
             "200",

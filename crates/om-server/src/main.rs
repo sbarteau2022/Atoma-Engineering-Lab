@@ -305,15 +305,21 @@ const USAGE: &str =
                   RELAY-1). NO ENGINE RUNS IN THIS PROCESS: POST
                   /v1/chat/completions is forwarded to URL/chat/completions
                   with the model set to ID, and the upstream's status, content
-                  type and body are answered byte for byte. Every exchange is
-                  written under --run-dir and chained before the client is
-                  answered. Whole replies only: a body with stream true is
-                  refused. GET /v1/models lists ID with --context-window (the
-                  positions the upstream takes, stated by the operator; a
-                  harness opens no run without one). --api-key-env names the
-                  environment variable that holds the bearer token; the token
-                  is read once and written nowhere. --timeout-seconds bounds
-                  one whole exchange (default 600). An https URL needs a build
+                  type and body are answered byte for byte, with its
+                  Retry-After and Allow, which are recorded too, and no other
+                  header. A redirect, a 407, a status below 200 or a
+                  compressed body is not passed on: the client is answered 502
+                  and the record says the fault protocol. A 401 of the
+                  upstream comes with the challenge Bearer realm=\"upstream\".
+                  Every exchange is written under --run-dir and chained before
+                  the client is answered. Whole replies only: a body whose
+                  stream is anything but false is refused. GET /v1/models lists
+                  ID with --context-window (the positions the upstream takes,
+                  stated by the operator; a harness opens no run without
+                  one). --api-key-env names the environment variable that holds
+                  the bearer token; the token is read once and written nowhere.
+                  --timeout-seconds bounds one whole exchange (default 600).
+                  An https URL needs a build
                   with the cargo feature upstream-tls; HTTPS_PROXY and
                   NO_PROXY are honoured. An exchange whose client leaves, or
                   that is still waiting when the server is stopped, ends

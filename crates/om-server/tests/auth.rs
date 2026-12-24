@@ -178,7 +178,16 @@ async fn auth_denied_request_reaches_no_engine() {
                 let mut c = Conn::open(v, srv.addr).await;
                 let a = c.ask(method, path, &auth, ASK.as_bytes()).await;
                 assert_eq!(a.status, 401, "{v:?} {what} {path}");
-                assert_eq!(a.header("www-authenticate"), "Bearer");
+                let shown = if auth.is_empty() {
+                    ""
+                } else {
+                    r#", error="invalid_token""#
+                };
+                assert_eq!(
+                    a.header("www-authenticate"),
+                    format!(r#"Bearer realm="om-server"{shown}"#),
+                    "{what}"
+                );
                 assert_eq!(a.header("x-om-auth-seq"), asked.to_string());
                 assert_eq!(a.json()["error"]["code"], "unauthenticated");
                 assert_eq!(message(&a), format!("edge.auth: {words}"), "{what}");
