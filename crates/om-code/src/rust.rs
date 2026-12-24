@@ -49,7 +49,7 @@
 //! `doc` and the rest name nothing here), nor is a `pub(in path)`
 //! restriction, nor a format string's implicit captures (`"{x}"`).
 //!
-//! ABI names (packet CODE-3; [`om_harness::ir::code_graph::UnitFacts::abi`]): a
+//! ABI names (packet CODE-3; [`crate::code_graph::UnitFacts::abi`]): a
 //! function of an `extern` block whose ABI is `"C"`, `"C-unwind"` or not
 //! written is an import, under its `link_name` when that is one string
 //! literal and under its identifier otherwise; a function item (free or in
@@ -82,14 +82,14 @@
 //! into further: a macro call inside a hole is part of that hole.
 
 use crate::bounds;
-use crate::line_of;
-use crate::render::{self, Surface};
-use om_harness::ir::code_graph::{
+use crate::code_graph::{
     AbiItem, AbiRole, ClaimedRef, CodePath, Hole, HoleKind, Language, MatchFact, ModDecl,
     ParseStatus, PathAttr, Place, Reference, Span, Symbol, SymbolKind, UnitFacts, Visibility,
     MAX_ABI_NAME_BYTES, MAX_ELEMENTS, MAX_SEGMENTS, MAX_SEGMENT_BYTES, MAX_SYMBOL_NAME_BYTES,
     MAX_UNIT_BYTES,
 };
+use crate::line_of;
+use crate::render::{self, Surface};
 use om_ir::digest::Digest32;
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
 use quote::ToTokens;
@@ -1282,7 +1282,7 @@ impl<'a> Collector<'a> {
                 )
             })
             .collect();
-        with_old.sort_by(|a, b| om_harness::ir::code_graph::reference_cmp(&a.1, &b.1));
+        with_old.sort_by(|a, b| crate::code_graph::reference_cmp(&a.1, &b.1));
         let mut ref_new = vec![0u32; with_old.len()];
         for (new, (old, _)) in with_old.iter().enumerate() {
             ref_new[*old] = new as u32;

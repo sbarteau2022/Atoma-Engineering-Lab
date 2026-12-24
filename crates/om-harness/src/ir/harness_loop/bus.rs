@@ -118,6 +118,11 @@ pub enum Signal {
     FailingCalls,
     /// Tokens spent since the last attempt that moved, above the envelope.
     SpendWithoutMovement,
+    /// Packet EDGE-4: a person on the run's seat (a nudge or an order the
+    /// coordinator relays from its seat queue). It carries no monitor
+    /// evidence: a seat's nudge or order holds an empty call list, every
+    /// other signal at least one call.
+    Seat,
 }
 
 impl Signal {
@@ -126,6 +131,7 @@ impl Signal {
             Signal::RepeatedCall => 0x01,
             Signal::FailingCalls => 0x02,
             Signal::SpendWithoutMovement => 0x03,
+            Signal::Seat => 0x04,
         }
     }
 
@@ -134,6 +140,7 @@ impl Signal {
             0x01 => Some(Signal::RepeatedCall),
             0x02 => Some(Signal::FailingCalls),
             0x03 => Some(Signal::SpendWithoutMovement),
+            0x04 => Some(Signal::Seat),
             _ => None,
         }
     }
@@ -144,6 +151,7 @@ impl Signal {
             Signal::RepeatedCall => "repeated_call",
             Signal::FailingCalls => "failing_calls",
             Signal::SpendWithoutMovement => "spend_without_movement",
+            Signal::Seat => "seat",
         }
     }
 }
@@ -340,6 +348,15 @@ fn check_text(field: &str, text: &[u8], max: usize) -> Result<(), OmError> {
     Ok(())
 }
 
+/// The call list a nudge or an order of `signal` holds: none from the seat
+/// (packet EDGE-4), at least one from the monitor.
+fn evidence_range(signal: Signal) -> (usize, usize) {
+    match signal {
+        Signal::Seat => (0, 0),
+        _ => (1, MAX_EVIDENCE),
+    }
+}
+
 fn check_evidence(field: &str, calls: &[CallAt], min: usize, max: usize) -> Result<(), OmError> {
     if calls.len() < min || calls.len() > max {
         return Err(bad(
@@ -467,17 +484,25 @@ impl BusMessage {
                 }
                 Ok(())
             }
-            BusBody::Nudge { evidence, text, .. } => {
-                check_evidence("evidence", evidence, 1, MAX_EVIDENCE)?;
+            BusBody::Nudge {
+                signal,
+                evidence,
+                text,
+            } => {
+                let (min, max) = evidence_range(*signal);
+                check_evidence("evidence", evidence, min, max)?;
                 check_text("nudge", text, MAX_NUDGE_TEXT_BYTES)
             }
             BusBody::Order {
-                nudge, evidence, ..
+                signal,
+                nudge,
+                evidence,
             } => {
                 if zero(nudge) {
                     return Err(bad("an order names the zero nudge", "nudge=0"));
                 }
-                check_evidence("evidence", evidence, 1, MAX_EVIDENCE)
+                let (min, max) = evidence_range(*signal);
+                check_evidence("evidence", evidence, min, max)
             }
             BusBody::Answer { proposal, verdict } => {
                 if zero(proposal) {
@@ -584,7 +609,8 @@ impl BusMessage {
             }
             0x11 => {
                 let signal = read_signal(&mut r)?;
-                let evidence = read_calls(&mut r, "evidence", 1, MAX_EVIDENCE)?;
+                let (min, max) = evidence_range(signal);
+                let evidence = read_calls(&mut r, "evidence", min, max)?;
                 let text = read_text(&mut r, "nudge", MAX_NUDGE_TEXT_BYTES)?;
                 BusBody::Nudge {
                     signal,
@@ -595,7 +621,8 @@ impl BusMessage {
             0x12 => {
                 let signal = read_signal(&mut r)?;
                 let nudge = read_nonzero(&mut r, "nudge")?;
-                let evidence = read_calls(&mut r, "evidence", 1, MAX_EVIDENCE)?;
+                let (min, max) = evidence_range(signal);
+                let evidence = read_calls(&mut r, "evidence", min, max)?;
                 BusBody::Order {
                     signal,
                     nudge,
@@ -931,6 +958,25 @@ pub enum CoordKind {
         epoch: u64,
         members: Vec<(Vec<u8>, Digest32)>,
     },
+    /// Packet GOV-5: the regulator was shown the nudge `signal` fired for
+    /// `agent` (send it, the default that runs, or wait) and proposed
+    /// `nudge`; `receipt` is its Decide receipt. Comes right before the
+    /// `Sent` of that nudge.
+    Governed {
+        agent: Vec<u8>,
+        signal: Signal,
+        nudge: bool,
+        receipt: Digest32,
+    },
+    /// Packet EDGE-4: the coordinator took in, from its seat queue, the
+    /// seat's act number `seq` (from 1), whose encoding is in the store
+    /// under `act`. The next entry is the `Sent` of the message the act
+    /// causes, to `agent`.
+    Seat {
+        agent: Vec<u8>,
+        act: Digest32,
+        seq: u32,
+    },
 }
 
 /// Most messages one `Accept` entry may name.
@@ -1047,6 +1093,21 @@ impl CoordEntryBody {
                     return Err(bad("an accept entry's agents are not in name order", ""));
                 }
             }
+            CoordKind::Governed { agent, receipt, .. } => {
+                check_agent(agent)?;
+                if zero(receipt) {
+                    return Err(bad("a governed entry names the zero receipt", ""));
+                }
+            }
+            CoordKind::Seat { agent, act, seq } => {
+                check_agent(agent)?;
+                if zero(act) || *seq == 0 {
+                    return Err(bad(
+                        "a seat entry names the zero act or act 0",
+                        format!("seq={seq}"),
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -1129,6 +1190,24 @@ impl CoordEntryBody {
                     put_bytes(&mut out, agent);
                     put_digest(&mut out, message);
                 }
+            }
+            CoordKind::Governed {
+                agent,
+                signal,
+                nudge,
+                receipt,
+            } => {
+                put_u8(&mut out, 0x08);
+                put_bytes(&mut out, agent);
+                put_u8(&mut out, signal.tag());
+                put_u8(&mut out, u8::from(*nudge));
+                put_digest(&mut out, receipt);
+            }
+            CoordKind::Seat { agent, act, seq } => {
+                put_u8(&mut out, 0x09);
+                put_bytes(&mut out, agent);
+                put_digest(&mut out, act);
+                out.extend_from_slice(&seq.to_le_bytes());
             }
         }
         Ok(out)
@@ -1245,6 +1324,32 @@ impl CoordEntryBody {
                 }
                 CoordKind::Accept { epoch, members }
             }
+            0x08 => {
+                let agent = read_agent(&mut r)?;
+                let (sat, s) = r.tag("signal")?;
+                let signal = Signal::from_tag(s)
+                    .ok_or_else(|| r.refuse_at(sat, "unknown signal", format!("tag={s:#04x}")))?;
+                let (nat, n) = r.tag("nudge")?;
+                if n > 1 {
+                    return Err(r.refuse_at(nat, "a governed nudge is not 0 or 1", format!("{n}")));
+                }
+                CoordKind::Governed {
+                    agent,
+                    signal,
+                    nudge: n == 1,
+                    receipt: read_nonzero(&mut r, "receipt")?,
+                }
+            }
+            0x09 => {
+                let agent = read_agent(&mut r)?;
+                let act = read_nonzero(&mut r, "act")?;
+                let at = r.at();
+                let seq = r.u32("seat act seq")?;
+                if seq == 0 {
+                    return Err(r.refuse_at(at, "a seat entry names act 0", "seq=0"));
+                }
+                CoordKind::Seat { agent, act, seq }
+            }
             other => return Err(r.unknown_tag("coordinator entry kind", tat, other)),
         };
         r.finish("coordinator entry")?;
@@ -1271,6 +1376,8 @@ fn read_agent(r: &mut Reader<'_>) -> Result<Vec<u8>, OmError> {
 pub const COORD_POLICY_MAGIC: &[u8; 15] = b"om-coord-policy";
 /// The coordinator policy version this build writes and reads.
 pub const COORD_POLICY_VERSION: u16 = 1;
+/// Packet EDGE-4: the policy with the seat on.
+pub const COORD_POLICY_SEAT_VERSION: u16 = 2;
 /// Card section 3.1 defaults: the same call `k` times within the last `w`.
 pub const DEFAULT_REPEAT_WINDOW: u32 = 8;
 pub const DEFAULT_REPEAT_COUNT: u32 = 3;
@@ -1358,6 +1465,11 @@ pub enum AnswererPolicy {
     Rule,
     /// Opt-in: the coordinator's own model, by the identity its port gives.
     Model { identity: Digest32 },
+    /// Packet EDGE-4: a person on the run's seat answers. The coordinator
+    /// sends no answer of its own (past the redesign bound it still stops),
+    /// and the agent's silence rule runs until the seat's answer comes.
+    /// Only under a policy with the seat on.
+    Seat,
 }
 
 /// The coordinator's policy (packet COORD-2): the thresholds of the
@@ -1371,9 +1483,15 @@ pub enum AnswererPolicy {
 ///            failing_streak:u32 (1 ..= 16) grace_turns:u32 (1 ..= 1024)
 ///            envelope:(0x01 none | 0x02 tokens:u64 (>= 1) runs:u32 (>= 1)
 ///                      margin_permille:u32 (>= 1))
-///            answerer:(0x01 rule | 0x02 model identity:digest (not zero))
+///            answerer:(0x01 rule | 0x02 model identity:digest (not zero)
+///                      | 0x03 seat (version 2 only))
 ///            redesign_bound:u32 (>= 1)
+///            [version 2 only] seat:u8 (=1)
 /// ```
+///
+/// Version 2 (packet EDGE-4) is version 1 with the seat on: a person may
+/// nudge, order, answer and cancel through the coordinator's seat queue. A
+/// policy with the seat off encodes as version 1, byte for byte as before.
 ///
 /// `repeat_count` and `failing_streak` are at most [`MAX_EVIDENCE`], so the
 /// calls that make a signal always fit a nudge's evidence.
@@ -1389,6 +1507,8 @@ pub struct CoordinatorPolicy {
     /// The brigade's redesign total past which the rule answerer stops a
     /// proposal.
     pub redesign_bound: u32,
+    /// Packet EDGE-4: the seat is on (version 2 of the encoding).
+    pub seat: bool,
 }
 
 impl CoordinatorPolicy {
@@ -1403,6 +1523,7 @@ impl CoordinatorPolicy {
             envelope: None,
             answerer: AnswererPolicy::Rule,
             redesign_bound,
+            seat: false,
         }
     }
 
@@ -1458,6 +1579,12 @@ impl CoordinatorPolicy {
         if self.redesign_bound == 0 {
             return Err(bad("a policy's redesign bound is 0", "redesign_bound=0"));
         }
+        if matches!(self.answerer, AnswererPolicy::Seat) && !self.seat {
+            return Err(bad(
+                "a policy whose seat answers has the seat off",
+                "answerer=seat, seat=off",
+            ));
+        }
         Ok(())
     }
 
@@ -1466,7 +1593,12 @@ impl CoordinatorPolicy {
         self.check()?;
         let mut out = Vec::new();
         out.extend_from_slice(COORD_POLICY_MAGIC);
-        out.extend_from_slice(&COORD_POLICY_VERSION.to_le_bytes());
+        let version = if self.seat {
+            COORD_POLICY_SEAT_VERSION
+        } else {
+            COORD_POLICY_VERSION
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         for v in [
             self.repeat_window,
             self.repeat_count,
@@ -1490,8 +1622,12 @@ impl CoordinatorPolicy {
                 put_u8(&mut out, 0x02);
                 put_digest(&mut out, identity);
             }
+            AnswererPolicy::Seat => put_u8(&mut out, 0x03),
         }
         out.extend_from_slice(&self.redesign_bound.to_le_bytes());
+        if self.seat {
+            put_u8(&mut out, 0x01);
+        }
         Ok(out)
     }
 
@@ -1499,9 +1635,18 @@ impl CoordinatorPolicy {
     /// would not have written, naming the byte offset.
     pub fn decode(bytes: &[u8]) -> Result<CoordinatorPolicy, OmError> {
         let mut r = Reader::for_site(bytes, 0, "harness.loop.bus");
+        // Version 2 only adds the seat; any other number is refused by the
+        // header as version 1's.
+        let at_version = COORD_POLICY_MAGIC.len();
+        let seat = bytes.get(at_version..at_version + 2)
+            == Some(&COORD_POLICY_SEAT_VERSION.to_le_bytes()[..]);
         r.header(
             COORD_POLICY_MAGIC,
-            COORD_POLICY_VERSION,
+            if seat {
+                COORD_POLICY_SEAT_VERSION
+            } else {
+                COORD_POLICY_VERSION
+            },
             "coordinator policy",
         )?;
         let at = r.at();
@@ -1525,9 +1670,16 @@ impl CoordinatorPolicy {
             0x02 => AnswererPolicy::Model {
                 identity: r.digest("answerer identity")?,
             },
+            0x03 if seat => AnswererPolicy::Seat,
             other => return Err(r.unknown_tag("answerer", aat, other)),
         };
         let redesign_bound = r.u32("redesign_bound")?;
+        if seat {
+            let (sat, v) = r.tag("seat")?;
+            if v != 0x01 {
+                return Err(r.unknown_tag("seat", sat, v));
+            }
+        }
         r.finish("coordinator policy")?;
         let policy = CoordinatorPolicy {
             repeat_window,
@@ -1537,6 +1689,7 @@ impl CoordinatorPolicy {
             envelope,
             answerer,
             redesign_bound,
+            seat,
         };
         policy.check().map_err(|cause| {
             r.refuse_at(
@@ -1621,7 +1774,48 @@ mod tests {
                 verdict: Verdict::Stop(b"another agent holds this".to_vec()),
             },
             BusBody::Cancel,
+            BusBody::Nudge {
+                signal: Signal::Seat,
+                evidence: Vec::new(),
+                text: b"check the empty input first".to_vec(),
+            },
+            BusBody::Order {
+                signal: Signal::Seat,
+                nudge: d(13),
+                evidence: Vec::new(),
+            },
         ]
+    }
+
+    #[test]
+    fn a_seat_nudge_holds_no_evidence_and_a_monitor_nudge_some() {
+        let with = |signal, evidence: Vec<CallAt>| {
+            message(BusBody::Nudge {
+                signal,
+                evidence,
+                text: b"t".to_vec(),
+            })
+        };
+        let e = with(Signal::Seat, vec![CallAt { turn: 1, call: 0 }])
+            .encode()
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("count=1, min=0, max=0"), "{e}");
+        let e = with(Signal::RepeatedCall, Vec::new())
+            .encode()
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("count=0, min=1"), "{e}");
+        // A monitor nudge's bytes with its signal changed to the seat's is
+        // refused on read, at the call list.
+        let mut bytes = with(Signal::RepeatedCall, vec![CallAt { turn: 1, call: 0 }])
+            .encode()
+            .unwrap();
+        let at = bytes.iter().rposition(|b| *b == 0x11).unwrap() + 1;
+        assert_eq!(bytes[at], 0x01);
+        bytes[at] = 0x04;
+        let e = BusMessage::decode(&bytes).unwrap_err().to_string();
+        assert!(e.contains("evidence"), "{e}");
     }
 
     fn message(body: BusBody) -> BusMessage {
@@ -1662,7 +1856,7 @@ mod tests {
         let up: Vec<bool> = all_bodies().iter().map(BusBody::is_up).collect();
         assert_eq!(
             up,
-            [true, true, true, true, false, false, false, false, false, false]
+            [true, true, true, true, false, false, false, false, false, false, false, false]
         );
     }
 
@@ -1788,6 +1982,11 @@ mod tests {
                 proposal: d(6),
                 request: d(7),
                 reply: None,
+            },
+            CoordKind::Seat {
+                agent: b"a".to_vec(),
+                act: d(9),
+                seq: 1,
             },
         ];
         kinds

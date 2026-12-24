@@ -31,9 +31,11 @@
 //! With a gate configured, every route is behind one typed, recorded decision
 //! about who is asking (see [`auth`]).
 
+pub mod atom_store;
 pub mod auth;
 pub mod backend;
 pub mod d2;
+pub mod edge_log;
 pub mod engine;
 pub mod http;
 pub mod ids;
@@ -41,6 +43,7 @@ pub mod intel;
 pub mod mlx;
 pub mod reference;
 pub mod relay;
+pub mod relay_load;
 pub mod relay_report;
 mod reply;
 mod sse;

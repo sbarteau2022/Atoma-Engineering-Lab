@@ -248,8 +248,9 @@ impl Driver {
     }
 
     /// Packet WAL-1. Writes the run into `dir` as it goes (see
-    /// [`crate::journal`]): the five logs from their headers, a checkpoint
-    /// now and one after every `every` steps that ran or failed a plan, so a
+    /// [`crate::journal`]): the journal with the five log headers, a record
+    /// now and one after every `every` steps that ran or failed a plan (the
+    /// frames gained and a checkpoint, one sync), so a
     /// run that faults or is killed leaves a record that
     /// [`crate::run::verify_unclosed`] checks up to its last checkpoint.
     /// [`Driver::finish`] must then be given the same directory. Call it
@@ -783,15 +784,15 @@ impl Driver {
 
     /// Writes the run: the five logs and the manifest, into a new directory
     /// `dir`. Requires an idle, unfaulted driver. With a journal (packet
-    /// WAL-1) `dir` must be the journal's: the logs are already there, the
-    /// last frames and a checkpoint are appended, and the manifest closes
-    /// the run; the files are then the ones written without a journal, plus
-    /// the checkpoints.
+    /// WAL-1) `dir` must be the journal's: the last frames and a checkpoint
+    /// are journaled, the five logs and the manifest are written as without
+    /// a journal, and the journal is removed; the files are then the ones
+    /// written without one.
     pub fn finish(mut self, dir: &Path) -> Result<RunRecord, OmError> {
         let ms = self.cfg.ms_per_tick;
         let Some(journal) = self.pipe.journal() else {
             let logs = self.pipe.into_logs()?;
-            return write_run(logs, ms, dir);
+            return write_run(logs, ms, dir, false);
         };
         let at = journal
             .lock()
@@ -813,21 +814,11 @@ impl Driver {
         let j = journal
             .lock()
             .map_err(|_| refuse("drive.journal", "the journal's lock is poisoned", ""))?;
-        j.close(&manifest)?;
-        let lengths = j.last().map_or([0; 5], |c| c.lengths);
-        Ok(RunRecord {
-            dir: dir.to_path_buf(),
-            digest: manifest.digest(),
-            manifest,
-            bytes: [
-                lengths[0],
-                lengths[1],
-                lengths[2],
-                lengths[3],
-                lengths[4],
-                crate::run::MANIFEST_LEN as u64,
-            ],
-        })
+        j.check_close(&manifest)?;
+        let rec = write_run(logs, ms, dir, true)?;
+        let b = rec.bytes;
+        j.retire([b[0], b[1], b[2], b[3], b[4]])?;
+        Ok(rec)
     }
 
     /// The regulator's log so far, for a test that reads it mid-run.

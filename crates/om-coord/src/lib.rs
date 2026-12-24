@@ -47,6 +47,7 @@ pub mod coordinator;
 pub mod log;
 pub mod membus;
 pub mod monitor;
+pub mod seat;
 pub mod spool;
 
 pub use answer::ModelAnswerer;
@@ -58,4 +59,5 @@ pub use log::{
     read_journal, CoordLog, CoordReceipt, Journal, JournalRead, COORD_LOG_MAGIC, COORD_LOG_VERSION,
 };
 pub use membus::{MemBus, MemEndpoint};
-pub use spool::{read_tap_chain, SpoolCoordinator, SpoolEndpoint};
+pub use seat::{SeatAct, SeatKind, SEAT_ACT_MAGIC, SEAT_ACT_VERSION};
+pub use spool::{read_tap_chain, SeatWriter, SpoolCoordinator, SpoolEndpoint, SEAT_DIR};

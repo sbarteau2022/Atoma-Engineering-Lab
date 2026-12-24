@@ -91,6 +91,48 @@ pub struct Prepared {
     pub(crate) tools: Vec<Offered>,
 }
 
+/// Packet SYS-1. A recorded exchange in token space ([`TextEdge::forced_reply`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForcedReply {
+    pub prompt: Vec<TokenId>,
+    pub spans: Vec<om_ir::text::Span>,
+    pub reply: Vec<TokenId>,
+}
+
+/// The assistant message of a recorded reply as a request carries it: its
+/// role, content, reasoning and calls, and nothing else the upstream added.
+fn assistant_turn(m: &Value) -> Result<Value, OmError> {
+    let o = m
+        .as_object()
+        .ok_or_else(|| OmError::Invalid("the recorded reply message is not an object".into()))?;
+    let mut out = serde_json::Map::new();
+    out.insert("role".into(), Value::String("assistant".into()));
+    out.insert(
+        "content".into(),
+        o.get("content").cloned().unwrap_or(Value::Null),
+    );
+    if let Some(r) = o.get("reasoning_content").filter(|r| r.is_string()) {
+        out.insert("reasoning_content".into(), r.clone());
+    }
+    if let Some(calls) = o.get("tool_calls").and_then(Value::as_array) {
+        let mut kept = Vec::with_capacity(calls.len());
+        for c in calls {
+            let mut call = serde_json::Map::new();
+            for k in ["id", "type", "function"] {
+                if let Some(v) = c.get(k) {
+                    call.insert(k.into(), v.clone());
+                }
+            }
+            if let Some(Value::Object(f)) = call.get_mut("function") {
+                f.retain(|k, _| k == "name" || k == "arguments");
+            }
+            kept.push(Value::Object(call));
+        }
+        out.insert("tool_calls".into(), Value::Array(kept));
+    }
+    Ok(Value::Object(out))
+}
+
 /// Which of the two routes a body came in on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextRoute {
@@ -220,10 +262,57 @@ impl TextEdge {
                 stop_tokens: self.stop_tokens.clone(),
                 spans: Some(spans),
                 lane,
+                forced: None,
             },
             stream,
             model,
             tools,
+        })
+    }
+
+    /// Packet SYS-1 (RELAY-2): a recorded chat exchange in this server's
+    /// token space. `request` is the body the client sent; `reply` is the
+    /// assistant message the upstream answered (`choices[0].message`). The
+    /// prompt is the request rendered as [`TextEdge::prepare`] renders it
+    /// (with the generation prompt); the reply is what the conversation
+    /// rendered with the reply as its last assistant turn holds after that
+    /// prompt, so it is what a later request that keeps the conversation
+    /// holds there, and committing it token by token leaves the K/V a later
+    /// turn's prefix can reuse. A template that renders the conversation
+    /// with the reply other than as the prompt followed by more tokens (it
+    /// rewrites the turn the generation prompt opened) is refused with the
+    /// first token that differs: such an exchange cannot be forced.
+    pub fn forced_reply(&self, request: &[u8], reply: &Value) -> Result<ForcedReply, OmError> {
+        let body: ChatBody = parse(request)?;
+        let (asked, _) = body.to_request()?;
+        let prompt = self.program.render_chat(&self.template, &asked, b"")?;
+        // The request's own bytes are read again, not re-serialized: the tool
+        // list renders as the client wrote it, key order included.
+        let mut body: ChatBody = parse(request)?;
+        let turn: WireMessage = serde_json::from_value(assistant_turn(reply)?).map_err(|e| {
+            OmError::Invalid(format!("the recorded reply is not a chat message: {e}"))
+        })?;
+        body.messages.push(turn);
+        let (mut answered, _) = body.to_request()?;
+        answered.add_generation_prompt = false;
+        let full = self.program.render_chat(&self.template, &answered, b"")?;
+        let n = prompt.ids.len();
+        if full.ids.len() <= n || full.ids[..n] != prompt.ids[..] {
+            let at = full
+                .ids
+                .iter()
+                .zip(&prompt.ids)
+                .position(|(a, b)| a != b)
+                .unwrap_or(n.min(full.ids.len()));
+            return Err(OmError::Refused(format!(
+                "server.relay_load: the template does not render the reply after the prompt; this exchange cannot be forced (prompt_tokens={n}, rendered_tokens={}, first_difference={at})",
+                full.ids.len()
+            )));
+        }
+        Ok(ForcedReply {
+            prompt: prompt.ids,
+            spans: prompt.spans,
+            reply: full.ids[n..].to_vec(),
         })
     }
 

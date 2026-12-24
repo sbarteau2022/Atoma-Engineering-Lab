@@ -62,6 +62,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
 use om_engine_ir::substrate::Substrate;
+use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
 use serde::Deserialize;
 use std::convert::Infallible;
@@ -421,6 +422,8 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     engine["identity"] = r.identity.clone().into();
     engine["activation_digest"] = r.activation.clone().into();
     engine["run_dir"] = r.run_dir.clone().into();
+    // Packet SEAL: the run record's id, also sent as `x-om-record`.
+    engine["record"] = r.record.map(|d| d.to_string()).into();
     engine["pages"] = r.pages.into();
     engine["page_tokens"] = r.page_tokens.into();
     engine["max_running"] = r.max_running.into();
@@ -536,6 +539,7 @@ async fn text_route(
         Ok(b) => b,
         Err(resp) => return resp,
     };
+    let body = crate::edge_log::body_digest(&bytes);
     let Some(edge) = cfg.text.as_ref() else {
         return error_response(&OmError::hole(HoleId::Tokenizer01));
     };
@@ -551,9 +555,9 @@ async fn text_route(
             "prompt_tokens": prompt_tokens,
             "text_reply": REFERENCE_TEXT_REPLY,
         });
-        return run(state, prepared.request, prepared.stream, Some(extra)).await;
+        return run(state, prepared.request, prepared.stream, Some(extra), body).await;
     }
-    run_text(state, edge.clone(), prepared).await
+    run_text(state, edge.clone(), prepared, body).await
 }
 
 /// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
@@ -618,7 +622,7 @@ async fn relay_route(
             &fault.message(),
         ),
     };
-    with_request_id(resp, relayed.seq)
+    with_edge_id(resp, relayed.seq)
 }
 
 fn relay_failure(status: StatusCode, code: &str, message: &str) -> Response<Body> {
@@ -642,7 +646,12 @@ fn unix_seconds() -> u64 {
 
 /// Sends a text request's ids to the engine and answers with text: one JSON
 /// reply, or a stream of chunks.
-async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Response<Body> {
+async fn run_text(
+    state: &State,
+    edge: Arc<TextEdge>,
+    prepared: Prepared,
+    body: Digest32,
+) -> Response<Body> {
     let cfg = &state.cfg;
     let Prepared {
         route,
@@ -657,9 +666,18 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
         request.stop_tokens.clone(),
         request.max_new_tokens,
     );
-    let (id, mut events) = match state.engine.try_submit(request, cfg.event_buffer) {
-        Ok(x) => x,
-        Err(e) => return fail(state, &e),
+    let (edge_id, mut events, ticket) =
+        match state
+            .engine
+            .try_submit_body(request, cfg.event_buffer, body)
+        {
+            Ok(x) => x,
+            Err(e) => return fail(state, &e),
+        };
+    let id = Ids {
+        edge: edge_id,
+        ticket,
+        record: state.engine.backend_info().and_then(|i| i.record),
     };
     // As in `run`: the status line waits for the engine's first answer, so a
     // refused request gets its real status.
@@ -668,11 +686,11 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
         .await
         .unwrap_or(Event::Error(OmError::EngineGone));
     if let Some(f) = Failure::of_event(&first) {
-        return with_request_id(f.response(false), id);
+        return with_request_id(f.response(false), &id);
     }
     let shape = Shape {
         route,
-        id,
+        id: id.edge,
         created: unix_seconds(),
         model: edge
             .model_name()
@@ -686,7 +704,7 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
         let h = resp.headers_mut();
         h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
         h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        return with_request_id(resp, id);
+        return with_request_id(resp, &id);
     }
     let mut writer = writer;
     let mut text = String::new();
@@ -715,13 +733,13 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
             } => match writer.end(reason, prefix_hit_tokens) {
                 Ok(end) => {
                     let body = shape.collected(&text, &end, &tools);
-                    return with_request_id(json(StatusCode::OK, body.to_string()), id);
+                    return with_request_id(json(StatusCode::OK, body.to_string()), &id);
                 }
                 Err(fault) => fault.failure(),
             },
             failure => Failure::of_event(&failure).expect("Token and Done are handled above"),
         };
-        return with_request_id(failure.response(false), id);
+        return with_request_id(failure.response(false), &id);
     }
 }
 
@@ -731,6 +749,7 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
         Ok(b) => b,
         Err(resp) => return resp,
     };
+    let digest = crate::edge_log::body_digest(&bytes);
     let body: GenerateBody = match serde_json::from_slice(&bytes) {
         Ok(b) => b,
         Err(e) => {
@@ -773,8 +792,9 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
         stop_tokens: body.stop_tokens,
         spans: None,
         lane,
+        forced: None,
     };
-    run(state, request, stream, None).await
+    run(state, request, stream, None, digest).await
 }
 
 /// Sends `request` to the engine and answers with what comes back: the
@@ -785,12 +805,22 @@ async fn run(
     request: GenerateRequest,
     stream: bool,
     extra: Option<serde_json::Value>,
+    body: Digest32,
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let reference = state.engine.is_reference();
-    let (id, mut events) = match state.engine.try_submit(request, cfg.event_buffer) {
-        Ok(x) => x,
-        Err(e) => return fail(state, &e),
+    let (edge_id, mut events, ticket) =
+        match state
+            .engine
+            .try_submit_body(request, cfg.event_buffer, body)
+        {
+            Ok(x) => x,
+            Err(e) => return fail(state, &e),
+        };
+    let id = Ids {
+        edge: edge_id,
+        ticket,
+        record: state.engine.backend_info().and_then(|i| i.record),
     };
     // Hold the status line until the engine has answered once, so a request
     // the engine refuses gets a real error status instead of a 200 stream
@@ -801,14 +831,14 @@ async fn run(
         .await
         .unwrap_or(Event::Error(OmError::EngineGone));
     if let Some(f) = Failure::of_event(&first) {
-        return with_request_id(f.response(reference), id);
+        return with_request_id(f.response(reference), &id);
     }
     if stream {
         let mut resp = Response::new(SseBody::new(first, events, reference).boxed());
         let h = resp.headers_mut();
         h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
         h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        return with_request_id(resp, id);
+        return with_request_id(resp, &id);
     }
     let mut tokens: Vec<u32> = Vec::new();
     let mut next = Some(first);
@@ -827,7 +857,7 @@ async fn run(
                 prefix_hit_tokens,
             } => {
                 let mut body = serde_json::json!({
-                    "id": id,
+                    "id": id.edge,
                     "tokens": tokens,
                     "reason": reason.as_str(),
                     "prefix_hit_tokens": prefix_hit_tokens,
@@ -840,17 +870,44 @@ async fn run(
                 if reference {
                     body["engine"] = reference_label_json();
                 }
-                return with_request_id(json(StatusCode::OK, body.to_string()), id);
+                return with_request_id(json(StatusCode::OK, body.to_string()), &id);
             }
             failure => {
                 let f = Failure::of_event(&failure).expect("Token and Done are handled above");
-                return with_request_id(f.response(reference), id);
+                return with_request_id(f.response(reference), &id);
             }
         }
     }
 }
 
-fn with_request_id(mut resp: Response<Body>, id: u64) -> Response<Body> {
+/// The numbers a reply of a request that reached the engine carries.
+struct Ids {
+    /// The edge's number (`x-om-request-id`).
+    edge: u64,
+    /// The driver's ticket, set once the driver admitted the request.
+    ticket: crate::engine::Ticket,
+    /// The run record's id ([`crate::edge_log`]).
+    record: Option<Digest32>,
+}
+
+/// `x-om-request-id`, and for a request the driver admitted `x-om-ticket`
+/// and `x-om-record` (packet SEAL): what a client keeps to find the steps
+/// that served it.
+fn with_request_id(mut resp: Response<Body>, id: &Ids) -> Response<Body> {
+    let h = resp.headers_mut();
+    h.insert("x-om-request-id", HeaderValue::from(id.edge));
+    if let Some(ticket) = id.ticket.get() {
+        h.insert("x-om-ticket", HeaderValue::from(*ticket));
+        if let Some(record) = id.record {
+            if let Ok(v) = HeaderValue::from_str(&record.to_string()) {
+                h.insert("x-om-record", v);
+            }
+        }
+    }
+    resp
+}
+
+fn with_edge_id(mut resp: Response<Body>, id: u64) -> Response<Body> {
     resp.headers_mut()
         .insert("x-om-request-id", HeaderValue::from(id));
     resp
@@ -1063,6 +1120,7 @@ mod tests {
             ingress: 4,
             faults,
             liveness: Default::default(),
+            record: None,
         };
         let j = backend_json(&info);
         assert_eq!(j["prefix"], "dag");

@@ -35,8 +35,8 @@
 //! Provenance: written in this repository, packet CODE-2, 2026-12-19.
 
 use crate::common::{facts_of, link_repo, listed_files, root};
+use om_code::code_graph::SymbolKind;
 use om_code::seams::{enum_seams, find_symbols, SeamClass};
-use om_harness::ir::code_graph::SymbolKind;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
