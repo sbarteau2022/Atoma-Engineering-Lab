@@ -451,6 +451,12 @@ fn circ_export_writes_the_served_text_atoms_and_drops_a_withdrawn_run() {
     let (out, said) = export("first");
     let said = said.unwrap();
     assert_eq!(said[0], "exported 3");
+    // What past runs said is this account's own: both folders are 0700.
+    for own in [&dir, &out] {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(own).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", own.display());
+    }
     let manifest = std::fs::read_to_string(out.join("atoms.txt")).unwrap();
     assert_eq!(
         said[1],

@@ -115,7 +115,7 @@ impl Mind {
     /// Opens the mind. See the module docs for the order of steps.
     pub fn open(cfg: &MindConfig) -> Result<(Mind, OpenReport), OmError> {
         let store_dir = cfg.dir.join("store");
-        std::fs::create_dir_all(&cfg.dir).map_err(|e| {
+        crate::own_dir(true).create(&cfg.dir).map_err(|e| {
             OmError::Refused(format!("om-mind open: {e} (dir={})", cfg.dir.display()))
         })?;
         let local = Store::open(&format!("surrealkv://{}", store_dir.display()))?;

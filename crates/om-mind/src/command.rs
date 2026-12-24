@@ -315,7 +315,7 @@ fn export(m: &crate::Mind, out: &std::path::Path) -> Result<Vec<String>, String>
         .collect();
     atoms.sort_by_key(|x| x.0 .0);
     std::fs::create_dir_all(out.parent().unwrap_or(std::path::Path::new(".")))
-        .and_then(|()| std::fs::create_dir(out))
+        .and_then(|()| crate::own_dir(false).create(out))
         .map_err(|e| format!("--out must be a new directory: {e} (dir={})", out.display()))?;
     let mut manifest = String::new();
     for (id, a) in &atoms {
