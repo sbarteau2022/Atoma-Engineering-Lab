@@ -419,6 +419,9 @@ struct Diag {
     failures: u64,                      // wrong draft tokens with three tokens of context
     repeat_failures: u64, // of those, the same context and wrong token as an earlier one
     failed: std::collections::HashSet<[u32; 4]>,
+    /// Failures at a position, with a wrong token, that failed so before in this run.
+    exact_repeats: u64,
+    failed_at: std::collections::HashSet<(u8, usize, usize, u32)>,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Pick {
@@ -449,12 +452,17 @@ struct Minter {
     rebuilds: usize,
     rule: Rule,
     ledger: Option<std::cell::RefCell<Ledger>>,
+    /// After this many replies everything minted is taken in at once (0: never).
+    flush_at: usize,
+    done: usize,
 }
 impl Minter {
     fn new(mode: Mint, home: &[Vec<u32>]) -> Minter {
         Minter {
             rule: Rule::Freq,
             ledger: None,
+            flush_at: 0,
+            done: 0,
             mode,
             streams: home.to_vec(),
             store: Store::build(CARD_PARAMS, home).expect("store"),
@@ -471,7 +479,8 @@ impl Minter {
         self.minted_spans += 1;
     }
     fn settle(&mut self) {
-        if self.pending >= MINT_BATCH {
+        self.done += 1;
+        if self.pending >= MINT_BATCH || (self.pending > 0 && self.done == self.flush_at) {
             self.store = Store::build(CARD_PARAMS, &self.streams).expect("store");
             self.pending = 0;
             self.rebuilds += 1;
@@ -673,6 +682,9 @@ fn regulator_run_mint(
                         d.failures += 1;
                         if !d.failed.insert([text[q - 3], text[q - 2], text[q - 1], w]) {
                             d.repeat_failures += 1;
+                        }
+                        if !d.failed_at.insert((r.key, r.file, q, w)) {
+                            d.exact_repeats += 1;
                         }
                     }
                 }
@@ -1283,6 +1295,7 @@ fn main() -> ExitCode {
                     Some(mode) => {
                         let mut minter = Minter::new(mode, home);
                         minter.rule = rule;
+                        minter.flush_at = n;
                         minter.ledger = ledger.then(Default::default);
                         let m = std::cell::RefCell::new(minter);
                         let r = regulator_run_mint(
@@ -1310,6 +1323,10 @@ fn main() -> ExitCode {
                 let arms = [
                     ("W0", run(None, Rule::Freq, false, wh, Pick::Regulator)),
                     ("V0", run(None, Rule::Freq, false, sel, v)),
+                    (
+                        "WA",
+                        run(Some(Mint::All), Rule::Freq, false, wh, Pick::Regulator),
+                    ),
                     ("VA", run(Some(Mint::All), Rule::Freq, false, sel, v)),
                     ("VM", run(Some(Mint::Misses), Rule::Freq, false, sel, v)),
                     ("VAT", run(Some(Mint::All), Rule::Torus, false, sel, v)),
@@ -1363,29 +1380,32 @@ fn main() -> ExitCode {
                 };
                 for (x, y) in [
                     ("VA", "V0"),
-                    ("VM", "V0"),
+                    ("WA", "W0"),
                     ("VM", "VA"),
-                    ("VAT", "VA"),
                     ("VAL", "VA"),
+                    ("VAT", "VA"),
                     ("VML", "VM"),
-                    ("VML", "VA"),
                     ("WML", "VML"),
-                    ("WML", "W0"),
                 ] {
                     let (a, bb) = (cost(x), cost(y));
-                    let (p, lo, hi) = change(&a[..n], &bb[..n]);
+                    for (part, lo_i, hi_i) in
+                        [("pass1", 0, n), ("late", half, n), ("pass2", n, 2 * n)]
+                    {
+                        let (p, lo, hi) = change(&a[lo_i..hi_i], &bb[lo_i..hi_i]);
+                        println!(
+                            "  MINT {part} {x} vs {y} {:+.2}% [{:+.2}%, {:+.2}%]",
+                            p * 100.0,
+                            lo * 100.0,
+                            hi * 100.0
+                        );
+                    }
+                }
+                for (arm, (r, _)) in &arms {
+                    let (f1, _) = r.fails[n - 1];
                     println!(
-                        "  MINT pass1 {x} vs {y} {:+.2}% [{:+.2}%, {:+.2}%]",
-                        p * 100.0,
-                        lo * 100.0,
-                        hi * 100.0
-                    );
-                    let (p, lo, hi) = change(&a[n..], &bb[n..]);
-                    println!(
-                        "  MINT pass2 {x} vs {y} {:+.2}% [{:+.2}%, {:+.2}%]",
-                        p * 100.0,
-                        lo * 100.0,
-                        hi * 100.0
+                        "  MINT failures {arm} pass1 {f1} pass2 {} exact {}",
+                        r.diag.failures - f1,
+                        r.diag.exact_repeats
                     );
                 }
                 println!(
