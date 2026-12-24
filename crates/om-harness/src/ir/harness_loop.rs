@@ -408,6 +408,11 @@ pub const LOOP_PLAN_VERSION_TYPED_CALLS: u16 = 20;
 /// (`typed:(0x01 untyped | 0x02 typed)` after the coordination byte). Only
 /// a chain of a version 21 plan holds a [`EntryKind::Sealed`] entry.
 pub const LOOP_PLAN_VERSION_SEALED: u16 = 21;
+/// The loop plan encoding version of a governed plan ([`RunPolicy::governed`],
+/// packet GOV): version 21's layout with the seal as an option
+/// (`sealed:(0x01 no | 0x02 yes)` after the typed byte). Only a chain of a
+/// version 22 plan holds a [`EntryKind::Governed`] entry.
+pub const LOOP_PLAN_VERSION_GOVERNED: u16 = 22;
 /// The session end byte of a version 19 plan that declares a finish tool.
 const SESSION_END_FINISH: u8 = 0x01;
 /// The model end byte of a version 19 plan that does not read the run
@@ -1738,6 +1743,10 @@ pub struct RunPolicy {
     /// which server record and driver ticket served it, as the port reports
     /// them ([`EntryKind::Sealed`]), with or without hooks.
     pub sealed: bool,
+    /// Packet GOV (plan version 22): at each loop decision point
+    /// ([`LoopPoint`]) the regulator port gives a shadow verdict, recorded
+    /// as [`EntryKind::Governed`]; the plan's default always runs.
+    pub governed: bool,
     /// Read the run control after each model attempt and after each tool
     /// returns, and record the server's request id when the model port has
     /// one ([`InputPoint::AfterModel`], [`InputPoint::AfterTool`],
@@ -1791,6 +1800,7 @@ impl RunPolicy {
     pub fn is_empty(&self) -> bool {
         !self.typed_calls
             && !self.sealed
+            && !self.governed
             && !self.hooks
             && self.phases.is_none()
             && self.attempts.is_none()
@@ -1923,6 +1933,7 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.governed => LOOP_PLAN_VERSION_GOVERNED,
             _ if p.policy.sealed => LOOP_PLAN_VERSION_SEALED,
             _ if p.policy.typed_calls => LOOP_PLAN_VERSION_TYPED_CALLS,
             _ if p.policy.coord.is_some() => LOOP_PLAN_VERSION_COORD,
@@ -2034,8 +2045,11 @@ impl LoopPlan {
             if version >= LOOP_PLAN_VERSION_TYPED_CALLS {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.coord.is_some()));
             }
-            if version == LOOP_PLAN_VERSION_SEALED {
+            if version >= LOOP_PLAN_VERSION_SEALED {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.typed_calls));
+            }
+            if version == LOOP_PLAN_VERSION_GOVERNED {
+                put_u8(&mut out, 0x01 + u8::from(p.policy.sealed));
             }
             if let Some(coord) = &p.policy.coord {
                 put_coord(&mut out, coord);
@@ -2291,7 +2305,10 @@ impl LoopPlan {
         let mut policy = RunPolicy::default();
         let (archive, verifier) = match version {
             LOOP_PLAN_VERSION_TYPED => read_typed_tail(&mut r, &mut policy)?,
-            LOOP_PLAN_VERSION_COORD | LOOP_PLAN_VERSION_TYPED_CALLS | LOOP_PLAN_VERSION_SEALED => {
+            LOOP_PLAN_VERSION_COORD
+            | LOOP_PLAN_VERSION_TYPED_CALLS
+            | LOOP_PLAN_VERSION_SEALED
+            | LOOP_PLAN_VERSION_GOVERNED => {
                 // Packet COORD-1: version 18's layout with the session end
                 // and the model end each as written, then the coordination
                 // policy. The version is the coordination policy. Packet
@@ -2373,13 +2390,24 @@ impl LoopPlan {
                         other => return Err(r.unknown_tag("plan coordination", at, other)),
                     }
                 };
-                if version == LOOP_PLAN_VERSION_SEALED {
+                if version >= LOOP_PLAN_VERSION_SEALED {
                     policy.sealed = true;
                     let (at, tag) = r.tag("plan typed calls")?;
                     policy.typed_calls = match tag {
                         0x01 => false,
                         0x02 => true,
                         other => return Err(r.unknown_tag("plan typed calls", at, other)),
+                    };
+                }
+                if version == LOOP_PLAN_VERSION_GOVERNED {
+                    // Packet GOV: version 21's layout with the seal as an
+                    // option; the version is the governed flag.
+                    policy.governed = true;
+                    let (at, tag) = r.tag("plan sealed")?;
+                    policy.sealed = match tag {
+                        0x01 => false,
+                        0x02 => true,
+                        other => return Err(r.unknown_tag("plan sealed", at, other)),
                     };
                 }
                 if coord {
@@ -3277,6 +3305,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
     Ok(RunPolicy {
         typed_calls: false,
         sealed: false,
+        governed: false,
         hooks,
         phases,
         attempts,
@@ -3329,12 +3358,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_COORD
         && found != LOOP_PLAN_VERSION_TYPED_CALLS
         && found != LOOP_PLAN_VERSION_SEALED
+        && found != LOOP_PLAN_VERSION_GOVERNED
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED}"
             ),
         ));
     }
@@ -7050,6 +7080,26 @@ pub struct SummaryRecord {
     pub digest: Digest32,
 }
 
+/// A decision point of the agent loop that a governed plan (packet GOV)
+/// shows the regulator. The value of an option is the plan's own number:
+/// 0 continue or 1 reset; the count of recalled entries kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LoopPoint {
+    /// Reset the context window now, or continue (`--reset-trigger-permille`).
+    Reset,
+    /// How many of the recalled entries to keep (`--memory-recall-k`).
+    Recall,
+}
+
+impl LoopPoint {
+    pub fn tag(self) -> u8 {
+        match self {
+            LoopPoint::Reset => 0x01,
+            LoopPoint::Recall => 0x02,
+        }
+    }
+}
+
 /// Where in a turn a clock reading was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputPoint {
@@ -7403,6 +7453,24 @@ pub enum EntryKind {
         attempt: u32,
         request_id: Option<u64>,
         at: Option<(Digest32, u64)>,
+    },
+    /// The regulator's shadow verdict at one loop decision point of a
+    /// governed plan (packet GOV, version 22). `default` is what the plan
+    /// does, and runs; `proposed` what the regulator would have chosen;
+    /// `receipt` the digest of the regulator's Decide receipt, which the
+    /// regulator log holds. Never part of a request, a reset report or a
+    /// recall: the worker does not see it.
+    ///
+    /// ```text
+    /// 0x12 turn:u32 (>= 1) point:(0x01 reset | 0x02 recall)
+    ///      default:u16 proposed:u16 receipt:digest (not zero)
+    /// ```
+    Governed {
+        turn: u32,
+        point: LoopPoint,
+        default: u16,
+        proposed: u16,
+        receipt: Digest32,
     },
     /// One reset of the context window (packet CTX-1b). Minted at the start
     /// of turn `turn`, after its `TurnStart` reading and before its request
@@ -8711,6 +8779,20 @@ impl LoopEntryBody {
                     }
                 }
             }
+            EntryKind::Governed {
+                turn,
+                point,
+                default,
+                proposed,
+                receipt,
+            } => {
+                put_u8(&mut out, 0x12);
+                out.extend_from_slice(&turn.to_le_bytes());
+                put_u8(&mut out, point.tag());
+                out.extend_from_slice(&default.to_le_bytes());
+                out.extend_from_slice(&proposed.to_le_bytes());
+                put_digest(&mut out, receipt);
+            }
             EntryKind::Reset(b) => {
                 put_u8(&mut out, 0x09);
                 out.extend_from_slice(&b.turn.to_le_bytes());
@@ -9070,6 +9152,29 @@ impl LoopEntryBody {
                     attempt,
                     request_id,
                     at,
+                }
+            }
+            0x12 => {
+                let turn = nonzero_u32(&mut r, "turn", "a governed point names turn 0")?;
+                let (at, tag) = r.tag("governed point")?;
+                let point = match tag {
+                    0x01 => LoopPoint::Reset,
+                    0x02 => LoopPoint::Recall,
+                    other => return Err(r.unknown_tag("governed point", at, other)),
+                };
+                let default = r.u16("governed default")?;
+                let proposed = r.u16("governed proposal")?;
+                let receipt = read_nonzero_digest(
+                    &mut r,
+                    "governed receipt",
+                    "a governed point names receipt zero",
+                )?;
+                EntryKind::Governed {
+                    turn,
+                    point,
+                    default,
+                    proposed,
+                    receipt,
                 }
             }
             0x09 => EntryKind::Reset(read_reset_body(&mut r)?),
@@ -11895,6 +12000,7 @@ mod tests {
         p.policy = RunPolicy {
             typed_calls: false,
             sealed: false,
+            governed: false,
             hooks: true,
             phases: Some(PhasePolicy {
                 build_tools: vec![b"plain".to_vec(), b"run".to_vec()],

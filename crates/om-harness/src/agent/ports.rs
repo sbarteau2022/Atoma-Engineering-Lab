@@ -23,7 +23,8 @@ use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
 use crate::ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
 use crate::ir::harness_loop::{
-    LibraryAnswer, LibraryFault, MemoryAnswer, ModelFailureKind, ModelReply, ModelRequest,
+    LibraryAnswer, LibraryFault, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply,
+    ModelRequest,
 };
 use om_ir::OmError;
 
@@ -192,6 +193,40 @@ pub trait MemoryPort {
     fn recall(&mut self, query: &[u8], k: u32) -> Result<MemoryAnswer, OmError>;
 }
 
+/// One option the loop shows the regulator at a loop point (packet GOV):
+/// the plan's own value (0 continue or 1 reset; a count of recalled entries
+/// kept) and what it costs in tokens, from what the run measured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopOption {
+    pub value: u16,
+    pub tokens: u64,
+}
+
+/// The regulator's shadow verdict at a loop point (packet GOV): the value it
+/// would have chosen, one of the options', and the digest of its Decide
+/// receipt (never zero).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopVerdict {
+    pub proposed: u16,
+    pub receipt: Digest32,
+}
+
+/// The regulator a governed plan (packet GOV, plan version 22) shows its
+/// loop decision points to. Shadow only: the plan's default always runs,
+/// the verdict is recorded as an `EntryKind::Governed` entry and never
+/// reaches a request, a reset report or a recall. A port error ends the run
+/// (fail loud): a governed run without its verdicts is not the run the plan
+/// asked for.
+pub trait RegulatorPort {
+    fn decide(
+        &mut self,
+        point: LoopPoint,
+        turn: u32,
+        default: u16,
+        options: &[LoopOption],
+    ) -> Result<LoopVerdict, OmError>;
+}
+
 /// A library query that gave no usable answer (packet LIB-PORT): the closed
 /// kind the chain records, and the port's words for it, which the loop
 /// keeps in `LoopRun::faults` (the text is not in the chain). The words
@@ -329,6 +364,9 @@ pub struct LoopPorts<'a> {
     /// The coordinator's bus, for a plan with a coordination policy (packet
     /// COORD-1). Asked at the recorded read points only.
     pub bus: Option<&'a mut dyn BusPort>,
+    /// The regulator, for a governed plan (packet GOV). Required by one,
+    /// refused beside any other.
+    pub regulator: Option<&'a mut dyn RegulatorPort>,
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.

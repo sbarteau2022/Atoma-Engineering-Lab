@@ -675,6 +675,9 @@ impl<'a> Builder<'a> {
                     &[("plan", *p), ("model", *m)],
                 ),
                 EntryKind::Input { .. } | EntryKind::Served { .. } | EntryKind::Sealed { .. } => {}
+                // Packet GOV: a shadow verdict changed nothing the run did;
+                // its receipt is read from the regulator's own log.
+                EntryKind::Governed { .. } => {}
                 EntryKind::Attempt(a) => {
                     let input = self.input_at(a.turn, InputPoint::AfterTool(a.call));
                     let (choice, result) = match a.result {

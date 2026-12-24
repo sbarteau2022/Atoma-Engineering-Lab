@@ -131,6 +131,7 @@ fn record_policy(
         workspace: None,
         turns: None,
         bus: None,
+        regulator: None,
     };
     let run = run_loop_ports(&plan, &mut model, &mut tools, &mut clock, &mut store, ports)
         .unwrap_or_else(|abort| panic!("the loop could not finish: {}", abort.error));

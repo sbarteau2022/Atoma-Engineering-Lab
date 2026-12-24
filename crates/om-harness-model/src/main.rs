@@ -23,7 +23,7 @@
 //!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
-//!                [--hooks] [--seal] [--build-tool NAME...] [--stall-limit N]
+//!                [--hooks] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
@@ -157,6 +157,13 @@
 //!   (absent otherwise, and recorded as absent). `om-seal` joins these to
 //!   the server's run record. With `--hooks` the entry follows the reading
 //!   after the attempt; it replaces the request id `--hooks` alone records.
+//! - `--governed` (packet GOV): the plan is version 22 and, at each loop
+//!   decision point the plan has (reset or continue, under `--reset-*`; the
+//!   recall count, under a memory), the Shadow regulator of
+//!   `om_harness_model::regulate` decides and writes its receipt to
+//!   `regulator.log` in the run folder. The plan's default always runs; the
+//!   verdict is a `Governed` entry no request shows. run.txt says how many
+//!   verdicts the regulator log holds and replays (`governed:`).
 //! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
 //!   offers `note_research` (finding, question, source) and
 //!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
@@ -754,6 +761,7 @@ struct Args {
     campaign: Option<String>,
     hooks: bool,
     seal: bool,
+    governed: bool,
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
@@ -959,7 +967,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1046,6 +1054,7 @@ fn parse_args() -> Result<Args, String> {
     let mut campaign = None;
     let mut hooks = false;
     let mut seal = false;
+    let mut governed = false;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
     let mut pre_typed_calls = false;
@@ -1205,6 +1214,7 @@ fn parse_args() -> Result<Args, String> {
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
             "--seal" => seal = true,
+            "--governed" => governed = true,
             "--legacy-history" => legacy_history = true,
             "--pre-live-plan" => pre_live_plan = true,
             "--pre-typed-calls" => pre_typed_calls = true,
@@ -1714,6 +1724,7 @@ fn parse_args() -> Result<Args, String> {
         campaign,
         hooks,
         seal,
+        governed,
         build_tools,
         stall_limit,
         memory,
@@ -2447,6 +2458,7 @@ fn plan_for(
     let policy = RunPolicy {
         typed_calls: args.typed_calls,
         sealed: args.seal,
+        governed: args.governed,
         library,
         hooks: args.hooks,
         phases,
@@ -3313,7 +3325,16 @@ fn run(args: Args) -> Result<(), String> {
         Some(g) => Box::new(TestCommandVerifier { gate: g.clone() }),
         None => Box::new(EngineeringVerifier),
     };
+    let mut regulator = if args.governed {
+        Some(
+            om_harness_model::regulate::ShadowRegulator::create(&out)
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
     let ran = if memory.is_some()
+        || regulator.is_some()
         || workspace.is_some()
         || turn_port.is_some()
         || library.is_some()
@@ -3331,6 +3352,7 @@ fn run(args: Args) -> Result<(), String> {
             turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
             library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
             bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
+            regulator: regulator.as_mut().map(|r| r as _),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
@@ -3457,6 +3479,19 @@ fn run(args: Args) -> Result<(), String> {
         text.push_str(&format!("lane: {}\n", lane_text(&lane)));
     }
     text.push_str(&format!("{replay_text}\n"));
+    if args.governed {
+        // Packet GOV-6: the regulator log against the loop log.
+        let kinds: Vec<_> = run.log.entries().iter().map(|e| &e.body().kind).collect();
+        text.push_str(
+            &match om_harness_model::regulate::verify_governed(&out, &kinds) {
+                Ok(c) => format!(
+                    "governed: {} verdicts, {} would have moved, regulator log replays\n",
+                    c.verdicts, c.moved
+                ),
+                Err(e) => format!("governed: refused: {e}\n"),
+            },
+        );
+    }
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));

@@ -3676,6 +3676,7 @@ dependencies = [
  "om-memory",
  "om-mind",
  "om-prereg",
+ "om-regulator",
  "om-seal",
  "om-server",
  "om-telemetry",

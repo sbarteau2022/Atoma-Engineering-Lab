@@ -291,11 +291,11 @@ use crate::ir::harness_loop::bus::{
 use crate::ir::harness_loop::{
     decode_note, decode_span, encode_note, note_fields, ArgFault, ArgValue, AttemptFault, CallArgs,
     CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition, EntryKind, GateResult,
-    GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, MemoryAnswer,
-    MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, OnSilence,
-    ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause, SummaryLabel, TokenCeiling,
-    ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext, MAX_SYMBOL_READ_BYTES,
-    REPORT_BYTES_PER_TOKEN,
+    GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, LoopPoint,
+    MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
+    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause, SummaryLabel,
+    TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
+    MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::OmError;
@@ -2343,6 +2343,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         | EntryKind::Attempt(_)
         | EntryKind::Served { .. }
         | EntryKind::Sealed { .. }
+        | EntryKind::Governed { .. }
         | EntryKind::Reset(_)
         | EntryKind::Handed(_)
         | EntryKind::UserTurn(_)
@@ -2514,6 +2515,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 | EntryKind::Attempt(_)
                 | EntryKind::Served { .. }
                 | EntryKind::Sealed { .. }
+                | EntryKind::Governed { .. }
                 | EntryKind::Reset(_)
                 | EntryKind::UserTurn(_)
                 | EntryKind::TextYield(_)
@@ -2854,6 +2856,30 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                     request_id: *request_id,
                     at,
                 });
+            }
+            EntryKind::Governed {
+                turn,
+                point,
+                default,
+                proposed,
+                ..
+            } => {
+                // Packet GOV: only a version 22 plan mints one; a reset point
+                // only under a reset policy, a recall point only under a
+                // memory; values within the point's range.
+                let fits = match point {
+                    LoopPoint::Reset => policy.reset.is_some() && *default <= 1 && *proposed <= 1,
+                    LoopPoint::Recall => policy.memory.is_some(),
+                };
+                if !parts.policy.governed || !fits {
+                    return Err(refuse(
+                        "a governed point under a plan that is not governed, or that the plan's policy cannot have",
+                        format!(
+                            "entry={}, turn={turn}, point={point:?}, default={default}, proposed={proposed}",
+                            at.seq
+                        ),
+                    ));
+                }
             }
             EntryKind::Sealed { turn, attempt, .. } => {
                 // Packet SEAL: only a version 21 plan mints one, after its

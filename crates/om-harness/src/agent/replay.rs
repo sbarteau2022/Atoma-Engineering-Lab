@@ -56,8 +56,9 @@ use super::code::{
 };
 use super::log::{LoopLog, LoopReceipt};
 use super::ports::{
-    BusPort, Dispatched, LibraryError, LibraryPort, LoopPorts, MemoryPort, ModelError, ModelPort,
-    Reading, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
+    BusPort, Dispatched, LibraryError, LibraryPort, LoopOption, LoopPorts, LoopVerdict, MemoryPort,
+    ModelError, ModelPort, Reading, RegulatorPort, RunControl, ToolPort, TurnAnswer, TurnPort,
+    VerifierPort, VerifyAnswer,
 };
 use super::run::{refuse, run_loop_ports, LoopRun};
 use super::workspace::{ListFault, Listing, WorkspaceFault, WorkspacePort};
@@ -66,8 +67,8 @@ use crate::executor::{CallLimits, Execution};
 use crate::ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
 use crate::ir::harness_loop::{
     CallRefusal, CodeFault, Disposition, EntryKind, Exclusion, InputPoint, LibraryAnswer,
-    LibraryFault, MemoryAnswer, ModelFailureKind, ModelReply, PathFault, ResetMemory, TurnFrom,
-    TurnSource, YieldNext,
+    LibraryFault, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply, PathFault, ResetMemory,
+    TurnFrom, TurnSource, YieldNext,
 };
 use crate::store::DeliverableStore;
 use om_ir::OmError;
@@ -246,6 +247,37 @@ impl VerifierPort for RecordedVerifier {
                     "the loop asked the verifier more often than the log records".to_string()
                 });
                 Ok(VerifyAnswer::Fail(b"no recorded verifier answer".to_vec()))
+            }
+        }
+    }
+}
+
+/// The regulator in replay (packet GOV): each verdict the log records, in
+/// order, given back at the same point with the same default. The
+/// regulator's own log replays apart (om-regulator `replay`), and its head
+/// binds the receipts these entries name.
+struct RecordedRegulator {
+    verdicts: VecDeque<(u32, LoopPoint, u16, LoopVerdict)>,
+    fault: Option<String>,
+}
+
+impl RegulatorPort for RecordedRegulator {
+    fn decide(
+        &mut self,
+        point: LoopPoint,
+        turn: u32,
+        default: u16,
+        _options: &[LoopOption],
+    ) -> Result<LoopVerdict, OmError> {
+        match self.verdicts.pop_front() {
+            Some((t, p, d, verdict)) if (t, p, d) == (turn, point, default) => Ok(verdict),
+            other => {
+                let words = format!(
+                    "the loop reached a governed point the log does not record next (turn={turn}, point={point:?}, default={default}; log: {:?})",
+                    other.map(|(t, p, d, _)| (t, p, d))
+                );
+                self.fault.get_or_insert(words.clone());
+                Err(refuse_replay(&words, "the machine left the log"))
             }
         }
     }
@@ -612,6 +644,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
     let mut verify_answers = VecDeque::new();
     let mut served = VecDeque::new();
     let mut sealed = VecDeque::new();
+    let mut governed = VecDeque::new();
     let mut memory_answers = VecDeque::new();
     let mut memory_identity = None;
     let mut workspace_answers = VecDeque::new();
@@ -701,6 +734,21 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                 }
             },
             EntryKind::Sealed { request_id, at, .. } => sealed.push_back((*request_id, *at)),
+            EntryKind::Governed {
+                turn,
+                point,
+                default,
+                proposed,
+                receipt,
+            } => governed.push_back((
+                *turn,
+                *point,
+                *default,
+                LoopVerdict {
+                    proposed: *proposed,
+                    receipt: *receipt,
+                },
+            )),
             EntryKind::Turn(turn) => {
                 for kind in &turn.failures {
                     answers.push_back(Err(*kind));
@@ -1073,6 +1121,10 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         batches: bus_batches,
         fault: None,
     };
+    let mut recorded_regulator = RecordedRegulator {
+        verdicts: governed,
+        fault: None,
+    };
     let ports = LoopPorts {
         bus: coord.map(|_| &mut recorded_bus as &mut dyn BusPort),
         library: recorded_library.as_mut().map(|l| l as &mut dyn LibraryPort),
@@ -1091,6 +1143,11 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             .is_some()
             .then_some(&mut workspace as &mut dyn WorkspacePort),
         turns: from_port.then_some(&mut turn_port as &mut dyn TurnPort),
+        regulator: plan
+            .parts()
+            .policy
+            .governed
+            .then_some(&mut recorded_regulator as &mut dyn RegulatorPort),
     };
     let run = run_loop_ports(
         plan,
@@ -1110,6 +1167,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         &workspace.fault,
         &turn_port.fault,
         &recorded_bus.fault,
+        &recorded_regulator.fault,
     ]
     .into_iter()
     .flatten()
