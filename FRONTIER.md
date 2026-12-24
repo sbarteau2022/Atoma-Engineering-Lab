@@ -7916,3 +7916,18 @@ For §8.4.44's shadow budget. Read through the research index; "passages" means 
 **Read together.** (1) The strongest measured lever against burning a budget or faking an end is an honest way out, not a warning. (2) What a worker says of its own work is not evidence; a record it cannot edit, read by another party, is. (3) That pressure causes cheating is plausible and not shown by 67. (4) Budgets shown do help pacing (68), so hiding them moves that job to the monitor and does not remove it.
 
 **Not found.** A comparison of a hidden and a shown budget on the same coding tasks. PR-SHADOW-1 asks it.
+
+#### C-HAR.3.1 Quality beyond passing the tests (2026-12-24)
+
+All six read as abstracts only.
+
+| Id | Source | What it reports |
+|---|---|---|
+| LIT-C-HAR-70 | MergeReady-Bench, arXiv:2612.02506 | Of 900 attempts 400 were solved and 172 ready to merge; cost per attempt varied 13-fold and did not track readiness. |
+| LIT-C-HAR-71 | How Much Do Coding Agents Over-Edit, and Why?, arXiv:2611.34875 | Undoing each block and rerunning the tests: 11% of code blocks were not needed on one benchmark. Need is unrelated to the solve rate; size alone does not show it. |
+| LIT-C-HAR-72 | Is Agent Code Less Maintainable Than Human Code?, arXiv:2606.21804 | Agents solved up to 13.1% fewer tasks when building on agent code. Many usual maintainability metrics do not explain it. |
+| LIT-C-HAR-73 | Evaluating Code Slop in Long-Horizon Coding Agents, arXiv:2612.01914 | Solve rates stay within 70 to 76% while added code differs widely. A clean-up started by a monitor beat a fixed schedule at about 25% less cost; one clean-up at the end did little. |
+| LIT-C-HAR-74 | Ask Which, Not How Good: Sizing Benchmarks Scored by an LLM, arXiv:2609.27787 | A judge asked which of two is better, in both orders, is far steadier than one giving marks; the first shown wins 8.6 points more often. |
+| LIT-C-HAR-75 | Bias in the Loop: Auditing LLM-as-a-Judge for Software Engineering, arXiv:2604.16790 | Judges of code change their verdict with the prompt while the code stays the same. |
+
+**What §8.4.44 takes.** Separate readings (70, 71), need by undoing and not by size (71), the next task as the lasting test because static metrics miss it (72), which-of-two in both orders for the one judged reading, and that reading kept out of every verdict until checked against a person (74, 75).
