@@ -1,0 +1,41 @@
+Night review 2026-12-24, PR 222 (om-coord: the brigade coordinator a crate of its own; scope.py reads the manifest)
+
+Branch claude/project-thread-42a96l, head 0897bebbd3b8e55b83a0299ccdc3f777781a9fa3649e1d00c73b90924fa69fa1.
+Merged up to main: 97534f6f8f1eafbb304c4776e41841993a96553e79a4c0bccba04db1eba90f37 (already up to date, no merge commit).
+Toolchain: cargo +1.100.1, CARGO_TARGET_DIR of its own, Linux cloud container.
+
+Scope: crates om-coord (new, moved from om_harness::coord), om-harness, om-harness-model
+(its only user), om-drive (reads the manifests, and test-seam rule); scripts/ci/scope.py,
+scripts/checks/crate_map.py and their tests. scope.py at this head says full=true for itself
+(it edits scripts/ci), as the PR states.
+
+Scoped checks at 0897bebbd3b8e55b83a0299ccdc3f777781a9fa3649e1d00c73b90924fa69fa1:
+- cargo fmt --check -p om-coord -p om-harness -p om-harness-model -p om-drive: ok
+- cargo clippy -p om-coord -p om-harness -p om-harness-model --all-targets -D warnings: ok
+- cargo test -p om-coord: lib 46 passed; suite 3 passed
+- cargo test -p om-harness: lib 208; suite 437; trace 22; examples/doctests 13 (all passed)
+  These are the PR's parity counts exactly (46 + 3 moved out; 437 = 438 - 3 + 2).
+- cargo test -p om-harness-model: lib 59; suite 208 passed, 2 ignored
+- cargo test -p om-drive: 31 binaries, all passed, 0 failed (lib 70)
+- python3 scripts/ci/tests/test_scope.py: 32 tests OK; scripts/checks/tests/test_crate_map.py: 21 OK
+- fold_log --check-pr rc 0; gen_index --check rc 0; om-freeze verify 25 entries ok; check
+  holes, boundary, doc, claims, wiring, prov syn, intake parity ok; check_readme OK;
+  check_crate_limits OK
+
+Mutants, one at a time, each against its test file:
+M1 scope.py manifest_added: a removed member no longer means "everything": caught
+   (test_any_other_change_to_the_workspace_manifest_selects_everything)
+M2 a non-member difference of the manifest ignored: caught (same test)
+M3 a binary file that names a path no longer selects its crate: caught (4 tests)
+M4 a new member that is not a crate under crates/ dropped instead of "everything": caught
+M5 the readers of Cargo.toml not selected when it changes: caught
+   (test_a_crate_that_reads_the_workspace_manifest_is_selected_when_it_changes)
+M6 crate_map seam_edges: a normal dependency (kind null) turning test-seam on accepted: caught
+M7 crate_map seam_edges: a feature that turns on test-seam accepted: caught
+   (test_a_test_seam_a_served_build_could_have_is_refused, both)
+
+Findings: none. The move is a parity move (counts above); no encoding, digest or refusal text
+was changed by it as far as the scoped suites see.
+Metal: no engine, executor, MLX or Metal code.
+
+CERTIFIED: PR 222 at 0897bebbd3b8e55b83a0299ccdc3f777781a9fa3649e1d00c73b90924fa69fa1

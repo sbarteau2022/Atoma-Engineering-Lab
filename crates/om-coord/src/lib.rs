@@ -5,6 +5,13 @@
 //! evidence/review/coord-r22.txt. No source file is carried. Prior art read
 //! for the card (its section 2): the OpenHands agent SDK's stuck detector and
 //! Magentic-One's progress ledger; no code of either is carried.
+//! A crate of its own since 2026-12-24: until then the module `coord` of
+//! `om-harness` (ONE_MIND.md §3.3.1). The shipped code is unchanged but for
+//! the replay store, which is `om_harness::store::ReplayStore` now because
+//! the store trait is sealed there. The unit tests build their chains and
+//! their crash store through what `om-harness` gives a crate outside it.
+//! The mutants of the COORD-2 audit (`evidence/review/coord-audit.txt`) are
+//! run against `cargo test -p om-coord --lib` now.
 //!
 //! - [`monitor`]: the soft signals (repeated call, failing calls, spend
 //!   without movement) read deterministically from a subagent's chain
@@ -12,7 +19,7 @@
 //!   message is known taken in from the chain's own `Inbox` entries
 //!   (packet COORD-3).
 //! - [`log`]: the coordinator's own sealed chain (`om-coord-log` v1) of
-//!   `crate::ir::harness_loop::bus::CoordEntryBody` entries, and its journal:
+//!   `om_harness::ir::harness_loop::bus::CoordEntryBody` entries, and its journal:
 //!   the same file appended and synced entry by entry (findings H-01, H-03).
 //! - [`answer`]: the rule answerer (default) and the model answerer (opt-in).
 //! - [`coordinator`]: [`Coordinator`] (open, step, take, pump, close; and
@@ -27,11 +34,7 @@
 //!   each sealed chain entry to the tap) and [`SpoolCoordinator`] (the
 //!   coordinator's side).
 //!
-//! - [`contract`]: what an orchestrator hands a subagent and what it takes
-//!   back (packet WHY-1): the relational neighbourhood of the change, every
-//!   place of it answered, and a bound that is a question and not an end.
-//!
-//! The policy and the messages are `crate::ir::harness_loop::bus`
+//! The policy and the messages are `om_harness::ir::harness_loop::bus`
 //! (`CoordinatorPolicy`, `BusMessage`).
 //!
 //! # Stated limits
@@ -40,7 +43,6 @@
 //!   history, answers that grant tools, a slice or budget.
 
 pub mod answer;
-pub mod contract;
 pub mod coordinator;
 pub mod log;
 pub mod membus;

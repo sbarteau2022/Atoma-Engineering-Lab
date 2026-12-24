@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+# The brigade coordinator, its chain and its buses (out of om-harness, 2026-12-24).
+om-coord = { path = "../om-coord" }
 # The command says whether a closed run may open a frontier goal.
 om-frontier = { path = "../om-frontier" }
 # The harness's one strict JSON reader and writer.

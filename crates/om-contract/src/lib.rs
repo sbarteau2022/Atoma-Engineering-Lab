@@ -2,7 +2,10 @@
 //! engineering (packet WHY-1, ONE_MIND.md §3.6.5).
 //!
 //! Provenance: written in this repository (2026-12-23, packet WHY-1), from the
-//! owner's words of that day quoted in §3.6.5. No source file is carried.
+//! owner's words of that day quoted in §3.6.5. No source file is carried. The
+//! module `coord::contract` of `om-harness` until 2026-12-24: when the
+//! coordinator left for `om-coord` (§3.3.1, Result 5) nothing of it read these
+//! records, and their two users need neither it nor the harness for them.
 //!
 //! Two records, both canonical text (one field a line, `parse` refuses any
 //! text that `render` would not have written, so one record has one text and
@@ -83,9 +86,9 @@
 //! lines: where else the reason holds, or `none-found` and where that was
 //! looked for.
 
-use crate::digest::sha256;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -105,6 +108,10 @@ pub const MIN_QUOTE: usize = 8;
 pub const MIN_WORDS: usize = 3;
 /// The largest evidence file, in bytes.
 pub const MAX_EVIDENCE: u64 = 64 << 20;
+
+fn sha256(bytes: &[u8]) -> Digest32 {
+    Digest32(Sha256::digest(bytes).into())
+}
 
 fn bad(line: usize, what: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.contract: {what} (line={line})"))

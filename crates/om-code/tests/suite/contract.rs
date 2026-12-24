@@ -7,7 +7,7 @@
 
 use om_code::contract::{issue, moved, seen, Ask};
 use om_code::port::LinkedCode;
-use om_harness::coord::contract::{
+use om_contract::{
     check_handback, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback, Place, Seen,
     Side, Taken, Verdict,
 };
@@ -1281,8 +1281,7 @@ fn the_command_takes_an_honest_handback_and_refuses_the_rest_by_its_exit_status(
     );
     // Nothing over the limit is read.
     let big = std::fs::File::create(dir.join("base/big.txt")).unwrap();
-    big.set_len(om_harness::coord::contract::MAX_EVIDENCE + 1)
-        .unwrap();
+    big.set_len(om_contract::MAX_EVIDENCE + 1).unwrap();
     for (path, digest) in [
         ("../outside.txt", sha(RUN)),
         ("/dev/null", sha("")),
