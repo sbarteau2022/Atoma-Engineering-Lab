@@ -6,4 +6,4 @@ One pass of TEST, so all text is new. All arms use Learning::Select and the VOI 
   F0, S0: frozen store, read by rule freq / by enclosing scope where the exact tail does not match.
   FW, SW: the store also learns each file's verified text. FO, SO: the same, but a file never reads what was learned in itself.
 Read: FO against F0 is the cross-file gain. CODE -0.66 % (32), -0.51 % (128); MIXED -0.55 %, -0.52 %; PROSE none. Scope is not better than freq.
-Every arm's log replays. Not run twice; a second run for byte identity is owed before any of this is cited as a result.
+Every arm's log replays. Run a second time the same day with the runner as committed at 587d45c3: all three outputs are byte-identical to the first (cmp).
