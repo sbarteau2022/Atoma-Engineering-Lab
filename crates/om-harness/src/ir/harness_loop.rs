@@ -799,7 +799,11 @@ pub struct ToolOffer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confinement {
     /// Declared unconfined: the receipt chain says so, because the plan is in
-    /// its first entry.
+    /// its first entry. This is the plan's argument layer only: no argument
+    /// is filtered. It says nothing about the operating system, where the
+    /// executor may still jail the process and end its tree (`om-loop`'s
+    /// shell does both by default; its `run.txt` line `shell-confinement:`
+    /// names each layer, audit finding H-05).
     Unconfined,
     /// A call is refused if any argument contains any of these byte strings.
     DenyArguments(Vec<Vec<u8>>),

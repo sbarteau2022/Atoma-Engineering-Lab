@@ -38,6 +38,8 @@
 
 #![deny(unsafe_code)]
 
+pub mod tree;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

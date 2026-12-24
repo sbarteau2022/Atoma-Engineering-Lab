@@ -30,7 +30,7 @@
 //! no pump set, `wait` answers what is queued. A pump that fails is the
 //! wait's error.
 
-use super::coordinator::{tap_frame, CoordinatorBus};
+use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
 use crate::agent::ports::BusPort;
 use crate::agent::{LoopLog, LoopReceipt};
 use crate::digest::sha256;
@@ -53,6 +53,9 @@ struct Queues {
     up: VecDeque<Vec<u8>>,
     down: VecDeque<Vec<u8>>,
     tap: VecDeque<Vec<u8>>,
+    /// Every down message sent, at its place (from 1): a send of a place
+    /// already held is a delivery done before.
+    sent: Vec<Vec<u8>>,
     /// An endpoint was handed out for this agent.
     claimed: bool,
 }
@@ -148,8 +151,32 @@ impl MemBus {
 }
 
 impl CoordinatorBus for MemBus {
-    fn send_down(&mut self, agent: &[u8], message: &[u8]) -> Result<(), OmError> {
-        self.with(agent, |q| q.down.push_back(message.to_vec()))
+    fn send_down(&mut self, agent: &[u8], seq: u32, message: &[u8]) -> Result<Delivery, OmError> {
+        self.with(agent, |q| {
+            let place = seq as usize;
+            if place >= 1 && place <= q.sent.len() {
+                if q.sent[place - 1] == message {
+                    return Ok(Delivery::AlreadyThere);
+                }
+                return Err(refuse(
+                    "another down message holds this place",
+                    format!("agent={}, seq={seq}", name(agent)),
+                ));
+            }
+            if place != q.sent.len() + 1 {
+                return Err(refuse(
+                    "a down message is not the next place of its queue",
+                    format!(
+                        "agent={}, seq={seq}, next={}",
+                        name(agent),
+                        q.sent.len() + 1
+                    ),
+                ));
+            }
+            q.sent.push(message.to_vec());
+            q.down.push_back(message.to_vec());
+            Ok(Delivery::Written)
+        })?
     }
 
     fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
@@ -256,9 +283,17 @@ mod tests {
         let mut bus = bus();
         let mut a = bus.endpoint(b"a").unwrap();
         let mut b = bus.endpoint(b"b").unwrap();
-        bus.send_down(b"a", b"one").unwrap();
-        bus.send_down(b"a", b"two").unwrap();
-        bus.send_down(b"b", b"three").unwrap();
+        bus.send_down(b"a", 1, b"one").unwrap();
+        bus.send_down(b"a", 2, b"two").unwrap();
+        bus.send_down(b"b", 1, b"three").unwrap();
+        // The same place again with the same bytes was delivered before;
+        // other bytes, or a gap, are refused.
+        assert_eq!(
+            bus.send_down(b"a", 2, b"two").unwrap(),
+            Delivery::AlreadyThere
+        );
+        assert!(bus.send_down(b"a", 2, b"other").is_err());
+        assert!(bus.send_down(b"a", 4, b"gap").is_err());
         assert_eq!(a.poll().unwrap(), vec![b"one".to_vec(), b"two".to_vec()]);
         assert!(a.poll().unwrap().is_empty());
         assert_eq!(b.poll().unwrap(), vec![b"three".to_vec()]);
@@ -281,7 +316,7 @@ mod tests {
         assert!(MemBus::new(&[]).is_err());
         assert!(MemBus::new(&[b"a".to_vec(), b"a".to_vec()]).is_err());
         let mut bus = bus;
-        assert!(bus.send_down(b"c", b"x").is_err());
+        assert!(bus.send_down(b"c", 1, b"x").is_err());
         let a2 = MemBus::new(&[b"a".to_vec()])
             .unwrap()
             .endpoint(b"a")
@@ -302,12 +337,12 @@ mod tests {
         let (r, mut inner) = (runs.clone(), bus.clone());
         bus.set_pump(move || {
             *r.borrow_mut() += 1;
-            inner.send_down(b"a", b"answer")
+            inner.send_down(b"a", 1, b"answer").map(|_| ())
         });
         assert_eq!(a.wait(1000).unwrap(), vec![b"answer".to_vec()]);
         assert_eq!(*runs.borrow(), 1);
         let mut c = bus.clone();
-        c.send_down(b"a", b"queued").unwrap();
+        c.send_down(b"a", 2, b"queued").unwrap();
         assert_eq!(a.wait(1000).unwrap(), vec![b"queued".to_vec()]);
         assert_eq!(*runs.borrow(), 1);
         // A failing pump is the wait's error, and the pump stays set.
