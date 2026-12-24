@@ -82,7 +82,7 @@ impl PointId {
 
     /// The hyphenated lower-case form the REST API takes.
     pub fn text(&self) -> String {
-        let h: String = self.0.iter().map(|b| format!("{b:02x}")).collect();
+        let h = om_ir::digest::hex(&self.0);
         format!(
             "{}-{}-{}-{}-{}",
             &h[0..8],
@@ -417,10 +417,7 @@ pub struct LibraryHit {
 
 /// Checks a point's id and payload (a parsed JSON object) and gives the hit.
 /// See the module docs for what is refused.
-pub fn check_payload(
-    point: &str,
-    payload: &om_harness_mcp::json::Node,
-) -> Result<LibraryHit, OmError> {
+pub fn check_payload(point: &str, payload: &om_json::Node) -> Result<LibraryHit, OmError> {
     let refuse = |what: &str, detail: String| {
         OmError::Refused(format!(
             "om-hosted library: {what} (point={point}, {detail})"
@@ -606,10 +603,7 @@ mod tests {
         assert!(ResearchEntry::decode(&c).is_err());
     }
 
-    fn payload(
-        e: &ResearchEntry,
-        edit: impl Fn(&mut String),
-    ) -> (String, om_harness_mcp::json::Node) {
+    fn payload(e: &ResearchEntry, edit: impl Fn(&mut String)) -> (String, om_json::Node) {
         let mut s = format!(
             "{{\"schema\":1,\"entry\":\"{}\",\"source\":\"{}\",\"date_read\":\"{}\",\"receipt\":\"{}\",\"text\":\"{}\",\"supersedes\":[]}}",
             hex(&e.identity()),
@@ -619,7 +613,7 @@ mod tests {
             e.text()
         );
         edit(&mut s);
-        let node = om_harness_mcp::json::parse(s.as_bytes()).unwrap();
+        let node = om_json::parse(s.as_bytes()).unwrap();
         (e.point().text(), node)
     }
 

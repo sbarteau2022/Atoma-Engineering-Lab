@@ -303,9 +303,9 @@ pub struct CapabilitySet {
 /// A struct literal is refused by the compiler:
 ///
 /// ```compile_fail,E0451
-/// use om_harness::ir::harness::{Packet, Plan};
-/// fn unchecked(packets: Vec<Packet>) -> Plan {
-///     Plan { packets }
+/// use om_harness::ir::harness::{CapabilitySet, Packet, Plan};
+/// fn unchecked(packets: Vec<Packet>, capabilities: CapabilitySet) -> Plan {
+///     Plan { packets, capabilities }
 /// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -11,7 +11,7 @@
 //! A number that is not an integer of `i64` is held as the text the model
 //! wrote ([`ArgValue::Num`]), never as a float, because a record must
 //! replay bit for bit and the forwarded arguments keep that same text
-//! (`om_harness_mcp::json::canonical` writes a number exactly as written):
+//! (`om_json::canonical` writes a number exactly as written):
 //! a float would round `0.1`, turn `1e400` into infinity and `-0.0` into a
 //! sign the text may not have had, and its printing differs between
 //! languages. So the one canonical byte form of a validated number is its
