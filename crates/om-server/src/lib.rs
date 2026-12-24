@@ -27,7 +27,11 @@
 //!
 //! `om-server relay` links no engine: the chat route is forwarded to an API
 //! model and every exchange is recorded and chained (see [`relay`]).
+//!
+//! With a gate configured, every route is behind one typed, recorded decision
+//! about who is asking (see [`auth`]).
 
+pub mod auth;
 pub mod backend;
 pub mod d2;
 pub mod engine;

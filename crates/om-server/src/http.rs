@@ -20,7 +20,13 @@
 //! `lane` is interactive with no agent and no workflow; a class above 7 is
 //! refused by name (400). The rules are in [`crate::text`], "The lane".
 //!
-//! Status codes: 400 invalid input, 404 unknown path, 405 wrong method,
+//! With a gate ([`ServerConfig::auth`]) every request is decided on and
+//! recorded before anything else happens to it: a refused one is answered 401
+//! with its body unread, one that could not be recorded 503, and every answer
+//! names its frame in `x-om-auth-seq` ([`crate::auth`], packet SEC-1).
+//!
+//! Status codes: 400 invalid input, 401 no or wrong credential (only with a
+//! gate), 404 unknown path, 405 wrong method,
 //! 413 body too large, 422 a feature that is not built, 429 engine queue full
 //! (with `retry-after`), 500 the engine's ids could not be written as text,
 //! 501 hole, 503 engine stopped or faulted.
@@ -32,6 +38,7 @@
 //! text routes answer ids only, whole or streamed as `/v1/generate` does: no
 //! text is made of a reference executor's tokens.
 
+use crate::auth::{Admitted, Gate, RouteClass, Shown};
 use crate::engine::{
     reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
     REFERENCE_HEADER,
@@ -43,9 +50,12 @@ use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
-use hyper::header::{HeaderValue, ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
+use hyper::header::{
+    HeaderValue, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER,
+    WWW_AUTHENTICATE,
+};
 use hyper::service::service_fn;
-use hyper::{Method, Request, Response, StatusCode};
+use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
@@ -96,6 +106,9 @@ pub struct ServerConfig {
     /// `om-server relay`: the chat route is forwarded to an API model and
     /// recorded ([`crate::relay`]). `None` on every other server.
     pub relay: Option<Arc<crate::relay::Relay>>,
+    /// Who may ask ([`crate::auth`]). `None`: every request is served and
+    /// none is recorded, as before packet SEC-1.
+    pub auth: Option<Arc<Gate>>,
 }
 
 impl Default for ServerConfig {
@@ -114,6 +127,7 @@ impl Default for ServerConfig {
             accelerator: None,
             text: None,
             relay: None,
+            auth: None,
         }
     }
 }
@@ -203,18 +217,87 @@ pub async fn serve(
 }
 
 async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
-    let path = req.uri().path();
-    let method = req.method();
-    let resp = match path {
+    let Some(gate) = &state.cfg.auth else {
+        let resp = answer(&state, Admitted::ungated(req)).await;
+        return Ok(labelled(&state, resp));
+    };
+    // hyper takes the body off an answer to HEAD on HTTP/1.1 and sends it on
+    // HTTP/2, where the client then breaks off the stream.
+    let no_body = req.method() == Method::HEAD && req.version() == Version::HTTP_2;
+    let mut resp = match admit(gate, req) {
+        Err(refusal) => *refusal,
+        Ok(req) => {
+            let seq = req.seq();
+            let mut resp = answer(&state, req).await;
+            if let Some(seq) = seq {
+                resp.headers_mut().insert(AUTH_SEQ, HeaderValue::from(seq));
+            }
+            resp
+        }
+    };
+    if no_body {
+        *resp.body_mut() = Full::default().boxed();
+    }
+    Ok(labelled(&state, resp))
+}
+
+/// The number of the decision's frame in the gate's log.
+const AUTH_SEQ: &str = "x-om-auth-seq";
+
+/// Asks the gate about one request. Nothing of the request but its path and
+/// its `Authorization` fields is looked at. The path is the one [`answer`]
+/// matches, so no spelling of it is classed as one route and served as another.
+fn admit(
+    gate: &Gate,
+    req: Request<Incoming>,
+) -> Result<Admitted<Request<Incoming>>, Box<Response<Body>>> {
+    let mut fields = req.headers().get_all(AUTHORIZATION).iter();
+    let shown = match (fields.next(), fields.next()) {
+        (None, _) => Shown::Absent,
+        (Some(v), None) => Shown::One(v.as_bytes()),
+        (Some(_), Some(_)) => Shown::Many,
+    };
+    let recorded = match gate.check(RouteClass::of(req.uri().path()), shown) {
+        Ok(r) => r,
+        Err(e) => {
+            return Err(Box::new(json(
+                StatusCode::SERVICE_UNAVAILABLE,
+                serde_json::json!({"error": {"code": "auth_log", "message": e.to_string()}})
+                    .to_string(),
+            )))
+        }
+    };
+    recorded.pass(req).map_err(|cause| {
+        let mut resp = json(
+            StatusCode::UNAUTHORIZED,
+            serde_json::json!({"error": {"code": "unauthenticated",
+                "message": format!("edge.auth: {}", cause.words())}})
+            .to_string(),
+        );
+        let headers = resp.headers_mut();
+        headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        headers.insert(AUTH_SEQ, HeaderValue::from(recorded.seq()));
+        Box::new(resp)
+    })
+}
+
+async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
+    let path = req.request().uri().path();
+    let method = req.request().method();
+    match path {
         "/healthz" => match *method {
             // Packet WAL-1 (audit B1 item 5): a server whose engine thread
             // has ended is not healthy, whatever the edge still answers.
-            Method::GET | Method::HEAD => match engine_stopped(&state) {
+            Method::GET | Method::HEAD => match engine_stopped(state) {
                 None => text(StatusCode::OK, "ok\n"),
                 Some(why) => {
-                    let mut resp = Response::new(
-                        Full::new(Bytes::from(format!("engine stopped: {why}\n"))).boxed(),
-                    );
+                    // Behind a token this route alone is public, and a fault's
+                    // words may name files: the cause is in GET /v1/engine.
+                    let words = match &state.cfg.auth {
+                        Some(gate) if !gate.policy().is_open() => "engine stopped\n".into(),
+                        _ => format!("engine stopped: {why}\n"),
+                    };
+                    let mut resp = Response::new(Full::new(Bytes::from(words)).boxed());
                     *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
                     resp.headers_mut().insert(
                         CONTENT_TYPE,
@@ -226,34 +309,33 @@ async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Bod
             _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/engine" => match *method {
-            Method::GET => engine_info(&state),
+            Method::GET => engine_info(state),
             _ => method_not_allowed("GET"),
         },
         "/v1/generate" => match *method {
-            Method::POST => generate(&state, req).await,
+            Method::POST => generate(state, req).await,
             _ => method_not_allowed("POST"),
         },
         "/v1/completions" => match *method {
-            Method::POST => text_route(&state, req, TextRoute::Completions).await,
+            Method::POST => text_route(state, req, TextRoute::Completions).await,
             _ => method_not_allowed("POST"),
         },
         "/v1/chat/completions" => match *method {
             Method::POST => match &state.cfg.relay {
-                Some(relay) => relay_route(&state, req, relay.clone()).await,
-                None => text_route(&state, req, TextRoute::ChatCompletions).await,
+                Some(relay) => relay_route(state, req, relay.clone()).await,
+                None => text_route(state, req, TextRoute::ChatCompletions).await,
             },
             _ => method_not_allowed("POST"),
         },
         "/v1/models" => match *method {
-            Method::GET => models(&state),
+            Method::GET => models(state),
             _ => method_not_allowed("GET"),
         },
         _ => json(
             StatusCode::NOT_FOUND,
             r#"{"error":{"code":"not_found","message":"no such route"}}"#.into(),
         ),
-    };
-    Ok(labelled(&state, resp))
+    }
 }
 
 /// On a reference-executor server, every response says so in a header.
@@ -297,6 +379,12 @@ fn engine_info(state: &State) -> Response<Body> {
     }
     if let Some(relay) = &c.relay {
         info["relay"] = crate::relay::info_json(relay);
+    }
+    if let Some(gate) = &c.auth {
+        info["auth"] = serde_json::json!({
+            "open": gate.policy().is_open(),
+            "policy": gate.policy_digest().to_string(),
+        });
     }
     json(StatusCode::OK, info.to_string())
 }
@@ -372,7 +460,11 @@ struct GenerateBody {
 }
 
 /// The request body, or the response that refuses it: too large, or unreadable.
-async fn read_body(req: Request<Incoming>, limit: usize) -> Result<Bytes, Response<Body>> {
+async fn read_body(
+    req: Admitted<Request<Incoming>>,
+    limit: usize,
+) -> Result<Bytes, Response<Body>> {
+    let req = req.into_request();
     let declared = req
         .headers()
         .get(CONTENT_LENGTH)
@@ -432,7 +524,11 @@ fn models(state: &State) -> Response<Body> {
 /// `POST /v1/completions` and `POST /v1/chat/completions`: the body becomes ids
 /// and spans ([`crate::text`]), the ids go to the engine, and what comes back
 /// is written out as text ([`crate::reply`]).
-async fn text_route(state: &State, req: Request<Incoming>, route: TextRoute) -> Response<Body> {
+async fn text_route(
+    state: &State,
+    req: Admitted<Request<Incoming>>,
+    route: TextRoute,
+) -> Response<Body> {
     let cfg = &state.cfg;
     let bytes = match read_body(req, cfg.max_body_bytes).await {
         Ok(b) => b,
@@ -468,7 +564,7 @@ async fn text_route(state: &State, req: Request<Incoming>, route: TextRoute) -> 
 /// is not.
 async fn relay_route(
     state: &State,
-    req: Request<Incoming>,
+    req: Admitted<Request<Incoming>>,
     relay: Arc<crate::relay::Relay>,
 ) -> Response<Body> {
     let bytes = match read_body(req, state.cfg.max_body_bytes).await {
@@ -627,7 +723,7 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
     }
 }
 
-async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
+async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
     let cfg = &state.cfg;
     let bytes = match read_body(req, cfg.max_body_bytes).await {
         Ok(b) => b,

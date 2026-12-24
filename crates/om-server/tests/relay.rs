@@ -1361,3 +1361,114 @@ fn the_tls_transport_reads_a_real_https_host() {
     assert_eq!(answer.status, 200);
     assert!(!answer.body.is_empty());
 }
+
+/// `POST /v1/chat/completions` with this `Authorization` value, if any;
+/// status and body.
+fn ask_as(addr: SocketAddr, credential: Option<&str>, body: &str) -> (String, String) {
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let auth = credential.map_or(String::new(), |c| format!("Authorization: Bearer {c}\r\n"));
+    write!(
+        s,
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\n{auth}Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut raw = String::new();
+    s.read_to_string(&mut raw).unwrap();
+    let (head, body) = raw.split_once("\r\n\r\n").expect("a response");
+    (head[9..12].to_string(), body.to_string())
+}
+
+/// Packet SEC-1. A relay behind a token calls nobody and records no exchange
+/// for a caller without it, and the caller's token stays here: the upstream
+/// is shown the operator's key and never the client's.
+#[test]
+fn auth_on_a_relay_refuses_before_any_upstream_call_and_forwards_no_credential() {
+    const TOKEN: &str = "clients-token-0123456789abcdef0123456789";
+    let upstream = Upstream::start(vec![Reply::Json(200, completion("four", 11, 1))]);
+    let dir = Dir::new("relay-auth");
+    let (run, log) = (dir.file("run"), dir.file("auth.log"));
+    let base = upstream.base();
+    let args = |run: &Path, log: &Path, key: &str| -> Vec<String> {
+        [
+            "relay",
+            "--listen",
+            "127.0.0.1:0",
+            "--upstream-url",
+            &base,
+            "--upstream-model",
+            "up-model",
+            "--context-window",
+            "4096",
+            "--run-dir",
+            run.to_str().unwrap(),
+            "--api-key-env",
+            key,
+            "--auth-token-env",
+            "OM_RELAY_TEST_TOKEN",
+            "--auth-log",
+            log.to_str().unwrap(),
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let env = [("OM_RELAY_TEST_KEY", KEY), ("OM_RELAY_TEST_TOKEN", TOKEN)];
+    let given = args(&run, &log, "OM_RELAY_TEST_KEY");
+    let given: Vec<&str> = given.iter().map(String::as_str).collect();
+    let mut srv = Server::start_env(&given, &env);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+
+    let ask = r#"{"messages":[{"role":"user","content":"two plus two"}]}"#;
+    // No credential, a wrong one, and the upstream's own key.
+    for credential in [None, Some("nobody"), Some(KEY)] {
+        let (status, body) = ask_as(addr, credential, ask);
+        assert_eq!(status, "401", "{credential:?}: {body}");
+    }
+    assert!(upstream.requests().is_empty(), "an upstream call was made");
+    let (status, body) = ask_as(addr, Some(TOKEN), ask);
+    assert_eq!(status, "200", "{body}");
+    let sent = upstream.requests();
+    assert_eq!(sent.len(), 1);
+    let sent = String::from_utf8_lossy(&sent[0]).to_string();
+    assert!(!sent.contains(TOKEN), "{sent}");
+    let shown: Vec<String> = sent
+        .lines()
+        .map(str::to_ascii_lowercase)
+        .filter(|l| l.starts_with("authorization:"))
+        .collect();
+    assert_eq!(shown, [format!("authorization: bearer {KEY}")]);
+
+    let (code, lines) = srv.terminate();
+    assert_eq!(code, 0, "{lines:#?}");
+    for words in ["relay record: exchanges=1 ", "auth: 4 decisions, head "] {
+        assert!(lines.iter().any(|l| l.contains(words)), "{lines:#?}");
+    }
+    // Neither secret is in any file: the record, the log or its head.
+    let mut files = Vec::new();
+    every_file(&dir.0, &mut files);
+    assert!(files.len() >= 5, "{files:?}");
+    for f in files {
+        let bytes = std::fs::read(&f).unwrap();
+        for secret in [TOKEN, KEY] {
+            let found = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
+            assert!(!found, "{}", f.display());
+        }
+    }
+
+    // Two variables that hold one value: a client would hold the key. (One
+    // variable named twice is refused by its name, exit 2.)
+    let (run, log) = (dir.file("run-2"), dir.file("auth-2.log"));
+    for (key, code, words) in [
+        ("OM_RELAY_TEST_KEY", 1, "hold the same value"),
+        ("OM_RELAY_TEST_TOKEN", 2, "name the same variable"),
+    ] {
+        let given = args(&run, &log, key);
+        let given: Vec<&str> = given.iter().map(String::as_str).collect();
+        let env = [("OM_RELAY_TEST_KEY", TOKEN), ("OM_RELAY_TEST_TOKEN", TOKEN)];
+        let (got, _, err) = run_env(&given, &env);
+        assert_eq!(got, Some(code), "{err}");
+        assert!(err.contains(words) && !err.contains(TOKEN), "{err}");
+        assert!(!run.exists(), "refused before the record was opened");
+    }
+}

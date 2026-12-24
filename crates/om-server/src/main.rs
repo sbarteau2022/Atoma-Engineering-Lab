@@ -19,6 +19,7 @@ use om_engine_sys::engine::{Math, StepProgram};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::MAX_DRAFTS;
+use om_server::auth::{head_path, verify_log, CredentialDigest, EdgePolicy, Gate};
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
@@ -26,13 +27,14 @@ use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamUrl};
 use om_server::tap::{self, TapArgs};
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
 const USAGE: &str =
     "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N] [--tokenizer-dir DIR]
+                 [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
@@ -58,6 +60,8 @@ const USAGE: &str =
                  --upstream-model ID --context-window TOKENS --run-dir DIR
                  [--api-key-env VAR] [--timeout-seconds S]
                  [--listen ADDR:PORT] [--edge-threads auto|N]
+                 [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+       om-server auth-verify FILE [--auth-token-env NAME] [--head HEX]
        om-server relay-verify DIR
        om-server relay-report DIR [--tokenizer-dir DIR]
                  [--recall-store FILE [--recall-rule R]] [--harness-run DIR]
@@ -70,7 +74,25 @@ const USAGE: &str =
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
                        [--max-running N] [--checkpoint-stride PAGES] [--hash-weights]]
-  --listen        address to serve on (default 127.0.0.1:4800)
+  --listen        address to serve on (default 127.0.0.1:4800). One that is
+                  not loopback is refused unless a token is asked for
+                  (--auth-token-env) or --unauthenticated-listen is said.
+  --auth-token-env NAME
+                  on serve and relay: every route but GET /healthz answers
+                  401, its body unread, unless the request carries
+                  Authorization: Bearer with the token in the environment
+                  variable NAME (32 to 512 printable ASCII characters). The
+                  token is read once, kept as a digest and written nowhere.
+                  Needs --auth-log. The listener is clear text: off loopback
+                  the token can be read on the path.
+  --auth-log FILE on serve and relay: one chained record for every decision,
+                  written before the answer; what cannot be recorded is not
+                  served (503). FILE must be new or empty. Its head is printed
+                  and written to FILE.head at shutdown. Without
+                  --auth-token-env it records that everyone was served.
+  --unauthenticated-listen
+                  serve whoever reaches a --listen address that is not
+                  loopback, with no token (the behaviour before 2026-12-23)
   --edge-threads  worker threads of the HTTP edge; auto (default) takes the
                   value AtomaIntelligence resolves for this machine (rule AI-T1)
   --tokenizer-dir read tokenizer.json, tokenizer_config.json and
@@ -279,6 +301,13 @@ const USAGE: &str =
                   is held until this client leaves too or the server is
                   stopped. A request the record does not hold is a 404
                   replay_miss.
+  auth-verify     check a decision log: every frame against its digest, the
+                  chain, every verdict decided again under the policy (the
+                  token in NAME, or an open server without the flag), and the
+                  last digest against --head or, without it, FILE.head. Prints
+                  the count and the head. FILE.head lies beside the log, so
+                  whoever can rewrite one can rewrite both: to rule that out,
+                  give the head the server printed.
   relay-verify    check a relay record: every file against its digest in
                   relay.log, the chain, and relay.head. Prints the head.
   relay-report    what a relay record says about this server and the harness
@@ -317,10 +346,136 @@ const USAGE: &str =
                   machine and model have one
                   BYTES is a whole number, or one followed by MiB or GiB";
 
+/// Who may ask (packet SEC-1): the same three flags on serve and on relay.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AuthArgs {
+    /// The NAME of the environment variable that holds the token.
+    token_env: Option<String>,
+    log: Option<PathBuf>,
+    unauthenticated_listen: bool,
+}
+
+impl AuthArgs {
+    /// Takes `flag`, and its value from `args`, if it is one of the three.
+    fn take(
+        &mut self,
+        flag: &str,
+        args: &mut impl Iterator<Item = String>,
+    ) -> Result<bool, String> {
+        match flag {
+            "--auth-token-env" => self.token_env = Some(env_name(flag, args.next())?),
+            "--auth-log" => {
+                let v = args.next().ok_or("--auth-log needs a file")?;
+                self.log = Some(PathBuf::from(v));
+            }
+            "--unauthenticated-listen" => self.unauthenticated_listen = true,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// The three read together, and with the run directory beside them.
+    fn checked(self, run_dir: Option<&Path>) -> Result<AuthArgs, String> {
+        if self.token_env.is_some() && self.log.is_none() {
+            return Err(
+                "--auth-token-env needs --auth-log FILE: no decision is made without a record"
+                    .into(),
+            );
+        }
+        if self.token_env.is_some() && self.unauthenticated_listen {
+            return Err(
+                "--unauthenticated-listen and --auth-token-env were both given: one serves \
+                 everyone, the other does not; one only"
+                    .into(),
+            );
+        }
+        if let (Some(log), Some(run_dir)) = (&self.log, run_dir) {
+            if log.starts_with(run_dir) {
+                return Err(format!(
+                    "--auth-log {}: inside --run-dir {}; the run record's directory holds only the record",
+                    log.display(),
+                    run_dir.display()
+                ));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Opens the gate the flags ask for and says on stderr what it is.
+    fn open(&self) -> Result<Option<Arc<Gate>>, String> {
+        let Some(log) = &self.log else {
+            eprintln!("om-server: auth: open");
+            return Ok(None);
+        };
+        let policy = edge_policy(self.token_env.as_deref())?;
+        let gate = Gate::open(policy, log).map_err(|e| e.to_string())?;
+        eprintln!(
+            "om-server: auth: {} policy {:.16} log -> {}",
+            policy_word(gate.policy()),
+            gate.policy_digest().to_string(),
+            log.display()
+        );
+        Ok(Some(Arc::new(gate)))
+    }
+}
+
+/// The policy a server given (or not given) `--auth-token-env` runs under.
+fn edge_policy(token_env: Option<&str>) -> Result<EdgePolicy, String> {
+    match token_env {
+        None => Ok(EdgePolicy::open()),
+        Some(name) => CredentialDigest::from_env(name)
+            .map(EdgePolicy::token)
+            .map_err(|e| format!("--auth-token-env: {e}")),
+    }
+}
+
+fn policy_word(policy: &EdgePolicy) -> &'static str {
+    if policy.is_open() {
+        "open"
+    } else {
+        "token"
+    }
+}
+
+/// The value of a flag that names an environment variable. What was given is
+/// not printed: it may be the secret itself.
+fn env_name(flag: &str, value: Option<String>) -> Result<String, String> {
+    let v = value.ok_or(format!("{flag} needs the NAME of an environment variable"))?;
+    let name_ok = v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && v.bytes().next().is_some_and(|b| !b.is_ascii_digit());
+    if !name_ok {
+        return Err(format!(
+            "{flag}: need the NAME of an environment variable (letters, digits, _), never the \
+             key itself; the value given is not printed"
+        ));
+    }
+    Ok(v)
+}
+
+/// What is said of an argument the parser does not know. `--flag=value` is no
+/// form it takes, and the value may be a secret given to a flag that names one.
+fn flag_of(arg: &str) -> &str {
+    arg.split('=').next().unwrap_or(arg)
+}
+
+/// An address other machines can reach is served only with a token, or by a
+/// named choice.
+fn check_listen(listen: SocketAddr, token: bool, waived: bool) -> Result<(), String> {
+    if listen.ip().is_loopback() || token || waived {
+        return Ok(());
+    }
+    Err(format!(
+        "--listen {listen}: not a loopback address, and no token is asked for. Whoever reaches it \
+         could run the engine, or on a relay spend the upstream key, and read GET /v1/engine. \
+         Give --auth-token-env NAME with --auth-log FILE, or say --unauthenticated-listen"
+    ))
+}
+
 /// What `om-server relay` was asked for, before anything is opened.
 #[derive(Debug, PartialEq, Eq)]
 struct RelayArgs {
     listen: SocketAddr,
+    auth: AuthArgs,
     edge_threads: EdgeThreads,
     source: RelaySource,
     model: String,
@@ -357,6 +512,7 @@ enum Command {
     Intel(Option<intel::ModelRequest>),
     Serve {
         listen: SocketAddr,
+        auth: AuthArgs,
         edge_threads: EdgeThreads,
         tokenizer_dir: Option<PathBuf>,
         engine: Option<EngineArgs>,
@@ -396,6 +552,13 @@ enum Command {
     },
     /// `relay`: an API model behind the edge, every exchange recorded.
     Relay(RelayArgs),
+    /// `auth-verify`: check a decision log of the gate.
+    AuthVerify {
+        log: PathBuf,
+        token_env: Option<String>,
+        /// `None`: the head written beside the log.
+        head: Option<Digest32>,
+    },
     /// `relay-verify`: check a relay record.
     RelayVerify {
         run_dir: PathBuf,
@@ -642,6 +805,7 @@ const SCHED_POLICY_NEEDS: &str =
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
+    let mut auth = AuthArgs::default();
     let mut edge_threads = EdgeThreads::Auto;
     let mut tokenizer_dir = None;
     let mut engine = None;
@@ -702,6 +866,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("relay") {
         args.next();
         return parse_relay(args);
+    }
+    if args.peek().map(String::as_str) == Some("auth-verify") {
+        args.next();
+        return parse_auth_verify(args);
     }
     if args.peek().map(String::as_str) == Some("relay-verify") {
         args.next();
@@ -935,7 +1103,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 engine_flags.push(("--recall-rule", Some(EngineName::Reference)));
             }
             "--help" | "-h" => return Ok(Command::Help),
-            other => return Err(format!("unknown argument {other}")),
+            other => {
+                if !auth.take(other, &mut args)? {
+                    return Err(format!("unknown argument {}", flag_of(other)));
+                }
+            }
         }
     }
     config.draft = draft.lane()?;
@@ -951,6 +1123,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             scope_table_matches(&r.store, dir)?;
         }
     }
+    let auth = auth.checked(run_dir.as_deref())?;
     let engine = match engine {
         Some(chosen) => {
             let named = chosen.name();
@@ -1004,6 +1177,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     };
     Ok(Command::Serve {
         listen,
+        auth,
         edge_threads,
         tokenizer_dir,
         engine,
@@ -1240,6 +1414,7 @@ fn parse_edge_threads(v: &str) -> Result<EdgeThreads, String> {
 /// The arguments after `relay`.
 fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
+    let mut auth = AuthArgs::default();
     let mut edge_threads = EdgeThreads::Auto;
     let (mut url, mut replay, mut model, mut window, mut run_dir) = (None, None, None, None, None);
     let (mut api_key_env, mut timeout) = (None, None);
@@ -1269,26 +1444,25 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
                 window = Some(parse_count("--context-window", &value("a token count")?)?)
             }
             "--run-dir" => run_dir = Some(PathBuf::from(value("a directory")?)),
-            "--api-key-env" => {
-                let v = value("the NAME of an environment variable")?;
-                let name_ok = !v.is_empty()
-                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    && !v.as_bytes()[0].is_ascii_digit();
-                if !name_ok {
-                    return Err(
-                        "--api-key-env: need the NAME of an environment variable (letters, \
-                         digits, _), never the key itself; the value given is not printed"
-                            .into(),
-                    );
-                }
-                api_key_env = Some(v);
-            }
+            "--api-key-env" => api_key_env = Some(env_name(&a, args.next())?),
             "--timeout-seconds" => {
                 timeout = Some(parse_count("--timeout-seconds", &value("seconds")?)?)
             }
-            other => return Err(format!("relay: unknown argument {other}")),
+            other => {
+                if !auth.take(other, &mut args)? {
+                    return Err(format!("relay: unknown argument {}", flag_of(other)));
+                }
+            }
         }
     }
+    if auth.token_env.is_some() && auth.token_env == api_key_env {
+        return Err(
+            "relay: --auth-token-env and --api-key-env name the same variable: every client \
+             would hold the upstream's key"
+                .into(),
+        );
+    }
+    let auth = auth.checked(run_dir.as_deref())?;
     let source = match (url, replay) {
         (Some(_), Some(_)) => {
             return Err("relay: --upstream-url and --replay were both given; one only".into())
@@ -1318,6 +1492,7 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
     };
     Ok(Command::Relay(RelayArgs {
         listen,
+        auth,
         edge_threads,
         source,
         model: model.ok_or("relay needs --upstream-model ID (the model id the upstream expects)")?,
@@ -1326,6 +1501,42 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
         )?,
         run_dir: run_dir.ok_or("relay needs --run-dir DIR (where every exchange is recorded)")?,
     }))
+}
+
+/// The arguments after `auth-verify`.
+fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut log, mut token_env, mut head) = (None, None, None);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--auth-token-env" => token_env = Some(env_name(&a, args.next())?),
+            "--head" => {
+                let v = args
+                    .next()
+                    .ok_or("--head needs 64 hexadecimal characters")?;
+                head = Some(parse_head(&v).map_err(|e| format!("--head {v}: {e}"))?);
+            }
+            other if other.starts_with("--") => {
+                return Err(format!("auth-verify: unknown argument {other}"))
+            }
+            other => {
+                if log.is_some() {
+                    return Err(format!("auth-verify: a second log {other}"));
+                }
+                log = Some(PathBuf::from(other));
+            }
+        }
+    }
+    Ok(Command::AuthVerify {
+        log: log.ok_or("auth-verify needs FILE (a decision log)")?,
+        token_env,
+        head,
+    })
+}
+
+fn parse_head(v: &str) -> Result<Digest32, String> {
+    om_discover::identity_bytes(v)
+        .map(Digest32)
+        .map_err(|e| e.to_string())
 }
 
 /// The arguments after `relay-verify`: the record's directory.
@@ -1394,7 +1605,9 @@ fn parse_relay_report(mut args: impl Iterator<Item = String>) -> Result<Command,
 
 /// Opens the relay `om-server relay` asked for: reads the bearer token from
 /// the named variable, opens (and for a replay verifies) the records.
-fn open_relay(args: RelayArgs) -> Result<Relay, String> {
+///
+/// With a gate, the token a client shows may not be the upstream's own key.
+fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
     let mode = match args.source {
         RelaySource::Live {
             url,
@@ -1414,6 +1627,14 @@ fn open_relay(args: RelayArgs) -> Result<Relay, String> {
                     }
                 },
             };
+            let same = |b: &String| EdgePolicy::token(CredentialDigest::of(b.as_bytes()));
+            if gate.is_some_and(|g| bearer.as_ref().map(same).as_ref() == Some(g.policy())) {
+                return Err(
+                    "--auth-token-env and --api-key-env hold the same value: every client would \
+                     hold the upstream's key"
+                        .into(),
+                );
+            }
             RelayMode::Live {
                 url,
                 bearer,
@@ -1428,6 +1649,35 @@ fn open_relay(args: RelayArgs) -> Result<Relay, String> {
         context_window: args.context_window,
         run_dir: args.run_dir,
     })
+}
+
+/// `auth-verify`: the log's policy, count and head, or why it fails.
+fn auth_verify(
+    log: &Path,
+    token_env: Option<&str>,
+    head: Option<Digest32>,
+) -> Result<String, String> {
+    let policy = edge_policy(token_env)?;
+    let (head, from) = match head {
+        Some(h) => (h, "--head".to_string()),
+        None => {
+            let path = head_path(log);
+            let from = path.display().to_string();
+            let text = std::fs::read_to_string(&path).map_err(|e| {
+                format!("{from}: {e}; give --head HEX, which the server printed when it stopped")
+            })?;
+            let head = parse_head(text.trim_end()).map_err(|e| format!("{from}: {e}"))?;
+            (head, from)
+        }
+    };
+    let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
+    let frames = verify_log(&bytes, &policy, &head).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "auth log {}\npolicy: {} {}\ndecisions: {frames}\nhead: {head} (from {from})\nPASS\n",
+        log.display(),
+        policy_word(&policy),
+        policy.digest()
+    ))
 }
 
 /// `relay-verify`: the record's header, counts and head, or why it fails.
@@ -1910,6 +2160,23 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::AuthVerify {
+        log,
+        token_env,
+        head,
+    } = &command
+    {
+        return match auth_verify(log, token_env.as_deref(), *head) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: auth-verify {}: {e}\nFAIL", log.display());
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Command::RelayVerify { run_dir } = &command {
         return match relay_verify(run_dir) {
             Ok(text) => {
@@ -1976,6 +2243,24 @@ fn main() -> ExitCode {
             }
         };
     }
+    // Who may ask is settled before anything is read, loaded or bound.
+    let gate = match &command {
+        Command::Serve { listen, auth, .. } | Command::Relay(RelayArgs { listen, auth, .. }) => {
+            let token = auth.token_env.is_some();
+            if let Err(e) = check_listen(*listen, token, auth.unauthenticated_listen) {
+                eprintln!("om-server: {e}");
+                return ExitCode::from(2);
+            }
+            match auth.open() {
+                Ok(g) => g,
+                Err(e) => {
+                    eprintln!("om-server: cannot start the gate: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        _ => None,
+    };
     // Everything past this point runs on an identified machine or not at all.
     let machine = match om_engine_sys::describe() {
         Ok(m) => m,
@@ -1996,6 +2281,7 @@ fn main() -> ExitCode {
         | Command::RecallStore { .. }
         | Command::Readout { .. }
         | Command::Decisions { .. }
+        | Command::AuthVerify { .. }
         | Command::RelayVerify { .. }
         | Command::RelayReport { .. }
         | Command::Ids { .. }
@@ -2006,7 +2292,7 @@ fn main() -> ExitCode {
         // record does not start.
         Command::Relay(args) => {
             let (listen, edge_threads) = (args.listen, args.edge_threads);
-            match open_relay(args) {
+            match open_relay(args, gate.as_deref()) {
                 Ok(r) => relay = Some(Arc::new(r)),
                 Err(e) => {
                     eprintln!("om-server: cannot start the relay: {e}");
@@ -2037,6 +2323,7 @@ fn main() -> ExitCode {
         }
         Command::Serve {
             listen,
+            auth: _,
             edge_threads,
             tokenizer_dir,
             engine,
@@ -2103,7 +2390,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(run(listen, machine, accelerator, text, engine, relay))
+    runtime.block_on(run(listen, machine, accelerator, text, engine, relay, gate))
 }
 
 /// An engine whose checkpoint is read and whose identity is attached.
@@ -2356,6 +2643,7 @@ async fn run(
     text: Option<Arc<TextEdge>>,
     engine: Option<(PathBuf, AttachedEngine)>,
     relay: Option<Arc<Relay>>,
+    gate: Option<Arc<Gate>>,
 ) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
@@ -2364,7 +2652,7 @@ async fn run(
             return ExitCode::FAILURE;
         }
     };
-    let (engine, label, backend) = match engine {
+    let (engine, label, backend, start_lines) = match engine {
         None if relay.is_some() => {
             let r = relay.as_ref().expect("checked by the guard");
             let c = r.config();
@@ -2384,20 +2672,21 @@ async fn run(
                     format!("replay of {} (nothing is called)", from.display())
                 }
             };
-            eprintln!(
+            let line = format!(
                 "om-server: listening on {bound} (HTTP/1.1 and h2c); no engine in this process; \
                  relay: {source}; model {}; context_window {}; record -> {}",
                 c.model,
                 c.context_window,
                 c.run_dir.display()
             );
-            (EngineHandle::unlinked(), String::new(), None)
+            (EngineHandle::unlinked(), String::new(), None, vec![line])
         }
         None => {
-            eprintln!(
-                "om-server: listening on {listen} (HTTP/1.1 and h2c); engine not linked (hole H-ENGINE-01)"
+            let bound = listener.local_addr().unwrap_or(listen);
+            let line = format!(
+                "om-server: listening on {bound} (HTTP/1.1 and h2c); engine not linked (hole H-ENGINE-01)"
             );
-            (EngineHandle::unlinked(), String::new(), None)
+            (EngineHandle::unlinked(), String::new(), None, vec![line])
         }
         Some((run_dir, attached)) => {
             let device = match &accelerator {
@@ -2413,20 +2702,24 @@ async fn run(
             };
             let (backend, engine) = started;
             let bound = listener.local_addr().unwrap_or(listen);
-            if let Some(i) = engine.backend_info() {
-                for line in start_lines(bound, &label, i) {
-                    eprintln!("{line}");
-                }
-            }
-            (engine, label, Some(backend))
+            let lines = engine
+                .backend_info()
+                .map_or(Vec::new(), |i| start_lines(bound, &label, i));
+            (engine, label, Some(backend), lines)
         }
     };
+    // Taken before the start line is said: whoever waits for that line may
+    // stop the server at once, and its records must still be closed.
+    #[cfg(unix)]
+    let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
+    for line in start_lines {
+        eprintln!("{line}");
+    }
     let shutdown = async {
         // Stop on ctrl-c or on SIGTERM (what a process manager sends).
         #[cfg(unix)]
         {
-            use tokio::signal::unix::{signal, SignalKind};
-            match signal(SignalKind::terminate()) {
+            match term {
                 Ok(mut term) => {
                     tokio::select! {
                         r = tokio::signal::ctrl_c() => {
@@ -2454,6 +2747,7 @@ async fn run(
         accelerator: Some(accelerator),
         text,
         relay: relay.clone(),
+        auth: gate.clone(),
         ..ServerConfig::default()
     };
     let served = serve(listener, engine, cfg, shutdown).await;
@@ -2471,6 +2765,17 @@ async fn run(
             ExitCode::FAILURE
         }
     };
+    // The gate shuts with its log: a connection that outlived the drain is
+    // refused from here on, so the head stays the last decision's.
+    if let Some(gate) = &gate {
+        let finished = gate.finish();
+        let (decisions, head) = gate.head();
+        eprintln!("om-server: auth: {decisions} decisions, head {head}");
+        if let Err(e) = finished {
+            eprintln!("om-server: {e}");
+            code = ExitCode::FAILURE;
+        }
+    }
     // The record is written whether or not the drain timed out: what ran is
     // what the record says.
     if let Some(backend) = backend {
@@ -2622,6 +2927,7 @@ mod tests {
             parse(&[]),
             Ok(Command::Serve {
                 listen: default,
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Auto,
                 tokenizer_dir: None,
                 engine: None
@@ -2631,6 +2937,7 @@ mod tests {
             parse(&["--edge-threads", "3", "--listen", "0.0.0.0:9000"]),
             Ok(Command::Serve {
                 listen: "0.0.0.0:9000".parse().unwrap(),
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Fixed(3),
                 tokenizer_dir: None,
                 engine: None
@@ -2640,6 +2947,7 @@ mod tests {
             parse(&["--tokenizer-dir", "/m/q"]),
             Ok(Command::Serve {
                 listen: default,
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Auto,
                 tokenizer_dir: Some("/m/q".into()),
                 engine: None
@@ -3422,6 +3730,7 @@ mod tests {
             ]),
             Ok(Command::Relay(RelayArgs {
                 listen: "127.0.0.1:4800".parse().unwrap(),
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Auto,
                 source: RelaySource::Live {
                     url: UpstreamUrl {
@@ -3456,6 +3765,7 @@ mod tests {
             ]),
             Ok(Command::Relay(RelayArgs {
                 listen: "127.0.0.1:0".parse().unwrap(),
+                auth: AuthArgs::default(),
                 edge_threads: EdgeThreads::Fixed(2),
                 source: RelaySource::Replay("/old".into()),
                 model: "m-1".into(),
@@ -3572,6 +3882,170 @@ mod tests {
             ),
         ] {
             assert_eq!(parse(&args), Err(message.to_string()), "{args:?}");
+        }
+    }
+
+    /// The smallest relay the parser takes.
+    const RELAY: [&str; 9] = [
+        "relay",
+        "--upstream-url",
+        "http://127.0.0.1:9",
+        "--upstream-model",
+        "m",
+        "--context-window",
+        "8",
+        "--run-dir",
+        "/r",
+    ];
+
+    fn auth_of(args: &[&str]) -> Result<AuthArgs, String> {
+        match parse(args)? {
+            Command::Serve { auth, .. } | Command::Relay(RelayArgs { auth, .. }) => Ok(auth),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn auth_flags_parse_alike_on_serve_and_on_relay() {
+        let long = "x".repeat(40);
+        for base in [&[][..], &RELAY] {
+            let with = |more: &[&str]| auth_of(&[base, more].concat());
+            assert_eq!(with(&[]), Ok(AuthArgs::default()));
+            assert_eq!(
+                with(&["--auth-token-env", "OM_TOKEN", "--auth-log", "/a.log"]),
+                Ok(AuthArgs {
+                    token_env: Some("OM_TOKEN".into()),
+                    log: Some("/a.log".into()),
+                    unauthenticated_listen: false,
+                })
+            );
+            // A log alone records an open server; the waiver stands alone.
+            assert_eq!(
+                with(&["--unauthenticated-listen", "--auth-log", "/a.log"]),
+                Ok(AuthArgs {
+                    token_env: None,
+                    log: Some("/a.log".into()),
+                    unauthenticated_listen: true,
+                })
+            );
+            for (more, words) in [
+                (&["--auth-token-env", "T"][..], "needs --auth-log FILE"),
+                (
+                    &[
+                        "--unauthenticated-listen",
+                        "--auth-log",
+                        "/a",
+                        "--auth-token-env",
+                        "T",
+                    ],
+                    "were both given",
+                ),
+                (&["--auth-log"], "--auth-log needs a file"),
+                (&["--auth-token-env"], "--auth-token-env needs the NAME"),
+                (&["--auth-token"], "unknown argument --auth-token"),
+                (
+                    &["--auth-token-env=s3cret"],
+                    "unknown argument --auth-token-env",
+                ),
+            ] {
+                let e = with(more).unwrap_err();
+                assert!(e.contains(words), "{more:?}: {e}");
+                assert!(!e.contains("s3cret"), "{e}");
+            }
+            // A value that is a token and not a name is not repeated.
+            for value in ["sk-live.abc/123", "", "9LIVES", "a b", "\u{e9}", "A=B"] {
+                let e = with(&["--auth-token-env", value, "--auth-log", "/a"]).unwrap_err();
+                assert!(e.contains("never the key itself"), "{value:?}: {e}");
+                assert!(value.is_empty() || !e.contains(value), "{value:?}: {e}");
+            }
+            assert!(with(&["--auth-token-env", &long, "--auth-log", "/a"]).is_ok());
+        }
+        let inside = [&RELAY[..], &["--auth-log", "/r/auth.log"]].concat();
+        let e = parse(&inside).unwrap_err();
+        assert!(e.contains("inside --run-dir /r"), "{e}");
+        let e = parse(&["--auth-log", "/r/a", "--run-dir", "/r"]).unwrap_err();
+        assert!(e.contains("inside --run-dir /r"), "{e}");
+    }
+
+    #[test]
+    fn auth_token_and_upstream_key_are_two_variables() {
+        let with = |token: &str| {
+            let more = ["--api-key-env", "KEY", "--auth-log", "/a"];
+            parse(&[&RELAY[..], &more, &["--auth-token-env", token]].concat())
+        };
+        assert!(with("TOKEN").is_ok());
+        let e = with("KEY").unwrap_err();
+        assert!(e.contains("name the same variable"), "{e}");
+    }
+
+    #[test]
+    fn auth_listens_to_other_machines_only_with_a_token_or_by_name() {
+        for (listen, loopback) in [
+            ("127.0.0.1:4800", true),
+            ("127.9.9.9:1", true),
+            ("[::1]:4800", true),
+            ("0.0.0.0:4800", false),
+            ("[::]:4800", false),
+            ("192.168.1.20:4800", false),
+            ("[::ffff:192.168.1.20]:4800", false),
+        ] {
+            let at: SocketAddr = listen.parse().unwrap();
+            assert_eq!(check_listen(at, true, false), Ok(()), "{listen}");
+            assert_eq!(check_listen(at, false, true), Ok(()), "{listen}");
+            let bare = check_listen(at, false, false);
+            assert_eq!(bare.is_ok(), loopback, "{listen}");
+            if let Err(e) = bare {
+                for words in [
+                    listen,
+                    "upstream key",
+                    "--auth-token-env NAME with --auth-log FILE",
+                    "--unauthenticated-listen",
+                ] {
+                    assert!(e.contains(words), "{words}: {e}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn auth_verify_parses_and_says_what_is_missing() {
+        assert_eq!(
+            parse(&["auth-verify", "/a.log"]),
+            Ok(Command::AuthVerify {
+                log: "/a.log".into(),
+                token_env: None,
+                head: None
+            })
+        );
+        let head = "ab".repeat(32);
+        assert_eq!(
+            parse(&[
+                "auth-verify",
+                "--auth-token-env",
+                "T",
+                "/a.log",
+                "--head",
+                &head
+            ]),
+            Ok(Command::AuthVerify {
+                log: "/a.log".into(),
+                token_env: Some("T".into()),
+                head: Some(Digest32([0xab; 32]))
+            })
+        );
+        for (args, words) in [
+            (&["auth-verify"][..], "auth-verify needs FILE"),
+            (&["auth-verify", "/a", "/b"], "a second log /b"),
+            (&["auth-verify", "/a", "--fast"], "unknown argument --fast"),
+            (&["auth-verify", "/a", "--head"], "--head needs 64"),
+            (&["auth-verify", "/a", "--head", "abc"], "--head abc: "),
+            (
+                &["auth-verify", "/a", "--auth-token-env", "a.b"],
+                "never the",
+            ),
+        ] {
+            let e = parse(args).unwrap_err();
+            assert!(e.contains(words), "{args:?}: {e}");
         }
     }
 
