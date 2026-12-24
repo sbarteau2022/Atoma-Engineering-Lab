@@ -73,8 +73,10 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal decodes the record id and admission log the server
 # writes; om-harness-model only as a dev-dependency (its tests drive the server's chat edge).
 # Packet SYS-1, 2026-12-24: 19000 -> 19400 for relay-load (relay_load.rs, TextEdge::forced_reply, the CLI).
+# Packet CIRC-2, 2026-12-24: 19400 -> 19600 for atom_store.rs and `recall-store --atoms` (the mind's exported atoms
+# read through the served tokenizer into a named recall store).
 [om-server]
-src_lines = 19400
+src_lines = 19600
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
