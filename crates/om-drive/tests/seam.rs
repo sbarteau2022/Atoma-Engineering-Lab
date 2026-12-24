@@ -3,7 +3,8 @@
 //! feature, which is off by default and which no crate but this one's own
 //! tests turns on. These tests read the manifests, because a build cannot
 //! check from the inside that a feature is absent from the build that
-//! matters.
+//! matters. For every crate's seam, `scripts/checks/crate_map.py` refuses a
+//! normal or build dependency, or a feature, that turns one on (2026-12-24).
 //!
 //! Provenance: written in this repository (first added in commit 5496fa1,
 //! 2026-12-15, "om-drive: put the forward-environment seam behind the
@@ -68,16 +69,34 @@ fn no_other_manifest_in_the_workspace_enables_the_seam() {
         let text = fs::read_to_string(&manifest).unwrap();
         // A crate may declare its OWN `test-seam` feature and enable it on
         // itself through a `path = "."` self-dependency (om-regulator does,
-        // J-9). Any other line naming `test-seam` could enable om-drive's.
+        // J-9). Its tests may also turn on the seam of another crate that
+        // is not om-drive: one line under `[dev-dependencies]` that names
+        // that crate's folder (om-coord does with om-harness's store gate,
+        // 2026-12-24). Any other line naming `test-seam` could enable
+        // om-drive's.
         let own = path.file_name().unwrap().to_string_lossy().to_string();
         let self_dep = format!("{own} = {{ path = \".\", features = [\"test-seam\"] }}");
+        let dev = section(&text, "dev-dependencies");
+        let shipped = [
+            section(&text, "dependencies"),
+            section(&text, "build-dependencies"),
+        ];
+        let others_seam = |l: &str| {
+            let Some((name, rest)) = l.split_once(" = ") else {
+                return false;
+            };
+            name != "om-drive"
+                && rest == format!("{{ path = \"../{name}\", features = [\"test-seam\"] }}")
+                && dev.lines().any(|d| d.trim() == l)
+                && !shipped.iter().any(|s| s.lines().any(|d| d.trim() == l))
+        };
         for line in text.lines() {
             let l = line.trim();
             if l.starts_with('#') || !l.contains("test-seam") {
                 continue;
             }
             assert!(
-                l == "test-seam = []" || l == self_dep,
+                l == "test-seam = []" || l == self_dep || others_seam(l),
                 "{} mentions test-seam outside its own feature: {l}",
                 manifest.display()
             );

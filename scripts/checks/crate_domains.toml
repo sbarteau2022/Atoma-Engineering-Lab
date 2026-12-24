@@ -16,7 +16,7 @@ crates = ["om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-en
 [harness]
 about = "The agent: plans, tools, receipts, replay, memory"
 may_use = ["base"]
-crates = ["om-code", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-jail", "om-json", "om-memory", "om-mind", "om-ple", "om-prereg", "om-telemetry"]
+crates = ["om-code", "om-coord", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-jail", "om-json", "om-memory", "om-mind", "om-ple", "om-prereg", "om-telemetry"]
 
 [tools]
 about = "Checks and measurements; nothing shipped depends on them"

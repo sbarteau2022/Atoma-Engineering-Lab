@@ -74,9 +74,11 @@
 //! so under it a nudge is never known to be read and never becomes an
 //! order.
 
-use crate::ir::harness::{Digest32, Ended};
-use crate::ir::harness_loop::bus::{CallAt, CoordinatorPolicy, Signal, MAX_EVIDENCE};
-use crate::ir::harness_loop::{Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome};
+use om_harness::ir::harness::{Digest32, Ended};
+use om_harness::ir::harness_loop::bus::{CallAt, CoordinatorPolicy, Signal, MAX_EVIDENCE};
+use om_harness::ir::harness_loop::{
+    Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome,
+};
 
 /// One call of the prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,9 +431,9 @@ impl Grace {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::ir::harness::{Dispatch, RefusalKind};
-    use crate::ir::harness_loop::bus::SpendEnvelope;
-    use crate::ir::harness_loop::{
+    use om_harness::ir::harness::{Dispatch, RefusalKind};
+    use om_harness::ir::harness_loop::bus::SpendEnvelope;
+    use om_harness::ir::harness_loop::{
         AttemptBody, CallRecord, CallRefusal, GateResult, TurnBody, TurnShape,
     };
 
