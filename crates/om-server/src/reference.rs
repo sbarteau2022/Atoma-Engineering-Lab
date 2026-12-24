@@ -14,9 +14,10 @@
 //! scheduling, stepping, streaming, cancellation, the logs and their replay),
 //! not a model's numbers. This backend is therefore opt-in
 //! (`om-server --engine reference`) and says so everywhere: the startup line,
-//! `x-om-engine` on every response, an `engine` object in every JSON body and
-//! event stream of the generation routes, and `GET /v1/engine`
-//! ([`crate::engine::REFERENCE_LABEL`]). Without the flag nothing here runs
+//! `x-om-engine` on every response the edge makes, an `engine` object in
+//! every JSON body and event stream a generation route makes of a request it
+//! has read ([`crate::http`] says which refusals come before that), and
+//! `GET /v1/engine` ([`crate::engine::REFERENCE_LABEL`]). Without the flag nothing here runs
 //! and every generation request still answers `H-ENGINE-01`.
 //!
 //! The reference executor refuses a model whose vocabulary is above 4,096
@@ -98,9 +99,12 @@ pub struct ReferenceConfig {
     pub sched_policy: om_drive::SchedPolicy,
     /// The file of measured width costs (`--width-costs`, packet INT-4).
     pub width_costs: Option<std::path::PathBuf>,
-    /// A new or empty directory to spill evicted recurrent checkpoints to
-    /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
-    /// §3.4.5.6). Off (`None`) by default: evicted checkpoints are dropped.
+    /// The directory to spill evicted recurrent checkpoints to and restore
+    /// them from (`--restore-points`, stage OFF, ONE_MIND.md §3.4.5.6). It
+    /// may hold the restore points of an earlier run. The start makes it
+    /// this account's own closed folder (mode 0700) and refuses it unless
+    /// every entry in it is this account's own file or directory (packet
+    /// HARDEN-1). Off (`None`) by default: evicted checkpoints are dropped.
     pub restore_points: Option<PathBuf>,
     /// Steps between run-journal checkpoints (packet WAL-1,
     /// `--checkpoint-every`, default 1). The run record is written into the

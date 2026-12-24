@@ -257,6 +257,7 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
     .await;
     assert_eq!(a.status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(a.json()["error"]["hole"], "H-TOKENIZER-01");
+    assert_eq!(a.json()["engine"]["label"], LABEL);
     srv.shutdown().await;
 }
 
@@ -314,8 +315,11 @@ async fn every_response_carries_the_label_and_the_engine_report_says_what_was_as
         srv.run_dir.0.display().to_string()
     );
     // The error bodies of the generation routes carry the label too.
-    let a = post_json(Version::HTTP_11, srv.addr, "/v1/generate", "{").await;
-    assert_eq!(a.json()["engine"]["label"], LABEL);
+    for body in ["{", "[[1,2],2]", ""] {
+        let a = post_json(Version::HTTP_11, srv.addr, "/v1/generate", body).await;
+        assert_eq!(a.status, StatusCode::BAD_REQUEST);
+        assert_eq!(a.json()["engine"]["label"], LABEL, "{body:?}");
+    }
     srv.shutdown().await;
 }
 
@@ -1335,6 +1339,13 @@ fn pump_live_load_measure() {
 
 /// `--restore-points` reaches the scheduler: on a model with no recurrent
 /// layer there is no checkpoint to spill, and the start is refused by name.
+///
+/// Second review, finding SP-7, held here in the start path (third review,
+/// finding R3-2). The engine refuses before it opens the store, so nothing
+/// but the start's own call makes the folder of restore points: it is there
+/// after the refusal, and closed to other accounts. With that call gone the
+/// folder is not made and this test fails; the unit test of the folders
+/// calls the helpers itself and cannot see that.
 #[test]
 fn restore_points_on_a_model_without_recurrent_layers_are_refused_at_start() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1344,14 +1355,75 @@ fn restore_points_on_a_model_without_recurrent_layers_are_refused_at_start() {
         let run_dir = Dir::new("restore-dense-run");
         std::fs::remove_dir_all(&run_dir.0).unwrap();
         let points = Dir::new("restore-dense-points");
+        let folder = points.file("points");
         let cfg = ReferenceConfig {
-            restore_points: Some(points.file("points")),
+            restore_points: Some(folder.clone()),
             ..ReferenceConfig::default()
         };
         let Err(e) = om_server::reference::start(identity, spec, cfg, &run_dir.0) else {
             panic!("a dense model took restore points");
         };
         let e = e.to_string();
+        assert!(
+            e.contains("spilling checkpoints needs a recurrent model"),
+            "{e}"
+        );
+        let made = std::fs::symlink_metadata(&folder).unwrap_or_else(|e| {
+            panic!(
+                "{}: the start did not make the folder of restore points: {e}",
+                folder.display()
+            )
+        });
+        assert!(made.is_dir(), "{}", folder.display());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(made.permissions().mode() & 0o7777, 0o700);
+        }
+    });
+}
+
+/// Third review, finding R3-3, in the start path. A folder of restore points
+/// that holds a link refuses the start by the flag and the entry's name,
+/// before the engine is asked anything, and what the link points at is left
+/// as it was. Control: with the link gone the same start reaches the
+/// engine's own refusal, the one a dense model gets.
+#[cfg(unix)]
+#[test]
+fn restore_points_folder_that_holds_a_link_refuses_the_start() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let checkpoint = checkpoint("restore-link", 260);
+        let top = Dir::new("restore-link-points");
+        let (folder, outside) = (top.file("points"), top.file("outside"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&outside, b"not a restore point").unwrap();
+        let entry = folder.join("0707.snap");
+        std::os::unix::fs::symlink(&outside, &entry).unwrap();
+        let refusal = |run: &str| {
+            let (identity, spec) = attached(&checkpoint);
+            let run_dir = Dir::new(run);
+            let cfg = ReferenceConfig {
+                restore_points: Some(folder.clone()),
+                ..ReferenceConfig::default()
+            };
+            match om_server::reference::start(identity, spec, cfg, &run_dir.0) {
+                Err(e) => e.to_string(),
+                Ok(_) => panic!("a dense model took restore points"),
+            }
+        };
+        let e = refusal("restore-link-run");
+        assert!(
+            e.contains(&format!(
+                "--restore-points {}: the folder holds an entry",
+                folder.display()
+            )) && e.contains(&format!("{}: the name is a link", entry.display()))
+                && e.contains("remove the entry, or name a folder that holds only"),
+            "{e}"
+        );
+        assert_eq!(std::fs::read(&outside).unwrap(), b"not a restore point");
+        std::fs::remove_file(&entry).unwrap();
+        let e = refusal("restore-link-run-control");
         assert!(
             e.contains("spilling checkpoints needs a recurrent model"),
             "{e}"

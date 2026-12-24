@@ -1,0 +1,243 @@
+SEC-1 audit: a typed authentication gate in front of every route of om-server
+
+Date 2026-12-23. Built on main c8267477, branch submit/sec-1-edge-auth, uncommitted.
+Packet: SEC-1. Card: sec-r22 (parts 2, 5.2, 6). Preregistration: PR-SEC-1, a draft, not
+frozen. Written by the builder, so this is not the independent review R15 asks for.
+Machine: Linux x86-64, 2 cores, cloud. Nothing ran on a Mac. No GPU, no weights.
+
+1. WHAT IS BUILT
+
+crates/om-server/src/auth.rs
+  Policy, decision and log as canonical records; the pure rule decide(); Gate, which
+  appends a frame before it returns; verify_log(), which decides every frame again.
+crates/om-server/src/http.rs
+  The gate is the first thing route() does. 401 with its cause, 503 auth_log when the
+  frame cannot be written, x-om-auth-seq on every gated answer, "auth" in GET /v1/engine.
+crates/om-server/src/main.rs
+  --auth-token-env, --auth-log and --unauthenticated-listen on serve and on relay, by one
+  struct both parsers use; check_listen(); one line at start and one at shutdown;
+  FILE.head; the command auth-verify.
+crates/om-server/tests/auth.rs (new), tests/relay.rs (one test), tests/common/process.rs
+(run_env, which stops a start that should have been refused and was not).
+
+2. DIFFERENCES FROM THE PACKET, AND WHY
+
+Made before this session, kept:
+  a. Admitted<R>. Handlers take an admitted request and nothing else, so one that read a
+     body before the gate was asked does not compile (two compile_fail doc tests).
+     Recorded has private fields.
+  b. Presented::Unread, tag 0x05. On a public route the credential is not examined and
+     not recorded: a client's key for another service leaves no digest in the log.
+     verify_log refuses a log where that does not fit the route.
+  c. After a failed write the partial frame is taken back; if it cannot be, the gate stays
+     shut.
+  d. The log is made mode 0600. A FILE.head left by an earlier log refuses a start.
+  e. Gate::finish() syncs the log and writes FILE.head.
+  f. CredentialDigest does not derive Hash: its equality is written by hand, and clippy
+     refuses the pair. Nothing hashes one.
+Made in this session:
+  g. The start line does not gain words. tests/binary.rs holds it to the last byte. The
+     gate has a line of its own, printed before it: "om-server: auth: token policy <16 hex>
+     log -> FILE", "auth: open policy ..." with a log alone, or "auth: open".
+  h. finish() also shuts the gate. serve() returns on a drain timeout with connections
+     open; one of them could have added a frame after the head was written.
+  i. SIGTERM is taken before the start line is printed, not when serve() first waits. See 4.
+  j. Behind a token GET /healthz says "engine stopped" and not why: the words of a fault
+     may name files. The cause stays in GET /v1/engine. With no gate, as before.
+  k. Behind a gate an answer to HEAD has no body on HTTP/2. See 4.
+  l. auth-verify is a command, as asked with the packet. Exit 0 PASS, 1 FAIL, 2 usage.
+  m. More refusals than the packet names: one variable for both secrets of a relay (exit
+     2); two variables with one value (exit 1); --auth-log inside --run-dir (exit 2, as
+     --restore-points is refused).
+  n. An unknown argument is named up to its "=": --auth-token-env=SECRET is a form nobody
+     takes, and the old text would have printed the secret.
+  o. The start line of a server with no engine prints the port bound, not the 0 asked for,
+     as the other two start lines did already.
+  p. Size. The packet's target was 600 changed lines with a split above it. This is
+     3,306 lines added and 57 removed: auth.rs 820 of code and documentation and 613 of
+     tests, main.rs 544 changed with its tests, http.rs 140, socket and binary tests 1,242.
+     It was not split, because the module was handed over whole.
+
+3. TESTS, AS SEEN
+
+Final code, 2026-12-24, one run each:
+  cargo test -p om-server             230 passed, 0 failed, 10 ignored
+    of these with "auth" in the name  36 tests and 2 doc tests: 14 in auth.rs, 4 in main.rs,
+                                      17 in tests/auth.rs, 1 in tests/relay.rs
+  cargo test -p om-harness-model      215 passed, 0 failed, 2 ignored, relay_e2e among them
+  cargo test -p om-reuse              54 passed, 0 failed
+  cargo clippy -p om-server --all-targets -- -D warnings    clean
+  cargo fmt --all -- --check                                clean
+  om-freeze check holes, boundary, prov syn, wiring         ok
+  check_crate_limits.py                                     ok
+The tests with "auth" in the name were also run 30 times over after the last change to the
+code: 120 runs of four test programs, no failure. tests/binary.rs, tests/transport.rs and
+tests/text_routes.rs are unedited. No dependency was added; Cargo.lock is unchanged. auth.rs
+names no serde and no unsafe.
+No engine is scripted. The upstream in tests/relay.rs is that file's protocol fixture.
+
+4. TWO DEFECTS THAT WERE THERE BEFORE, FOUND ON THE WAY
+
+Early SIGTERM. The start line was printed before the handler was installed. A process
+manager that stops the server as soon as it reads that line killed it: no drain, no run
+record, no FILE.head. Found as one failure in 25 runs of a test here. How often it
+hits depends on the machine. On two builds of this branch that differ only in this order, a
+shell that reads the line and signals at once ended the old one with no head in 51 of 320
+stops under load and 9 of 800 when idle, and the new one in 0 of 320 and 0 of 800. A test
+that raced like that failed on the old order in 1 run of 20 (0 of 20 on the new), so it was
+thrown away. The test that stands holds the gap open: the pipe of the server has room up to the
+start line and not for it, and while the server waits there /proc must show SIGTERM caught.
+Old order: failed 20 of 20. New order: failed 0 of 20. It needs /proc and a pipe of 64 KiB,
+so it is Linux only. The order
+is fixed for every server, gated or not. SIGINT is still taken late.
+
+HEAD on HTTP/2. hyper takes the body off an answer to HEAD on HTTP/1.1 and sends it on
+HTTP/2; the client then resets the stream with PROTOCOL_ERROR. HEAD /healthz over h2c fails
+so on a server with no gate. The packet allows no change to those answers, so this is fixed
+behind a gate only, and open without one.
+
+5. FAULTS PLANTED
+
+One at a time on the final code, each taken out after; sources compared by SHA-256 at the
+end. Run for each: the tests with "auth" in their name, library, binary and sockets.
+Planted 33, caught 33. Under each: a test that failed.
+  PF-1  the gate is asked after the handler has run
+          auth_that_cannot_be_recorded_is_answered_503_and_goes_no_further and 9 more
+  PF-2a a denial writes no frame
+          auth_log_verifies_and_every_changed_byte_is_refused and 8 more
+  PF-2b a frame that was not written is ignored
+          auth_that_cannot_be_recorded_is_answered_503_and_goes_no_further
+  PF-3a the refusal repeats the header
+          auth_denied_request_reaches_no_engine and 2 more
+  PF-3b the frame holds the token's first 32 bytes
+          auth_denied_request_reaches_no_engine and 3 more
+  F-1   any bearer value is admitted
+          auth_decides_by_the_whole_table and 7 more
+  F-2   the last byte of a digest is not compared
+          auth_digests_are_compared_to_the_last_bit
+  F-3   of two Authorization fields the last one counts
+          auth_denied_request_reaches_no_engine and 1 more
+  F-4   an unknown path is classed as public
+          auth_classes_cover_the_routes and 4 more
+  F-5   the class is taken from a trimmed path
+          auth_paths_have_no_second_spelling
+  F-6   a public route records what was shown
+          auth_log_verifies_and_every_changed_byte_is_refused and 6 more
+  F-7   a part-written frame is left in the log
+          auth_admits_nothing_it_cannot_record and 1 more
+  F-8   the gate stays open after its head is written
+          auth_log_is_written_once_and_for_its_owner
+  F-9   verify trusts the recorded verdict
+          auth_log_is_decided_again_not_only_hashed
+  F-10  verify does not look at the head
+          auth_log_verifies_and_every_changed_byte_is_refused and 1 more
+  F-11  the log is readable by everyone
+          auth_log_is_written_once_and_for_its_owner
+  F-12  an old head does not stop a start
+          auth_log_is_written_once_and_for_its_owner
+  F-13  the start rule is never asked
+          auth_binary_is_shut_to_other_machines_unless_told
+  F-14  0.0.0.0 counts as this machine
+          auth_binary_is_shut_to_other_machines_unless_told and 1 more
+  F-15  the gate is opened and not given to the server
+          auth_binary_serves_records_and_the_record_can_be_checked and 1 more
+  F-16  the client token may be the upstream key
+          auth_on_a_relay_refuses_before_any_upstream_call_and_forwards_no_credential
+  F-17  a value that is no name is printed
+          auth_flags_parse_alike_on_serve_and_on_relay
+  F-18  an answer to HEAD keeps its body on h2
+          auth_every_decision_is_one_frame and 2 more
+  F-19  public health says why the engine stopped
+          auth_public_health_does_not_say_why_the_engine_stopped
+  F-20  an admitted answer does not name its frame
+          auth_every_decision_is_one_frame and 3 more
+  F-21  a head that could not be written exits 0
+          auth_binary_serves_records_and_the_record_can_be_checked
+  F-22  a lost lock is taken over
+          auth_admits_nothing_after_a_panic_with_the_log
+  F-23  a token of one character is taken
+          auth_token_is_read_by_name_and_never_repeated and 1 more
+  F-24  auth-verify takes any log for a head it read
+          auth_binary_serves_records_and_the_record_can_be_checked
+  F-25  the log may lie inside the run directory
+          auth_flags_parse_alike_on_serve_and_on_relay
+  F-26  a token without a log is taken
+          auth_flags_parse_alike_on_serve_and_on_relay
+  F-27  an answer of a server with no gate gains the frame header
+          auth_no_gate_changes_no_answer
+  F-28  SIGTERM is caught only once the server runs
+          auth_binary_takes_sigterm_before_it_says_it_listens
+
+This is the last round. In the earlier ones PF-1, PF-2b, F-13 and F-16 made a test wait for
+ever instead of failing it, so those tests got a limit (a server that starts when it should
+be refused is stopped after 20 s). Before any round, reading the list of faults added
+four tests: digests compared at every bit, a panic with the log held, a head that cannot be
+written, and a search for any 16 characters of the token instead of the whole of it.
+
+6. THE ATTACKER'S READ (this diff and the module it was given)
+
+Tried and closed, each by a test unless it says otherwise:
+  Timing             Digests are compared over all 32 bytes, and the token is hashed first.
+                     Not measured; the time to hash shows the length of what the caller
+                     sent, which he knows.
+  Two credentials    Two Authorization fields are refused whatever they hold, the right one
+                     twice included; so is a comma-joined one. Both protocols.
+  Odd headers        A folded line, a space before the colon and a NUL are refused by the
+                     parser (400). A tab after Bearer is 401. Cookie and Proxy-Authorization
+                     are not read.
+  Path spellings     //healthz, /healthz/, /%68ealthz, /HEALTHZ, dot segments, absolute form,
+                     a host named healthz, OPTIONS *, CONNECT: the gate and the router match
+                     one string, so none is classed as one route and served as another.
+                     Tried over HTTP/1.1 only; HTTP/2 comes through the same function.
+  Upgrade            h2c and websocket upgrades and X-Original-URL change nothing.
+  Unread body        A request hidden in a refused body is never read as one: sent with the
+                     head, after the answer, or cut short. hyper drains the body or closes.
+                     Content-Length beside Transfer-Encoding: one 401, then the connection
+                     closes.
+  Flow control       12 MiB of refused bodies on one HTTP/2 connection, then a request that
+                     is served.
+  100-continue       A refused request is never told to send its body.
+  Kept connection    The right credential on one request does not admit the next.
+  Races              640 requests on 16 connections: 640 frames, numbers 0 to 639.
+  Full disk          503 auth_log; the engine receives nothing; the log still verifies.
+  Repeated input     No answer, line, log, head, Debug text or refusal holds 16 characters of
+                     the token, plain, hex, base64 or base64url.
+  Relay              Refused before any upstream call; the upstream is shown the operator's
+                     key and never the client's token; the upstream's key opens nothing.
+Fixed because of this read: h, j, m, n above, and i.
+Stated limits, not closed:
+  - The listener is clear text. Off loopback a token can be read on the path (SEC-7).
+  - A flood of refused requests grows the log by at least 130 bytes each, and a full disk
+    then serves nobody, /healthz included. Connections are not bounded (SEC-2).
+  - Each frame is written under a lock on the edge's own threads. A slow disk slows every
+    request. Not measured.
+  - An open server on loopback is open to every local process, and to a web page that posts
+    to it: neither Host nor Origin is checked. A token closes that.
+  - A log may be written once and is not rotated; a long-lived server's log only grows.
+    auth-verify reads it whole into memory.
+  - SIGTERM while the engine loads, before the start line, still ends the process at once.
+    The log then holds its header and no head.
+  - A start that fails after the log was made (a port in use) leaves a log of 13 bytes, and
+    the same command is then refused until it is moved.
+  - An empty log that exists already keeps the mode it has.
+  - Two servers started in the same instant on one empty log could both take it. The log
+    would then fail auth-verify. It is not locked.
+  - The answer's frame number tells a caller how many requests came before.
+  - The token stays in the process's environment. Its digest is in the log; a token of 32
+    characters that is easy to guess can be guessed from it.
+  - Checking a log needs the token it was made under, also after the token was changed.
+  - The chain has no key. Whoever writes the folder can rewrite log and head (SEC-5).
+
+7. WHAT IS NOT SHOWN
+
+  - PR-SEC-1 was not run: no arm, no cost (H7), no claim. As drafted its H3 cannot hold in
+    one cell: a control byte in the Authorization value is refused by the parser and leaves
+    no frame. The draft should be amended before it is frozen.
+  - The MLX build, macOS, and an https upstream were not run. The tests over /dev/full are
+    Linux only.
+  - Nothing was run behind a proxy.
+  - Ten ignored tests of om-server need files or a network that are not here; none ran.
+  - The whole workspace was not tested; the crates that were are in part 3.
+  - In these tests a refused body of up to 8 MB still got its 401 (50 of 50 at each of six
+    sizes, one probe on loopback, not kept as a test). On a slow path a client that is still
+    sending may see a reset in its place.
