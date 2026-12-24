@@ -119,10 +119,8 @@
 //!   PH-2. `finish` is then a request: its summary is the engineering
 //!   manifest (JSON), the checker (`om_harness_mcp::EngineeringVerifier`)
 //!   must pass it before the run ends, and its findings are shown to the
-//!   model otherwise. The loop is `run_loop_verified`.
-//! - `--verifier handback --contract FILE --contract-base DIR
-//!   --contract-brief FILE` (packet GOVERN-2, `handback`): the child of a
-//!   governed dispatch. Its finish is the handback of its contract.
+//!   model otherwise. The loop is `run_loop_verified`. `handback`, with the
+//!   three `--contract` flags, is a governed child's (GOVERN-2, `handback`).
 //! - `--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...`: tools of
 //!   an MCP stdio server (`om_harness_mcp::McpStdio`). The program is pinned
 //!   by the SHA-256 of its file, runs in `DIR/work` with only `PATH` in its
