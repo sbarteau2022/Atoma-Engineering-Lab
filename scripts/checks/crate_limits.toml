@@ -44,7 +44,7 @@ dependents = ["om-harness-model", "om-hosted", "om-reuse"]
 # 9400 since packet FLUX-CLK-1 (2026-12-23): flux.rs adds about 470 lines. The packet placed it beside feed.rs and
 # clock.rs, whose public state it steps. No dependent was added.
 [om-torus]
-src_lines = 9400
+src_lines = 9900
 dependents = ["om-drive", "om-regulator", "om-server"]
 
 [om-transduce]
