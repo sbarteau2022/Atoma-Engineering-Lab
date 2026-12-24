@@ -34,8 +34,11 @@
 //! Provenance: written in this repository, 2026-12-23, from scripts/bench/update_rule.
 
 use om_ir::digest::Digest32;
-use om_regulator::ir::regulator::{Bases, Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Policy, PolicyVersion, ProposerKey, SeqId, Subject, ThrottleRule, Weights, MAX_DRAFTS};
 use om_ir::q32::Q32_31;
+use om_regulator::ir::regulator::{
+    Bases, Calibration, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, Policy,
+    PolicyVersion, ProposerKey, SeqId, Subject, ThrottleRule, Weights, MAX_DRAFTS,
+};
 use om_regulator::learning::{Candidate, KeyLearning, Learning};
 use om_regulator::{replay_with, Regulator, RegulatorLog};
 use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};
@@ -87,14 +90,21 @@ fn read_table(path: &str, checkpoint: &str, context: &str) -> Table {
         if !inside || w.len() < 4 || w[0] != format!("P={context}") || w[2] != "full:" {
             continue;
         }
-        let rows: u8 = w[1].strip_prefix("M=").and_then(|m| m.parse().ok()).expect("M=");
+        let rows: u8 = w[1]
+            .strip_prefix("M=")
+            .and_then(|m| m.parse().ok())
+            .expect("M=");
         let at = w.iter().position(|x| *x == "cost").expect("cost column");
         let cost: f64 = w[at + 1].parse().expect("cost");
         table.insert(rows - 1, (cost * CENTI).round() as u64);
     }
     table.insert(0, CENTI as u64);
     let have: Vec<u8> = table.keys().copied().collect();
-    assert_eq!(have, [0, 1, 3, 7, 15], "{path}: {checkpoint} P={context} has lengths {have:?}");
+    assert_eq!(
+        have,
+        [0, 1, 3, 7, 15],
+        "{path}: {checkpoint} P={context} has lengths {have:?}"
+    );
     table
 }
 
@@ -135,8 +145,19 @@ fn walk(
     lane: &Lane,
     r: &Reply,
     table: &Table,
-    mut choose: impl FnMut(&[u8]) -> u8,
+    choose: impl FnMut(&[u8]) -> u8,
     mut seen: impl FnMut(u8, u8),
+) -> u64 {
+    walk_at(lane, r, table, choose, |_, len, n, _| seen(len, n))
+}
+
+/// [`walk`], with the position of the draft given to `seen` first.
+fn walk_at(
+    lane: &Lane,
+    r: &Reply,
+    table: &Table,
+    mut choose: impl FnMut(&[u8]) -> u8,
+    mut seen: impl FnMut(usize, u8, u8, Option<u32>),
 ) -> u64 {
     let (mut p, end, mut cost) = (r.start, r.start + r.len, 0u64);
     while p < end {
@@ -148,7 +169,12 @@ fn walk(
         let len = if fit.is_empty() { 0 } else { choose(&fit) };
         let n = accepted(lane, r, p, &draft[..usize::from(len)]);
         if len > 0 {
-            seen(len, n as u8);
+            seen(
+                p,
+                len,
+                n as u8,
+                draft.get(n).copied().filter(|_| n < usize::from(len)),
+            );
         }
         cost += table[&len];
         p += (n + 1).min(end - p);
@@ -156,19 +182,47 @@ fn walk(
     cost
 }
 
-
 const CELLS: usize = 400;
 fn beta_weights(a: f64, b: f64) -> Vec<f64> {
-    let mut w: Vec<f64> = (0..CELLS).map(|i| { let x = (i as f64 + 0.5) / CELLS as f64; ((a - 1.0) * x.ln() + (b - 1.0) * (1.0 - x).ln()).exp() }).collect();
-    let s: f64 = w.iter().sum(); for x in &mut w { *x /= s; } w
+    let mut w: Vec<f64> = (0..CELLS)
+        .map(|i| {
+            let x = (i as f64 + 0.5) / CELLS as f64;
+            ((a - 1.0) * x.ln() + (b - 1.0) * (1.0 - x).ln()).exp()
+        })
+        .collect();
+    let s: f64 = w.iter().sum();
+    for x in &mut w {
+        *x /= s;
+    }
+    w
 }
-fn en_a(l: u8, a: f64) -> f64 { let mut s = 0.0; let mut p = 1.0; for _ in 0..l { p *= a; s += p; } s }
+fn en_a(l: u8, a: f64) -> f64 {
+    let mut s = 0.0;
+    let mut p = 1.0;
+    for _ in 0..l {
+        p *= a;
+        s += p;
+    }
+    s
+}
 /// (expected excess per token of the cost-only choice over knowing a, tokens per step of that choice)
 fn v_of(table: &Table, opts: &[u8], a: f64, b: f64) -> (f64, f64) {
     let w = beta_weights(a, b);
-    let post = |l: u8| w.iter().enumerate().map(|(i, wi)| wi * en_a(l, (i as f64 + 0.5) / CELLS as f64)).sum::<f64>();
-    let mut lh = 0u8; let mut best = f64::INFINITY;
-    for &l in opts { let r = table[&l] as f64 / CENTI / (1.0 + post(l)); if r < best { best = r; lh = l; } }
+    let post = |l: u8| {
+        w.iter()
+            .enumerate()
+            .map(|(i, wi)| wi * en_a(l, (i as f64 + 0.5) / CELLS as f64))
+            .sum::<f64>()
+    };
+    let mut lh = 0u8;
+    let mut best = f64::INFINITY;
+    for &l in opts {
+        let r = table[&l] as f64 / CENTI / (1.0 + post(l));
+        if r < best {
+            best = r;
+            lh = l;
+        }
+    }
     let mut ex = 0.0;
     for (i, wi) in w.iter().enumerate() {
         let x = (i as f64 + 0.5) / CELLS as f64;
@@ -180,13 +234,29 @@ fn v_of(table: &Table, opts: &[u8], a: f64, b: f64) -> (f64, f64) {
 }
 /// S(L)/K: one-step value of information of drafting l, in steps per draft step of memory.
 fn dv_steps(table: &Table, opts: &[u8], l: u8, a: f64, b: f64) -> f64 {
-    if l == 0 { return 0.0; }
+    if l == 0 {
+        return 0.0;
+    }
     let (v0, tok) = v_of(table, opts, a, b);
     let w = beta_weights(a, b);
     let mut v1 = 0.0;
     for n in 0..=l {
-        let pn: f64 = w.iter().enumerate().map(|(i, wi)| { let x = (i as f64 + 0.5) / CELLS as f64; wi * x.powi(i32::from(n)) * if n < l { 1.0 - x } else { 1.0 } }).sum();
-        v1 += pn * v_of(table, opts, a + f64::from(n), b + if n < l { 1.0 } else { 0.0 }).0;
+        let pn: f64 = w
+            .iter()
+            .enumerate()
+            .map(|(i, wi)| {
+                let x = (i as f64 + 0.5) / CELLS as f64;
+                wi * x.powi(i32::from(n)) * if n < l { 1.0 - x } else { 1.0 }
+            })
+            .sum();
+        v1 += pn
+            * v_of(
+                table,
+                opts,
+                a + f64::from(n),
+                b + if n < l { 1.0 } else { 0.0 },
+            )
+            .0;
     }
     (v0 - v1).max(0.0) * tok
 }
@@ -195,13 +265,8 @@ fn policy() -> Policy {
     // om-drive's lane policy (`lane_regulator_policy`): base 16, the
     // proportional rule, rho one half uncalibrated. Weights: cost only, in
     // hundredths of a step.
-    let weights = Weights::new(
-        Q32_31::ZERO,
-        Q32_31::ZERO,
-        q(1.0 / CENTI),
-        Q32_31::ZERO,
-    )
-    .expect("weights");
+    let weights =
+        Weights::new(Q32_31::ZERO, Q32_31::ZERO, q(1.0 / CENTI), Q32_31::ZERO).expect("weights");
     Policy::new(
         PolicyVersion(1),
         Bases::new(MAX_DRAFTS, 1).expect("bases"),
@@ -212,7 +277,9 @@ fn policy() -> Policy {
         Mode::Shadow,
         ThrottleRule::Proportional,
         1,
-        Calibration::Uncalibrated { value: Q32_31::HALF },
+        Calibration::Uncalibrated {
+            value: Q32_31::HALF,
+        },
         Calibration::Uncalibrated { value: weights },
     )
     .expect("policy")
@@ -230,12 +297,68 @@ struct Diag {
     explore_excess: i64,       // sum T(L) - 100*(1+n) over those
     exploit: u64,
     exploit_excess: i64,
-    first_explore: u64,        // explore drafts that are the stream's first draft
-    mean_sum: f64, first_ok: u64, // belief mean at drafts vs first token accepted
+    first_explore: u64, // explore drafts that are the stream's first draft
+    mean_sum: f64,
+    first_ok: u64,                      // belief mean at drafts vs first token accepted
     by_step: BTreeMap<u64, (u64, i64)>, // draft index in stream (capped 8) -> count, excess
+    failures: u64,                      // wrong draft tokens with three tokens of context
+    repeat_failures: u64, // of those, the same context and wrong token as an earlier one
+    failed: std::collections::HashSet<[u32; 4]>,
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Pick { Regulator, CostOnly, Voi { k_from_leak: bool } }
+enum Pick {
+    Regulator,
+    CostOnly,
+    Voi { k_from_leak: bool },
+}
+/// What a minting store takes in after a reply (PR-REG-MINT-1). `All`: the
+/// whole verified reply. `Misses`: only a window around each token a draft
+/// got wrong, so a run that never drafts mints nothing.
+#[derive(Clone, Copy, PartialEq)]
+enum Mint {
+    All,
+    Misses,
+}
+/// Tokens of context kept before a minted span, and tokens kept from a miss on.
+const MINT_CTX: usize = 16;
+const MINT_AFTER: usize = 16;
+/// The store is rebuilt once this many minted tokens are waiting.
+const MINT_BATCH: usize = 4096;
+struct Minter {
+    mode: Mint,
+    streams: Vec<Vec<u32>>,
+    store: Store,
+    pending: usize,
+    minted_tokens: usize,
+    minted_spans: usize,
+    rebuilds: usize,
+}
+impl Minter {
+    fn new(mode: Mint, home: &[Vec<u32>]) -> Minter {
+        Minter {
+            mode,
+            streams: home.to_vec(),
+            store: Store::build(CARD_PARAMS, home).expect("store"),
+            pending: 0,
+            minted_tokens: 0,
+            minted_spans: 0,
+            rebuilds: 0,
+        }
+    }
+    fn mint(&mut self, span: &[u32]) {
+        self.streams.push(span.to_vec());
+        self.pending += span.len();
+        self.minted_tokens += span.len();
+        self.minted_spans += 1;
+    }
+    fn settle(&mut self) {
+        if self.pending >= MINT_BATCH {
+            self.store = Store::build(CARD_PARAMS, &self.streams).expect("store");
+            self.pending = 0;
+            self.rebuilds += 1;
+        }
+    }
+}
 struct RegRun {
     diag: Diag,
     /// Cost of each reply, hundredths of a step.
@@ -255,12 +378,29 @@ fn regulator_run(
     seed: &BTreeMap<ProposerKey, KeyLearning>,
     pick: Pick,
 ) -> RegRun {
+    regulator_run_mint(lanes, replies, table, beta, learning, seed, pick, None)
+}
+
+/// [`regulator_run`] against a store that takes in verified text as the run goes.
+#[allow(clippy::too_many_arguments)]
+fn regulator_run_mint(
+    lanes: &BTreeMap<u8, Lane>,
+    replies: &[Reply],
+    table: &Table,
+    beta: Q32_31,
+    learning: Learning,
+    seed: &BTreeMap<ProposerKey, KeyLearning>,
+    pick: Pick,
+    mint: Option<&std::cell::RefCell<Minter>>,
+) -> RegRun {
     let diag = std::cell::RefCell::new(Diag::default());
-    let cache = std::cell::RefCell::new(std::collections::HashMap::<(i64, i64, Vec<u8>), Vec<f64>>::new());
+    let cache =
+        std::cell::RefCell::new(std::collections::HashMap::<(i64, i64, Vec<u8>), Vec<f64>>::new());
     let last = std::cell::Cell::new((false, 0.0f64));
     let beta_f = beta.to_f64();
     let policy = policy();
-    let reg = std::cell::RefCell::new(Regulator::with_learning(policy, learning, seed).expect("seed"));
+    let reg =
+        std::cell::RefCell::new(Regulator::with_learning(policy, learning, seed).expect("seed"));
     let log = std::cell::RefCell::new(RegulatorLog::new(policy));
     let mut costs = Vec::with_capacity(replies.len());
     for (i, r) in replies.iter().enumerate() {
@@ -268,8 +408,21 @@ fn regulator_run(
         let receipt = reg.borrow_mut().admit(seq, &[k]).expect("admit");
         log.borrow_mut().append(receipt).expect("log");
         let mut step = 0u64;
-        let cost = walk(
-            &lanes[&r.key],
+        let misses = std::cell::RefCell::new(Vec::<usize>::new());
+        let held = mint.map(|m| m.borrow());
+        let minted_lane;
+        let lane = match &held {
+            Some(m) => {
+                minted_lane = Lane {
+                    store: &m.store,
+                    files: lanes[&r.key].files,
+                };
+                &minted_lane
+            }
+            None => &lanes[&r.key],
+        };
+        let cost = walk_at(
+            lane,
             r,
             table,
             |fit| {
@@ -289,8 +442,14 @@ fn regulator_run(
                             info_gain: Some(belief.information_gain(len).expect("gain")),
                             expected_accepted: Some(belief.expected_accepted(len).expect("E[N]")),
                         };
-                        PlanOption::new(PlanAction::Speculate { draft_len: len, lanes: 0 }, cost)
-                            .expect("option")
+                        PlanOption::new(
+                            PlanAction::Speculate {
+                                draft_len: len,
+                                lanes: 0,
+                            },
+                            cost,
+                        )
+                        .expect("option")
                     })
                     .collect();
                 let decision = Decision::objective(
@@ -308,21 +467,52 @@ fn regulator_run(
                     log.borrow_mut().append(receipt).expect("log");
                 }
                 let reg_len = lengths[decided.verdict.proposed().expect("an option is admissible")];
-                let g0 = |len: u8| beta_f * table[&len] as f64 / CENTI / (1.0 + belief.expected_accepted(len).unwrap().to_f64());
+                let g0 = |len: u8| {
+                    beta_f * table[&len] as f64
+                        / CENTI
+                        / (1.0 + belief.expected_accepted(len).unwrap().to_f64())
+                };
                 let mut cost_only = 0u8;
-                for &l in &lengths { if g0(l) < g0(cost_only) { cost_only = l; } }
+                for &l in &lengths {
+                    if g0(l) < g0(cost_only) {
+                        cost_only = l;
+                    }
+                }
                 let taken = match pick {
                     Pick::CostOnly => cost_only,
                     Pick::Regulator => reg_len,
                     Pick::Voi { k_from_leak } => {
                         let leak = reg.acting(k).leak.to_f64();
-                        let kk = if k_from_leak && leak > 0.02 { 1.0 / leak } else { 50.0 };
+                        let kk = if k_from_leak && leak > 0.02 {
+                            1.0 / leak
+                        } else {
+                            50.0
+                        };
                         let (a, b) = (belief.alpha().to_f64(), belief.beta().to_f64());
                         let mut cache = cache.borrow_mut();
-                        let dv = cache.entry((belief.alpha().0 >> 24, belief.beta().0 >> 24, lengths.clone())).or_insert_with(|| lengths.iter().map(|&l| dv_steps(table, &lengths, l, a, b)).collect()).clone();
-                        let score = |i: usize| (table[&lengths[i]] as f64 / CENTI - kk * dv[i]) / (1.0 + belief.expected_accepted(lengths[i]).unwrap().to_f64());
+                        let dv = cache
+                            .entry((
+                                belief.alpha().0 >> 24,
+                                belief.beta().0 >> 24,
+                                lengths.clone(),
+                            ))
+                            .or_insert_with(|| {
+                                lengths
+                                    .iter()
+                                    .map(|&l| dv_steps(table, &lengths, l, a, b))
+                                    .collect()
+                            })
+                            .clone();
+                        let score = |i: usize| {
+                            (table[&lengths[i]] as f64 / CENTI - kk * dv[i])
+                                / (1.0 + belief.expected_accepted(lengths[i]).unwrap().to_f64())
+                        };
                         let mut best = lengths.len() - 1;
-                        for i in 0..lengths.len() { if score(i) < score(best) { best = i; } }
+                        for i in 0..lengths.len() {
+                            if score(i) < score(best) {
+                                best = i;
+                            }
+                        }
                         lengths[best]
                     }
                 };
@@ -332,16 +522,41 @@ fn regulator_run(
                 last.set((cost_only == 0, belief.mean().to_f64()));
                 taken
             },
-            |len, n| {
+            |at, len, n, wrong| {
+                if n < len && at + usize::from(n) < r.start + r.len {
+                    let q = at + usize::from(n);
+                    misses.borrow_mut().push(q);
+                    // A failure is the three tokens before the wrong token and the wrong
+                    // token itself; it repeats when the same four were a failure before.
+                    let text = &lanes[&r.key].files[r.file];
+                    if let (Some(w), true) = (wrong, q >= 3) {
+                        let mut d = diag.borrow_mut();
+                        d.failures += 1;
+                        if !d.failed.insert([text[q - 3], text[q - 2], text[q - 1], w]) {
+                            d.repeat_failures += 1;
+                        }
+                    }
+                }
                 step += 1;
                 {
                     let mut d = diag.borrow_mut();
                     let excess = table[&len] as i64 - 100 * (1 + i64::from(n));
                     let (explore, mean) = last.get();
-                    if explore { d.explore += 1; d.explore_excess += excess; if step == 1 { d.first_explore += 1; } }
-                    else { d.exploit += 1; d.exploit_excess += excess; }
-                    d.mean_sum += mean; d.first_ok += u64::from(n > 0);
-                    let e = d.by_step.entry(step.min(8)).or_insert((0, 0)); e.0 += 1; e.1 += excess;
+                    if explore {
+                        d.explore += 1;
+                        d.explore_excess += excess;
+                        if step == 1 {
+                            d.first_explore += 1;
+                        }
+                    } else {
+                        d.exploit += 1;
+                        d.exploit_excess += excess;
+                    }
+                    d.mean_sum += mean;
+                    d.first_ok += u64::from(n > 0);
+                    let e = d.by_step.entry(step.min(8)).or_insert((0, 0));
+                    e.0 += 1;
+                    e.1 += excess;
                 }
                 let mut d = [0u8; 32];
                 d[..8].copy_from_slice(&(i as u64).to_le_bytes());
@@ -353,6 +568,21 @@ fn regulator_run(
                 log.borrow_mut().append(receipt).expect("log");
             },
         );
+        drop(held);
+        if let Some(m) = mint {
+            let mut m = m.borrow_mut();
+            let text = &lanes[&r.key].files[r.file];
+            let end = r.start + r.len;
+            match m.mode {
+                Mint::All => m.mint(&text[r.start.saturating_sub(MINT_CTX)..end]),
+                Mint::Misses => {
+                    for &q in misses.borrow().iter() {
+                        m.mint(&text[q.saturating_sub(MINT_CTX)..(q + MINT_AFTER).min(end)]);
+                    }
+                }
+            }
+            m.settle();
+        }
         let receipt = reg.borrow_mut().release(seq).expect("release");
         log.borrow_mut().append(receipt).expect("log");
         costs.push(cost);
@@ -376,14 +606,20 @@ fn fit_curve(lanes: &BTreeMap<u8, Lane>, fit: &[Reply], table: &Table) -> BTreeM
     let mut counts: BTreeMap<u8, [(u64, u64); 15]> = BTreeMap::new();
     for r in fit {
         let c = counts.entry(r.key).or_insert([(0, 0); 15]);
-        walk(&lanes[&r.key], r, table, |fit| fit[0], |len, n| {
-            for i in 0..usize::from(len) {
-                if i <= usize::from(n) {
-                    c[i].1 += 1;
-                    c[i].0 += u64::from(i < usize::from(n));
+        walk(
+            &lanes[&r.key],
+            r,
+            table,
+            |fit| fit[0],
+            |len, n| {
+                for i in 0..usize::from(len) {
+                    if i <= usize::from(n) {
+                        c[i].1 += 1;
+                        c[i].0 += u64::from(i < usize::from(n));
+                    }
                 }
-            }
-        });
+            },
+        );
     }
     counts
         .into_iter()
@@ -539,7 +775,10 @@ fn main() -> ExitCode {
             .filter(|l| !l.is_empty())
             .map(|f| {
                 let data = std::fs::read(f).unwrap_or_else(|e| panic!("{f}: {e}"));
-                program.ingress(&data).unwrap_or_else(|e| panic!("{f}: {e:?}")).ids
+                program
+                    .ingress(&data)
+                    .unwrap_or_else(|e| panic!("{f}: {e:?}"))
+                    .ids
             })
             .collect()
     };
@@ -553,11 +792,13 @@ fn main() -> ExitCode {
     let mut stores: Vec<Store> = Vec::new();
     let mut held: Vec<Vec<Vec<u32>>> = Vec::new();
     let mut all_home: Vec<Vec<u32>> = Vec::new();
+    let mut homes: Vec<Vec<Vec<u32>>> = Vec::new();
     for spec in &args[5..] {
         let (name, lists) = spec.split_once('=').expect("NAME=home:held");
         let (home_list, held_list) = lists.split_once(':').expect("home:held");
         let home = load(home_list);
         stores.push(Store::build(CARD_PARAMS, &home).expect("store"));
+        homes.push(home.clone());
         all_home.extend(home);
         held.push(load(held_list));
         names.push(name.to_string());
@@ -572,7 +813,12 @@ fn main() -> ExitCode {
             for (f, x) in files.iter().enumerate() {
                 let mut start = 1;
                 while start + reply_len <= x.len() {
-                    out.push(Reply { key, file: base + f, start, len: reply_len });
+                    out.push(Reply {
+                        key,
+                        file: base + f,
+                        start,
+                        len: reply_len,
+                    });
                     start += reply_len;
                 }
             }
@@ -591,7 +837,11 @@ fn main() -> ExitCode {
         for i in 0..longest {
             for (c, replies) in per_corpus.iter().enumerate() {
                 if let Some(r) = replies.get(i) {
-                    mixed.push(Reply { key: 0, file: base[c] + r.file, ..*r });
+                    mixed.push(Reply {
+                        key: 0,
+                        file: base[c] + r.file,
+                        ..*r
+                    });
                 }
             }
         }
@@ -601,38 +851,152 @@ fn main() -> ExitCode {
             let name = &names[lane_no];
             let mut lanes = BTreeMap::new();
             if lane_no == 0 {
-                lanes.insert(0u8, Lane { store: &mixed_store, files: &mixed_files });
+                lanes.insert(
+                    0u8,
+                    Lane {
+                        store: &mixed_store,
+                        files: &mixed_files,
+                    },
+                );
             } else {
                 lanes.insert(
                     lane_no as u8,
-                    Lane { store: &stores[lane_no - 1], files: &held[lane_no - 1] },
+                    Lane {
+                        store: &stores[lane_no - 1],
+                        files: &held[lane_no - 1],
+                    },
                 );
             }
             // The first third of the replies, in order, is the earlier run
             // (FIT); the rest is the run that is scored (TEST).
             let (fit, test) = replies.split_at(replies.len() / 3);
             if fit.is_empty() || test.is_empty() {
-                println!("{name} reply={reply_len}: REFUSED, {} replies cannot be split", replies.len());
+                println!(
+                    "{name} reply={reply_len}: REFUSED, {} replies cannot be split",
+                    replies.len()
+                );
                 continue;
             }
             let none = BTreeMap::new();
-            let w = regulator_run(&lanes, test, &table, beta, Learning::Withheld, &none, Pick::Regulator);
-            let h0 = regulator_run(&lanes, test, &table, beta, Learning::Select, &none, Pick::Regulator);
-            let earlier = regulator_run(&lanes, fit, &table, beta, Learning::Select, &none, Pick::Regulator);
-            let h = regulator_run(&lanes, test, &table, beta, Learning::Select, &earlier.learned, Pick::Regulator);
-            let wv = regulator_run(&lanes, test, &table, beta, Learning::Withheld, &none, Pick::Voi { k_from_leak: false });
-            let h0v = regulator_run(&lanes, test, &table, beta, Learning::Select, &none, Pick::Voi { k_from_leak: false });
-            let earlier_v = regulator_run(&lanes, fit, &table, beta, Learning::Select, &none, Pick::Voi { k_from_leak: false });
-            let hv = regulator_run(&lanes, test, &table, beta, Learning::Select, &earlier_v.learned, Pick::Voi { k_from_leak: false });
-            let h0k = regulator_run(&lanes, test, &table, beta, Learning::Select, &none, Pick::Voi { k_from_leak: true });
-            let wc = regulator_run(&lanes, test, &table, beta, Learning::Withheld, &none, Pick::CostOnly);
-            let h0c = regulator_run(&lanes, test, &table, beta, Learning::Select, &none, Pick::CostOnly);
-            let hc = regulator_run(&lanes, test, &table, beta, Learning::Select, &earlier.learned, Pick::CostOnly);
+            let w = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Withheld,
+                &none,
+                Pick::Regulator,
+            );
+            let h0 = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Select,
+                &none,
+                Pick::Regulator,
+            );
+            let earlier = regulator_run(
+                &lanes,
+                fit,
+                &table,
+                beta,
+                Learning::Select,
+                &none,
+                Pick::Regulator,
+            );
+            let h = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Select,
+                &earlier.learned,
+                Pick::Regulator,
+            );
+            let wv = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Withheld,
+                &none,
+                Pick::Voi { k_from_leak: false },
+            );
+            let h0v = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Select,
+                &none,
+                Pick::Voi { k_from_leak: false },
+            );
+            let earlier_v = regulator_run(
+                &lanes,
+                fit,
+                &table,
+                beta,
+                Learning::Select,
+                &none,
+                Pick::Voi { k_from_leak: false },
+            );
+            let hv = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Select,
+                &earlier_v.learned,
+                Pick::Voi { k_from_leak: false },
+            );
+            let h0k = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Select,
+                &none,
+                Pick::Voi { k_from_leak: true },
+            );
+            let wc = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Withheld,
+                &none,
+                Pick::CostOnly,
+            );
+            let h0c = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Select,
+                &none,
+                Pick::CostOnly,
+            );
+            let hc = regulator_run(
+                &lanes,
+                test,
+                &table,
+                beta,
+                Learning::Select,
+                &earlier.learned,
+                Pick::CostOnly,
+            );
             let curves = fit_curve(&lanes, fit, &table);
             let c: Vec<u64> = test
                 .iter()
                 .map(|r| {
-                    walk(&lanes[&r.key], r, &table, |f| curve_choice(&curves[&r.key], &table, f), |_, _| {})
+                    walk(
+                        &lanes[&r.key],
+                        r,
+                        &table,
+                        |f| curve_choice(&curves[&r.key], &table, f),
+                        |_, _| {},
+                    )
                 })
                 .collect();
             let b = ucb_run(&lanes, test, &table);
@@ -646,18 +1010,45 @@ fn main() -> ExitCode {
                 test.len(),
                 test.iter().map(|r| r.len).sum::<usize>()
             );
-            for (arm, costs) in [("W", &w.costs), ("H0", &h0.costs), ("H", &h.costs), ("C", &c), ("B", &b)] {
+            for (arm, costs) in [
+                ("W", &w.costs),
+                ("H0", &h0.costs),
+                ("H", &h.costs),
+                ("C", &c),
+                ("B", &b),
+            ] {
                 println!("  {arm:<3} steps/token {:.4}", per_token(costs, test));
             }
             let tokens: usize = test.iter().map(|r| r.len).sum();
-            for (arm, r) in [("W", &w), ("H0", &h0), ("H", &h), ("Wc", &wc), ("H0c", &h0c), ("Hc", &hc), ("Wv", &wv), ("H0v", &h0v), ("Hv", &hv), ("H0k", &h0k)] {
+            for (arm, r) in [
+                ("W", &w),
+                ("H0", &h0),
+                ("H", &h),
+                ("Wc", &wc),
+                ("H0c", &h0c),
+                ("Hc", &hc),
+                ("Wv", &wv),
+                ("H0v", &h0v),
+                ("Hv", &hv),
+                ("H0k", &h0k),
+            ] {
                 let d = &r.diag;
                 let drafts = d.explore + d.exploit;
                 println!("  DIAG {arm:<3} s/t {:.4} decisions {} chosen {:?} drafts {} explore {} (first-of-stream {}) excess/tok {:+.4} exploit {} excess/tok {:+.4} belief-mean@draft {:.3} first-token-accept {:.3}",
                     per_token(&r.costs, test), d.decisions, d.chosen, drafts, d.explore, d.first_explore,
                     d.explore_excess as f64 / 100.0 / tokens as f64, d.exploit, d.exploit_excess as f64 / 100.0 / tokens as f64,
                     if drafts > 0 { d.mean_sum / drafts as f64 } else { 0.0 }, if drafts > 0 { d.first_ok as f64 / drafts as f64 } else { 0.0 });
-                println!("       by draft index in stream (count, excess/tok): {}", d.by_step.iter().map(|(k, (c, e))| format!("{k}:{c},{:+.4}", *e as f64 / 100.0 / tokens as f64)).collect::<Vec<_>>().join(" "));
+                println!(
+                    "       by draft index in stream (count, excess/tok): {}",
+                    d.by_step
+                        .iter()
+                        .map(|(k, (c, e))| format!(
+                            "{k}:{c},{:+.4}",
+                            *e as f64 / 100.0 / tokens as f64
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
             }
             for (label, a, bb) in [
                 ("H vs W ", &h.costs, &w.costs),
@@ -667,19 +1058,41 @@ fn main() -> ExitCode {
                 ("H vs B ", &h.costs, &b),
             ] {
                 let (p, lo, hi) = change(a, bb);
-                println!("  {label} {:+.2}% [{:+.2}%, {:+.2}%]", p * 100.0, lo * 100.0, hi * 100.0);
+                println!(
+                    "  {label} {:+.2}% [{:+.2}%, {:+.2}%]",
+                    p * 100.0,
+                    lo * 100.0,
+                    hi * 100.0
+                );
             }
-            for (label, a, bb) in [("Hv vs Wv ", &hv.costs, &wv.costs), ("H0v vs Wv", &h0v.costs, &wv.costs), ("Hv vs H0v", &hv.costs, &h0v.costs), ("Hv vs C  ", &hv.costs, &c), ("Wv vs W  ", &wv.costs, &w.costs), ("Hv vs H  ", &hv.costs, &h.costs)] {
+            for (label, a, bb) in [
+                ("Hv vs Wv ", &hv.costs, &wv.costs),
+                ("H0v vs Wv", &h0v.costs, &wv.costs),
+                ("Hv vs H0v", &hv.costs, &h0v.costs),
+                ("Hv vs C  ", &hv.costs, &c),
+                ("Wv vs W  ", &wv.costs, &w.costs),
+                ("Hv vs H  ", &hv.costs, &h.costs),
+            ] {
                 let (p, lo, hi) = change(a, bb);
-                println!("  VOI {label} {:+.2}% [{:+.2}%, {:+.2}%]  replay {}", p * 100.0, lo * 100.0, hi * 100.0, hv.replays && wv.replays && h0v.replays);
+                println!(
+                    "  VOI {label} {:+.2}% [{:+.2}%, {:+.2}%]  replay {}",
+                    p * 100.0,
+                    lo * 100.0,
+                    hi * 100.0,
+                    hv.replays && wv.replays && h0v.replays
+                );
             }
             // PR-REG-VOI-1 (ONE_MIND.md section 6): the lines its reader takes. V is H0k, V0 is
             // H0v. Printed only when asked for, so the diagnosis output keeps its bytes.
             if std::env::var_os("OM_VOI_PREREG").is_some() {
                 println!(
                     "  J12 steps/token W {:.4} H0 {:.4} Wv {:.4} V0 {:.4} V {:.4} Hv {:.4} C {:.4}",
-                    per_token(&w.costs, test), per_token(&h0.costs, test), per_token(&wv.costs, test),
-                    per_token(&h0v.costs, test), per_token(&h0k.costs, test), per_token(&hv.costs, test),
+                    per_token(&w.costs, test),
+                    per_token(&h0.costs, test),
+                    per_token(&wv.costs, test),
+                    per_token(&h0v.costs, test),
+                    per_token(&h0k.costs, test),
+                    per_token(&hv.costs, test),
                     per_token(&c, test)
                 );
                 for (label, a, bb) in [
@@ -692,16 +1105,134 @@ fn main() -> ExitCode {
                     ("Hv vs V0", &hv.costs, &h0v.costs),
                 ] {
                     let (p, lo, hi) = change(a, bb);
-                    println!("  J12 {label} {:+.2}% [{:+.2}%, {:+.2}%]", p * 100.0, lo * 100.0, hi * 100.0);
+                    println!(
+                        "  J12 {label} {:+.2}% [{:+.2}%, {:+.2}%]",
+                        p * 100.0,
+                        lo * 100.0,
+                        hi * 100.0
+                    );
                 }
                 println!(
                     "  J12 replay W {} H0 {} Wv {} V0 {} V {} Hv {}",
                     w.replays, h0.replays, wv.replays, h0v.replays, h0k.replays, hv.replays
                 );
             }
+            // PR-REG-MINT-1 (ONE_MIND.md section 6): the same two rules against a store that
+            // takes in verified text during the run. Printed only when asked for.
+            if std::env::var_os("OM_MINT_PREREG").is_some() {
+                let home: &[Vec<u32>] = if lane_no == 0 {
+                    &all_home
+                } else {
+                    &homes[lane_no - 1]
+                };
+                // Two passes over TEST, in order: the second meets text the run has already
+                // been through, so it shows whether what was learned is used again.
+                let twice: Vec<Reply> = test.iter().chain(test.iter()).copied().collect();
+                let n = test.len();
+                let run = |mode: Option<Mint>, learning: Learning, pick: Pick| match mode {
+                    Some(mode) => {
+                        let m = std::cell::RefCell::new(Minter::new(mode, home));
+                        let r = regulator_run_mint(
+                            &lanes,
+                            &twice,
+                            &table,
+                            beta,
+                            learning,
+                            &none,
+                            pick,
+                            Some(&m),
+                        );
+                        (r, Some(m.into_inner()))
+                    }
+                    None => (
+                        regulator_run(&lanes, &twice, &table, beta, learning, &none, pick),
+                        None,
+                    ),
+                };
+                let v = Pick::Voi { k_from_leak: true };
+                let arms = [
+                    ("W0", run(None, Learning::Withheld, Pick::Regulator)),
+                    ("V0", run(None, Learning::Select, v)),
+                    (
+                        "WA",
+                        run(Some(Mint::All), Learning::Withheld, Pick::Regulator),
+                    ),
+                    ("VA", run(Some(Mint::All), Learning::Select, v)),
+                    (
+                        "WM",
+                        run(Some(Mint::Misses), Learning::Withheld, Pick::Regulator),
+                    ),
+                    ("VM", run(Some(Mint::Misses), Learning::Select, v)),
+                ];
+                let half = n / 2;
+                for (arm, (r, m)) in &arms {
+                    let d = &r.diag;
+                    let drafts = d.explore + d.exploit;
+                    println!(
+                        "  MINT {arm} pass1 {:.4} (early {:.4} late {:.4}) pass2 {:.4} drafts {} first-token-accept {:.3} failures {} repeated {} ({:.1}%)",
+                        per_token(&r.costs[..n], test), per_token(&r.costs[..half], &test[..half]),
+                        per_token(&r.costs[half..n], &test[half..]), per_token(&r.costs[n..], test),
+                        drafts, if drafts > 0 { d.first_ok as f64 / drafts as f64 } else { 0.0 },
+                        d.failures, d.repeat_failures,
+                        if d.failures > 0 { 100.0 * d.repeat_failures as f64 / d.failures as f64 } else { 0.0 }
+                    );
+                    if let Some(m) = m {
+                        println!(
+                            "  MINT {arm} minted tokens {} spans {} rebuilds {}",
+                            m.minted_tokens, m.minted_spans, m.rebuilds
+                        );
+                    }
+                }
+                let cost = |name: &str| {
+                    &arms
+                        .iter()
+                        .find(|(a, _)| *a == name)
+                        .expect("arm")
+                        .1
+                         .0
+                        .costs
+                };
+                for (x, y) in [
+                    ("WA", "W0"),
+                    ("VA", "V0"),
+                    ("WM", "W0"),
+                    ("VM", "V0"),
+                    ("VA", "WA"),
+                    ("VM", "WM"),
+                    ("WM", "WA"),
+                    ("VM", "VA"),
+                ] {
+                    let (a, bb) = (cost(x), cost(y));
+                    let (p, lo, hi) = change(&a[..n], &bb[..n]);
+                    println!(
+                        "  MINT pass1 {x} vs {y} {:+.2}% [{:+.2}%, {:+.2}%]",
+                        p * 100.0,
+                        lo * 100.0,
+                        hi * 100.0
+                    );
+                    let (p, lo, hi) = change(&a[n..], &bb[n..]);
+                    println!(
+                        "  MINT pass2 {x} vs {y} {:+.2}% [{:+.2}%, {:+.2}%]",
+                        p * 100.0,
+                        lo * 100.0,
+                        hi * 100.0
+                    );
+                }
+                println!(
+                    "  MINT replay {}",
+                    arms.iter()
+                        .map(|(a, (r, _))| format!("{a} {}", r.replays))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+            }
             println!(
                 "  fixed lengths (not arms): {}",
-                fixed.iter().map(|(l, v)| format!("L={l}: {v:.4}")).collect::<Vec<_>>().join("  ")
+                fixed
+                    .iter()
+                    .map(|(l, v)| format!("L={l}: {v:.4}"))
+                    .collect::<Vec<_>>()
+                    .join("  ")
             );
             let show = |c: &Candidate| format!("(carry {}, leak {:.2})", c.carry, c.leak.to_f64());
             println!(

@@ -1,0 +1,13 @@
+First look at a drafter store that learns (minting simulation), asked by the owner on 2026-12-24 03:50Z before any merge.
+EXPLORATORY. Run 2026-12-24 03:52Z to 05:3xZ on replies already read for R-053. Not a preregistered result, not a ledger row.
+Commit: branch claude/project-thread-7psh64 on main 99a85a99 plus this commit's runner. Machine: cloud container, Linux x86_64, 4 cores. A count; nothing timed.
+Command: OM_MINT_PREREG=1 scripts/bench/update_rule_diag.sh evidence/regulator/mint-first-look/mint.out   (full git history; about 100 minutes)
+MINT lines, per cell, over TWO passes of TEST in order (pass 2 meets text the run has been through once):
+  W0, V0: frozen store (today's Store, built once). W = Learning::Withheld with the regulator's choice; V = Learning::Select with the VOI choice, K = 1/leak.
+  WA, VA: the store also takes every verified reply (16 tokens of left context).
+  WM, VM: the store takes only 16 tokens before and after each draft token that was wrong.
+  The learning store is om_torus::recall_store::Store rebuilt with Store::build once 4,096 minted tokens are pending; Store has no append.
+  failures = wrong draft tokens with three tokens of context; repeated = same three context tokens and same wrong token as an earlier failure of the run.
+What the store does NOT record: the rejected token, or why it was wrong. Recall is the card's rule freq (one most frequent continuation).
+The V arms choose in f64 outside regulator.decide; observe, release and replay are the regulator's. Every arm's log replays (MINT replay lines).
+Not run twice; a second run for byte identity is owed before any of this is cited as a result.
