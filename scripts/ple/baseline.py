@@ -16,6 +16,13 @@ same model, reasoning effort, output limit, time limit and container, and is
 then scored by the task's own grader (tests/test.sh) with no network. Only
 tasks graded by code ("grading: checks") can be run: no judge is called.
 
+`--task pump-station-package` is a task made up in this repository
+(scripts/ple/tasks), for a model API that may not see the dataset.
+
+`--in-turn` runs one harness at a time, for a model or a machine that several
+would have to share, and `--repeats` runs each more than once; the order
+turns by one each time. scripts/ple/kaggle_run.py uses both.
+
 What it is not: a leaderboard number. Google's runs give a task 6 hours and go
 through Harbor and an egress proxy; this gives --minutes, and calls the model
 from this machine. One run of one task orders nothing.
@@ -44,6 +51,8 @@ import urllib.request
 
 LAB = pathlib.Path(__file__).resolve().parents[2]
 DATASET = "google/physical-engineerings-last-exam"
+COLUMNS = ("score", "delivered", "seconds", "model_calls", "requests", "input_tokens",
+           "cache_read_tokens", "output_tokens", "ended")
 CA = os.environ.get("SSL_CERT_FILE", "")
 
 
@@ -52,7 +61,10 @@ def sh(*argv, **kw):
 
 
 def fetch(task, cache):
-    """The task's folder of the gated dataset."""
+    """The task's folder: one made up here, or one of the gated dataset."""
+    own = LAB / "scripts" / "ple" / "tasks" / task
+    if (own / "task.toml").is_file():
+        return own
     folder = cache / "tasks" / task
     if not (folder / "task.toml").is_file():
         env = {**os.environ, "HF_HUB_DISABLE_XET": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
@@ -61,12 +73,15 @@ def fetch(task, cache):
     return folder
 
 
-def image(task, folder, scratch):
+def image(task, folder, scratch, plain):
     """The task's image. Its grader's image has the same packages, so one does
     for both. Where the Debian mirror is out of reach the four small programs
     it would add are left out, for every harness alike, and that is said."""
-    ctx = scratch / "image"
+    ctx, tag = scratch / "image", f"ple-{task}"
     shutil.copytree(folder / "environment", ctx, dirs_exist_ok=True)
+    if plain:
+        sh("docker", "build", "-t", tag, ctx)
+        return tag
     text = (ctx / "Dockerfile").read_text()
     text, bases = re.subn(r"FROM python:3\.12-slim\b", "FROM python:3.12", text)
     text, apts = re.subn(
@@ -82,7 +97,6 @@ def image(task, folder, scratch):
         text = text.replace("FROM python:3.12\n", "FROM python:3.12\nCOPY ca.pem /tmp/ca.pem\n", 1)
         text = text.replace("RUN python -m pip install", "RUN python -m pip install --cert /tmp/ca.pem", 1)
     (ctx / "Dockerfile").write_text(text)
-    tag = f"ple-{task}"
     args = [x for k in ("HTTPS_PROXY", "https_proxy") if proxy for x in ("--build-arg", f"{k}={proxy}")]
     sh("docker", "build", "--network", "host", *args, "-t", tag, ctx)
     return tag
@@ -161,6 +175,15 @@ def main():
     ap.add_argument("--minutes", type=int, default=45)
     ap.add_argument("--effort", default="high")
     ap.add_argument("--arms", default="rust-solo,rust-team,google")
+    ap.add_argument("--cache", type=pathlib.Path, help="where the dataset's tasks are kept, outside git")
+    ap.add_argument("--repeats", type=int, default=1)
+    ap.add_argument("--in-turn", action="store_true", help="one harness at a time")
+    ap.add_argument("--hours", type=float, default=1000, help="start no run that could end later than this")
+    ap.add_argument("--stop-if-empty", action="store_true",
+                    help="no further repeat after one in which no harness delivered a file")
+    ap.add_argument("--window", type=int, default=262144, help="the context every harness is told it has")
+    ap.add_argument("--plain-image", action="store_true",
+                    help="build the task's Dockerfile as it is: the Debian mirror is within reach")
     a = ap.parse_args()
     if not os.environ.get("MODEL_API_KEY"):
         sys.exit("MODEL_API_KEY is not set (behind a proxy that puts the key in, any placeholder)")
@@ -177,64 +200,82 @@ def main():
         sh("uv", "pip", "install", "-q", "--python", venv / "bin" / "python", "-r", sample / "requirements.txt")
     ask_model(a.base_url, a.model)
 
-    folder = fetch(a.task, out.parent / "dataset")
+    folder = fetch(a.task, a.cache or out.parent / "dataset")
     toml = tomllib.loads((folder / "task.toml").read_text())
     if toml["metadata"]["grading"] != "checks":
         sys.exit(f"{a.task} needs an LLM judge, which this script does not call")
     [artifact] = toml["artifacts"]
     workdir = toml["environment"]["workdir"]
-    tag = image(a.task, folder, out)
+    tag = image(a.task, folder, out, a.plain_image)
 
     ours = [target / "om-ple"]
     commands = {"rust-solo": (ours, "0"), "rust-team": (ours, "3"),
                 "google": ([venv / "bin" / "python", sample / "serve.py"], "0")}
-    running, servers = {}, []
-    try:
-        for arm in arms:
-            argv, subagents = commands[arm]
-            d = out / arm
-            d.mkdir()
-            port, name = free_port(), f"ple-{out.name}-{arm}"
-            env = {**os.environ, "PORT": str(port), "MODEL_NAME": a.model, "MODEL_BASE_URL": a.base_url,
-                   # Both harnesses: the same effort, output limit and size at which history is shortened.
-                   "REASONING_EFFORT": a.effort, "OM_PLE_REASONING_EFFORT": a.effort,
-                   "MAX_OUTPUT_TOKENS": "32000", "OM_PLE_MAX_OUTPUT_TOKENS": "32000",
-                   "COMPACT_AT_TOKENS": "209000", "OM_PLE_CONTEXT_WINDOW": "262144",
-                   "OM_PLE_SUBAGENTS": subagents, "TMPDIR": str(d)}
-            log = open(d / "serve.log", "wb")
-            server = subprocess.Popen([str(x) for x in argv], env=env, stdout=log, stderr=log)
-            servers.append(server)
-            wait_for(port, server, d / "serve.log")
-            sh("docker", "run", "-d", "--name", name, "--network", "none", "--cpus", "4", "--memory", "8g",
-               tag, "sleep", "infinity", stdout=subprocess.DEVNULL)
-            running[arm] = (name, d, port)
-        clients = [subprocess.Popen(
-            [str(x) for x in (target / "examples" / "one_task", f"127.0.0.1:{port}", name, workdir,
-                              folder / "instruction.md", a.minutes * 60, d / "result.json")],
-            stdout=open(d / "transcript.log", "wb"), stderr=subprocess.STDOUT)
-            for name, d, port in running.values()]
-        print(f"{len(clients)} runs are going, at most {a.minutes} minutes; "
-              f"follow {out}/*/transcript.log", flush=True)
-        for c in clients:
-            c.wait()
-        table = {}
-        for arm, (name, d, _) in running.items():
-            sh("docker", "stop", "-t", "1", name, stdout=subprocess.DEVNULL)
-            r = json.loads((d / "result.json").read_text())
-            r["delivered"], r["score"] = grade(tag, folder, name, artifact, d)
-            table[arm] = r
+    table, began = {}, time.time()
+
+    def play(names):
+        """Runs these side by side and grades them; adds them to the table."""
+        running, servers = {}, []
+        try:
+            for name in names:
+                argv, subagents = commands[name.partition(".")[0]]
+                d = out / name
+                d.mkdir()
+                port, box = free_port(), f"ple-{out.name}-{name}"
+                env = {**os.environ, "PORT": str(port), "MODEL_NAME": a.model, "MODEL_BASE_URL": a.base_url,
+                       # Both harnesses: the same effort, output limit and size at which history is shortened.
+                       "REASONING_EFFORT": a.effort, "OM_PLE_REASONING_EFFORT": a.effort,
+                       "MAX_OUTPUT_TOKENS": "32000", "OM_PLE_MAX_OUTPUT_TOKENS": "32000",
+                       "COMPACT_AT_TOKENS": str(a.window * 209 // 262), "OM_PLE_CONTEXT_WINDOW": str(a.window),
+                       "OM_PLE_SUBAGENTS": subagents, "TMPDIR": str(d)}
+                log = open(d / "serve.log", "wb")
+                server = subprocess.Popen([str(x) for x in argv], env=env, stdout=log, stderr=log)
+                servers.append(server)
+                wait_for(port, server, d / "serve.log")
+                sh("docker", "run", "-d", "--name", box, "--network", "none", "--cpus", "4", "--memory", "8g",
+                   tag, "sleep", "infinity", stdout=subprocess.DEVNULL)
+                running[name] = (box, d, port)
+            clients = [subprocess.Popen(
+                [str(x) for x in (target / "examples" / "one_task", f"127.0.0.1:{port}", box, workdir,
+                                  folder / "instruction.md", a.minutes * 60, d / "result.json")],
+                stdout=open(d / "transcript.log", "wb"), stderr=subprocess.STDOUT)
+                for box, d, port in running.values()]
+            print(f"{', '.join(names)}: at most {a.minutes} minutes; follow {out}/*/transcript.log", flush=True)
+            for c in clients:
+                c.wait()
+            for name, (box, d, _) in running.items():
+                sh("docker", "stop", "-t", "1", box, stdout=subprocess.DEVNULL)
+                r = json.loads((d / "result.json").read_text())
+                r["delivered"], r["score"] = grade(tag, folder, box, artifact, d)
+                table[name] = r
+                print(name, *(r.get(c) for c in COLUMNS), sep=" | ", flush=True)
+        finally:
+            for s in servers:
+                s.terminate()
+            for box, _, _ in running.values():
+                subprocess.run(["docker", "rm", "-f", box], stdout=subprocess.DEVNULL, check=False)
         (out / "results.json").write_text(json.dumps(
             {"task": a.task, "model": a.model, "effort": a.effort, "minutes": a.minutes, "arms": table}, indent=1))
-        cols = ("score", "delivered", "seconds", "model_calls", "requests", "input_tokens",
-                "cache_read_tokens", "output_tokens", "ended")
-        print("harness", *cols, sep=" | ")
-        for arm, r in table.items():
-            print(arm, *(r.get(c) for c in cols), sep=" | ")
-    finally:
-        for s in servers:
-            s.terminate()
-        for name, _, _ in running.values():
-            subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, check=False)
+
+    print("harness", *COLUMNS, sep=" | ", flush=True)
+    for turn in range(a.repeats):
+        at = turn % len(arms)
+        names = [arm if a.repeats == 1 else f"{arm}.{turn + 1}" for arm in arms[at:] + arms[:at]]
+        for group in [[n] for n in names] if a.in_turn else [names]:
+            # A run is followed by its grading, a few minutes at most.
+            if time.time() - began + a.minutes * 60 + 300 > a.hours * 3600:
+                print(f"{', '.join(group)}: not started, the hours are used up", flush=True)
+                continue
+            play(group)
+        if a.stop_if_empty and not any(table[n]["delivered"] for n in names if n in table):
+            print(f"round {turn + 1}: no harness delivered a file, so no further round is run", flush=True)
+            break
+    for arm in arms if a.repeats > 1 else ():
+        scores = [r["score"] for n, r in table.items() if n.startswith(f"{arm}.")]
+        good = [s for s in scores if s is not None]
+        if good:
+            print(f"{arm}: mean {sum(good) / len(good):.3f} of {len(good)} graded runs, "
+                  f"from {min(good):.3f} to {max(good):.3f}")
 
 
 if __name__ == "__main__":
