@@ -26,6 +26,31 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 /// Content-addressed storage for command output. Sealed: the guarantees the
 /// engine and replay state hold for the implementations in this crate, each
 /// with its own tests.
+///
+/// A type outside this crate cannot be a store, whatever its `put` and `get`
+/// do:
+///
+/// ```compile_fail,E0277
+/// use om_harness::DeliverableStore;
+/// use om_ir::{digest::Digest32, OmError};
+///
+/// struct Mine;
+/// impl DeliverableStore for Mine {
+///     fn put(&mut self, _: &[u8]) -> Result<Digest32, OmError> {
+///         unimplemented!()
+///     }
+///     fn get(&self, _: &Digest32) -> Result<Option<Vec<u8>>, OmError> {
+///         unimplemented!()
+///     }
+/// }
+/// ```
+///
+/// and it cannot name the seal to get past that:
+///
+/// ```compile_fail,E0603
+/// struct Mine;
+/// impl om_harness::sealed::Sealed for Mine {}
+/// ```
 pub trait DeliverableStore: Sealed {
     /// Stores `bytes` and returns their SHA-256. Storing the same bytes again
     /// is fine; refuses if the store already holds different bytes under that
@@ -133,6 +158,10 @@ impl DeliverableStore for DirStore {
 /// A store for replay over another store: it serves what that store holds
 /// and accepts a write only of bytes that store already holds under their
 /// digest. It writes nothing, so a replay cannot add to a run's store.
+///
+/// Its refusal names the site `harness.coord`, not `harness.store`: it is
+/// the sentence of the coordinator's replay, where this store was written,
+/// and recorded refusals hold it byte for byte.
 pub struct ReplayStore<'a, S: DeliverableStore + ?Sized> {
     inner: &'a S,
 }
@@ -167,12 +196,17 @@ impl<S: DeliverableStore + ?Sized> DeliverableStore for ReplayStore<'_, S> {
 /// A store behind a gate: every `put` asks the gate first, and a gate that
 /// refuses stops the write before a byte is stored; `get` is the inner
 /// store's. The seam for crash tests of code built on a store (a process
-/// that dies at a write): the trait is sealed, so the wrapper is here.
+/// that dies at a write): the trait is sealed, so the wrapper is here. Only
+/// with the off-by-default `test-seam` feature, which tests turn on through
+/// a dev-dependency (this crate's own and `om-coord`'s); no served build has
+/// a store that can be told to fail.
+#[cfg(feature = "test-seam")]
 pub struct GatedStore<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> {
     inner: S,
     gate: G,
 }
 
+#[cfg(feature = "test-seam")]
 impl<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> GatedStore<S, G> {
     pub fn new(inner: S, gate: G) -> GatedStore<S, G> {
         GatedStore { inner, gate }
@@ -184,8 +218,10 @@ impl<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> GatedStore<S, G> {
     }
 }
 
+#[cfg(feature = "test-seam")]
 impl<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> Sealed for GatedStore<S, G> {}
 
+#[cfg(feature = "test-seam")]
 impl<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> DeliverableStore for GatedStore<S, G> {
     fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
         (self.gate)()?;

@@ -14,6 +14,9 @@ om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
 
 [dev-dependencies]
+# Only builds of this crate's tests get `test-seam`: the crash tests of the
+# coordinator write through `om_harness::store::GatedStore`.
+om-harness = { path = "../om-harness", features = ["test-seam"] }
 # The loop's test kit (om-harness/tests/suite/common) hashes with it.
 sha2 = "0.10.9"
 

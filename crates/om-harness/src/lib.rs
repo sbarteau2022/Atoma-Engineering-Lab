@@ -141,7 +141,9 @@ pub use replay::{
     re_execute, replay, ChainDifference, ChainMismatch, Difference, Mismatch, ReExecution,
     ReExecutionReport, ReplayReport,
 };
-pub use store::{DeliverableStore, DirStore, GatedStore, ReplayStore};
+#[cfg(feature = "test-seam")]
+pub use store::GatedStore;
+pub use store::{DeliverableStore, DirStore, ReplayStore};
 pub use tool::{
     args_digest, tool_id, ToolExecutor, ToolTransport, TransportReply, TOOL_EXECUTOR_SCHEME,
     TOOL_NAME_SCHEME, TOOL_SCHEMA_SCHEME,

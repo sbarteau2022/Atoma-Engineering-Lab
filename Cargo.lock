@@ -3640,6 +3640,7 @@ dependencies = [
 name = "om-harness"
 version = "0.1.0"
 dependencies = [
+ "om-harness",
  "om-ir",
  "om-jail",
  "sha2 0.10.9",

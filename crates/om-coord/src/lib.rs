@@ -6,9 +6,12 @@
 //! for the card (its section 2): the OpenHands agent SDK's stuck detector and
 //! Magentic-One's progress ledger; no code of either is carried.
 //! A crate of its own since 2026-12-24: until then the module `coord` of
-//! `om-harness` (ONE_MIND.md §3.3.1). The code is unchanged but for the
-//! replay store, which is `om_harness::store::ReplayStore` now because the
-//! store trait is sealed there.
+//! `om-harness` (ONE_MIND.md §3.3.1). The shipped code is unchanged but for
+//! the replay store, which is `om_harness::store::ReplayStore` now because
+//! the store trait is sealed there. The unit tests build their chains and
+//! their crash store through what `om-harness` gives a crate outside it.
+//! The mutants of the COORD-2 audit (`evidence/review/coord-audit.txt`) are
+//! run against `cargo test -p om-coord --lib` now.
 //!
 //! - [`monitor`]: the soft signals (repeated call, failing calls, spend
 //!   without movement) read deterministically from a subagent's chain

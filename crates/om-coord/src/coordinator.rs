@@ -2389,8 +2389,16 @@ mod tests {
 
     use super::super::log::read_journal;
     use super::super::spool::{read_tap_chain, SpoolCoordinator, SpoolEndpoint};
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
+
+    /// A kind of effect a coordinator has on disk.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Effect {
+        Put,
+        Journal,
+        Send,
+    }
 
     /// The effects a coordinator has on disk (store puts, journal appends,
     /// down sends), counted down; the one that finds the count at zero
@@ -2399,40 +2407,86 @@ mod tests {
     #[derive(Clone)]
     struct Crash {
         left: Rc<Cell<u32>>,
+        /// The count `left` began at.
+        from: u32,
         torn: bool,
+        /// Every put and send asked for: the effects done before it, and
+        /// whether it was refused. The journal counts `left` down itself
+        /// (`Journal::fail_after`), so an append is not in this list.
+        asked: Rc<RefCell<Vec<(u32, Effect, bool)>>>,
     }
 
     impl Crash {
         fn never() -> Crash {
-            Crash {
-                left: Rc::new(Cell::new(u32::MAX)),
-                torn: false,
-            }
+            Crash::at(u32::MAX, false)
         }
 
         fn at(k: u32, torn: bool) -> Crash {
             Crash {
                 left: Rc::new(Cell::new(k)),
+                from: k,
                 torn,
+                asked: Rc::default(),
             }
         }
 
         /// True when this effect is the one that dies.
-        fn dies(&self) -> bool {
-            if self.left.get() == 0 {
-                return true;
+        fn dies(&self, effect: Effect) -> bool {
+            let dead = self.left.get() == 0;
+            self.asked.borrow_mut().push((self.used(), effect, dead));
+            if !dead {
+                self.left.set(self.left.get() - 1);
             }
-            self.left.set(self.left.get() - 1);
-            false
+            dead
         }
 
         fn used(&self) -> u32 {
-            u32::MAX - self.left.get()
+            self.from - self.left.get()
+        }
+
+        /// The kind of each effect done, in order: the puts and sends are
+        /// where they were asked for, and the rest are journal appends.
+        fn kinds(&self) -> Vec<Effect> {
+            let mut kinds = vec![Effect::Journal; usize::try_from(self.used()).unwrap()];
+            for (before, effect, refused) in self.asked.borrow().iter() {
+                assert!(!refused, "an effect done was not refused");
+                kinds[usize::try_from(*before).unwrap()] = *effect;
+            }
+            kinds
+        }
+
+        /// The kind of the effect the process died in, given the error its
+        /// last call returned. A dead process does nothing more: exactly
+        /// one effect was refused, and the error is that effect's own.
+        fn death(&self, error: &str) -> Effect {
+            let refused: Vec<Effect> = self
+                .asked
+                .borrow()
+                .iter()
+                .filter(|a| a.2)
+                .map(|a| a.1)
+                .collect();
+            assert_eq!(self.left.get(), 0, "it died before its count: {error}");
+            match refused.as_slice() {
+                [] => {
+                    assert!(error.contains(JOURNAL_DIED), "{error}");
+                    Effect::Journal
+                }
+                [one] => {
+                    assert!(error.contains(DIED), "after a refused {one:?}: {error}");
+                    *one
+                }
+                more => panic!("effects asked of a dead process: {more:?} ({error})"),
+            }
         }
     }
 
+    const DIED: &str = "test: the coordinator process died here";
+    /// The sentence of `Journal::fail_after` (`log.rs`).
+    const JOURNAL_DIED: &str = "test: the process died before this entry reached the journal";
+
     fn died() -> OmError {
-        OmError::Refused("test: the coordinator process died here".into())
+        OmError::Refused(DIED.into())
     }
 
     /// The directory store behind a gate that dies with the crash: the
@@ -2451,7 +2505,7 @@ mod tests {
             seq: u32,
             message: &[u8],
         ) -> Result<Delivery, OmError> {
-            if self.crash.dies() {
+            if self.crash.dies(Effect::Send) {
                 if self.crash.torn {
                     let name = super::super::spool::file_name(
                         u64::from(seq),
@@ -2559,7 +2613,10 @@ mod tests {
     struct Ended {
         log: Vec<u8>,
         down: Vec<Vec<String>>,
-        effects: u32,
+        /// The kind of each effect the first life did, in order.
+        effects: Vec<Effect>,
+        /// The kind of the effect the first life died in, if it died.
+        death: Option<Effect>,
         recovery: Option<(Recovery, Reconciled)>,
     }
 
@@ -2575,7 +2632,13 @@ mod tests {
             let crash = crash.clone();
             GatedStore::new(
                 DirStore::open(dir.0.join("store")).unwrap(),
-                Box::new(move || if crash.dies() { Err(died()) } else { Ok(()) }),
+                Box::new(move || {
+                    if crash.dies(Effect::Put) {
+                        Err(died())
+                    } else {
+                        Ok(())
+                    }
+                }),
             )
         };
         let bus = SpoolCoordinator::open(&root, &agents()).unwrap();
@@ -2593,22 +2656,28 @@ mod tests {
             }
             Ok(c)
         })();
-        let mut died = first.is_err();
+        // The error the first life ended in, if it died.
+        let mut died = first.as_ref().err().map(|e| e.to_string());
         let mut written = false;
-        while !died && phase < PHASES {
+        while died.is_none() && phase < PHASES {
             brigade.write(phase);
             written = true;
             let c = first.as_mut().unwrap();
-            if c.pump(&mut bus).is_err() {
-                died = true;
-            } else {
-                phase += 1;
-                written = false;
+            match c.pump(&mut bus) {
+                Err(e) => died = Some(e.to_string()),
+                Ok(_) => {
+                    phase += 1;
+                    written = false;
+                }
             }
         }
-        let effects = crash.used();
+        let death = died.as_deref().map(|error| crash.death(error));
+        let effects = match death {
+            None => crash.kinds(),
+            Some(_) => Vec::new(),
+        };
         let mut recovery = None;
-        let closed = if !died {
+        let closed = if death.is_none() {
             first.unwrap().close().unwrap()
         } else {
             // Everything in memory is gone with the process.
@@ -2658,6 +2727,7 @@ mod tests {
             log: on_disk,
             down: brigade.down(),
             effects,
+            death,
             recovery,
         }
     }
@@ -2668,15 +2738,27 @@ mod tests {
         assert!(whole.recovery.is_none());
         // The run the cases are measured against: nudge, four answers.
         assert_eq!(whole.down.iter().map(Vec::len).collect::<Vec<_>>(), [3, 2]);
-        let n = whole.effects;
+        // Every kind of effect is in the run, so the cases below kill the
+        // coordinator at a put, at a journal append and at a send.
+        let n = whole.effects.len();
         assert!(n >= 20, "effects={n}");
+        for kind in [Effect::Put, Effect::Journal, Effect::Send] {
+            assert!(
+                whole.effects.contains(&kind),
+                "{kind:?}: {:?}",
+                whole.effects
+            );
+        }
         let mut sent_again = 0;
         let mut already_there = 0;
         let mut completed = 0;
         for torn in [false, true] {
-            for k in 0..n {
+            for (k, kind) in whole.effects.iter().enumerate() {
                 let tag = format!("crash-{k}-{torn}");
-                let got = run_brigade(&tag, Crash::at(k, torn));
+                let got = run_brigade(&tag, Crash::at(u32::try_from(k).unwrap(), torn));
+                // It died in that effect and did nothing after it (the
+                // checks are in `Crash::death`).
+                assert_eq!(got.death, Some(*kind), "{tag}");
                 // The same chain, byte for byte; the same down files, each
                 // once, and no temporary file left.
                 assert_eq!(got.log, whole.log, "{tag}");
