@@ -31,38 +31,22 @@ pub use numerics::{
     RopeKind, RopeScaling, WeightFormat,
 };
 
-/// The mixer of one layer (`RT_LAYER_*`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum LayerKind {
-    FullAttention,
-    SlidingAttention,
-    /// Gated-delta linear recurrence: per-sequence state, no K/V pages.
-    GatedDelta,
-    /// Selective state-space layer: per-sequence state, no K/V pages.
-    Mamba2,
-    /// No mixer, feed-forward only.
-    MlpOnly,
+listed! {
+    /// The mixer of one layer (`RT_LAYER_*`). The number is its bit in a
+    /// [`KindSet`](crate::kernel::KindSet), not the ABI's.
+    LayerKind {
+        FullAttention = 1, "full_attention";
+        SlidingAttention = 2, "sliding_attention";
+        /// Gated-delta linear recurrence: per-sequence state, no K/V pages.
+        GatedDelta = 4, "gated_delta";
+        /// Selective state-space layer: per-sequence state, no K/V pages.
+        Mamba2 = 8, "mamba2";
+        /// No mixer, feed-forward only.
+        MlpOnly = 16, "mlp_only";
+    }
 }
 
 impl LayerKind {
-    pub const ALL: &'static [LayerKind] = &[
-        LayerKind::FullAttention,
-        LayerKind::SlidingAttention,
-        LayerKind::GatedDelta,
-        LayerKind::Mamba2,
-        LayerKind::MlpOnly,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            LayerKind::FullAttention => "full_attention",
-            LayerKind::SlidingAttention => "sliding_attention",
-            LayerKind::GatedDelta => "gated_delta",
-            LayerKind::Mamba2 => "mamba2",
-            LayerKind::MlpOnly => "mlp_only",
-        }
-    }
-
     pub const fn is_attention(self) -> bool {
         matches!(self, LayerKind::FullAttention | LayerKind::SlidingAttention)
     }

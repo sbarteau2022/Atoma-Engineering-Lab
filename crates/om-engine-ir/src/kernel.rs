@@ -455,41 +455,31 @@ impl ContextSpan {
 /// A set of layer kinds (K-R1 "layer kinds"): the layers an entry serves an
 /// operation in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct KindSet(u8);
+pub struct KindSet(u16);
 
 impl KindSet {
     pub const NONE: KindSet = KindSet(0);
-
-    const fn bit(kind: LayerKind) -> u8 {
-        match kind {
-            LayerKind::FullAttention => 1,
-            LayerKind::SlidingAttention => 2,
-            LayerKind::GatedDelta => 4,
-            LayerKind::Mamba2 => 8,
-            LayerKind::MlpOnly => 16,
-        }
-    }
 
     /// Every kind.
     pub const ALL: KindSet = KindSet::of(LayerKind::ALL);
 
     /// The set of these kinds.
     pub const fn of(kinds: &[LayerKind]) -> KindSet {
-        let mut bits = 0u8;
+        let mut bits = 0;
         let mut i = 0;
         while i < kinds.len() {
-            bits |= KindSet::bit(kinds[i]);
+            bits |= kinds[i] as u16;
             i += 1;
         }
         KindSet(bits)
     }
 
     pub const fn with(self, kind: LayerKind) -> KindSet {
-        KindSet(self.0 | KindSet::bit(kind))
+        KindSet(self.0 | kind as u16)
     }
 
     pub const fn contains(self, kind: LayerKind) -> bool {
-        self.0 & KindSet::bit(kind) != 0
+        self.0 & kind as u16 != 0
     }
 
     pub const fn is_empty(self) -> bool {
