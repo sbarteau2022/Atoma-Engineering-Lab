@@ -716,8 +716,11 @@ fn the_fingerprint_is_of_the_hardware_record_and_the_arch_and_of_no_label() {
         seen.push(fingerprint(&substrate(), Some(&a)));
     }
     // The kind is read beside the id.
-    for k in [AcceleratorKind::MlxCpu, AcceleratorKind::Cuda] {
-        let id = Some(ArchId::new("x").unwrap());
+    for (k, id) in [
+        (AcceleratorKind::MlxCpu, "mlx-cpu:x"),
+        (AcceleratorKind::Cuda, "mlx-cuda:x"),
+    ] {
+        let id = Some(ArchId::new(id).unwrap());
         let a = AcceleratorArch::from_masks(k, id, 0, 0, 0, 0, None).unwrap();
         seen.push(fingerprint(&substrate(), Some(&a)));
     }

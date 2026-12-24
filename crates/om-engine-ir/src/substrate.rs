@@ -374,6 +374,22 @@ impl AcceleratorArch {
         if features & !features_probed != 0 {
             return Err(refuse("a feature passed that was not probed"));
         }
+        // The id alone keys the certificates (om-intel `cert_key`), so it has
+        // to say which backend the device is on, as rt_accel_mlx.cpp states it.
+        if let Some(id) = &arch_id {
+            let stated = match id.as_str().split_once(':') {
+                Some(("mlx-cpu", _)) => AcceleratorKind::MlxCpu,
+                Some(("mlx-cuda", _)) => AcceleratorKind::Cuda,
+                _ => AcceleratorKind::Metal,
+            };
+            if stated != kind {
+                return Err(refuse(&format!(
+                    "{id} is an id of a {} device and this one is {}",
+                    stated.name(),
+                    kind.name()
+                )));
+            }
+        }
         // GPU families and shader features are Metal's questions; off Metal
         // the probe asks none (rt_accel_mlx.cpp), so an answer is refused.
         if kind != AcceleratorKind::Metal && (families_asked | features_probed) != 0 {
@@ -595,6 +611,24 @@ mod tests {
                     .unwrap_err()
                     .to_string();
             assert!(e.starts_with(&format!("accelerator_arch: {what} (")), "{e}");
+        }
+    }
+
+    /// One device cannot take the certificates of another kind by its id.
+    #[test]
+    fn an_arch_id_belongs_to_one_kind_of_device() {
+        let kinds = [
+            AcceleratorKind::Metal,
+            AcceleratorKind::MlxCpu,
+            AcceleratorKind::Cuda,
+        ];
+        let ids = ["applegpu_g13g", "mlx-cpu:x86_64", "mlx-cuda:sm_75"];
+        for (i, kind) in kinds.into_iter().enumerate() {
+            for (j, id) in ids.into_iter().enumerate() {
+                let id = Some(ArchId::new(id).unwrap());
+                let made = AcceleratorArch::from_masks(kind, id, 0, 0, 0, 0, None);
+                assert_eq!(made.is_ok(), i == j, "{made:?}");
+            }
         }
     }
 
