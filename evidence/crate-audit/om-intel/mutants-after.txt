@@ -1,0 +1,18 @@
+om-intel after AIN-5 and AIN-6: the changes no test noticed.
+Provenance: written in this repository for the crate audit (2026-12-25). cargo-mutants 27.1.0, all files of om-intel, its
+tests only, `cargo mutants -p om-intel --test-package om-intel -j 2 --timeout 120`, at commit 267a2b8d.
+669 changes: 580 caught, 81 do not build, 8 pass unnoticed. Before (mutants-before.txt): 645, 524, 78, 43.
+The 5 in verify_cost.rs go with that file (AIN-2). The other 3:
+- 419 layer_kinds of the head's prefill row: the row states layer kinds and no layer needs a head, so neither value is
+  right and no ask reads it. Reported, not pinned.
+- 485 variant of the rope row, 519 rows of the paged decode row: each repeats the value of the common row MLX, so
+  deleting it changes nothing.
+
+crates/om-intel/src/kernels.rs:419:9: delete field layer_kinds from struct Entry expression
+crates/om-intel/src/kernels.rs:485:9: delete field variant from struct Entry expression
+crates/om-intel/src/kernels.rs:519:9: delete field rows from struct Entry expression
+crates/om-intel/src/verify_cost.rs:101:9: replace <impl fmt::Display for DraftArm>::fmt -> fmt::Result with Ok(Default::default())
+crates/om-intel/src/verify_cost.rs:246:20: replace match guard d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()) with true in record_digest
+crates/om-intel/src/verify_cost.rs:246:34: replace && with || in record_digest
+crates/om-intel/src/verify_cost.rs:255:47: replace || with && in cell_line
+crates/om-intel/src/verify_cost.rs:255:16: replace < with <= in cell_line
