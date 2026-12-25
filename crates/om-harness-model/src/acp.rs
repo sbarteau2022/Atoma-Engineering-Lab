@@ -32,7 +32,9 @@
 //!   ends. In the mode `ask` the editor is asked first
 //!   (`session/request_permission`: allow once, allow for this session,
 //!   reject); in the mode `auto` it is not, and the jail is the limit.
-//!   `auto` is the default, put to the owner on 2026-12-25 (his words of
+//!   `auto` is the code's default; the owner skipped the card that asked
+//!   him (2026-12-25), so it is not his choice, and the Zed setup passes
+//!   `--mode ask` until the jail has run on his machine (his words of
 //!   2026-12-24 are on reading and the network, not on commands that change
 //!   his project, so they are not cited as his ruling on this). Without a
 //!   jail (`--unjailed-shell`) the only mode is `ask`.
