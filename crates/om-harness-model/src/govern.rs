@@ -9,10 +9,15 @@
 //! ```text
 //! om-loop govern check --root DIR ID
 //! om-loop dispatch ... --prereg ID --prereg-root DIR --author NAME
+//! om-loop govern show OUT
 //! om-loop govern review OUT FILE
 //! om-loop govern integrate OUT --into DIR
 //! om-loop govern verify OUT [--root DIR]
 //! ```
+//!
+//! `show` prints each slice's handback beside its contract and the points
+//! an accept has to rule on. After `review` and `integrate` the dispatch's
+//! report is compiled again ([`crate::aggregate::after_govern`]).
 //!
 //! # The four stages
 //!
@@ -25,18 +30,24 @@
 //!    changed since it was frozen, or not of that shape is refused before
 //!    anything is written. Otherwise the first entry of OUT/govern's record
 //!    (the claim) is written before any copy or child: the block's digest,
-//!    each prediction's row digest, and the authors.
-//! 2. **Build.** The dispatch runs as it always does. Its head and outcome
-//!    are the record's second entry.
+//!    each prediction's row digest, the author, the children's models and
+//!    slice agents, and the digest of the contract each slice is issued
+//!    (packet GOVERN-2, [`crate::handback`]).
+//! 2. **Build.** The dispatch runs; each child's `finish` is its handback.
+//!    The dispatch's head and outcome, every handback taken, the points they
+//!    leave to rule on and the bounds that go on are the record's second
+//!    entry.
 //! 3. **Challenge.** `govern review` takes a review file written by the
 //!    challenger ([`parse_review`]): a verdict, one outcome per prediction,
 //!    at least one attempt to break the work, and findings with their
-//!    disposition, each line citing an evidence file. The reviewer may not
+//!    disposition, and a ruling on points (`settled` or `open`), each line
+//!    citing an evidence file. The reviewer may not
 //!    be an author: not the dispatch's `--author`, not a slice agent
 //!    (`slice:NAME`), and its model may not be a model the template gave
 //!    the children. An `accept` needs every prediction decided (held or
-//!    failed, not untested), an attempt, no blocking finding left open, and
-//!    a dispatch that merged. The review file and every evidence file are
+//!    failed, not untested), an attempt, no blocking finding left open,
+//!    every point ruled settled, and a dispatch that merged. The review file
+//!    and every evidence file are
 //!    copied into OUT/govern by content digest and bound in the entry.
 //! 4. **Integrate.** `govern integrate` is the only path from OUT/merged
 //!    into a workspace: it needs the latest review to be an independent
@@ -44,7 +55,8 @@
 //!    the dispatch's base. It writes an `integrating` entry, applies the
 //!    merge (the files that differ, the files removed), checks the live
 //!    manifest is the merged one, and writes `integrated`. Killed between
-//!    the two, a second call finds the intent and finishes it.
+//!    the two, a second call finds the intent and finishes it. The
+//!    `integrated` entry names the bounds that go on.
 //!
 //! # The record
 //!
@@ -52,18 +64,21 @@
 //! layout with its own header and domain:
 //!
 //! ```text
-//! record = "om-govern record v1" LF entry+
+//! record = "om-govern record v2" LF entry+
 //! entry  = "entry " n " " prev-hex " " len LF body LF
-//! digest = SHA-256("om-govern-entry-v1" 0 n:u32le prev:32 len:u32le body)
+//! digest = SHA-256("om-govern-entry-v2" 0 n:u32le prev:32 len:u32le body)
 //! ```
+//!
+//! A `v1` record (packet GOVERN-1, no contracts) is refused by name.
 //!
 //! Each write replaces the file through a synced temporary file and a
 //! rename, and syncs the directory. `govern verify` proves the chain, the
 //! stored block and its shape, the dispatch (the whole of `dispatch
-//! verify`) against the recorded head, every stored review and evidence
-//! file by digest, the independence rules again, and an integration's
-//! digests; with `--root`, that the block is still frozen there with the
-//! same digest.
+//! verify`) against the recorded head, every handback again from the trees
+//! against its stored contract, every stored review and evidence file by
+//! digest, the review rules again, and an integration's digests; with
+//! `--root`, that the block is still frozen there with the same digest. A
+//! record that ends at its claim is reported as a dispatch not finished.
 //!
 //! # The frontier, read 2026-12-23, and what is taken
 //!
@@ -494,10 +509,14 @@ fn kind(body: &str) -> Result<&str, String> {
 #[derive(Clone, Debug)]
 pub struct Claim {
     pub id: String,
+    /// The preregistration block's own text.
     pub block: String,
     pub governed: Governed,
     pub author: String,
+    /// The template's `--model` values, each once: the models that built the
+    /// work, which no reviewer may run on.
     pub models: Vec<String>,
+    /// `slice:NAME` for each slice; none of them may review.
     pub agents: Vec<String>,
     /// Each slice with the digest of the contract it was issued (packet
     /// GOVERN-2), by name.
@@ -1233,7 +1252,7 @@ fn claim_and_dispatch(out: &Path, bodies: &[String]) -> Result<Work, String> {
     })
 }
 
-/// `govern review OUT FILE`: the challenge, held to [`judge`], recorded
+/// `govern review OUT FILE`: the challenge, held to the review rules, recorded
 /// with the review file and its evidence copied in by digest.
 pub fn review(out: &Path, file: &Path) -> Result<String, String> {
     let bodies = read_bodies(out)?;
@@ -1524,10 +1543,12 @@ pub struct Verified {
     pub head: Digest32,
     pub prereg: String,
     pub predictions: usize,
+    /// False when the record ends at its claim: the dispatch did not finish.
     pub dispatched: bool,
     /// Handbacks taken again from the trees, and what they leave to rule on.
     pub handbacks: usize,
     pub points: Vec<Point>,
+    /// Each review's reviewer and whether it accepts, in record order.
     pub reviews: Vec<(String, bool)>,
     pub integrated: bool,
     /// The claimed predictions' ids, in the block's order (packet DEC-1:
