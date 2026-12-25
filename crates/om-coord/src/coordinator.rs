@@ -23,7 +23,15 @@
 //!   its run, be the next of its sequence and go up. It is stored and a
 //!   `Took` entry names it. A proposal starts the agent's signals over, then
 //!   is answered (an `Asked` entry first under the model answerer) and the
-//!   answer is sent like a nudge. `Done` marks the agent done.
+//!   answer is sent like a nudge. Under the seat answerer no answer is sent
+//!   unless the redesign bound is passed. `Done` marks the agent done.
+//! - [`Coordinator::seat`] takes one act of the seat: a `Seat` entry names
+//!   it and the message it causes is sent, or a `SeatRefused` entry says why
+//!   not (packet EDGE-4).
+//! - [`Coordinator::govern`] (packet GOV-5) has a regulator's verdict on
+//!   each of the monitor's nudges minted as a `Governed` entry before the
+//!   `Sent`.
+//! - [`Coordinator::pump`] drives `step`, `take` and `seat` over the bus.
 //! - [`Coordinator::close`] mints `Close` with the totals.
 //!
 //! The coordinator costs no model call while no proposal comes (card 2.2).
@@ -40,8 +48,10 @@
 //! [`replay_coordinator`] rebuilds every decision from the coordinator's
 //! chain, the store and the subagents' chains: it drives a fresh coordinator
 //! with what each `Read` read (the frames of that agent's chain up to
-//! `upto`) and each `Took` took (the message bytes from the store), never
+//! `upto`), what each `Accept` accepted and each `Took` took (the message
+//! bytes from the store) and each `Seat` or `SeatRefused` entry's act, never
 //! sends anything, and compares every entry it mints with the recorded one.
+//! A `Governed` entry is answered from the record, with no regulator.
 //! A model answer is read from the store under the recorded `Asked` entry;
 //! the request is rendered again and its digest must be the recorded one.
 //! Every byte the replay would store must already be in the store, equal.
@@ -59,8 +69,8 @@
 //! arrive in one pump are concurrent, and neither is the other's precedent.
 //! When several earlier proposals qualify as a precedent, the one of the
 //! earliest epoch, then the smallest message digest, is named. An epoch is
-//! one operation: nothing is read, accepted or closed until its messages
-//! are taken, a verified chain refuses any other order, replay refuses a
+//! one operation: nothing is read, accepted or closed, and no seat act is
+//! taken, until its messages are taken, a verified chain refuses any other order, replay refuses a
 //! record that ends inside one, and recovery finishes it. A chain with no
 //! `Accept` entry (made before this, or by [`Coordinator::take`] alone)
 //! treats each take as its own epoch, which is the rule it was made under,
@@ -150,8 +160,11 @@ pub enum Delivery {
 /// bytes, or past the next, is refused (module text, "Delivery and
 /// recovery").
 pub trait CoordinatorBus {
+    /// Delivers `message` at place `seq`, from 1.
     fn send_down(&mut self, agent: &[u8], seq: u32, message: &[u8]) -> Result<Delivery, OmError>;
+    /// The new up messages, each an encoded `BusMessage`.
     fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError>;
+    /// The new tap frames ([`tap_frame`]).
     fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError>;
     /// Packet EDGE-4: the seat queue's new acts, in order, each once. Asked
     /// only by a coordinator whose policy has the seat on.
@@ -221,8 +234,8 @@ struct Agent {
     up: u32,
     done: bool,
     closed: Option<ClosedRun>,
-    /// Packet EDGE-4: the nudges sent to this agent (a seat order must
-    /// follow one), and its proposals taken in and not yet answered (a seat
+    /// Packet EDGE-4: the nudges sent to this agent, the monitor's and the
+    /// seat's (a seat order must follow one), and its proposals taken in and not yet answered (a seat
     /// answer must answer one).
     nudges: Vec<Digest32>,
     open_proposals: Vec<Digest32>,
@@ -267,7 +280,9 @@ enum Answers<'m> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BusPosition {
     pub agent: Vec<u8>,
+    /// The entries of the agent's chain read so far.
     pub tap_read: u64,
+    /// The sequence number of the last up message taken; 0 for none.
     pub up_taken: u32,
 }
 
@@ -303,8 +318,11 @@ pub struct Reconciled {
 /// The state a down message reached (module text, "Delivery and recovery").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DeliveryState {
+    /// The chain holds its `Sent` entry; it was not found at its place.
     Persisted,
+    /// It is at its place; the agent's chain does not name it yet.
     Delivered,
+    /// An `Inbox` entry of the agent's chain names it.
     Acknowledged,
 }
 
@@ -312,6 +330,7 @@ pub enum DeliveryState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageState {
     pub agent: Vec<u8>,
+    /// Its place in the agent's down queue, from 1.
     pub seq: u32,
     pub message: Digest32,
     pub state: DeliveryState,
@@ -337,12 +356,15 @@ pub struct Closed<S> {
     pub store: S,
     /// The words of every model answerer failure, beside the chain.
     pub faults: Vec<String>,
+    /// Down messages sent, as the `Close` entry counts them.
     pub sent: u32,
+    /// Up messages taken, as the `Close` entry counts them.
     pub took: u32,
 }
 
 /// The coordinator of a brigade. Owns its store; borrows a model port only
-/// under the model answerer. Single-threaded.
+/// under the model answerer, and a regulator only when governed.
+/// Single-threaded.
 pub struct Coordinator<'m, S: DeliverableStore> {
     policy: CoordinatorPolicy,
     store: S,
@@ -394,7 +416,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     /// `[A-Za-z0-9_-]`, no repeat, 1 to 256 of them). The monitor reads the
     /// messages each agent took in from its chain's `Inbox` entries. `model` is
     /// required under a model answerer, whose identity must be the policy's,
-    /// and refused under the rule answerer.
+    /// and refused under the rule and seat answerers.
     pub fn open(
         policy: CoordinatorPolicy,
         agents: &[Vec<u8>],
@@ -711,14 +733,14 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         Ok(done)
     }
 
-    /// Where each agent's bus reading stands by the chain: what a reopened
-    /// bus reads from ([`super::spool::SpoolCoordinator::reopen`]).
     /// Packet EDGE-4: the seat acts taken so far (to reopen a spool's seat
     /// queue after a crash).
     pub fn seat_taken(&self) -> u32 {
         self.seat_acts
     }
 
+    /// Where each agent's bus reading stands by the chain: what a reopened
+    /// bus reads from ([`super::spool::SpoolCoordinator::reopen`]).
     pub fn positions(&self) -> Vec<BusPosition> {
         self.agents
             .iter()
@@ -783,6 +805,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         &self.log
     }
 
+    /// The digest of the chain's last entry.
     pub fn head(&self) -> Digest32 {
         self.log.head()
     }
@@ -791,6 +814,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         &self.store
     }
 
+    /// The words of every model answerer failure. They are not in the chain.
     pub fn faults(&self) -> &[String] {
         &self.faults
     }
@@ -1329,7 +1353,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
 
     /// Reads every agent's tap and steps it, then accepts every agent's up
     /// messages as one epoch of concurrent arrivals (an `Accept` entry,
-    /// finding H-02) and takes them, agents in name order. Every decision of
+    /// finding H-02) and takes them, agents in name order, then takes the
+    /// seat's acts when the policy has the seat on. Every decision of
     /// the epoch reads only what earlier epochs made, so which agent's name
     /// sorts first changes the order of the entries, never a verdict. The
     /// driver of a brigade calls this between the subagents' steps.
@@ -1607,8 +1632,9 @@ fn recorded_asks(log: &CoordLog) -> BTreeMap<Digest32, RecordedAsk> {
 
 /// Drives `coord` (opened, its `Open` minted) through the operations the
 /// record's entries begin: each `Read` reads the agent's chain from `chains`
-/// up to what it names, each `Took` takes the stored message, `Close`
-/// closes. Each entry minted is compared with the record's at its index.
+/// up to what it names, each `Accept` opens its epoch, each `Took` takes the
+/// stored message, each `Seat` or `SeatRefused` takes the stored act,
+/// `Close` closes. Each entry minted is compared with the record's at its index.
 /// With `finish`, the last operation may mint entries past the record's end
 /// (the operation a dead process began: recovery); without, it may not
 /// (replay).
