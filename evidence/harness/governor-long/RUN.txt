@@ -1,0 +1,9 @@
+The long pilot of packet GOV-ACT (ONE_MIND.md §8.4.57, "The long pilot"). EXPLORATORY: five sessions an arm, no verdict.
+2026-12-25, cloud container, Linux x86_64, 4 cores. Model Beam-1.0-501B-A23B at api.reflection.ai through `om-server relay`.
+long-1.tar.xz        scripts/bench/gov2_record.sh long OUT URL MODEL WORKSPACE 2, continued with 3 jobs after the container stopped once
+                     (INTERRUPTED.txt); the ten sessions without their work folders.
+read.txt             scripts/verify/gov2_read.py over the unpacked archive. Its arm A is arm E, the fixed 534 permille.
+past-runs.txt        om-loop past-runs over the ten sessions, each with its verify.txt as the acceptance record.
+check.txt            om-loop past-runs --check of it, at three prices of a cached token (window 131072, trigger 800, report 50, output 32768).
+separate.txt         scripts/verify/governor_measured_check.py: the same prices from separate code, and one task left out at a time.
+turn-start-paper.txt scripts/verify/turn_start_paper.py past-runs.txt SESSIONS: resets only where a user turn starts, on paper.

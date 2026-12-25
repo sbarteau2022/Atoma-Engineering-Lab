@@ -102,14 +102,15 @@ fn a_measured_price_holds_what_real_resets_cost() {
     let runs = measured(kept.clone(), 1000, &real);
     let prices = runs.prices(&options, reset).unwrap();
     // Without a reset nothing is charged; at the measured trigger the price
-    // is what was measured.
-    assert_eq!(prices, [3210, 3210, 4580]);
+    // is what was measured. The one between was never run: a guess, so it is
+    // never the cheapest.
+    assert_eq!(prices, [3210, 3211, 4580]);
 
     // Failed runs' spending is in the price of the accepted ones.
     let mut half = runs.clone();
     half.runs[4].accepted = false;
     half.runs[5].accepted = false;
-    assert_eq!(half.prices(&options, reset).unwrap(), [3210, 3210, 9160]);
+    assert_eq!(half.prices(&options, reset).unwrap(), [3210, 3211, 9160]);
     half.runs[0].accepted = false;
     half.runs[1].accepted = false;
     assert_eq!(half.prices(&options, reset).unwrap()[0], 6420);
@@ -117,6 +118,15 @@ fn a_measured_price_holds_what_real_resets_cost() {
     // Resets that came out cheaper than the paper says lower the price.
     let cheap = measured(kept.clone(), 1000, &[turn(100, 0, 0), turn(1000, 0, 0)]);
     assert_eq!(cheap.prices(&options, reset).unwrap(), [3210, 3210, 1010]);
+
+    // The options are steps of the plan: a trigger a person chose stands for
+    // the option nearest to it within half a step, and one too far for none.
+    for (chosen, may) in [(1000, true), (1040, true), (500, true), (200, false)] {
+        let near = measured(kept.clone(), chosen, &[turn(100, 0, 0), turn(1000, 0, 0)]);
+        let p = near.prices(&options, reset).unwrap();
+        assert_eq!(p[2] < p[0], may, "{chosen}: {p:?}");
+        assert!(p[1] > p[0].min(p[2]), "{chosen}: {p:?}");
+    }
 
     // Work so long that the plan's own trigger resets too: the plan's price is
     // what its runs cost, 100 + 910 + 1100 + 1300 + 510 + 1060 + 1160, and not
@@ -334,6 +344,46 @@ fn an_accepted_recorded_session_gives_its_turns_and_an_unaccepted_one_nothing() 
     bytes[mid] ^= 1;
     fs::write(&log, bytes).unwrap();
     assert!(past_run(copy.path(), Some(&record), Rule::Paper).is_err());
+}
+
+/// A session that answered its last user turn without a finish is judged by
+/// its acceptance record; one that reset by a turn-start trigger has no place
+/// in the file.
+#[test]
+fn a_session_without_a_finish_is_judged_by_its_record() {
+    let dir = TempDir::new("past-turns-done");
+    let turns_file = dir.path().join("turns.txt");
+    fs::write(&turns_file, "om-loop turns v1\nturn 2 5\nmore\n\n").unwrap();
+    let turns_file = turns_file.to_str().unwrap();
+    let task = task_file(&dir);
+    let flags = [
+        "--turns",
+        turns_file,
+        "--text-yields",
+        "--reset-trigger-permille",
+        "800",
+        "--turn-start-reset-permille",
+        "400",
+    ];
+    let go = |name: &str, flags: &[&str]| {
+        let peer = Peer::start(&["text\tone", "text\ttwo"]);
+        let out = dir.path().join(name);
+        ok(&om_loop_unlimited(&peer, &out, &task, flags));
+        out
+    };
+    let plain = go("plain", &flags[..5]);
+    let read = |out: &Path, record| past_run(out, record, Rule::Measured);
+    let passed: Option<&[u8]> = Some(b"PASS cargo test\n");
+    assert!(read(&plain, passed).unwrap().unwrap().accepted);
+    let failed: Option<&[u8]> = Some(b"PASS cargo test\nFAIL cargo doc\n");
+    assert!(!read(&plain, failed).unwrap().unwrap().accepted);
+    assert_eq!(read(&plain, None).unwrap(), None);
+    assert!(read(&plain, Some(b"nothing\n")).is_err());
+
+    let early = go("early", &flags);
+    assert_eq!(read_run(&early).0.encode()[12], 25);
+    let e = read(&early, passed).unwrap_err();
+    assert!(e.contains("no place for"), "{e}");
 }
 
 /// Past runs that grow past 3,000 tokens and never look back, beside as many
@@ -703,6 +753,19 @@ fn the_governor_does_not_act_without_history_or_a_trigger() {
                 file,
             ][..],
             "in place of --governed",
+        ),
+        (
+            &["--turn-start-reset-permille", "400"][..],
+            "needs --reset-trigger-permille",
+        ),
+        (
+            &[
+                "--reset-trigger-permille",
+                "800",
+                "--turn-start-reset-permille",
+                "400",
+            ][..],
+            "where a user turn starts",
         ),
     ]
     .into_iter()

@@ -867,6 +867,72 @@ fn a_lean_report_holds_the_worker_s_own_answers() {
     }
 }
 
+/// Plan version 25: where a user turn starts, a lower trigger resets, once
+/// for each turn and without waiting for a doubled context; inside a turn
+/// the reset policy's own trigger still holds and the lower one does not.
+#[test]
+fn a_lower_trigger_resets_only_where_a_user_turn_starts() {
+    for (early, turns) in [(None, vec![]), (Some(300), vec![3, 5])] {
+        let mut rig = Rig::new("turn-start");
+        let mut p = with_listed(with_reset(parts(), 800, 100, 2), &["second", "third"]);
+        p.policy.lean_reset = true;
+        p.policy.turn_start_reset = early;
+        let plan = plan(p);
+        let bytes = plan.encode();
+        assert_eq!(bytes[12], if early.is_some() { 25 } else { 24 });
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!((back.parts(), back.encode()), (plan.parts(), bytes));
+
+        // 40 000 of 100 000 tokens inside the first turn: no reset there.
+        let at = |calls| calling_with(calls, usage(40_000, 10));
+        let mut script = vec![at(vec![echo("e1", "x")]), at(vec![yielding("y1", "one")])];
+        if early.is_some() {
+            script.push(at(vec![restate("r1", GOAL, "none", "none")]));
+        }
+        script.push(at(vec![yielding("y2", "two")]));
+        if early.is_some() {
+            script.push(at(vec![restate("r2", GOAL, "none", "none")]));
+        }
+        script.push(at(vec![yielding("y3", "three")]));
+        let mut model = HandBuilt::replies(script);
+        let ran = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(ran.outcome, LoopOutcome::TurnsDone, "{:?}", ran.faults);
+        let at: Vec<u32> = resets_of(&ran).iter().map(|r| r.turn).collect();
+        assert_eq!(at, turns);
+        if early.is_some() {
+            let report = String::from_utf8(get(&rig, &resets_of(&ran)[0].text)).unwrap();
+            assert!(report.contains("== current user turn 2"), "{report}");
+            assert!(report.contains("\"second\""), "{report}");
+        }
+        sound(&mut rig, &plan, &ran);
+    }
+}
+
+/// It needs a lean reset, a turn policy and a trigger below the policy's.
+#[test]
+fn a_turn_start_trigger_is_refused_where_it_means_nothing() {
+    let good = || {
+        let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["second"]);
+        p.policy.lean_reset = true;
+        p.policy.turn_start_reset = Some(300);
+        p
+    };
+    LoopPlan::new(good()).unwrap();
+    let (mut old, mut above, mut zero, mut alone, mut acting) =
+        (good(), good(), good(), good(), good());
+    old.policy.lean_reset = false;
+    above.policy.turn_start_reset = Some(500);
+    zero.policy.turn_start_reset = Some(0);
+    let one = with_reset(parts(), 500, 100, 2);
+    (alone.policy.turns, alone.tools) = (one.policy.turns, one.tools);
+    acting.policy.governed = true;
+    acting.policy.acting = Some(sha256(b"the past runs"));
+    for bad in [old, above, zero, alone, acting] {
+        let e = LoopPlan::new(bad).unwrap_err().to_string();
+        assert!(e.contains("where a user turn starts"), "{e}");
+    }
+}
+
 // ------------------------------------------------------------- H-TURN-6
 
 /// H-TURN-6 (the source): a port that answers an empty text, refuses, or

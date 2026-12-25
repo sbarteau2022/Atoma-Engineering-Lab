@@ -470,6 +470,9 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// Packet GOV-ACT: the tokens in context when the last reset dropped
     /// them, 0 before the first.
     reset_at: u64,
+    /// Packet GOV-ACT: the user turn the last request answered, so a turn
+    /// that starts another one is known.
+    turn_begun: u32,
     elapsed: u64,
     cancelled: bool,
     out_of_time: bool,
@@ -1064,6 +1067,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         idle: 0,
         last_context: None,
         reset_at: 0,
+        turn_begun: user_turn,
         elapsed: 0,
         cancelled: false,
         out_of_time: false,
@@ -1381,11 +1385,17 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
             }
             let chosen = self.trigger;
+            let starts = self.turn_begun != self.user_turn;
+            self.turn_begun = self.user_turn;
+            let past = |permille: u16| needed > window * u64::from(permille) / 1000;
+            let at_start = starts
+                && plan.parts().policy.turn_start_reset.is_some_and(past)
+                && self.reset_ready();
             let reset = match &plan.parts().policy.reset {
                 Some(policy)
-                    if needed
-                        > window * u64::from(chosen.unwrap_or(policy.trigger_permille)) / 1000
-                        && self.reset_allowed(context, needed > allowed) =>
+                    if at_start
+                        || past(chosen.unwrap_or(policy.trigger_permille))
+                            && self.reset_allowed(context, needed > allowed) =>
                 {
                     match self.reset(policy)? {
                         Ok(number) => Some(number),
@@ -1605,7 +1615,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         let grown = !self.plan.parts().policy.lean_reset
             || stopping
             || context >= self.reset_at.saturating_mul(2);
-        grown && self.readback.is_none() && self.restated_turn.is_none_or(|t| self.completed > t)
+        grown && self.reset_ready()
+    }
+
+    /// No readback is due, and a turn after the last matched one has
+    /// completed.
+    fn reset_ready(&self) -> bool {
+        self.readback.is_none() && self.restated_turn.is_none_or(|t| self.completed > t)
     }
 
     /// One reset (packet CTX-1b, R22 card section 13): the facts of the

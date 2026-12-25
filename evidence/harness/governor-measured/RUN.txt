@@ -4,5 +4,6 @@ Input: evidence/harness/governor-live/pilot-3.tar.xz. Command: scripts/bench/gov
 past-runs.txt  om-loop past-runs: the ten sessions, version 2 of the file: each with the trigger it ran under and how it ended.
 check.txt      om-loop past-runs --check: what was measured, each trigger's price, the choice; at three prices of a cached token.
 separate.txt   scripts/verify/governor_measured_check.py: the same prices from separate code, and one task left out at a time.
+Made again 2026-12-25 after a trigger nobody ran may no longer be the cheapest: those rows rise by a token, no choice moves.
 Costs are input tokens at the price of a new one, by the cache the paper rule assumes, not by the endpoint's own cache counts.
 By those the third pilot's ratio is 1.84 at a tenth (pilots.txt); by this cache it is 1.78.
