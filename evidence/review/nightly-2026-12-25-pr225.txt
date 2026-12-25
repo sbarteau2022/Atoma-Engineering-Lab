@@ -27,6 +27,8 @@ Repo checks: om-freeze verify (25 entries ok), check holes, boundary, doc,
 prov syn, claims, wiring, intake parity: all ok. check_readme.py: README OK.
 fold_log.py --check-pr origin/main: ok. gen_index.py --check: ok.
 New probe crate: cargo fmt --check ok, clippy --release -D warnings ok.
+check prov syn first refused the probe (no Provenance line in its head
+comment); the line was added and the check re-run: ok.
 
 Scoped CI run: none. GitHub refuses every job of this private repo since
 2026-12-25 02:57Z (billing: "recent account payments have failed or your

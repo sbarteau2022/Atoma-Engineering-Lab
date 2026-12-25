@@ -2,6 +2,9 @@
 //! phase 0, total weight 1.5, eps 1e-3, no leak, read at reversal (pi) and at
 //! the keys' phase (0). Reproduces evidence/d2-attention/linux-x86_64/
 //! accumulator_main_probe.txt (night review 2026-12-25 of PR 225).
+//!
+//! Provenance: written in this repository by the night review of 2026-12-25,
+//! from the probe's description in its output header and the card (part 2).
 use om_torus::kernel::Kernel;
 
 fn main() {
