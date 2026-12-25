@@ -72,6 +72,7 @@ const USAGE: &str =
        om-server auth-issue FILE --role viewer|operator|owner --name NAME
                  (--new-token OUT | --token IN)
        om-server auth-verify FILE [--principals FILE] [--head HEX | --without-head]
+                 [--served DIR]
        om-server relay-verify DIR
        om-server relay-load RECORD --engine reference|mlx --model DIR --run-dir DIR
                  --tokenizer-dir DIR [engine flags]
@@ -395,7 +396,11 @@ const USAGE: &str =
                   --without-head checks the frames alone, says so, and cannot
                   see that the end is missing. FILE.head lies beside the log, so
                   whoever can rewrite one can rewrite both: to rule that out,
-                  give the head the server printed.
+                  give the head the server printed. --served DIR holds the
+                  log to the run record in DIR too: every request it served
+                  names the decision that let it in, by number and digest, so
+                  a log cut or rewritten before the last of them is refused;
+                  prints how many requests of whom were served.
   relay-verify    check a relay record: every file against its digest in
                   relay.log, the chain, and relay.head. Prints the head.
   relay-report    what a relay record says about this server and the harness
@@ -758,6 +763,8 @@ enum Command {
         log: PathBuf,
         principals: Option<PathBuf>,
         head: Head,
+        /// The run record whose requests the log let in.
+        served: Option<PathBuf>,
     },
     /// `relay-verify`: check a relay record.
     RelayVerify {
@@ -1927,6 +1934,7 @@ fn parse_auth_issue(mut args: impl Iterator<Item = String>) -> Result<Command, S
 /// it may be a token.
 fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let (mut log, mut principals, mut head) = (None, None, Head::Beside);
+    let mut served = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--principals" => {
@@ -1942,6 +1950,10 @@ fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, 
                 head = Head::Given(parse_head(&v).map_err(|e| format!("--head: {e}"))?);
             }
             "--without-head" => head = Head::Unchecked,
+            "--served" => {
+                let v = args.next().ok_or("--served needs a run record's DIR")?;
+                served = Some(PathBuf::from(v));
+            }
             other if other.starts_with("--") => {
                 return Err(format!("auth-verify: unknown argument {}", flag_of(other)))
             }
@@ -1957,6 +1969,7 @@ fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, 
         log: log.ok_or("auth-verify needs FILE (a decision log)")?,
         principals,
         head,
+        served,
     })
 }
 
@@ -2088,20 +2101,29 @@ fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
 /// started with `--auth-log FILE/` writes `FILE` and `FILE.head`, and
 /// `auth-verify FILE/` looked for the head at `FILE/.head` and failed with
 /// "Not a directory".
-fn auth_verify(log: &Path, principals: Option<&Path>, head: Head) -> Result<String, String> {
+fn auth_verify(
+    log: &Path,
+    principals: Option<&Path>,
+    head: Head,
+    served: Option<&Path>,
+) -> Result<String, String> {
     let log = &plain_name(log);
     let given = principals.map(Principals::read).transpose();
     let given = given.map_err(|e| e.to_string())?;
-    let read = || std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"));
-    let says = |found: &Verified| verified_words(log, found, principals);
+    // Once, so that every check is of the same bytes.
+    let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
+    let says = |found: &Verified| -> Result<String, String> {
+        let served = served.map(|dir| served_words(dir, &bytes, given.as_ref()));
+        Ok(verified_words(log, found, principals) + &served.transpose()?.unwrap_or_default())
+    };
     let (head, from) = match head {
         Head::Given(h) => (h, "--head".to_string()),
         Head::Unchecked => {
-            let found = verify_frames(&read()?, given.as_ref()).map_err(|e| e.to_string())?;
+            let found = verify_frames(&bytes, given.as_ref()).map_err(|e| e.to_string())?;
             return Ok(format!(
                 "{}last digest: {}\nhead: not checked, so frames may be missing at the end\n\
                  PASS, FRAMES ONLY\n",
-                says(&found),
+                says(&found)?,
                 found.last
             ));
         }
@@ -2118,11 +2140,30 @@ fn auth_verify(log: &Path, principals: Option<&Path>, head: Head) -> Result<Stri
             (head, from)
         }
     };
-    let found = verify_log(&read()?, given.as_ref(), &head).map_err(|e| e.to_string())?;
+    let found = verify_log(&bytes, given.as_ref(), &head).map_err(|e| e.to_string())?;
     Ok(format!(
         "{}head: {head} (from {from})\nPASS\n",
-        says(&found)
+        says(&found)?
     ))
+}
+
+/// Whose requests the run in `dir` served, each held to the decision that let
+/// it in.
+fn served_words(dir: &Path, log: &[u8], given: Option<&Principals>) -> Result<String, String> {
+    let served = || {
+        let edge = om_server::edge_log::read_edge_log(dir)?;
+        om_server::edge_log::served_by(&edge, log, given)
+    };
+    let served = served().map_err(|e| format!("--served {}: {e}", dir.display()))?;
+    let all: u64 = served.by.iter().map(|(_, n)| n).sum();
+    let mut out = format!("requests served: {all}, of run record {}\n", served.record);
+    for (who, n) in &served.by {
+        match who {
+            None => out += &format!("  everyone: {n}\n"),
+            Some((role, name)) => out += &format!("  {} {name}: {n}\n", role.word()),
+        }
+    }
+    Ok(out)
 }
 
 /// What a log that verified says of itself: whose it is, who was let in where,
@@ -2684,9 +2725,10 @@ fn main() -> ExitCode {
         log,
         principals,
         head,
+        served,
     } = &command
     {
-        return match auth_verify(log, principals.as_deref(), *head) {
+        return match auth_verify(log, principals.as_deref(), *head, served.as_deref()) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS
@@ -4844,7 +4886,8 @@ mod tests {
             Ok(Command::AuthVerify {
                 log: "/a.log".into(),
                 principals: None,
-                head: Head::Beside
+                head: Head::Beside,
+                served: None
             })
         );
         let head = "ab".repeat(32);
@@ -4860,7 +4903,8 @@ mod tests {
             Ok(Command::AuthVerify {
                 log: "/a.log".into(),
                 principals: Some("/who".into()),
-                head: Head::Given(Digest32([0xab; 32]))
+                head: Head::Given(Digest32([0xab; 32])),
+                served: None
             })
         );
         for (args, words) in [
@@ -4870,6 +4914,7 @@ mod tests {
             (&["auth-verify", "/a", "--head"], "--head needs 64"),
             (&["auth-verify", "/a", "--head", "abc"], "--head: "),
             (&["auth-verify", "/a", "--principals"], "needs a file"),
+            (&["auth-verify", "/a", "--served"], "--served needs"),
         ] {
             let e = parse(args).unwrap_err();
             assert!(e.contains(words), "{args:?}: {e}");

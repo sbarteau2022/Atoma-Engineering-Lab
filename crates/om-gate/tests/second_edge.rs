@@ -88,7 +88,9 @@ fn handler(asked: Admitted<App, &str>) -> String {
         let short = &hex(&p.credential().digest().0)[..8];
         format!("{} {} {short}", p.role().word(), p.name())
     });
-    let seq = asked.seq().map_or("unwritten".into(), |n| n.to_string());
+    let seq = asked
+        .decision()
+        .map_or("unwritten".into(), |(n, _)| n.to_string());
     format!("{} for {by}, frame {seq}", asked.into_request())
 }
 
