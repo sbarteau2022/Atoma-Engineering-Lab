@@ -484,3 +484,52 @@ fn a_disk_that_shrinks_to_a_tenth_in_mid_run_changes_no_token_and_replays() {
         verify_run(&cut.record.dir, cut.record.digest, &f.spec, None).unwrap();
     }
 }
+
+/// Packet MEM-2, prediction B5, on a real small disk. Not part of the suite,
+/// since it needs one: `mount -t tmpfs -o size=2m tmpfs DIR`, then
+/// `OM_SMALL_DISK=DIR cargo test -p om-drive --test restore_points -- --ignored`.
+/// Told that there is always room, which is what the store assumed before the
+/// budget, the run stops on a full disk; measuring it, it goes on.
+#[test]
+#[ignore = "needs a small file system in OM_SMALL_DISK"]
+fn a_full_disk_stops_a_run_without_a_budget_and_not_one_with() {
+    let disk = std::path::PathBuf::from(std::env::var("OM_SMALL_DISK").unwrap());
+    let f = Fixture::new(true);
+    let run = |measured: bool| {
+        let points = disk.join(if measured { "with" } else { "without" });
+        let cfg = pressure_cfg(&f, 1, true, Pressure::Pages);
+        let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+        d.attach_restore_points(&points).unwrap();
+        if !measured {
+            d.set_disk_room(Box::new(|_| Ok(1 << 40)));
+        }
+        let (mut stopped, mut served) = (None, 0);
+        'all: for id in 1..=6000u64 {
+            let p: Vec<u32> = (0..17u64)
+                .map(|i| 1 + ((id * 31 + i * i * (id % 13 + 1) + id / 7) % 200) as u32)
+                .collect();
+            d.submit(request(id, p, 6)).unwrap();
+            while !d.core().is_idle() {
+                if let Err(e) = d.step() {
+                    stopped = Some(e.to_string());
+                    break 'all;
+                }
+            }
+            served = id;
+        }
+        let store = d.restore_stats().unwrap();
+        println!(
+            "MEM-2 B5 measured={measured}: served {served}, peak {} bytes, dropped {}, stopped: {stopped:?}",
+            store.peak_bytes, store.dropped
+        );
+        drop(d);
+        std::fs::remove_dir_all(&points).unwrap();
+        (served, stopped)
+    };
+    let (served, stopped) = run(false);
+    assert!(
+        stopped.is_some() && served < 6000,
+        "the disk was not small enough"
+    );
+    assert_eq!(run(true), (6000, None));
+}

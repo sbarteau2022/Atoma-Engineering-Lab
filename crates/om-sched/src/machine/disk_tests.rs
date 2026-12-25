@@ -1,9 +1,8 @@
-//! Packet MEM-2: which files leave the disk first, and what that costs in
-//! prefix hits, on sessions that share a long start.
+//! Packet MEM-2: a budget on the disk, on sessions that share a long start.
 //!
 //! Provenance: written in this repository for packet MEM-2, 2026-12-25. The
 //! engine is the scripted one of `support.rs`; the sessions are made here
-//! from a seed, so the counts say how the two rules compare on this shape of
+//! from a seed, so the counts speak of this shape of
 //! work and nothing about a machine.
 
 use super::support::*;
@@ -22,23 +21,15 @@ struct Seen {
     ids: u64,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Rule {
-    NoBudget,
-    Cost(u64),
-    Oldest(u64),
-}
-
 /// `agents` conversations over three long starts. Each turn one of them, the
 /// earlier ones more often, asks again with everything said so far and some
 /// new tokens; a conversation that is long enough begins anew.
-fn agents(seed: u64, index: PrefixIndex, page: u64, snap: u64, rule: Rule) -> Seen {
+fn agents(seed: u64, index: PrefixIndex, page: u64, snap: u64, budget: Option<u64>) -> Seen {
     let mut k = cfg(true, true);
     (k.page_count, k.snapshot_count, k.max_running) = (40, 24, 2);
     (k.spill_snapshots, k.prefix_index) = (true, index);
     let mut s = session(k);
-    if let Rule::Cost(b) | Rule::Oldest(b) = rule {
-        s.core.disk.oldest_first = rule == Rule::Oldest(b);
+    if let Some(b) = budget {
         s.disk_budget(b, page, snap).unwrap();
     }
     let mut state = seed;
@@ -108,56 +99,78 @@ fn agents(seed: u64, index: PrefixIndex, page: u64, snap: u64, rule: Rule) -> Se
     seen
 }
 
-/// The four arms of one seed: no budget, room for all, and a share of what
-/// that wrote at its peak under each rule. The answers are the same in all.
-fn arms(seed: u64, index: PrefixIndex, snap: u64, share: u64) -> [Seen; 4] {
-    let p = agents(seed, index, 1, snap, Rule::NoBudget);
-    let a = agents(seed, index, 1, snap, Rule::Cost(u64::MAX));
-    let c = agents(seed, index, 1, snap, Rule::Cost(a.peak / share));
-    let o = agents(seed, index, 1, snap, Rule::Oldest(a.peak / share));
-    for x in [&a, &c, &o] {
-        let differ = p.tokens.iter().zip(&x.tokens).position(|(a, b)| a != b);
-        assert_eq!(
-            (differ, p.tokens.len()),
-            (None, x.tokens.len()),
-            "seed {seed}: {:?}",
-            differ.map(|i| (&p.tokens[i], &x.tokens[i]))
+/// A budget changes no answer; with room for everything it costs no hit, on
+/// the typed index it saves some (the index keeps the nodes that list a page
+/// and forgets the others, where it kept the last used whatever they list),
+/// and at a sixteenth of the room the folder stays inside it.
+#[test]
+fn a_budget_changes_no_answer_and_with_room_costs_no_hit() {
+    for index in [PrefixIndex::Pages, PrefixIndex::Dag] {
+        let (mut none, mut room, mut tight) = (0, 0, 0);
+        for seed in 0..3 {
+            let p = agents(seed, index, 1, 10, None);
+            let a = agents(seed, index, 1, 10, Some(u64::MAX));
+            let t = agents(seed, index, 1, 10, Some(a.peak / 16));
+            assert!(p.tokens.iter().all(|t| t.1.len() == 3), "a request was cut");
+            assert!(p.tokens == a.tokens && p.tokens == t.tokens, "seed {seed}");
+            assert!(t.peak <= a.peak / 16);
+            assert!(t.ids <= a.ids);
+            none += p.hits;
+            room += a.hits;
+            tight += t.hits;
+        }
+        println!(
+            "MEM-2 {index:?}: hits without a budget {none}, with room {room}, a sixteenth {tight}"
         );
-        assert!(x.tokens.iter().all(|t| t.1.len() == 3), "a request was cut");
+        assert!(room >= none, "{index:?}: {room} against {none}");
+        assert!(tight < room && tight > 0);
     }
-    assert!(c.peak <= a.peak / share && o.peak <= a.peak / share);
-    [p, a, c, o]
 }
 
-/// Prediction B3. Printed for the record; judged over the seeds together.
+/// The budget is refused by name, with its three numbers, when it cannot be
+/// kept: a run that spills nothing, a size of zero, other sizes than the
+/// first time, or files already on disk that were never counted.
 #[test]
-fn dropping_by_cost_for_each_byte_keeps_more_hits_than_dropping_the_oldest() {
-    let seeds: u64 = std::env::var("SEEDS").map_or(3, |s| s.parse().unwrap());
-    for index in [PrefixIndex::Pages, PrefixIndex::Dag] {
-        for (snap, share) in [(1, 4), (10, 4), (100, 4), (10, 16)] {
-            let all: Vec<[Seen; 4]> = std::thread::scope(|t| {
-                let runs: Vec<_> = (0..seeds)
-                    .map(|seed| t.spawn(move || arms(seed, index, snap, share)))
-                    .collect();
-                runs.into_iter().map(|r| r.join().unwrap()).collect()
-            });
-            let sum = |i: usize, f: fn(&Seen) -> u64| all.iter().map(|x| f(&x[i])).sum::<u64>();
-            let wins = all.iter().filter(|x| x[2].hits > x[3].hits).count();
-            let ids = |i: usize| all.iter().map(|x| x[i].ids).max().unwrap();
-            println!(
-                "MEM-2 B3 {index:?} snapshot={snap} 1/{share}: hit tokens no budget {}, room for all {}, \
-                 by cost {}, oldest first {}; written {} against {}; by cost ahead on {wins} of {seeds}; \
-                 most ids in the index {} {} {}",
-                sum(0, |s| s.hits),
-                sum(1, |s| s.hits),
-                sum(2, |s| s.hits),
-                sum(3, |s| s.hits),
-                sum(2, |s| s.written),
-                sum(3, |s| s.written),
-                ids(0),
-                ids(1),
-                ids(2),
-            );
+fn a_budget_that_cannot_be_kept_is_refused_by_name() {
+    let open = |spill: bool| {
+        let mut k = cfg(true, true);
+        k.spill_snapshots = spill;
+        session(k)
+    };
+    let kind = |r: Result<(), Refusal>| {
+        let r = r.unwrap_err();
+        assert_eq!(r.kind, RefusalKind::DiskBudget);
+        r.detail
+    };
+    assert_eq!(kind(open(false).disk_budget(9, 1, 2)), [9, 1, 2]);
+    let mut s = open(true);
+    assert_eq!(kind(s.disk_budget(9, 0, 2)), [9, 0, 2]);
+    assert_eq!(kind(s.disk_budget(9, 1, 0)), [9, 1, 0]);
+    s.disk_budget(9, 1, 2).unwrap();
+    s.disk_budget(0, 1, 2).unwrap();
+    assert_eq!(kind(s.disk_budget(9, 1, 3)), [9, 1, 3]);
+
+    let mut k = cfg(true, true);
+    (k.page_count, k.snapshot_count, k.max_running) = (40, 4, 1);
+    k.spill_snapshots = true;
+    let mut late = session(k);
+    let mut id = 0;
+    while late.core.stats().spilled_snapshots == 0 {
+        id += 1;
+        assert!(id < 50, "nothing was ever spilled");
+        let prompt = (0..20).map(|i| 1 + (id as u32 * 21 + i) % 250).collect();
+        late.submit(req(id, prompt, 1)).unwrap();
+        while let Some(p) = late.next_step().unwrap() {
+            for a in late.take_io() {
+                match a {
+                    IoAction::SpillSnapshot { hash, .. } => late.spilled(hash).unwrap(),
+                    IoAction::SpillPage { hash, .. } => late.page_spilled(hash).unwrap(),
+                    _ => {}
+                }
+            }
+            late.complete_step(result_of(&p, &scripted_answers(&p)))
+                .unwrap();
         }
     }
+    assert_eq!(kind(late.disk_budget(9, 1, 2)), [9, 1, 2]);
 }

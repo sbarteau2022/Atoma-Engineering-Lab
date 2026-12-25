@@ -4,30 +4,19 @@
 //! The driver says how many bytes the folder may hold
 //! ([`InputEvent::DiskBudget`](crate::InputEvent::DiskBudget)), once before
 //! the first spill and again whenever the disk changes. Over the budget the
-//! core drops the checkpoint with the lowest priority, and with it every page
-//! file no other checkpoint on disk needs, until it is under. The priority is
-//! GreedyDual-Size's (Cao and Irani, 1997): `clock + cost / size`, where the
-//! cost is the tokens to compute again without the checkpoint, the size is
-//! the bytes its going would free, and the clock is the priority of the last
-//! one dropped, so an entry nobody asks for ages without a time constant. It
-//! is worked out when the checkpoint reaches the disk and each time a request
-//! resumes from it, in whole numbers.
+//! core drops the checkpoint that reached the disk or was last resumed from
+//! the longest ago, and with it every page file nothing else needs, until it
+//! is under. Dropping by cost for each byte (GreedyDual-Size) was built and
+//! measured first and lost at the budget fixed beforehand
+//! (`evidence/memory-audit/mem2-b3.txt`), so it is not here.
 //!
 //! A run without a budget keeps every file, and decides and records exactly
 //! what it did before this packet.
 //!
-//! Provenance: written in this repository for packet MEM-2, 2026-12-25; the
-//! rule from Cao and Irani, "Cost-Aware WWW Proxy Caching Algorithms" (1997).
+//! Provenance: written in this repository for packet MEM-2, 2026-12-25.
 
 use super::*;
 use crate::types::DiskFile;
-
-/// One token over one byte. A checkpoint of a gigabyte that saves one token
-/// still counts for something.
-const UNIT: u128 = 1 << 40;
-
-/// Priority, then the order of arrival, then the hash: no two are equal.
-type Rank = (u128, u64, BlockHash);
 
 #[derive(Clone, Copy)]
 struct Limit {
@@ -40,21 +29,10 @@ struct Limit {
 #[derive(Default)]
 pub(super) struct DiskBudget {
     limit: Option<Limit>,
-    clock: u128,
-    arrivals: u64,
-    ranks: BTreeSet<Rank>,
-    rank_of: BTreeMap<BlockHash, Rank>,
-    /// The rule this one is measured against: the longest unused goes first.
-    #[cfg(test)]
-    pub(super) oldest_first: bool,
-}
-
-impl DiskBudget {
-    fn unrank(&mut self, h: &BlockHash) -> Option<Rank> {
-        let r = self.rank_of.remove(h)?;
-        self.ranks.remove(&r);
-        Some(r)
-    }
+    uses: u64,
+    /// Checkpoints on disk by their last use, and the last use of each.
+    by_use: BTreeMap<u64, BlockHash>,
+    used: BTreeMap<BlockHash, u64>,
 }
 
 impl SchedulerCore {
@@ -110,88 +88,29 @@ impl SchedulerCore {
     pub(super) fn fit_disk(&mut self) {
         let Some(l) = self.disk.limit else { return };
         while self.disk_bytes() > l.bytes {
-            if let Some(rank) = self.disk.ranks.first().copied() {
-                self.disk.clock = rank.0;
-                self.drop_disk_snapshot(&rank.2);
+            if let Some(h) = self.disk.by_use.values().next().copied() {
+                self.drop_disk_snapshot(&h);
                 continue;
             }
             // Only pages that cached blocks need are left.
             let Some(h) = self.spilled_pages.keys().next().copied() else {
                 return;
             };
-            self.drop_page(h);
+            let parent = self.drop_page(h);
+            self.drop_unneeded_pages(parent);
         }
     }
 
     /// A checkpoint reached the disk, or a request resumed from it.
-    pub(super) fn rank_on_disk(&mut self, h: &BlockHash) {
-        let Some(l) = self.disk.limit else { return };
-        if !self.spilled.contains(h) {
+    pub(super) fn used_on_disk(&mut self, h: &BlockHash) {
+        if self.disk.limit.is_none() || !self.spilled.contains(h) {
             return;
         }
-        let at = match self.disk.unrank(h) {
-            Some(r) => r.1,
-            None => {
-                self.disk.arrivals += 1;
-                self.disk.arrivals
-            }
-        };
-        // Up the chain to the next checkpoint: those tokens are computed
-        // again without this one, and the page files met before another
-        // checkpoint needs them go with it.
-        let (mut blocks, mut alone, mut freed) = (0u64, true, l.snapshot_bytes);
-        let (mut next, mut below) = (Some(*h), 0);
-        while let Some(b) = next {
-            if b != *h && (self.has_checkpoint(&b, true) || self.spill_pending.contains_key(&b)) {
-                break;
-            }
-            // `below` is the child this walk came from, if its page is on
-            // disk; any other child on disk keeps the page.
-            alone &= self.spilled_children.get(&b).copied().unwrap_or(0) == below
-                && !self.cached_children.contains_key(&b);
-            blocks += 1;
-            let on_disk = self.on_disk(&b).is_some();
-            if alone && on_disk {
-                freed = freed.saturating_add(l.page_bytes);
-            }
-            below = u32::from(on_disk);
-            next = match (self.blocks_info.get(&b), self.on_disk(&b)) {
-                (Some(i), _) => i.parent,
-                (None, Some(d)) => d.parent,
-                // The chain is broken here (a sequence cached this block's
-                // child from a copy of its own after the block was evicted).
-                // No request can resume from `h` as things are: first out.
-                (None, None) => {
-                    blocks = 0;
-                    None
-                }
-            };
+        self.disk.uses += 1;
+        if let Some(old) = self.disk.used.insert(*h, self.disk.uses) {
+            self.disk.by_use.remove(&old);
         }
-        #[cfg(test)]
-        if self.disk.oldest_first {
-            self.disk.arrivals += 1;
-            let rank = (0, self.disk.arrivals, *h);
-            self.disk.ranks.insert(rank);
-            self.disk.rank_of.insert(*h, rank);
-            return;
-        }
-        let tokens = u128::from(blocks) * u128::from(self.cfg.page_tokens);
-        let rank = (
-            self.disk
-                .clock
-                .saturating_add(tokens * UNIT / u128::from(freed)),
-            at,
-            *h,
-        );
-        self.disk.ranks.insert(rank);
-        self.disk.rank_of.insert(*h, rank);
-    }
-
-    /// The page of `h` on disk or on its way there.
-    fn on_disk(&self, h: &BlockHash) -> Option<&SpilledBlock> {
-        self.spilled_pages
-            .get(h)
-            .or_else(|| self.page_spill_pending.get(h))
+        self.disk.by_use.insert(self.disk.uses, *h);
     }
 
     /// The checkpoint file of `h` goes, and the page files only it needed.
@@ -199,7 +118,9 @@ impl SchedulerCore {
         if self.disk.limit.is_none() || !self.spilled.remove(h) {
             return;
         }
-        self.disk.unrank(h);
+        if let Some(at) = self.disk.used.remove(h) {
+            self.disk.by_use.remove(&at);
+        }
         self.drop_file(*h, DiskFile::Snapshot);
         self.drop_unneeded_pages(Some(*h));
     }
@@ -273,7 +194,7 @@ impl SchedulerCore {
         self.disk.limit.is_some()
     }
 
-    /// Every page file is needed, every checkpoint on disk is ranked, the
+    /// Every page file is needed, every checkpoint on disk has its place in the order, the
     /// counts of children are the children's, and nothing but what is in flight is over the budget.
     #[cfg(test)]
     pub(super) fn check_disk(&self) {
@@ -303,11 +224,13 @@ impl SchedulerCore {
                 "a page file nothing needs"
             );
         }
-        for h in &self.spilled {
-            assert!(self.disk.rank_of.contains_key(h), "an unranked checkpoint");
-        }
-        assert_eq!(self.disk.rank_of.len(), self.spilled.len());
-        assert_eq!(self.disk.ranks.len(), self.spilled.len());
+        let order: BTreeMap<BlockHash, u64> =
+            self.disk.by_use.iter().map(|(at, h)| (*h, *at)).collect();
+        assert_eq!(order, self.disk.used, "one place in the order each");
+        assert!(
+            order.keys().eq(self.spilled.iter()),
+            "the order is the disk's"
+        );
         assert!(
             self.disk_bytes() <= l.bytes
                 || (self.spilled.is_empty() && self.spilled_pages.is_empty()),

@@ -611,6 +611,97 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Packet MEM-2. A dropped file leaves the folder, the index and the
+    /// count, once; its neighbour of the other kind stays; the same block may
+    /// be written again; a file the store did not write is never touched.
+    #[test]
+    fn a_dropped_file_leaves_the_folder_the_index_and_the_count() {
+        let dir = tmp();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        s.spill(&[3; 32], &[7; 512]).unwrap();
+        s.spill_page(&[3; 32], &[8; 100]).unwrap();
+        s.settled();
+        assert_eq!(s.held_bytes(), 612);
+        s.remove(Kind::Snapshot, &[3; 32]).unwrap();
+        s.settled();
+        assert_eq!(s.held_bytes(), 100);
+        assert_eq!(
+            (s.stats.dropped, s.stats.dropped_bytes, s.stats.peak_bytes),
+            (1, 512, 612)
+        );
+        assert!(!dir.join(format!("{}.snap", hex(&[3; 32]))).exists());
+        assert!(s.rows().unwrap().is_empty());
+        assert_eq!(s.restore_page(&[3; 32], 100).unwrap(), [8; 100]);
+        let e = s.restore(&[3; 32], 512).unwrap_err().to_string();
+        assert!(e.contains("no restore point was written"), "{e}");
+        let stranger = dir.join(format!("{}.snap", hex(&[4; 32])));
+        std::fs::write(&stranger, b"not ours").unwrap();
+        for h in [[3; 32], [4; 32]] {
+            let e = s.remove(Kind::Snapshot, &h).unwrap_err().to_string();
+            assert!(e.contains("no restore point was written"), "{e}");
+        }
+        assert!(stranger.exists());
+        s.spill(&[3; 32], &[9; 256]).unwrap();
+        s.spill(&[3; 32], &[9; 128]).unwrap();
+        assert_eq!(s.held_bytes(), 228, "a file written over counts once");
+        std::fs::remove_file(dir.join(format!("{}.snap", hex(&[3; 32])))).unwrap();
+        let e = s.remove(Kind::Snapshot, &[3; 32]).unwrap_err().to_string();
+        assert!(e.contains("cannot remove a restore point"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_folder_may_hold_half_of_what_it_and_the_free_space_make() {
+        assert_eq!(half_of_the_room(0, 1000, 1), 500);
+        assert_eq!(
+            half_of_the_room(500, 500, 1),
+            500,
+            "at the balance it stays"
+        );
+        assert_eq!(
+            half_of_the_room(500, 100, 1),
+            300,
+            "another program filled the disk"
+        );
+        assert_eq!(half_of_the_room(0, 1000, 64), 448);
+        assert_eq!(half_of_the_room(0, 60, 64), 0);
+        assert_eq!(half_of_the_room(u64::MAX, 9, 0), u64::MAX / 2);
+        let e = free_bytes(Path::new("/no/such/folder"))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("cannot read how much room"), "{e}");
+    }
+
+    #[test]
+    fn the_times_come_back_in_order() {
+        let dir = tmp();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        let t = [
+            (Kind::Page, true, 5),
+            (Kind::Snapshot, false, u64::MAX),
+            (Kind::Page, false, 0),
+        ]
+        .map(|(kind, spill, nanos)| IoTime { kind, spill, nanos });
+        for x in t {
+            s.note_time(x).unwrap();
+        }
+        let back: Vec<_> = s
+            .times()
+            .unwrap()
+            .iter()
+            .map(|x| (x.kind, x.spill, x.nanos))
+            .collect();
+        assert_eq!(
+            back,
+            [
+                (Kind::Page, true, 5),
+                (Kind::Snapshot, false, i64::MAX as u64),
+                (Kind::Page, false, 0)
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_changed_short_or_unknown_restore_point_is_refused_by_name() {
         let dir = tmp();

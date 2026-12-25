@@ -2294,7 +2294,7 @@ impl SchedulerCore {
         }
         if let Some(h) = hashes.last() {
             // Packet MEM-2: a request resumed from it, so its file stays longer.
-            self.rank_on_disk(h);
+            self.used_on_disk(h);
         }
         self.stats.admitted += 1;
         self.stats.prefix_hit_tokens += u64::from(hit_tokens);
@@ -3820,7 +3820,7 @@ impl SchedulerCore {
         self.spilled.insert(hash);
         self.stats.spilled_snapshots += 1;
         self.pending.push(Decision::SnapshotSpilled { hash });
-        self.rank_on_disk(&hash);
+        self.used_on_disk(&hash);
         Ok(Output::Spilled)
     }
 
