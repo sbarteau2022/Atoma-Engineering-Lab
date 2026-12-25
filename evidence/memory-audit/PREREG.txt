@@ -1,0 +1,34 @@
+Memory audit: predictions about our own code, written before any of it was measured (2026-12-25).
+Provenance: written in this repository, on the owner's ask of 2026-12-25 15:49Z, starting from finding AIN-11
+(evidence/crate-audit/om-intel/). "Lossless" here means every byte read back is the byte written.
+Machine: 4-core cloud processor, MLX's CPU backend, Qwen3.5-0.8B 8-bit, the engine's own page and state bytes, prompt
+text of evidence/m1/mlx3/held-out. Nothing here says anything about Metal or CUDA speed.
+
+Known before the measurements, so not predictions: page of 64 tokens 786,432 bytes and one recurrent state 20,201,472
+under library, pinned and exact math; 1,579,008 and 39,077,208 under fixed (AIN-11). GAAC (arXiv 2610.38210) reports
+1.405 to 1.407 times on bf16 K/V of five models of 4B and larger; WEAVE (arXiv 2611.36893) reports 4.26 times on
+recurrent states of a Qwen3.5 model, but with loss.
+
+M1  bf16 K/V pages. Exponents coded in groups of eight against a base per channel, 3 bits, 4 bits or raw, bases
+    chosen on one text and used on another: at least 1.35 times smaller. Stated at 75%. Dropped below 1.35.
+M2  float32 recurrent state. No lossless code tried (exponent groups as in M1; byte planes and xz) reaches 1.25 times:
+    the low bits of a running sum are noise. Stated at 70%. Dropped if any reaches 1.25.
+M3  WEAVE's gain does not carry over to lossless. The state coded as the difference (XOR, and integer difference of the
+    ordered bit patterns) from the state 64 tokens earlier is less than 10% smaller than the same state coded alone by
+    the same code. Stated at 75%. Dropped at 10% or more.
+M4  Fixed-point K/V pages (int32 blocks with one exponent a row) code to at most 0.80 of their size by dropping each
+    group's unused top bits, and stay larger than the plain bf16 page. Stated at 70%. Dropped if either part fails.
+M5  Rebuild instead of store. Under fixed-point math a state rebuilt from an earlier state and the tokens between is
+    the same to the last byte, so a checkpoint in between costs 4 bytes a token and no state. Stated at 90%. Dropped
+    on one differing byte. Also tried under library math, with the same chunks as the first run and with other
+    chunks; expected: the same bytes with the same chunks, other bytes with other chunks. Stated at 65%.
+M6  Reserved against used. Every running request reserves the pages of its longest allowed context. On the prompt
+    sizes of the 486 recorded harness sessions, with a limit of 8,192 tokens and the ratio of bytes to tokens of our
+    own tokenizer, less than half of the page bytes reserved for a turn hold a token, at the median turn that fits.
+    Stated at 65%. Dropped at half or more.
+M7  What the plan does not count. Stores that grow with use and have no byte limit in the code: at least three.
+    Stated at 85%. Dropped at two or fewer.
+
+What each decides. M1 holds: a coded page format is worth a packet, and the space goes to more sequences first.
+M2 and M3 hold: no coded state; keep fewer states and rebuild (M5). M4 decides whether fixed-point serving can cost
+less than twice the memory without a change of its math. M6 holds: pages are to be promised by need and not by limit.
