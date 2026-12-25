@@ -63,6 +63,15 @@ AIN-8  Three points (the trial load 1,64,8 and the two of A1) fit this line exac
        stated reserve is refused where it is below what the line asks. If it is dropped, the fixed number stays the
        operator's statement, and the text says what was measured. Whatever comes out holds for the CPU backend only.
 
+       Amended 2026-12-25 while the load of 8 sequences was still running, unread: the line is this machine's, and the
+       server serves on Metal alone, so its three numbers must not size a plan there. Whether it holds or not, what is
+       built is the measurement itself: a running server states the working memory it has really needed (peak active
+       bytes + kept buffers, less weights, pools and the states the plan counts) beside the reserve it planned with, and
+       says so by name, once, when the need passes the reserve.
+       Must show: the figures of loads (a) and (b) recomputed by the server's own function from the recorded counters
+       (221 and 143 MiB); a need one byte above the reserve is reported, one at it is not; no reply changes.
+       Dropped if reading the counters costs more than 1% of a step.
+
 AIN-9  The plan's weights are every tensor in the files, also the towers the executor leaves unread (201,185,792 of
        1,001,071,296 bytes for Qwen3.5-0.8B).
        Fix: count the tensors the executor reads, by the same prefixes the start already names as ignored.
