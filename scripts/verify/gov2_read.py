@@ -58,7 +58,8 @@ PLAN = re.compile(r"^(s\d+) task (\d+) repeat (\d+) arm ([KAET])$")
 STOPPED = re.compile(r"^outcome: ModelFailed\((RateLimited|ServerError|Connection|TimedOut|Auth)\)$", re.M)
 ACTED = re.compile(r"^governor: acted, reset_trigger_permille=(\d+) \(the plan's: 800\), "
                    r"priced again from past-runs\.txt, receipt=([0-9a-f]{64})$", re.M)
-RESET = re.compile(r"^reset: number=\d+ turn=\d+ report_bytes=(\d+) ", re.M)
+RESET = re.compile(r"^reset: number=\d+ turn=(\d+) report_bytes=(\d+) ", re.M)
+RESET_FAULT = re.compile(r"^fault: turn=(\d+) site=Reset \{ number: \d+ \} text=", re.M)
 
 
 class Refused(Exception):
@@ -87,6 +88,11 @@ def replies(rec):
     return out
 
 
+def skipped(loop, made):
+    """Resets that came due and were not made: a reset's fault in a turn that has no reset."""
+    return len(set(RESET_FAULT.findall(loop)) - {turn for turn, _ in made})
+
+
 def read_session(d):
     """One session's record, or None for one that is not counted."""
     if not os.path.exists(os.path.join(d, "RUN.txt")):
@@ -103,12 +109,14 @@ def read_session(d):
     acted = ACTED.search(loop)
     with open(os.path.join(d, "focus.txt"), encoding="utf-8") as fh:
         crates = len({line.split()[1] for line in fh if line.strip()})
+    made = RESET.findall(loop)
     s = {
         "accepted": outcome in ("Finished", "TurnsDone") and replays and passed == 4 * crates and failed == 0,
         "outcome": outcome,
         "replays": replays,
         "resets": number(r"^resets: (\d+)$", loop, "resets line"),
-        "reports": [int(b) for b in RESET.findall(loop)],
+        "reports": [int(b) for _, b in made],
+        "skipped": skipped(loop, made),
         "turns": number(r"^turns: (\d+)$", loop, "turns line"),
         "trigger": int(acted[1]) if acted else None,
         "sent": number(r"^http_exchanges: (\d+)$", loop, "http_exchanges line"),
@@ -277,11 +285,12 @@ def report(kind, tasks):
     for x in "KA":
         ss = arm[x]
         reports = [b for s in ss for b in s["reports"]]
+        late = f"skipped {sum(s['skipped'] for s in ss)} " if kind == "turns" else ""
         length = f"{sum(reports) // len(reports)} mean {max(reports)} longest" if reports else "none"
         print(f"arm {x}: sessions {len(ss)} accepted {sum(s['accepted'] for s in ss)} "
               f"(calling finish {sum(s['accepted'] and s['outcome'] == 'Finished' for s in ss)}) "
               f"resetting {sum(s['resets'] > 0 for s in ss)} resets {sum(s['resets'] for s in ss)} "
-              f"turns {sum(s['turns'] for s in ss)} repeated reads {sum(s['rereads'] for s in ss)} "
+              f"{late}turns {sum(s['turns'] for s in ss)} repeated reads {sum(s['rereads'] for s in ss)} "
               f"calls outside the loop {sum(s['outside'] for s in ss)} "
               f"new {sum(s['new'] for s in ss)} cached {sum(s['cached'] for s in ss)} "
               f"seconds {sum(s['seconds'] for s in ss)} report bytes {length}")

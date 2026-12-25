@@ -65,7 +65,9 @@
 //! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
 //! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
 //! spill. Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
-//! driver gives a disk budget writes them. `decode(encode(x)) == x` and
+//! driver gives a disk budget writes them. The tag before the checkpoint
+//! stride reads 0x03 where no state is kept at a prompt's exact end (packet
+//! MEM-6); 0x02, the only one older records hold, keeps one. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!
@@ -547,7 +549,8 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     match c.checkpoint_stride {
         None => w.u8(0x01),
         Some(s) => {
-            w.u8(0x02);
+            // Packet MEM-6: 0x02 is a run that also kept prompt-end states.
+            w.u8(if c.prompt_end_states { 0x02 } else { 0x03 });
             w.u32(s);
         }
     }
@@ -1306,6 +1309,13 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         0x03 => (false, true),
         tag => return Err(r.unknown_tag("persistence", at, tag)),
     };
+    let at = r.at();
+    let (checkpoint_stride, prompt_end_states) = match r.u8("checkpoint_stride")? {
+        0x01 => (None, false),
+        0x02 => (Some(r.u32("checkpoint_stride")?), true),
+        0x03 => (Some(r.u32("checkpoint_stride")?), false),
+        tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
+    };
     Ok(SchedulerConfig {
         page_tokens,
         page_count,
@@ -1321,14 +1331,8 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         max_waiting,
         persist,
         spill_snapshots,
-        checkpoint_stride: {
-            let at = r.at();
-            match r.u8("checkpoint_stride")? {
-                0x01 => None,
-                0x02 => Some(r.u32("checkpoint_stride")?),
-                tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
-            }
-        },
+        checkpoint_stride,
+        prompt_end_states,
         prefix_index: {
             let at = r.at();
             let raw = r.u8("prefix_index")?;

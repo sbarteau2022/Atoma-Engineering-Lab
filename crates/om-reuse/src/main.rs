@@ -58,7 +58,7 @@ fn die(e: OmError) -> ! {
 const USAGE: &str = "usage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...
        om-reuse mem1 --corpus FILE [options, see sim.rs]
        om-reuse mem4 --corpus FILE
-       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N]
+       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N] [--disk]
        om-reuse mem2 LOAD [--arms [--diag]]
        om-reuse mem2x LOAD [--arms]
        om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]

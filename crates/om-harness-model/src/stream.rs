@@ -29,7 +29,8 @@
 //!
 //! # A piece
 //!
-//! One event that brings content, reasoning text, or a part of a call. An
+//! One event that brings content, reasoning text (`reasoning_content`, the
+//! member the reply keeps), or a part of a call. An
 //! event with the role alone, the finish reason or the counts is none. An
 //! endpoint may put several tokens in one piece, so gaps between pieces are
 //! gaps between pieces, and not a time for each token.
@@ -130,8 +131,10 @@ fn has_text(node: &Node, member: &str) -> bool {
 }
 
 fn is_piece(delta: &Node) -> bool {
-    // `reasoning` is the name newer servers give `reasoning_content`.
-    ["content", "reasoning_content", "reasoning"]
+    // The members `assemble` joins and the one reader reads, and no others: a
+    // delta whose text no reply would keep (`reasoning`, which some servers
+    // send for `reasoning_content`) is no piece of the reply.
+    ["content", "reasoning_content"]
         .iter()
         .any(|m| has_text(delta, m))
         || delta
@@ -473,6 +476,28 @@ mod tests {
         assert_eq!(ends.len(), 5);
         assert!(ends.windows(2).all(|w| w[0] < w[1]));
         assert_eq!(body[..ends[0]].iter().filter(|b| **b == b'\n').count(), 3);
+    }
+
+    #[test]
+    fn a_piece_is_only_what_the_reply_keeps() {
+        // `delta.reasoning` is not joined into the reply, so it is no piece.
+        let body = sse(&[
+            r#"{"id":"r2","choices":[{"index":0,"delta":{"reasoning":"hm"}}]}"#,
+            r#"{"id":"r2","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}"#,
+            USAGE,
+            "[DONE]",
+        ]);
+        let got = assemble(&body).unwrap();
+        let reply = parse_reply(
+            &got.body,
+            Reading {
+                reasoned: true,
+                ..Reading::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(reply.reasoning, None);
+        assert_eq!(piece_ends(&body).len(), 1);
     }
 
     #[test]

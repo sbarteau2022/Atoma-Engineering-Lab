@@ -1404,7 +1404,8 @@ fn a_backend_given_a_memory_plan_follows_it_and_refuses_another_engine() {
         let (identity, spec) = attached(&checkpoint("planned-memory", 260));
         let cfg = ReferenceConfig::default();
         let sched = om_server::reference::scheduler_config(&spec, &cfg);
-        // A reference page holds one token count with om-intel's.
+        assert!(!sched.prompt_end_states); // packet MEM-6
+                                           // A reference page holds one token count with om-intel's.
         assert_eq!(sched.page_tokens, om_intel::PAGE_TOKENS);
         let page = om_intel::page_bytes(&spec.model.facts(), spec.kv_dtype);
         let planned = om_drive::PlannedMemory {
