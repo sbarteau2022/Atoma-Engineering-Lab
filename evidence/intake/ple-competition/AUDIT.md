@@ -1,0 +1,131 @@
+# PLE competition audit: what it requires, and the ranked to-do (2026-12-25)
+
+Thread "Compete in Physical Engineering's Last Exam". Requested by Stewart, 2026-12-25 02:50Z and 02:52Z.
+
+## 0. Sources read, and what was not read
+
+Read in full, 2026-12-25 03:00-03:30Z:
+
+| Source | How | Pin |
+|---|---|---|
+| Kaggle competition pages (Description, Data, Evaluation, Submission Requirements, Rules, Timeline) | Kaggle RPC API `competitions.CompetitionApiService/ListCompetitionPages` and `GetCompetition` (the web page is script-rendered) | fetched 2026-12-25 |
+| ple-bench.com home, `/competition/guide`, `/competition/agents` (the AGENTS.md spec), `/tasks` | curl | fetched 2026-12-25 |
+| google-research/ple: README, docs/rules.md, protocol.md, artifacts.md, models.md, kit/README.md, eval/dev_set.yaml | git clone | `40357c967e22` (2026-12-21) |
+| HF dataset google/physical-engineerings-last-exam | full file tree (42,226 entries); instructions of lv-cable-sizing, mv-conveyance-study, roof-deck-design, data-hall-mep-routing, footing-settlement-verification; part of one rubric (criteria.json) | dataset `main`, dev_set pins `b3857a3f` |
+
+Not read: the paper (arXiv 2610.30537), 24 of the 29 task briefs, the graders' code, every grader's tolerance constant. Firecrawl credits were out; nothing depended on it. Where the repository and the Kaggle page differ, the Kaggle page governs (docs/rules.md says so).
+
+## 1. What the competition is
+
+- **Name:** Google - Agent Harness on Physical-Engineering's Last Exam (Kaggle id 178013, Featured, 400,000 USD: 250K / 100K / 50K).
+- **Dates:** start 2026-11-09; **final submission 2027-01-05 23:59 UTC** (11 days from this audit); Stage 1 judging done 2027-01-19; Stage 2 and winners 2027-01-26. 442 teams. Stewart's account has entered.
+- **One submission per team** (team up to 5). It is a Kaggle Writeup, editable until the deadline.
+- **Benchmark:** 85 expert-reviewed tasks, 29 public dev, 56 hidden test. Hidden mix: 6 structural, 9 civil, **18 electrical, 23 mechanical** (41 of 56 are E and M). Grading across all 85: 29 automated checks, 42 LLM-judge rubric, 14 both.
+- **Each task:** isolated task container (no network), up to 50 project files, local MCP apps, **6 h limit**. The harness is a WebSocket server in its own container (2 CPU, 4 GB RAM, 512 processes, 1 GB /tmp and $HOME, read-only /opt/harness), reaching only its declared model through an egress proxy. No web search, no provider-hosted tools (rejected with HTTP 400).
+
+## 2. What an entry must contain and pass (minimum requirements, all four or no Stage 1)
+
+1. A **Kaggle Writeup, at most 2,000 words**, covering all 5 rubric criteria, a cover image, and **3 figures: architecture diagram, score-vs-cost plot, failure breakdown on the 29 dev tasks.**
+2. **GitHub repo URL and the 40-character commit SHA** at the top. The commit holds, at the repo root: `submission.yaml`, `serve.py`, `harness.py`, an **Apache-2.0 or MIT LICENSE**, README, and the unpacked `artifacts/` written by `eval/run.py`. A private repo needs the ple-submission GitHub App installed **and must be made public at competition close.** Winners license code Apache-2.0/MIT and the Writeup CC BY 4.0.
+3. `model_api` = one `google-cloud/<id>` model for Stage 2. Local dev runs may use any model or judge (own keys, self-hosted), stated in the Writeup.
+4. `uv run python -m kit check` (ends "ready to submit") and `uv run python -m kit artifacts` pass.
+
+`artifacts/` rules that zero a task: symlinks, LFS pointers, files over 95 MiB, paths with `.`/`..`, only a final message on a file-graded task. `manifest.json` hashes the harness files; an edit after the run gives a warning, a harness that reads its own artifacts breaks the rules. Repo with history at most 1 GiB.
+
+## 3. How it is scored and ranked
+
+- **Stage 1 (gate, 100 points):** Insight and failure analysis 25 (real dev failures, controlled ablations "added X, score A to B", ideas that failed); Engineering reasoning 25 (one dev task walked against a licensed engineer's workflow); Cross-model 15 (**at least two models on the dev set**, which changes help all, which help one, cost); Efficiency and scaling 20 (score vs calls/tokens/runtime/**parallel verification attempts**, where it plateaus); Clarity and visuals 15. Top 100 go to Stage 2; may be pre-screened on a small hidden subset.
+- **Stage 2:** the committed dev `artifacts/` are graded, and **a random dev sample is re-run live; entries that fail reproducibility or hard-code outputs are disqualified.** Then **3 independent runs of all 56 hidden tasks** (168 task runs). Judge for rubric tasks: Claude Opus 5.5.
+- **Prize rule:** the top 3 **by mean score among systems on the score-vs-average-cost Pareto frontier**, with a floor of mean 0.138. Ties: Writeup score, then earlier submission. Consequence: the highest mean score is always on the frontier, so cost cannot cost first place; it decides 2nd and 3rd (a system is only on the frontier if no system both scores higher and costs less). Evaluator faults and sponsor rate limits are retried free; HTTP 400s, crashes and timeouts without `done` count against us.
+- **Task score** (docs/rules.md): 0 to 1. Constraint-and-objective tasks score each item `s = 0.4 p + 0.6 G O'` (p = fraction of constraints met, G = 1 only if every hard constraint holds, O' = objective rescaled between a naive compliant baseline and the certified bound). **One hard miss caps an item at 0.4.** A task with no result scores 0.
+- **Leaderboard today (hidden set, native harnesses):** Opus 5.6 / claude-code 0.515, Fable 5.2 / claude-code 0.511, Gemini 4 Neon / agy 0.507, Sonnet 5.6 0.497, Opus 5.5 / claude-code 0.483 (27 M tokens, 63 min per task per Mercor). Of these, only Gemini 4 Neon and Opus 5.5 are sponsored models we may submit with.
+
+## 4. Stewart's question: one agent, or subagents?
+
+**Subagents are allowed, and they are not weighted differently from a single agent.** What the pages say and do not say:
+
+- Nothing in the Kaggle rules, the guide, the agents spec or the kit limits the harness to one agent loop. The harness is any program behind `serve.py`. The kit's own sample `agy-gemini` spawns an agent subprocess, and the leaderboard's top entries run claude-code, which uses subagents.
+- What binds subagents: **one model.** The evaluation key works only for the declared `model_api`; any other model gets 403. So every subagent calls the same model. The evaluator runs **at most 8 requests at once** per task, and the serve container has 2 CPUs and 4 GB.
+- How it counts: there is no "solo" or "multi" category. The task score is the task score. Subagents show up in two places only: **average cost** (the Pareto axis, priced at Google's model-garden rates, and every subagent call is counted if we report usage) and **Writeup criterion 4**, which names "parallel verification attempts" as a compute axis to plot. So subagents should be justified by a measured score gain per dollar on the dev set, in the Writeup's own plot.
+- The dev set is not where ranking happens. Dev artifacts must be real and reproducible, because a random sample is re-run live.
+- Already built: `om-ple` has a lead that hands scoped packets to subagents (`crates/om-ple/src/delegate.rs`, PLE-2): same container, path ownership, no grandchildren, the children's model calls reported as usage.
+
+## 5. What the tasks actually hand the agent (dev set census)
+
+Input files under the 29 tasks' `environment/` (MCP server code excluded): **834 PDF, 297 XLSX, 165 CSV, 111 DOCX, 63 EML, 56 TXT, 48 DXF, 34 PNG (drawing sheets), 20 XML, 7 IFC, 7 IES photometry, 6 FCStd (FreeCAD), 45 .sec, 2 IDF, 2 PLY, 1 XLS.** No DWG, STEP, LaTeX or notebooks appear in the dev set.
+
+Task-side MCP apps (counted by files): excel_v2, pdfs, filesystem, calendar_v2, mail, powerpoint_v2, mysql, word_v2, wiki_js, freecad_mcp, code_execution, openproject, nextcloud. Catalogs can hold hundreds of tools (500 KB).
+
+Deliverables by format (dev_set.yaml): 15 `submission.zip` packages (workbooks + DXF + markdown + registers inside), 12 rubric folders read with the final message (memos in .docx, as the brief names them), 1 IFC site model, 2 Python scripts that build an IFC4 model (MEP routing).
+
+What the four briefs read show, which matters for design:
+
+- **The brief states its own grading.** Each task tells you the score formula, the constraint families, the tolerances and the read rules (for example "workbook cells are read as stored values, write numbers not formulas" in lv-cable-sizing, but "**must be formulas**, the reviewer recalculates and changes inputs" in mv-conveyance-study). A harness that parses the "How this is graded" section into a checklist is reading the grader's own contract.
+- **"Nothing in this brief tells you a design value... every number is in the documents"**, with superseded revisions planted beside the current ones, and conflicts the data room resolves by a precedence rule. Registers are scored for precision: one requirement per row, no superseded document cited as governing, every number must be what the cited clause states.
+- **Rubric tasks reward finding conflicts across documents** (footing memo criteria: two founding elevations 5.5 ft apart, a calc citing a drawing revision date that no revision carries, lab LL 40-41 vs report 34-39). Reciting both values without setting them against each other fails the criterion.
+- **Write a complete deliverable early, then improve it** (within the first 30 or ~100 steps): the last file on disk is graded, a run that ends with no file scores 0.
+- **2D to 3D is literal here:** data-hall-mep-routing gives 7 PNG sheets (plan, section, schedules, CHW, busway, sprinklers) and asks for a deterministic ifcopenshell 0.8.4 script that rebuilds the hall in 3D and routes three services clash-free.
+
+## 6. Tolerances and acceptable constraints, as stated in the briefs read
+
+| Silo / task | Stated tolerance or rule |
+|---|---|
+| Electrical, LV cable sizing | Voltage-drop limit met within **0.02 percentage point**; ampacity as the vendor tables print it or as their method computes it; declared cost must agree with the grader's recomputed cost; register precision floor 0.6, first 400 rows read |
+| Electrical, MV conveyance | About **3 %** for quantities, pulling results, hours and dollars of the recommended design; **2 %** for rates and roll-up arithmetic; **0.02 pp** for markup percentages; live formulas required |
+| Structural, roof deck | Checked on a 6 ft x 6 ft cell grid; re-analysed per scenario S01-S10; values "within the tolerances an engineer would expect of an independent model"; more than 2 % of force in regularising springs = no load path; register first 150 rows, a row with more than 8 numbers or more than 3 clauses not credited, more than 40 % bad rows voids the register |
+| Mechanical, MEP routing | Hard clash **> 2 mm** fails; 2600 mm headroom; 460 mm clear below sprinkler deflectors (+ NFPA 13 obstruction rule within 450 mm); 300 mm tray-busway separation; no CHW in 1800 mm above a PDU; 25.4 mm insulation counts; script runs headless in 300 s, deterministic; score = compliance x min(1, L_opt / L_yours) |
+| Civil / geotech rubric | Judge reads the memo against weighted criteria; holding a computation open where the record is unresolved is credited, endorsing it is not |
+
+Per-silo practice the graders encode (from the briefs read, to be extended task by task): codes of record by edition and the document that adopts them; precedence when criteria conflict; superseded revisions named as not governing; every design value traced to document and clause; hard vs soft constraints; cost minimised only among compliant designs.
+
+## 7. The "no mental math" policy, and where the fixed-point crate fits
+
+Stewart's rule: the model reasons, retrieves and double-checks; it does not compute. Numbers come from a deterministic engine bound to the lab's fixed-point crate.
+
+What exists: `om-fixed` (Q32.31 arithmetic and CORDIC; range about +/-4.29e9 at about 4.7e-10 resolution) and `om-pmath` (pinned float32 elementwise functions). Neither is an engineering calculator. Gaps to build: decimal I/O with stated rounding, physical units with dimension checking, exp/ln/sqrt/pow at engineering precision, interpolation in code tables, wider range for products of large quantities, and a record of every evaluation.
+
+Two honest limits: (1) some deliverables are themselves Python run by the grader (the MEP script uses ifcopenshell and numpy floats by contract), so there the engine produces the numbers baked into the script, not the script's own arithmetic; (2) where a workbook must hold live formulas, the engine's results are the check on the formulas, not a replacement for them.
+
+## 8. Ranked to-do
+
+Order is by expected score per day of work before 2027-01-05, entry validity first. Each item names its test.
+
+### A. Entry validity (without these nothing scores)
+
+| # | Item | Test |
+|---|---|---|
+| A1 | Entry repository: a repo whose root is the entry (`submission.yaml`, `serve.py`, `harness.py`, LICENSE Apache-2.0, README), generated from `crates/om-ple/entry` | `kit check` prints "ready to submit" in the cloud (Docker is present here) |
+| A2 | Dev-set run path in the cloud: Harbor 0.20.0, model proxy, judge; first full 29-task run with the current harness to get a baseline score and failure list | `eval/run.py` completes; `kit artifacts` clean; baseline number recorded |
+| A3 | Writeup skeleton with the 3 required figures fed from run records (architecture, score vs cost, failure breakdown) and the 2-model table | word count at most 2,000; every number traced to a run folder |
+
+### B. Score drivers (each measured on the dev set as an ablation, which is also Writeup material)
+
+| # | Item | What it is | Test |
+|---|---|---|---|
+| B1 | **Deliverable contract** | Parse the brief's deliverable and grading sections into a typed checklist: exact paths, zip layout, sheet names, headers, stored values vs live formulas, DXF layers and TEXT entities, IFC classes and psets. Write the complete skeleton deliverable first, then fill it. Checked again before `done`. | No dev task loses points to path, name, header or format; tasks with a file on disk = 29/29 |
+| B2 | **Calc engine tool (fixed point, units, provenance)** | A `calc` tool backed by om-fixed: expressions over named, sourced values (value, unit, document, clause); dimension check; every result recorded with its inputs; a second, independent evaluation for double-check; the model may not write a number into a deliverable that the engine did not produce or a document did not state. Emits calc books and front sheets | Bit-identical replay; a planted unit error is refused; dev numeric tasks within the stated tolerances |
+| B3 | **Document reader** | One typed reader per format: PDF text and tables plus page renders for drawings, XLSX cells and formulas across sheets, DOCX including templates whose sections must be kept, EML threads, CSV, DXF entities/layers/text/coordinates, IFC4 spatial tree and psets, FCStd, PNG drawing sheets via vision; prefer the task's own MCP apps when present | Each dev input format read on its dev files; extraction spot-checked against the source |
+| B4 | **Evidence DAG (typed IR DAG, style 1)** | Every fact a node (value, unit, document, revision, date, clause); edges cites, supersedes, adopts, conflicts-with, governs-by-precedence. Conflicts surface as findings; superseded nodes cannot back a register row | Footing memo dev task: the planted conflicts named in its rubric are found and set against each other |
+| B5 | **Constraint network (style 2)** | Requirements as HARD/SOFT nodes with applies_to; the design is checked against all of them by the calc engine; emits the constraint register under each task's precision rules (one requirement per row, number limits, no superseded sources) | Register precision at or above 0.6 on every register task; hard families all met where the brief allows |
+| B6 | **Engineering-flow DAG (style 3)** | The licensed engineer's workflow per silo as a plan: read basis, codes of record, environment, loads, sizing, checks, cost, issue; each step's inputs and outputs typed; also the Writeup's criterion 2 walk-through | Trajectories show each step with its evidence |
+| B7 | **2D drawings to layered 3D model** | Sheets (PNG/PDF/DXF) to typed layers: grids and structure, equipment, services, sprinklers, openings, elevations from sections; built as IFC4 or DXF; a clash and clearance checker on the result | Both MEP routing dev tasks pass schema, clash and connectivity gates; site model task passes |
+| B8 | **Cost optimisation inside the engine** | Deterministic small solvers for the 60 % objective term: cable size and set enumeration, deck zoning, route shortening, conveyance choice | O' above the naive baseline on the checks tasks with an objective |
+| B9 | **Self-check against the brief's own grader text** | Re-derive each stated check (VD limit, fill, headroom...) with the engine before `done`; tolerance table per task | Fewer hard misses in the failure breakdown |
+| B10 | **Subagent policy, measured** | Readers per document group and an independent verifier in parallel (8-request cap); keep only what raises score per dollar | Score-vs-cost curve with and without, on the dev set |
+| B11 | **Discipline packs** | Per silo: codes and editions (NFPA 70, ASCE 7, IBC, AISC, SDI, NFPA 13, OSHA 1926 P, UFC), clause lookup habits, standard tolerances, typical traps from dev failures | Per-silo dev score |
+
+### C. After the deadline or only if time allows
+
+Formats not seen in the dev set (DWG, STEP, LaTeX): read on demand only. Mind and atom reuse across tasks: not allowed to read our own artifacts, and each task container is fresh, so cross-task memory must come from what the harness ships at build time.
+
+## 9. Decisions only Stewart can make
+
+1. **The entry repository.** The rules require a repo whose root is the entry, Apache-2.0 or MIT, public at competition close. The lab repo is private and the project rule is to work only in it. Proposal: the lab repo stays the single source; a generated public entry repo is published from it at submission time.
+2. **Model.** The entry file names `google-cloud/gemini-4-hydrogen`. On the hidden set with native harnesses, Gemini 4 Neon scored 0.507 and Opus 5.5 0.483; Hydrogen 0.401. Cost per task differs by model.
+3. **Dev-run model access.** Sponsored models locally need a Google Cloud project with Vertex AI billing, or our own keys for local runs (allowed, stated in the Writeup). Which one?
+4. **Scope for 11 days.** A1-A3 plus B1, B2, B4, B5 first is the recommendation; B7 is the largest single build and serves 2 dev tasks directly.
+
+## 10. Discrepancies noticed in the official material
+
+- Model count: Kaggle Evaluation page says "8 official" in the minimum requirements and lists 11; the kit lists 12 (adds Gemini Helium). The Kaggle page governs; confirm Helium before choosing it.
+- The ple-bench.com leaderboard says Opus 5.5 0.483; the arXiv abstract (via hyper.ai) cites a mean of 50.6 %. Not reconciled (paper not read).
