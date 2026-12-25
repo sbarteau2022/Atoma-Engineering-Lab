@@ -45,10 +45,8 @@
 //! NAME; a run with no trigger that could ever start
 //! a redesign (neither `--stall-limit`, whose stall limit and same-approach
 //! refusals are the hard triggers, nor `--coord-nudges`, which lets an order
-//! in); `--legacy-history` and `--pre-live-plan` (each asks for a plan
-//! older than that policy); and `--build-tool propose` (a redesign refuses
-//! build tools until the proposal is taken, so the tool that takes it
-//! cannot be one).
+//! in); and `--build-tool propose` (a redesign refuses build tools until the
+//! proposal is taken, so the tool that takes it cannot be one).
 
 use om_coord::SpoolEndpoint;
 use om_harness::ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
@@ -143,8 +141,6 @@ impl CoordFlags {
 #[derive(Clone, Copy, Debug)]
 pub struct RunFacts<'a> {
     pub stall_limit: bool,
-    pub legacy_history: bool,
-    pub pre_live_plan: bool,
     pub build_tools: &'a [String],
 }
 
@@ -235,18 +231,6 @@ pub fn resolve(flags: CoordFlags, run: RunFacts<'_>) -> Result<Option<CoordRun>,
     if !run.stall_limit && !flags.nudges {
         return Err(
             "--coord-agent with neither --stall-limit nor --coord-nudges: no trigger could ever start a redesign (the stall limit and same-approach refusals need --stall-limit; an order is taken in only under --coord-nudges)"
-                .to_string(),
-        );
-    }
-    if run.legacy_history {
-        return Err(
-            "--coord-agent and --legacy-history: a coordinated plan is version 19, which keeps the prefix-stable history"
-                .to_string(),
-        );
-    }
-    if run.pre_live_plan {
-        return Err(
-            "--coord-agent and --pre-live-plan: a coordinated plan is version 19, which --pre-live-plan does not build"
                 .to_string(),
         );
     }
@@ -601,8 +585,6 @@ impl DispatchCoord {
             flags,
             RunFacts {
                 stall_limit: has("--stall-limit"),
-                legacy_history: has("--legacy-history"),
-                pre_live_plan: has("--pre-live-plan"),
                 build_tools: &build_tools,
             },
         )
@@ -620,8 +602,6 @@ mod tests {
     fn facts(stall: bool) -> RunFacts<'static> {
         RunFacts {
             stall_limit: stall,
-            legacy_history: false,
-            pre_live_plan: false,
             build_tools: &[],
         }
     }
@@ -697,15 +677,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("--build-tool propose"), "{e}");
-        let e = resolve(
-            f,
-            RunFacts {
-                legacy_history: true,
-                ..facts(true)
-            },
-        )
-        .unwrap_err();
-        assert!(e.contains("--legacy-history"), "{e}");
         let mut g = CoordFlags::default();
         assert!(g.take("--coord-agent", Some("a".into())).unwrap());
         assert!(g.take("--coord-agent", Some("b".into())).is_err());

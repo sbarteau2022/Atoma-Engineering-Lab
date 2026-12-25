@@ -98,11 +98,12 @@ public:
         layers_.assign(m.layers, m.layers + m.layer_count);
         for (uint32_t i = 0; i < m.layer_count; ++i) {
             const rt_layer_desc& L = layers_[i];
-            if (is_attention(L.kind) &&
-                (uint64_t(L.q_heads) + 2ull * L.kv_heads) * L.head_dim > kMaxFloatsPerToken)
+            const char* const what = "reference executor: q/k/v floats per token";
+            const uint64_t floats = checked_mul(uint64_t(L.q_heads) + 2ull * L.kv_heads, L.head_dim, what);
+            if (is_attention(L.kind) && floats > kMaxFloatsPerToken)
                 fail(RT_UNSUPPORTED, Diag("reference executor: q/k/v floats per token above the CPU oracle limit")
                                          .kv("layer", i)
-                                         .kv("got", (uint64_t(L.q_heads) + 2ull * L.kv_heads) * L.head_dim)
+                                         .kv("got", floats)
                                          .kv("max", kMaxFloatsPerToken));
         }
         if (m.tppe) tppe_ = std::make_unique<TppeTable>(*m.tppe);
@@ -121,7 +122,7 @@ public:
     uint64_t snapshot_floats() const override { return snapshot_floats_; }
 
     void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
-                 const EmbedPool&, ExecOutput& out) override {
+                 ExecOutput& out) override {
         const size_t n = plan.seqs.size();
         if (plan.cu_seqlens.size() != n + 1)
             fail(RT_INVALID_ARGUMENT, Diag("reference executor: plan.cu_seqlens has the wrong length")
@@ -606,10 +607,11 @@ void validate_model(const rt_model_desc& m) {
             uses_tppe |= L.position_scheme == RT_POS_TPPE;
             if (L.kv_source >= 0) {
                 const uint32_t src = uint32_t(L.kv_source);
-                if (src >= i || !is_attention(m.layers[src].kind) || m.layers[src].kv_source != -1 ||
-                    m.layers[src].kv_heads != L.kv_heads || m.layers[src].head_dim != L.head_dim)
-                    fail(RT_INVALID_ARGUMENT,
-                         "kv_source must be an earlier KV-owning attention layer with the same KV geometry" + at);
+                if (src >= i || m.layers[src].kv_source != -1 ||
+                    m.layers[src].kv_heads != L.kv_heads || m.layers[src].head_dim != L.head_dim ||
+                    m.layers[src].kind != L.kind || m.layers[src].window != L.window)
+                    fail(RT_INVALID_ARGUMENT, "kv_source must be an earlier KV-owning attention layer of the same kind, "
+                                              "window and KV geometry" + at);
             } else if (L.kv_source != -1) {
                 fail(RT_INVALID_ARGUMENT, "kv_source must be -1 or a layer index" + at);
             }
@@ -620,7 +622,7 @@ void validate_model(const rt_model_desc& m) {
                 fail(RT_INVALID_ARGUMENT, "recurrent layer with attention/rope fields" + at);
             if (L.state_bytes == 0 || L.state_bytes % 4 != 0)
                 fail(RT_INVALID_ARGUMENT, "recurrent layer needs state_bytes > 0 and a multiple of 4" + at);
-            state += L.state_bytes;
+            state = checked_add(state, L.state_bytes, "model: sum of the layers' state_bytes");
         } else if (L.kind == RT_LAYER_MLP_ONLY) {
             if (L.mlp_kind != RT_MLP_DENSE && L.mlp_kind != RT_MLP_MOE)
                 fail(RT_INVALID_ARGUMENT, "MLP-only layer needs mlp_kind DENSE or MOE" + at);
@@ -693,8 +695,11 @@ KvLayout kv_layout(const rt_model_desc& model, uint32_t page_tokens) {
         s.model_layer = i;
         L.layer_slot[i] = int32_t(L.slots.size());
         L.slots.push_back(s);
-        base += 2ull * page_tokens * d.kv_heads * d.head_dim;
+        const char* what = "K/V page: 2 * page_tokens * kv_heads * head_dim over the layers";
+        base = checked_add(base, checked_mul(checked_mul(2ull * page_tokens, d.kv_heads, what), d.head_dim, what), what);
     }
+    // So page_floats() fits, and page_elements(), at most four times as many of two bytes under RT_MATH_FIXED.
+    (void)checked_mul(base, 8, "K/V page: its bytes");
     return L;
 }
 

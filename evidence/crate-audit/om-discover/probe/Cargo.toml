@@ -1,0 +1,13 @@
+# Provenance: written in this repository for the crate audit of om-discover (ONE_MIND 3.3.2).
+[package]
+name = "discover-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[dependencies]
+om-discover = { path = "../../../../crates/om-discover" }
+om-server = { path = "../../../../crates/om-server" }
+om-ir = { path = "../../../../crates/om-ir" }
+sha2 = "0.10"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+[workspace]

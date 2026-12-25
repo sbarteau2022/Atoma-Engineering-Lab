@@ -92,13 +92,12 @@ OwnedPlan copy_plan(const rt_step_plan& plan) {
     check_limit("token_count", plan.token_count, kMaxTokensPerPlan);
     check_limit("block_table_len", plan.block_table_len, kMaxBlockTableLen);
     check_limit("draft_token_count", plan.draft_token_count, kMaxDraftTokensPerPlan);
-    check_limit("embed_span_count", plan.embed_span_count, kMaxTokensPerPlan);
+    if (plan.embed_span_count != 0) invalid("plan.embed_span_count: must be 0 (the engine takes token ids only)");
 
     check_pointer("seqs", plan.seqs, plan.seq_count);
     check_pointer("tokens", plan.tokens, plan.token_count);
     check_pointer("block_table", plan.block_table, plan.block_table_len);
     check_pointer("draft_tokens", plan.draft_tokens, plan.draft_token_count);
-    check_pointer("embed_spans", plan.embed_spans, plan.embed_span_count);
     if (plan.seq_count > 0 && plan.cu_seqlens == nullptr) {
         invalid("plan.cu_seqlens: NULL with seq_count " + std::to_string(plan.seq_count));
     }
@@ -134,7 +133,6 @@ OwnedPlan copy_plan(const rt_step_plan& plan) {
     owned.tokens = copy_array(plan.tokens, plan.token_count);
     owned.block_table = copy_array(plan.block_table, plan.block_table_len);
     owned.draft_tokens = copy_array(plan.draft_tokens, plan.draft_token_count);
-    owned.embed_spans = copy_array(plan.embed_spans, plan.embed_span_count);
     return owned;
 }
 
@@ -188,11 +186,10 @@ void validate_plan(const OwnedPlan& plan, const ModelShape& model, const PoolSha
         if (s.flags == RT_SEQ_RELAY) {
             // Packet ASYNC-1: a relayed token is one decode row with nothing
             // else attached, and its slot holds the placeholder 0.
-            if (s.query_len != 1 || s.draft_count != 0 || s.embed_count != 0 || s.context_len == 0)
+            if (s.query_len != 1 || s.draft_count != 0 || s.context_len == 0)
                 invalid(seq_field(i, "flags") +
-                        ": RT_SEQ_RELAY needs query_len 1, draft_count 0, embed_count 0, context_len > 0 (query_len=" +
+                        ": RT_SEQ_RELAY needs query_len 1, draft_count 0, context_len > 0 (query_len=" +
                         std::to_string(s.query_len) + ", draft_count=" + std::to_string(s.draft_count) +
-                        ", embed_count=" + std::to_string(s.embed_count) +
                         ", context_len=" + std::to_string(s.context_len) + ")");
             if (plan.cu_seqlens[i] >= plan.tokens.size() || plan.tokens[plan.cu_seqlens[i]] != 0)
                 invalid(seq_field(i, "flags") + ": RT_SEQ_RELAY needs the placeholder token 0 in the sequence's slot");
@@ -319,40 +316,8 @@ void validate_plan(const OwnedPlan& plan, const ModelShape& model, const PoolSha
             invalid(seq_field(i, "emit_logits") +
                     ": 2 (logits and hidden state) takes no drafts and no relayed token");
         }
-        if (uint64_t(s.embed_offset) + s.embed_count > plan.embed_spans.size()) {
-            invalid(seq_field(i, "embed_offset") + ": range [" + std::to_string(s.embed_offset) +
-                    ", +" + std::to_string(s.embed_count) + ") exceeds embed_span_count " +
-                    std::to_string(plan.embed_spans.size()));
-        }
-        if (s.embed_count > 0) {
-            std::vector<std::pair<uint32_t, uint32_t>> intervals;
-            intervals.reserve(s.embed_count);
-            for (uint32_t e = 0; e < s.embed_count; ++e) {
-                const rt_embed_span& sp = plan.embed_spans[s.embed_offset + e];
-                if (sp.reserved != 0) {
-                    invalid(seq_field(i, "embed_spans") + "[" + std::to_string(e) + "].reserved: must be 0");
-                }
-                if (sp.rows == 0) {
-                    invalid(seq_field(i, "embed_spans") + "[" + std::to_string(e) + "].rows: must be >= 1");
-                }
-                if (uint64_t(sp.query_offset) + sp.rows > s.query_len) {
-                    invalid(seq_field(i, "embed_spans") + "[" + std::to_string(e) + "]: range [" +
-                            std::to_string(sp.query_offset) + ", +" + std::to_string(sp.rows) +
-                            ") exceeds query_len " + std::to_string(s.query_len));
-                }
-                if (sp.embed.generation == 0) {
-                    invalid(seq_field(i, "embed_spans") + "[" + std::to_string(e) +
-                            "].embed.generation: 0 is never valid");
-                }
-                intervals.emplace_back(sp.query_offset, sp.query_offset + sp.rows);
-            }
-            std::sort(intervals.begin(), intervals.end());
-            for (size_t e = 1; e < intervals.size(); ++e) {
-                if (intervals[e].first < intervals[e - 1].second) {
-                    invalid(seq_field(i, "embed_spans") + ": overlapping query ranges");
-                }
-            }
-        }
+        if (s.embed_offset != 0 || s.embed_count != 0)
+            invalid(seq_field(i, "embed_count") + ": embed_offset and embed_count must be 0 (the engine takes token ids only)");
     }
 
     // snapshot_out must not alias any snapshot_in (by slot index).
@@ -461,15 +426,7 @@ std::vector<uint8_t> canonical_bytes(const OwnedPlan& plan) {
     }
     w.len(plan.draft_tokens.size());
     for (uint32_t t : plan.draft_tokens) w.u32(t);
-    w.len(plan.embed_spans.size());
-    for (const rt_embed_span& sp : plan.embed_spans) {
-        w.u32(sp.query_offset);
-        w.u32(sp.rows);
-        w.u32(sp.embed.index);
-        w.u32(sp.embed.generation);
-        w.u32(sp.embed_row);
-        w.u32(sp.reserved);
-    }
+    w.len(0);  // embed spans, of which a plan holds none
     return std::move(w.out);
 }
 

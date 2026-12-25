@@ -11,7 +11,11 @@
 //! refused with the field and the value.
 
 use om_ir::OmError;
+use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde_json::map::Entry;
 use serde_json::{Map, Value};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::fmt::Display;
 
 pub(crate) type Obj = Map<String, Value>;
@@ -97,6 +101,8 @@ pub(crate) fn present<'a>(obj: &'a Obj, key: &str) -> Option<&'a Value> {
 pub(crate) struct Cfg<'a> {
     pub root: &'a Obj,
     pub text: &'a Obj,
+    /// Every key [`Cfg::get`] was asked for: what `keys::closed` counts as read.
+    pub asked: RefCell<BTreeSet<String>>,
 }
 
 impl<'a> Cfg<'a> {
@@ -108,14 +114,19 @@ impl<'a> Cfg<'a> {
                 format!("got={}", show(root)),
             )
         })?;
-        let text = match root.get("text_config") {
+        let text = match present(root, "text_config") {
             None => root,
             Some(v) => as_object("text_config", v)?,
         };
-        Ok(Cfg { root, text })
+        Ok(Cfg {
+            root,
+            text,
+            asked: RefCell::default(),
+        })
     }
 
     pub fn get(&self, key: &str) -> Option<&'a Value> {
+        self.asked.borrow_mut().insert(key.to_string());
         present(self.text, key).or_else(|| present(self.root, key))
     }
 
@@ -148,8 +159,81 @@ pub(crate) fn not_stated(key: &str) -> OmError {
     )
 }
 
-/// Parse configuration text.
-pub(crate) fn parse(json: &str) -> Result<Value, OmError> {
-    serde_json::from_str(json)
-        .map_err(|e| refuse("config", "not valid JSON", format!("error=\"{e}\"")))
+/// Most values one JSON file may hold. The size of a file does not bound what
+/// it costs: 7 bytes of `{"":0},` take some 450 of memory. The tokenizer of the
+/// checkpoints served holds 991,111 values, for 248,000 pieces.
+const MAX_VALUES: u32 = 4_000_000;
+
+/// Parse the JSON text of the file `field` names. A key that occurs twice in
+/// one object, at any depth, is refused: `serde_json` would keep the last. So is
+/// a text of more than [`MAX_VALUES`] values.
+pub(crate) fn parse(field: &str, json: &str) -> Result<Value, OmError> {
+    let mut d = serde_json::Deserializer::from_str(json);
+    Unrepeated(&Cell::new(MAX_VALUES))
+        .deserialize(&mut d)
+        .and_then(|v| d.end().map(|()| v))
+        .map_err(|e| refuse(field, "not valid JSON", format!("error=\"{e}\"")))
+}
+
+/// Reads a [`Value`] as `serde_json` does, and refuses a repeated key.
+#[derive(Clone, Copy)]
+struct Unrepeated<'a>(&'a Cell<u32>);
+
+impl<'de> DeserializeSeed<'de> for Unrepeated<'_> {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        let left =
+            self.0.get().checked_sub(1).ok_or_else(|| {
+                D::Error::custom(format!("it holds more than {MAX_VALUES} values"))
+            })?;
+        self.0.set(left);
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Unrepeated<'_> {
+    type Value = Value;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut out = Vec::new();
+        while let Some(v) = seq.next_element_seed(self)? {
+            out.push(v);
+        }
+        Ok(Value::Array(out))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut out = Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            match out.entry(key) {
+                Entry::Vacant(slot) => slot.insert(map.next_value_seed(self)?),
+                Entry::Occupied(seen) => {
+                    return Err(A::Error::custom(format!(
+                        "the key {:?} occurs twice",
+                        seen.key()
+                    )))
+                }
+            };
+        }
+        Ok(Value::Object(out))
+    }
 }

@@ -3,15 +3,15 @@
 //! through the command as the program it is, against the protocol peer (a
 //! conformance fixture, not a model: each test chooses the replies), the
 //! real MCP test server, the real process executor and the real checker.
-//! And the parity case: with no new option the command writes what the
-//! build before these options wrote.
+//! And the parity case: what the command writes with no option is what the
+//! build before these options wrote, but for the policies added since.
 //!
 //! Provenance: written in this repository (packet HW-1, 2026-12-18).
 
 use super::common::*;
 use om_harness::ir::harness::{Digest32, Dispatch, Ended};
-use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget};
-use om_harness::{Executor, LoopLog, ModelPort, ProcessConfig, ProcessExecutor};
+use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolDecl, ToolTarget};
+use om_harness::{Executor, ModelPort, ProcessConfig, ProcessExecutor};
 use om_harness_mcp::{file_sha256, verify_manifest_json};
 use om_harness_model::{HttpConfig, HttpModelPort};
 use std::path::{Path, PathBuf};
@@ -61,36 +61,15 @@ fn before() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/harness/hw1/defaults-2b606f5")
 }
 
-/// The fields of a log that differ between any two runs of one build: the
-/// clock readings, and the two identities that name this machine's paths
-/// and the endpoint's port. Each is checked on its own below.
-fn without_clock_and_identities(log: &LoopLog) -> Vec<EntryKind> {
-    log.entries()
-        .iter()
-        .map(|e| {
-            let mut kind = e.body().kind.clone();
-            match &mut kind {
-                EntryKind::Open { model, .. } => *model = Digest32::ZERO,
-                EntryKind::Input { elapsed_millis, .. } => *elapsed_millis = 0,
-                EntryKind::Intent { executor, .. } => *executor = Digest32::ZERO,
-                EntryKind::Turn(t) => {
-                    for call in &mut t.calls {
-                        if let Disposition::Ran { executor, .. }
-                        | Disposition::ExecutorFailed { executor, .. } = &mut call.disposition
-                        {
-                            *executor = Digest32::ZERO;
-                        }
-                    }
-                }
-                _ => {}
-            }
-            kind
-        })
-        .collect()
-}
-
+/// The recorded run replays to its own head with this build's loop
+/// (`read_run`), and what `om-loop` writes today for the same options and
+/// replies differs from it in what was added since and in nothing else: the
+/// shell with `pipefail`, typed calls, the live policy and the prefix-stable
+/// history. Taken off, they leave the recorded plan; and with the shell's
+/// description of then every request is the recorded one byte for byte (the
+/// calls all parse and no notice is given).
 #[test]
-fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores() {
+fn the_run_of_the_build_before_replays_and_today_s_differs_in_what_was_added_since() {
     let before = before();
     let script = std::fs::read_to_string(before.join("peer-script.txt")).unwrap();
     let lines: Vec<&str> = script.lines().collect();
@@ -99,9 +78,7 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
     let task = dir.path().join("task.txt");
     std::fs::copy(before.join("task.txt"), &task).unwrap();
     let out = dir.path().join("run");
-    // Since packets HAR-ARGS and HAR-NOTICE the plan of before is the one
-    // `--legacy-history` asks for (the next test runs the default).
-    let result = om_loop(
+    ok(&om_loop(
         &peer,
         &out,
         &task,
@@ -110,78 +87,75 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
             "8192",
             "--token-ceiling",
             "100000",
-            "--legacy-history",
             // The build before sent no lane (packet SC-3 added it).
             "--no-lane",
-            "--pre-pipefail-shell",
             "--unjailed-shell",
         ],
-    );
-    ok(&result);
-
-    // The plan: the same bytes.
-    assert_eq!(
-        std::fs::read(out.join("plan.bin")).unwrap(),
-        std::fs::read(before.join("plan.bin")).unwrap(),
-        "the default plan changed"
-    );
-    // The transcript: the same files, byte for byte, and the same list.
-    let sums = std::fs::read_to_string(out.join("transcript.sha256")).unwrap();
-    assert_eq!(
-        sums,
-        std::fs::read_to_string(before.join("transcript.sha256")).unwrap()
-    );
-    for line in sums.lines() {
-        let (_, name) = line.split_once("  ").unwrap();
-        assert_eq!(
-            std::fs::read(out.join("transcript").join(name)).unwrap(),
-            std::fs::read(before.join("transcript").join(name)).unwrap(),
-            "{name}"
-        );
-    }
-    // The store: the same objects.
-    let names = |d: &Path| {
-        let mut v: Vec<_> = std::fs::read_dir(d.join("store"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        v.sort();
-        v
-    };
-    assert_eq!(names(&out), names(&before));
-    // run.txt: the same lines but the log head, and the `shell-confinement:`
-    // line (finding H-05, 2026-12-23), which states what the build before
-    // did not record: both layers of the shell's confinement. Since then a
-    // call also ends its process tree (finding H-04), so the line is checked
-    // here rather than compared.
-    let strip = |t: String| -> Vec<String> {
-        t.lines()
-            .filter(|l| !l.starts_with("log_head: ") && !l.starts_with("shell-confinement: "))
-            .map(str::to_string)
-            .collect()
-    };
-    let now = run_txt(&out);
-    assert_eq!(strip(now.clone()), strip(run_txt(&before)));
-    assert!(
-        now.lines().any(|l| l
-            == "shell-confinement: plan-arguments=unconfined os=none (--unjailed-shell) process-tree=ended-with-each-call"),
-        "{now}"
-    );
-
-    // The log of the build before replays to its own head with this build's
-    // loop, so its chain is still what this code mints for those inputs.
+    ));
     let (plan_before, log_before) = read_run(&before);
     let (plan_now, log_now) = read_run(&out);
-    assert_eq!(plan_before, plan_now);
-    // And this run's log is that log's entries, but for the clock readings
-    // and the two identities, which are those of this machine's paths and
-    // port, computed by the code that always computed them.
-    assert_eq!(
-        without_clock_and_identities(&log_now),
-        without_clock_and_identities(&log_before)
+
+    let mut parts = as_built_before_typed_calls(&plan_now).parts().clone();
+    assert!(parts.policy.prefix_stable && parts.policy.live.is_some());
+    parts.policy.live = None;
+    parts.policy.prefix_stable = false;
+    assert_eq!(LoopPlan::new(parts).unwrap(), plan_before);
+    // The default plan has no archive, no checker, no tool beyond the two.
+    let parts = plan_now.parts();
+    assert!(parts.archive.is_none() && parts.verifier.is_none());
+    assert_eq!(parts.tools.len(), 2);
+    assert!(parts.capabilities.grants().is_empty());
+
+    // The shells differ in what enrolment reads: whether a check that fails
+    // behind a pipe is seen.
+    let (shell_now, shell_before) = (
+        plan_now.tool(b"shell").unwrap().1.clone(),
+        shell_of_before(),
     );
+    for (tool, pipefail) in [(&shell_now, true), (&shell_before, false)] {
+        let ToolTarget::Process(run) = &tool.target else {
+            panic!("the shell is not a process tool");
+        };
+        assert_eq!(om_harness_model::shell::has_pipefail(run), pipefail);
+    }
+
+    // The same exchanges in the same order, and the same requests.
+    let names = |of: &Path| -> Vec<String> {
+        std::fs::read_to_string(of.join("transcript.sha256"))
+            .unwrap()
+            .lines()
+            .map(|l| l.split_once("  ").unwrap().1.to_string())
+            .collect()
+    };
+    assert_eq!(names(&out), names(&before));
+    let words = |tool: &ToolDecl| {
+        serde_json::to_string(std::str::from_utf8(&tool.offer.description).unwrap()).unwrap()
+    };
+    for name in names(&before) {
+        let read = |of: &Path| std::fs::read_to_string(of.join("transcript").join(&name)).unwrap();
+        let mut now = read(&out);
+        if name.ends_with("-request.json") {
+            assert_eq!(now.matches(&words(&shell_now)).count(), 1, "{name}");
+            now = now.replace(&words(&shell_now), &words(&shell_before));
+        }
+        assert_eq!(now, read(&before), "{name}");
+    }
+    assert_eq!(log_now.entries().len(), log_before.entries().len());
+
+    // Both layers of the shell's confinement are on the record (findings
+    // H-04 and H-05, 2026-12-23), which the build before did not state.
+    let text = run_txt(&out);
+    assert!(
+        text.lines().any(|l| l
+            == "shell-confinement: plan-arguments=unconfined os=none (--unjailed-shell) process-tree=ended-with-each-call"),
+        "{text}"
+    );
+    // The two identities in the log are those of this machine's port and
+    // paths, computed by the code that always computed them.
     let mut config = HttpConfig::new(&peer.base(), "peer-model");
     config.context_window = Some(8192);
+    config.reasoning = true;
+    config.typed_calls = true;
     let model = HttpModelPort::connect(config).unwrap().0.identity();
     let process = ProcessExecutor::new(ProcessConfig {
         working_dir: std::fs::canonicalize(&out).unwrap().join("work"),
@@ -201,76 +175,6 @@ fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores(
             _ => {}
         }
     }
-    // The default plan has no archive, no checker, no tool beyond the two.
-    let parts = plan_now.parts();
-    assert!(parts.archive.is_none() && parts.verifier.is_none());
-    assert_eq!(parts.tools.len(), 2);
-    assert!(parts.capabilities.grants().is_empty());
-}
-
-/// Packets HAR-ARGS and HAR-NOTICE: with no option at all the plan is the
-/// build before's with the prefix-stable policy (version 9), and a run whose
-/// calls all parse and that gives no notice sends the build before's
-/// requests byte for byte: every transcript file,
-/// every stored object but the plan's digest in the log, and every entry but
-/// `Open`'s plan digest and the clock and identities are the same.
-#[test]
-fn with_no_option_the_plan_is_prefix_stable_and_the_requests_are_the_build_befores() {
-    let before = before();
-    let script = std::fs::read_to_string(before.join("peer-script.txt")).unwrap();
-    let lines: Vec<&str> = script.lines().collect();
-    let peer = Peer::start(&lines);
-    let dir = TempDir::new("har-args-parity");
-    let task = dir.path().join("task.txt");
-    std::fs::copy(before.join("task.txt"), &task).unwrap();
-    let out = dir.path().join("run");
-    ok(&om_loop(
-        &peer,
-        &out,
-        &task,
-        // The build before sent no lane (packet SC-3 added it).
-        &[
-            "--context-window",
-            "8192",
-            "--token-ceiling",
-            "100000",
-            "--no-lane",
-            "--pre-pipefail-shell",
-            "--unjailed-shell",
-            "--pre-typed-calls",
-        ],
-    ));
-    let (plan_before, log_before) = read_run(&before);
-    let (plan_now, log_now) = read_run(&out);
-    assert_eq!(&plan_now.encode()[12..14], &[11, 0]);
-    let mut parts = plan_now.parts().clone();
-    assert!(parts.policy.prefix_stable);
-    assert!(parts.policy.live.is_some());
-    parts.policy.live = None;
-    parts.policy.prefix_stable = false;
-    assert_eq!(LoopPlan::new(parts).unwrap(), plan_before);
-    let sums = std::fs::read_to_string(out.join("transcript.sha256")).unwrap();
-    assert_eq!(
-        sums,
-        std::fs::read_to_string(before.join("transcript.sha256")).unwrap()
-    );
-    let plan_digest = |log: &LoopLog| match &log.entries()[0].body().kind {
-        EntryKind::Open { plan, .. } => *plan,
-        other => panic!("the first entry is not Open: {other:?}"),
-    };
-    assert_eq!(
-        plan_digest(&log_now),
-        om_harness::sha256(&plan_now.encode())
-    );
-    assert_ne!(plan_digest(&log_now), plan_digest(&log_before));
-    let open_without_plan = |log: &LoopLog| {
-        let mut kinds = without_clock_and_identities(log);
-        if let EntryKind::Open { plan, .. } = &mut kinds[0] {
-            *plan = Digest32::ZERO;
-        }
-        kinds
-    };
-    assert_eq!(open_without_plan(&log_now), open_without_plan(&log_before));
 }
 
 // ----------------------------------------------------------------- archive

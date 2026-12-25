@@ -642,6 +642,15 @@ class Workflow(Scratch):
         self.assertGreater(conditions, 10)
         self.assertEqual(self.text.count("needs.scope.outputs.jobs"), len(ALL))
 
+    def test_the_rule_table_is_held_to_the_code_in_every_run(self):
+        # A change of ONE_MIND.md alone selects no crate, so G-AI-2 has a step of its own, with no condition and nothing
+        # that lets it fail: these two lines and no other.
+        steps = [[line.strip() for line in part.split("\n") if line.strip() and not line.strip().startswith("#")]
+                 for part in rules.workflow_jobs(self.text)["gate"][1:]]
+        self.assertEqual([step for step in steps if "G-AI-2" in step[0]],
+                         [["- name: G-AI-2, the rule table of ONE_MIND §3.4.4 is the code's",
+                           "run: cargo test --quiet --package om-intel --lib"]])
+
     def test_what_brings_each_job_into_a_run(self):
         nothing = {"crates": set(), "touched": set(), "native": False, "native_suites": False}
         for cause, jobs in ((None, []), (("crates", {"om-memory"}), ["memory"]), (("crates", {"om-mind"}), ["mind"]),
