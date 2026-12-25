@@ -100,11 +100,12 @@ dependents = ["om-ares", "om-server"]
 # 2026-12-24, when the internet became the default: the second filter, the rule for the file /etc/resolv.conf leads to
 # and their unit tests. 2125 lines, a quarter of them comment. From 2250 to 3300 on 2026-12-25 (packet JAIL-2, §8.4.58):
 # the jail of a Mac (seatbelt.rs, macos.rs) and the GPU grant came, the first jail went. 3211 lines, a quarter of them
-# tests.
+# tests. From 3300 to 3600 the same day: the rule that keeps a project's control files (§8.4.58, "Control files"), half of
+# it tests. 3455 lines.
 # om-ares, packet EDGE-5, 2026-12-25: a run started from the app is ended with everything it started, by the one rule for
 # the end of a process tree (`tree`); a second copy of it is what this avoids.
 [om-jail]
-src_lines = 3300
+src_lines = 3600
 dependents = ["om-ares", "om-harness", "om-harness-model"]
 
 [om-json]

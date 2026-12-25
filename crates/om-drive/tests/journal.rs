@@ -80,6 +80,8 @@ fn a_journaled_run_that_closes_verifies_and_its_last_checkpoint_is_its_manifest(
         assert!(run.join(FILE_CHECKPOINTS).is_file());
         assert!(!run.join(FILE_INPUTS).exists());
         let open_copy = dir.file("open");
+        // Waits for the journal's writer, so that no record is half copied.
+        let _ = d.core_log();
         copy_dir(&run, &open_copy);
         let rec = d.finish(&run).unwrap();
         let v = verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();

@@ -442,7 +442,12 @@ pub struct From {
 }
 
 /// The lines of `run.txt` that say what a run's shell reaches.
-const REACH: [&str; 3] = ["shell-confinement: ", "shell-env: ", "shell-grants: "];
+const REACH: [&str; 4] = [
+    "shell-confinement: ",
+    "shell-env: ",
+    "shell-grants: ",
+    "control-files: ",
+];
 
 /// The directory in a new run's folder where the first run's files stand
 /// while its code graph and slice are read again.

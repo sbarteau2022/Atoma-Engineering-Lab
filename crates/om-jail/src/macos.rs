@@ -93,7 +93,7 @@ fn check() -> Result<(), String> {
     // Both, since each has rules the other has not, and a system that does
     // not take one of them starts no command at all.
     for network in [Network::Closed, Network::Internet] {
-        let held = Held(profile(&[], &[], network));
+        let held = Held(profile(&[], &[], &[], network));
         let (runs, words) = said(command(&held, OsStr::new("/usr/bin/true")))?;
         if !runs {
             return Err(format!(
@@ -108,6 +108,44 @@ fn check() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether the rule for control files holds on this system, tried once in a
+/// folder made for it: a command makes an ordinary directory there and not
+/// one named as git's, in another case.
+pub fn keeps() -> Result<(), String> {
+    static CHECKED: OnceLock<Result<(), String>> = OnceLock::new();
+    let tried = || {
+        let name = format!("om-jail-keeps-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let no = |e: std::io::Error| format!("cannot try it in {}: {e}", dir.display());
+        std::fs::create_dir(&dir).map_err(no)?;
+        let out = std::fs::canonicalize(&dir).and_then(|real| {
+            let held = Held(profile(
+                &[],
+                std::slice::from_ref(&real),
+                &[],
+                Network::Closed,
+            ));
+            command(&held, OsStr::new("/bin/mkdir"))
+                .args([real.join("plain"), real.join(".Git")])
+                .env_clear()
+                .stdin(Stdio::null())
+                .output()
+        });
+        let made = ["plain", ".Git"].map(|name| dir.join(name).is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = out.map_err(no)?;
+        match made {
+            [true, false] => Ok(()),
+            [plain, control] => Err(format!(
+                "in a trial an ordinary directory was made: {plain}, one named .Git: {control} ({}: {})",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )),
+        }
+    };
+    CHECKED.get_or_init(tried).clone()
 }
 
 /// The names of what `jail` closes, in a fixed order.
@@ -133,14 +171,28 @@ pub fn hold(jail: &Jail, working_dir: &Path) -> Result<Held, String> {
             )
         })
     };
+    let all = |paths: Vec<&PathBuf>| paths.into_iter().map(real).collect::<Result<Vec<_>, _>>();
     let working_dir = working_dir.to_path_buf();
-    let full: Vec<PathBuf> = std::iter::once(&working_dir)
-        .chain(&jail.tmp)
-        .chain(&jail.write)
-        .map(real)
-        .collect::<Result<_, _>>()?;
-    let read: Vec<PathBuf> = jail.read.iter().map(real).collect::<Result<_, _>>()?;
-    Ok(Held(profile(&full, &read, jail.network)))
+    let read = all(jail.read.iter().collect())?;
+    let (mut full, mut kept) = (all(jail.tmp.iter().collect())?, Vec::new());
+    let work = all(vec![&working_dir])?;
+    for (paths, keep) in [
+        (work, jail.kept == Some(true)),
+        (all(jail.write.iter().collect())?, jail.kept.is_some()),
+    ] {
+        for path in paths {
+            let named = path.file_name().is_some_and(|name| {
+                CONTROL_NAMES
+                    .iter()
+                    .any(|control| name.eq_ignore_ascii_case(control))
+            });
+            match keep && !named {
+                true => kept.push(path),
+                false => full.push(path),
+            }
+        }
+    }
+    Ok(Held(profile(&full, &kept, &read, jail.network)))
 }
 
 /// `program` started by `sandbox-exec` under the profile, in the same
