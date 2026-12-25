@@ -197,6 +197,7 @@ kinds! {
     ConfigSpill = 49, "sched.open", "spilling checkpoints needs a recurrent model, the prefix cache on and restart persistence off", ["has_recurrent", "prefix_cache", "persist"];
     SpillNotPending = 50, "sched.spill", "no evicted checkpoint of this block waits for its spill", ["", "", ""];
     PageSpillNotPending = 51, "sched.spill", "no evicted page of this block waits for its spill", ["", "", ""];
+    DiskBudget = 53, "sched.spill", "a disk budget needs a run that spills, comes before its first spill, and names the same two sizes, not 0, each time", ["bytes", "page_bytes", "snapshot_bytes"];
     ForcedReply = 52, "sched.submit", "a forced reply must hold exactly max_new_tokens tokens, each below vocab_size, with a stop token only at its end", ["forced", "max_new", "token"];
     ConfigDagBudget = 46, "sched.open", "under the typed-DAG prefix index the step budget must hold a whole planned chunk beside a decode of every other running request", ["token_budget", "chunk", "max_running"];
 }

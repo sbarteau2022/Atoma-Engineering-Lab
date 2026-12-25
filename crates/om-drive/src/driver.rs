@@ -669,8 +669,15 @@ impl Driver {
 
     /// Stage OFF. The wall time of each spill and restore so far, in order
     /// (measurement only; see [`crate::restore::IoTime`]).
-    pub fn restore_times(&self) -> Option<Vec<crate::restore::IoTime>> {
-        self.pipe.restore_points().map(|r| r.times.clone())
+    pub fn restore_times(&self) -> Result<Option<Vec<crate::restore::IoTime>>, OmError> {
+        self.pipe.restore_points().map(|r| r.times()).transpose()
+    }
+
+    /// Packet MEM-2, for tests: what the disk is said to have left, in place
+    /// of asking the file system.
+    #[cfg(any(test, feature = "test-seam"))]
+    pub fn set_disk_room(&mut self, room: crate::restore::Room) {
+        self.pipe.set_room(Some(room));
     }
 
     /// Context pages the receipt recorder read and digested, and digests it

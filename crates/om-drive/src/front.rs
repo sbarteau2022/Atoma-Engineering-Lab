@@ -908,7 +908,7 @@ fn run(
     let states = driver.engine_mut().state_counts()?;
     let rows = driver.engine_mut().rows_in_one_pass()?;
     let step_program = driver.step_program()?;
-    let restore = driver.restore_stats().zip(driver.restore_times());
+    let restore = driver.restore_stats().zip(driver.restore_times()?);
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
         None => None,

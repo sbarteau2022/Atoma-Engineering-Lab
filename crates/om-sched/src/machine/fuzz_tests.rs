@@ -100,7 +100,7 @@ impl O {
 }
 #[test]
 fn fuzz() {
-    fuzz_run(false);
+    fuzz_run(false, false);
 }
 
 /// Stage OFF revision 3 (page runs): the same workloads on the recurrent
@@ -109,10 +109,22 @@ fn fuzz() {
 /// what this request's own prompt would have written, like any other reuse.
 #[test]
 fn fuzz_with_page_runs_on_disk() {
-    fuzz_run(true);
+    fuzz_run(true, false);
 }
 
-fn fuzz_run(spill: bool) {
+/// Packet MEM-2: the same with a disk budget that changes at random. The
+/// folder holds exactly the files the scheduler counts, a dropped file is one
+/// that is there, and no reuse reads bytes that were dropped.
+#[test]
+fn fuzz_with_a_disk_budget_that_moves() {
+    fuzz_run(true, true);
+}
+
+fn fuzz_run(spill: bool, budget: bool) {
+    /// What a page and a checkpoint weigh in the budget.
+    const PAGE: u64 = 3;
+    const SNAP: u64 = 10;
+    let mut drops = 0u64;
     let seeds: u64 = std::env::var("SEEDS")
         .ok()
         .and_then(|x| x.parse().ok())
@@ -157,6 +169,11 @@ fn fuzz_run(spill: bool) {
         };
         let mut s = session(c);
         let mut o = O::default();
+        // From a folder that holds nothing to one that holds most of a run.
+        let limit = 1 + r.n(400);
+        if budget {
+            s.disk_budget(r.n(limit), PAGE, SNAP).unwrap();
+        }
         // The "disk": what the oracle knew of a spilled page's positions and
         // a spilled checkpoint, by block hash.
         let mut disk_page: BTreeMap<BlockHash, Vec<Option<Vec<u32>>>> = BTreeMap::new();
@@ -230,45 +247,72 @@ fn fuzz_run(spill: bool) {
                         }
                     }
                 };
-                for a in s.take_io() {
-                    match a {
-                        IoAction::SpillPage { hash, page } => {
-                            let v = (0..4)
-                                .map(|k| o.page.get(&(page.index, k)).cloned())
-                                .collect();
-                            disk_page.insert(hash, v);
-                            if r.n(3) == 0 {
-                                late.push((true, hash));
-                            } else {
-                                s.page_spilled(hash).unwrap();
+                let mut todo = s.take_io();
+                while !todo.is_empty() {
+                    for a in std::mem::take(&mut todo) {
+                        match a {
+                            IoAction::SpillPage { hash, page } => {
+                                let v = (0..4)
+                                    .map(|k| o.page.get(&(page.index, k)).cloned())
+                                    .collect();
+                                disk_page.insert(hash, v);
+                                if r.n(3) == 0 {
+                                    late.push((true, hash));
+                                } else {
+                                    s.page_spilled(hash).unwrap();
+                                }
+                                page_spills += 1;
                             }
-                            page_spills += 1;
-                        }
-                        IoAction::RestorePage { hash, page } => {
-                            for (k, v) in disk_page[&hash].clone().into_iter().enumerate() {
-                                match v {
-                                    Some(v) => o.page.insert((page.index, k as u32), v),
-                                    None => o.page.remove(&(page.index, k as u32)),
+                            IoAction::RestorePage { hash, page } => {
+                                for (k, v) in disk_page[&hash].clone().into_iter().enumerate() {
+                                    match v {
+                                        Some(v) => o.page.insert((page.index, k as u32), v),
+                                        None => o.page.remove(&(page.index, k as u32)),
+                                    };
+                                }
+                                page_restores += 1;
+                            }
+                            IoAction::SpillSnapshot { hash, snap } => {
+                                disk_snap.insert(hash, o.snap.get(&snap.index).cloned());
+                                if r.n(3) == 0 {
+                                    late.push((false, hash));
+                                } else {
+                                    s.spilled(hash).unwrap();
+                                }
+                            }
+                            IoAction::RestoreSnapshot { hash, snap } => {
+                                match disk_snap[&hash].clone() {
+                                    Some(v) => o.snap.insert(snap.index, v),
+                                    None => o.snap.remove(&snap.index),
                                 };
+                                snap_restores += 1;
                             }
-                            page_restores += 1;
-                        }
-                        IoAction::SpillSnapshot { hash, snap } => {
-                            disk_snap.insert(hash, o.snap.get(&snap.index).cloned());
-                            if r.n(3) == 0 {
-                                late.push((false, hash));
-                            } else {
-                                s.spilled(hash).unwrap();
+                            IoAction::DropSpilled { hash, file } => {
+                                let there = match file {
+                                    DiskFile::Page => disk_page.remove(&hash).is_some(),
+                                    DiskFile::Snapshot => disk_snap.remove(&hash).is_some(),
+                                };
+                                assert!(
+                                    there,
+                                    "seed {seed}: dropped a {file:?} that is not on disk"
+                                );
+                                drops += 1;
                             }
+                            other => panic!("unexpected io {other:?}"),
                         }
-                        IoAction::RestoreSnapshot { hash, snap } => {
-                            match disk_snap[&hash].clone() {
-                                Some(v) => o.snap.insert(snap.index, v),
-                                None => o.snap.remove(&snap.index),
-                            };
-                            snap_restores += 1;
-                        }
-                        other => panic!("unexpected io {other:?}"),
+                    }
+                    todo = s.take_io();
+                }
+                if budget {
+                    s.core.check_disk();
+                    // Every file is one the scheduler counts, and the reverse.
+                    assert_eq!(
+                        PAGE * disk_page.len() as u64 + SNAP * disk_snap.len() as u64,
+                        s.core.disk_bytes(),
+                        "seed {seed}: the folder and the count of it differ"
+                    );
+                    if r.n(6) == 0 {
+                        s.disk_budget(r.n(limit), PAGE, SNAP).unwrap();
                     }
                 }
                 if !pages_index {
@@ -379,7 +423,8 @@ fn fuzz_run(spill: bool) {
     println!("FUZZ seeds {seeds} bad {bad} stalls {stalls} asked-again {again}; reused ids {}, readmitted {}, adopted {}, cancels {}, preempted {}, pages evicted {}, snapshots evicted {}", tot[0], tot[1], tot[2], tot[3], tot[4], tot[5], tot[6]);
     println!("FUZZ reuses by (stride, live sequences): {cover:?}; blocks taken from a sibling's listing {from_sibling}");
     if spill {
-        println!("FUZZ page runs: pages spilled {page_spills}, pages restored {page_restores}, checkpoints restored {snap_restores}");
+        println!("FUZZ page runs: pages spilled {page_spills}, pages restored {page_restores}, checkpoints restored {snap_restores}, files dropped {drops}");
+        assert_eq!(budget, drops > 0);
         assert!(
             page_restores > 0 && snap_restores > 0,
             "fuzz: spill on and nothing came back from disk"

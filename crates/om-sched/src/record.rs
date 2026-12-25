@@ -40,6 +40,7 @@
 //!          | 0x0a                             RequestStepAhead
 //!          | 0x0b hash:digest                 Spilled (stage OFF)
 //!          | 0x0c hash:digest                 PageSpilled (stage OFF, page runs)
+//!          | 0x0d bytes:u64 page_bytes:u64 snapshot_bytes:u64   DiskBudget (MEM-2)
 //! spans    = count:u32 (kind:u8 start:u32 end:u32)*   kind = index in SpanKind::ALL
 //! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline lane
 //! sampling = 0x01 | 0x02 seed:u64 temperature:f32 top_p:f32 top_k:u32
@@ -59,7 +60,8 @@
 //! tags 22 and 23 (stage OFF) likewise: only a run with `spill_snapshots`
 //! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
 //! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
-//! spill. `decode(encode(x)) == x` and
+//! spill. Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
+//! driver gives a disk budget writes them. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!
@@ -77,8 +79,8 @@ use crate::determinism::Mode;
 use crate::policy::Placement;
 use crate::refusal::{Refusal, RefusalKind};
 use crate::types::{
-    FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig, MAX_POOL_ENTRIES,
-    MAX_PROMPT_TOKENS, MAX_SALT_BYTES, MAX_STOP_TOKENS,
+    DiskFile, FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig,
+    MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS, MAX_SALT_BYTES, MAX_STOP_TOKENS,
 };
 use om_ir::digest::Digest32;
 use om_ir::text::{Span, SpanKind};
@@ -309,6 +311,14 @@ pub enum InputEvent {
     /// block `hash`, which the core asked it to spill, is on disk. Only
     /// under `spill_snapshots`.
     PageSpilled { hash: [u8; 32] },
+    /// Packet MEM-2. The folder of restore points may hold `bytes`; a page
+    /// file weighs `page_bytes` and a checkpoint file `snapshot_bytes`
+    /// (tag 0x0d).
+    DiskBudget {
+        bytes: u64,
+        page_bytes: u64,
+        snapshot_bytes: u64,
+    },
 }
 
 /// One thing the core decided because of an input.
@@ -457,6 +467,9 @@ pub enum Decision {
         hash: [u8; 32],
         page: PageRef,
     },
+    /// Packet MEM-2. The file of block `hash` was dropped from the disk
+    /// (tag 27, then 1 for a checkpoint or 2 for a page).
+    SpilledDropped { hash: [u8; 32], file: DiskFile },
 }
 
 // ------------------------------------------------------------------ writing
@@ -714,6 +727,16 @@ impl InputEvent {
                 w.u8(0x0c);
                 w.raw(hash);
             }
+            InputEvent::DiskBudget {
+                bytes,
+                page_bytes,
+                snapshot_bytes,
+            } => {
+                w.u8(0x0d);
+                w.u64(*bytes);
+                w.u64(*page_bytes);
+                w.u64(*snapshot_bytes);
+            }
         }
     }
 }
@@ -924,6 +947,14 @@ impl Decision {
                 w.u64(*request);
                 w.raw(hash);
                 put_page(w, page);
+            }
+            Decision::SpilledDropped { hash, file } => {
+                w.u8(27);
+                w.u8(match file {
+                    DiskFile::Snapshot => 1,
+                    DiskFile::Page => 2,
+                });
+                w.raw(hash);
             }
             Decision::Faulted { refusal } => {
                 put_faulted(w, refusal);
@@ -1440,6 +1471,11 @@ impl InputEvent {
             0x0c => InputEvent::PageSpilled {
                 hash: get_hash(r, "block hash")?,
             },
+            0x0d => InputEvent::DiskBudget {
+                bytes: r.u64("bytes")?,
+                page_bytes: r.u64("page_bytes")?,
+                snapshot_bytes: r.u64("snapshot_bytes")?,
+            },
             tag => return Err(r.unknown_tag("event", at, tag)),
         })
     }
@@ -1655,6 +1691,16 @@ impl Decision {
                     return Err(r.refuse_at(cat, "no drafts is not written", "drafts=0"));
                 }
                 Decision::Drafted { seq, drafts }
+            }
+            27 => {
+                let at = r.at();
+                let file = match r.u8("file")? {
+                    1 => DiskFile::Snapshot,
+                    2 => DiskFile::Page,
+                    tag => return Err(r.unknown_tag("file", at, tag)),
+                };
+                let hash = get_hash(r, "block hash")?;
+                Decision::SpilledDropped { hash, file }
             }
             tag => return Err(r.unknown_tag("decision", at, tag)),
         })

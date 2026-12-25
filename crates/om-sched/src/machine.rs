@@ -88,14 +88,15 @@ use crate::record::{
 };
 use crate::refusal::{InvariantSite, Refusal, RefusalKind};
 use crate::types::{
-    CachedBlock, Completion, FinishReason, IoAction, PrefixIndex, Request, RequestSampling,
-    SchedStats, SchedulerConfig, MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS, MAX_SALT_BYTES,
-    MAX_STOP_TOKENS,
+    CachedBlock, Completion, DiskFile, FinishReason, IoAction, PrefixIndex, Request,
+    RequestSampling, SchedStats, SchedulerConfig, MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS,
+    MAX_SALT_BYTES, MAX_STOP_TOKENS,
 };
 use om_ir::digest::Digest32;
 use om_ir::text::Span;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod disk;
 mod typed;
 
 /// Packet ASYNC-1. Steps in flight at most: the step running and the step
@@ -200,6 +201,7 @@ pub(crate) enum InputCode {
     RequestStepAhead = 8,
     Spilled = 9,
     PageSpilled = 10,
+    DiskBudget = 11,
 }
 
 impl Output {
@@ -219,6 +221,7 @@ impl Output {
             Output::Adopted { .. } => 10,
             Output::Spilled => 11,
             Output::PageSpilled => 12,
+            Output::DiskBudget => 13,
         }
     }
 }
@@ -298,6 +301,9 @@ struct SpilledBlock {
     tokens: Vec<u32>,
     salt: Vec<u8>,
     prefix_depth: u32,
+    /// The block was computed again while its page was on its way to the
+    /// disk: the file is an earlier writer's and is not listed.
+    stale: bool,
 }
 
 /// Where the checkpoint at a hit's end is.
@@ -385,6 +391,8 @@ pub enum Output {
     Spilled,
     /// Stage OFF, page runs. A spilled page was noted as on disk.
     PageSpilled,
+    /// Packet MEM-2. The disk budget is in force.
+    DiskBudget,
 }
 
 /// Everything one input did: its sealed receipt, the sealed decisions it
@@ -493,8 +501,9 @@ pub struct SchedulerCore {
     io: Vec<IoAction>,
     finished: Vec<Completion>,
     /// Stage OFF. Evicted checkpoints asked to be spilled by this input and
-    /// not yet confirmed by an `InputEvent::Spilled`.
-    spill_pending: BTreeSet<BlockHash>,
+    /// not yet confirmed by an `InputEvent::Spilled`; true when the block's
+    /// checkpoint was computed again meanwhile, so the file is not listed.
+    spill_pending: BTreeMap<BlockHash, bool>,
     /// Stage OFF. Checkpoints the driver confirmed on disk. A lookup counts
     /// them as hits; an admission on one restores it into a fresh slot.
     spilled: BTreeSet<BlockHash>,
@@ -508,6 +517,12 @@ pub struct SchedulerCore {
     /// Stage OFF, page runs. For a block, how many of its children's pages
     /// went to disk: the block's page is part of their restore point.
     spilled_children: BTreeMap<BlockHash, u32>,
+    /// Packet MEM-2. For a block, in the cache or not, how many of its
+    /// children are cached: they need its page to be found.
+    cached_children: BTreeMap<BlockHash, u32>,
+    /// Packet MEM-2. The budget of the files on disk, when the driver gave
+    /// one.
+    disk: disk::DiskBudget,
 }
 
 /// The prefill chunk length the batching rule uses: a page for a recurrent
@@ -736,11 +751,13 @@ impl SchedulerCore {
             pending: Vec::new(),
             io: Vec::new(),
             finished: Vec::new(),
-            spill_pending: BTreeSet::new(),
+            spill_pending: BTreeMap::new(),
             spilled: BTreeSet::new(),
             page_spill_pending: BTreeMap::new(),
             spilled_pages: BTreeMap::new(),
             spilled_children: BTreeMap::new(),
+            cached_children: BTreeMap::new(),
+            disk: disk::DiskBudget::default(),
         };
         let (np, ns) = (pages.len() as u32, snapshots.len() as u32);
         let applied = core.record_and_run(event, |core, _| {
@@ -1061,7 +1078,15 @@ impl SchedulerCore {
             } => self.handle_adopt(parent, &tokens, &salt, with_snapshot),
             InputEvent::Spilled { hash } => self.handle_spilled(hash),
             InputEvent::PageSpilled { hash } => self.handle_page_spilled(hash),
+            InputEvent::DiskBudget {
+                bytes,
+                page_bytes,
+                snapshot_bytes,
+            } => self.handle_disk_budget(bytes, page_bytes, snapshot_bytes),
         };
+        if result.is_ok() {
+            self.fit_disk();
+        }
         match result {
             Ok(output) => output,
             Err(refusal) => Output::Refused(refusal),
@@ -1567,6 +1592,7 @@ impl SchedulerCore {
         salt: Vec<u8>,
     ) {
         if let Some(p) = parent {
+            *self.cached_children.entry(p).or_default() += 1;
             if let Some(pi) = self.blocks_info.get_mut(&p) {
                 pi.children += 1;
             }
@@ -1683,6 +1709,50 @@ impl SchedulerCore {
         Ok(())
     }
 
+    /// Evicts up to `need` idle blocks that have cached children, the deepest
+    /// first, for a request that runs alone and would end without a page.
+    /// Packet MEM-2 found the case: a request that cannot resume from a
+    /// cached run (no checkpoint in it) computes its own copy, and the blocks
+    /// it adds become children of the cached run. They are in use, so no
+    /// block of that run was ever a leaf, and the run stayed until the
+    /// request had ended for want of a page. A child whose parent is gone is
+    /// not found by a lookup and leaves as any other block does.
+    fn evict_under_children(&mut self, need: usize) -> Result<(), Refusal> {
+        let mut idle: Vec<PageMeta> = self
+            .blocks
+            .evictable()
+            .into_iter()
+            .filter_map(|(_, p)| self.meta.get(&pkey(p)).copied())
+            .collect();
+        idle.sort_by_key(|m| (std::cmp::Reverse(m.prefix_depth), pkey(m.page)));
+        let candidates = idle.len();
+        idle.truncate(need);
+        let mut victims = Vec::with_capacity(idle.len());
+        for meta in idle {
+            self.evict_one(meta)?;
+            victims.push(VictimRecord {
+                page: meta.page,
+                hash: meta.hash,
+                requested: Placement::Drop,
+                honoured: true,
+                outcome: VictimOutcome::Evicted,
+            });
+        }
+        if !victims.is_empty() {
+            self.pending.push(Decision::Evicted {
+                need: need as u32,
+                candidates: candidates as u32,
+                stop: if victims.len() == need {
+                    EvictStop::Satisfied
+                } else {
+                    EvictStop::NoUsableVictim
+                },
+                victims,
+            });
+        }
+        Ok(())
+    }
+
     /// Source `evict_pages`, 836-889, for one victim. Stage OFF, page runs
     /// (ONE_MIND.md §3.4.5.6 revision 3): a block whose page belongs to a
     /// restore point (it has a checkpoint, or a child's page went to disk)
@@ -1701,7 +1771,7 @@ impl SchedulerCore {
             && (self.spilled_pages.contains_key(&hash)
                 || self.snap_cache.contains_key(&hash)
                 || self.spilled.contains(&hash)
-                || self.spill_pending.contains(&hash)
+                || self.spill_pending.contains_key(&hash)
                 || self.spilled_children.get(&hash).is_some_and(|&n| n > 0));
         if !spill {
             if let Some(t) = self.typed.as_mut() {
@@ -1717,6 +1787,13 @@ impl SchedulerCore {
         {
             pi.children = pi.children.saturating_sub(1);
         }
+        let parent = info.as_ref().and_then(|i| i.parent);
+        if let Some(n) = parent.and_then(|p| self.cached_children.get_mut(&p)) {
+            *n -= 1;
+            if *n == 0 {
+                parent.map(|p| self.cached_children.remove(&p));
+            }
+        }
         if let Some(c) = self.snap_cache.remove(&hash) {
             if c.users != 0 {
                 return Err(inv(
@@ -1727,8 +1804,8 @@ impl SchedulerCore {
             }
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
-            if spill && !self.spilled.contains(&hash) && !self.spill_pending.contains(&hash) {
-                self.spill_pending.insert(hash);
+            if spill && !self.spilled.contains(&hash) && !self.spill_pending.contains_key(&hash) {
+                self.spill_pending.insert(hash, false);
                 self.io.push(IoAction::SpillSnapshot { hash, snap: c.snap });
             }
         }
@@ -1748,6 +1825,7 @@ impl SchedulerCore {
                         tokens: info.tokens,
                         salt: info.salt,
                         prefix_depth: meta.prefix_depth,
+                        stale: false,
                     },
                 );
                 self.io.push(IoAction::SpillPage {
@@ -1756,6 +1834,7 @@ impl SchedulerCore {
                 });
             }
         }
+        self.drop_unneeded_pages(parent);
         // Packet SV-2, ONE_MIND.md §8.4.9. The page's prompt-end checkpoint goes with it.
         self.drop_prompt_ends_for_page(meta.page)?;
         self.free_pages.insert(k);
@@ -1847,10 +1926,13 @@ impl SchedulerCore {
                 .ok_or_else(|| inv(InvariantSite::CachedSnapshot, 0, 0))?;
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
-            if self.cfg.spill_snapshots && !self.spilled.contains(&h) {
+            if self.cfg.spill_snapshots
+                && !self.spilled.contains(&h)
+                && !self.spill_pending.contains_key(&h)
+            {
                 // Stage OFF. The slot is free from here on, so the driver
                 // copies it out before any step this input planned runs.
-                self.spill_pending.insert(h);
+                self.spill_pending.insert(h, false);
                 self.io.push(IoAction::SpillSnapshot {
                     hash: h,
                     snap: c.snap,
@@ -2209,6 +2291,10 @@ impl SchedulerCore {
         if let Some(t) = self.typed.as_mut() {
             t.record_reuse(request, hit_tokens)
                 .map_err(|_| inv(InvariantSite::Dag, request, 4))?;
+        }
+        if let Some(h) = hashes.last() {
+            // Packet MEM-2: a request resumed from it, so its file stays longer.
+            self.rank_on_disk(h);
         }
         self.stats.admitted += 1;
         self.stats.prefix_hit_tokens += u64::from(hit_tokens);
@@ -2620,12 +2706,15 @@ impl SchedulerCore {
                         }
                     }
                 }
+                if self.free_pages.len() < missing && chosen.is_empty() && self.running.len() == 1 {
+                    self.evict_under_children(missing - self.free_pages.len())?;
+                }
                 if self.free_pages.len() < missing {
                     if chosen.is_empty() && self.running.len() == 1 {
                         // Finding F2: the source returned an error for the
                         // whole core here. The submit bound makes this
-                        // unreachable; if it is reached, only this request
-                        // ends.
+                        // unreachable, now that idle pages with children go
+                        // too; if it is reached, only this request ends.
                         let done = self.finish(i, FinishReason::PoolExhausted)?;
                         self.finished.push(done);
                         self.check_conservation()?;
@@ -3166,18 +3255,21 @@ impl SchedulerCore {
                 // keeps out of the typed index), so both are dropped, the
                 // listing of the spilled page gives way to this one, and a
                 // later eviction spills what this writer computed.
-                self.spilled.remove(&h);
+                // Packet MEM-2: under a budget both files are deleted too.
+                let on_disk = self.spilled_pages.remove(&h).is_some();
                 // A spill still waiting for its confirm keeps its listing too
-                // (`evict_one` skips `forget` when it spills); the confirm,
-                // when it comes, finds the block resident and is dropped
-                // (`handle_page_spilled`).
-                if self.spilled_pages.remove(&h).is_some()
-                    || self.page_spill_pending.contains_key(&h)
-                {
+                // (`evict_one` skips `forget` when it spills); it is marked,
+                // and its confirm lists nothing.
+                if on_disk | self.outdate_pending(&h, true) {
                     if let Some(t) = self.typed.as_mut() {
                         t.forget(&h);
                     }
                 }
+                if on_disk {
+                    self.drop_stale_page(&h, self.running[idx].hashes.last().copied());
+                }
+                self.drop_disk_snapshot(&h);
+                self.spilled.remove(&h);
             }
             if let Some(t) = self.typed.as_mut() {
                 t.note_block(id, b as u32, h, page, ok, computed)
@@ -3530,7 +3622,11 @@ impl SchedulerCore {
                     // writer's (its pages were computed again here, so the
                     // writer rule may not hold for it); this one replaces it
                     // and is the one a later eviction spills.
+                    self.drop_disk_snapshot(&h);
                     self.spilled.remove(&h);
+                    if let Some(stale) = self.spill_pending.get_mut(&h) {
+                        *stale = true;
+                    }
                     self.snap_cache.insert(
                         h,
                         CachedSnap {
@@ -3687,21 +3783,44 @@ impl SchedulerCore {
 
     // ------------------------------------------------------------ stage OFF
 
+    /// Block `h` was computed again or adopted: what is on its way to the disk
+    /// for it is another writer's. Answers whether its page was.
+    fn outdate_pending(&mut self, h: &BlockHash, snapshot: bool) -> bool {
+        if snapshot {
+            if let Some(stale) = self.spill_pending.get_mut(h) {
+                *stale = true;
+            }
+        }
+        match self.page_spill_pending.get_mut(h) {
+            Some(b) => {
+                b.stale = true;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Stage OFF. The driver confirms the evicted checkpoint of block `hash`
     /// is on disk; from now on a lookup counts it as a hit. Only a spill
     /// this core asked for and has not yet been told of is accepted.
     fn handle_spilled(&mut self, hash: BlockHash) -> Result<Output, Refusal> {
-        if !self.spill_pending.remove(&hash) {
+        let Some(stale) = self.spill_pending.remove(&hash) else {
             return Err(Refusal::of(RefusalKind::SpillNotPending));
-        }
-        if self.snap_cache.contains_key(&hash) {
+        };
+        if stale {
             // A checkpoint for this block was written again while the spill
-            // was in flight; the resident one wins (see `handle_page_spilled`).
+            // was in flight, and may be gone from its slot since: the file
+            // is the earlier writer's (see `handle_page_spilled`).
+            if self.has_disk_budget() {
+                self.drop_file(hash, DiskFile::Snapshot);
+                self.drop_unneeded_pages(Some(hash));
+            }
             return Ok(Output::Spilled);
         }
         self.spilled.insert(hash);
         self.stats.spilled_snapshots += 1;
         self.pending.push(Decision::SnapshotSpilled { hash });
+        self.rank_on_disk(&hash);
         Ok(Output::Spilled)
     }
 
@@ -3711,11 +3830,18 @@ impl SchedulerCore {
         let Some(b) = self.page_spill_pending.remove(&hash) else {
             return Err(Refusal::of(RefusalKind::PageSpillNotPending));
         };
-        if self.hash_page.contains_key(&hash) {
+        if b.stale {
             // Computed again and registered while the spill was in flight:
-            // the resident page is this block now, and what the driver wrote
-            // is the earlier writer's. Not listed as on disk, so a later
-            // eviction spills the resident page over it.
+            // what the driver wrote is the earlier writer's. Not listed as
+            // on disk, so a later eviction spills the page over it. (Seeds
+            // 1800 and 2964 of the page-run fuzz: such a block evicted again
+            // before the confirm was listed with the earlier writer's bytes.)
+            if !self.hash_page.contains_key(&hash) {
+                if let Some(t) = self.typed.as_mut() {
+                    t.forget(&hash);
+                }
+            }
+            self.drop_stale_page(&hash, b.parent);
             return Ok(Output::PageSpilled);
         }
         self.spilled_pages.insert(hash, b);
@@ -3724,6 +3850,7 @@ impl SchedulerCore {
         }
         self.stats.spilled_pages += 1;
         self.pending.push(Decision::PageSpilled { hash });
+        self.drop_unneeded_pages(Some(hash));
         Ok(Output::PageSpilled)
     }
 
@@ -3789,8 +3916,11 @@ impl SchedulerCore {
             if let Some(t) = self.typed.as_mut() {
                 t.forget(&hash);
             }
+            self.drop_stale_page(&hash, parent);
         }
+        self.outdate_pending(&hash, want_snap);
         if want_snap {
+            self.drop_disk_snapshot(&hash);
             self.spilled.remove(&hash);
         }
         self.blocks.register_full_block(hash, page);
@@ -4065,6 +4195,24 @@ impl Session {
         }
     }
 
+    /// Packet MEM-2. The folder of restore points may hold `bytes`.
+    pub fn disk_budget(
+        &mut self,
+        bytes: u64,
+        page_bytes: u64,
+        snapshot_bytes: u64,
+    ) -> Result<(), Refusal> {
+        match self.apply(InputEvent::DiskBudget {
+            bytes,
+            page_bytes,
+            snapshot_bytes,
+        }) {
+            Output::Refused(r) => Err(r),
+            Output::DiskBudget => Ok(()),
+            other => Err(unexpected(InputCode::DiskBudget, &other)),
+        }
+    }
+
     /// Adopts a restored block. Returns the hash, the page the caller must
     /// fill, and the snapshot slot to fill when one was asked for.
     pub fn adopt_block(
@@ -4097,6 +4245,8 @@ mod admission_tests;
 mod ahead_tests;
 #[cfg(test)]
 mod defect_tests;
+#[cfg(test)]
+mod disk_tests;
 #[cfg(test)]
 mod draft_tests;
 #[cfg(test)]

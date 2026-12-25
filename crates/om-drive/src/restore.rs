@@ -27,6 +27,11 @@
 //! scheduler has already planned on the restore, so the run stops rather
 //! than resume a sequence from bytes nobody computed.
 //!
+//! Packet MEM-2: a file goes when the scheduler drops its block from the disk
+//! ([`RestoreStore::remove`]), which it does to stay within the budget the
+//! driver measures ([`half_of_the_room`]). The index is of use to this run
+//! only, so SQLite does not wait for the disk when it writes it.
+//!
 //! Provenance: written in this repository for stage OFF, 2026-12-21. The
 //! SQLite crate is the one `om-telemetry` pins (`rusqlite` =0.44.0,
 //! bundled, packet OBS-1).
@@ -34,6 +39,7 @@
 use crate::policy::refuse;
 use om_ir::digest::{hex, unhex};
 use om_ir::OmError;
+use om_sched::types::DiskFile;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -68,12 +74,51 @@ impl Kind {
         }
     }
 
+    fn code(self) -> i64 {
+        match self {
+            Kind::Snapshot => 0,
+            Kind::Page => 1,
+        }
+    }
+
     fn noun(self) -> &'static str {
         match self {
             Kind::Snapshot => "snapshot",
             Kind::Page => "page",
         }
     }
+}
+
+impl From<DiskFile> for Kind {
+    fn from(f: DiskFile) -> Kind {
+        match f {
+            DiskFile::Snapshot => Kind::Snapshot,
+            DiskFile::Page => Kind::Page,
+        }
+    }
+}
+
+/// Bytes left on the disk that holds a folder, however they are known.
+pub type Room = Box<dyn FnMut(&Path) -> Result<u64, OmError>>;
+
+/// Bytes the file system of `dir` still has for this user.
+pub fn free_bytes(dir: &Path) -> Result<u64, OmError> {
+    let s = rustix::fs::statvfs(dir).map_err(|e| {
+        refuse(
+            SITE,
+            "cannot read how much room the disk has left",
+            format!("{}: {e}", dir.display()),
+        )
+    })?;
+    Ok(s.f_bavail.saturating_mul(s.f_frsize))
+}
+
+/// What a folder that holds `held` bytes on a disk with `free` bytes left may
+/// hold: never more than it leaves free. In whole multiples of `unit`, so
+/// that a few blocks written elsewhere on the disk are not a new budget.
+pub fn half_of_the_room(held: u64, free: u64, unit: u64) -> u64 {
+    let half = held.saturating_add(free) / 2;
+    half - half % unit.max(1)
 }
 
 /// The page files of one run's spilled checkpoints and pages, and their
@@ -83,14 +128,13 @@ pub struct RestoreStore {
     /// Held from open to drop: the folder has one run at a time.
     _lock: Locked,
     db: Connection,
-    /// Kind and block hash to the SHA-256 of the bytes written for it.
-    digests: BTreeMap<(Kind, [u8; 32]), [u8; 32]>,
+    /// Kind and block hash to the SHA-256 and the length of the bytes
+    /// written for it.
+    files: BTreeMap<(Kind, [u8; 32]), ([u8; 32], u64)>,
+    /// The bytes of those files.
+    held: u64,
     /// Files written and read, and bytes moved, since open.
     pub stats: RestoreStats,
-    /// The driver's wall time of each spill and restore, in order (PR-OFF-1's
-    /// H-OFF-2 reads the spills). Measurement only: nothing here enters the
-    /// run record, which stays deterministic.
-    pub times: Vec<IoTime>,
 }
 
 /// One spill or restore as the driver timed it: for a spill, the read of the
@@ -120,6 +164,11 @@ pub struct RestoreStats {
     /// bytes.
     pub cleared: u64,
     pub cleared_bytes: u64,
+    /// Packet MEM-2. Files the scheduler dropped (checkpoints and pages),
+    /// their bytes, and the most the folder held after an input.
+    pub dropped: u64,
+    pub dropped_bytes: u64,
+    pub peak_bytes: u64,
 }
 
 /// The folder's lock file. Dropping it unlocks first: a lock belongs to the
@@ -225,6 +274,8 @@ impl RestoreStore {
         let (cleared, cleared_bytes) = clear(dir)?;
         let db = Connection::open(dir.join("index.sqlite"))
             .map_err(|e| sql(e, "cannot open the restore index"))?;
+        db.pragma_update(None, "synchronous", "OFF")
+            .map_err(|e| sql(e, "cannot open the restore index"))?;
         for kind in Kind::ALL {
             db.execute_batch(&format!(
                 "CREATE TABLE IF NOT EXISTS {0} (
@@ -241,17 +292,26 @@ impl RestoreStore {
             ))
             .map_err(|e| sql(e, "cannot create the restore index"))?;
         }
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS restore_times (
+                 kind INTEGER NOT NULL,
+                 spill INTEGER NOT NULL,
+                 ns INTEGER NOT NULL
+             );
+             DELETE FROM restore_times;",
+        )
+        .map_err(|e| sql(e, "cannot create the restore index"))?;
         Ok(RestoreStore {
             dir: dir.to_path_buf(),
             _lock: lock,
             db,
-            digests: BTreeMap::new(),
+            files: BTreeMap::new(),
+            held: 0,
             stats: RestoreStats {
                 cleared,
                 cleared_bytes,
                 ..RestoreStats::default()
             },
-            times: Vec::new(),
         })
     }
 
@@ -313,7 +373,9 @@ impl RestoreStore {
                 ],
             )
             .map_err(|e| sql(e, "cannot write the restore index"))?;
-        self.digests.insert((kind, *hash), digest);
+        let len = bytes.len() as u64;
+        let old = self.files.insert((kind, *hash), (digest, len));
+        self.held = self.held - old.map_or(0, |o| o.1) + len;
         match kind {
             Kind::Snapshot => {
                 self.stats.spilled += 1;
@@ -348,7 +410,7 @@ impl RestoreStore {
         len: usize,
     ) -> Result<Vec<u8>, OmError> {
         let key = hex(hash);
-        let want = *self.digests.get(&(kind, *hash)).ok_or_else(|| {
+        let (want, _) = *self.files.get(&(kind, *hash)).ok_or_else(|| {
             refuse(
                 SITE,
                 "no restore point was written for this block",
@@ -410,6 +472,84 @@ impl RestoreStore {
             }
         }
         Ok(bytes)
+    }
+
+    /// Packet MEM-2. Deletes the file written for block `hash`, and its row.
+    /// Refused by name when this run wrote none: the folder is not asked what
+    /// it holds, and nothing else in it is touched.
+    pub fn remove(&mut self, kind: Kind, hash: &[u8; 32]) -> Result<(), OmError> {
+        let key = hex(hash);
+        let (_, len) = self.files.remove(&(kind, *hash)).ok_or_else(|| {
+            refuse(
+                SITE,
+                "no restore point was written for this block",
+                format!("block={key}, kind={}", kind.noun()),
+            )
+        })?;
+        let path = self.path_of(kind, hash);
+        std::fs::remove_file(&path).map_err(|e| {
+            refuse(
+                SITE,
+                "cannot remove a restore point",
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+        self.db
+            .execute(
+                &format!("DELETE FROM {} WHERE block_hash = ?1", kind.table()),
+                params![key],
+            )
+            .map_err(|e| sql(e, "cannot write the restore index"))?;
+        self.held -= len;
+        self.stats.dropped += 1;
+        self.stats.dropped_bytes += len;
+        Ok(())
+    }
+
+    /// The bytes of the files in the folder.
+    pub fn held_bytes(&self) -> u64 {
+        self.held
+    }
+
+    /// Notes what the folder holds now that an input's work is done.
+    pub(crate) fn settled(&mut self) {
+        self.stats.peak_bytes = self.stats.peak_bytes.max(self.held);
+    }
+
+    /// Notes the driver's wall time of one spill or restore. Measurement
+    /// only: it stays in the index and never enters the run record.
+    pub fn note_time(&mut self, t: IoTime) -> Result<(), OmError> {
+        self.db
+            .execute(
+                "INSERT INTO restore_times (kind, spill, ns) VALUES (?1, ?2, ?3)",
+                params![t.kind.code(), t.spill, t.nanos.min(i64::MAX as u64) as i64],
+            )
+            .map_err(|e| sql(e, "cannot write the restore index"))?;
+        Ok(())
+    }
+
+    /// The driver's wall time of each spill and restore, in order (PR-OFF-1's
+    /// H-OFF-2 reads the spills).
+    pub fn times(&self) -> Result<Vec<IoTime>, OmError> {
+        let bad = |e| sql(e, "cannot read the restore index");
+        let mut q = self
+            .db
+            .prepare("SELECT kind, spill, ns FROM restore_times ORDER BY rowid")
+            .map_err(bad)?;
+        let it = q
+            .query_map([], |r| {
+                Ok(IoTime {
+                    kind: if r.get::<_, i64>(0)? == Kind::Page.code() {
+                        Kind::Page
+                    } else {
+                        Kind::Snapshot
+                    },
+                    spill: r.get(1)?,
+                    nanos: r.get::<_, i64>(2)? as u64,
+                })
+            })
+            .map_err(bad)?;
+        it.collect::<Result<_, _>>().map_err(bad)
     }
 
     /// The index rows, for a readout: (block hash, sha256, bytes, restores).

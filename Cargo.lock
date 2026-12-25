@@ -3624,6 +3624,7 @@ dependencies = [
  "om-sched",
  "om-torus",
  "rusqlite",
+ "rustix 1.1.6",
  "sha2 0.10.9",
 ]
 

@@ -379,3 +379,108 @@ fn the_service_refuses_restore_points_on_a_run_that_does_not_spill() {
     };
     assert!(e.to_string().contains("does not spill"), "{e}");
 }
+
+/// Twelve prompts of 17 tokens, asked twice over, one at a time.
+fn rounds(f: &Fixture, depth: u32, name: &str, room: Option<om_drive::restore::Room>) -> Rounds {
+    let cfg = pressure_cfg(f, depth, room.is_some(), Pressure::Pages);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    let dir = Dir::new(name);
+    let points = dir.file("points");
+    if let Some(room) = room {
+        d.attach_restore_points(&points).unwrap();
+        d.set_disk_room(room);
+    }
+    let mut folder = Vec::new();
+    for id in 1..=24u64 {
+        let p = prompt(3 + 2 * ((id as u32 - 1) % 12), 17);
+        d.submit(request(id, p, 6)).unwrap();
+        while !d.core().is_idle() {
+            let r = d.step().unwrap();
+            assert!(!matches!(r.kind, StepKind::NoPlan(_)), "stalled: {r:?}");
+            if points.exists() {
+                let files = bytes_in(&points);
+                assert_eq!(files, d.core().disk_bytes(), "request {id}");
+                folder.push(files);
+            }
+        }
+    }
+    let tokens = tokens_of(&d.take_ended());
+    let (stats, store) = (d.core().stats(), d.restore_stats());
+    let record = d.finish(&dir.file("run")).unwrap();
+    Rounds {
+        tokens,
+        stats,
+        store,
+        folder,
+        record,
+        _dir: dir,
+    }
+}
+
+struct Rounds {
+    tokens: std::collections::BTreeMap<u64, Vec<u32>>,
+    stats: om_sched::types::SchedStats,
+    store: Option<om_drive::restore::RestoreStats>,
+    /// The bytes of the restore points in the folder after each step.
+    folder: Vec<u64>,
+    record: om_drive::RunRecord,
+    _dir: Dir,
+}
+
+fn bytes_in(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| {
+            let n = e.file_name().into_string().unwrap();
+            n.ends_with(".snap") || n.ends_with(".page")
+        })
+        .map(|e| e.metadata().unwrap().len())
+        .sum()
+}
+
+/// Packet MEM-2, predictions B1 and B2: the disk loses nine tenths of its
+/// room in the middle of a run. The folder is within the new budget at once,
+/// no token changes, and the record replays, though the disk of the replay
+/// has another size.
+#[test]
+fn a_disk_that_shrinks_to_a_tenth_in_mid_run_changes_no_token_and_replays() {
+    let f = Fixture::new(true);
+    for depth in [1, 2] {
+        let name = |s: &str| format!("disk-{s}-{depth}");
+        let off = rounds(&f, depth, &name("off"), None);
+        let all = rounds(&f, depth, &name("all"), Some(Box::new(|_| Ok(1 << 40))));
+        let store = all.store.unwrap();
+        let whole = *all.folder.iter().max().unwrap();
+        assert_eq!(store.peak_bytes, whole);
+        assert!(all.stats.restored_snapshots > 0, "{:?}", all.stats);
+
+        // The folder and the free bytes make up a disk that holds `size`.
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let seen = calls.clone();
+        let half = all.stats.spilled_snapshots as u32 / 2;
+        let cut = rounds(
+            &f,
+            depth,
+            &name("cut"),
+            Some(Box::new(move |dir| {
+                seen.set(seen.get() + 1);
+                let size = 2 * if seen.get() < half { whole } else { whole / 10 };
+                Ok(size.saturating_sub(bytes_in(dir)))
+            })),
+        );
+        assert!(calls.get() > half, "the disk never shrank");
+        let store = cut.store.unwrap();
+        assert!(cut.stats.dropped_snapshots > 0 && cut.stats.dropped_pages > 0);
+        assert_eq!(
+            store.dropped,
+            cut.stats.dropped_snapshots + cut.stats.dropped_pages
+        );
+        assert!(store.peak_bytes > whole / 10, "{store:?}");
+        let last = *cut.folder.last().unwrap();
+        assert!(last <= whole / 10, "{last} of {whole}");
+        assert_eq!(off.tokens, all.tokens, "depth {depth}");
+        assert_eq!(off.tokens, cut.tokens, "depth {depth}");
+        verify_run(&cut.record.dir, cut.record.digest, &f.spec, None).unwrap();
+    }
+}

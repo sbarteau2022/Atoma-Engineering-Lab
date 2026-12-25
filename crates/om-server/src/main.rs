@@ -2370,6 +2370,9 @@ fn decisions_text(run_dir: &std::path::Path) -> Result<String, String> {
                     .join(",")
             ),
             Decision::PageSpilled { hash } => format!("page_spilled hash={}", hex(hash)),
+            Decision::SpilledDropped { hash, file } => {
+                format!("dropped file={file:?} hash={}", hex(hash))
+            }
             Decision::PageRestored { request, hash, .. } => {
                 format!("page_restored request={request} hash={}", hex(hash))
             }
@@ -3569,9 +3572,10 @@ async fn run(
                     );
                     if let Some((st, times)) = &end.restore {
                         eprintln!(
-                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} cleared={} cleared_bytes={} spilled_pages={} spilled_page_bytes={} restored_pages={} restored_page_bytes={}",
+                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} cleared={} cleared_bytes={} spilled_pages={} spilled_page_bytes={} restored_pages={} restored_page_bytes={} dropped={} dropped_bytes={} peak_bytes={}",
                             st.spilled, st.spilled_bytes, st.restored, st.restored_bytes, st.cleared, st.cleared_bytes,
-                            st.spilled_pages, st.spilled_page_bytes, st.restored_pages, st.restored_page_bytes
+                            st.spilled_pages, st.spilled_page_bytes, st.restored_pages, st.restored_page_bytes,
+                            st.dropped, st.dropped_bytes, st.peak_bytes
                         );
                         // PR-OFF-1 H-OFF-2: one line per checkpoint spill and
                         // restore, in order (`io=spill|restore`); revision 3

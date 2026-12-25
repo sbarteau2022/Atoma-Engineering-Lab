@@ -35,7 +35,7 @@
 
 use crate::abi::PageRef;
 use crate::pages::BlockHash;
-use om_dag::{next_cut, path_of, Dag, PathSpan, Policy};
+use om_dag::{next_cut, path_of, Dag, Node, PathSpan, Policy};
 use om_ir::text::{Span, SpanId, SpanKind, TokenId};
 use om_ir::OmError;
 use std::collections::BTreeMap;
@@ -58,6 +58,9 @@ pub(super) struct TypedIndex {
     /// them too, or a spilled run could never be found again (the ceiling
     /// is the cache's ids, and without this the run's node went first).
     disk_ids: u64,
+    /// Packet MEM-2. The disk has a budget, so `disk_ids` falls as well as
+    /// rises, and no node that lists a block goes.
+    bounded: bool,
     reqs: BTreeMap<u64, ReqPath>,
     /// For each node, the cached blocks that end inside it and that a planned
     /// prefill under this node's path wrote, by block index: hash and page.
@@ -84,6 +87,7 @@ impl TypedIndex {
             page_tokens,
             ceiling_ids,
             disk_ids: 0,
+            bounded: false,
             reqs: BTreeMap::new(),
             node_blocks: BTreeMap::new(),
             owner: BTreeMap::new(),
@@ -150,6 +154,18 @@ impl TypedIndex {
     /// page's ids more before it evicts.
     pub(super) fn page_on_disk(&mut self) {
         self.disk_ids = self.disk_ids.saturating_add(u64::from(self.page_tokens));
+    }
+
+    /// Packet MEM-2. So many pages are on disk: some were dropped.
+    pub(super) fn pages_on_disk(&mut self, pages: usize) {
+        self.disk_ids = u64::from(self.page_tokens).saturating_mul(pages as u64);
+        self.bounded = true;
+    }
+
+    /// Ids the DAG holds, for the test that it is bounded.
+    #[cfg(test)]
+    pub(super) fn held_ids(&self) -> u64 {
+        self.dag.held_ids()
     }
 
     /// Stage OFF, page runs. A spilled block the index still lists came
@@ -371,9 +387,34 @@ impl TypedIndex {
         }
         // An evicted node's block list stays: it names cached pages, and the
         // node may be inserted again while they are cached.
-        self.dag
-            .evict(Policy::Lru, self.ceiling_ids.saturating_add(self.disk_ids))?;
+        let ceiling = self.ceiling_ids.saturating_add(self.disk_ids);
+        if self.bounded {
+            let needed = self.needed();
+            let ids: u64 = needed.values().map(|&n| u64::from(n)).sum();
+            let key = |n: &Node| (needed.contains_key(&n.id), n.last_use);
+            self.dag
+                .evict_by(ceiling.max(ids), |a, b| key(a).cmp(&key(b)))?;
+        } else {
+            self.dag.evict(Policy::Lru, ceiling)?;
+        }
         Ok(())
+    }
+
+    /// The nodes that list a block, in the cache or on disk, and their
+    /// ancestors, with their lengths. There are no more of the first than
+    /// such blocks, so keeping them all still bounds the DAG.
+    fn needed(&self) -> BTreeMap<SpanId, u32> {
+        let mut kept = BTreeMap::new();
+        for id in self.node_blocks.keys() {
+            let mut at = Some(*id);
+            while let Some(n) = at.and_then(|id| self.dag.get(&id)) {
+                if kept.insert(n.id, n.end - n.start).is_some() {
+                    break;
+                }
+                at = n.parent;
+            }
+        }
+        kept
     }
 
     /// The block lists, for tests that plant a fault in them.
