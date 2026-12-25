@@ -484,6 +484,12 @@ pub const MAX_SEAM_LINES: u32 = 4096;
 /// one is refused, naming its length: it is read by lines through the file
 /// read tool.
 pub const MAX_SYMBOL_READ_BYTES: u32 = 262_144;
+/// Most definitions of one name in one file a refused symbol read may count:
+/// as many as the longest file a run may read ([`MAX_WORKSPACE_FILE_BYTES`])
+/// has bytes. Each definition writes the name, at least one byte, at a place
+/// of its own, so no such file holds more. The loop refuses a code graph
+/// that counts more, and the decoder a record that says more.
+pub const MAX_SYMBOL_DEFINITIONS: u32 = MAX_WORKSPACE_FILE_BYTES as u32;
 /// Most user turns one session may hold, the task (turn 1) included
 /// (packet HAR-TURN).
 pub const MAX_USER_TURNS: u32 = 1024;
@@ -6662,8 +6668,8 @@ pub enum CodeFault {
     /// The file holds no symbol of that name.
     NoSuchSymbol,
     /// The name has this many definitions in the file (at least 2: `cfg`
-    /// twins, or several `impl` blocks of one type); a symbol read shows
-    /// exactly one.
+    /// twins, or several `impl` blocks of one type; at most
+    /// [`MAX_SYMBOL_DEFINITIONS`]); a symbol read shows exactly one.
     Ambiguous { definitions: u32 },
     /// The workspace's bytes are not the bytes the graph was built from:
     /// `key` is the file key of what the workspace answered and `content`
@@ -8018,6 +8024,13 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                             dat,
                             "an ambiguous symbol names fewer than 2 definitions",
                             format!("definitions={definitions}"),
+                        ));
+                    }
+                    if definitions > MAX_SYMBOL_DEFINITIONS {
+                        return Err(r.refuse_at(
+                            dat,
+                            "an ambiguous symbol names more definitions than a readable file can hold",
+                            format!("definitions={definitions}, max={MAX_SYMBOL_DEFINITIONS}"),
                         ));
                     }
                     CodeFault::Ambiguous { definitions }
@@ -11359,6 +11372,9 @@ mod tests {
             CodeFault::FileLevelOnly,
             CodeFault::NoSuchSymbol,
             CodeFault::Ambiguous { definitions: 2 },
+            CodeFault::Ambiguous {
+                definitions: MAX_SYMBOL_DEFINITIONS,
+            },
             CodeFault::Stale {
                 key: d(26),
                 content: d(27),
@@ -12614,6 +12630,15 @@ mod tests {
                     graph: d(6),
                 }),
                 "an ambiguous symbol names fewer than 2 definitions",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::Ambiguous {
+                        definitions: MAX_SYMBOL_DEFINITIONS + 1,
+                    },
+                    graph: d(6),
+                }),
+                "an ambiguous symbol names more definitions than a readable file can hold",
             ),
             (
                 Disposition::Refused(CallRefusal::CodeRefused {

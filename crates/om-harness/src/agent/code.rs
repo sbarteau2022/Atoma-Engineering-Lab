@@ -358,6 +358,19 @@ pub trait CodePort {
         Ok(found)
     }
 
+    /// The first of [`CodePort::symbol`] and the count of all of them. The
+    /// loop's symbol read asks this, so a replay answers a count from the
+    /// record without a fact for each definition it counts.
+    fn first_symbol(
+        &self,
+        path: &[u8],
+        name: &[u8],
+    ) -> Result<(Option<SymbolFact>, u32), CodeRefusal> {
+        let all = self.symbol(path, name)?;
+        let total = u32::try_from(all.len()).unwrap_or(u32::MAX);
+        Ok((all.into_iter().next(), total))
+    }
+
     /// The seams of a change to the surface of each of `changed` (a path
     /// and an in-file name), sorted and each once. A symbol the graph does
     /// not hold is a refusal naming it.

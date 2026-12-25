@@ -308,11 +308,12 @@ fn run_coord(
 /// bus messages included), the facts walk accepts it, and the desk got the
 /// done message last: the `Close` digest and the chain's length.
 fn holds(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun, desk: &Desk) {
-    let again = replay_loop(plan, &run.log, &mut rig.store)
+    let again = replay_loop(plan, &run.log, &rig.store)
         .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
     assert_eq!(again.log.encode(), run.log.encode());
     assert_eq!(again.log.head(), run.log.head());
     assert_eq!(again.outcome, run.outcome);
+    misses_every_file(rig, plan, run);
     facts(&run.log, plan, &rig.store).unwrap_or_else(|e| panic!("the facts walk refused: {e}"));
     assert_eq!(run.log.entries()[0].digest(), desk.run);
     let (_, done) = desk.sent.last().expect("no done message");
@@ -963,7 +964,7 @@ fn a_coordinated_plan_needs_a_bus_and_a_lost_done_message_is_a_fault() {
     assert_eq!(run.faults.len(), 1);
     assert_eq!(run.faults[0].site, FaultSite::Bus);
     assert!(run.faults[0].text.contains("the desk is closed"));
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
 }
 

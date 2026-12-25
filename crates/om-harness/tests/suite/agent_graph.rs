@@ -549,6 +549,7 @@ fn h_gr_2_the_graph_is_one_byte_string_and_a_planted_fault_is_named() {
         "{e}"
     );
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 // ------------------------------------------------------------------ H-GR-3
@@ -579,7 +580,7 @@ fn h_gr_3_a_forged_proof_is_refused_and_a_claim_is_never_walked() {
         if let Err(e) = graph::build(&forged, &plan, &rig.store) {
             return format!("graph: {e}");
         }
-        match replay_loop(&plan, &forged, &mut rig.store) {
+        match replay_loop(&plan, &forged, &rig.store) {
             Ok(_) => panic!("a forged record was accepted"),
             Err(e) => format!("replay: {e}"),
         }
@@ -769,6 +770,7 @@ fn h_gr_3_the_walk_tool_answers_proven_links_and_refuses_the_rest() {
     );
     assert!(shown_in(&model, 2, "w2").contains("mentions is not a link type"));
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 // ------------------------------------------------------------------ H-GR-4
@@ -848,6 +850,7 @@ fn h_gr_4_pinned_files_follow_the_system_text_in_canonical_order() {
         assert_eq!(h.budget_bytes, 100_000 * 200 / 1000 * 4);
     }
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 /// The file budget is kept: the files that fit are pinned in canonical
@@ -955,11 +958,11 @@ fn h_gr_6_a_graph_run_replays_with_no_workspace() {
         .any(|d| matches!(d, Disposition::GraphWalked { .. })));
     assert!(shown_in(&model, 3, "w1").contains(&format!("  out file:{}", key_of("src/a.rs", A_RS))));
     // Replay holds no workspace port.
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
     // The files change; the record and its replay do not.
     files.files.clear();
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
     let f = facts(&run.log, &plan, &rig.store).unwrap();
     assert_eq!(f.head, run.log.head());

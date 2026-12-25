@@ -47,8 +47,8 @@ fn a_recorded_run_replays_to_its_own_head() {
         let file = file.unwrap();
         std::fs::copy(file.path(), dir.path().join(file.file_name())).unwrap();
     }
-    let mut store = DirStore::open(dir.path()).unwrap();
-    let run = replay_loop(&plan, &log, &mut store)
+    let store = DirStore::open(dir.path()).unwrap();
+    let run = replay_loop(&plan, &log, &store)
         .unwrap_or_else(|e| panic!("a recorded run of version 20 no longer replays: {e}"));
     assert_eq!(run.log.head(), head);
 }

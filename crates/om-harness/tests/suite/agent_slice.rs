@@ -769,10 +769,11 @@ fn h_sl_5_a_sliced_run_reads_and_pins_only_its_slice() {
     assert!(injected);
     // Replay asks no workspace.
     replays(&mut rig, &plan, &run);
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    misses_every_file(&rig, &plan, &run);
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
     files.files_cleared();
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
 }
 

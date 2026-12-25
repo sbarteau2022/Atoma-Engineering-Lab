@@ -224,7 +224,7 @@ fn the_whole_loop_against_the_real_endpoint_ends_in_one_outcome_that_replays() {
     let path = dir.path().join("loop.log");
     let head = run.log.write_new(&path).unwrap();
     let read = LoopLog::read_verified(&path, head).unwrap();
-    let again = replay_loop(&plan, &read, &mut store).unwrap();
+    let again = replay_loop(&plan, &read, &store).unwrap();
     assert_eq!(again.log.head(), head);
     // The exchanges are the bytes the transcript would hold.
     let exchanges = port.take_exchanges();

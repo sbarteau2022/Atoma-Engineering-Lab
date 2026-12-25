@@ -1,0 +1,37 @@
+om-harness: what the predictions of PREREG.txt turned out to be.
+Measured 2026-12-25 on d89adf2d in a cloud container (4 CPUs, 15 GB), release build with overflow checks. Provenance:
+written in this repository (ONE_MIND 3.3.2). The programs are in probe/; hooks.patch is a probe-only change and was never
+part of a build that ships. The runs edited in A1 to A3 are the 422 recorded by the crate's own tests that replay.
+
+A1  HOLDS. One edited count: 15 MB more at 100,000, 152 MB at 1 million, 1,525 MB at 10 million, in proportion. The edit is
+    refused in the end, after the memory was taken.
+
+A2  WRONG. 800,000 edited records from 422 real runs; 474,992 passed the decoder with a consistent chain and went through replay, the
+    facts and the graph under 2.5 GB. No panic, no exhaustion, none over 2 s.
+    65,127 were accepted by replay. All are edits of what a run takes from outside: clock readings, the plan's own bytes, the
+    model's name and window, the server's request ids and seals, a reply, the text of a memory failure, and the digest of a
+    verifier's pass. Replay decides again from those inputs and gets the same record, so it cannot tell an invented input
+    from a real one; the chain has no key, and lib.rs says so. By the letter of the prediction this too is wrong ("no edited
+    log accepted"). One of them needs saying where a reader will see it: replay shows that the loop recorded a pass, not
+    that the verifier gave it (the pass receipt may be any stored bytes).
+    The facts alone accept many records that replay refuses (329,732 accepted against 65,127), so facts are a reading, not a
+    check. No shipped program uses them as one.
+
+A3  HOLDS, by more than predicted. 361 runs of 8 entries or more, 5,840 stored files, each deleted in turn: 3,442 deletions
+    (58.9%) passed replay, and 2,563 of the files were back afterwards. In at least one run every file could go.
+
+A4  HOLDS for storage; for time, two of the three doublings. Turns of one short call, a store in memory:
+      turns   stored MB   factor   run ms   factor   replay ms   stored / last request
+        250         3.6                40                   23    127
+        500        14.3     3.95      129     3.2           76    252
+       1000        57.0     3.98      544     4.2          412    501
+       2000       228.9     4.02    2,732     5.0        2,003    995
+
+A5  HOLDS. 1,375 of 2,000 puts refused ("cannot move the bytes into place: no such file"). No wrong file was left.
+
+A6  HOLDS. At most 1.3 MB over the start in ten runs, with a 64 KB limit. Nothing but speed bounds it.
+
+A7  HOLDS. 243 KB (165 states, 200 connections, 200 junctions): 2.6 to 3.0 s in a release build.
+
+A8  HOLDS. 19 public functions have no use outside their definition and the tests (a8-unused-public.txt). Beyond them the
+    whole packet-plan engine (run, resume, receipts, judge, replay) is reached by no shipped program.

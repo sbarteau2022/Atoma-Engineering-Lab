@@ -261,7 +261,7 @@ fn shown_in(peer: &Peer, request: usize, id: &str) -> String {
 }
 
 fn replays_to_the_same_chain(world: &mut World, run: &LoopRun) {
-    let again = replay_loop(&world.plan, &run.log, &mut world.store).unwrap();
+    let again = replay_loop(&world.plan, &run.log, &world.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
     assert_eq!(again.outcome, run.outcome);
 }
@@ -655,8 +655,8 @@ fn a_run_cannot_be_replayed_against_another_plan_or_with_a_store_that_lost_bytes
     let (run, _) = world.run(&peer);
     assert_eq!(run.outcome, LoopOutcome::Finished);
     // An empty store holds none of the bytes the log names.
-    let mut empty = DirStore::open(world.dir.path().join("elsewhere")).unwrap();
-    let err = replay_loop(&world.plan, &run.log, &mut empty)
+    let empty = DirStore::open(world.dir.path().join("elsewhere")).unwrap();
+    let err = replay_loop(&world.plan, &run.log, &empty)
         .unwrap_err()
         .to_string();
     assert!(err.starts_with("harness.loop"), "{err}");
@@ -665,7 +665,7 @@ fn a_run_cannot_be_replayed_against_another_plan_or_with_a_store_that_lost_bytes
         max_turns: 21,
         ..Shape::default()
     });
-    let err = replay_loop(&other.plan, &run.log, &mut world.store)
+    let err = replay_loop(&other.plan, &run.log, &world.store)
         .unwrap_err()
         .to_string();
     assert!(err.contains("plan"), "{err}");
