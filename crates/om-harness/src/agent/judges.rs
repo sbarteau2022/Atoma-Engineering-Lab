@@ -2,7 +2,7 @@
 //!
 //! Provenance: the rules are `ablations/receipts.py` of
 //! `sbarteau2022/PLE-Harness` at `8dc2ff0`
-//! (`/Users/alexbutkovich/dev/src-ple-harness/ablations/receipts.py`). No
+//! (`ple-harness repository, ablations/receipts.py`). No
 //! Python is carried, and no threshold is added. Each judge is one slice of
 //! `validate_receipt`, `assert_parity` or `assert_mind_ab`, named in the
 //! packet:

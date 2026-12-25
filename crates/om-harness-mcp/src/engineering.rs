@@ -4,7 +4,7 @@
 //! it as an MCP tool.
 //!
 //! Provenance: the tool is `engineering_verify.py` of `sbarteau2022/PLE-Harness`
-//! at `8dc2ff0` (`/Users/alexbutkovich/dev/src-ple-harness/engineering_verify.py`,
+//! at `8dc2ff0` (`ple-harness repository, engineering_verify.py`,
 //! lines 10-16 for the tool, 44-162 for `verify`). This module parses the
 //! JSON and calls [`om_harness::engineering::verify`]. The tool's answer is
 //! the findings report, not a harness approval; [`EngineeringVerifier`] takes

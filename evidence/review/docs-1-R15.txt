@@ -131,3 +131,63 @@ competition task or dataset text was added.
 
 VERDICT: four medium findings are open (1 to 4).
 REJECTED at 2b723de097a0cfc745eff6a9e7f2cdf757a884fb5d1abb09238d0f1cc3d66e7a
+
+PART 2: RE-CHECK OF THE FIXES
+Change range: 2b723de097a0cfc745eff6a9e7f2cdf757a884fb5d1abb09238d0f1cc3d66e7a..c74cd2cdeb8fabd909d5177aaefcc24278be50d94e929f6badf56089b3aad9da
+Date: 2026-12-25. Reviewer: the same independent reviewer; wrote none of the fixes. Part 1 above is unchanged.
+Fix commit touches ONE_MIND.md (34 lines), README.md (intro), crates/om-mind/src/lib.rs, crates/om-mind/src/command.rs,
+crates/om-harness-model/src/enrol.rs, and adds this file. Every changed line of the three .rs files is a `//` comment
+(`git diff -U0 ... -- crates`, no other line).
+
+Per finding of part 1:
+
+1. CLOSED. §8.8 "Run seal" (ONE_MIND.md:9289) now names seal, sign, verify --require, steps, keygen and auth.rs; algorithms
+   1, 2, 3, 4 and 16 match the table in crates/om-seal/src/auth.rs:9-15; aws-lc-rs 1.20.0 default build, no FIPS claim
+   (crates/om-seal/Cargo.toml:23-24); `--require unsigned|signed|all:N,N...` matches USAGE (bin/om-seal.rs:42); an entry
+   whose key is not trusted is refused, none skipped (auth.rs:411-416); times heads bound (lib.rs:30-32). The §8.7 om-seal
+   row (ONE_MIND.md:9125) was corrected the same way and keeps six cells like every §8.7 row (54 of 54).
+   One imprecision, new finding 12.
+2. CLOSED. ONE_MIND.md:1453 now lists the raising sites; each checked: resolve.rs:487 (serve with no weight bytes),
+   registry.rs:183-213 (query heads, attention scale, position scheme -> Ineligible::Unstated, printed with the hole at :154),
+   kernels.rs:676-679 (Unfit::WeightsUnknown) and :1418-1422 (a normalisation's format is not stated), kernels.rs:1473
+   (PositionNotStated), om-core ir.rs:30-35 (an Unknown field refuses naming the hole). Consistent with AI-K1 (line 1490ff)
+   and the crate docs.
+3. CLOSED. New §8.8 row "Memory preregistration tools" names corpus, mem1 (sim.rs with s0.rs, crates/om-reuse/src/sim.rs:44),
+   mem2, mem2x, mem2c, mem2d, ktrace, ktrace2, sig2, reads, stats; R-043, 044, 045, 046, 050, 051 cited and present in §9;
+   G-STAT bootstrap and SplitMix64 (stats.rs:1-6); "the arms' verdict is the live run" (sim.rs header) and PR-MEM-1-M1 stage B
+   (ONE_MIND.md:4118). R-044 and R-045 on the om-bench row are justified: both §9 rows' Reproduce cells run `om-bench mem3`.
+   Every §8.8 table line has eight `|` (111 of 111).
+4. CLOSED. The §3.3 block now lists every tracked top-level entry (`git ls-files | cut -d/ -f1 | sort -u`: .github, .gitignore,
+   Cargo.lock, Cargo.toml, FRONTIER.md, LICENSE, ONE_MIND.md, README.md, adjustment-log, apps, bindings, crates, evidence,
+   native, preregistrations.freeze, sandbox, scripts, third_party) and no absent one (schema/ and prereg/ removed). LICENSE is
+   Apache 2.0; .gitignore holds build outputs and caches (target dirs, __pycache__, .DS_Store); FRONTIER.md cites §4.7, which
+   exists (3763); scripts/ subfolders match `ls scripts`. The crates/ part changed only in the om-pmath and om-server lines.
+   Known and open as a code change: crates/om-freeze/src/doc.rs ALLOWED_ROOT_DIRS still allows schema and prereg and its comment
+   says the list comes from §3.3. It is an allowance, not a requirement, so no gate is wrong; LOW, new finding 13.
+5. CLOSED. Telemetry row: project_folder readers now om-loop step, om-report, om-reuse; om-hosted export via Database::open
+   and contents (export.rs:131-132). True.
+6. CLOSED. om-mind lib.rs:32, command.rs:22 and om-harness-model enrol.rs:746 now say a plain `om-loop` run with
+   `--enrol-mind`; `grep -rn "om-loop run --enrol-mind" crates` finds nothing.
+7. CLOSED. §3.2 om-reuse bullet now says the converter reads chat history through om_server::text::chat_history and parses
+   replies and tool arguments with serde_json, and the lookup tools read bodies with serde_json (reads). True of corpus.rs and
+   reads.rs.
+8. CLOSED. §3.3 om-server subcommand list equals the dispatch in crates/om-server/src/main.rs:1110-1175 (relay itself named
+   earlier in the line).
+9. CLOSED. §3.3 om-pmath line lists the eleven public functions (lib.rs:45-411) and the operations of the header.
+10. CLOSED. README intro now gives the driver its own clause ("writes the run's logs"); sans-IO binds to the scheduler only.
+11. CLOSED. B1-LANE row names om_intel::speculation; Regulator row names operator (pooled_key read by om-drive pipeline.rs:44,
+    policy.rs:180); Receipts row names om_core::metric as tests only (its only outside use is crates/om-core/tests).
+
+New findings in the fix:
+
+12. LOW. ONE_MIND.md:9289, §8.8 Run seal row, Wired: "`om-report` builds the seal of a run it reports". Code: om-report calls
+    om_seal::build only when server records are given (crates/om-report/src/lib.rs:150-153, `if !servers.is_empty()`, i.e.
+    `--record`); a report compiled without them has no seal. Should read "of a run it reports with `--record`".
+13. LOW (known, code change). crates/om-freeze/src/doc.rs:41 and ALLOWED_ROOT_DIRS (73ff) still name schema and prereg as coming
+    from §3.3, which no longer lists them.
+
+Checks run at c74cd2cd: `python3 -I -B scripts/docs/check_readme.py`: "edge table OK", "README OK". The "Certified comprehensive
+and current" sentences (ONE_MIND.md:493, 9176; README.md:98) become true with the verdict below.
+
+No high or medium finding is open (findings 1 to 4 closed; 12 and 13 are low).
+CERTIFIABLE at c74cd2cdeb8fabd909d5177aaefcc24278be50d94e929f6badf56089b3aad9da

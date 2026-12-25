@@ -2,7 +2,7 @@
 //!
 //! Provenance: the rules, the numbers and the finding codes are
 //! `engineering_verify.py` of `sbarteau2022/PLE-Harness` at `8dc2ff0`
-//! (`/Users/alexbutkovich/dev/src-ple-harness/engineering_verify.py`, 187
+//! (`ple-harness repository, engineering_verify.py`, 187
 //! lines). No Python is carried. This module is typed values only: the JSON
 //! document is parsed in `om-harness-mcp`, which calls [`verify`] with the
 //! value and its canonical bytes.
