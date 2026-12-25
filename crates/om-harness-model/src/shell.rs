@@ -188,6 +188,28 @@ pub fn control_line(write: &[PathBuf]) -> String {
     }
 }
 
+/// The line for `run.txt` of a run with `--work-dir` (packet ACP-1):
+/// whether the jail keeps the control files of that folder ([`CONTROL_NAMES`])
+/// from the run's commands. Where it cannot, `om-loop acp` names a change to
+/// them after each prompt. `jailed` is false when the commands have no jail
+/// (`--unjailed-shell`): then nothing is kept, whatever the system can do.
+pub fn work_control_line(jailed: bool) -> String {
+    let names = CONTROL_NAMES.join(", ");
+    if !jailed {
+        return format!(
+            "work-control-files: none (no jail: the commands can change {names} in --work-dir like any file)\n"
+        );
+    }
+    match KEEPS_CONTROL_FILES {
+        true => format!(
+            "work-control-files: kept (in --work-dir a command reads {names} and changes none)\n"
+        ),
+        false => format!(
+            "work-control-files: open (this system's jail cannot hold back {names} in --work-dir; om-loop acp names a change to them after each prompt)\n"
+        ),
+    }
+}
+
 /// The variables that name a proxy, in the order tools commonly ask.
 pub const PROXIES: [&str; 6] = [
     "https_proxy",

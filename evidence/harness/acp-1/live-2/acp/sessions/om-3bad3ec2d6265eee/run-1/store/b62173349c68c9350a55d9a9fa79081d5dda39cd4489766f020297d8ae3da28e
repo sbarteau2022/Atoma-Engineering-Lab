@@ -1,0 +1,1 @@
+Do two steps as two separate shell calls: first append a line with the number 5 to numbers.txt; then, in a second call, run sh check.sh. Tell me what happened.

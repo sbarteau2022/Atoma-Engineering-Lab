@@ -663,12 +663,13 @@ use om_harness::ir::harness_loop::{
 use om_harness::{
     replay_loop, run_loop, run_loop_from, run_loop_ports, run_loop_verified, sha256, CallLimits,
     DirStore, Engine, EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort,
-    ProcessConfig, ProcessExecutor, ToolExecutor, VerifierPort, FILE_FROM,
+    ProcessConfig, ProcessExecutor, RunControl, ToolExecutor, ToolPort, VerifierPort, FILE_FROM,
 };
 use om_harness_mcp::{
     file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, EnvFrom, McpClient,
     McpConfig, McpHttpConfig, McpShared, McpTurnPort,
 };
+use om_harness_model::acp;
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
 use om_harness_model::coord_run::{self, CoordFlags, CoordRun};
@@ -694,6 +695,32 @@ use om_harness_model::{
     ShardMemory, WallClock,
 };
 use om_hosted::port::HostedLibrary;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// Packet ACP-1: under `om-loop acp`, stdout carries the protocol and
+/// nothing else, so what a run says goes to stderr.
+static STDOUT_IS_PROTOCOL: AtomicBool = AtomicBool::new(false);
+
+macro_rules! say {
+    ($($t:tt)*) => {
+        if STDOUT_IS_PROTOCOL.load(Ordering::Relaxed) {
+            eprintln!($($t)*)
+        } else {
+            println!($($t)*)
+        }
+    };
+}
+
+macro_rules! say_part {
+    ($($t:tt)*) => {
+        if STDOUT_IS_PROTOCOL.load(Ordering::Relaxed) {
+            eprint!($($t)*)
+        } else {
+            print!($($t)*)
+        }
+    };
+}
 use om_ir::lane::Lane;
 use std::fs;
 use std::io::{self, Write as _};
@@ -805,6 +832,11 @@ struct Args {
     /// `--coord-agent NAME --coord-spool DIR` and the other `--coord-*`
     /// options (packet COORD-3).
     coord: Option<CoordRun>,
+    /// `--work-dir DIR` (packet ACP-1): the shell's working directory in
+    /// place of `OUT/work`; the jail's writable working directory is then
+    /// DIR. Absolute, an existing directory, not inside OUT and not holding
+    /// it. `om-loop acp` sets it to the editor session's folder.
+    work_dir: Option<PathBuf>,
 }
 
 /// `--library URL --library-collection NAME` and the options of the hosted
@@ -1326,6 +1358,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut library_bytes: Option<u32> = None;
     let mut library_timeout: Option<u64> = None;
     let mut coord_flags = CoordFlags::default();
+    let mut work_dir: Option<PathBuf> = None;
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         fn num<T: std::str::FromStr>(name: &str, v: String) -> Result<T, String> {
@@ -1336,6 +1369,14 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--endpoint" => endpoint = Some(value("--endpoint")?),
             "--model" => model = Some(value("--model")?),
             "--out" => out = Some(PathBuf::from(value("--out")?)),
+            "--work-dir" => {
+                if work_dir
+                    .replace(PathBuf::from(value("--work-dir")?))
+                    .is_some()
+                {
+                    return Err("--work-dir is given twice".to_string());
+                }
+            }
             "--context-window" => {
                 context_window = Some(num("--context-window", value("--context-window")?)?)
             }
@@ -1699,6 +1740,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         }
     }
     let asked = !mcp_tools.is_empty() || turns_tool.is_some() || !later.is_empty();
+    let mcp_server_given = mcp_server.is_some();
     let mcp = match (mcp_server, mcp_sha256) {
         (None, None) if mcp_url.is_some() => {
             if !asked {
@@ -2036,6 +2078,24 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         no_builtin_tools,
         unjailed_shell,
     })?;
+    // Packet ACP-1: these still look at OUT/work (the work tool's check, the
+    // kit's trial, the MCP server's working directory); beside a work
+    // folder of the person's own they would look at an empty folder and
+    // say nothing, so they are refused until each takes the folder from
+    // one place.
+    if work_dir.is_some() {
+        for (given, flag) in [
+            (work_plans, "--work-plans"),
+            (kit.is_some(), "--kit"),
+            (mcp_server_given, "--mcp-server"),
+        ] {
+            if given {
+                return Err(format!(
+                    "{flag} is refused beside --work-dir (it still works in the run's own work folder)"
+                ));
+            }
+        }
+    }
     let from = match (from, from_turn) {
         (None, None) => None,
         (Some(run), Some(turn)) => Some((run, turn)),
@@ -2114,6 +2174,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         live_grace_millis,
         library,
         coord,
+        work_dir,
     })
 }
 
@@ -2972,7 +3033,7 @@ fn mcp_tools(
         });
         picked.push(listed.id);
     }
-    println!(
+    say!(
         "mcp: server {:?} version {:?}, protocol {}, tools {:?}",
         server.server_name(),
         server.server_version(),
@@ -2980,7 +3041,7 @@ fn mcp_tools(
         mcp.tools
     );
     for (name, n) in &mcp.later {
-        println!("mcp: tool {name:?} is offered from user turn {n}");
+        say!("mcp: tool {name:?} is offered from user turn {n}");
     }
     let wall = args.wall_seconds * 1000;
     let turn_limits = CallLimits {
@@ -3147,6 +3208,18 @@ fn executor_lines(args: &Args) -> String {
 /// ([`shell::proxy_line`]). Empty when there is nothing to say.
 fn grant_lines(args: &Args) -> String {
     let mut out = String::new();
+    if let Some(dir) = &args.work_dir {
+        let jailed = !args.unjailed_shell && !args.no_executor && !args.no_builtin_tools;
+        let writes = match jailed {
+            true => "the folder the run's commands work in and the jail lets them write",
+            false => "the folder the run's commands work in; there is no jail (--unjailed-shell)",
+        };
+        out.push_str(&format!(
+            "work-dir: {:?} (--work-dir: {writes})\n",
+            dir.display().to_string()
+        ));
+        out.push_str(&shell::work_control_line(jailed));
+    }
     if !args.shell_env.is_empty() {
         let names: Vec<_> = args
             .shell_env
@@ -3437,8 +3510,15 @@ fn commands_jail(
     write: Vec<PathBuf>,
     tmp: Option<PathBuf>,
     choice: shell::JailChoice,
+    in_work: bool,
 ) -> Result<om_harness::Jail, String> {
-    let jail = choice.jail(read, write)?;
+    let mut jail = choice.jail(read, write)?;
+    // Packet ACP-1: a `--work-dir` is the person's own project; where this
+    // system's jail can, its control files are kept from the commands too
+    // (`shell::work_control_line`).
+    if in_work && om_harness::jail::KEEPS_CONTROL_FILES {
+        jail = jail.keep_control_files(true)?;
+    }
     match tmp {
         Some(tmp) => jail.with_tmp(tmp),
         None => Ok(jail),
@@ -3476,8 +3556,13 @@ fn led(path: &Path) -> PathBuf {
 /// Not covered: a panic, and a signal that ends the process. A dispatcher
 /// closes the folder of a child it stopped (finding HV2-4).
 fn run(args: Args) -> Result<(), String> {
+    run_edge(args, None)
+}
+
+/// [`run`], through the editor edge when one is given (packet ACP-1).
+fn run_edge(args: Args, edge: Option<&mut acp::Edge>) -> Result<(), String> {
     let mut end = None;
-    match (run_in(args, &mut end), end) {
+    match (run_in(args, &mut end, edge), end) {
         (Err(why), Some(end)) => Err(end.after_error(why)),
         (result, _) => result,
     }
@@ -3542,6 +3627,7 @@ fn check_jail(args: &Args) -> Result<(), String> {
         now(&args.shell_write),
         None,
         args.shell_jail,
+        args.work_dir.is_some(),
     )
     .map(drop)
 }
@@ -3580,7 +3666,11 @@ fn keep_out(what: &str, given: &Path, keep: &[PathBuf]) -> Result<(), String> {
     }
 }
 
-fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), String> {
+fn run_in(
+    args: Args,
+    end: &mut Option<record_lines::FolderEnd>,
+    mut edge: Option<&mut acp::Edge>,
+) -> Result<(), String> {
     // Packet STEP: what is kept is OUT/work, so a workspace anywhere else
     // would be one no step holds.
     if let (true, Some((dir, _, _))) = (args.keep_steps || args.from.is_some(), &args.workspace) {
@@ -3708,6 +3798,10 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     // Packet HAR-TURN: the later turns are read and checked before anything
     // is written.
     let turns = match &args.turns {
+        // Packet ACP-1: the editor is the turn source.
+        None if edge.is_some() => Some(TurnSource::Port {
+            name: acp::TURN_PORT_NAME.to_vec(),
+        }),
         None => None,
         Some(file) => {
             let bytes = fs::read(file)
@@ -3786,11 +3880,39 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         again: None,
         recorded: false,
     });
-    let work = out.join("work");
     let transcript = out.join("transcript");
-    for dir in [&work, &transcript] {
-        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
+    let work = match &args.work_dir {
+        None => {
+            let work = out.join("work");
+            fs::create_dir_all(&work)
+                .map_err(|e| format!("cannot create {}: {e}", work.display()))?;
+            work
+        }
+        // Packet ACP-1: the shell works in DIR. Neither folder may hold the
+        // other: the record is not where the commands write, and the
+        // commands do not write over the record.
+        Some(dir) => {
+            let dir =
+                fs::canonicalize(dir).map_err(|e| format!("--work-dir {}: {e}", dir.display()))?;
+            if !dir.is_dir() {
+                return Err(format!("--work-dir {}: not a directory", dir.display()));
+            }
+            if let Some(why) = acp::work_dir_refusal(&dir) {
+                return Err(format!("--work-dir {}: {why}", dir.display()));
+            }
+            let real_out = fs::canonicalize(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+            if real_out.starts_with(&dir) || dir.starts_with(&real_out) {
+                return Err(format!(
+                    "--work-dir {}: the run's folder {} is inside it or holds it",
+                    dir.display(),
+                    real_out.display()
+                ));
+            }
+            dir
+        }
+    };
+    fs::create_dir_all(&transcript)
+        .map_err(|e| format!("cannot create {}: {e}", transcript.display()))?;
     // Packet KIT-1: the kit beside `work`, read-only to the jail, and the
     // draft the jail may write.
     let kit_dirs = match &args.kit {
@@ -3798,7 +3920,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         None => None,
     };
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
-    println!("endpoint: {note}");
+    say!("endpoint: {note}");
     let max_output_tokens = args
         .max_output_tokens
         .unwrap_or_else(|| default_max_output(port.context_window()));
@@ -3858,11 +3980,11 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     // Before the loop opens: it records the port's identity, which names the
     // lane (packet SC-3).
     if args.no_lane {
-        println!("lane: none sent (--no-lane)");
+        say!("lane: none sent (--no-lane)");
     } else {
         let lane = run_lane(&sha256(&plan.encode())).map_err(|e| e.to_string())?;
         port.set_lane(lane);
-        println!("lane: {}", lane_text(&lane));
+        say!("lane: {}", lane_text(&lane));
     }
     if args.tap.is_some() {
         let log = om_times::Writer::create(&out, om_times::Side::Harness, sha256(&plan.encode()))
@@ -3923,8 +4045,14 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
                 ]);
                 write.push(draft.clone());
             }
-            let jail = commands_jail(read, write, Some(shell_tmp), args.shell_jail)?;
-            println!(
+            let jail = commands_jail(
+                read,
+                write,
+                Some(shell_tmp),
+                args.shell_jail,
+                args.work_dir.is_some(),
+            )?;
+            say!(
                 "shell jail: abi={} handled={:#x} read={} write={} tmp=shell-tmp os={}",
                 jail.abi(),
                 jail.handled(),
@@ -3996,11 +4124,35 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         port: &mut port,
         steps: keeper.as_mut(),
     };
+    // Packet ACP-1: through the editor edge, the model's replies, the
+    // dispatched calls and the run control are seen by the editor, and the
+    // editor is the turn source. The ports themselves are the run's own.
+    let mut acp_turns = edge.as_mut().and_then(|e| e.take_turns());
+    let mut acp_names = std::collections::HashMap::new();
+    for decl in &plan.parts().tools {
+        if let om_harness::ir::harness_loop::ToolTarget::Tool(id) = &decl.target {
+            acp_names.insert(*id, String::from_utf8_lossy(&decl.offer.name).into_owned());
+        }
+    }
+    let (mut acp_model, mut acp_tools, mut acp_clock) = (None, None, None);
+    let model: &mut dyn ModelPort = match edge.as_ref() {
+        Some(e) => acp_model.insert(e.model(&mut asked)),
+        None => &mut asked,
+    };
+    let tools_dyn: &mut dyn ToolPort = match edge.as_ref() {
+        Some(e) => acp_tools.insert(e.tools(&mut tools, acp_names)),
+        None => &mut tools,
+    };
+    let clock_dyn: &mut dyn RunControl = match edge.as_ref() {
+        Some(e) => acp_clock.insert(e.control(WallClock::new(None))),
+        None => &mut clock,
+    };
     let ran = if from.is_some()
         || memory.is_some()
         || regulator.is_some()
         || workspace.is_some()
         || turn_port.is_some()
+        || acp_turns.is_some()
         || library.is_some()
         || bus.is_some()
     {
@@ -4013,21 +4165,24 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             memory: memory.as_mut().map(|m| m as _),
             workspace: workspace.as_mut().map(|w| w as _),
             code: linked.as_ref().map(|c| c as &dyn CodePort),
-            turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
+            turns: match acp_turns.as_mut() {
+                Some(t) => Some(t as &mut dyn TurnPort),
+                None => turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
+            },
             library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
             bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
             regulator: regulator.as_mut().map(|r| r.as_mut() as _),
         };
         match &from {
-            None => run_loop_ports(&plan, &mut asked, &mut tools, &mut clock, &mut store, ports),
+            None => run_loop_ports(&plan, model, tools_dyn, clock_dyn, &mut store, ports),
             Some(from) => run_loop_from(
                 &from.past.log,
                 &from.past.store,
                 from.origin.turn,
                 &plan,
-                &mut asked,
-                &mut tools,
-                &mut clock,
+                model,
+                tools_dyn,
+                clock_dyn,
                 &mut store,
                 ports,
             ),
@@ -4037,15 +4192,22 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         // command needs a workspace, which the argument check holds).
         run_loop_verified(
             &plan,
-            &mut asked,
-            &mut tools,
-            &mut clock,
+            model,
+            tools_dyn,
+            clock_dyn,
             &mut store,
             checker.as_mut(),
         )
     } else {
-        run_loop(&plan, &mut asked, &mut tools, &mut clock, &mut store)
+        run_loop(&plan, model, tools_dyn, clock_dyn, &mut store)
     };
+    drop((acp_model, acp_tools, acp_clock, acp_turns));
+    if let (Some(e), Ok(run)) = (edge.as_mut(), &ran) {
+        e.ended = Some((
+            run.outcome,
+            run.summary.as_ref().map(|(_, text)| text.clone()),
+        ));
+    }
     let ended = SystemTime::now();
     // Second review, finding HV2-1: the folder is looked at again here,
     // once, before the first write that follows the loop. A command may
@@ -4156,8 +4318,8 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             text.push_str(&end.before_the_record().0);
             write(&end.way()?.join("run.txt"), text.as_bytes())?;
             end.recorded = true;
-            print!("{text}");
-            println!("written under {}", end.out.dir().display());
+            say_part!("{text}");
+            say!("written under {}", end.out.dir().display());
             return Err(format!("the loop could not finish: {}", abort.error));
         }
     };
@@ -4324,8 +4486,8 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     text.push_str(&folder_lines);
     write(&end.way()?.join("run.txt"), text.as_bytes())?;
     end.recorded = true;
-    print!("{text}");
-    println!("written under {}", end.out.dir().display());
+    say_part!("{text}");
+    say!("written under {}", end.out.dir().display());
     if replay.is_err() || replay.is_ok_and(|r| r.log.head() != head) {
         return Err("the replay check failed (see run.txt)".to_string());
     }
@@ -4348,9 +4510,167 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         }
         text.push_str(&more);
         write(&out.join("run.txt"), text.as_bytes())?;
-        print!("{more}");
+        say_part!("{more}");
     }
     Ok(())
+}
+
+/// Run options `om-loop acp` sets itself, or that a session cannot have.
+const ACP_REFUSED: &[&str] = &[
+    "--out",
+    "--work-dir",
+    "--turns",
+    "--turns-tool",
+    "--text-yields",
+    "--cancel-file",
+    "--work-plans",
+    "--workspace",
+    "--kit",
+    "--slice",
+    "--code",
+    "--from",
+    "--from-turn",
+];
+
+/// What `om-loop acp` refuses because it runs with no jail: in a person's
+/// project it would run code the model has just written with all of that
+/// person's rights (largest open hole, /security-hardening.md). `--mcp-url`
+/// too: its tools run on another machine, not in the jail, so "Auto
+/// (jailed)" would not be true of them.
+const ACP_UNJAILED: &[&str] = &["--gate", "--mcp-server", "--mcp-url"];
+
+/// `om-loop acp --sessions DIR [--mode auto|ask] RUN-OPTIONS...` (packet
+/// ACP-1): serves the Agent Client Protocol on stdio
+/// ([`om_harness_model::acp`] says how a session maps onto runs). The run
+/// options are the ones of a run, without a task file and without the
+/// options in [`ACP_REFUSED`]; they are checked once before the first
+/// message is read.
+fn acp_command(rest: &[String]) -> ExitCode {
+    let mut sessions: Option<PathBuf> = None;
+    let mut mode: Option<acp::Mode> = None;
+    let mut run_opts: Vec<String> = Vec::new();
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--sessions" => match it.next() {
+                Some(v) => sessions = Some(PathBuf::from(v)),
+                None => return usage("--sessions needs a value"),
+            },
+            "--mode" => match it.next().and_then(|v| acp::Mode::from_id(v)) {
+                Some(m) => mode = Some(m),
+                None => return usage("--mode needs auto or ask"),
+            },
+            o if ACP_REFUSED.contains(&o) || o.starts_with("--coord-") => {
+                return usage(&format!(
+                    "om-loop acp: {o} is not a session option (the edge sets the run's folder, working directory and turns itself)"
+                ))
+            }
+            o if ACP_UNJAILED.contains(&o) => {
+                return usage(&format!(
+                    "om-loop acp: {o} is refused: it runs without the shell jail, in the person's project"
+                ))
+            }
+            o if !o.starts_with("--") && !run_opts.last().is_some_and(|l| l.starts_with("--")) => {
+                return usage(&format!("om-loop acp: {o}: a session takes its task from the editor, not a file"))
+            }
+            _ => run_opts.push(a.clone()),
+        }
+    }
+    let Some(sessions) = sessions else {
+        return usage(
+            "om-loop acp needs --sessions DIR (where each editor session's runs are recorded)",
+        );
+    };
+    // The mode `auto` rests on the jail alone: with no jail the only mode
+    // is `ask`, and the editor cannot switch to `auto` either.
+    let unjailed = run_opts.iter().any(|o| o == "--unjailed-shell");
+    let mode = match (mode, unjailed) {
+        (Some(acp::Mode::Auto), true) => {
+            return usage("om-loop acp: --mode auto is refused beside --unjailed-shell (auto rests on the jail; use --mode ask)")
+        }
+        (Some(m), _) => m,
+        (None, true) => acp::Mode::Ask,
+        (None, false) => acp::Mode::Auto,
+    };
+    // The sessions folder holds the person's prompts: closed to other
+    // accounts (made so, or closed now if it stood open).
+    match om_private::keep(&sessions) {
+        Ok(om_private::Kept::Closed) => eprintln!(
+            "om-loop acp: {} stood open to other accounts; it is closed now, but what it held may have been read",
+            sessions.display()
+        ),
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("om-loop acp: cannot keep {}: {e}", sessions.display());
+            return ExitCode::from(1);
+        }
+    }
+    let sessions = match fs::canonicalize(&sessions) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("om-loop acp: {}: {e}", sessions.display());
+            return ExitCode::from(1);
+        }
+    };
+    // The options are checked once, as a run would check them, before the
+    // editor is answered: a bad flag fails loud at launch, not at the first
+    // prompt.
+    let mut check = run_opts.clone();
+    check.extend([
+        "--out".to_string(),
+        sessions.join("check").display().to_string(),
+        "--work-dir".to_string(),
+        "/".to_string(),
+        sessions.join("check.task").display().to_string(),
+    ]);
+    if let Err(why) = parse_args(check.into_iter()) {
+        return usage(&format!("om-loop acp: {why}"));
+    }
+    STDOUT_IS_PROTOCOL.store(true, Ordering::SeqCst);
+    let wire = Arc::new(acp::Wire::new(Box::new(std::io::stdout())));
+    let launcher = Arc::new(LoopLauncher { opts: run_opts });
+    eprintln!(
+        "om-loop acp: serving ACP {} on stdio, sessions in {}",
+        acp::PROTOCOL_VERSION,
+        sessions.display()
+    );
+    match acp::Server::new(wire, sessions, launcher, mode, !unjailed).serve(std::io::stdin().lock())
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("om-loop acp: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// The runs of `om-loop acp`: each is an ordinary run of these options.
+struct LoopLauncher {
+    opts: Vec<String>,
+}
+
+impl acp::Launcher for LoopLauncher {
+    fn run(&self, start: acp::RunStart, edge: &mut acp::Edge) -> Result<(), String> {
+        // The task file sits beside the run's folder, as a command-line
+        // run's task file sits outside its folder.
+        let task = start.out.with_extension("task.txt");
+        // The person's prompt, closed to other accounts from the start.
+        om_private::new_own(&task)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &start.task))
+            .map_err(|e| format!("{}: {e}", task.display()))?;
+        let mut argv = self.opts.clone();
+        argv.extend([
+            "--out".to_string(),
+            start.out.display().to_string(),
+            "--work-dir".to_string(),
+            edge.cwd.display().to_string(),
+            task.display().to_string(),
+        ]);
+        let mut args = parse_args(argv.into_iter())?;
+        // A reply with no tool call hands the turn back to the editor.
+        args.text_yields = true;
+        run_edge(args, Some(edge))
+    }
 }
 
 /// `om-loop template check FILE`, `om-loop template run FILE --out DIR
@@ -4557,6 +4877,11 @@ fn main() -> ExitCode {
         Some("call") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::call_command::call_command(&rest);
+        }
+        // Packet ACP-1: the harness as an Agent Client Protocol agent.
+        Some("acp") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return acp_command(&rest);
         }
         // Packet DISPATCH: the dispatcher of a decomposition's slices.
         Some("dispatch") => {
