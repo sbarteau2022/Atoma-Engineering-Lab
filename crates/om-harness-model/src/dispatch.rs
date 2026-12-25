@@ -322,12 +322,13 @@ use om_code::contract::{issue, Tree};
 use om_code::port::LinkedCode;
 use om_contract::Contract;
 use om_coord::{
-    read_journal, read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState,
+    read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState, Journal,
     SpoolCoordinator,
 };
 use om_harness::agent::code::CodePort;
 use om_harness::agent::slice::{Decomposition, Manifest, Merged};
 use om_harness::agent::workspace::READ_LIMIT;
+use om_harness::agent::RegulatorPort;
 use om_harness::ir::harness_loop::bus::CoordKind;
 use om_harness::ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
 use om_harness::{replay_loop, sha256, DirStore, LoopLog, WorkspacePort};
@@ -3082,7 +3083,8 @@ fn earlier(prev: &Path) -> Result<Start, String> {
 
 /// `om-loop dispatch recover-coord OUT` (findings H-01 and H-03): the
 /// coordinator of a dispatch whose dispatcher died, finished from what is on
-/// disk. Its journal (`coord/coord.log`, a torn last frame dropped), its
+/// disk. Its journal (`coord/coord.log`, a torn last frame cut off and kept
+/// beside it; refused while a live coordinator holds it), its
 /// store and the agents' taps rebuild every decision; the operation the dead
 /// process began runs to its end; every persisted message whose place in
 /// its agent's down queue is empty is written there, none twice; the chain
@@ -3092,17 +3094,21 @@ fn earlier(prev: &Path) -> Result<Start, String> {
 /// exists: that coordinator closed.
 fn recover_coord(out: &Path) -> Result<String, String> {
     let at = |why: String| format!("recover-coord: {why}");
-    if out.join(COORD_HEAD).exists() {
-        return Err(at(format!(
-            "{COORD_HEAD} exists: this coordinator closed, and there is nothing to recover"
-        )));
-    }
+    let not_closed = || {
+        if out.join(COORD_HEAD).exists() {
+            return Err(at(format!(
+                "{COORD_HEAD} exists: this coordinator closed, and there is nothing to recover"
+            )));
+        }
+        Ok(())
+    };
+    not_closed()?;
     let bytes =
         fs::read(out.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
     let dc = parse_dispatch_coord(&bytes).map_err(at)?;
     let journal = out.join(COORD_LOG);
-    let opened = read_journal(&journal).map_err(|e| at(e.to_string()))?;
-    let agents: Vec<Vec<u8>> = match opened.log.entries().first().map(|e| &e.body().kind) {
+    let opened = CoordLog::read_so_far(&journal).map_err(|e| at(e.to_string()))?;
+    let agents: Vec<Vec<u8>> = match opened.entries().first().map(|e| &e.body().kind) {
         Some(CoordKind::Open { agents, .. }) => agents.clone(),
         _ => {
             return Err(at(format!(
@@ -3111,6 +3117,10 @@ fn recover_coord(out: &Path) -> Result<String, String> {
             )))
         }
     };
+    // Held before the taps are read and the regulator's log is begun again:
+    // a live coordinator reads on, and writes that log.
+    let held = Journal::recover(&journal).map_err(|e| at(e.to_string()))?;
+    not_closed()?;
     let spool = out.join(DISPATCH_SPOOL);
     let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
     for a in &agents {
@@ -3128,18 +3138,15 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     } else {
         None
     };
-    let (mut c, found) = match regulator.as_mut() {
-        None => Coordinator::recover(&journal, dc.coordinator, &agents, store, None, &chains),
-        Some(r) => Coordinator::recover_governed(
-            &journal,
-            dc.coordinator,
-            &agents,
-            store,
-            None,
-            &chains,
-            r,
-        ),
-    }
+    let (mut c, found) = Coordinator::recover_held(
+        held,
+        dc.coordinator,
+        &agents,
+        store,
+        None,
+        &chains,
+        regulator.as_mut().map(|r| r as &mut dyn RegulatorPort),
+    )
     .map_err(|e| at(e.to_string()))?;
     let (mut side, stale) =
         SpoolCoordinator::reopen(&spool, &c.positions()).map_err(|e| at(e.to_string()))?;
@@ -3170,6 +3177,9 @@ fn recover_coord(out: &Path) -> Result<String, String> {
         reconciled.sent_again,
         reconciled.already_there,
     );
+    if let Some(kept) = found.torn_kept.as_deref().and_then(Path::file_name) {
+        report.push_str(&format!("torn_kept coord/{}\n", kept.to_string_lossy()));
+    }
     for m in &states {
         let state = match m.state {
             DeliveryState::Persisted => "persisted",

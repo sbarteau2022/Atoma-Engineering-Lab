@@ -103,7 +103,7 @@ use super::answer::{
     model_request, precedent, render_proposal, rule_verdict, stop_text, usable_reply, ClosedRun,
     ModelAnswerer, ProposalSeen,
 };
-use super::log::{read_journal, CoordLog, Journal};
+use super::log::{CoordLog, Journal, JournalRead};
 use super::monitor::{fired, nudge_text, read_chain, Grace, Planned};
 use super::seat::{SeatAct, SeatKind};
 use om_harness::agent::LoopLog;
@@ -121,7 +121,7 @@ use om_harness::store::{DeliverableStore, ReplayStore};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::{BTreeMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.coord: {what} ({detail})"))
@@ -278,6 +278,8 @@ pub struct Recovery {
     pub entries_on_disk: usize,
     /// The bytes of a torn last frame dropped from it.
     pub torn_bytes: usize,
+    /// The file beside the journal that holds them.
+    pub torn_kept: Option<PathBuf>,
     /// The journal held no whole header: the coordinator began again.
     pub began_again: bool,
     /// The entries minted to finish the operation the dead process began.
@@ -547,7 +549,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         model: Option<ModelAnswerer<'m>>,
         chains: &[(&[u8], &LoopLog)],
     ) -> Result<(Coordinator<'m, S>, Recovery), OmError> {
-        Coordinator::recover_inner(journal, policy, agents, store, model, chains, None)
+        let held = Journal::recover(journal)?;
+        Coordinator::recover_held(held, policy, agents, store, model, chains, None)
     }
 
     /// [`Coordinator::recover`] for a governed coordinator (packet GOV-5):
@@ -565,8 +568,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         chains: &[(&[u8], &LoopLog)],
         regulator: &'m mut dyn RegulatorPort,
     ) -> Result<(Coordinator<'m, S>, Recovery), OmError> {
-        Coordinator::recover_inner(
-            journal,
+        Coordinator::recover_held(
+            Journal::recover(journal)?,
             policy,
             agents,
             store,
@@ -576,8 +579,12 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         )
     }
 
-    fn recover_inner(
-        journal: &Path,
+    /// [`Coordinator::recover`] or, with a regulator,
+    /// [`Coordinator::recover_governed`], of a journal the caller holds
+    /// already ([`Journal::recover`]): what the caller changes or reads
+    /// between the two is safe from a live coordinator.
+    pub fn recover_held(
+        (journal, read): (Journal, JournalRead),
         policy: CoordinatorPolicy,
         agents: &[Vec<u8>],
         store: S,
@@ -585,25 +592,16 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         chains: &[(&[u8], &LoopLog)],
         regulator: Option<&'m mut dyn RegulatorPort>,
     ) -> Result<(Coordinator<'m, S>, Recovery), OmError> {
-        let read = read_journal(journal)?;
         let answers = Coordinator::<S>::answers(&policy, model)?;
         if read.log.is_empty() {
             // Nothing reached the disk: no effect can have begun.
-            if !read.no_header {
-                std::fs::remove_file(journal).map_err(|e| {
-                    refuse(
-                        "cannot remove a coordinator journal with no entry",
-                        format!("path={}, error=\"{e}\"", journal.display()),
-                    )
-                })?;
-            }
-            let j = Journal::create(journal)?;
-            let mut c = Coordinator::start(policy, agents, store, answers, Some(j))?;
+            let mut c = Coordinator::start(policy, agents, store, answers, Some(journal))?;
             c.regulator = regulator;
             return Ok((
                 c,
                 Recovery {
                     torn_bytes: read.torn_bytes,
+                    torn_kept: read.torn_kept,
                     began_again: true,
                     completed: 1,
                     ..Recovery::default()
@@ -618,7 +616,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         if governed && regulator.is_none() {
             return Err(refuse(
                 "the journal is governed: recover it with its regulator (recover_governed)",
-                format!("path={}", journal.display()),
+                format!("path={}", journal.path().display()),
             ));
         }
         let mut names = agents.to_vec();
@@ -642,7 +640,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             policy,
             store,
             log: CoordLog::default(),
-            journal: Some(Journal::reopen(journal, record.len())?),
+            journal: Some(journal),
             expect: Some(record.clone()),
             recorded: recorded_asks(&record),
             asked_again: 0,
@@ -669,6 +667,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         let recovery = Recovery {
             entries_on_disk: record.len(),
             torn_bytes: read.torn_bytes,
+            torn_kept: read.torn_kept,
             began_again: false,
             completed: c.log.len() - record.len(),
             asked_again: c.asked_again,
@@ -3327,8 +3326,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!((r.entries_on_disk, r.torn_bytes, r.completed), (held, 6, 0));
-        assert_eq!(read_journal(&journal).unwrap().log.len(), held);
+        assert_eq!(std::fs::read(r.torn_kept.unwrap()).unwrap().len(), 6);
         drop(c);
+        assert_eq!(read_journal(&journal).unwrap().log.len(), held);
         // Another policy, or other agents: refused, naming why.
         let other = CoordinatorPolicy::with_defaults(9);
         let e = Coordinator::recover(
@@ -3357,6 +3357,57 @@ mod tests {
         .unwrap()
         .to_string();
         assert!(e.contains("diverges"), "{e}");
+    }
+
+    #[test]
+    fn recovery_beside_a_live_coordinator_is_refused_and_changes_nothing() {
+        let (dir, s) = store("beside");
+        let journal = dir.0.join("coord.log");
+        let policy = CoordinatorPolicy::with_defaults(4);
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let la = repeats();
+        let mut c = Coordinator::open_journaled(policy, &agents(), s, None, &journal).unwrap();
+        c.step(&mut bus, b"a", &frames(&la, 0..1)).unwrap();
+        let recover = || {
+            let s = DirStore::open(&dir.0).unwrap();
+            Coordinator::recover(&journal, policy, &agents(), s, None, &[(b"a", &la)])
+        };
+        let before = std::fs::read(&journal).unwrap();
+        let e = recover().err().unwrap().to_string();
+        assert!(e.contains("live coordinator"), "{e}");
+        assert_eq!(std::fs::read(&journal).unwrap(), before);
+        // The first goes on, and once it is gone recovery works; the
+        // recovered one holds the journal in its turn.
+        c.step(&mut bus, b"a", &frames(&la, 1..)).unwrap();
+        let held = c.log().clone();
+        assert!(held.len() > 2);
+        drop(c);
+        let (second, r) = recover().unwrap();
+        assert_eq!((second.log(), r.completed), (&held, 0));
+        assert!(recover().is_err());
+        let closed = second.close().unwrap();
+        CoordLog::read_verified(&journal, closed.log.head()).unwrap();
+    }
+
+    #[test]
+    fn a_journal_with_no_entry_is_begun_again() {
+        let policy = CoordinatorPolicy::with_defaults(8);
+        let whole = {
+            let (dir, s) = store("begun-whole");
+            let journal = dir.0.join("coord.log");
+            Coordinator::open_journaled(policy, &agents(), s, None, &journal).unwrap();
+            std::fs::read(&journal).unwrap()
+        };
+        // No byte, half a header, the header alone, half of the first entry.
+        for cut in [0, 5, 14, 40] {
+            let (dir, s) = store("begun-again");
+            let journal = dir.0.join("coord.log");
+            std::fs::write(&journal, &whole[..cut]).unwrap();
+            let (c, r) = Coordinator::recover(&journal, policy, &agents(), s, None, &[]).unwrap();
+            assert!(r.began_again && r.completed == 1, "cut={cut}");
+            assert_eq!(c.log().len(), 1);
+            assert_eq!(std::fs::read(&journal).unwrap(), whole, "cut={cut}");
+        }
     }
 
     #[test]
