@@ -77,8 +77,9 @@ const MAX_PATH_BYTES: usize = DRAFT.len() + 1 + MAX_PATH;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct WorkPlan {
-    /// One after another until one is kept, or all at once. The first that
-    /// passes in the listed order is kept either way.
+    /// In a plan that changes files: one after another until one is kept, or
+    /// all at once; the first that passes in the listed order is kept. A plan
+    /// that only looks runs every solution and keeps none.
     pub order: Order,
     /// The files and directories a plan with edits or changes may touch,
     /// relative to the workspace. Empty in a plan that only looks.

@@ -429,13 +429,15 @@ macro_rules! record {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RunSummary {
     pub id: RunId,
-    /// The digest of the plan its record names; `null` until it has closed.
+    /// The digest of the plan its record names (in a coordinated run, of the
+    /// coordinator's policy); `null` while it has no whole record.
     pub plan: Option<Digest>,
     /// For a run started here, the plan's digest in the plan library.
     pub library: Option<Digest>,
-    /// The name of the principal that started it (the token file's name).
+    /// The name, in the principals file, of the one who started it; for a run
+    /// added by `om-ares runs add`, the name given with `--as`.
     pub started_by: String,
-    /// The `edge.log` place of the start act.
+    /// The `edge.log` place of the entry that started or added it.
     #[cfg_attr(test, ts(type = "string"))]
     pub started_seq: u64,
     pub state: RunState,
@@ -604,7 +606,7 @@ pub struct RunStatus {
     /// The `seq` of the last entry of the run's `events.log`.
     #[cfg_attr(test, ts(type = "string"))]
     pub events_head: u64,
-    /// Whether the run's coordinator reads a seat queue.
+    /// The run is under way and its plan has a seat; `false` once it has closed.
     pub seat: bool,
     /// Both only while a person can act on the run, oldest first; of the
     /// nudges the newest [`MAX_NUDGES`](crate::seat::MAX_NUDGES).
@@ -637,7 +639,8 @@ pub struct StartRun {
     pub plan: Digest,
     /// The task, 1 to `MAX_TASK_BYTES` bytes of UTF-8.
     pub task: String,
-    /// Turn the coordinator's seat queue on (a coordinated plan only).
+    /// Must say what the plan says ([`PlanRow::seat`]); a request that differs
+    /// is refused and nothing is started.
     pub seat: bool,
 }
 

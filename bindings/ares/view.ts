@@ -3,7 +3,8 @@ export type Digest = string;
 export type RunId = string;
 export type RunSummary = { id: RunId, 
 /**
- * The digest of the plan its record names; `null` until it has closed.
+ * The digest of the plan its record names (in a coordinated run, of the
+ * coordinator's policy); `null` while it has no whole record.
  */
 plan: Digest | null, 
 /**
@@ -11,11 +12,12 @@ plan: Digest | null,
  */
 library: Digest | null, 
 /**
- * The name of the principal that started it (the token file's name).
+ * The name, in the principals file, of the one who started it; for a run
+ * added by `om-ares runs add`, the name given with `--as`.
  */
 started_by: string, 
 /**
- * The `edge.log` place of the start act.
+ * The `edge.log` place of the entry that started or added it.
  */
 started_seq: string, state: RunState, };
 export type RunState = { "kind": "starting" } | { "kind": "running" } | { "kind": "closed", head: Digest, outcome: string, } | { "kind": "stopped", by: StopBy, } | { "kind": "failed", hole: string, };
@@ -41,7 +43,7 @@ export type RunStatus = { summary: RunSummary, agents: Array<AgentStatus>,
  */
 events_head: string, 
 /**
- * Whether the run's coordinator reads a seat queue.
+ * The run is under way and its plan has a seat; `false` once it has closed.
  */
 seat: boolean, 
 /**
@@ -56,7 +58,8 @@ export type StartRun = { plan: Digest,
  */
 task: string, 
 /**
- * Turn the coordinator's seat queue on (a coordinated plan only).
+ * Must say what the plan says ([`PlanRow::seat`]); a request that differs
+ * is refused and nothing is started.
  */
 seat: boolean, };
 export type EventSource = { "kind": "loop" } | { "kind": "tap", agent: string, } | { "kind": "coord" } | { "kind": "engine", request_id: string, } | { "kind": "seat" } | { "kind": "edge" };
