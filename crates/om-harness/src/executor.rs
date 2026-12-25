@@ -684,6 +684,30 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
+    /// Yields two bytes, then fails.
+    struct Broken(bool);
+
+    impl Read for Broken {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if std::mem::replace(&mut self.0, true) {
+                return Err(std::io::Error::other("the pipe broke"));
+            }
+            buf[..2].copy_from_slice(b"ok");
+            Ok(2)
+        }
+    }
+
+    /// A stdout that cannot be read is not one that ended: the error reaches
+    /// the call after what came before it.
+    #[test]
+    fn a_failed_read_is_handed_on_and_is_not_a_clean_end() {
+        let (to, from) = mpsc::sync_channel(QUEUE_CHUNKS);
+        forward(Broken(false), &to);
+        drop(to);
+        let got: Vec<_> = from.iter().map(|r| r.map_err(|e| e.to_string())).collect();
+        assert_eq!(got, [Ok(b"ok".to_vec()), Err("the pipe broke".into())]);
+    }
+
     /// Counts what is read through it.
     struct Counted<R>(R, Arc<AtomicUsize>);
 

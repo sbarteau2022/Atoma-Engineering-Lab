@@ -55,9 +55,9 @@ fn kind_of(meta: &Metadata) -> &'static str {
     }
 }
 
-fn too_long(len: u64) -> Error {
+fn too_long(len: u64, limit: u64) -> Error {
     Error::other(format!(
-        "the file is longer than any this crate reads: len={len}, limit={MAX_FILE_BYTES}"
+        "the file is longer than any this crate reads: len={len}, limit={limit}"
     ))
 }
 
@@ -69,6 +69,17 @@ const LOOKS: usize = 100;
 /// Opens `path` as `options` say if it is a regular file, not longer than
 /// [`MAX_FILE_BYTES`]. A link is not followed. `options` must not create.
 pub(crate) fn open_regular(path: &Path, options: &mut OpenOptions) -> Result<File> {
+    open_up_to(path, options, MAX_FILE_BYTES, || {})
+}
+
+/// [`open_regular`] with its bound, and with what happens between the look
+/// at the name and the open: nothing, except in the tests of that moment.
+fn open_up_to(
+    path: &Path,
+    options: &mut OpenOptions,
+    limit: u64,
+    mut looked: impl FnMut(),
+) -> Result<File> {
     options.custom_flags(NONBLOCK);
     for _ in 0..LOOKS {
         let named = fs::symlink_metadata(path)?;
@@ -78,12 +89,18 @@ pub(crate) fn open_regular(path: &Path, options: &mut OpenOptions) -> Result<Fil
                 kind_of(&named)
             )));
         }
-        if named.len() > MAX_FILE_BYTES {
-            return Err(too_long(named.len()));
+        if named.len() > limit {
+            return Err(too_long(named.len(), limit));
         }
+        looked();
         let file = options.open(path)?;
         let opened = file.metadata()?;
-        if (opened.dev(), opened.ino()) == (named.dev(), named.ino()) {
+        // The number alone does not do: a pipe or a longer file made after
+        // the first one was removed can be given the same number.
+        if (opened.dev(), opened.ino()) == (named.dev(), named.ino())
+            && opened.is_file()
+            && opened.len() <= limit
+        {
             return Ok(file);
         }
     }
@@ -95,11 +112,17 @@ pub(crate) fn open_regular(path: &Path, options: &mut OpenOptions) -> Result<Fil
 /// The bytes of the regular file at `path`.
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
     let file = open_regular(path, OpenOptions::new().read(true))?;
-    let mut bytes = Vec::with_capacity(file.metadata()?.len().min(MAX_FILE_BYTES) as usize);
-    // A file that grows while it is read is still cut at the bound.
-    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(too_long(bytes.len() as u64));
+    let len = file.metadata()?.len();
+    read_up_to(file, len, MAX_FILE_BYTES)
+}
+
+/// What `from` holds, said to be `len` bytes. A file that grows while it is
+/// read is cut at the bound and refused.
+fn read_up_to(from: impl Read, len: u64, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(len.min(limit) as usize);
+    from.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_long(bytes.len() as u64, limit));
     }
     Ok(bytes)
 }
@@ -133,5 +156,107 @@ mod tests {
             assert_eq!(wrong, Vec::<std::result::Result<Vec<u8>, String>>::new());
         });
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Opens `file` in a folder of its own while `swap` puts something else
+    /// under its name after each look, and gives what came of it. The open
+    /// runs on its own thread: one that waits for a pipe's other end fails
+    /// the test instead of holding it.
+    fn swapped(tag: &str, swap: impl Fn(&Path) + Send + 'static) -> (Result<File>, usize) {
+        let dir = std::env::temp_dir().join(format!("om-harness-{tag}-{}", std::process::id()));
+        fs::remove_dir_all(&dir).ok();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("file");
+        fs::write(&path, b"looked at").unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut looks = 0;
+            let opened = open_up_to(&path, OpenOptions::new().read(true), 100, || {
+                looks += 1;
+                swap(&path);
+            });
+            tell.send((opened, looks)).ok();
+        });
+        let got = told
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the open does not wait");
+        fs::remove_dir_all(&dir).unwrap();
+        got
+    }
+
+    /// Between the look and the open the name can come to stand for another
+    /// file. What was opened is then not what was looked at, and it is looked
+    /// at anew: a link and a pipe are refused, a file that is swapped every
+    /// time is given up.
+    #[test]
+    fn what_took_the_files_place_after_the_look_is_never_handed_back() {
+        let (link, looks) = swapped("swap-link", |path| {
+            let outside = path.with_file_name("outside");
+            fs::write(&outside, b"nobody named this").unwrap();
+            fs::remove_file(path).unwrap();
+            std::os::unix::fs::symlink(&outside, path).unwrap();
+        });
+        assert_eq!(
+            link.unwrap_err().to_string(),
+            "not a regular file: it is a link"
+        );
+        assert_eq!(looks, 1);
+
+        let (pipe, looks) = swapped("swap-pipe", |path| {
+            fs::remove_file(path).unwrap();
+            let made = std::process::Command::new("mkfifo").arg(path).status();
+            assert!(made.unwrap().success());
+        });
+        assert_eq!(
+            pipe.unwrap_err().to_string(),
+            "not a regular file: it is a pipe"
+        );
+        assert_eq!(looks, 1);
+
+        // Written longer in place: the same file, and no longer within bounds.
+        let (long, looks) = swapped("swap-long", |path| fs::write(path, [7; 101]).unwrap());
+        assert_eq!(
+            long.unwrap_err().to_string(),
+            "the file is longer than any this crate reads: len=101, limit=100"
+        );
+        assert_eq!(looks, 1);
+
+        let (file, looks) = swapped("swap-file", |path| {
+            let next = path.with_file_name("next");
+            fs::write(&next, b"another").unwrap();
+            fs::rename(&next, path).unwrap();
+        });
+        assert_eq!(
+            file.unwrap_err().to_string(),
+            "another file took this one's place each time it was opened: tries=100"
+        );
+        assert_eq!(looks, LOOKS);
+    }
+
+    /// The length is refused at the look, before the file is opened, and a
+    /// file that is longer than it said is cut one byte past the bound.
+    #[test]
+    fn a_file_over_the_bound_is_not_opened_and_one_that_grows_is_cut() {
+        let path = std::env::temp_dir().join(format!("om-harness-long-{}", std::process::id()));
+        fs::write(&path, [7; 101]).unwrap();
+        let mut looks = 0;
+        let mut open =
+            |limit| open_up_to(&path, OpenOptions::new().read(true), limit, || looks += 1);
+        assert_eq!(
+            open(100).unwrap_err().to_string(),
+            "the file is longer than any this crate reads: len=101, limit=100"
+        );
+        open(101).unwrap();
+        assert_eq!(looks, 1);
+        fs::remove_file(&path).unwrap();
+
+        assert_eq!(read_up_to(&[7; 100][..], 5, 100).unwrap(), [7; 100]);
+        // Without the cut this would never end.
+        assert_eq!(
+            read_up_to(std::io::repeat(7), 5, 100)
+                .unwrap_err()
+                .to_string(),
+            "the file is longer than any this crate reads: len=101, limit=100"
+        );
     }
 }

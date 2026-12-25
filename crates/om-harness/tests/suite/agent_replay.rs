@@ -284,6 +284,32 @@ fn replay_names_the_first_entry_of_a_consistent_forgery() {
     assert!(err.contains(&format!("entry={last},")), "{err}");
 }
 
+/// A forged entry early in the log and bytes missing for a later one: the
+/// entry is what is reported, since it comes first and says more.
+#[test]
+fn a_forged_entry_is_named_before_bytes_that_are_missing_after_it() {
+    let mut rig = Rig::new("replay-forged-missing");
+    let (plan, run) = rich_run(&mut rig);
+    let turns: Vec<(usize, Digest32)> = kinds_of(&run)
+        .iter()
+        .enumerate()
+        .filter_map(|(at, k)| match k {
+            EntryKind::Turn(t) => Some((at, t.request)),
+            _ => None,
+        })
+        .collect();
+    let later = turns[1].1.to_string();
+    std::fs::remove_file(rig.dir.path().join("store-loop").join(&later)).unwrap();
+    let missing = text(replay_loop(&plan, &run.log, &rig.store).unwrap_err());
+    assert!(missing.contains(&later), "{missing}");
+    let err = forged_replay(&mut rig, &plan, &run, |k| first_turn(k).tokens_total += 1);
+    let named = format!(
+        "harness.loop.replay: an entry differs (entry={},",
+        turns[0].0
+    );
+    assert!(err.starts_with(&named), "{err}");
+}
+
 #[test]
 fn replay_refuses_a_log_cut_off_before_its_close() {
     let mut rig = Rig::new("replay-cut");

@@ -99,13 +99,18 @@ fn make_dir(dir: &Path) -> std::io::Result<()> {
 #[derive(Debug)]
 pub struct DirStore {
     dir: PathBuf,
+    /// [`MAX_FILE_BYTES`], less only in the test of the bound.
+    longest: u64,
 }
 
 impl DirStore {
     /// Opens the directory, creating it (and its parents) if it is missing.
     /// A directory made here is open to its owner alone (mode 0700); one that
     /// was there keeps its mode, and parents are made as the process makes
-    /// any directory.
+    /// any directory. Its files are their owner's alone (mode 0600) in either
+    /// case, so two accounts cannot share one store: that is on purpose, the
+    /// files hold prompts and answers. A writer that is killed can leave its
+    /// unfinished file (`.part-` in the name); no reader takes it for bytes.
     pub fn open(dir: impl Into<PathBuf>) -> Result<DirStore, OmError> {
         let dir = dir.into();
         make_dir(&dir).map_err(|e| {
@@ -114,7 +119,24 @@ impl DirStore {
                 format!("dir={}, error=\"{e}\"", dir.display()),
             )
         })?;
-        Ok(DirStore { dir })
+        Ok(DirStore {
+            dir,
+            longest: MAX_FILE_BYTES,
+        })
+    }
+
+    /// Opens the directory of a run that was recorded, to read it. Refuses
+    /// one that is missing, where [`DirStore::open`] would leave a new, empty
+    /// folder in the evidence.
+    pub fn open_recorded(dir: impl Into<PathBuf>) -> Result<DirStore, OmError> {
+        let dir = dir.into();
+        if !dir.is_dir() {
+            return Err(refuse(
+                "the store directory is not there",
+                format!("dir={}", dir.display()),
+            ));
+        }
+        DirStore::open(dir)
     }
 
     fn path_of(&self, digest: &Digest32) -> PathBuf {
@@ -175,12 +197,13 @@ impl DeliverableStore for DirStore {
     fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
         let digest = sha256(bytes);
         let path = self.path_of(&digest);
-        if bytes.len() as u64 > MAX_FILE_BYTES {
+        if bytes.len() as u64 > self.longest {
             return Err(refuse(
                 "the bytes are more than a file of the store may hold",
                 format!(
-                    "digest={digest}, len={}, limit={MAX_FILE_BYTES}",
-                    bytes.len()
+                    "digest={digest}, len={}, limit={}",
+                    bytes.len(),
+                    self.longest
                 ),
             ));
         }
@@ -354,6 +377,46 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().path())
             .collect()
+    }
+
+    /// Bytes no reader would take back are refused before a file is made.
+    #[test]
+    fn bytes_over_the_bound_are_not_stored() {
+        let dir = folder("bound");
+        let mut store = DirStore::open(dir.join("store")).unwrap();
+        store.longest = 4;
+        store.put(b"four").unwrap();
+        let digest = sha256(b"fives");
+        assert_eq!(
+            store.put(b"fives").unwrap_err().to_string(),
+            refuse(
+                "the bytes are more than a file of the store may hold",
+                format!("digest={digest}, len=5, limit=4")
+            )
+            .to_string()
+        );
+        assert_eq!(names(&store.dir), [store.path_of(&sha256(b"four"))]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Reading a recorded run makes no folder in it.
+    #[test]
+    fn a_recorded_store_that_is_missing_is_refused_and_not_made() {
+        let dir = folder("recorded");
+        let gone = dir.join("store");
+        assert_eq!(
+            DirStore::open_recorded(&gone).unwrap_err().to_string(),
+            refuse(
+                "the store directory is not there",
+                format!("dir={}", gone.display())
+            )
+            .to_string()
+        );
+        assert!(!gone.exists());
+        let digest = DirStore::open(&gone).unwrap().put(b"bytes").unwrap();
+        let read = DirStore::open_recorded(&gone).unwrap();
+        assert_eq!(read.get(&digest).unwrap(), Some(b"bytes".to_vec()));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A pipe, a folder, a link and a dead writer's file hold the names the

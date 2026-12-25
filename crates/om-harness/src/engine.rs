@@ -108,3 +108,44 @@ impl Engine {
             .map(|e| e.as_ref())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::Execution;
+    use crate::ir::harness::{Budget, Command};
+
+    /// An executor whose identity says there is none.
+    struct Nobody;
+
+    impl crate::sealed::Sealed for Nobody {}
+
+    impl Executor for Nobody {
+        fn identity(&self) -> Digest32 {
+            Digest32::ZERO
+        }
+
+        fn kind(&self) -> ExecutorKind {
+            ExecutorKind::Process
+        }
+
+        fn execute(&self, _: &Command, _: &Budget) -> Result<Execution, OmError> {
+            unreachable!("it is never attached")
+        }
+    }
+
+    #[test]
+    fn an_executor_with_a_zero_identity_is_not_attached() {
+        let Err(refused) = Engine::without_executor().attach(Nobody) else {
+            panic!("a zero identity was attached");
+        };
+        assert_eq!(
+            refused.to_string(),
+            refuse(
+                "an executor's identity is zero, which means no executor",
+                "identity=0000000000000000"
+            )
+            .to_string()
+        );
+    }
+}

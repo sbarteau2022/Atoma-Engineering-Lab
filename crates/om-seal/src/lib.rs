@@ -681,7 +681,7 @@ impl LoopRun {
             )
         })?;
         let log = LoopLog::read_verified(&dir.join("loop.log"), head)?;
-        let store = DirStore::open(dir.join("store"))?;
+        let store = DirStore::open_recorded(dir.join("store"))?;
         let again = replay_loop(&plan, &log, &store)?;
         if again.log.head() != head {
             return Err(refuse(
