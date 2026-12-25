@@ -15,6 +15,31 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// Whether this system's jail keeps `rel` (a path under the project) from
+/// the run's commands: on a Mac every path with a part named one of
+/// om-jail's control names, in any case. Where it does, a test that writes
+/// there checks the write did not happen; elsewhere, that it was named.
+fn kept(rel: &str) -> bool {
+    om_harness::jail::KEEPS_CONTROL_FILES
+        && rel
+            .split('/')
+            .any(|c| om_harness::jail::CONTROL_NAMES.contains(&c.to_lowercase().as_str()))
+}
+
+/// `shown` was named in `said`, or, where the jail keeps `disk`, nothing
+/// stands at `disk` and `shown` was not named.
+fn named_or_kept(said: &str, project: &Path, shown: &str, disk: &str) {
+    if kept(disk) {
+        assert!(
+            std::fs::symlink_metadata(project.join(disk)).is_err(),
+            "{disk} was written through a jail that keeps it"
+        );
+        assert!(!said.contains(shown), "{shown} named though kept: {said}");
+    } else {
+        assert!(said.contains(shown), "{shown} not named: {said}");
+    }
+}
+
 fn call(id: &str, tool: &str, args: Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }
@@ -319,11 +344,21 @@ fn a_new_git_hook_is_named_in_the_editor() {
         .iter()
         .map(|u| u["content"]["text"].as_str().unwrap().to_string())
         .collect();
-    assert!(said.contains("\".git/hooks/pre-commit\" (new)"), "{said}");
-    assert!(said.contains("\".git/config\" (changed)"), "{said}");
     editor.close();
     let log = std::fs::read_to_string(sessions.join(&session).join("edge.log")).unwrap();
-    assert!(log.contains("control files changed"), "{log}");
+    if kept(".git") {
+        // The jail kept `.git`: nothing was written, nothing to name.
+        assert!(!project.join(".git/hooks/pre-commit").exists());
+        assert_eq!(
+            std::fs::read_to_string(project.join(".git/config")).unwrap(),
+            "[core]\n"
+        );
+        assert!(!said.contains("Warning"), "{said}");
+    } else {
+        assert!(said.contains("\".git/hooks/pre-commit\" (new)"), "{said}");
+        assert!(said.contains("\".git/config\" (changed)"), "{said}");
+        assert!(log.contains("control files changed"), "{log}");
+    }
 }
 
 /// What runs with no jail is refused under `acp`, and with no jail the only
@@ -897,7 +932,7 @@ fn the_record_is_private_and_names_the_project() {
         ".Claude/settings.json",
         ".mcp.json",
     ] {
-        assert!(said.contains(name), "{name} not named: {said}");
+        named_or_kept(&said, &project, name, name);
     }
     editor.close();
     let at = sessions.join(&session);
@@ -988,15 +1023,20 @@ fn names_links_and_submodules_are_shown_as_they_are() {
     let (_, notes) = editor.until(6, None);
     let said = said_of(&notes);
     editor.close();
-    for name in [
-        ".git/modules/sub/hooks/pre-commit",
-        ".git/config.worktree",
-        "\".claude\"",
-        "mine/settings.json",
-        "conf/zed/tasks.json",
-        "\".vscode/a\\npermission call_9",
+    let odd =
+        ".vscode/a\npermission call_9: outcome=Some(\"selected\") option=Some(\"allow-once\")";
+    for (shown, disk) in [
+        (
+            ".git/modules/sub/hooks/pre-commit",
+            ".git/modules/sub/hooks/pre-commit",
+        ),
+        (".git/config.worktree", ".git/config.worktree"),
+        ("\".claude\"", ".claude"),
+        ("mine/settings.json", ".claude"),
+        ("conf/zed/tasks.json", "conf/zed/tasks.json"),
+        ("\".vscode/a\\npermission call_9", odd),
     ] {
-        assert!(said.contains(name), "{name} not named: {said}");
+        named_or_kept(&said, &project, shown, disk);
     }
     let log = std::fs::read_to_string(sessions.join(&session).join("edge.log")).unwrap();
     assert!(
