@@ -775,10 +775,10 @@ impl Driver {
         self.pipe.restore_points().map(|r| r.stats)
     }
 
-    /// Stage OFF. The wall time of each spill and restore so far, in order
+    /// Stage OFF. The wall times of the last spills and restores, in order
     /// (measurement only; see [`crate::restore::IoTime`]).
-    pub fn restore_times(&self) -> Result<Option<Vec<crate::restore::IoTime>>, OmError> {
-        self.pipe.restore_points().map(|r| r.times()).transpose()
+    pub fn restore_times(&self) -> Option<Vec<crate::restore::IoTime>> {
+        self.pipe.restore_points().map(|r| r.times())
     }
 
     /// Packet MEM-2, for tests: what the disk is said to have left, in place

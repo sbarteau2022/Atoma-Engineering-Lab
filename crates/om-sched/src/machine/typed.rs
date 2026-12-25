@@ -61,6 +61,8 @@ pub(super) struct TypedIndex {
     /// Packet MEM-2. The disk has a budget, so `disk_ids` falls as well as
     /// rises, and no node that lists a block goes.
     bounded: bool,
+    /// Ids held after the last eviction under a budget.
+    kept_ids: u64,
     reqs: BTreeMap<u64, ReqPath>,
     /// For each node, the cached blocks that end inside it and that a planned
     /// prefill under this node's path wrote, by block index: hash and page.
@@ -88,6 +90,7 @@ impl TypedIndex {
             ceiling_ids,
             disk_ids: 0,
             bounded: false,
+            kept_ids: 0,
             reqs: BTreeMap::new(),
             node_blocks: BTreeMap::new(),
             owner: BTreeMap::new(),
@@ -160,6 +163,12 @@ impl TypedIndex {
     pub(super) fn pages_on_disk(&mut self, pages: usize) {
         self.disk_ids = u64::from(self.page_tokens).saturating_mul(pages as u64);
         self.bounded = true;
+    }
+
+    /// The ceiling allows for the pages on disk, no fewer and no more.
+    #[cfg(test)]
+    pub(super) fn check_pages_on_disk(&self, pages: usize) {
+        assert_eq!(self.disk_ids, u64::from(self.page_tokens) * pages as u64);
     }
 
     /// Ids the DAG holds, for the test that it is bounded.
@@ -389,11 +398,18 @@ impl TypedIndex {
         // node may be inserted again while they are cached.
         let ceiling = self.ceiling_ids.saturating_add(self.disk_ids);
         if self.bounded {
+            // What must stay is counted over every block listed, so it is
+            // counted again only when the DAG has grown by an eighth.
+            let held = self.dag.held_ids();
+            if held <= ceiling || held <= self.kept_ids + self.kept_ids / 8 {
+                return Ok(());
+            }
             let needed = self.needed();
             let ids: u64 = needed.values().map(|&n| u64::from(n)).sum();
             let key = |n: &Node| (needed.contains_key(&n.id), n.last_use);
             self.dag
                 .evict_by(ceiling.max(ids), |a, b| key(a).cmp(&key(b)))?;
+            self.kept_ids = self.dag.held_ids();
         } else {
             self.dag.evict(Policy::Lru, ceiling)?;
         }

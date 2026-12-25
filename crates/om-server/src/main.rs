@@ -3578,7 +3578,7 @@ async fn run(
                             st.dropped, st.dropped_bytes, st.peak_bytes
                         );
                         // PR-OFF-1 H-OFF-2: one line per checkpoint spill and
-                        // restore, in order (`io=spill|restore`); revision 3
+                        // restore, in order, for the last ones the store kept (`io=spill|restore`); revision 3
                         // adds the page files as `io=page-spill|page-restore`,
                         // which the H-OFF-2 lines never match.
                         for t in times {

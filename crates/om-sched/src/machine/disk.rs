@@ -10,8 +10,14 @@
 //! measured first and lost at the budget fixed beforehand
 //! (`evidence/memory-audit/mem2-b3.txt`), so it is not here.
 //!
-//! A run without a budget keeps every file, and decides and records exactly
-//! what it did before this packet.
+//! A budget that cannot hold one checkpoint and one page writes nothing at
+//! all: each file would be dropped by the input that confirms it.
+//!
+//! A run without a budget keeps every file, and what a driver recorded before
+//! this packet replays as it was recorded. (A driver confirms each spill
+//! before its next input. For a caller that confirms later, one thing differs
+//! without a budget too: a file whose block was computed again meanwhile is
+//! not listed. No recorded run has one.)
 //!
 //! Provenance: written in this repository for packet MEM-2, 2026-12-25.
 
@@ -190,6 +196,13 @@ impl SchedulerCore {
         self.pending.push(Decision::SpilledDropped { hash, file });
     }
 
+    /// Whether the disk may hold a restore point at all.
+    pub(super) fn disk_takes_one(&self) -> bool {
+        self.disk
+            .limit
+            .is_none_or(|l| l.bytes >= l.page_bytes.saturating_add(l.snapshot_bytes))
+    }
+
     pub(super) fn has_disk_budget(&self) -> bool {
         self.disk.limit.is_some()
     }
@@ -215,6 +228,9 @@ impl SchedulerCore {
             *cached.entry(p).or_default() += 1;
         }
         assert_eq!(cached, self.cached_children, "cached children");
+        if let Some(t) = self.typed.as_ref() {
+            t.check_pages_on_disk(self.spilled_pages.len());
+        }
         for h in self.spilled_pages.keys() {
             assert!(
                 self.spilled.contains(h)
