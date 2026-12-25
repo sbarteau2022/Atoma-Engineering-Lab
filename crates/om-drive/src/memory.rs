@@ -5,24 +5,25 @@
 //! source file is carried.
 //!
 //! The reserve is the operator's statement and nothing sizes it, so a run
-//! measures what it takes: the most bytes the engine's arrays have used, and
-//! the most it has kept for reuse, less every part the plan counts on its own
-//! ([`PlannedMemory::need`]).
+//! measures what it takes: the most bytes the engine's arrays have used, less
+//! every part the plan counts on its own ([`PlannedMemory::need`]).
 //!
 //! What the figure is and is not:
 //!
 //! - MLX has one allocator a process, so the counters are the whole process's
 //!   and not one engine's.
-//! - The peak is MLX's own high mark, so no reading can miss it. What is kept
-//!   for reuse is a figure of the moment: the most seen at the readings, one
-//!   after each step, is taken. The two highs need not have met, so the
-//!   need is never below what was held at a reading.
+//! - The peak is MLX's own high mark, so no reading can miss it.
+//! - What MLX keeps for reuse is shown beside the need and is not in it: on
+//!   Metal it grows towards the working set and is given back when an
+//!   allocation runs short (ONE_MIND.md §8.4.22), so it takes no room a run
+//!   lacks. It is a figure of the moment: the most seen at the readings, one
+//!   after each step.
 //! - The states the plan counts outside the pool are those of every sequence
 //!   it admits. While fewer run, the need is smaller by the states not there,
 //!   and is below zero where the plan's own parts were never filled.
 //! - The process's other memory is not in it: MLX does not count it.
 
-use om_engine_sys::engine::MemoryStats;
+use om_engine_sys::engine::{Caps, MemoryStats};
 use om_ir::OmError;
 use std::io::Write as _;
 use std::sync::Mutex;
@@ -41,17 +42,46 @@ pub struct PlannedMemory {
 
 impl PlannedMemory {
     /// The bytes needed beside the parts the plan counts: what the reserve
-    /// has to hold. Exact for every input, since six 64-bit numbers cannot
+    /// has to hold. Exact for every input, since five 64-bit numbers cannot
     /// leave 128 bits; below zero when the parts were never filled.
-    pub fn need(&self, peak_active_bytes: u64, kept_bytes: u64) -> i128 {
+    pub fn need(&self, peak_active_bytes: u64) -> i128 {
         let counted = [
             self.weights_bytes,
             self.page_pool_bytes,
             self.snapshot_store_bytes,
             self.states_outside_pool_bytes,
         ];
-        i128::from(peak_active_bytes) + i128::from(kept_bytes)
-            - counted.into_iter().map(i128::from).sum::<i128>()
+        i128::from(peak_active_bytes) - counted.into_iter().map(i128::from).sum::<i128>()
+    }
+
+    /// Refuses an engine whose two pools are not the ones planned: every
+    /// figure of the plan, and the width it chose, would then be of another
+    /// engine.
+    pub fn check_pools(&self, caps: &Caps) -> Result<(), OmError> {
+        for (pool, planned, each, count) in [
+            (
+                "page_pool",
+                self.page_pool_bytes,
+                caps.page_bytes,
+                caps.page_count,
+            ),
+            (
+                "snapshot_store",
+                self.snapshot_store_bytes,
+                caps.snapshot_bytes,
+                caps.snapshot_count,
+            ),
+        ] {
+            let engine = u128::from(each) * u128::from(count);
+            if engine != u128::from(planned) {
+                return Err(OmError::Refused(format!(
+                    "drive.open: the memory plan sized a pool the engine did not allocate \
+                     (pool={pool}, planned_bytes={planned}, engine_bytes={engine}, \
+                     engine_each_bytes={each}, engine_count={count})"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Whether a need is more than the reserve. One equal to it is not.
@@ -82,6 +112,7 @@ struct State {
     seen: Option<Result<MemorySeen, String>>,
     /// That the need passed the reserve was said.
     said: bool,
+    readings: u64,
 }
 
 /// Follows a run's memory. The driver thread reads the engine into it and any
@@ -89,32 +120,61 @@ struct State {
 #[derive(Debug)]
 pub struct MemoryWatch {
     planned: PlannedMemory,
+    /// Says a line. It may block: it is never called on the reading thread.
+    say: fn(String),
     state: Mutex<State>,
+}
+
+/// A stderr that is closed loses the line; the report has it too.
+fn say_on_stderr(line: String) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 impl MemoryWatch {
     pub fn new(planned: PlannedMemory) -> Self {
+        Self::saying(planned, say_on_stderr)
+    }
+
+    fn saying(planned: PlannedMemory, say: fn(String)) -> Self {
         Self {
             planned,
+            say,
             state: Mutex::new(State {
                 seen: None,
                 said: false,
+                readings: 0,
             }),
         }
     }
 
     /// Takes one reading, and says on stderr what [`MemoryWatch::note`] gives
-    /// to say. A stderr nobody reads stops no run: the report has it too.
+    /// to say. A write to a pipe that is full and not read waits for good, so
+    /// it is made on a thread of its own, at most two a run: no step waits for
+    /// it. The process may end before the line is out, and a thread that
+    /// cannot start loses it; the report has it too.
     pub fn read(&self, reading: Result<MemoryStats, OmError>) {
         if let Some(line) = self.note(reading) {
-            let _ = writeln!(std::io::stderr(), "{line}");
+            let say = self.say;
+            let _ = std::thread::Builder::new()
+                .name("om-drive-memory".to_string())
+                .spawn(move || say(line));
         }
+    }
+
+    /// How many readings were taken: one when the driver opened, one after
+    /// each step and one at shutdown.
+    pub fn readings(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .readings
     }
 
     /// Takes one reading. Returns the line to say when this is the first that
     /// puts the need above the reserve, or the first the engine refused.
     pub fn note(&self, reading: Result<MemoryStats, OmError>) -> Option<String> {
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.readings += 1;
         let before = match &state.seen {
             Some(Err(_)) => return None,
             Some(Ok(seen)) => *seen,
@@ -134,7 +194,7 @@ impl MemoryWatch {
         };
         state.seen = Some(Ok(seen));
         let p = &self.planned;
-        let need = p.need(seen.peak_active_bytes, seen.kept_bytes);
+        let need = p.need(seen.peak_active_bytes);
         if state.said || !p.passes_reserve(need) {
             return None;
         }
@@ -142,15 +202,16 @@ impl MemoryWatch {
         Some(format!(
             "drive.memory: the working memory needed is above the reserve it was planned with; \
              state a larger reserve or run fewer sequences (needed_bytes={need}, \
-             working_reserve_bytes={}, peak_active_bytes={}, kept_bytes={}, weights_bytes={}, \
-             page_pool_bytes={}, snapshot_store_bytes={}, states_outside_pool_bytes={})",
+             working_reserve_bytes={}, peak_active_bytes={}, weights_bytes={}, page_pool_bytes={}, \
+             snapshot_store_bytes={}, states_outside_pool_bytes={}; beside it, kept for reuse and \
+             freed on demand: kept_bytes={})",
             p.working_reserve_bytes,
             seen.peak_active_bytes,
-            seen.kept_bytes,
             p.weights_bytes,
             p.page_pool_bytes,
             p.snapshot_store_bytes,
-            p.states_outside_pool_bytes
+            p.states_outside_pool_bytes,
+            seen.kept_bytes
         ))
     }
 
@@ -222,16 +283,13 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_loads_needed_221_and_143_mib() {
+    fn the_recorded_loads_needed_189_and_111_mib() {
         let evidence = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../evidence/crate-audit/om-intel/a1-a2-memory.txt"
         );
         let evidence = std::fs::read_to_string(evidence).unwrap();
-        let wants = [
-            (474_494_135 - 12 * 20_201_472, 221),
-            (210_759_635 - 3 * 20_201_472, 143),
-        ];
+        let wants = [(198_522_120, 189), (116_601_440, 111)];
         for (load, (bytes, mib)) in LOADS.iter().zip(wants) {
             for recorded in [
                 format!(
@@ -245,7 +303,7 @@ mod tests {
             ] {
                 assert!(evidence.contains(&recorded), "{recorded}");
             }
-            let need = load.planned().need(load.peak, load.kept);
+            let need = load.planned().need(load.peak);
             assert_eq!(need, bytes);
             assert_eq!((need + (1 << 19)) >> 20, mib);
         }
@@ -254,7 +312,7 @@ mod tests {
     #[test]
     fn a_need_one_byte_above_the_reserve_is_said_once_and_one_at_it_is_not() {
         let load = &LOADS[0];
-        let need = u64::try_from(load.planned().need(load.peak, load.kept)).unwrap();
+        let need = u64::try_from(load.planned().need(load.peak)).unwrap();
         let watch = MemoryWatch::new(PlannedMemory {
             working_reserve_bytes: need,
             ..load.planned()
@@ -271,8 +329,55 @@ mod tests {
         assert_eq!(watch.note(stats(load.peak + 2, load.kept)), None);
     }
 
+    /// What is kept for reuse is freed on demand: alone it passes no reserve,
+    /// and it stands in the report.
+    #[test]
+    fn kept_buffers_above_the_reserve_are_shown_and_not_said() {
+        let load = &LOADS[0];
+        let watch = MemoryWatch::new(PlannedMemory {
+            working_reserve_bytes: 1 << 28,
+            ..load.planned()
+        });
+        assert_eq!(watch.note(stats(load.peak, 1 << 40)), None);
+        assert_eq!(watch.report().seen.unwrap().kept_bytes, 1 << 40);
+    }
+
+    /// The line is said, and one nobody takes holds up no reading: this
+    /// listener never returns.
+    #[test]
+    fn a_line_nobody_reads_holds_up_no_reading() {
+        static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        fn stuck(line: String) {
+            SAID.lock().unwrap().push(line);
+            loop {
+                std::thread::park();
+            }
+        }
+        let load = &LOADS[0];
+        let planned = PlannedMemory {
+            working_reserve_bytes: 0,
+            ..load.planned()
+        };
+        let (done, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let watch = MemoryWatch::saying(planned, stuck);
+            watch.read(stats(LOADS[0].peak, 0));
+            watch.read(stats(LOADS[0].peak, 0));
+            done.send(watch.readings()).unwrap();
+        });
+        let minute = std::time::Duration::from_secs(60);
+        assert_eq!(end.recv_timeout(minute).expect("a reading waited"), 2);
+        let start = std::time::Instant::now();
+        while SAID.lock().unwrap().is_empty() && start.elapsed() < minute {
+            std::thread::yield_now();
+        }
+        let said = SAID.lock().unwrap();
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("needed_bytes=198522120"), "{}", said[0]);
+    }
+
     /// The kept figure is of the moment: a later, smaller one takes nothing
-    /// back, and a peak and a kept figure of two readings are added.
+    /// back.
     #[test]
     fn the_most_seen_of_each_counter_stands() {
         let watch = MemoryWatch::new(LOADS[0].planned());
@@ -295,11 +400,11 @@ mod tests {
             states_outside_pool_bytes: n,
             working_reserve_bytes: 0,
         };
-        assert_eq!(parts(5).need(13, 4), -3);
+        assert_eq!(parts(5).need(17), -3);
         assert!(!parts(5).passes_reserve(-3));
         let most = i128::from(u64::MAX);
-        assert_eq!(parts(u64::MAX).need(0, 0), -4 * most);
-        assert_eq!(parts(0).need(u64::MAX, u64::MAX), 2 * most);
+        assert_eq!(parts(u64::MAX).need(0), -4 * most);
+        assert_eq!(parts(0).need(u64::MAX), most);
     }
 
     /// An engine that is not MLX answers UNSUPPORTED: its words stand in the

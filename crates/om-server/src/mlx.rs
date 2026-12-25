@@ -73,19 +73,21 @@ use om_core::ir::{
 };
 use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
+use om_discover::{
+    discover, discover_towers, discover_weights, template, vocabulary, Checkpoint, Towers,
+};
 use om_drive::{EngineSpec, Executor, MlxSource, PlannedMemory};
 use om_engine_ir::fact::Fact;
 use om_engine_ir::ids::{BandId, Phase};
 use om_engine_ir::kernel::{Band, KernelVariant, Operation};
-use om_engine_ir::model::{Dtype, ModelFacts};
+use om_engine_ir::model::{Dtype, LayerKind, ModelFacts};
 use om_engine_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
 use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, TestArm};
-use om_engine_sys::weights::{NormOffsets, WeightConventions, WeightsDesc};
+use om_engine_sys::weights::{GatedDeltaGeometry, NormOffsets, WeightConventions, WeightsDesc};
 use om_intel::kernels::{bind_bands, bound_storage, needs, BoundBands, Machine, Registry};
 use om_intel::{
     certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
-    DeviceBudget, Evidence, Note, Operator, Purpose, RuleId, Storage,
+    DeviceBudget, Evidence, Note, Operator, PoolLayout, PoolUnits, Purpose, RuleId, Storage,
 };
 use om_ir::digest::Digest32;
 use om_ir::digest::{hex, unhex};
@@ -180,7 +182,9 @@ struct Pools {
 /// What the MLX executor keeps in its pools, whatever the model: it refuses
 /// any other (`native/rt/rt_mlx_model_executor.cpp`, S4 and S14), and the
 /// engine reports its pools again at open, where `drive.open` refuses an
-/// identity that states other types (`om-drive/src/pipeline.rs`).
+/// identity that states other types (`om-drive/src/pipeline.rs`). Under
+/// `--math fixed` the arrays keep these types and hold other words, more of
+/// them: [`MlxFacts::layout`] sizes both.
 const EXECUTOR_POOLS: Pools = Pools {
     pages: Dtype::Bf16,
     state: Dtype::F32,
@@ -255,6 +259,10 @@ pub struct MlxFacts {
     pub state_dtype: Sourced<Dtype>,
     /// Tensor-name prefixes of towers the executor does not run.
     pub ignored_prefixes: Sourced<Vec<String>>,
+    /// The gated-delta layers' widths, from the weight headers. Fixed-point
+    /// math keeps exponents beside the state, one a head or a row, so its size
+    /// needs them. `None`: the checkpoint states none.
+    pub gated_delta: Option<GatedDeltaGeometry>,
 }
 
 impl MlxFacts {
@@ -399,6 +407,7 @@ pub fn read_facts(towers: &Towers, proof: &Proven) -> Result<MlxFacts, OmError> 
                 field,
             },
         },
+        gated_delta: None,
     })
 }
 
@@ -410,6 +419,84 @@ impl MlxFacts {
             state: Some(self.state_dtype.value),
         }
     }
+
+    /// How the executor lays the two pools out under `math`. It chooses by
+    /// the one test `math == RT_MATH_FIXED` (`KvLayout::page_elements`): the
+    /// library, pinned and exact maths keep the same elements.
+    pub fn layout(&self, model: &ModelFacts, math: Math) -> Result<PoolLayout, OmError> {
+        match math {
+            Math::Library | Math::Pinned | Math::Exact => Ok(self.storage().into()),
+            Math::Fixed => fixed_units(model, self.gated_delta.as_ref()).map(PoolLayout::from),
+        }
+    }
+}
+
+/// The pools under `--math fixed` (packet FX-5a), the one statement of its
+/// layout on this side; `drive.open` holds the plan to what the engine reports.
+/// A number is an integer mantissa and each block of them has an int32
+/// exponent:
+///
+/// - a page, `native/rt/rt_internal.h` `KvLayout::fx_slot_words`: for each
+///   token, layer that owns pages and K/V head, a row of K and one of V, each
+///   `head_dim` int32 mantissas and one exponent;
+/// - a state, `native/rt/rt_mlx_model_executor.cpp` `fx_freeze`: for each
+///   gated-delta layer the int64 state `[Hv, Dv, Dk]` with an exponent a value
+///   head, and the int32 convolution history `[K-1, cd]` with one a row.
+fn fixed_units(
+    model: &ModelFacts,
+    widths: Option<&GatedDeltaGeometry>,
+) -> Result<PoolUnits, OmError> {
+    let (mut token_bytes, mut snapshot_bytes) = (0u64, 0u64);
+    for (i, layer) in model.layers.iter().enumerate() {
+        if layer.kv_elems_per_token() > 0 {
+            let row = 4 * (u64::from(layer.head_dim) + 1);
+            token_bytes =
+                token_bytes.saturating_add((2 * u64::from(layer.kv_heads)).saturating_mul(row));
+        }
+        if layer.state_elems == 0 {
+            continue;
+        }
+        let of = widths.filter(|_| layer.kind == LayerKind::GatedDelta);
+        let sized = of.map(|g| {
+            let [hk, hv, dk, dv] =
+                [g.key_heads, g.value_heads, g.key_dim, g.value_dim].map(u64::from);
+            let rows = u64::from(g.conv_kernel).saturating_sub(1);
+            let state = hv.saturating_mul(dv).saturating_mul(dk);
+            let width = (2 * hk)
+                .saturating_mul(dk)
+                .saturating_add(hv.saturating_mul(dv));
+            let history = rows.saturating_mul(width);
+            let bytes = [
+                state.saturating_mul(8),
+                hv * 4,
+                history.saturating_mul(4),
+                rows * 4,
+            ];
+            (
+                state.saturating_add(history),
+                bytes.into_iter().fold(0, u64::saturating_add),
+            )
+        });
+        match sized {
+            Some((elems, bytes)) if elems == layer.state_elems => {
+                snapshot_bytes = snapshot_bytes.saturating_add(bytes);
+            }
+            _ => {
+                return Err(OmError::Refused(format!(
+                    "server.mlx: --math fixed: the recurrent state of layer {i} cannot be sized: \
+                     its widths are not stated or do not give the elements the model states \
+                     (kind={}, state_elems={}, elems_of_the_widths={}, widths={widths:?})",
+                    layer.kind.name(),
+                    layer.state_elems,
+                    sized.map_or("none".to_owned(), |(n, _)| n.to_string()),
+                )))
+            }
+        }
+    }
+    Ok(PoolUnits {
+        page_bytes: token_bytes.saturating_mul(u64::from(om_intel::PAGE_TOKENS)),
+        snapshot_bytes,
+    })
 }
 
 /// What the MLX backend is started with. The defaults are chosen, not tuned.
@@ -910,16 +997,40 @@ pub fn settings(facts: &MlxFacts) -> MlxSettings {
     }
 }
 
-/// The row of the checkpoint under `weights_digest`, its weights descriptor
-/// and the facts it is attached with.
+/// What a checkpoint's own files and its row say of it.
+pub(crate) struct Read {
+    pub(crate) proof: &'static Proven,
+    pub(crate) weights: WeightsDesc,
+    pub(crate) facts: MlxFacts,
+    /// Bytes of the tensors the executor reads: the towers it is told to
+    /// leave unread are not in it.
+    pub(crate) weights_bytes: u64,
+}
+
+/// The row of the checkpoint under `weights_digest`, its weights descriptor,
+/// and the facts and weight bytes it is attached and planned with. Both the
+/// server's attach and `om-server intel` take them from here.
 pub(crate) fn checkpoint_facts(
-    dir: &Path,
+    checkpoint: &Checkpoint,
     weights_digest: &[u8; 32],
-) -> Result<(&'static Proven, WeightsDesc, MlxFacts), OmError> {
-    let proof = proven(weights_digest)?;
-    let weights = discover_weights(dir)?;
-    let facts = read_facts(&discover_towers(dir, &weights.prefix)?, proof)?;
-    Ok((proof, weights, facts))
+) -> Result<Read, OmError> {
+    read_checkpoint(checkpoint, proven(weights_digest)?)
+}
+
+/// [`checkpoint_facts`] of a checkpoint whose row is found.
+pub(crate) fn read_checkpoint(
+    checkpoint: &Checkpoint,
+    proof: &'static Proven,
+) -> Result<Read, OmError> {
+    let weights = discover_weights(&checkpoint.dir)?;
+    let mut facts = read_facts(&discover_towers(&checkpoint.dir, &weights.prefix)?, proof)?;
+    facts.gated_delta = weights.gated_delta;
+    Ok(Read {
+        proof,
+        weights_bytes: checkpoint.read_bytes(&facts.ignored_prefixes.value),
+        weights,
+        facts,
+    })
 }
 
 /// The row and known answer of `device`, and `facts` naming that row as the
@@ -944,7 +1055,12 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     check_build(LINKED_MLX_VERSION)?;
     let checkpoint = discover(dir)?;
     let weights_digest = checkpoint.weights_digest()?;
-    let (proof, weights, facts) = checkpoint_facts(dir, &weights_digest)?;
+    let Read {
+        proof,
+        weights,
+        facts,
+        weights_bytes,
+    } = checkpoint_facts(&checkpoint, &weights_digest)?;
     // The served kernels, chosen through the registry for this machine
     // (K-R3); the executor's attention read follows from the choice.
     let substrate = om_engine_sys::describe()?;
@@ -987,7 +1103,6 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         },
         adapter: AdapterDigest::NONE,
     })?;
-    let weights_bytes = checkpoint.read_bytes(&facts.ignored_prefixes.value);
     Ok(Attached {
         identity,
         spec: EngineSpec {
@@ -1182,7 +1297,7 @@ pub fn plan_sourced(
     let budget = device_budget(working_set_bytes, cfg.device_budget_bytes)?;
     let memory = size_memory(
         model,
-        facts.storage(),
+        facts.layout(model, cfg.math)?,
         &Operator {
             purpose: Purpose::Serve,
             context_tokens: reserved_tokens,
@@ -1506,6 +1621,26 @@ pub fn parse_math(v: &str) -> Result<Math, String> {
     }
 }
 
+/// What the backend is given of a plan: the scheduler's settings, and the
+/// memory the engine is held to when it opens and followed beside.
+fn backend_config(planned: Planned, cfg: &MlxConfig) -> BackendConfig {
+    BackendConfig {
+        memory: Some(planned.memory),
+        sched: planned.sched,
+        ingress: cfg.ingress,
+        queue: cfg.queue,
+        regulator: cfg.regulator,
+        max_positions: Some(cfg.context_tokens),
+        pipeline_depth: cfg.pipeline_depth,
+        sched_policy: cfg.sched_policy,
+        width_costs: cfg.width_costs.clone(),
+        attached: Vec::new(),
+        planned: Vec::new(),
+        restore_points: cfg.restore_points.clone(),
+        checkpoint_every: cfg.checkpoint_every,
+    }
+}
+
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
 /// `device` is the accelerator record the plan is sized against.
 pub fn start(
@@ -1562,19 +1697,9 @@ pub fn start(
         chosen.push(fact);
     }
     let backend = BackendConfig {
-        memory: Some(planned.memory),
-        sched: planned.sched,
-        ingress: cfg.ingress,
-        queue: cfg.queue,
-        regulator: cfg.regulator,
-        max_positions: Some(cfg.context_tokens),
-        pipeline_depth: cfg.pipeline_depth,
-        sched_policy: cfg.sched_policy,
-        width_costs: cfg.width_costs.clone(),
         attached: entries,
         planned: chosen,
-        restore_points: cfg.restore_points.clone(),
-        checkpoint_every: cfg.checkpoint_every,
+        ..backend_config(planned, cfg)
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),
@@ -3038,6 +3163,159 @@ mod tests {
         assert_eq!(fits(&mlx(), whole, true), 18);
         assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, true), 19);
         assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, false), 21);
+    }
+
+    /// The baseline's gated-delta widths, as its `config.json` states them.
+    const WIDTHS: GatedDeltaGeometry = GatedDeltaGeometry {
+        key_heads: 16,
+        value_heads: 16,
+        key_dim: 128,
+        value_dim: 128,
+        conv_kernel: 4,
+    };
+
+    fn plan_in(math: Math, cfg: MlxConfig) -> Result<Planned, OmError> {
+        let facts = MlxFacts {
+            gated_delta: Some(WIDTHS),
+            ..mlx()
+        };
+        let cfg = MlxConfig {
+            math,
+            overlap: false,
+            ..cfg
+        };
+        plan_sourced(
+            &baseline(),
+            &facts,
+            BASELINE_READ_8BIT,
+            Some(&m1_metal()),
+            &cfg,
+        )
+    }
+
+    /// AIN-11: each math's plan is of the pools the engine allocates for it.
+    /// The bytes are the engine's own report on the 8-bit checkpoint
+    /// (`the_8bit_engine_reports_the_pools_of_each_math`, om-drive), and the
+    /// allocated totals are those of `REVIEW.txt`, finding 1.
+    #[test]
+    fn each_math_is_planned_with_the_pools_the_engine_allocates() {
+        let float = (786_432, 20_201_472);
+        for (math, (page, state)) in [
+            (Math::Library, float),
+            (Math::Pinned, float),
+            (Math::Exact, float),
+            (Math::Fixed, (1_579_008, 39_077_208)),
+        ] {
+            let p = plan_in(math, MlxConfig::default()).unwrap();
+            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (512, 8));
+            assert_eq!(p.memory.page_pool_bytes, 512 * page, "{math:?}");
+            assert_eq!(p.memory.snapshot_store_bytes, 8 * state, "{math:?}");
+        }
+        let p = plan_in(Math::Fixed, MlxConfig::default()).unwrap().memory;
+        assert_eq!(p.page_pool_bytes + p.snapshot_store_bytes, 1_121_069_760);
+    }
+
+    /// AIN-11, the widths of the M1 under `--math fixed`: ten sequences of
+    /// 8,192 tokens and not the 21 the float pools would fit, and AI-M0's
+    /// buffer clause over the pages as they are allocated. (Before AIN-1 it
+    /// said twelve: the pages came out right by accident, the states half.)
+    #[test]
+    fn fixed_math_fits_the_sequences_its_own_pools_leave_room_for() {
+        let width = |n| MlxConfig {
+            max_running: Some(n),
+            ..MlxConfig::default()
+        };
+        assert!(plan_in(Math::Library, width(21)).is_ok());
+        assert!(plan_in(Math::Fixed, width(10)).is_ok());
+        for n in [11, 21] {
+            let e = plan_in(Math::Fixed, width(n)).unwrap_err().to_string();
+            assert!(e.contains(&format!("(asked={n}, fits=10,")), "{e}");
+        }
+        let context = |context_tokens| MlxConfig {
+            context_tokens,
+            ..MlxConfig::default()
+        };
+        let long = plan_in(Math::Fixed, context(65_536)).unwrap();
+        assert_eq!(long.sched.max_running, 2);
+        assert!(plan_in(Math::Fixed, context(98_304)).is_err());
+        // The clause itself: two sequences of 65,536 tokens are 2,048 pages.
+        let facts = MlxFacts {
+            gated_delta: Some(WIDTHS),
+            ..mlx()
+        };
+        let cfg = MlxConfig {
+            math: Math::Fixed,
+            overlap: false,
+            max_running: Some(2),
+            ..context(65_536)
+        };
+        let on = |buffer| {
+            let device = reports(1 << 40, Some(buffer));
+            plan_sourced(&baseline(), &facts, 1 << 30, Some(&device), &cfg)
+        };
+        assert!(on(2048 * 1_579_008).is_ok());
+        let e = on(2048 * 1_579_008 - 1).unwrap_err().to_string();
+        assert!(e.starts_with("server.mlx: AI-M0: the page pool"), "{e}");
+    }
+
+    /// Fixed-point math is sized from the layers' widths: without them, or
+    /// with widths that are not this model's, nothing is planned.
+    #[test]
+    fn fixed_math_is_not_planned_without_the_layers_own_widths() {
+        let cfg = MlxConfig {
+            math: Math::Fixed,
+            overlap: false,
+            ..MlxConfig::default()
+        };
+        let other = GatedDeltaGeometry {
+            conv_kernel: 5,
+            ..WIDTHS
+        };
+        for (gated_delta, elems) in [(None, "none"), (Some(other), "286720")] {
+            let facts = MlxFacts {
+                gated_delta,
+                ..mlx()
+            };
+            let e = plan_sourced(&baseline(), &facts, 1 << 30, Some(&m1_metal()), &cfg)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("--math fixed") && e.contains(&format!("elems_of_the_widths={elems},")),
+                "{e}"
+            );
+        }
+    }
+
+    /// The backend is handed the plan the scheduler's settings came from: the
+    /// engine is held to it at open, and the working memory shown beside it.
+    #[test]
+    fn the_backend_is_given_the_memory_plan() {
+        let planned = plan_in(Math::Fixed, MlxConfig::default()).unwrap();
+        let backend = backend_config(planned.clone(), &MlxConfig::default());
+        assert_eq!(backend.memory, Some(planned.memory));
+        assert_eq!(backend.sched, planned.sched);
+    }
+
+    /// On the 8-bit checkpoint itself: the facts attach and `intel` both take
+    /// give the weights without the tower and both layouts' pools.
+    #[test]
+    fn the_8bit_checkpoint_is_read_as_the_plan_needs_it() {
+        let Some(dir) = std::env::var_os("OM_MLX_MODEL_8BIT") else {
+            println!("not run: OM_MLX_MODEL_8BIT is unset");
+            return;
+        };
+        let checkpoint = discover(Path::new(&dir)).unwrap();
+        let model = checkpoint.description.facts();
+        let read = read_checkpoint(&checkpoint, &PROVEN[1]).unwrap();
+        assert_eq!(read.weights_bytes, BASELINE_READ_8BIT);
+        assert_eq!(read.facts.gated_delta, Some(WIDTHS));
+        assert_eq!(
+            read.facts.layout(&model, Math::Fixed).unwrap(),
+            PoolLayout::Units(PoolUnits {
+                page_bytes: 1_579_008 / 4,
+                snapshot_bytes: 39_077_208,
+            })
+        );
     }
 
     /// AIN-4: the server's own binding refuses a stated element type the bound

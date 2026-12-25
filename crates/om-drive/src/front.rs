@@ -700,7 +700,8 @@ pub struct SpawnOptions {
     /// written into as the run goes, and the steps between checkpoints. A
     /// shutdown that writes the run must then name this same directory.
     pub journal: Option<(PathBuf, u32)>,
-    /// The memory plan the run's working memory is set beside (packet AIN-8):
+    /// The memory plan the run's working memory is set beside (packet AIN-8).
+    /// An engine whose pools are not the planned size is refused (AIN-11), and
     /// the driver thread reads the engine's counters after each step, and
     /// [`ServiceHandle::memory`] gives what they showed. `None` reads nothing.
     pub memory: Option<PlannedMemory>,
@@ -991,6 +992,9 @@ impl Service {
             .spawn(move || {
                 let _end = EndGuard(thread_stopped.clone());
                 let opened = Driver::open(cfg, &spec, identity).and_then(|mut d| {
+                    if let Some(watch) = &thread_memory {
+                        watch.report().planned.check_pools(&d.engine_mut().caps())?;
+                    }
                     if let Some(dir) = &restore {
                         d.attach_restore_points(dir)?;
                     }

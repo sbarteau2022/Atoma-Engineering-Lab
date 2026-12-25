@@ -279,6 +279,17 @@ fn the_bytes_read_leave_out_the_towers_and_nothing_else() {
     let ck = discover(dir.path()).unwrap();
     assert_eq!(ck.tensor_bytes(), 72 + 32 + 8 + 16);
     assert_eq!(ck.read_bytes(&towers.prefixes), 72 + 8);
+    // Of two towers both are left out, in whichever order they are named.
+    dir.write(
+        "model-00004.safetensors",
+        &safetensors(&[("audio_tower.norm.weight", "BF16", &[2], 4)], 0),
+    );
+    let ck = discover(dir.path()).unwrap();
+    assert_eq!(ck.read_bytes(&towers.prefixes), 72 + 8 + 4);
+    let mut both = ["audio_tower.", "vision_tower."].map(str::to_string);
+    assert_eq!(ck.read_bytes(&both), 72 + 8);
+    both.reverse();
+    assert_eq!(ck.read_bytes(&both), 72 + 8);
 }
 
 #[test]
