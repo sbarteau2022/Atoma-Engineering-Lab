@@ -73,6 +73,8 @@ om-server = { path = "../om-server" }
 # Packet SEAL: a sealed om-loop run against this repository's own server (the
 # CPU reference executor, in process) and the seal made from both records.
 om-seal = { path = "../om-seal" }
+# Packet EDGE-3: the app edge's events of the coordinated run the tests make.
+om-ares = { path = "../om-ares" }
 om-discover = { path = "../om-discover" }
 om-transduce = { path = "../om-transduce" }
 # Packet SYS: the system gate verifies the killed and the closed server runs

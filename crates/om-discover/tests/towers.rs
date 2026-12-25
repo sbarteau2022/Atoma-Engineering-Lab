@@ -10,7 +10,7 @@
 //!
 //! Provenance: written in this repository (2026-12-18, packet B1-FACTS).
 
-use om_discover::{discover_towers, towers_from_config, Towers, TOWER_KEYS};
+use om_discover::{discover, towers_from_config, Towers, TOWER_KEYS};
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -187,17 +187,26 @@ fn a_directory_s_towers_come_from_every_weight_file_and_the_refusal_names_its_pa
     )
     .unwrap();
     fs::write(dir.0.join("config.json"), QWEN36).unwrap();
-    let e = discover_towers(&dir.0, TEXT).unwrap_err().to_string();
+    let e = discover(&dir.0)
+        .and_then(|c| c.towers(TEXT))
+        .unwrap_err()
+        .to_string();
     let path = dir.0.join("config.json");
     assert!(
         e.contains("prefixes=vision_tower.") && e.contains(&format!("file={}", path.display())),
         "{e}"
     );
     fs::write(&path, with_root("vision_config", json!({}))).unwrap();
-    let t = discover_towers(&dir.0, TEXT).unwrap();
+    let t = discover(&dir.0).unwrap().towers(TEXT).unwrap();
     assert_eq!(t.prefixes, vec!["vision_tower."]);
     // No config.json: refused by discovery's own reader, with the path.
     fs::remove_file(&path).unwrap();
-    let e = discover_towers(&dir.0, TEXT).unwrap_err().to_string();
-    assert!(e.contains("cannot read a file of the checkpoint"), "{e}");
+    let e = discover(&dir.0)
+        .and_then(|c| c.towers(TEXT))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("discover.config.json: cannot be read (path="),
+        "{e}"
+    );
 }

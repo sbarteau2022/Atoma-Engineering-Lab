@@ -160,8 +160,7 @@ fn a_run_works_by_typed_plans_and_replays() {
 /// gives its own process and tries to send a line to a listener on this
 /// machine's loopback. By default the step holds no capability, the call
 /// filter is on and the line arrives; `--offline-shell` closes the network
-/// and changes nothing else; `--jail-v1-shell` is the jail of 2026-12-23, with no
-/// filter. Before, the one whole-run check read a line the run prints from
+/// and changes nothing else. Before, the one whole-run check read a line the run prints from
 /// its options, which a run that gave its steps another jail would still
 /// have printed.
 #[test]
@@ -177,12 +176,8 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
         {"steps": [{"kind": "read", "run": probe}]},
     ]});
     let dir = TempDir::new("work-plans-jail");
-    let runs: [(&[&str], &str, bool); 3] = [
-        (&[], "Seccomp:\t2\n", true),
-        (&["--offline-shell"], "Seccomp:\t2\n", false),
-        (&["--jail-v1-shell"], "Seccomp:\t0\n", true),
-    ];
-    for (i, (jail, filter, reaches)) in runs.iter().enumerate() {
+    let runs: [(&[&str], bool); 2] = [(&[], true), (&["--offline-shell"], false)];
+    for (i, (jail, reaches)) in runs.iter().enumerate() {
         let peer = Peer::start(&[&work("c1", plan.clone()), "finish-call"]);
         let out = dir.path().join(format!("run-{i}"));
         let work = out.join("work");
@@ -213,10 +208,14 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
             .next_back()
             .unwrap_or_else(|| panic!("{jail:?}: no report of the plan: {sent:?}"));
         assert!(report.contains("read: passed"), "{jail:?}: {report}");
-        assert!(
-            report.contains(filter),
-            "{jail:?}: wants {filter:?}\n{report}"
-        );
+        // The filter is on, and the jail drops every capability, whoever
+        // runs it.
+        for state in ["Seccomp:\t2\n", "CapEff:\t0000000000000000\n"] {
+            assert!(
+                report.contains(state),
+                "{jail:?}: wants {state:?}\n{report}"
+            );
+        }
         if *reaches {
             assert_eq!(arrived.as_deref(), Some("hi\n"), "{jail:?}");
             assert!(report.contains("network=open"), "{jail:?}: {report}");
@@ -226,13 +225,6 @@ fn a_step_of_a_plan_runs_in_the_jail_the_run_chose() {
                 "{jail:?}: a step of an offline run connected"
             );
             assert!(report.contains("network=closed"), "{jail:?}: {report}");
-        }
-        // The second jail drops every capability, whoever runs it.
-        if !jail.contains(&"--jail-v1-shell") {
-            assert!(
-                report.contains("CapEff:\t0000000000000000\n"),
-                "{jail:?}: {report}"
-            );
         }
     }
 }
@@ -255,17 +247,8 @@ fn what_it_cannot_stand_beside_is_refused() {
         om_loop_args(&args)
     };
     let cases: &[(&[&str], &str)] = &[
-        (&["--work-plans", "--pre-typed-calls"], "--pre-typed-calls"),
         (&["--work-plans", "--no-executor"], "--no-executor"),
         (&["--work-plans", "--unjailed-shell"], "--unjailed-shell"),
-        (
-            &["--work-plans", "--unsupervised-shell"],
-            "--unsupervised-shell",
-        ),
-        (
-            &["--work-plans", "--pre-pipefail-shell"],
-            "--pre-pipefail-shell",
-        ),
         (&["--work-seconds", "5"], "--work-plans or --kit"),
         (&["--rerun-checks"], "--rerun-checks needs --work-plans"),
         (&["--work-plans", "--work-seconds", "0"], "--work-seconds"),

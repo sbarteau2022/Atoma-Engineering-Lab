@@ -8,10 +8,13 @@
 # still prints that line.
 #
 # What it runs, for each of these crates that is in scope:
-#   om-jail           every test (unit, escape, second): as root the second jail has capabilities to drop
+#   om-jail           every test (unit, closes, escape, gpu; macos says that only a Mac runs it): as root the jail has
+#                     capabilities to drop
 #   om-private        every test: a folder or file of another account is a case only root can make
+#   om-gate           every test: a sign-in log of another account is a case only root can make (the same case of a
+#                     principals file is om-private's, whose rule it is)
 #   om-harness        the executor's jail identity test, whose capability check needs root for its control
-#   om-server         the unit tests of the private folders (record, run directory, restore points) and the sign-in log
+#   om-server         the unit tests of the private folders (record, run directory, restore points)
 #   om-harness-model  the suite's run folder, token, shell jail, work plan and kit tests
 #
 # A skipped case is seen where it says so in the one form. A test that cannot make its case prints one line, `NOT
@@ -24,8 +27,8 @@
 #
 # Root here is uid 0 with root's capabilities. As uid 0 in a container started with every capability dropped the
 # outcome differs by crate (final review, 2026-12-24). om-private's root-only cases say `NOT CHECKED (machine)` and the
-# second jail of om-jail says `(not root)`, so this script fails. om-harness alone says `(machine)` and the script ends 0; the
-# listed line is what says the case was not shown. om-server's and om-harness-model's root-only cases are chosen by
+# jail of om-jail says `(not root)`, so this script fails. om-harness alone says `(machine)` and the script ends 0; the
+# listed line is what says the case was not shown. The root-only cases of om-gate, om-server and om-harness-model are chosen by
 # the uid alone and fail where they hand a file to another account, so the script fails with that test's failure.
 #
 # How. The programs are built by the calling user. Each is then started as root from its crate's directory, as cargo
@@ -59,7 +62,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 root=$(pwd)
-ours=(om-jail om-private om-harness om-server om-harness-model)
+ours=(om-jail om-private om-gate om-harness om-server om-harness-model)
 
 # CRATES is read once. Anything but a JSON list of strings is refused: read as "nothing in scope", a mistyped
 # value would end the script green with no test run (second review, TS-6).
@@ -268,12 +271,16 @@ if in_scope om-private; then
   each om-private all
 fi
 
+if in_scope om-gate; then
+  each om-gate all
+fi
+
 if in_scope om-harness; then
-  each om-harness suite executor::the_second_jail_has_its_own_identity
+  each om-harness suite executor::a_jailed_identity_names_what_is_closed
 fi
 
 if in_scope om-server; then
-  each om-server lib private auth_log
+  each om-server lib private
 fi
 
 if in_scope om-harness-model; then

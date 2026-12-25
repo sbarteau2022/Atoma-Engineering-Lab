@@ -45,7 +45,7 @@
 //! writes no `<label>-ours.txt`.
 
 use super::{hex, stop, Runner, Seq, PAGE_TOKENS};
-use om_discover::{discover, discover_weights};
+use om_discover::discover;
 use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, StepPlan};
 use sandbox_mlx_executor_parity_files::{
     free_run, joint_run, read_cases, Case, Head, Rows, Run, FED, JOINT,
@@ -235,7 +235,7 @@ pub fn main(args: &[String]) -> ! {
     }
 
     let ck = discover(&dir).unwrap_or_else(|e| stop(&e.to_string()));
-    let weights = discover_weights(&dir).unwrap_or_else(|e| stop(&e.to_string()));
+    let weights = ck.weights().unwrap_or_else(|e| stop(&e.to_string()));
     let digest = ck.weights_digest().unwrap_or_else(|e| stop(&e.to_string()));
     if &hex(&digest) != want_digest {
         stop(&format!(

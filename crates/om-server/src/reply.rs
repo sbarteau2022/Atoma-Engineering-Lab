@@ -37,8 +37,25 @@
 //!
 //! A streamed reply (`"stream": true`) is a server-sent-event stream of
 //! unnamed `data:` events, each one JSON object, closed by `data: [DONE]`.
-//! The chat route opens with a chunk that carries the role. The last chunk
-//! before `[DONE]` carries `finish_reason`, `usage` and `om`.
+//! It opens when the engine has taken the request, before a token exists; the
+//! chat route opens with a chunk that carries the role. The last chunk with a
+//! choice carries `finish_reason` and `om`. `usage` rides on it too, unless
+//! the request asked for `stream_options.include_usage`: then every chunk
+//! says `"usage": null` and one more follows, with empty `choices` and the
+//! counts. While there is nothing to send, a comment line goes out every
+//! `sse_keep_alive_ms`, which a reader of event streams ignores.
+//!
+//! **A stream that ends without `data: [DONE]` is not a whole reply**, however
+//! cleanly its connection or its HTTP/2 stream closed: a failure ends the body
+//! in order, after an event that holds the error, and a program that ends cuts
+//! what it is still sending.
+//!
+//! A streamed reply to a request that offered tools says its words as they
+//! come and holds back what may be the start of a call. A call is sent when
+//! the reply has ended, whole, in one chunk of `tool_calls`: it is a call only
+//! if the whole reply keeps to the form, so a part of one would be a guess.
+//! What was held and is no call goes out as content then. Joined together, the
+//! chunks say what the whole reply says, `om.tool_calls` included.
 //!
 //! # What ends a reply early
 //!
@@ -65,16 +82,12 @@
 //! - No `logprobs`, one choice.
 //! - `created` is this machine's clock in seconds at the time of the reply. It
 //!   is in no record and no digest.
-//! - `usage` rides on the last chunk of a stream, always. `stream_options` is
-//!   not a field this server reads, so a body that carries it is refused with
-//!   400 like every other unread field ([`crate::text`] lists the common
-//!   ones).
-//! - Differences from the OpenAI shape that a strict client would see:
-//!   `usage` is on the closing chunk and not on a chunk of its own with empty
-//!   `choices`; completion chunks carry no `logprobs` member; a `model` that
-//!   is not the one served answers 400 `invalid`, not 404; `id` is the route's
-//!   prefix and this process's request number, which starts again at 1 with
-//!   every start; an entry of `GET /v1/models` has no `created`.
+//! - Differences from the OpenAI shape that a strict client would see: `usage`
+//!   is on the closing chunk of a stream that did not ask for it; completion
+//!   chunks carry no `logprobs` member; a `model` that is not the one served
+//!   answers 400 `invalid`, not 404; `id` is the route's prefix and this
+//!   process's request number, which starts again at 1 with every start; an
+//!   entry of `GET /v1/models` has no `created`.
 //! - No text is made of the reference executor's ids: they are not a model's
 //!   output, and a byte-level vocabulary read at arbitrary ids rarely spells
 //!   UTF-8. On that engine the text routes keep answering ids (see
@@ -82,8 +95,9 @@
 
 use crate::engine::{Event, FinishReason};
 use crate::http::Failure;
+use crate::sse::Beat;
 use crate::text::{TextEdge, TextRoute};
-use crate::tools::{opens, read_calls, LeftForm, Offered};
+use crate::tools::{opens, read_calls, words, LeftForm, Offered};
 use bytes::Bytes;
 use hyper::body::{Body, Frame};
 use om_ir::OmError;
@@ -93,7 +107,8 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
+use std::task::{ready, Context, Poll};
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 /// Most tokens written into one chunk when several are ready.
@@ -111,6 +126,19 @@ pub(crate) struct Shape {
     /// when neither names one.
     pub model: String,
     pub prompt_tokens: usize,
+    /// A streamed reply gives its counts on a chunk of their own
+    /// (`stream_options.include_usage`).
+    pub usage_chunk: bool,
+}
+
+/// What the text of a reply came to when tools were offered.
+struct Read {
+    /// How many bytes of the text are its `content`.
+    words: usize,
+    /// The calls as OpenAI clients read them; none when none were read.
+    calls: Vec<Value>,
+    /// `om.tool_calls`.
+    account: Value,
 }
 
 impl Shape {
@@ -150,51 +178,66 @@ impl Shape {
         v["usage"] = self.usage(end);
         v["om"] = self.account(end);
         if !tools.is_empty() {
-            let found = match (end.reason, opens(text)) {
-                (FinishReason::Length, Some(at)) => Err(LeftForm {
-                    why: "max_tokens ended the reply".to_string(),
-                    at,
-                    call: 0,
-                    name: None,
-                }),
-                _ => read_calls(text, tools),
-            };
-            match found {
-                Ok(None) => v["om"]["tool_calls"] = json!({"read": 0}),
-                Ok(Some(found)) => {
-                    let calls: Vec<Value> = found
-                        .calls
-                        .iter()
-                        .enumerate()
-                        .map(|(k, c)| {
-                            json!({
-                                "id": format!("call-{}-{k}", self.id),
-                                "type": "function",
-                                "function": {"name": c.name, "arguments": c.arguments},
-                            })
-                        })
-                        .collect();
-                    v["om"]["tool_calls"] = json!({"read": calls.len()});
-                    let choice = &mut v["choices"][0];
-                    choice["finish_reason"] = json!("tool_calls");
-                    choice["message"]["content"] = if found.before.is_empty() {
-                        Value::Null
-                    } else {
-                        json!(found.before)
-                    };
-                    choice["message"]["tool_calls"] = json!(calls);
-                }
-                Err(e) => {
-                    v["om"]["tool_calls"] = json!({
-                        "refused": e.why,
-                        "at": e.at,
-                        "id": format!("call-{}-{}", self.id, e.call),
-                        "name": e.name,
-                    })
-                }
+            let read = self.read(text, end, tools);
+            v["om"]["tool_calls"] = read.account;
+            if !read.calls.is_empty() {
+                let choice = &mut v["choices"][0];
+                choice["finish_reason"] = json!("tool_calls");
+                choice["message"]["content"] = match &text[..read.words] {
+                    "" => Value::Null,
+                    words => json!(words),
+                };
+                choice["message"]["tool_calls"] = read.calls.into();
             }
         }
         v
+    }
+
+    /// The calls in the whole text of a reply to a request that offered
+    /// `tools`.
+    fn read(&self, text: &str, end: &End, tools: &[Offered]) -> Read {
+        let found = match (end.reason, opens(text)) {
+            (FinishReason::Length, Some(at)) => Err(LeftForm {
+                why: "max_tokens ended the reply".to_string(),
+                at,
+                call: 0,
+                name: None,
+            }),
+            _ => read_calls(text, tools),
+        };
+        match found {
+            Ok(None) => Read {
+                words: text.len(),
+                calls: Vec::new(),
+                account: json!({"read": 0}),
+            },
+            Ok(Some(found)) => Read {
+                words: found.before.len(),
+                account: json!({"read": found.calls.len()}),
+                calls: found
+                    .calls
+                    .iter()
+                    .enumerate()
+                    .map(|(k, c)| {
+                        json!({
+                            "id": format!("call-{}-{k}", self.id),
+                            "type": "function",
+                            "function": {"name": c.name, "arguments": c.arguments},
+                        })
+                    })
+                    .collect(),
+            },
+            Err(e) => Read {
+                words: text.len(),
+                calls: Vec::new(),
+                account: json!({
+                    "refused": e.why,
+                    "at": e.at,
+                    "id": format!("call-{}-{}", self.id, e.call),
+                    "name": e.name,
+                }),
+            },
+        }
     }
 
     fn stream_object(&self) -> &'static str {
@@ -204,12 +247,23 @@ impl Shape {
         }
     }
 
+    /// What every chunk of a stream has. A client that asked for the counts
+    /// on their own chunk is told on each of the others that they are not
+    /// there, as the interface has it.
+    fn part(&self) -> Value {
+        let mut v = self.base(self.stream_object());
+        if self.usage_chunk {
+            v["usage"] = Value::Null;
+        }
+        v
+    }
+
     /// The chunk a chat stream opens with. The completion route has none.
     fn opening(&self) -> Option<Value> {
         match self.route {
             TextRoute::Completions => None,
             TextRoute::ChatCompletions => {
-                let mut v = self.base(self.stream_object());
+                let mut v = self.part();
                 v["choices"] = json!([{
                     "index": 0,
                     "delta": {"role": "assistant", "content": ""},
@@ -221,7 +275,7 @@ impl Shape {
     }
 
     fn chunk(&self, text: &str) -> Value {
-        let mut v = self.base(self.stream_object());
+        let mut v = self.part();
         v["choices"] = match self.route {
             TextRoute::Completions => json!([{"index": 0, "text": text, "finish_reason": null}]),
             TextRoute::ChatCompletions => {
@@ -231,19 +285,45 @@ impl Shape {
         v
     }
 
-    fn closing(&self, end: &End) -> Value {
-        let mut v = self.base(self.stream_object());
+    /// The chunk that carries a chat reply's calls, all of them and whole.
+    fn call_chunk(&self, mut calls: Vec<Value>) -> Value {
+        for (k, call) in calls.iter_mut().enumerate() {
+            call["index"] = k.into();
+        }
+        let mut v = self.part();
+        v["choices"] = json!([{"index": 0, "delta": {"tool_calls": calls}, "finish_reason": null}]);
+        v
+    }
+
+    /// The last chunk with a choice, and after it the counts when they were
+    /// asked for on their own. `calls`: what the reply came to when tools were
+    /// offered, and whether any call was read.
+    fn closing(&self, end: &End, calls: Option<(Value, bool)>) -> Vec<Value> {
+        let mut v = self.part();
+        let reason = match calls {
+            Some((_, true)) => "tool_calls",
+            _ => end.reason.as_str(),
+        };
         v["choices"] = match self.route {
             TextRoute::Completions => {
-                json!([{"index": 0, "text": "", "finish_reason": end.reason.as_str()}])
+                json!([{"index": 0, "text": "", "finish_reason": reason}])
             }
             TextRoute::ChatCompletions => {
-                json!([{"index": 0, "delta": {}, "finish_reason": end.reason.as_str()}])
+                json!([{"index": 0, "delta": {}, "finish_reason": reason}])
             }
         };
-        v["usage"] = self.usage(end);
         v["om"] = self.account(end);
-        v
+        if let Some((account, _)) = calls {
+            v["om"]["tool_calls"] = account;
+        }
+        if !self.usage_chunk {
+            v["usage"] = self.usage(end);
+            return vec![v];
+        }
+        let mut counts = self.base(self.stream_object());
+        counts["choices"] = json!([]);
+        counts["usage"] = self.usage(end);
+        vec![v, counts]
     }
 
     fn usage(&self, end: &End) -> Value {
@@ -406,14 +486,25 @@ pub(crate) struct TextSse {
     /// True once the frame that ends the stream is in `out`.
     closing: bool,
     finished: bool,
+    beat: Beat,
+    /// The tools the request offered. With any, the reply's text is kept, and
+    /// what may be the start of a call is not sent as words.
+    tools: Vec<Offered>,
+    text: String,
+    /// How many bytes of `text` went out as content.
+    sent: usize,
+    /// A call has opened: nothing more is sent until the reply has ended.
+    opened: bool,
 }
 
 impl TextSse {
     pub(crate) fn new(
         shape: Shape,
         writer: Writer,
+        tools: Vec<Offered>,
         first: Event,
         rx: mpsc::Receiver<Event>,
+        keep_alive: Duration,
     ) -> Self {
         let out = shape.opening().iter().map(data).collect();
         Self {
@@ -425,7 +516,62 @@ impl TextSse {
             out,
             closing: false,
             finished: false,
+            beat: Beat::new(keep_alive),
+            tools,
+            text: String::new(),
+            sent: 0,
+            opened: false,
         }
+    }
+
+    /// Queues what of `text` can go out now. Returns whether anything did.
+    fn say(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        if self.tools.is_empty() {
+            self.out.push_back(data(&self.shape.chunk(text)));
+            return true;
+        }
+        self.text.push_str(text);
+        if self.opened {
+            return false;
+        }
+        // Read again from the line the last sent byte is on, not from the
+        // start: what is before it has been judged.
+        let line = self.text[..self.sent].rfind('\n').map_or(0, |n| n + 1);
+        let (words, opened) = words(&self.text[line..]);
+        self.opened = opened;
+        self.say_to(line + words)
+    }
+
+    /// Queues the kept text up to byte `to` as content.
+    fn say_to(&mut self, to: usize) -> bool {
+        if to <= self.sent {
+            return false;
+        }
+        let chunk = self.shape.chunk(&self.text[self.sent..to]);
+        self.sent = to;
+        self.out.push_back(data(&chunk));
+        true
+    }
+
+    /// The reply ended as it should: its last words, its calls, its counts.
+    fn end(&mut self, end: &End) {
+        let calls = (!self.tools.is_empty()).then(|| {
+            let read = self.shape.read(&self.text, end, &self.tools);
+            self.say_to(read.words);
+            let any = !read.calls.is_empty();
+            if any {
+                let chunk = self.shape.call_chunk(read.calls);
+                self.out.push_back(data(&chunk));
+            }
+            (read.account, any)
+        });
+        let last = self.shape.closing(end, calls);
+        self.out.extend(last.iter().map(data));
+        self.out.push_back(Bytes::from_static(b"data: [DONE]\n\n"));
+        self.closing = true;
     }
 
     fn fail(&mut self, failure: &Failure) {
@@ -438,6 +584,7 @@ impl TextSse {
     /// made nothing to send and the stream is still open.
     fn take(&mut self, ev: Event) -> bool {
         match ev {
+            Event::Admitted => false,
             Event::Token(first) => {
                 let mut text = String::new();
                 let mut next = Some(first);
@@ -446,9 +593,7 @@ impl TextSse {
                     match self.writer.token(id) {
                         Ok(s) => text.push_str(&s),
                         Err(fault) => {
-                            if !text.is_empty() {
-                                self.out.push_back(data(&self.shape.chunk(&text)));
-                            }
+                            self.say(&text);
                             self.fail(&fault.failure());
                             return true;
                         }
@@ -462,29 +607,20 @@ impl TextSse {
                         }
                     }
                 }
-                if text.is_empty() {
-                    return false;
-                }
-                self.out.push_back(data(&self.shape.chunk(&text)));
-                true
+                self.say(&text)
             }
             Event::Done {
                 reason,
                 prefix_hit_tokens,
             } => {
                 match self.writer.end(reason, prefix_hit_tokens) {
-                    Ok(end) => {
-                        self.out.push_back(data(&self.shape.closing(&end)));
-                        self.out.push_back(Bytes::from_static(b"data: [DONE]\n\n"));
-                        self.closing = true;
-                    }
+                    Ok(end) => self.end(&end),
                     Err(fault) => self.fail(&fault.failure()),
                 }
                 true
             }
             failure => {
-                let failure = Failure::of_event(&failure)
-                    .expect("every event but Token and Done is a failure");
+                let failure = Failure::of_event(&failure).expect("every other event is a failure");
                 self.fail(&failure);
                 true
             }
@@ -506,6 +642,7 @@ impl Body for TextSse {
                 if this.out.is_empty() && this.closing {
                     this.finished = true;
                 }
+                this.beat.sent();
                 return Poll::Ready(Some(Ok(Frame::data(bytes))));
             }
             if this.finished || this.closing {
@@ -515,7 +652,10 @@ impl Body for TextSse {
             let ev = match this.held.take().or_else(|| this.first.take()) {
                 Some(ev) => ev,
                 None => match this.rx.poll_recv(cx) {
-                    Poll::Pending => return Poll::Pending,
+                    Poll::Pending => {
+                        let line = ready!(this.beat.poll(cx));
+                        return Poll::Ready(Some(Ok(Frame::data(line))));
+                    }
                     Poll::Ready(Some(ev)) => ev,
                     // Sender dropped with no terminal event.
                     Poll::Ready(None) => Event::Error(OmError::EngineGone),
@@ -556,6 +696,7 @@ mod tests {
             created: 0,
             model: "m".into(),
             prompt_tokens: 3,
+            usage_chunk: false,
         };
         let tools: Vec<crate::tools::Json> =
             serde_json::from_str(r#"[{"type":"function","function":{"name":"f"}}]"#).unwrap();
@@ -633,6 +774,7 @@ mod tests {
             created: 0,
             model: "m".into(),
             prompt_tokens: 3,
+            usage_chunk: false,
         };
         let tools: Vec<crate::tools::Json> =
             serde_json::from_str(r#"[{"type":"function","function":{"name":"shell"}}]"#).unwrap();

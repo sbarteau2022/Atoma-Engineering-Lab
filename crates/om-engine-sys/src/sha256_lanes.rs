@@ -218,11 +218,17 @@ mod tests {
     #[test]
     fn each_lane_is_the_hash_of_its_own_block() {
         let (zeros, letters) = ([0u8; 64], [b'a'; 64]);
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            assert!(!widths().is_empty(), "nothing would be tested");
+        }
         for n in widths() {
             for odd in 0..n {
                 let mut blocks = vec![&letters[..]; n];
                 blocks[odd] = &zeros;
-                for (i, d) in sha256_each(n, &blocks).unwrap().iter().enumerate() {
+                let digests = sha256_each(n, &blocks).unwrap();
+                assert_eq!(digests.len(), n);
+                for (i, d) in digests.iter().enumerate() {
                     let want = if i == odd {
                         "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b"
                     } else {
