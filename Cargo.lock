@@ -3541,6 +3541,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-calc"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "om-json",
+]
+
+[[package]]
 name = "om-code"
 version = "0.1.0"
 dependencies = [
@@ -3811,6 +3821,7 @@ name = "om-ple"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "om-calc",
  "om-harness",
  "om-harness-model",
  "om-hosted",
