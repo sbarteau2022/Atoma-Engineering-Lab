@@ -218,6 +218,7 @@ impl CoordinatedPlan {
             decomposition_bytes: self.decomposition_bytes,
             scope: self.scope,
             earlier: Vec::new(),
+            again: None,
         };
         let req = Request {
             out: out.to_path_buf(),

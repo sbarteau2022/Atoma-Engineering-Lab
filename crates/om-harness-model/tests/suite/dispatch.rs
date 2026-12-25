@@ -266,7 +266,7 @@ fn record(out: &Path) -> String {
 /// Rewrites a dispatch record through `edit` and chains it again, with the
 /// head file to match: a record forged whole, which only the checks behind
 /// the chain can refuse.
-fn forge(out: &Path, edit: &dyn Fn(&mut Vec<String>)) {
+pub(super) fn forge(out: &Path, edit: &dyn Fn(&mut Vec<String>)) {
     let (mut bodies, _) =
         parse_record(&std::fs::read(out.join("dispatch.record")).unwrap()).unwrap();
     edit(&mut bodies);

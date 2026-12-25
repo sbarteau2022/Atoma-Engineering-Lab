@@ -1,0 +1,394 @@
+//! A finished team run started again from any turn of any of its agents
+//! (packet TEAM-STEP, ONE_MIND.md §8.4.66.1). The replies are chosen by the
+//! test (the protocol peer, not a model); the runs, the coordinator, the
+//! gate, the merge and every log are the real ones.
+//!
+//! Provenance: written in this repository (packet TEAM-STEP, 2026-12-25).
+
+use super::common::*;
+use super::coord_runs::{attempt, clean_manifest, policy_file};
+use super::dispatch::{code, copy_dir, forge, s, shown, B_SCRIPT};
+use super::report::{call, copy_tree, flip, redesigned, shell, team, text, Team};
+use om_coord::spool::lay;
+use om_coord::{CoordLog, Place, SpoolEndpoint};
+use om_harness::LoopLog;
+use om_harness_model::tree::Tree;
+use serde_json::json;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const KEEP: &[&str] = &["--keep-steps"];
+const AGENTS: [&str; 2] = ["packet-a", "packet-b"];
+
+/// `packet-b` stalls too, later than `packet-a`, and is answered.
+fn late() -> Vec<String> {
+    vec![
+        shell("bc1", "sleep 1.5; echo look"),
+        attempt("bf0", 0, "{}"),
+        attempt("bf1", 1, "{}"),
+        call(
+            "bp1",
+            "propose",
+            json!({"approach": "write b(), then send the clean manifest",
+                "why": "an empty manifest is refused"}),
+        ),
+        shell("bc2", B_SCRIPT),
+        attempt("bf2", 2, &clean_manifest()),
+    ]
+}
+
+fn answered(dir: &Path) -> Team {
+    let policy = policy_file(dir, 16, 30_000, "close", "off");
+    team(dir, [redesigned(), late()], KEEP, Some(&policy))
+}
+
+fn again(prev: &Path, root: &Path, agent: &str, turn: u32, out: &Path, more: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(["dispatch", "--from", s(prev), "--from-agent", agent])
+        .args(["--from-turn", &turn.to_string(), "--workspace", s(root)])
+        .args(["--out", s(out)])
+        .args(more)
+        .output()
+        .unwrap()
+}
+
+fn verify(out: &Path) -> Output {
+    Command::new(recorder_path())
+        .args(["dispatch", "verify", s(out)])
+        .output()
+        .unwrap()
+}
+
+fn run_log(out: &Path, agent: &str) -> LoopLog {
+    let run = out.join("slices").join(agent).join("run");
+    LoopLog::read_verified(&run.join("loop.log"), hex(&text(&run.join("loop.head")))).unwrap()
+}
+
+fn coord_log(out: &Path) -> CoordLog {
+    let head = hex(&text(&out.join("coord/coord.head")));
+    CoordLog::read_verified(&out.join("coord/coord.log"), head).unwrap()
+}
+
+fn merged(out: &Path) -> String {
+    Tree::read(&out.join("merged"))
+        .unwrap()
+        .digest()
+        .unwrap()
+        .to_string()
+}
+
+/// The number after `key` on the line of `from.txt` that starts with `line`.
+fn number(from: &str, line: &str, key: &str) -> Option<usize> {
+    let line = from.lines().find(|l| l.starts_with(line)).unwrap();
+    line.split(' ')
+        .find_map(|w| w.strip_prefix(key))
+        .map(|n| n.parse().unwrap())
+}
+
+/// Starts the team again and holds the new record to the old one: what was
+/// kept is the same by digest, and the work comes out the same. Returns the
+/// turn each agent was put back to; `None` is its end.
+fn held(team: &Team, agent: &str, turn: u32, out: &Path) -> [Option<usize>; 2] {
+    let done = again(
+        &team.out,
+        &team.root,
+        agent,
+        turn,
+        out,
+        &["--parallel", "2"],
+    );
+    assert_eq!(code(&done), 0, "{agent} {turn}: {}", shown(&done));
+    ok(&verify(out));
+    // Every agent began, now or in the first run, with the plan's base.
+    assert!(!text(&out.join("dispatch.record")).contains("\ncopy none\n"));
+    let from = text(&out.join("from.txt"));
+    if from.contains("coordinator: entries=") {
+        let kept = number(&from, "coordinator: ", "entries=").unwrap();
+        let (was, is) = (coord_log(&team.out), coord_log(out));
+        assert_eq!(was.entries()[..kept], is.entries()[..kept], "{from}");
+    }
+    assert_eq!(merged(&team.out), merged(out), "{from}");
+    AGENTS.map(|a| {
+        let line = format!("slice {a}: ");
+        let place = number(&from, &line, "turn=");
+        let (was, is) = (run_log(&team.out, a), run_log(out, a));
+        match number(&from, &line, "entry=") {
+            None => assert_eq!(was.head(), is.head(), "{from}"),
+            Some(n) => {
+                assert_eq!(was.entries()[..n], is.entries()[..n], "{from}");
+                assert_ne!(was.head(), is.head(), "{from}");
+            }
+        }
+        place
+    })
+}
+
+#[test]
+fn a_team_goes_on_from_every_turn_of_every_agent() {
+    let dir = TempDir::new("team-steps");
+    let team = answered(dir.path());
+    let mut both = 0;
+    for (i, agent) in AGENTS.iter().enumerate() {
+        for turn in 1..=6 {
+            let out = dir.path().join(format!("{agent}-{turn}"));
+            let places = held(&team, agent, turn, &out);
+            assert_eq!(places[i], Some(turn as usize));
+            // An agent goes back only for an answer it had taken in, and
+            // then to the turn in which it proposed.
+            if let Some(t) = places[1 - i] {
+                assert_eq!(t, 4, "{agent} {turn}");
+                both += 1;
+            }
+            // `packet-b` was answered long after `packet-a` began.
+            if (*agent, turn) == ("packet-a", 1) {
+                assert_eq!(places, [Some(1), Some(4)]);
+            }
+            // `packet-a` had ended when `packet-b` proposed.
+            if (*agent, turn) == ("packet-b", 5) {
+                assert_eq!(places, [None, Some(5)]);
+            }
+        }
+    }
+    assert!((1..12).contains(&both), "{both}");
+    // A run started again is a run like any other: it is reported, shown
+    // and started again.
+    let first = dir.path().join("packet-a-3");
+    om_report::compile(&first, &[], &dir.path().join("report")).unwrap();
+    om_ares::record::events_of(&first).unwrap();
+    let second = Team { out: first, ..team };
+    held(&second, "packet-a", 5, &dir.path().join("twice"));
+    let to = dir.path().join("before");
+    let o = again(&second.out, &second.root, "packet-a", 2, &to, &[]);
+    let e = refused(&o, 1);
+    assert!(e.contains("which has the turns before it"), "{e}");
+}
+
+/// A nudge comes without being asked for: a run from before it is nudged by
+/// the coordinator again, one from after it has it from the record.
+#[test]
+fn a_nudge_is_taken_in_once_from_every_turn() {
+    let dir = TempDir::new("team-steps-nudge");
+    let a = vec![
+        shell("c1", "echo same"),
+        shell("c2", "echo same"),
+        shell("c3", "echo same"),
+        shell("c4", "sleep 1.5"),
+        shell("c5", super::dispatch::A_SCRIPT),
+        attempt("f0", 0, &clean_manifest()),
+    ];
+    let b = vec![shell("bc1", B_SCRIPT), attempt("bf0", 0, &clean_manifest())];
+    let policy = policy_file(dir.path(), 3, 0, "own", "on");
+    let team = team(dir.path(), [a, b], KEEP, Some(&policy));
+    let nudged = |out: &Path| {
+        let log = run_log(out, "packet-a");
+        Place::before(7, log.entries()).taken.len()
+    };
+    assert_eq!(nudged(&team.out), 1);
+    for turn in 1..=6 {
+        let out = dir.path().join(format!("again-{turn}"));
+        let places = held(&team, "packet-a", turn, &out);
+        assert_eq!(places, [Some(turn as usize), None]);
+        assert_eq!(nudged(&out), 1, "{turn}");
+    }
+}
+
+#[test]
+fn without_a_coordinator_the_others_are_kept() {
+    let dir = TempDir::new("team-steps-apart");
+    let edit = |id: &str, script: &str, end: &str| {
+        let done = json!({ "summary": clean_manifest() });
+        vec![shell(id, script), call(end, "finish", done)]
+    };
+    let a = edit("c1", super::dispatch::A_SCRIPT, "f0");
+    let team = team(dir.path(), [a, edit("bc1", B_SCRIPT, "bf0")], KEEP, None);
+    let places = held(&team, "packet-b", 2, &dir.path().join("again"));
+    assert_eq!(places, [None, Some(2)]);
+}
+
+#[test]
+fn what_cannot_be_gone_on_from_is_refused_by_name() {
+    let dir = TempDir::new("team-steps-refused");
+    let at = |name: &str| dir.path().join(name);
+    let team = answered(dir.path());
+    let out = at("again");
+    let says =
+        |prev: &Path, root: &Path, agent: &str, turn: u32, out: &Path, more: &[&str], why| {
+            let o = again(prev, root, agent, turn, out, more);
+            assert_ne!(code(&o), 0, "{}", shown(&o));
+            assert!(shown(&o).contains(why), "{why}: {}", shown(&o));
+            assert!(!out.join("slices").exists(), "{why}");
+        };
+    let (prev, root) = (&*team.out, &*team.root);
+    says(
+        prev,
+        root,
+        "packet-c",
+        1,
+        &out,
+        &[],
+        "no agent of that name ran",
+    );
+    says(prev, root, "packet-a", 7, &out, &[], "turn");
+    says(
+        prev,
+        root,
+        "packet-a",
+        2,
+        &prev.join("in"),
+        &[],
+        "only read",
+    );
+    let settled = "takes the plan, the settings and the coordinator";
+    says(
+        prev,
+        root,
+        "packet-a",
+        2,
+        &out,
+        &["--template", "t"],
+        settled,
+    );
+    let alone = Command::new(recorder_path())
+        .args([
+            "dispatch",
+            "--from",
+            s(prev),
+            "--workspace",
+            s(root),
+            "--out",
+            s(&out),
+        ])
+        .output()
+        .unwrap();
+    assert!(shown(&alone).contains("come together"), "{}", shown(&alone));
+    // Another tree than the one the team began with.
+    let other = at("other");
+    copy_dir(root, &other);
+    std::fs::write(other.join("src/b.rs"), "pub fn b() {}\n").unwrap();
+    says(prev, &other, "packet-a", 2, &out, &[], "base");
+    // A record that was changed.
+    let cut = at("cut");
+    copy_tree(prev, &cut);
+    flip(&cut.join("slices/packet-b/run/loop.log"));
+    says(&cut, root, "packet-a", 2, &out, &[], "does not verify");
+}
+
+/// Hypothesis H-TEAM-4.
+#[test]
+fn an_edit_of_what_was_laid_is_refused() {
+    let dir = TempDir::new("team-steps-edits");
+    let team = answered(dir.path());
+    let out = dir.path().join("again");
+    held(&team, "packet-a", 5, &out);
+
+    // from.txt, each line of it; and left out.
+    let from = out.join("from.txt");
+    let was = text(&from);
+    for i in 0..was.lines().count() {
+        let mut lines: Vec<String> = was.lines().map(str::to_string).collect();
+        lines[i].push('0');
+        std::fs::write(&from, lines.join("\n") + "\n").unwrap();
+        let e = shown(&verify(&out));
+        assert!(e.contains("not the one the plan names"), "{e}");
+    }
+    let record = ["dispatch.record", "dispatch.head"].map(|f| std::fs::read(out.join(f)).unwrap());
+    // With the plan's digest made to match: its lines are held to the
+    // coordinator's chain and to each agent's own record.
+    let names = |text: &str| {
+        std::fs::write(&from, text).unwrap();
+        let digest = om_harness::sha256(text.as_bytes());
+        forge(&out, &|bodies| {
+            let was = bodies[0].lines().find(|l| l.starts_with("from ")).unwrap();
+            bodies[0] = bodies[0].replace(was, &format!("from {digest}"));
+        });
+    };
+    for (line, with) in [
+        ("coordinator: ", "x"),
+        ("slice packet-a: ", "x"),
+        ("slice packet-b: ", "x"),
+    ] {
+        let held = was.lines().find(|l| l.starts_with(line)).unwrap();
+        names(&was.replace(held, &format!("{held}{with}")));
+        let e = shown(&verify(&out));
+        assert!(e.contains("is not what the record holds"), "{line}: {e}");
+    }
+    for edited in [
+        was.replace(was.lines().last().unwrap(), ""),
+        was.clone() + "slice packet-c: new\n",
+    ] {
+        names(&edited);
+        let e = shown(&verify(&out));
+        assert!(e.contains("is not what the record holds"), "{e}");
+    }
+    for (file, bytes) in ["dispatch.record", "dispatch.head"].iter().zip(&record) {
+        std::fs::write(out.join(file), bytes).unwrap();
+    }
+    std::fs::write(&from, &was).unwrap();
+    ok(&verify(&out));
+    std::fs::remove_file(&from).unwrap();
+    assert!(!verify(&out).status.success());
+    std::fs::write(team.out.join("from.txt"), &was).unwrap();
+    let e = shown(&verify(&team.out));
+    assert!(e.contains("a plan that names none"), "{e}");
+    std::fs::remove_file(team.out.join("from.txt")).unwrap();
+
+    // The queues an agent at a turn is given.
+    let log = run_log(&team.out, "packet-a");
+    let start = om_harness::start_of_turn(&log, 5).unwrap();
+    let shared = &log.entries()[..start.entry];
+    let place = Place::before(5, shared);
+    assert_eq!((place.sent.len(), place.taken.len()), (1, 1));
+    let agent = b"packet-a";
+    let old = team.out.join("spool");
+    let laid = |name: &str| {
+        let to = dir.path().join(name);
+        std::fs::create_dir(&to).unwrap();
+        lay(&old, &to, agent, Some(&place)).unwrap();
+        // The coordinator puts its answers back; here they are copied.
+        copy_dir(&old.join("packet-a/down"), &to.join("packet-a/down"));
+        to
+    };
+    SpoolEndpoint::reopen(&laid("whole"), agent, shared).unwrap();
+    let files = |q: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(q)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        names.sort();
+        names
+    };
+    for (queue, why) in [
+        ("tap", "tap"),
+        ("up", "the agent's messages before the turn"),
+        ("down", "the agent's messages before the turn"),
+    ] {
+        let to = laid(&format!("{queue}-cut"));
+        std::fs::remove_file(files(&to.join("packet-a").join(queue)).last().unwrap()).unwrap();
+        let e = SpoolEndpoint::reopen(&to, agent, shared)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains(why), "{queue}: {e}");
+        let to = laid(&format!("{queue}-edit"));
+        flip(files(&to.join("packet-a").join(queue)).last().unwrap());
+        assert!(
+            SpoolEndpoint::reopen(&to, agent, shared).is_err(),
+            "{queue}"
+        );
+    }
+    // A message the agent had not sent by then.
+    let early = &log.entries()[..om_harness::start_of_turn(&log, 3).unwrap().entry];
+    let to = dir.path().join("sent-early");
+    std::fs::create_dir(&to).unwrap();
+    lay(&old, &to, agent, Some(&Place::before(3, early))).unwrap();
+    SpoolEndpoint::reopen(&to, agent, early).unwrap();
+    copy_dir(&old.join("packet-a/up"), &to.join("packet-a/up"));
+    let e = SpoolEndpoint::reopen(&to, agent, early)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(e.contains("queue=up"), "{e}");
+    // One entry more or fewer than the turn has.
+    let to = laid("other-turn");
+    assert!(SpoolEndpoint::reopen(&to, agent, &shared[..shared.len() - 1]).is_err());
+}

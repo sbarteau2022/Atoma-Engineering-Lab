@@ -4,8 +4,11 @@
 
 # Packet REPORT (ONE_MIND.md §8.4.65), 2026-12-25: first entry at 3 dependents: the edge that shows a coordinated run, the
 # harness that makes one and the report that reads its chain. 7793 lines.
+# 8000 -> 8500, packet TEAM-STEP (ONE_MIND.md §8.4.66.1), 2026-12-25: where a finished team stands when an agent is put
+# back to a turn (line.rs) and an agent's queues laid and opened again (spool.rs). Both read the coordinator's own chain
+# and queue form, so they sit with them. 8,295 lines.
 [om-coord]
-src_lines = 8000
+src_lines = 8500
 dependents = ["om-ares", "om-harness-model", "om-report"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;

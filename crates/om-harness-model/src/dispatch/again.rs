@@ -1,0 +1,393 @@
+//! `om-loop dispatch --from PREV --from-agent NAME --from-turn N`: a
+//! finished team run started again from the start of a turn of one of its
+//! agents.
+//!
+//! Provenance: written in this repository (packet TEAM-STEP, 2026-12-25,
+//! ONE_MIND.md §8.4.66.1). No source file is carried.
+//!
+//! PREV is verified and only read. Where the coordinator and the other
+//! agents stand is [`om_coord::line()`]. An agent at its end is copied whole
+//! and judged again; one at a turn goes on from it by `--from`
+//! ([`crate::step_command`]); one that never began runs as new. The
+//! coordinator's kept entries are its journal, from which it recovers.
+//! `from.txt` in OUT says all of it, and the plan entry of the record has
+//! that file's digest.
+
+use super::*;
+use crate::step_command::{From, Past};
+use crate::tree::Tree;
+use om_coord::spool::lay;
+use om_coord::{line, Place};
+use om_harness::{DeliverableStore, Origin, FILE_FROM};
+use om_ir::OmError;
+
+const SCHEME: &str = "om-loop dispatch from v1";
+
+/// What the options ask.
+pub(super) struct Asked {
+    pub prev: PathBuf,
+    pub agent: String,
+    pub turn: u32,
+}
+
+/// Where one slice's agent stands.
+struct Stand {
+    name: String,
+    /// `None`: it never began.
+    place: Option<Place>,
+    /// The line of `from.txt`.
+    said: String,
+    /// The exit code recorded of an agent that is kept whole.
+    exit: Option<i32>,
+}
+
+pub(super) struct Again {
+    prev: PathBuf,
+    stands: Vec<Stand>,
+    /// The coordinator's chain as it is kept.
+    chain: Option<CoordLog>,
+    /// `from.txt`.
+    text: String,
+}
+
+/// The coordinator policy file and what it says.
+type Policy = (Vec<u8>, DispatchCoord);
+
+fn words(e: OmError) -> String {
+    e.to_string()
+}
+
+impl Again {
+    /// Reads PREV and finds the line. The dispatch's inputs are PREV's.
+    pub fn open(asked: &Asked) -> Result<(Start, Option<Policy>), String> {
+        let prev = fs::canonicalize(&asked.prev)
+            .map_err(|e| format!("cannot find {}: {e}", asked.prev.display()))?;
+        let head = verify(&prev)
+            .map_err(|e| format!("--from {}: it does not verify: {e}", prev.display()))?
+            .head;
+        let (_, bodies, _) = parse_record_of(&read(&prev.join("dispatch.record"), "record")?)?;
+        let plan = Body::parse(&bodies[0]);
+        if prev.join("governed").exists() {
+            return Err(format!(
+                "--from {}: it is governed by a preregistration, whose claim is opened once",
+                prev.display()
+            ));
+        }
+        let mut runs: Vec<(String, Past, Option<i32>)> = Vec::new();
+        let mut names = Vec::new();
+        for b in bodies.iter().map(|b| Body::parse(b)) {
+            if b.get("kind")? != "slice" {
+                continue;
+            }
+            let name = b.get("name")?.to_string();
+            names.push(name.clone());
+            match b.get("status")? {
+                "not-started" => continue,
+                "carried" => {
+                    return Err(format!(
+                    "slice {name} was carried from the attempt {}, and its run is there, not in {}",
+                    b.get("from")?,
+                    prev.display()
+                ))
+                }
+                _ => {}
+            }
+            let run = Past::open(&prev.join("slices").join(&name).join("run"))
+                .map_err(|e| format!("slice {name}: {e}"))?;
+            runs.push((name, run, b.get("exit")?.parse().ok()));
+        }
+        let policy: Option<Policy> = match plan.all("coord").is_empty() {
+            true => None,
+            false => {
+                let bytes = read(&prev.join(COORD_FILE), "coordinator policy file")?;
+                let dc = parse_dispatch_coord(&bytes)?;
+                Some((bytes, dc))
+            }
+        };
+        let chains: Vec<(&[u8], &LoopLog)> = runs
+            .iter()
+            .map(|(n, p, _)| (n.as_bytes(), &p.log))
+            .collect();
+        let Some(named) = runs.iter().position(|(n, ..)| *n == asked.agent) else {
+            return Err(format!(
+                "--from-agent {}: no agent of that name ran in {}",
+                asked.agent,
+                prev.display()
+            ));
+        };
+        // Without a coordinator the agents share nothing.
+        let (chain, places) = match &policy {
+            None => {
+                let alone = &chains[named].1;
+                let start = om_harness::start_of_turn(alone, asked.turn).map_err(words)?;
+                let there = Place::before(asked.turn, &alone.entries()[..start.entry]);
+                let place = |i: usize| match i == named {
+                    true => there.clone(),
+                    false => Place::default(),
+                };
+                (None, (0..runs.len()).map(place).collect())
+            }
+            Some(_) => {
+                let log = read_journal(&prev.join(COORD_LOG)).map_err(words)?.log;
+                for (name, chain) in &chains {
+                    let tap = read_tap_chain(&prev.join(DISPATCH_SPOOL), name).map_err(words)?;
+                    if tap.map(|t| t.head()) != Some(chain.head()) {
+                        return Err(format!(
+                            "slice {}: its coordinator was not given its whole run",
+                            String::from_utf8_lossy(name)
+                        ));
+                    }
+                }
+                let line =
+                    line(&log, &chains, asked.agent.as_bytes(), asked.turn).map_err(words)?;
+                (Some(log.beginning(line.kept).map_err(words)?), line.places)
+            }
+        };
+        let mut stands: Vec<Stand> = Vec::new();
+        for ((name, past, exit), place) in runs.iter().zip(places) {
+            let said = match place.turn {
+                None => format!("end run={}", past.log.head()),
+                Some(turn) => {
+                    let from =
+                        From::open(&past.dir, turn).map_err(|e| format!("slice {name}: {e}"))?;
+                    at_turn(&from.origin)
+                }
+            };
+            stands.push(Stand {
+                name: name.clone(),
+                place: Some(place),
+                said,
+                exit: *exit,
+            });
+        }
+        let new = names
+            .into_iter()
+            .filter(|n| !runs.iter().any(|(r, ..)| r == n));
+        stands.extend(new.map(|name| Stand {
+            name,
+            place: None,
+            said: "new".to_string(),
+            exit: None,
+        }));
+        stands.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut text = format!(
+            "{SCHEME}\nrun: {head}\nagent: {}\nturn: {}\ncoordinator: {}\n",
+            asked.agent,
+            asked.turn,
+            chain.as_ref().map_or("none".to_string(), kept)
+        );
+        for s in &stands {
+            text.push_str(&format!("slice {}: {}\n", s.name, s.said));
+        }
+        let start = Start {
+            attempt: 1,
+            previous: None,
+            decomposition_bytes: read(&prev.join("plan/decomposition.txt"), "decomposition")?,
+            template_bytes: read(&prev.join("plan/template.txt"), "template")?,
+            scope: Scope::from_body(&plan)?,
+            earlier: Vec::new(),
+            again: Some(Again {
+                prev,
+                stands,
+                chain,
+                text,
+            }),
+        };
+        Ok((start, policy))
+    }
+
+    pub fn digest(&self) -> Digest32 {
+        sha256(self.text.as_bytes())
+    }
+
+    /// The lines of `dispatch.txt`.
+    pub fn summary(&self) -> &str {
+        self.text.split_once('\n').map_or("", |(_, rest)| rest)
+    }
+
+    /// Refuses an OUT that lies in PREV, before anything is written.
+    pub fn outside(&self, out: &Path) -> Result<(), String> {
+        match names_of(out).iter().any(|n| n.starts_with(&self.prev)) {
+            true => Err(format!(
+                "{} is in the folder of the run {}, which is only read",
+                out.display(),
+                self.prev.display()
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// Lays the agents that are kept, and what each agent had tapped and
+    /// sent, in `out`; and says how each slice goes on. The kept ones are
+    /// judged by `judge`.
+    pub fn lay(
+        &self,
+        out: &Path,
+        judge: &Judge<'_>,
+        slices: &mut [SliceRun],
+    ) -> Result<(), String> {
+        write(&out.join(FILE_FROM), self.text.as_bytes())?;
+        for (stand, slice) in self.stands.iter().zip(slices) {
+            if stand.name != slice.name() {
+                return Err(format!("the slices differ at {}", stand.name));
+            }
+            if self.chain.is_some() {
+                let (from, to) = (self.prev.join(DISPATCH_SPOOL), out.join(DISPATCH_SPOOL));
+                om_private::keep(&to)?;
+                lay(&from, &to, &slice.name, stand.place.as_ref()).map_err(words)?;
+            }
+            let rel = Path::new("slices").join(&stand.name);
+            let (old, new) = (self.prev.join(&rel), out.join(&rel));
+            match stand.place.as_ref().map(|p| p.turn) {
+                None => {}
+                Some(Some(turn)) => {
+                    let run = relative_from(out, &old.join("run"));
+                    let more = [
+                        "--from",
+                        &run.to_string_lossy(),
+                        "--from-turn",
+                        &turn.to_string(),
+                    ]
+                    .map(str::to_string);
+                    let task = slice.args.len() - 1;
+                    slice.args.splice(task..task, more);
+                    slice.copy = Some(judge.base.digest());
+                }
+                Some(None) => {
+                    let run = new.join("run");
+                    om_private::keep(&run)?;
+                    Tree::read(&old.join("run"))
+                        .and_then(|t| t.copy(&old.join("run"), &run))
+                        .map_err(|e| format!("slice {} cannot be kept: {e}", stand.name))?;
+                    for said in ["child.stdout", "child.stderr"] {
+                        write(&new.join(said), &read(&old.join(said), said)?)?;
+                    }
+                    slice.copy = Some(judge.base.digest());
+                    slice.fate = Some(judge.judge(&slice.name, stand.exit));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The coordinator as it stood, with its messages back in the agents'
+    /// queues. `side_of` is the dispatch's folder.
+    pub fn coordinator<'r>(
+        &self,
+        side_of: &Path,
+        policy: om_harness::ir::harness_loop::bus::CoordinatorPolicy,
+        agents: &[Vec<u8>],
+        mut store: DirStore,
+    ) -> Result<(Coordinator<'r, DirStore>, SpoolCoordinator), OmError> {
+        let chain = self.chain.as_ref().ok_or_else(|| {
+            OmError::Refused("the run gone on from had no coordinator".to_string())
+        })?;
+        let journal = side_of.join(COORD_LOG);
+        write(&journal, &chain.encode()).map_err(OmError::Refused)?;
+        // The rules make every message they send again; what the agents sent
+        // is given.
+        let was = DirStore::open_recorded(self.prev.join(COORD_STORE))?;
+        for e in chain.entries() {
+            if let CoordKind::Took { message, .. } = &e.body().kind {
+                let bytes = was.get(message)?.ok_or_else(|| {
+                    OmError::Refused(format!("PREV's coordinator store lacks {message}"))
+                })?;
+                store.put(&bytes)?;
+            }
+        }
+        let spool = side_of.join(DISPATCH_SPOOL);
+        let mut taps = Vec::new();
+        for a in agents {
+            if let Some(t) = read_tap_chain(&spool, a)? {
+                taps.push((a.as_slice(), t));
+            }
+        }
+        let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, t)| (*a, t)).collect();
+        let (mut c, _) = Coordinator::recover(&journal, policy, agents, store, None, &chains)?;
+        let (mut side, _) = SpoolCoordinator::reopen(&spool, &c.positions())?;
+        c.reconcile(&mut side)?;
+        Ok((c, side))
+    }
+}
+
+fn at_turn(o: &Origin) -> String {
+    format!(
+        "turn={} run={} entry={} after={}",
+        o.turn, o.run, o.start.entry, o.start.shared
+    )
+}
+
+fn kept(chain: &CoordLog) -> String {
+    format!("entries={} head={}", chain.len(), chain.head())
+}
+
+/// Holds `from.txt` of the dispatch in `dir`, whose slices are `names`, to
+/// its plan's `from` line, to the coordinator's chain and to each agent's
+/// own record.
+pub(super) fn check(dir: &Path, plan: &Body, names: &[&[u8]]) -> Result<(), String> {
+    let path = dir.join(FILE_FROM);
+    let said = match plan.all("from").as_slice() {
+        [] if path.exists() => {
+            return Err(format!("{FILE_FROM} stands beside a plan that names none"))
+        }
+        [] => return Ok(()),
+        [d] => digest_from_hex(d).ok_or("the plan's from is not a digest")?,
+        _ => return Err("the plan has two from lines".to_string()),
+    };
+    let bytes = read(&path, FILE_FROM)?;
+    if sha256(&bytes) != said {
+        return Err(format!("{FILE_FROM} is not the one the plan names"));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let differs = |what: &str| format!("{FILE_FROM}: {what} is not what the record holds");
+    let mut lines = text.lines();
+    let mut next = |start: &str| {
+        let line = lines.next().and_then(|l| l.strip_prefix(start));
+        line.ok_or_else(|| differs(start))
+    };
+    next(SCHEME)?;
+    for start in ["run: ", "agent: ", "turn: "] {
+        next(start)?;
+    }
+    let said = next("coordinator: ")?;
+    let is = match plan.all("coord").is_empty() {
+        true => "none".to_string(),
+        false => {
+            let n = said
+                .strip_prefix("entries=")
+                .and_then(|l| l.split(' ').next());
+            let n = n.and_then(|n| n.parse().ok()).unwrap_or(0);
+            let log = read_journal(&dir.join(COORD_LOG)).map_err(words)?.log;
+            kept(&log.beginning(n).map_err(words)?)
+        }
+    };
+    if is != said {
+        return Err(differs("coordinator"));
+    }
+    for name in names {
+        let name = String::from_utf8_lossy(name);
+        let said = next(&format!("slice {name}: "))?;
+        let run = dir.join("slices").join(&*name).join("run");
+        // An agent that ended in an error has no head, and its slice's
+        // status says so.
+        if !run.join("loop.head").exists() {
+            continue;
+        }
+        let at = |e: String| format!("slice {name}: {e}");
+        let (head, _) = child_head(&run).map_err(at)?;
+        let log = LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| at(words(e)))?;
+        let origin = Origin::read(&run, &log).map_err(|e| at(words(e)))?;
+        let is = match (said.starts_with("end "), &origin) {
+            (true, _) => format!("end run={head}"),
+            (false, Some(origin)) => at_turn(origin),
+            (false, None) => "new".to_string(),
+        };
+        if is != said {
+            return Err(differs(&format!("slice {name}")));
+        }
+    }
+    match lines.next() {
+        None => Ok(()),
+        Some(more) => Err(differs(more)),
+    }
+}

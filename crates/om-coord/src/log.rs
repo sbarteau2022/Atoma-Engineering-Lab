@@ -366,6 +366,15 @@ impl CoordLog {
         Ok(index)
     }
 
+    /// The log's first `n` entries as a log of their own.
+    pub fn beginning(&self, n: usize) -> Result<CoordLog, OmError> {
+        let mut log = CoordLog::default();
+        for e in self.entries.iter().take(n) {
+            log.mint(e.body.kind.clone())?;
+        }
+        Ok(log)
+    }
+
     pub fn entries(&self) -> &[CoordReceipt] {
         &self.entries
     }
