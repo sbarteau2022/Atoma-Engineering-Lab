@@ -14,6 +14,9 @@ om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
 # The brigade coordinator, its chain and its buses (out of om-harness, 2026-12-24).
 om-coord = { path = "../om-coord" }
+# The regulator of a governed plan (packet GOV-2): Shadow decisions at the
+# loop's decision points, receipted in the run folder's regulator.log.
+om-regulator = { path = "../om-regulator" }
 # The command says whether a closed run may open a frontier goal.
 om-frontier = { path = "../om-frontier" }
 # The harness's one strict JSON reader and writer.
@@ -22,6 +25,8 @@ om-json = { path = "../om-json" }
 om-harness-mcp = { path = "../om-harness-mcp" }
 # The process tree of a child and the shell's jail (`om-loop dispatch`).
 om-jail = { path = "../om-jail" }
+# The rule that keeps a run's folder this account's own.
+om-private = { path = "../om-private" }
 # `om-loop index`: the projection of run folders into a SQLite file (OBS-1).
 om-telemetry = { path = "../om-telemetry" }
 # The memory port (packet LOOP-2): the embedded short-term memory. Its store is
@@ -65,6 +70,20 @@ serde_json = "1"
 # Packet HAR-ARGS: the harness's request bytes are held to the history reader
 # of this repository's own chat edge (`om_server::text::chat_history`).
 om-server = { path = "../om-server" }
+# Packet SEAL: a sealed om-loop run against this repository's own server (the
+# CPU reference executor, in process) and the seal made from both records.
+om-seal = { path = "../om-seal" }
+# Packet EDGE-3: the app edge's events of the coordinated run the tests make.
+om-ares = { path = "../om-ares" }
+om-discover = { path = "../om-discover" }
+om-transduce = { path = "../om-transduce" }
+# Packet SYS: the system gate verifies the killed and the closed server runs
+# by replay (`verify_unclosed`, `verify_run`).
+om-drive = { path = "../om-drive" }
+# Packet CIRC-5: the first circuit's end-to-end test serves run B with lane R
+# on a store built from run A's atoms (the read rule and store parameters).
+om-torus = { path = "../om-torus" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 
 # The harness command.
 [[bin]]

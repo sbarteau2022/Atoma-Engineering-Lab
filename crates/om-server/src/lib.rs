@@ -4,8 +4,9 @@
 //! The source engine had no HTTP front (its binary only idles), so this is
 //! new code, not an intake. No source file is carried.
 //!
-//! One listener speaks HTTP/1.1 and cleartext HTTP/2 (prior knowledge), chosen
-//! per connection from the client's first bytes. Generated tokens are streamed
+//! One listener speaks HTTP/1.1 and HTTP/2: in clear text, chosen per
+//! connection from the client's first bytes, or, given a certificate, over
+//! TLS 1.3 alone, chosen by ALPN (see [`tls`]). Generated tokens are streamed
 //! as server-sent events.
 //!
 //! This crate is outside the model boundary (ONE_MIND.md §3.2): JSON is
@@ -27,21 +28,35 @@
 //!
 //! `om-server relay` links no engine: the chat route is forwarded to an API
 //! model and every exchange is recorded and chained (see [`relay`]).
+//!
+//! With a gate configured, every route is behind one typed, recorded decision
+//! about who is asking (see [`auth`] and, for the gate it shares with other
+//! edges, [`om_gate`]). On every server a request sent to a name that is not
+//! this machine's, or made by a web page, is refused before that (see
+//! [`om_gate::origin`]).
 
+pub mod atom_store;
+pub mod auth;
 pub mod backend;
 pub mod d2;
+pub mod edge_log;
 pub mod engine;
 pub mod http;
 pub mod ids;
+mod intake;
 pub mod intel;
+pub mod limits;
 pub mod mlx;
+pub mod private;
 pub mod reference;
 pub mod relay;
+pub mod relay_load;
 pub mod relay_report;
 mod reply;
 mod sse;
 pub mod tap;
 pub mod text;
+pub mod tls;
 mod tools;
 pub mod width_store;
 

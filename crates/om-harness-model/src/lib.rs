@@ -67,6 +67,8 @@ pub mod kit;
 pub mod kit_trial;
 pub mod memory;
 pub mod port;
+pub mod record_lines;
+pub mod regulate;
 pub mod shell;
 pub mod slice_command;
 pub mod task_set;

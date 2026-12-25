@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 enum Reply {
     /// A whole reply with this status and JSON body.
     Json(u16, String),
+    /// These bytes, head and body, as they stand.
+    Raw(String),
     /// Reads the request, then closes without a byte.
     Close,
     /// Reads the request, then says nothing for this long.
@@ -85,6 +87,9 @@ impl Upstream {
                             "HTTP/1.1 {status} Fixture\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                             body.len()
                         );
+                    }
+                    Reply::Raw(bytes) => {
+                        let _ = s.write_all(bytes.as_bytes());
                     }
                     Reply::Close => {}
                     Reply::Stall(d) => std::thread::sleep(d),
@@ -188,6 +193,7 @@ fn live(upstream: &Upstream, run_dir: &Path, extra: &[&str]) -> (Server, SocketA
         dir,
         "--api-key-env",
         "OM_RELAY_TEST_KEY",
+        "--unauthenticated-listen",
     ];
     args.extend_from_slice(extra);
     let mut srv = Server::start_env(&args, &[("OM_RELAY_TEST_KEY", KEY)]);
@@ -245,6 +251,15 @@ fn an_exchange_is_answered_byte_for_byte_recorded_before_the_answer_and_verifies
             r#"{"stream":true,"messages":[]}"#,
             "the relay answers whole replies only",
         ),
+        // What an upstream may take for true is not passed on.
+        (
+            r#"{"stream":1,"messages":[]}"#,
+            "stream 1: the relay answers whole replies only",
+        ),
+        (
+            r#"{"stream":"true","messages":[]}"#,
+            "the relay answers whole replies only",
+        ),
         ("[1,2]", "the body is not a JSON object"),
         ("{not json", "the body is not JSON"),
     ] {
@@ -284,9 +299,15 @@ fn an_exchange_is_answered_byte_for_byte_recorded_before_the_answer_and_verifies
         head.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
         "{head}"
     );
-    assert!(head
-        .to_lowercase()
-        .contains(&format!("authorization: bearer {KEY}")));
+    let lower = head.to_lowercase();
+    for line in [
+        format!("\r\nauthorization: bearer {KEY}\r\n"),
+        "\r\naccept-encoding: identity\r\n".into(),
+        "\r\nconnection: close\r\n".into(),
+        "\r\nuser-agent: om-server-relay\r\n".into(),
+    ] {
+        assert!(lower.contains(&line), "{line:?}: {head}");
+    }
     let forwarded: serde_json::Value = serde_json::from_slice(body_of(&sent[0])).unwrap();
     let mut want: serde_json::Value = serde_json::from_str(ask_1).unwrap();
     want["model"] = "up-model".into();
@@ -297,6 +318,28 @@ fn an_exchange_is_answered_byte_for_byte_recorded_before_the_answer_and_verifies
     let engine: serde_json::Value = serde_json::from_str(&engine).unwrap();
     assert_eq!(engine["relay"]["exchanges"], 2, "{engine}");
     assert_eq!(engine["relay"]["model"], "up-model");
+    assert_eq!(
+        engine["relay"]["relay"]["max_reply_bytes"],
+        relay::MAX_REPLY_BYTES
+    );
+    // It counts no token, buffers no event and streams no reply, and claims no
+    // such limit.
+    assert!(engine["limits"]["max_body_bytes"].is_u64(), "{engine}");
+    for name in [
+        "max_prompt_tokens",
+        "max_new_tokens",
+        "event_buffer",
+        "sse_keep_alive_ms",
+    ] {
+        assert!(engine["limits"].get(name).is_none(), "{name}: {engine}");
+    }
+    // Nor refuses a request by one: it has no engine, whatever is asked.
+    for new in [4, 70_000] {
+        let ask = format!(r#"{{"prompt_tokens":[1],"max_new_tokens":{new}}}"#);
+        let (status, _, answer) = http(addr, "POST", "/v1/generate", &ask);
+        assert_eq!(status, "HTTP/1.1 501 Not Implemented", "{new}: {answer}");
+        assert!(answer.contains("H-ENGINE-01"), "{answer}");
+    }
 
     let (code, lines) = srv.terminate();
     assert_eq!(code, 0, "{lines:#?}");
@@ -521,6 +564,275 @@ fn what_goes_wrong_upstream_is_recorded_and_answered_as_what_it_was() {
     assert!(text.contains("  exchanges: 3\n"), "{text}");
     assert!(text.contains("  by status: 500 1\n"), "{text}");
     assert!(text.contains("  faults: protocol 1, timeout 1\n"), "{text}");
+}
+
+/// A relay that answers from the record in `from`.
+fn replaying(from: &Path, run_dir: &Path) -> (Server, SocketAddr) {
+    let mut srv = Server::start(&[
+        "relay",
+        "--listen",
+        "127.0.0.1:0",
+        "--edge-threads",
+        "2",
+        "--replay",
+        from.to_str().unwrap(),
+        "--upstream-model",
+        "up-model",
+        "--context-window",
+        "4096",
+        "--run-dir",
+        run_dir.to_str().unwrap(),
+    ]);
+    let line = srv.wait_for("listening on");
+    (srv, listen_addr(&line))
+}
+
+/// The value of a header in a block of them, if it is there.
+fn header_of(headers: &str, name: &str) -> Option<String> {
+    headers.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+    })
+}
+
+/// Packet HARDEN-1: of the upstream's headers the client gets those the
+/// record holds, and a replay gives the same ones. When to ask again (429)
+/// and what a route takes (405) were dropped before; a 401 went on without
+/// the challenge RFC 9110, 15.5.2 asks for.
+#[test]
+fn the_upstream_s_headers_that_go_on_are_the_ones_the_record_holds() {
+    let said = |line: &str, fields: &str| {
+        Reply::Raw(format!(
+            "HTTP/1.1 {line}\r\ncontent-type: application/json\r\n{fields}set-cookie: a=b\r\n\
+             x-upstream: 1\r\ncontent-length: 2\r\n\r\n{{}}"
+        ))
+    };
+    let long = "x".repeat(relay::MAX_PASSED_HEADER_BYTES + 1);
+    let upstream = Upstream::start(vec![
+        said("429 Too Many Requests", "Retry-After: 7\r\n"),
+        said("405 Method Not Allowed", "allow: GET,\tHEAD\r\n"),
+        // One list on two lines is one list.
+        said("405 Method Not Allowed", "allow: GET\r\nallow: HEAD\r\n"),
+        said(
+            "401 Unauthorized",
+            "www-authenticate: Basic realm=\"x\"\r\n",
+        ),
+        said(
+            "503 Service Unavailable",
+            &format!("retry-after: {long}\r\n"),
+        ),
+    ]);
+    let run = Dir::new("relay-headers");
+    let again = Dir::new("relay-headers-replay");
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    let ask = |n: u32| format!(r#"{{"messages":[{{"role":"user","content":"ask {n}"}}]}}"#);
+    let names = ["retry-after", "allow", "www-authenticate"];
+    let want: [(&str, [Option<&str>; 3]); 5] = [
+        ("HTTP/1.1 429 Too Many Requests", [Some("7"), None, None]),
+        (
+            "HTTP/1.1 405 Method Not Allowed",
+            [None, Some("GET, HEAD"), None],
+        ),
+        (
+            "HTTP/1.1 405 Method Not Allowed",
+            [None, Some("GET, HEAD"), None],
+        ),
+        (
+            "HTTP/1.1 401 Unauthorized",
+            [None, None, Some(r#"Bearer realm="upstream""#)],
+        ),
+        ("HTTP/1.1 503 Service Unavailable", [None, None, None]),
+    ];
+    let check = |addr: SocketAddr, how: &str| {
+        for (n, (line, values)) in want.iter().enumerate() {
+            let (status, headers, body) =
+                http(addr, "POST", "/v1/chat/completions", &ask(n as u32));
+            assert_eq!((status.as_str(), body.as_str()), (*line, "{}"), "{how}");
+            for (name, value) in names.iter().zip(values) {
+                assert_eq!(header_of(&headers, name).as_deref(), *value, "{how} {line}");
+            }
+            for dropped in ["set-cookie", "x-upstream"] {
+                assert_eq!(header_of(&headers, dropped), None, "{how} {line}");
+            }
+        }
+    };
+    check(addr, "live");
+    assert_eq!(srv.terminate().0, 0);
+    let log = std::fs::read_to_string(run.0.join("relay.log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert!(lines[1].contains("\tretry_after=7\tchain="), "{log}");
+    assert!(lines[2].contains("\tallow=GET, HEAD\tchain="), "{log}");
+    assert!(!log.contains("Basic") && !log.contains(&long), "{log}");
+
+    let (srv, addr) = replaying(&run.0, &again.0);
+    check(addr, "replay");
+    assert_eq!(srv.terminate().0, 0);
+    assert_eq!(
+        outcomes(&relay::verify(&again.0).unwrap()),
+        outcomes(&relay::verify(&run.0).unwrap())
+    );
+}
+
+/// Packet HARDEN-1: a redirect would send the client past the record; 407 is
+/// about a proxy it does not see; a coded body went on without a word that
+/// it was coded; 101 is no answer to a request that asked for no upgrade. The
+/// record holds what the upstream said and why it stayed here, and a replay
+/// answers in the same bytes.
+#[test]
+fn an_answer_the_relay_does_not_pass_on_is_a_recorded_fault_of_its_own() {
+    use relay::NotPassed::{ContentCoding, Interim, ProxyLogin, Redirect, TransferCoding};
+    let said = |line: &str, fields: &str, length: &str, body: &str| {
+        Reply::Raw(format!("HTTP/1.1 {line}\r\n{fields}\r\n{length}\r\n{body}"))
+    };
+    let two = "content-length: 2\r\n";
+    let kept = [
+        (
+            "307 Temporary Redirect",
+            "location: http://127.0.0.1:1/x",
+            Redirect,
+        ),
+        ("304 Not Modified", "etag: \"a\"", Redirect),
+        (
+            "407 Proxy Authentication Required",
+            "proxy-authenticate: Basic",
+            ProxyLogin,
+        ),
+        ("200 OK", "content-encoding: gzip", ContentCoding),
+        ("200 OK", "content-encoding: identity, br", ContentCoding),
+        (
+            "200 OK",
+            "content-encoding: identity\r\ncontent-encoding: gzip",
+            ContentCoding,
+        ),
+        (
+            "101 Switching Protocols",
+            "upgrade: x\r\nconnection: upgrade",
+            Interim,
+        ),
+    ];
+    let mut replies: Vec<Reply> = kept.iter().map(|(l, f, _)| said(l, f, two, "{}")).collect();
+    let chunks = "2\r\n{}\r\n0\r\n\r\n";
+    replies.push(said(
+        "200 OK",
+        "transfer-encoding: gzip, chunked",
+        "",
+        chunks,
+    ));
+    // The controls: a coding that is none, a field that names none, a coding
+    // of no body, a chunked body, and an interim answer before the final one.
+    let passed = [
+        said("200 OK", "content-encoding: Identity", two, "{}"),
+        said("200 OK", "content-encoding:", two, "{}"),
+        said("204 No Content", "content-encoding: gzip", "", ""),
+        said("200 OK", "Transfer-Encoding: Chunked", "", chunks),
+        said("103 Early Hints\r\n\r\nHTTP/1.1 200 OK", "a: b", two, "{}"),
+    ];
+    let statuses = [200, 200, 204, 200, 200];
+    replies.extend(passed);
+    let upstream = Upstream::start(replies);
+    let (run, again) = (
+        Dir::new("relay-not-passed"),
+        Dir::new("relay-not-passed-replay"),
+    );
+    let ask = |n: usize| format!(r#"{{"messages":[{{"role":"user","content":"ask {n}"}}]}}"#);
+    let mut want: Vec<(u16, relay::NotPassed)> = kept
+        .iter()
+        .map(|(line, _, why)| (line[..3].parse().unwrap(), *why))
+        .collect();
+    want.push((200, TransferCoding));
+    let answers = |addr: SocketAddr| -> Vec<(String, String)> {
+        (0..want.len() + statuses.len())
+            .map(|n| {
+                let (status, headers, body) = http(addr, "POST", "/v1/chat/completions", &ask(n));
+                for name in ["location", "proxy-authenticate", "content-encoding", "a"] {
+                    assert_eq!(header_of(&headers, name), None, "{n}");
+                }
+                (status, body)
+            })
+            .collect()
+    };
+    let (srv, addr) = live(&upstream, &run.0, &[]);
+    let got = answers(addr);
+    assert_eq!(srv.terminate().0, 0);
+    for ((status, body), (said, _)) in got.iter().zip(&want) {
+        assert_eq!(status, "HTTP/1.1 502 Bad Gateway", "{said}: {body}");
+        assert!(body.contains(r#""code":"upstream_not_passed""#), "{body}");
+        assert!(
+            body.contains(&format!("the upstream answered {said}, ")),
+            "{body}"
+        );
+    }
+    for ((status, _), want) in got[want.len()..].iter().zip(statuses) {
+        assert_eq!(status[9..12], want.to_string());
+    }
+    let v = relay::verify(&run.0).unwrap();
+    let held: Vec<_> = v.exchanges.iter().filter_map(|e| e.not_passed).collect();
+    assert_eq!(held, want);
+    assert!(outcomes(&v)[..want.len()]
+        .iter()
+        .all(|o| o == "fault:not_passed"));
+    let text = report(&run.0, &Inputs::default()).unwrap();
+    assert!(text.contains("not_passed (307 redirect) 1"), "{text}");
+
+    let (srv, addr) = replaying(&run.0, &again.0);
+    assert_eq!(answers(addr), got, "a replay is answered in the same bytes");
+    assert_eq!(srv.terminate().0, 0);
+    let replayed = relay::verify(&again.0).unwrap();
+    let held: Vec<_> = replayed
+        .exchanges
+        .iter()
+        .filter_map(|e| e.not_passed)
+        .collect();
+    assert_eq!(held, want);
+}
+
+/// A record of an earlier build can hold a status below 200 as an answer. It
+/// is none, so the replay answers and records the fault it is now; what such
+/// a record holds of a redirect is answered as recorded, without a place to go.
+#[test]
+fn a_recorded_status_that_is_no_final_answer_is_replayed_as_a_gateway_fault() {
+    let (src, dst) = (Dir::new("relay-old"), Dir::new("relay-old-replay"));
+    let cfg = relay::RelayConfig {
+        mode: relay::Mode::Live {
+            url: relay::UpstreamUrl::parse("http://127.0.0.1:9/v1").unwrap(),
+            bearer: None,
+            timeout: Duration::from_secs(1),
+        },
+        model: "up-model".into(),
+        context_window: 4096,
+        run_dir: src.0.clone(),
+    };
+    let mut record = relay::Record::create(&src.0, &cfg).unwrap();
+    let forwarded = serde_json::json!({"messages": [], "model": "up-model"}).to_string();
+    for status in [101, 302] {
+        let answer = relay::Answer {
+            status,
+            content_type: String::new(),
+            passed: Vec::new(),
+            body: b"{}".to_vec(),
+        };
+        record
+            .exchange(b"{}", forwarded.as_bytes(), &Ok(answer), None)
+            .unwrap();
+    }
+    let (srv, addr) = replaying(&src.0, &dst.0);
+    let ask = || http(addr, "POST", "/v1/chat/completions", r#"{"messages":[]}"#);
+    let (status, _, body) = ask();
+    assert_eq!(status, "HTTP/1.1 502 Bad Gateway");
+    assert!(body.contains(r#""code":"upstream_not_passed""#), "{body}");
+    let (status, headers, body) = ask();
+    assert_eq!(
+        (status.as_str(), body.as_str()),
+        ("HTTP/1.1 302 Found", "{}")
+    );
+    assert_eq!(header_of(&headers, "location"), None);
+    assert_eq!(srv.terminate().0, 0);
+    let v = relay::verify(&dst.0).unwrap();
+    assert_eq!(outcomes(&v), ["fault:not_passed", "status:302"]);
+    assert_eq!(
+        v.exchanges[0].not_passed,
+        Some((101, relay::NotPassed::Interim))
+    );
 }
 
 /// Card 4.7 b (finding F-L5 of the live runs): a replay answers a recorded
@@ -891,6 +1203,61 @@ fn nothing_listening_upstream_is_a_recorded_connect_fault() {
     assert_eq!(v.exchanges[0].outcome, Err("connect".to_string()));
 }
 
+/// Second review, finding SP-11a. A record folder that stood open to other
+/// accounts (shared with a group on purpose, or made at the umask) is closed
+/// before the record starts, and the server says so in one line: its
+/// operator learns that the folder is not shared any more and that it could
+/// be read until now. A folder that stood closed, and one the server makes,
+/// are taken without that line.
+#[cfg(unix)]
+#[test]
+fn a_record_folder_that_stood_open_is_closed_and_the_server_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let top = Dir::new("relay-stood-open");
+    let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777;
+    let standing = |name: &str, mode: u32| {
+        let dir = top.file(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        dir
+    };
+    for (dir, said) in [
+        (standing("group", 0o750), true),
+        (standing("closed", 0o700), false),
+        (top.file("new"), false),
+    ] {
+        let mut srv = Server::start(&[
+            "relay",
+            "--listen",
+            "127.0.0.1:0",
+            "--edge-threads",
+            "2",
+            "--upstream-url",
+            "http://127.0.0.1:1",
+            "--upstream-model",
+            "up-model",
+            "--context-window",
+            "4096",
+            "--run-dir",
+            dir.to_str().unwrap(),
+        ]);
+        srv.wait_for("listening on");
+        let line = format!(
+            "om-server: {}: the directory stood open to other accounts; closed now (mode 0700)",
+            dir.display()
+        );
+        let about: Vec<&String> = srv
+            .seen
+            .iter()
+            .filter(|l| l.contains("stood open") || l.contains("closed now"))
+            .collect();
+        let expected: Vec<&String> = if said { vec![&line] } else { Vec::new() };
+        assert_eq!(about, expected, "{}: {:#?}", dir.display(), srv.seen);
+        assert_eq!(mode(&dir), 0o700, "{}", dir.display());
+        assert_eq!(srv.terminate().0, 0);
+    }
+}
+
 #[test]
 fn a_start_the_relay_cannot_honour_is_refused_by_name() {
     let run = Dir::new("relay-refused");
@@ -933,8 +1300,19 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         ),
         (
             with(&["--upstream-url", "http://127.0.0.1:1", "--api-key-env", "OM_RELAY_UNSET_VAR"]),
+            2,
+            "--api-key-env gives it the upstream's key and no token is asked for",
+        ),
+        (
+            with(&[
+                "--upstream-url",
+                "http://127.0.0.1:1",
+                "--unauthenticated-listen",
+                "--api-key-env",
+                "OM_RELAY_UNSET_VAR",
+            ]),
             1,
-            "--api-key-env OM_RELAY_UNSET_VAR: the variable is not set",
+            "--api-key-env: no variable of the name given is set",
         ),
         (
             vec!["relay", "--upstream-url", "http://127.0.0.1:1", "--upstream-model", "m", "--run-dir", dir],
@@ -968,6 +1346,69 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
     );
     assert!(!err.contains(secret) && !out.contains(secret), "{err}");
 
+    // A URL that carries a credential is refused, and not said back.
+    for url in [
+        "https://user:pw-9f3a@host/v1",
+        "https://user:pw-9f3a/v1",
+        "https://user:pw-9f3a:443/v1",
+        "ftp://user:pw-9f3a@host/v1",
+        "https://host/v1?key=pw-9f3a",
+    ] {
+        let mut args = vec!["relay", "--upstream-url", url];
+        args.extend_from_slice(&base);
+        let (code, out, err) = run_env(&args, &[]);
+        assert_eq!(code, Some(2), "{err}");
+        assert!(err.contains("--upstream-url (not shown): "), "{err}");
+        assert!(
+            !err.contains("pw-9f3a") && !out.contains("pw-9f3a"),
+            "{err}"
+        );
+    }
+
+    // A path or a key no request can carry is refused here, not at each
+    // exchange, and before the record is made.
+    for path in ["a b", "\u{e9}", "{a}", "a|b", "a%2", "a%zz", "a\"", "[a]"] {
+        let url = format!("http://127.0.0.1:1/{path}");
+        let mut args = vec!["relay", "--upstream-url", &url];
+        args.extend_from_slice(&base);
+        let (code, _, err) = run_env(&args, &[]);
+        assert_eq!(code, Some(2), "{path}: {err}");
+        assert!(
+            err.contains("the path holds a character a URL cannot"),
+            "{path}: {err}"
+        );
+    }
+    // The control: every character a path can hold.
+    let whole = "/v1/A-z.0_~!$&'()*+,;=:%2F";
+    let url = relay::UpstreamUrl::parse(&format!("http://127.0.0.1:1{whole}")).unwrap();
+    assert_eq!(url.prefix, whole);
+
+    // A URL whose flag was forgotten is not said back either.
+    let mut args = vec!["relay", "https://user:pw-9f3a@host/v1"];
+    args.extend_from_slice(&base);
+    let (code, out, err) = run_env(&args, &[]);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("relay: unknown argument (not shown"), "{err}");
+    assert!(
+        !err.contains("pw-9f3a") && !out.contains("pw-9f3a"),
+        "{err}"
+    );
+    let args = with(&[
+        "--upstream-url",
+        "http://127.0.0.1:1",
+        "--api-key-env",
+        "OM_RELAY_TEST_KEY",
+        "--unauthenticated-listen",
+    ]);
+    let (code, _, err) = run_env(&args, &[("OM_RELAY_TEST_KEY", "pw-9f3a\nx: y")]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("the upstream key: it holds a byte a header cannot carry"),
+        "{err}"
+    );
+    assert!(!err.contains("pw-9f3a"), "{err}");
+    assert_eq!(std::fs::read_dir(&run.0).unwrap().count(), 0);
+
     // An https upstream needs the feature, and the refusal names the build.
     // (A build with the feature starts and listens, so there is nothing to
     // refuse; its transport is the hand-run test at the end of this file.)
@@ -989,14 +1430,10 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         "http://api.example.invalid/v1",
         "--api-key-env",
         "OM_RELAY_TEST_KEY",
+        "--unauthenticated-listen",
     ]);
-    let out = std::process::Command::new(BIN)
-        .args(&args)
-        .env("OM_RELAY_TEST_KEY", KEY)
-        .output()
-        .unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{err}");
+    let (code, _, err) = run_env(&args, &[("OM_RELAY_TEST_KEY", KEY)]);
+    assert_eq!(code, Some(1), "{err}");
     assert!(
         err.contains(
             "a bearer token is not sent over plain http to a host that is not this machine"
@@ -1013,14 +1450,10 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         "http://localhost:9/v1",
         "--api-key-env",
         "OM_RELAY_TEST_KEY",
+        "--unauthenticated-listen",
     ]);
-    let out = std::process::Command::new(BIN)
-        .args(&args)
-        .env("OM_RELAY_TEST_KEY", KEY)
-        .output()
-        .unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{err}");
+    let (code, _, err) = run_env(&args, &[("OM_RELAY_TEST_KEY", KEY)]);
+    assert_eq!(code, Some(1), "{err}");
     assert!(
         err.contains("write this machine as 127.0.0.1")
             && err.contains("localhost included, is resolved and is not trusted"),
@@ -1038,6 +1471,25 @@ fn a_start_the_relay_cannot_honour_is_refused_by_name() {
         err.contains("not empty; a record is written to a new or empty directory"),
         "{err}"
     );
+
+    // HARDEN-1 review, SE-3: a link at the record's name is refused, and
+    // nothing is written where it points.
+    #[cfg(unix)]
+    {
+        let far = Dir::new("relay-link-far");
+        let link = far.0.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&far.0, &link).unwrap();
+        let linked = link.display().to_string();
+        let mut args = with(&["--upstream-url", "http://127.0.0.1:1"]);
+        let at = args.iter().position(|a| *a == "--run-dir").unwrap() + 1;
+        args[at] = &linked;
+        let (code, _, err) = run_cli(&args);
+        assert_eq!(code, 1);
+        assert!(err.contains("the name is a link"), "{err}");
+        assert_eq!(std::fs::read_dir(&far.0).unwrap().count(), 0);
+        std::fs::remove_file(&link).unwrap();
+    }
 }
 
 #[test]
@@ -1311,6 +1763,80 @@ fn a_request_that_leaves_only_the_generation_prompt_is_not_a_rewrite() {
     }
 }
 
+/// The groups of the first hello on this connection, by their registered
+/// numbers (RFC 8446, 4.2.7), in the order offered.
+#[cfg(feature = "upstream-tls")]
+fn groups_of_hello(s: &mut std::net::TcpStream) -> Vec<u16> {
+    let two = |b: &[u8], at: usize| usize::from(u16::from_be_bytes([b[at], b[at + 1]]));
+    // Record headers taken off, until the handshake message is whole.
+    let mut hello = Vec::new();
+    while hello.len() < 4 || hello.len() < 4 + two(&hello, 2) {
+        let mut head = [0u8; 5];
+        s.read_exact(&mut head).unwrap();
+        assert_eq!(head[0], 22, "a handshake record");
+        let mut part = vec![0u8; two(&head, 3)];
+        s.read_exact(&mut part).unwrap();
+        hello.extend_from_slice(&part);
+    }
+    assert_eq!(hello[0], 1, "a client hello");
+    // Type and length, version and random; then three lists to step over.
+    let mut at = 4 + 2 + 32;
+    at += 1 + usize::from(hello[at]);
+    at += 2 + two(&hello, at);
+    at += 1 + usize::from(hello[at]);
+    let end = at + 2 + two(&hello, at);
+    at += 2;
+    while at < end {
+        let (kind, len) = (two(&hello, at), two(&hello, at + 2));
+        at += 4;
+        if kind == 10 {
+            return hello[at + 2..at + len]
+                .chunks(2)
+                .map(|g| u16::from_be_bytes([g[0], g[1]]))
+                .collect();
+        }
+        at += len;
+    }
+    panic!("the hello names no groups");
+}
+
+/// What the relay sends, read off a loopback listener: the pair with a
+/// lattice key stands first (X25519MLKEM768, 0x11ec), so a server that has it
+/// uses it, and the curves follow for one that has not.
+#[cfg(feature = "upstream-tls")]
+#[test]
+fn the_relay_s_tls_hello_offers_the_post_quantum_pair_first() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("https://{}/v1", listener.local_addr().unwrap());
+    let hello = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        groups_of_hello(&mut s)
+    });
+    let run = Dir::new("relay-hello");
+    let args = [
+        "relay",
+        "--listen",
+        "127.0.0.1:0",
+        "--upstream-url",
+        &base,
+        "--upstream-model",
+        "up-model",
+        "--context-window",
+        "4096",
+        "--run-dir",
+        run.0.to_str().unwrap(),
+    ];
+    // Whatever proxy this machine uses is not asked for a loopback address.
+    let mut srv = Server::start_env(&args, &[("NO_PROXY", "127.0.0.1")]);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+    let (status, _, body) = http(addr, "POST", "/v1/chat/completions", r#"{"messages":[]}"#);
+    assert_eq!(status, "HTTP/1.1 502 Bad Gateway", "{body}");
+    assert!(body.contains(r#""code":"upstream_tls""#), "{body}");
+    assert_eq!(hello.join().unwrap(), [0x11ec, 0x0018, 0x001d, 0x0017]);
+    assert_eq!(srv.terminate().0, 0);
+}
+
 /// The TLS transport against a real HTTPS host: the proxy tunnel (when
 /// `HTTPS_PROXY` is set), the platform's trust roots (`SSL_CERT_FILE` is
 /// honoured) and one request read whole. Nothing on a build machine is an
@@ -1360,4 +1886,146 @@ fn the_tls_transport_reads_a_real_https_host() {
     );
     assert_eq!(answer.status, 200);
     assert!(!answer.body.is_empty());
+}
+
+/// `POST /v1/chat/completions` with this `Authorization` value, if any;
+/// status and body.
+fn ask_as(addr: SocketAddr, credential: Option<&str>, body: &str) -> (String, String) {
+    let mut s = std::net::TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    let auth = credential.map_or(String::new(), |c| format!("Authorization: Bearer {c}\r\n"));
+    write!(
+        s,
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\n{auth}Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut raw = String::new();
+    s.read_to_string(&mut raw).unwrap();
+    let (head, body) = raw.split_once("\r\n\r\n").expect("a response");
+    (head[9..12].to_string(), body.to_string())
+}
+
+/// Packet SEC-1. A relay behind a token calls nobody and records no exchange
+/// for a caller without it, and the caller's token stays here: the upstream
+/// is shown the operator's key and never the client's.
+#[test]
+fn auth_on_a_relay_refuses_before_any_upstream_call_and_forwards_no_credential() {
+    const TOKEN: &str = "clients-token-0123456789abcdef0123456789";
+    let upstream = Upstream::start(vec![Reply::Json(200, completion("four", 11, 1))]);
+    let dir = Dir::new("relay-auth");
+    let (run, log) = (dir.file("run"), dir.file("auth.log"));
+    let who = principals_file(&dir.file("who"), &[("operator", "harness", TOKEN)]);
+    let base = upstream.base();
+    let args = |run: &Path, log: &Path, key: &str| -> Vec<String> {
+        [
+            "relay",
+            "--listen",
+            "127.0.0.1:0",
+            "--upstream-url",
+            &base,
+            "--upstream-model",
+            "up-model",
+            "--context-window",
+            "4096",
+            "--run-dir",
+            run.to_str().unwrap(),
+            "--api-key-env",
+            key,
+            "--principals",
+            who.to_str().unwrap(),
+            "--auth-log",
+            log.to_str().unwrap(),
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let env = [("OM_RELAY_TEST_KEY", KEY)];
+    let given = args(&run, &log, "OM_RELAY_TEST_KEY");
+    let given: Vec<&str> = given.iter().map(String::as_str).collect();
+    let mut srv = Server::start_env(&given, &env);
+    let addr = listen_addr(&srv.wait_for("listening on"));
+
+    let ask = r#"{"messages":[{"role":"user","content":"two plus two"}]}"#;
+    // No credential, a wrong one, and the upstream's own key.
+    for credential in [None, Some("nobody"), Some(KEY)] {
+        let (status, body) = ask_as(addr, credential, ask);
+        assert_eq!(status, "401", "{credential:?}: {body}");
+    }
+    assert!(upstream.requests().is_empty(), "an upstream call was made");
+    let (status, body) = ask_as(addr, Some(TOKEN), ask);
+    assert_eq!(status, "200", "{body}");
+    let sent = upstream.requests();
+    assert_eq!(sent.len(), 1);
+    let sent = String::from_utf8_lossy(&sent[0]).to_string();
+    assert!(!sent.contains(TOKEN), "{sent}");
+    let shown: Vec<String> = sent
+        .lines()
+        .map(str::to_ascii_lowercase)
+        .filter(|l| l.starts_with("authorization:"))
+        .collect();
+    assert_eq!(shown, [format!("authorization: bearer {KEY}")]);
+
+    let (code, lines) = srv.terminate();
+    assert_eq!(code, 0, "{lines:#?}");
+    for words in ["relay record: exchanges=1 ", "auth: 4 decisions, head "] {
+        assert!(lines.iter().any(|l| l.contains(words)), "{lines:#?}");
+    }
+    // Neither secret is in any file: the record, the log or its head.
+    let mut files = Vec::new();
+    every_file(&dir.0, &mut files);
+    assert!(files.len() >= 5, "{files:?}");
+    for f in files {
+        let bytes = std::fs::read(&f).unwrap();
+        for secret in [TOKEN, KEY] {
+            let found = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
+            assert!(!found, "{}", f.display());
+        }
+    }
+
+    // The key is a principal's token: that client would hold the key.
+    let (run, log) = (dir.file("run-2"), dir.file("auth-2.log"));
+    let given = args(&run, &log, "OM_RELAY_TEST_KEY");
+    let given: Vec<&str> = given.iter().map(String::as_str).collect();
+    let (got, _, err) = run_env(&given, &[("OM_RELAY_TEST_KEY", TOKEN)]);
+    assert_eq!(got, Some(1), "{err}");
+    let words = "the token of the principal harness is the value of --api-key-env";
+    assert!(err.contains(words) && !err.contains(TOKEN), "{err}");
+    assert!(!run.exists(), "refused before the record was opened");
+}
+
+/// Packet XPORT-1: a body whose length nobody declared is set aside whole
+/// (8 MiB) and, once read, holds what it is. Eight of them would be the whole
+/// budget for as long as the upstream is silent.
+#[test]
+fn a_waiting_exchange_holds_its_body_s_bytes_and_no_more_of_the_budget() {
+    let ask = r#"{"messages":[{"role":"user","content":"nobody answers this"}]}"#;
+    let upstream = Upstream::start(vec![Reply::Stall(Duration::from_secs(20))]);
+    let run = Dir::new("relay-body-budget");
+    let (srv, addr) = live(&upstream, &run.0, &["--timeout-seconds", "30"]);
+    let mut waiting = Vec::new();
+    for _ in 0..9 {
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        write!(
+            client,
+            "POST /v1/chat/completions HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{ask}\r\n0\r\n\r\n",
+            ask.len()
+        )
+        .unwrap();
+        waiting.push(client);
+        // Its body is read before the next one asks for a share.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // An answer now would be the refusal: the upstream has said nothing.
+    for client in &mut waiting {
+        client
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let mut buf = [0u8; 256];
+        if let Ok(n) = client.read(&mut buf) {
+            panic!("answered: {}", String::from_utf8_lossy(&buf[..n]));
+        }
+    }
+    drop(waiting);
+    assert_eq!(srv.terminate().0, 0);
 }

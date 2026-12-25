@@ -20,7 +20,8 @@
 //! A key is read from the environment variable whose *name* a flag gives
 //! ([`Secret::from_env`]). The value is held in a [`Secret`], which has no
 //! `Display`, whose `Debug` prints the variable's name and never the value,
-//! and which only [`crate::http`] reads, to write the one header. Every error
+//! and which only [`crate::http`] reads, to write the one header (the model
+//! edge writes the same header through [`Secret::bearer_header`]). Every error
 //! text this crate builds while a key is in play passes through
 //! [`Secret::scrub`], and no error carries a request's bytes.
 
@@ -263,6 +264,19 @@ impl Secret {
     /// The value, for the one header line [`crate::http`] writes.
     pub(crate) fn value(&self) -> &str {
         &self.value
+    }
+
+    /// The `Authorization` header that carries this key as a bearer token
+    /// (packet HARDEN-1): its name and its value. For the client of the model
+    /// edge (`om-harness-model`), which writes its own request head and
+    /// holds its token in this type so that the harness has one. Besides
+    /// [`crate::http`] this is the only reader of the value; the caller
+    /// writes it into a request head and nowhere else.
+    pub fn bearer_header(&self) -> (String, String) {
+        (
+            "Authorization".to_string(),
+            format!("Bearer {}", self.value),
+        )
     }
 
     /// `text` with every occurrence of the value replaced by [`WITHHELD`].

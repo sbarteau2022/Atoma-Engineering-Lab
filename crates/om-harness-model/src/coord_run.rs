@@ -271,7 +271,17 @@ pub fn resolve(flags: CoordFlags, run: RunFacts<'_>) -> Result<Option<CoordRun>,
 
 impl CoordRun {
     /// The run's spool endpoint; the agent's queues must be empty.
+    ///
+    /// Second review, finding HV2-12: the spool holds what the run proposes
+    /// and what it is answered, and the bus made it with the process's
+    /// umask. It is made or closed here as this account's own directory
+    /// that no other account can enter ([`om_private::keep`]), before
+    /// it is handed to the bus: a link at the name, another account's
+    /// directory and a shared (sticky) one are refused. A dispatcher, its
+    /// children and the arms runner are one account, so the spool they
+    /// share stays theirs.
     pub fn endpoint(&self) -> Result<SpoolEndpoint, String> {
+        om_private::keep(&self.spool).map_err(|why| format!("--coord-spool {why}"))?;
         SpoolEndpoint::open(&self.spool, &self.policy.agent)
             .map_err(|e| format!("--coord-spool {}: {e}", self.spool.display()))
     }
@@ -344,17 +354,27 @@ pub const POLICY_HEADER: &str = "om-loop dispatch coord v1";
 ///        "failing-streak " n LF     failing calls in a row that nudge
 ///        "grace-turns " n LF        turns a nudge may go unheeded before an order
 ///        "envelope none" LF         the spend signal: not built for a dispatch
-///        "answerer rule" LF         the rule answerer (a model answerer is not built here)
+///        "answerer " ("rule" | "seat") LF   the rule, or a person on the seat (a model answerer is not built here)
 ///        "redesign-bound " n LF     the brigade's redesigns past which a proposal is stopped
 ///        "wait-ms " n LF            each child's --coord-wait-ms
 ///        "on-silence " ("own" | "close") LF
 ///        "max-redesigns " n LF      each child's --coord-max-redesigns
 ///        "same-approach " n LF      each child's --coord-same-approach
 ///        "nudges " ("on" | "off") LF
+///        [ "governed " ("on" | "off") LF
+///          [ "seat " ("on" | "off") LF ] ]
 /// ```
 ///
 /// Every line exactly once, in this order; `n` a decimal. No JSON. Every
-/// refusal names the line.
+/// refusal names the line. The last line is optional (absent is off):
+/// `governed on` shows each of the coordinator's nudges to a Shadow
+/// regulator before it is sent (packet GOV-5, ONE_MIND.md §8.4.51); its
+/// verdicts are in `coord/regulator.log` and the chain's `Governed`
+/// entries, and nothing the children see changes. `seat on` (packet
+/// EDGE-4, ONE_MIND.md §3.4.2.1) opens the spool's seat queue
+/// `spool/.seat/in/`, where the edge writes a person's nudges, orders,
+/// answers and cancels; each is a `Seat` entry of the coordinator's chain
+/// before the message it causes. `answerer seat` needs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DispatchCoord {
     pub coordinator: CoordinatorPolicy,
@@ -363,6 +383,8 @@ pub struct DispatchCoord {
     pub max_redesigns: u32,
     pub same_approach: u32,
     pub nudges: bool,
+    /// Packet GOV-5: the coordinator's nudges are governed.
+    pub governed: bool,
 }
 
 /// The spool's directory under a dispatch's output directory.
@@ -426,12 +448,18 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         ));
     }
     let (n, v) = field("answerer")?;
-    if v != "rule" {
-        return Err(fault(
-            n,
-            "the answerer is `rule`: a model answerer needs a model port in the dispatcher, which is not built",
-        ));
-    }
+    let answerer_line = n;
+    let answerer = match v.as_str() {
+        "rule" => AnswererPolicy::Rule,
+        // Packet EDGE-4: a person on the seat answers (needs `seat on`).
+        "seat" => AnswererPolicy::Seat,
+        _ => {
+            return Err(fault(
+                n,
+                "the answerer is `rule` or `seat`: a model answerer needs a model port in the dispatcher, which is not built",
+            ))
+        }
+    };
     let (n, v) = field("redesign-bound")?;
     let redesign_bound: u32 = num(n, "redesign-bound", &v)?;
     let (n, v) = field("wait-ms")?;
@@ -460,8 +488,40 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         "off" => false,
         _ => return Err(fault(n, "nudges is on or off")),
     };
+    let governed = match lines.next() {
+        None => false,
+        Some((_, "governed on")) => true,
+        Some((_, "governed off")) => false,
+        Some((n, line)) => {
+            return Err(fault(
+                n,
+                &format!(
+                    "the line after `nudges` is `governed on` or `governed off`, got {line:?}"
+                ),
+            ))
+        }
+    };
+    // Packet EDGE-4: the seat, after `governed` (which must then be
+    // written out).
+    let seat = match lines.next() {
+        None => false,
+        Some((_, "seat on")) => true,
+        Some((_, "seat off")) => false,
+        Some((n, line)) => {
+            return Err(fault(
+                n,
+                &format!("the line after `governed` is `seat on` or `seat off`, got {line:?}"),
+            ))
+        }
+    };
     if let Some((n, line)) = lines.next() {
-        return Err(fault(n, &format!("a line after `nudges`: {line:?}")));
+        return Err(fault(n, &format!("a line after `seat`: {line:?}")));
+    }
+    if matches!(answerer, AnswererPolicy::Seat) && !seat {
+        return Err(fault(
+            answerer_line,
+            "the answerer is `seat` and the file has no `seat on` line",
+        ));
     }
     let coordinator = CoordinatorPolicy {
         repeat_window,
@@ -469,8 +529,9 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         failing_streak,
         grace_turns,
         envelope: None,
-        answerer: AnswererPolicy::Rule,
+        answerer,
         redesign_bound,
+        seat,
     };
     coordinator
         .check()
@@ -482,6 +543,7 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         max_redesigns,
         same_approach,
         nudges,
+        governed,
     })
 }
 
@@ -648,5 +710,46 @@ mod tests {
         assert!(g.take("--coord-agent", Some("a".into())).unwrap());
         assert!(g.take("--coord-agent", Some("b".into())).is_err());
         assert!(!g.take("--model", Some("m".into())).unwrap());
+    }
+
+    /// Second review, finding HV2-12: the spool a run is given is closed to
+    /// other accounts before the bus opens it, whether it stood open or is
+    /// made here, and a link at its name is refused and not followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_s_spool_is_closed_to_other_accounts_before_it_is_opened() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("om-coord-spool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mode = |d: &Path| std::fs::metadata(d).unwrap().permissions().mode() & 0o7777;
+        let run_on = |spool: &Path| {
+            let flags = CoordFlags {
+                agent: Some("a".to_string()),
+                spool: Some(spool.to_path_buf()),
+                wait_ms: Some("0".to_string()),
+                ..CoordFlags::default()
+            };
+            resolve(flags, facts(true)).unwrap().unwrap()
+        };
+        // A spool that stood open to others, and one that did not stand.
+        let stood = root.join("stood");
+        std::fs::create_dir(&stood).unwrap();
+        std::fs::set_permissions(&stood, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for spool in [stood, root.join("made")] {
+            run_on(&spool).endpoint().unwrap();
+            assert_eq!(mode(&spool), 0o700, "{}", spool.display());
+        }
+        // A link at the name: refused, and nothing is made where it points.
+        let (target, link) = (root.join("target"), root.join("link"));
+        std::fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let why = run_on(&link).endpoint().map(|_| ()).unwrap_err();
+        assert!(
+            why.starts_with("--coord-spool ") && why.contains("the name is a link"),
+            "{why}"
+        );
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

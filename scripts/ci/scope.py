@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Name the crates a pull request's CI run tests: those it touches and their direct dependents.
 
-    scope.py --base <commit>    scope of the diff <commit>..HEAD
-    scope.py --full             every crate (the nightly run, and runs by hand)
+    scope.py --base <commit>             scope of the diff <commit>..HEAD
+    scope.py --base <commit> --tested    the same, when a green run has tested this very change (tested.py): of its
+                                         jobs, those alone whose saved cache the change makes useless
+    scope.py --full                      every crate (the nightly run, and runs by hand)
 
 Prints the scope and, when GITHUB_OUTPUT is set, writes it there:
   crates    JSON list of the crates to test
@@ -12,6 +14,8 @@ Prints the scope and, when GITHUB_OUTPUT is set, writes it there:
   native_suites  true when something the C++ engine's own suites read changed (NATIVE_INPUTS below)
   mlx_packages, mlx_features  the scoped crates that have an `mlx` feature, as `-p` arguments and a feature list
   spec_s1_mutants  true when a file the mutants of the SPEC-S1 reader are made from changed (MUTANT_INPUTS below)
+  jobs      JSON list of the jobs of gate.yml that run (JOBS below); each job's `if` looks itself up here
+  whole     JSON list of the jobs whose own steps changed: their steps run whatever the crates in scope
   full      true when nothing was left out
 
 Owner's rules: tests are scoped to the implementation (2026-12-19), and the suite runs end to end over night, or
@@ -51,6 +55,19 @@ the reader's test, so the three files named in MUTANT_INPUTS are all the step re
 of ONE_MIND.md that the test quotes, whose bytes om-freeze holds in every run. The reader's test itself still runs
 in every run; the mutants run when one of the three files changed, and in every full run.
 
+The workflow (2026-12-24, ONE_MIND §3.3.1 Result 11): an edit of gate.yml used to select everything, and that was 52%
+of the minutes of 32 hours of runs, most of it for one step added to the gate job. Now gate.yml is read at both
+ends, job by job and step by step. A job whose text changed runs, with every step it has, as do the jobs it needs
+and the jobs that need it; a job whose text did not change runs for the crates in scope, as before. A step can only
+be moved by what comes before it, and two jobs are read that closely. In the gate job the tests of every crate run
+when that step or anything above it changed, and the other steps with a condition run when one of them stands at the
+first change or below it. In the scope job what stands below the step that runs this file (the crate map) moves no
+other job. A file under scripts/ci/ counts as a change of the steps that name it or a script there that names it, its
+own test included: the tests are the gate job's last step, so a script no other step runs costs nothing. What reaches every
+job still selects everything: the lines above `jobs:`, the scope job down to that step, a script no step names or that
+a script elsewhere names, a job that has no rule, a layout this file cannot read. A file of bindings/ (types written out by a crate's test)
+touches the crates that read it; it too used to select everything.
+
 Provenance: written in this repository (2026-12-22).
 """
 import argparse, json, os, pathlib, re, subprocess, sys, tomllib
@@ -69,6 +86,22 @@ MLX_PIN = ("crates/om-server/src/mlx.rs", "pub const PROVEN_MLX_VERSION")
 # What scripts/bench/tests/spec_s1_reader_mutants.sh reads: the reader it edits, the test that judges each edit, itself.
 MUTANT_INPUTS = ("scripts/bench/spec_s1_read.py", "scripts/bench/tests/test_spec_s1_read.sh",
                  "scripts/bench/tests/spec_s1_reader_mutants.sh")
+WORKFLOW = ".github/workflows/gate.yml"
+SCOPE_JOB, SCOPE_STEP = "scope", "        id: scope"  # the job and the step that run this file
+GATE_TESTS = "cargo test $PACKAGES"  # the gate job's step that tests the crates in scope
+CACHE_STEP = "Swatinem/rust-cache@"
+# When each job of the workflow runs: s is what scope() found. A job whose own text changed runs besides.
+JOBS = {
+    "gate": lambda s: True,
+    "native": lambda s: s["native_suites"],
+    "memory": lambda s: s["crates"] & {"om-memory"} or s["touched"] & {"om-harness-model"},
+    "system": lambda s: s["touched"] & {"om-server", "om-harness-model", "om-seal", "om-sched", "om-drive"},
+    "mind": lambda s: s["crates"] & {"om-mind", "om-hosted"} or s["touched"] & {"om-harness-model"},
+    "code-c-family": lambda s: s["crates"] & {"om-code"} or s["touched"] & {"om-harness-model"},
+    "mlx-cpu": lambda s: s["native"] or s["crates"] & set(MLX),
+    "metal-text": lambda s: s["native"],
+    "metal-compile": lambda s: s["native"],
+}
 
 
 def git(root, *args):
@@ -242,10 +275,181 @@ def package_of(root, path):
         return None
 
 
+def show(root, rev, path):
+    """A file at a commit; None when it is not there."""
+    r = subprocess.run(["git", "-C", str(root), "show", f"{rev}:{path}"], capture_output=True)
+    return r.stdout.decode(errors="surrogateescape") if r.returncode == 0 else None
+
+
+def workflow_jobs(text):
+    """{job: [its lines above `steps:`, its first step, its second, ...]} of the workflow, under "" the lines above
+    `jobs:`. None when the text is not laid out as gate.yml is: `jobs:` last, a job at two spaces, its keys at four
+    with `steps:` last, a step at six. Comment lines up to six spaces in are left out: no script of a step stands
+    there."""
+    out, job, steps, started = {"": [[]]}, "", False, False
+    for line in (text or "").split("\n"):
+        body = line.lstrip(" ")
+        depth = len(line) - len(body)
+        if body.startswith("#") and depth <= 6:
+            continue
+        if not started:
+            started = line == "jobs:"
+        elif body and depth < 4:
+            name = re.fullmatch(r"  ([A-Za-z0-9_-]+):", line)
+            if not name or name[1] in out:
+                return None
+            job, steps = name[1], False
+            out[job] = [[]]
+            continue
+        elif body and not job:
+            return None
+        elif line == "    steps:" and not steps:
+            steps = True
+            continue
+        elif body and steps:
+            if line.startswith("      - "):
+                out[job].append([])
+            elif depth < 8 or len(out[job]) == 1:
+                return None
+        out[job][-1].append(line)
+    if len(out) == 1:
+        return None
+    return {name: ["\n".join(part).rstrip() for part in parts] for name, parts in out.items()}
+
+
+def place(parts, text):
+    """Where the first part that holds this text stands; None when none does."""
+    return next((n for n, part in enumerate(parts) if text in part), None)
+
+
+def with_users(root, script):
+    """A file under scripts/ci/ and the scripts there that name it, its test among them, and theirs; None when a script
+    elsewhere names one."""
+    found, todo = set(), [script]
+    while todo:
+        path = todo.pop()
+        if path in found:
+            continue
+        found.add(path)
+        r = subprocess.run(["git", "-C", str(root), "grep", "--no-color", "-lzF", "-e", path.split("/")[-1], "--",
+                            "scripts", "native"], capture_output=True)
+        if r.returncode not in (0, 1):
+            sys.exit(f"scope.py: git grep failed: {r.stderr.decode(errors='replace')}")
+        users = set(r.stdout.decode(errors="surrogateescape").split("\0")) - {""}
+        if any(not user.startswith("scripts/ci/") for user in users):
+            return None
+        todo.extend(users)
+    return found
+
+
+def changed_jobs(root, base, scripts):
+    """{job: the place of its first changed part} between `base` and HEAD: 0 is what stands above the job's steps, 1 its
+    first step. `scripts` are the changed files under scripts/ci/. A job tied to a changed one by `needs`, either way,
+    changes from its start: it takes or gives an artifact. The lines above `jobs:` are here under "", a job that has no
+    rule in JOBS. None means the change can reach every job."""
+    old, new = (workflow_jobs(show(root, rev, WORKFLOW)) for rev in (base, "HEAD"))
+    if old is None or new is None:
+        return None
+    was, now = (jobs.get(SCOPE_JOB, []) for jobs in (old, new))
+    decided = place(now, SCOPE_STEP)
+    if decided is None or was[:decided + 1] != now[:decided + 1]:
+        return None
+    first = {}
+    for job, parts in new.items():
+        was = old.get(job, [])
+        if parts != was and job != SCOPE_JOB:
+            first[job] = next((n for n, pair in enumerate(zip(parts, was)) if pair[0] != pair[1]), min(len(parts), len(was)))
+    for script in scripts:
+        group = with_users(root, script)
+        if group is None:
+            return None
+        places = [(job, place(parts, path)) for job, parts in new.items() for path in group]
+        named = [(job, n) for job, n in places if n is not None]
+        if not named or any(job == SCOPE_JOB and n <= decided for job, n in named):
+            return None
+        for job, n in named:
+            if job != SCOPE_JOB:
+                first[job] = min(n, first.get(job, n))
+    needs = {job: set(re.findall(r"[A-Za-z0-9_-]+", "".join(re.findall(r"^    needs:(.*(?:\n      .*)*)", parts[0], re.M))))
+             - {SCOPE_JOB} for job, parts in new.items()}
+    todo = list(first)
+    while todo:
+        job = todo.pop()
+        for other in new.keys() - first.keys():
+            if other in needs[job] or job in needs[other]:
+                first[other] = 0
+                todo.append(other)
+    return first
+
+
+def gate_parts(root, first):
+    """What a change of the gate job from its part `first` on can move: (the tests of every crate, a step with a
+    condition of the scope's)."""
+    parts = workflow_jobs(show(root, "HEAD", WORKFLOW))["gate"]
+    tests = place(parts, GATE_TESTS)
+    return tests is None or first <= tests, any("needs.scope." in part for part in parts[max(first, 1):])
+
+
+def built_outside(root, rev):
+    """What the jobs' caches hold is made from this: the packages of the lock that come from elsewhere, every way a
+    manifest of the workspace asks for a package or a feature, the patched packages, the compiler's settings. Not in
+    it: that one crate of the workspace now depends on another. No cache holds a crate of the workspace. What it brings
+    from crates.io can be new to a job, which then builds that until main next saves its cache: minutes, not a check."""
+    lock = lock_packages(show(root, rev, "Cargo.lock") or "")
+    if lock is None:
+        return None
+    text = lambda value: json.dumps(value, sort_keys=True, default=repr)
+    found = {text(e) for entries in lock["packages"].values() for e in entries if "source" in e}
+    names = git(root, "ls-tree", "-r", "--name-only", "-z", rev, "--", "Cargo.toml", "crates").split("\0")
+    for path in [n for n in names if re.fullmatch(r"(crates/[^/]+/)?Cargo\.toml", n)]:
+        try:
+            data = tomllib.loads(show(root, rev, path))
+        except tomllib.TOMLDecodeError:
+            return None
+        shared, local = data.pop("workspace", {}), set()
+        for table in [data, shared, *data.get("target", {}).values()]:
+            for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+                for key, spec in table.get(kind, {}).items():
+                    if isinstance(spec, dict) and spec.get("path", "").startswith("../om-"):  # a crate of the workspace
+                        local.add(f"dep:{key}")
+                        spec = {k: v for k, v in spec.items() if k not in ("path", "optional")}
+                    if spec:
+                        found.add(text([key, spec]))
+        asked = {key: [v for v in value if v not in local] for key, value in data.get("features", {}).items()}
+        found |= {text([key, value]) for key, value in asked.items() if value}
+        found |= {text([key, data[key]]) for key in ("profile", "patch") if key in data}
+    trees = git(root, "ls-tree", rev, "--", "third_party", ".cargo", "rust-toolchain", "rust-toolchain.toml")
+    return found | {trees}
+
+
+def caches_to_renew(root, base):
+    """Jobs whose cache on main is of little use after this change, so main's own run makes the next one. A job's key
+    is made of its `env`, its runner and the steps down to the cache's; the patched packages and the compiler's settings
+    are in built_outside(). To be wrong here costs minutes (the next runs build more, until the nightly run
+    saves), never a check."""
+    old, new = (workflow_jobs(show(root, rev, WORKFLOW)) for rev in (base, "HEAD"))
+    if new is None:
+        return set(JOBS)
+
+    def key(jobs, job):
+        parts = (jobs or {}).get(job)
+        at = place(parts or [], CACHE_STEP)
+        if at is None:
+            return None
+        env = re.findall(r"^env:(?:\n .*)*", jobs[""][0], re.M)
+        return env, re.findall(r"^    (?:env|runs-on):.*(?:\n      .*)*", parts[0], re.M), parts[1:at + 1]
+    cached = {job for job in new if key(new, job)}
+    before = built_outside(root, base)
+    if before is None or before != built_outside(root, "HEAD"):
+        return cached
+    return {job for job in cached if key(old, job) != key(new, job)}
+
+
 def scope(root, changed, base=None):
     crates = workspace(root)
     touched, read, patched, native, suites, lock, manifest, why = set(), set(), set(), False, False, False, False, None
     mutants = any(path in MUTANT_INPUTS for path in changed)
+    scripts, edited = [], {}
     for path in changed:
         owner = next((c for c, (where, _) in crates.items() if path.startswith(where)), None)
         suites |= path.startswith("native/") or path in NATIVE_INPUTS
@@ -262,17 +466,23 @@ def scope(root, changed, base=None):
         elif path == "Cargo.toml":
             manifest = True
             read |= readers(root, crates, path)
-        elif path.startswith("scripts/ci/"):
-            why = why or path
+        elif path == WORKFLOW or path.startswith("scripts/ci/"):
+            scripts += [path] if path != WORKFLOW else []
+            read |= readers(root, crates, path)
+            edited = None
         elif path.startswith("third_party/") and path.count("/") > 1:
             package = package_of(root, path)
             patched |= {package}
             why = why or (path if package is None else None)
+        elif path.startswith("bindings/"):
+            users = readers(root, crates, path)
+            touched |= users
+            why = why or (None if users else path)
         elif DOCS.match(path):
             native |= path.startswith(PARITY)
             if not LIVING.match(path):
                 read |= readers(root, crates, path)
-        else:  # the workflows, a deleted crate, anything new
+        else:  # another workflow, a deleted crate, anything new
             why = why or path
     if manifest and not why:
         added = manifest_added(root, base, crates) if base is not None else None
@@ -286,16 +496,31 @@ def scope(root, changed, base=None):
             why = "Cargo.lock"
         else:
             touched |= locked
+    if edited is None and not why:
+        edited = changed_jobs(root, base, scripts) if base is not None else None
+        if edited is None or edited.keys() - JOBS.keys():
+            why = scripts[0] if scripts else WORKFLOW
     if why:
         return everything(root) | {"why": why}
     dependents = {c for c, (_, deps) in crates.items() if deps & touched}
-    return {"crates": sorted(touched | read | dependents), "touched": sorted(touched), "native": native,
-            "native_suites": suites, "mutants": mutants, "full": False, "why": f"{len(changed)} files"}
+    found = {"crates": touched | read | dependents, "touched": touched, "native": native, "native_suites": suites}
+    jobs = [job for job, runs in JOBS.items() if runs(found) or job in edited]
+    whole = edited.keys() - {"gate"}
+    tests, steps = gate_parts(root, edited["gate"]) if "gate" in edited else (False, False)
+    if steps:
+        whole |= {"gate"}
+    tested = crates.keys() if tests else found["crates"]
+    mlx = MLX if "mlx-cpu" in whole else found["crates"]
+    about = f"{len(changed)} files" + (f"; changed jobs: {', '.join(sorted(edited))}" if edited else "")
+    return {"crates": sorted(found["crates"]), "touched": sorted(touched), "packages": sorted(tested), "native": native,
+            "native_suites": suites, "mlx": [c for c in MLX if c in mlx], "mutants": mutants, "jobs": jobs,
+            "whole": sorted(whole), "full": False, "why": about}
 
 
 def everything(root):
     names = sorted(workspace(root))
-    return {"crates": names, "touched": names, "native": True, "native_suites": True, "mutants": True, "full": True,
+    return {"crates": names, "touched": names, "packages": names, "native": True, "native_suites": True,
+            "mlx": [c for c in MLX if c in names], "mutants": True, "jobs": list(JOBS), "whole": [], "full": True,
             "why": "asked"}
 
 
@@ -304,23 +529,31 @@ def main():
     which = ap.add_mutually_exclusive_group(required=True)
     which.add_argument("--base")
     which.add_argument("--full", action="store_true")
+    ap.add_argument("--tested", action="store_true")
     ap.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[2])
     args = ap.parse_args()
+    if args.full and args.tested:
+        ap.error("--tested goes with --base")
     if args.full:
         s = everything(args.root)
     else:
         diff = git(args.root, "diff", "--name-only", "--no-renames", "-z", args.base, "HEAD")
         s = scope(args.root, [p for p in diff.split("\0") if p], args.base)
-    mlx = [c for c in MLX if c in s["crates"]]
+    if args.tested:
+        renew = caches_to_renew(args.root, args.base)
+        s["jobs"] = [job for job in s["jobs"] if job in renew]
+        s["why"] += "; tested before, so only the jobs whose cache is to be made again"
     out = {
         "crates": json.dumps(s["crates"]),
         "touched": json.dumps(s["touched"]),
-        "packages": " ".join(f"-p {c}" for c in s["crates"]),
+        "packages": " ".join(f"-p {c}" for c in s["packages"]),
         "native": str(s["native"]).lower(),
         "native_suites": str(s["native_suites"]).lower(),
-        "mlx_packages": " ".join(f"-p {c}" for c in mlx),
-        "mlx_features": ",".join(f"{c}/mlx" for c in mlx),
+        "mlx_packages": " ".join(f"-p {c}" for c in s["mlx"]),
+        "mlx_features": ",".join(f"{c}/mlx" for c in s["mlx"]),
         "spec_s1_mutants": str(s["mutants"]).lower(),
+        "jobs": json.dumps(s["jobs"]),
+        "whole": json.dumps(s["whole"]),
         "full": str(s["full"]).lower(),
     }
     print(f"scope: {'everything' if s['full'] else 'scoped'} ({s['why']})")

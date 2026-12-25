@@ -67,7 +67,7 @@ pub fn read_cursor(path: &Path) -> Result<BTreeSet<Digest32>, OmError> {
     for (n, line) in text.lines().enumerate() {
         let d = parse_hex(line).ok_or_else(|| {
             refuse(
-                "a cursor line is not a run id (64 hex)",
+                "a cursor line is not a run id (64 lowercase hex)",
                 format!("path={}, line={}", path.display(), n + 1),
             )
         })?;

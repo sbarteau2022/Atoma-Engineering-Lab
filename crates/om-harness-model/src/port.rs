@@ -23,6 +23,22 @@
 //! for in the entry and in its `meta` object. Finding none leaves the window
 //! unreported and the run refuses to open, saying so.
 //!
+//! # The token (packet HARDEN-1)
+//!
+//! A bearer token is held in [`om_hosted::endpoint::Secret`], the one key
+//! type of the harness: it has no `Display` and its `Debug` prints the name
+//! of the variable it was read from, never the value, so no `{:?}` of a
+//! [`HttpConfig`] or of a port can print it. This client has no TLS, so a
+//! request that carries a token is in the clear. [`HttpModelPort::connect`]
+//! therefore refuses a configuration with a token whose host is not written
+//! as a loopback address (`127.0.0.0/8` or `[::1]`), before anything is
+//! sent, the `/v1/models` probe included. A name is not taken, `localhost`
+//! included: it is resolved again at every request, and a hosts file or a
+//! resolver can point it at another machine (the rule `om-server relay`
+//! holds its own upstream to, review N-135-1). To reach an endpoint on
+//! another machine with a key, run `om-server relay` on this one: it holds
+//! the key and forwards over https.
+//!
 //! # Identity
 //!
 //! SHA-256 over the scheme text `om-harness-model-http-v1`, the base URL, the
@@ -45,6 +61,7 @@ use crate::http::{self, HttpError, Url};
 use crate::wire;
 use om_harness::ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
 use om_harness::{sha256, ModelError, ModelPort};
+use om_hosted::endpoint::{is_loopback_literal, Secret};
 use om_ir::digest::Digest32;
 use om_ir::lane::Lane;
 use om_json as json;
@@ -57,6 +74,37 @@ pub const HTTP_MODEL_SCHEME: &str = "om-harness-model-http-v1";
 /// crates/om-server/src/http.rs): a decimal `u64`. A value that does not read
 /// as one is treated as absent; the exchange still keeps the bytes.
 pub const REQUEST_ID_HEADER: &str = "x-om-request-id";
+
+/// Set by om-server beside [`REQUEST_ID_HEADER`] on a reply whose request the
+/// driver admitted (packet SEAL, crates/om-server/src/edge_log.rs): the
+/// driver's ticket, a decimal `u64`, which is the run record's request id.
+pub const TICKET_HEADER: &str = "x-om-ticket";
+
+/// The id of the server's run record that holds the ticket: 64 lowercase hex
+/// digits. Read only together with [`TICKET_HEADER`].
+pub const RECORD_HEADER: &str = "x-om-record";
+
+/// The record and ticket a reply names, when it names both well-formed; one
+/// without the other, or either malformed, is treated as absent (the
+/// exchange keeps the bytes, and a sealed run records the absence).
+pub fn served_at_of(record: Option<&str>, ticket: Option<&str>) -> Option<(Digest32, u64)> {
+    let ticket = ticket?.trim().parse::<u64>().ok()?;
+    let hex = record?.trim().as_bytes();
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (k, pair) in hex.chunks(2).enumerate() {
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        };
+        out[k] = digit(pair[0])? << 4 | digit(pair[1])?;
+    }
+    let record = Digest32(out);
+    (record != Digest32::ZERO).then_some((record, ticket))
+}
 
 /// The most bytes of reply body the port reads.
 pub const MAX_REPLY_BODY: usize = 48 << 20;
@@ -71,14 +119,15 @@ pub enum WindowSource {
 }
 
 /// How to reach the endpoint.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct HttpConfig {
     /// `http://host[:port]` of the server; the paths `/v1/chat/completions`
     /// and `/v1/models` are appended. A trailing slash is dropped.
     pub base: String,
     pub model: String,
-    /// Sent as `Authorization: Bearer <token>` when set.
-    pub bearer: Option<String>,
+    /// Sent as `Authorization: Bearer <token>` when set, and then only to a
+    /// host written as a loopback address (the module docs say why).
+    pub bearer: Option<Secret>,
     /// The window to use instead of asking the endpoint.
     pub context_window: Option<u32>,
     /// Wall budget of the `/v1/models` probe.
@@ -133,7 +182,7 @@ pub enum ExchangeOutcome {
 pub struct HttpModelPort {
     chat: Url,
     model: String,
-    bearer: Option<String>,
+    bearer: Option<Secret>,
     window: Option<u32>,
     window_source: Option<WindowSource>,
     /// The identity's bytes without the lane, so that a lane set after
@@ -145,6 +194,9 @@ pub struct HttpModelPort {
     /// The `x-om-request-id` of the last response, when it carried one that
     /// reads as a decimal `u64`.
     served: Option<u64>,
+    /// [`RECORD_HEADER`] and [`TICKET_HEADER`] of the last response
+    /// ([`served_at_of`]).
+    served_at: Option<(Digest32, u64)>,
     /// [`HttpConfig::reasoning`].
     reasoning: bool,
     /// [`HttpConfig::typed_calls`].
@@ -299,28 +351,56 @@ pub fn window_from_models(body: &[u8], model: &str) -> Result<u32, NoWindow> {
         })
 }
 
+impl HttpConfig {
+    /// The endpoint's base URL, when the configuration may be used: the
+    /// model has a name, the URL is `http://host:port` with no path, and a
+    /// token is given only for this machine. Nothing is sent, so a caller
+    /// can refuse a configuration before it writes anything (second review,
+    /// finding HV2-6: `om-loop` asks before it makes the run's folder);
+    /// [`HttpModelPort::connect`] asks again.
+    pub fn checked_base(&self) -> Result<Url, ModelError> {
+        if self.model.is_empty() {
+            return Err(ModelError::new(
+                ModelFailureKind::Unrenderable,
+                "the model name is empty",
+            ));
+        }
+        let base = Url::parse(&self.base).map_err(map_http)?;
+        if base.path != "/" {
+            return Err(ModelError::new(
+                ModelFailureKind::Unrenderable,
+                format!(
+                    "the base URL has a path, give only http://host:port (base={})",
+                    self.base
+                ),
+            ));
+        }
+        // Packet HARDEN-1. A token is never sent in the clear to another
+        // machine, and this client has no TLS. Checked before the probe.
+        if self.bearer.is_some() && !is_loopback_literal(&base.host) {
+            return Err(ModelError::new(
+                ModelFailureKind::Unrenderable,
+                format!(
+                    "{}: a bearer token is not sent over plain http to a host that is not this \
+                     machine, and this client has no TLS; point --endpoint at an om-server relay \
+                     on 127.0.0.1 (it holds the key and forwards over https), or write this \
+                     machine as 127.0.0.1 or [::1] (a name, localhost included, is resolved at \
+                     every request and is not trusted)",
+                    self.base
+                ),
+            ));
+        }
+        Ok(base)
+    }
+}
+
 impl HttpModelPort {
     /// Checks the configuration, finds the context window (stated, or asked
     /// of the endpoint) and derives the identity. A probe that fails is not
     /// an error: the window is then unreported and the loop will refuse to
     /// open; the reason is in the returned note.
     pub fn connect(config: HttpConfig) -> Result<(HttpModelPort, String), ModelError> {
-        if config.model.is_empty() {
-            return Err(ModelError::new(
-                ModelFailureKind::Unrenderable,
-                "the model name is empty",
-            ));
-        }
-        let base = Url::parse(&config.base).map_err(map_http)?;
-        if base.path != "/" {
-            return Err(ModelError::new(
-                ModelFailureKind::Unrenderable,
-                format!(
-                    "the base URL has a path, give only http://host:port (base={})",
-                    config.base
-                ),
-            ));
-        }
+        let base = config.checked_base()?;
         let chat = base.with_path("/v1/chat/completions");
         let headers = bearer_headers(&config.bearer);
         let (window, window_source, note) = match config.context_window {
@@ -394,6 +474,7 @@ impl HttpModelPort {
             lane: config.lane,
             exchanges: Vec::new(),
             served: None,
+            served_at: None,
             reasoning: config.reasoning,
             typed_calls: config.typed_calls,
         };
@@ -423,10 +504,10 @@ impl HttpModelPort {
     }
 }
 
-fn bearer_headers(bearer: &Option<String>) -> Vec<(String, String)> {
+fn bearer_headers(bearer: &Option<Secret>) -> Vec<(String, String)> {
     bearer
         .as_ref()
-        .map(|t| vec![("Authorization".to_string(), format!("Bearer {t}"))])
+        .map(|t| vec![t.bearer_header()])
         .unwrap_or_default()
 }
 
@@ -443,12 +524,17 @@ impl ModelPort for HttpModelPort {
         self.served
     }
 
+    fn served_at(&self) -> Option<(Digest32, u64)> {
+        self.served_at
+    }
+
     fn complete(
         &mut self,
         request: &ModelRequest,
         wall_millis: u64,
     ) -> Result<ModelReply, ModelError> {
         self.served = None;
+        self.served_at = None;
         let body = wire::render_request(&self.model, request, self.lane.as_ref())?;
         let headers = bearer_headers(&self.bearer);
         let answer = http::post(
@@ -472,6 +558,10 @@ impl ModelPort for HttpModelPort {
         self.served = response
             .header(REQUEST_ID_HEADER)
             .and_then(|v| v.trim().parse::<u64>().ok());
+        self.served_at = served_at_of(
+            response.header(RECORD_HEADER),
+            response.header(TICKET_HEADER),
+        );
         self.exchanges.push(Exchange {
             request: body,
             outcome: ExchangeOutcome::Response {

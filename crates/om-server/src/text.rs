@@ -17,10 +17,11 @@
 //! - every body field this module does not read is refused by serde (400), and
 //!   what the chat template does not carry is refused by name by the renderer
 //!   (422, `feature=` in the message). The fields read are `prompt` (one
-//!   string) or `messages`, `max_tokens`, `stream`, `model`, `temperature`,
-//!   `top_p`, `seed` and `n`, plus what the chat renderer reads. Fields that
-//!   ordinary OpenAI clients send and this server refuses include
-//!   `stream_options`, `max_completion_tokens`, `stop`, `user`,
+//!   string) or `messages`, `max_tokens`, `stream`, `stream_options` (with
+//!   `include_usage` and nothing else, and only beside `"stream": true`),
+//!   `model`, `temperature`, `top_p`, `seed` and `n`, plus what the chat
+//!   renderer reads. Fields that ordinary OpenAI clients send and this server
+//!   refuses include `max_completion_tokens`, `stop`, `user`,
 //!   `frequency_penalty`, `presence_penalty`, `logprobs` and
 //!   `response_format`; so is a `prompt` given as an array and a `stream` of
 //!   `null`;
@@ -35,9 +36,9 @@
 //!   random part and no tail to cut;
 //! - tools are read since packet A-1: `tools`, an assistant message's
 //!   `tool_calls` and a tool message's `tool_call_id` (`tools.rs` states the
-//!   rules). A stream with tools is refused by name (422,
-//!   `feature=stream_tools`): calls are read from a whole reply. `tool_choice`
-//!   is not read, so it is refused like every other unread field;
+//!   rules), in a stream too ([`crate::reply`] says when a call is sent).
+//!   `tool_choice` is not read, so it is refused like every other unread
+//!   field;
 //! - `model`, when given, must be the name the server serves (the final
 //!   component of `--tokenizer-dir`), or the request is invalid (400).
 //!
@@ -89,6 +90,69 @@ pub struct Prepared {
     /// The tools the body offered: the reply is read for calls when there are
     /// any.
     pub(crate) tools: Vec<Offered>,
+    /// `stream_options.include_usage`: the counts ride on a chunk of their
+    /// own.
+    pub(crate) usage_chunk: bool,
+}
+
+/// `stream_options`, which only a body that asks for a stream may carry.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamOptions {
+    #[serde(default)]
+    include_usage: bool,
+}
+
+fn usage_chunk(stream: bool, options: Option<StreamOptions>) -> Result<bool, OmError> {
+    match options {
+        Some(_) if !stream => Err(OmError::Invalid(
+            "stream_options is given and stream is not true".into(),
+        )),
+        Some(o) => Ok(o.include_usage),
+        None => Ok(false),
+    }
+}
+
+/// Packet SYS-1. A recorded exchange in token space ([`TextEdge::forced_reply`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForcedReply {
+    pub prompt: Vec<TokenId>,
+    pub spans: Vec<om_ir::text::Span>,
+    pub reply: Vec<TokenId>,
+}
+
+/// The assistant message of a recorded reply as a request carries it: its
+/// role, content, reasoning and calls, and nothing else the upstream added.
+fn assistant_turn(m: &Value) -> Result<Value, OmError> {
+    let o = m
+        .as_object()
+        .ok_or_else(|| OmError::Invalid("the recorded reply message is not an object".into()))?;
+    let mut out = serde_json::Map::new();
+    out.insert("role".into(), Value::String("assistant".into()));
+    out.insert(
+        "content".into(),
+        o.get("content").cloned().unwrap_or(Value::Null),
+    );
+    if let Some(r) = o.get("reasoning_content").filter(|r| r.is_string()) {
+        out.insert("reasoning_content".into(), r.clone());
+    }
+    if let Some(calls) = o.get("tool_calls").and_then(Value::as_array) {
+        let mut kept = Vec::with_capacity(calls.len());
+        for c in calls {
+            let mut call = serde_json::Map::new();
+            for k in ["id", "type", "function"] {
+                if let Some(v) = c.get(k) {
+                    call.insert(k.into(), v.clone());
+                }
+            }
+            if let Some(Value::Object(f)) = call.get_mut("function") {
+                f.retain(|k, _| k == "name" || k == "arguments");
+            }
+            kept.push(Value::Object(call));
+        }
+        out.insert("tool_calls".into(), Value::Array(kept));
+    }
+    Ok(Value::Object(out))
 }
 
 /// Which of the two routes a body came in on.
@@ -159,17 +223,19 @@ impl TextEdge {
         max_prompt_tokens: usize,
         max_new_tokens: u32,
     ) -> Result<Prepared, OmError> {
-        let (ids, spans, max_tokens, stream, model, tools, lane) = match route {
+        let (ids, spans, max_tokens, stream, usage_chunk, model, tools, lane) = match route {
             TextRoute::Completions => {
                 let b: CompletionBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let lane = lane_of(b.lane)?;
+                let usage = usage_chunk(b.stream, b.stream_options)?;
                 let run = self.program.render_plain(b.prompt.as_bytes(), b"")?;
                 (
                     run.ids,
                     run.spans,
                     b.max_tokens,
                     b.stream,
+                    usage,
                     b.model,
                     Vec::new(),
                     lane,
@@ -179,6 +245,7 @@ impl TextEdge {
                 let mut b: ChatBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let lane = lane_of(b.lane.take())?;
+                let usage = usage_chunk(b.stream, b.stream_options.take())?;
                 let (request, tools) = b.to_request()?;
                 let run = self.program.render_chat(&self.template, &request, b"")?;
                 (
@@ -186,18 +253,13 @@ impl TextEdge {
                     run.spans,
                     b.max_tokens,
                     b.stream,
+                    usage,
                     b.model,
                     tools,
                     lane,
                 )
             }
         };
-        if stream && !tools.is_empty() {
-            return Err(OmError::Refused(format!(
-                "text routes: tool calls are read from a whole reply, not from a stream (feature=stream_tools, tools={})",
-                tools.len()
-            )));
-        }
         if ids.is_empty() {
             return Err(OmError::Invalid("the prompt has no tokens".into()));
         }
@@ -220,10 +282,58 @@ impl TextEdge {
                 stop_tokens: self.stop_tokens.clone(),
                 spans: Some(spans),
                 lane,
+                forced: None,
             },
             stream,
             model,
             tools,
+            usage_chunk,
+        })
+    }
+
+    /// Packet SYS-1 (RELAY-2): a recorded chat exchange in this server's
+    /// token space. `request` is the body the client sent; `reply` is the
+    /// assistant message the upstream answered (`choices[0].message`). The
+    /// prompt is the request rendered as [`TextEdge::prepare`] renders it
+    /// (with the generation prompt); the reply is what the conversation
+    /// rendered with the reply as its last assistant turn holds after that
+    /// prompt, so it is what a later request that keeps the conversation
+    /// holds there, and committing it token by token leaves the K/V a later
+    /// turn's prefix can reuse. A template that renders the conversation
+    /// with the reply other than as the prompt followed by more tokens (it
+    /// rewrites the turn the generation prompt opened) is refused with the
+    /// first token that differs: such an exchange cannot be forced.
+    pub fn forced_reply(&self, request: &[u8], reply: &Value) -> Result<ForcedReply, OmError> {
+        let body: ChatBody = parse(request)?;
+        let (asked, _) = body.to_request()?;
+        let prompt = self.program.render_chat(&self.template, &asked, b"")?;
+        // The request's own bytes are read again, not re-serialized: the tool
+        // list renders as the client wrote it, key order included.
+        let mut body: ChatBody = parse(request)?;
+        let turn: WireMessage = serde_json::from_value(assistant_turn(reply)?).map_err(|e| {
+            OmError::Invalid(format!("the recorded reply is not a chat message: {e}"))
+        })?;
+        body.messages.push(turn);
+        let (mut answered, _) = body.to_request()?;
+        answered.add_generation_prompt = false;
+        let full = self.program.render_chat(&self.template, &answered, b"")?;
+        let n = prompt.ids.len();
+        if full.ids.len() <= n || full.ids[..n] != prompt.ids[..] {
+            let at = full
+                .ids
+                .iter()
+                .zip(&prompt.ids)
+                .position(|(a, b)| a != b)
+                .unwrap_or(n.min(full.ids.len()));
+            return Err(OmError::Refused(format!(
+                "server.relay_load: the template does not render the reply after the prompt; this exchange cannot be forced (prompt_tokens={n}, rendered_tokens={}, first_difference={at})",
+                full.ids.len()
+            )));
+        }
+        Ok(ForcedReply {
+            prompt: prompt.ids,
+            spans: prompt.spans,
+            reply: full.ids[n..].to_vec(),
         })
     }
 
@@ -351,6 +461,8 @@ struct CompletionBody {
     #[serde(default)]
     stream: bool,
     #[serde(default)]
+    stream_options: Option<StreamOptions>,
+    #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     temperature: Option<f64>,
@@ -376,6 +488,8 @@ struct ChatBody {
     max_tokens: u32,
     #[serde(default)]
     stream: bool,
+    #[serde(default)]
+    stream_options: Option<StreamOptions>,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]

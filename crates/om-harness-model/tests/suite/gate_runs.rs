@@ -9,7 +9,10 @@
 //! file below is written by the test.
 
 use super::common::*;
-use super::dispatch::{code, s, shown, RoutedPeer, ALPHA, A_SCRIPT, BRAVO, B_SCRIPT};
+use super::dispatch::{
+    code, files_under, s, says_the_loss_once, shown, swap, RoutedPeer, ALPHA, A_SCRIPT, BRAVO,
+    B_SCRIPT,
+};
 use om_harness::ir::harness_loop::{EntryKind, GateResult, LoopOutcome, LoopPlan};
 use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
 use om_harness_model::dispatch::digest_from_hex;
@@ -18,9 +21,9 @@ use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const COMMIT: &str = "1111111111111111111111111111111111111111";
+pub(super) const COMMIT: &str = "1111111111111111111111111111111111111111";
 
-const TASK_A: &str = "MARKER-ALPHA: a() must return ten; the test command checks it.";
+pub(super) const TASK_A: &str = "MARKER-ALPHA: a() must return ten; the test command checks it.";
 const TASK_B: &str = "MARKER-BRAVO: b() must return twenty; the test command checks it.";
 
 /// A gate that passes when `file` holds `text` (grep exits 1 when it does
@@ -31,7 +34,7 @@ pub(super) fn gate_text(text: &str, file: &str) -> String {
     )
 }
 
-fn write(path: &Path, text: &str) {
+pub(super) fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
@@ -53,7 +56,7 @@ pub(super) fn attempt(id: &str, answers: u32) -> String {
     )
 }
 
-fn shell(id: &str, script: &str) -> String {
+pub(super) fn shell(id: &str, script: &str) -> String {
     call(id, "shell", serde_json::json!({ "script": script }))
 }
 
@@ -78,7 +81,7 @@ fn attempts(log: &LoopLog) -> Vec<GateResult> {
         .collect()
 }
 
-fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+pub(super) fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
     Command::new(recorder_path())
         .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
         .arg(out)
@@ -135,7 +138,7 @@ fn a_test_command_gate_fails_then_passes_and_replay_never_runs_it() {
         text.contains(&format!(
             "gate: test_command sha256={} program=",
             sha(gate.as_bytes())
-        )) && text.contains("(the plan names the verifier only; this digest is not in the plan)"),
+        )) && text.contains("(the plan names the verifier only; this digest is not in the plan)\ngate-confinement: os=none (the gate's command runs what the model edited with no jail, "),
         "{text}"
     );
     let (plan, log) = read_run(&out);
@@ -378,13 +381,19 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
     let policy = d.join("coord.txt");
     std::fs::write(
         &policy,
-        "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 16\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges off\n",
+        "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 16\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges off\ngoverned on\n",
     )
     .unwrap();
     let out = d.join("out");
     let o = arms(&tpl, &policy, &set, &out);
     assert_eq!(code(&o), 0, "{}", shown(&o));
     let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
+    // Second review, findings HV2-4 and HV2-8: no folder was opened and the
+    // template names no credential, so the results carry no line of either.
+    assert!(
+        !text.contains("run-folder") && !text.contains("credential-reach"),
+        "{text}"
+    );
     assert!(
         text.contains(&format!(
             "\ntask-set sha256={} tasks=2\n",
@@ -414,6 +423,21 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
         assert_eq!((r[3].as_str(), r[4].as_str()), ("2", "2"), "{cell}: {text}");
         assert_eq!(&r[8..], ["2", "2", "0", "0"], "{cell}: {text}");
     }
+    // Packet GOV-5: `governed on` governs the coordinator of the C2 cells
+    // (no nudge fires on these thresholds, so no verdict), its regulator log
+    // bound to the chain before the table names the cell; C0 and C1 have no
+    // coordinator.
+    for cell in ["C2-off", "C2-on"] {
+        assert!(
+            row(cell)[2].ends_with(",governed=0,moved=0)"),
+            "{cell}: {text}"
+        );
+        assert!(
+            out.join(cell).join("coord/regulator.log").is_file(),
+            "{cell}"
+        );
+    }
+    assert_eq!(row("C1-on")[2], "none", "{text}");
     for (task, ws) in [("t1", "alpha"), ("t2", "bravo")] {
         let tree = tree_digest(&d.join("ws").join(ws)).unwrap();
         assert!(
@@ -451,6 +475,14 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
             "gate: test_command sha256={}",
             sha(gate_b.as_bytes())
         )),
+        "{run_txt}"
+    );
+    // HARDEN-1 finding H-7: the template is of version 1, written before
+    // the second jail, so every child keeps the jail of 2026-12-23.
+    assert!(
+        run_txt.contains(
+            "shell-confinement: plan-arguments=unconfined os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23) "
+        ),
         "{run_txt}"
     );
     assert_eq!(
@@ -514,12 +546,667 @@ fn a_dir_source_whose_tree_moved_is_refused() {
         om_harness_model::task_set::parse_task_set(task_set_text(d, &gate_a, &gate_b).as_bytes())
             .unwrap();
     write(&d.join("ws/alpha/src/a.rs"), "moved\n");
-    let e = om_harness_model::task_set::materialize(&set.tasks[0], d, None, &d.join("start/t1"))
-        .unwrap_err();
+    let e =
+        om_harness_model::task_set::materialize(&set.tasks[0], d, None, &d.join("start/t1"), &[])
+            .unwrap_err();
     assert!(e.contains("the task set pins"), "{e}");
-    let ok = om_harness_model::task_set::materialize(&set.tasks[1], d, None, &d.join("start/t2"))
-        .unwrap();
+    let ok =
+        om_harness_model::task_set::materialize(&set.tasks[1], d, None, &d.join("start/t2"), &[])
+            .unwrap();
     assert_eq!(ok, tree_digest(&d.join("ws/bravo")).unwrap());
     let unused: PathBuf = d.join("start/t1");
     assert!(!unused.exists());
+}
+
+const POLICY: &str = "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 16\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 30000\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges off\n";
+
+/// A template of version 2 (its runs in the default jail) on `endpoint`,
+/// with the test command as the verifier, a wall, and `more`.
+fn template_v2(path: &Path, endpoint: &str, wall: u64, more: &[&str]) {
+    let mut t = format!("om-loop dispatch template v2\nwall-seconds {wall}\n");
+    let fixed = [
+        "--endpoint",
+        endpoint,
+        "--model",
+        "peer-model",
+        "--context-window",
+        "8192",
+        "--tokens-unlimited",
+        "--verifier",
+        "test_command",
+        "--stall-limit",
+        "1",
+    ];
+    for a in fixed.iter().chain(more) {
+        t.push_str(&format!("arg {a}\n"));
+    }
+    std::fs::write(path, t).unwrap();
+}
+
+fn mode_of(dir: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777
+}
+
+fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
+    text.lines().filter(|l| l.starts_with(prefix)).collect()
+}
+
+/// Second review, findings HV2-4, HV2-5 and HV2-8, on a real arms run of
+/// one cell. The first task's command opens the arms folder by its path
+/// and the run then passes its gate; the second task's command opens its
+/// own run folder and the run waits to its wall. The arms folder and the
+/// stopped run's folder end closed, and the results say that each stood
+/// open. The template names a credential and every run has a gate, whose
+/// command has no jail: the arms runner warns once, and its results carry
+/// the line the run's own record carries. No run records that its folder
+/// stood open before it began: the runner makes each closed.
+///
+/// The wall of each run is 4 seconds of the real clock: the first run must
+/// have passed its gate by then and the second must have run its one
+/// command. On a machine too slow for that the test fails (the first run
+/// has no pass, or the results have no `run-folder of` line); it does not
+/// pass wrongly.
+///
+/// Review of the second round's fixes, finding H4-1: the arms folder the
+/// first run opened is now closed before the second run is started, and
+/// the results say so in a line of their own. The second run's command
+/// opens the arms folder as well, after that close, so the end check still
+/// has a folder to close and its line is still shown.
+#[test]
+fn the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token() {
+    const OPENED: &str = "opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.";
+    let dir = TempDir::new("gate-arms-folder");
+    let d = dir.path();
+    let out = d.join("out");
+    let opens = format!("chmod 755 {} && {A_SCRIPT}", s(&out));
+    let opens_both = format!("chmod 755 .. && chmod 755 {}", s(&out));
+    let peer = RoutedPeer::start(&[
+        (ALPHA, vec![shell("c1", &opens), attempt("f0", 0)]),
+        (BRAVO, vec![shell("c1", &opens_both), "hold".to_string()]),
+    ]);
+    write(
+        &d.join("ws/alpha/src/a.rs"),
+        "pub fn a() -> u32 {\n    1\n}\n",
+    );
+    write(&d.join("ws/alpha/ledger.md"), "# ledger\n");
+    write(
+        &d.join("ws/bravo/src/b.rs"),
+        "pub fn b() -> u32 {\n    2\n}\n",
+    );
+    let gate_a = gate_text("10", "src/a.rs");
+    let gate_b = gate_text("20", "src/b.rs");
+    write(&d.join("gates/a.txt"), &gate_a);
+    write(&d.join("gates/b.txt"), &gate_b);
+    let set = d.join("set.txt");
+    std::fs::write(&set, task_set_text(d, &gate_a, &gate_b)).unwrap();
+    let tpl = d.join("template.txt");
+    template_v2(&tpl, &peer.base(), 4, &["--api-key-env", "OM_T_KEY"]);
+    let policy = d.join("coord.txt");
+    std::fs::write(&policy, POLICY).unwrap();
+    let o = Command::new(recorder_path())
+        .args(["arms", "--template", s(&tpl), "--coord", s(&policy)])
+        .args(["--out", s(&out), "--task-set", s(&set), "--cells", "C0-off"])
+        .env("OM_T_KEY", "a-token-of-the-test")
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
+    assert!(
+        text.contains("\nrun C0-off t1 exit=0 passed=yes "),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nrun C0-off t2 exit=none no_record: "),
+        "{text}"
+    );
+    assert_eq!(
+        lines_with(&text, "run-folder"),
+        [
+            format!("run-folder of C0-off/t2: {OPENED}"),
+            CLOSED_BEFORE_A_RUN.to_string(),
+            format!("run-folder: {OPENED}")
+        ],
+        "{text}"
+    );
+    for folder in [out.clone(), out.join("C0-off/t1"), out.join("C0-off/t2")] {
+        assert_eq!(mode_of(&folder), 0o700, "{}", folder.display());
+    }
+    let run_txt = std::fs::read_to_string(out.join("C0-off/t1/run.txt")).unwrap();
+    assert!(lines_with(&run_txt, "run-folder").is_empty(), "{run_txt}");
+    if !umask_leaves_a_new_folder_open(d) {
+        say_the_umask_hides(
+            "that the arms runner makes each run's folder closed, so that no run records \
+             that its folder stood open",
+        );
+    }
+    let said = lines_with(&text, "credential-reach: ");
+    assert_eq!(said.len(), 1, "{text}");
+    assert!(
+        said[0].starts_with("credential-reach: --api-key-env OM_T_KEY: ")
+            && said[0].contains("the gate's command (no jail)"),
+        "{text}"
+    );
+    assert_eq!(
+        lines_with(&run_txt, "credential-reach: "),
+        said,
+        "{run_txt}"
+    );
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(
+        lines_with(&err, "om-loop arms: warning: its runs: "),
+        [format!("om-loop arms: warning: its runs: {}", said[0])],
+        "{err}"
+    );
+    assert!(!text.contains("a-token-of-the-test") && !err.contains("a-token-of-the-test"));
+}
+
+/// The two tasks of [`task_set_text`] laid out under `d` with their gates
+/// and the arms policy: the set's file and the policy's.
+fn two_task_set(d: &Path) -> (PathBuf, PathBuf) {
+    write(
+        &d.join("ws/alpha/src/a.rs"),
+        "pub fn a() -> u32 {\n    1\n}\n",
+    );
+    write(&d.join("ws/alpha/ledger.md"), "# ledger\n");
+    write(
+        &d.join("ws/bravo/src/b.rs"),
+        "pub fn b() -> u32 {\n    2\n}\n",
+    );
+    let gate_a = gate_text("10", "src/a.rs");
+    let gate_b = gate_text("20", "src/b.rs");
+    write(&d.join("gates/a.txt"), &gate_a);
+    write(&d.join("gates/b.txt"), &gate_b);
+    let set = d.join("set.txt");
+    std::fs::write(&set, task_set_text(d, &gate_a, &gate_b)).unwrap();
+    let policy = d.join("coord.txt");
+    std::fs::write(&policy, POLICY).unwrap();
+    (set, policy)
+}
+
+/// An arms run of the cells `cells` of [`two_task_set`], one run after the
+/// other, whose two runs each make one shell call (`first`, `second`) and
+/// then finish. The template's wall is two minutes, so nothing here waits
+/// for a clock. Returns the command's output.
+fn arms_of_two(d: &Path, cells: &str, first: &str, second: &str, more: &[&str]) -> Output {
+    let peer = RoutedPeer::start(&[
+        (ALPHA, vec![shell("c1", first), attempt("f0", 0)]),
+        (BRAVO, vec![shell("c1", second), attempt("f0", 0)]),
+    ]);
+    let (set, policy) = two_task_set(d);
+    let tpl = d.join("template.txt");
+    template_v2(&tpl, &peer.base(), 120, more);
+    Command::new(recorder_path())
+        .args(["arms", "--template", s(&tpl), "--coord", s(&policy)])
+        .args(["--out", s(&d.join("out")), "--task-set", s(&set)])
+        .args(["--cells", cells, "--parallel", "1"])
+        .output()
+        .unwrap()
+}
+
+/// The line a command keeps when it closed its own folder before a run.
+const CLOSED_BEFORE_A_RUN: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.";
+
+/// Review of the second round's fixes, finding H4-1, on a real arms run of
+/// one cell of two runs, one after the other. The first run's command
+/// opens the arms folder to every account (`chmod 777` on its path; the
+/// jail does not govern a mode). The folder of the second run is made
+/// under it by a rule that refuses a directory every account can write:
+/// the arms run ended there, with exit 1, the folder at mode 0777 and no
+/// results. Now the arms runner closes its folder before the second run,
+/// goes on to its end as the same arms run without that command does (the
+/// control: same exit, same table, no run-folder line), and says in its
+/// results that the folder was open meanwhile.
+///
+/// The first run itself ends with exit 1 and says why in its own record:
+/// when it ended, its folder stood under a directory every account could
+/// write. The arms runner's look at that run's folder says the same. Both
+/// are the second round's rule and true of that moment; the runner closes
+/// its folder right after, before the next run.
+#[test]
+fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_run() {
+    // The table (everything but the runs' lines and the folders'), and the
+    // runs' lines without each run's time.
+    let table = |text: &str| -> Vec<String> {
+        (text
+            .lines()
+            .filter(|l| !l.starts_with("run-folder") && !l.starts_with("run ")))
+        .map(str::to_string)
+        .collect()
+    };
+    let runs = |text: &str| -> Vec<String> {
+        (text.lines().filter(|l| l.starts_with("run ")))
+            .map(|l| l.split(" millis=").next().unwrap_or(l).to_string())
+            .collect()
+    };
+    let plain = TempDir::new("gate-arms-777-control");
+    let control = arms_of_two(plain.path(), "C0-off", A_SCRIPT, B_SCRIPT, &[]);
+    assert_eq!(code(&control), 0, "{}", shown(&control));
+    let control_text = std::fs::read_to_string(plain.path().join("out/results.txt")).unwrap();
+    assert!(
+        lines_with(&control_text, "run-folder").is_empty(),
+        "{control_text}"
+    );
+    assert!(
+        control_text.contains("\nC0-off off none 2 2 "),
+        "{control_text}"
+    );
+    assert_eq!(runs(&control_text).len(), 2, "{control_text}");
+
+    let dir = TempDir::new("gate-arms-777");
+    let out = dir.path().join("out");
+    let opens = format!("chmod 777 {} && {A_SCRIPT}", s(&out));
+    let o = arms_of_two(dir.path(), "C0-off", &opens, B_SCRIPT, &[]);
+    assert_eq!(code(&o), code(&control), "{}", shown(&o));
+    let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
+    assert_eq!(table(&text), table(&control_text), "{text}");
+    let same_but_the_first_exit: Vec<String> = (runs(&control_text).iter())
+        .map(|l| l.replace("run C0-off t1 exit=0 ", "run C0-off t1 exit=1 "))
+        .collect();
+    assert_eq!(runs(&text), same_but_the_first_exit, "{text}");
+    let folders = lines_with(&text, "run-folder");
+    assert_eq!(folders.len(), 2, "{text}");
+    assert!(
+        folders[0].starts_with("run-folder of C0-off/t1: closed to other accounts (mode 0700), but its name is not safe to use: ")
+            && folders[0].contains("can be written by every account (mode 777, no sticky bit)"),
+        "{text}"
+    );
+    assert_eq!(folders[1], CLOSED_BEFORE_A_RUN, "{text}");
+    // The results stand with the lines in them: none is said a second
+    // time on standard error.
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!err.contains("run-folder"), "{err}");
+    let first_run = std::fs::read_to_string(out.join("C0-off/t1/run.txt")).unwrap();
+    assert_eq!(lines_with(&first_run, "run-folder").len(), 1, "{first_run}");
+    assert!(
+        lines_with(&first_run, "run-folder")[0].starts_with(
+            "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: "
+        ),
+        "{first_run}"
+    );
+    let second_run = std::fs::read_to_string(out.join("C0-off/t2/run.txt")).unwrap();
+    assert!(
+        lines_with(&second_run, "run-folder").is_empty(),
+        "{second_run}"
+    );
+    // The folder's own mode is what keeps other accounts from everything
+    // under it: the tasks, the gates, the template, the runs' output.
+    assert_eq!(mode_of(&out), 0o700);
+    for run in ["C0-off/t1", "C0-off/t2"] {
+        assert_eq!(mode_of(&out.join(run)), 0o700, "{run}");
+    }
+
+    // One directory lower, the cell's: the next run's folder was refused
+    // under it, and the arms run ended with no results. The last run's
+    // command opens it as well, for the end check to close.
+    let dir = TempDir::new("gate-arms-777-cell");
+    let out = dir.path().join("out");
+    let cell = out.join("C0-off");
+    let [first, last] =
+        [A_SCRIPT, B_SCRIPT].map(|script| format!("chmod 777 {} && {script}", s(&cell)));
+    let o = arms_of_two(dir.path(), "C0-off", &first, &last, &[]);
+    assert_eq!(code(&o), code(&control), "{}", shown(&o));
+    let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
+    assert_eq!(table(&text), table(&control_text), "{text}");
+    let both_exits: Vec<String> = (runs(&control_text).iter())
+        .map(|l| l.replace(" exit=0 ", " exit=1 "))
+        .collect();
+    assert_eq!(runs(&text), both_exits, "{text}");
+    let folders = lines_with(&text, "run-folder");
+    assert!(
+        folders.len() == 4
+            && folders[0].starts_with("run-folder of C0-off/t1: closed to other accounts")
+            && folders[1].starts_with("run-folder of C0-off/t2: closed to other accounts"),
+        "{text}"
+    );
+    let of_the_cell = |line: &str| line.replace("run-folder:", "run-folder of C0-off:");
+    assert_eq!(
+        folders[2..],
+        [
+            of_the_cell(CLOSED_BEFORE_A_RUN),
+            of_the_cell(CLOSED_AT_THE_END)
+        ],
+        "{text}"
+    );
+    assert_eq!([mode_of(&out), mode_of(&cell)], [0o700; 2]);
+
+    // The directory above the arms folder, opened by the last run: the
+    // folder's name is not safe to use at the end. The results stand in it,
+    // and the error says that it is closed (it said that it was not).
+    let dir = TempDir::new("gate-arms-777-above");
+    let out = dir.path().join("out");
+    let last = format!("chmod 777 {} && {B_SCRIPT}", s(dir.path()));
+    let o = arms_of_two(dir.path(), "C0-off", A_SCRIPT, &last, &[]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let text = std::fs::read_to_string(out.join("results.txt")).unwrap();
+    assert_eq!(table(&text), table(&control_text), "{text}");
+    let lost =
+        "run-folder: closed to other accounts (mode 0700), but its name is not safe to use: ";
+    assert_eq!(lines_with(&text, lost).len(), 1, "{text}");
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        err.contains("om-loop arms: the folder of the arms run is closed to other accounts, but its name is not safe to use (see results.txt): ")
+            && !err.contains("is not closed"),
+        "{err}"
+    );
+    assert_eq!((mode_of(dir.path()), mode_of(&out)), (0o777, 0o700));
+    says_the_loss_once(&err);
+
+    // Moved away by the last run, with another directory put at its name: the
+    // results go with the folder, and nothing into the other one.
+    let dir = TempDir::new("gate-arms-moved");
+    let (out, away) = (dir.path().join("out"), dir.path().join("away"));
+    let grant = ["--shell-write", s(dir.path())];
+    let o = arms_of_two(dir.path(), "C0-off", A_SCRIPT, &swap(&out, &away), &grant);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let text = std::fs::read_to_string(away.join("results.txt")).unwrap();
+    assert_eq!(lines_with(&text, lost).len(), 1, "{text}");
+    assert_eq!(
+        files_under(&out),
+        Vec::<std::path::PathBuf>::new(),
+        "{}",
+        shown(&o)
+    );
+    assert_eq!([mode_of(&out), mode_of(&away)], [0o700; 2]);
+}
+
+/// The end check's line for a folder a command had opened, as a command
+/// that starts runs prints it on its way out in an error.
+const CLOSED_AT_THE_END: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.";
+
+/// Where `line` and then a line that starts with `error` stand in `err`:
+/// the run-folder line is printed before the error.
+fn said_before_the_error(err: &str, line: &str, error: &str) -> bool {
+    let lines: Vec<&str> = err.lines().collect();
+    let at = |wanted: &dyn Fn(&str) -> bool| lines.iter().position(|l| wanted(l));
+    match (at(&|l| l == line), at(&|l| l.starts_with(error))) {
+        (Some(said), Some(failed)) => said < failed,
+        _ => false,
+    }
+}
+
+/// Finding H4-1, the way out after the end check. The last run's command
+/// opens the arms folder and makes a directory at the name of the results
+/// (the template grants it the folder to write). The end check closes the
+/// folder; the results then cannot be written. The arms run ended there
+/// with the end check's line lost. Now the line is printed on standard
+/// error before the error, and the error names the file.
+#[test]
+fn an_arms_run_whose_results_cannot_be_written_still_says_what_its_end_check_found() {
+    let dir = TempDir::new("gate-arms-no-results");
+    let out = dir.path().join("out");
+    let last = format!(
+        "chmod 755 {0} && mkdir {0}/results.txt && {B_SCRIPT}",
+        s(&out)
+    );
+    let o = arms_of_two(
+        dir.path(),
+        "C0-off",
+        A_SCRIPT,
+        &last,
+        &["--shell-write", s(&out)],
+    );
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    let error = format!(
+        "om-loop arms: cannot write {}: ",
+        out.join("results.txt").display()
+    );
+    assert!(
+        said_before_the_error(&err, &format!("om-loop arms: {CLOSED_AT_THE_END}"), &error),
+        "{err}"
+    );
+    assert_eq!(mode_of(&out), 0o700);
+    assert!(out.join("results.txt").is_dir());
+}
+
+/// Finding H4-1, the way out before the end check, in two forms.
+///
+/// The first run's command opens the arms folder and puts a file at the
+/// name of the second run's folder: the arms runner closes its folder
+/// before the second run, cannot make that run's folder, and ends in that
+/// error. The line it kept for the close is printed before the error.
+///
+/// In a cell with a coordinator, the last run's command opens the arms
+/// folder and makes a directory at the name of the coordinator's head
+/// file. The arms run ends when it cannot write that file, after the last
+/// run and before its end check: the way out is what closes the folder,
+/// and it says so.
+#[test]
+fn an_arms_run_that_ends_in_an_error_before_its_end_check_closes_its_folder_and_says_so() {
+    let dir = TempDir::new("gate-arms-no-run-folder");
+    let out = dir.path().join("out");
+    let second = out.join("C0-off/t2");
+    let first = format!(
+        "chmod 755 {} && rm -rf {1} && : > {1} && {A_SCRIPT}",
+        s(&out),
+        s(&second)
+    );
+    let o = arms_of_two(
+        dir.path(),
+        "C0-off",
+        &first,
+        B_SCRIPT,
+        &["--shell-write", s(&out)],
+    );
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        said_before_the_error(
+            &err,
+            &format!("om-loop arms: {CLOSED_BEFORE_A_RUN}"),
+            &format!("om-loop arms: {}: ", second.display()),
+        ),
+        "{err}"
+    );
+    assert_eq!(mode_of(&out), 0o700);
+    assert!(second.is_file() && !out.join("results.txt").exists());
+
+    let dir = TempDir::new("gate-arms-no-coord-head");
+    let out = dir.path().join("out");
+    let head = out.join("C2-off/coord/coord.head");
+    let last = format!(
+        "chmod 755 {} && mkdir -p {} && {B_SCRIPT}",
+        s(&out),
+        s(&head)
+    );
+    let o = arms_of_two(
+        dir.path(),
+        "C2-off",
+        A_SCRIPT,
+        &last,
+        &["--shell-write", s(&out)],
+    );
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        said_before_the_error(
+            &err,
+            &format!("om-loop arms: {CLOSED_AT_THE_END}"),
+            &format!("om-loop arms: cannot write {}: ", head.display()),
+        ),
+        "{err}"
+    );
+    assert_eq!(mode_of(&out), 0o700);
+    assert!(head.is_dir() && !out.join("results.txt").exists());
+}
+
+/// Second review, finding HV2-8. The helper programs that make a task's
+/// start state (git, tar, patch) are started without the variables the runs
+/// name as credentials, and with the rest of the environment. The helper
+/// here is a script named `git`, first on the path, that writes down the
+/// environment it was given and fails; the arms run is refused at it.
+#[test]
+fn a_helper_that_makes_a_start_state_is_not_given_the_runs_credentials() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("gate-helper-env");
+    let d = dir.path();
+    let saw = d.join("saw.txt");
+    let bin = d.join("bin");
+    write(
+        &bin.join("git"),
+        &format!("#!/bin/sh\nenv > {}\nexit 7\n", s(&saw)),
+    );
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(d.join("repo")).unwrap();
+    let gate = gate_text("10", "src/a.rs");
+    write(&d.join("gates/a.txt"), &gate);
+    write(
+        &d.join("fix.patch"),
+        "not applied: the helper before it fails\n",
+    );
+    let set = d.join("set.txt");
+    std::fs::write(
+        &set,
+        format!(
+            "om-loop task set v1\ntask t1\nsource commit {COMMIT} fix.patch {}\ngate gates/a.txt {}\ntext {}\n{TASK_A}\n",
+            sha(b"not applied: the helper before it fails\n"),
+            sha(gate.as_bytes()),
+            TASK_A.len()
+        ),
+    )
+    .unwrap();
+    let tpl = d.join("template.txt");
+    let named = [
+        "--api-key-env",
+        "OM_T_KEY",
+        "--library",
+        "http://127.0.0.1:1/",
+    ];
+    let library = ["--library-collection", "c", "--key-env", "OM_T_LIBRARY_KEY"];
+    template_v2(&tpl, "http://127.0.0.1:1", 30, &[named, library].concat());
+    let policy = d.join("coord.txt");
+    std::fs::write(&policy, POLICY).unwrap();
+    let out = d.join("out");
+    let path = format!("{}:{}", s(&bin), std::env::var("PATH").unwrap());
+    let o = Command::new(recorder_path())
+        .args(["arms", "--template", s(&tpl), "--coord", s(&policy)])
+        .args([
+            "--out",
+            s(&out),
+            "--task-set",
+            s(&set),
+            "--repo",
+            s(&d.join("repo")),
+        ])
+        .args(["--cells", "C0-off"])
+        .env("PATH", path)
+        .env("OM_T_KEY", "a-token-of-the-test")
+        .env("OM_T_LIBRARY_KEY", "a-library-key-of-the-test")
+        .env("OM_T_OTHER", "kept")
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    assert!(shown(&o).contains("git archive of"), "{}", shown(&o));
+    // Only this test's own variables are looked at and shown: the rest of
+    // the environment is the machine's and is not for a test log. The
+    // control is the variable no option names, which is still there.
+    let given = std::fs::read_to_string(&saw).unwrap();
+    let ours: Vec<&str> = given.lines().filter(|l| l.starts_with("OM_T_")).collect();
+    assert_eq!(
+        ours,
+        ["OM_T_OTHER=kept"],
+        "the helper's variables of this test"
+    );
+    assert!(
+        !given.contains("-of-the-test"),
+        "a credential's value reached the helper"
+    );
+    assert!(
+        given.contains("PATH="),
+        "the helper kept the rest of its environment"
+    );
+}
+
+/// Packet CIRC-1: `--enrol-mind` on a build without the mind's store is
+/// refused before anything is written, naming the feature that holds it.
+#[cfg(not(feature = "mind"))]
+#[test]
+fn enrol_at_close_is_refused_by_a_build_without_the_mind() {
+    let peer = Peer::start(&[]);
+    let dir = TempDir::new("enrol-no-mind");
+    let out = dir.path().join("run");
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, TASK_A).unwrap();
+    let mind = dir.path().join("mind");
+    let o = om_loop(&peer, &out, &task, &["--enrol-mind", s(&mind)]);
+    assert_eq!(code(&o), 2, "{}", shown(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("--features mind"),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists() && !mind.exists());
+}
+
+/// Packet CIRC-1: a run its own gate passed enrols its atoms in the mind at
+/// close, from the files it wrote; a run that is not knowledge enrols
+/// nothing and says why, and the run still succeeds.
+#[cfg(feature = "mind")]
+#[test]
+fn a_run_its_gate_passed_enrols_its_atoms_at_close() {
+    let dir = TempDir::new("enrol-at-close");
+    let mind = dir.path().join("mind");
+    let gate = gate_text("10", "src/a.rs");
+    let gate_file = dir.path().join("gate.txt");
+    std::fs::write(&gate_file, &gate).unwrap();
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, TASK_A).unwrap();
+    let go = |name: &str, lines: &[String], stall: &str| {
+        let fixtures: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let peer = Peer::start(&fixtures);
+        let out = dir.path().join(name);
+        let work = out.join("work");
+        write(&work.join("src/a.rs"), "pub fn a() -> u32 {\n    1\n}\n");
+        let o = om_loop(
+            &peer,
+            &out,
+            &task,
+            &[
+                "--verifier",
+                "test_command",
+                "--gate",
+                s(&gate_file),
+                "--stall-limit",
+                stall,
+                "--workspace",
+                s(&work),
+                "--workspace-commit",
+                COMMIT,
+                "--enrol-mind",
+                s(&mind),
+            ],
+        );
+        assert!(o.status.success(), "{}", shown(&o));
+        (
+            out.clone(),
+            std::fs::read_to_string(out.join("run.txt")).unwrap(),
+        )
+    };
+    let edit = "printf 'pub fn a() -> u32 {\\n    10\\n}\\n' > src/a.rs";
+    let (out, text) = go(
+        "passed",
+        &[attempt("f0", 0), shell("c1", edit), attempt("f1", 1)],
+        "2",
+    );
+    assert!(text.contains("outcome: Finished"), "{text}");
+    let receipt = std::fs::read(out.join("enrol/receipt.txt")).unwrap();
+    let n = std::fs::read_dir(out.join("enrol")).unwrap().count() - 1;
+    assert!(n >= 1, "{text}");
+    assert!(
+        text.contains(&format!("enrol: {n} atoms into {}\n", mind.display())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("receipt {}\n", sha(&receipt))),
+        "{text}"
+    );
+    // Not knowledge: the gate never passed.
+    let (out, text) = go("stalled", &[attempt("f0", 0)], "1");
+    assert!(!text.contains("outcome: Finished"), "{text}");
+    assert!(
+        text.contains("enrol: nothing: the run did not end in an accepted finish"),
+        "{text}"
+    );
+    assert!(!out.join("enrol").exists());
 }

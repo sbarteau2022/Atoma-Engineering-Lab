@@ -79,6 +79,7 @@
 //!   reason ([`crate::engine::Liveness`]). All of `om-drive`'s other limits
 //!   stand.
 
+use crate::edge_log::{EdgeWriter, RecordId};
 use crate::engine::{
     BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, Liveness, Submission,
 };
@@ -269,7 +270,9 @@ impl Backend {
             None => None,
             Some(f) => f.seeds(sched.max_running)?,
         };
-        prepare_run_dir(run_dir)?;
+        // Here and not later: the driver spawned below is what first opens
+        // these folders, and it makes one that is missing with the umask.
+        prepare_folders(run_dir, restore_points.as_deref())?;
         let faults = Arc::new(Faults::default());
         // With the draft lane on, every running sequence holds two regulator
         // entries, the pooled key's and the lane's; the driver refuses fewer.
@@ -368,9 +371,15 @@ impl Backend {
             ingress,
             faults: Arc::clone(&faults),
             liveness: Liveness::default(),
+            record: None,
         };
         let typed = sched.prefix_cache && sched.prefix_index == PrefixIndex::Dag;
         let salt = identity.digest().0.to_vec();
+        let identity_digest = identity.digest();
+        let activation_digest = drive
+            .activation
+            .as_ref()
+            .map_or(om_ir::digest::Digest32::ZERO, |a| a.digest());
         let service = Service::spawn_with(
             drive,
             spec,
@@ -382,6 +391,12 @@ impl Backend {
             },
         )?;
         info.liveness = Liveness::watching(service.handle());
+        // Packet SEAL: the record's id and the edge's admission log, beside
+        // the run record the journal just created (crate::edge_log).
+        let record = RecordId::draw(identity_digest, activation_digest)?;
+        record.write(run_dir)?;
+        let edge = EdgeWriter::create(run_dir, record.record)?;
+        info.record = Some(record.record);
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
         let (stop, stopped) = oneshot::channel();
         let bridge = tokio::spawn(bridge(
@@ -393,6 +408,7 @@ impl Backend {
                 ingress,
                 max_positions,
                 faults,
+                edge: std::sync::Mutex::new(edge),
             },
             stopped,
         ));
@@ -451,8 +467,32 @@ impl Backend {
     }
 }
 
+/// The folders a backend writes what clients sent into, made ready before
+/// anything is started: the run directory, and the folder of restore
+/// points when the run has one (second review, finding SP-7).
+///
+/// What a refused start leaves (third review, finding R3-6). The run
+/// directory is made or closed before the folder of restore points is
+/// looked at, so a start that is refused for the folder of restore points
+/// leaves an empty run directory, closed (mode 0700). The next start takes
+/// it: an empty run directory is a new one.
+fn prepare_folders(run_dir: &Path, restore_points: Option<&Path>) -> Result<(), OmError> {
+    prepare_run_dir(run_dir)?;
+    if let Some(dir) = restore_points {
+        restore_points_dir(dir).map_err(|why| {
+            refuse(
+                "server.restore_points",
+                "the folder of restore points is not private",
+                why,
+            )
+        })?;
+    }
+    Ok(())
+}
+
 /// The run directory must be new or empty, and must be makeable now: a
-/// refusal here is at start, not after a day of serving.
+/// refusal here is at start, not after a day of serving. It is left closed
+/// to every other account ([`crate::private`]).
 fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
     let site = "server.run_dir";
     let at = || format!("path={}", dir.display());
@@ -465,23 +505,79 @@ fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
                     at(),
                 ));
             }
-            Ok(())
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(dir).map_err(|e| {
-                refuse(
-                    site,
-                    "cannot create the run directory",
-                    format!("{}, error=\"{e}\"", at()),
-                )
-            })
+        // Made below, closed from the start.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(refuse(
+                site,
+                "cannot read the run directory",
+                format!("{}, error=\"{e}\"", at()),
+            ))
         }
-        Err(e) => Err(refuse(
-            site,
-            "cannot read the run directory",
-            format!("{}, error=\"{e}\"", at()),
-        )),
     }
+    // Packet HARDEN-1: the record holds what clients sent; no other account
+    // of the machine enters its directory. It is this account's own, made
+    // closed or closed here, and empty once closed.
+    crate::private::keep_empty(dir)
+        .map_err(|why| refuse(site, "the run directory is not private", why))
+}
+
+/// Second review, finding SP-7. The folder of `--restore-points` holds
+/// recurrent checkpoints and pages computed from what clients sent, and the
+/// engine makes it with the process's umask, which on most machines lets
+/// every local account read them. It is made this account's own closed
+/// directory before the engine is built ([`crate::private::keep`]: not a
+/// link, not another account's, mode 0700, under directories no other
+/// account can change). Unlike the run directory it may hold files: the
+/// restore points of an earlier run are read back. A refusal names the flag.
+///
+/// Third review, finding R3-3. What the folder holds was taken on trust,
+/// and the store reads every `<hash>.snap` and `<hash>.page` there, opens
+/// `index.sqlite` and writes `<hash>.snap.tmp`, each through a link if one
+/// stands at the name. So an entry another account put there while the
+/// folder was writable for it was restored into later runs, or written
+/// through as this account. Once the folder is closed, each of its entries
+/// is held to the rule for a name inside a kept directory
+/// ([`crate::private::entries_are_own`]: this account's own regular file or
+/// directory, no link, no second name, no pipe, socket or device). The
+/// first entry that fails refuses the start, and the folder stays closed.
+/// The look is one level deep: the folder's own entries, and nothing inside
+/// a directory entry.
+///
+/// Fourth review, finding S4-1. A folder that cannot be listed is refused
+/// in its own words. It was refused as holding an entry that is not this
+/// account's own, with the advice to remove the entry, when no entry had
+/// been found: the shared rule takes this account's own folder whose mode
+/// keeps its owner from reading it (0300), and the listing then fails. The
+/// refusal names the flag, the folder and the system's error, and says what
+/// to do. The folder keeps its mode. The same holds for a folder its owner
+/// can list and not enter (0400, 0600), which the review of that fix found
+/// still refused as holding another account's entry.
+fn restore_points_dir(dir: &Path) -> Result<(), String> {
+    use crate::private::NotOwn;
+    crate::private::keep(dir).map_err(|why| format!("--restore-points {why}"))?;
+    crate::private::entries_are_own(dir).map_err(|not| match not {
+        NotOwn::CannotList(why) => format!(
+            "--restore-points {}: the folder cannot be listed ({why}), so what it holds was \
+             not looked at; give its owner the right to read it (mode 0700), or name another \
+             folder",
+            dir.display()
+        ),
+        NotOwn::CannotEnter(why) => format!(
+            "--restore-points {}: the folder cannot be entered ({why}), so what it holds was \
+             not looked at; give its owner the right to enter it (mode 0700), or name another \
+             folder",
+            dir.display()
+        ),
+        NotOwn::Entry(why) => format!(
+            "--restore-points {}: the folder holds an entry that is not this account's own \
+             restore point, and the store would read it back or write through it as this \
+             account ({why}); remove the entry, or name a folder that holds only this \
+             account's own restore points",
+            dir.display()
+        ),
+    })
 }
 
 struct Bridge {
@@ -495,6 +591,8 @@ struct Bridge {
     /// last). `None`: only the pool bounds it.
     max_positions: Option<u32>,
     faults: Arc<Faults>,
+    /// The edge's admission log (packet SEAL). Only the bridge task appends.
+    edge: std::sync::Mutex<EdgeWriter>,
 }
 
 /// Prefix reuse a backend is started with (`--prefix`, packet DAG-2b).
@@ -566,7 +664,11 @@ async fn bridge(
 
 async fn submit_one(b: &Bridge, sub: Submission) {
     let Submission {
-        request, events, ..
+        request,
+        events,
+        body,
+        ticket,
+        id,
     } = sub;
     // A client that left before its turn is not submitted: there is nothing
     // to cancel and nothing to run.
@@ -588,10 +690,14 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             return;
         }
     }
+    let prompt = request.prompt_tokens.clone();
     let spec = SubmitSpec {
         prompt: request.prompt_tokens,
         max_new_tokens: request.max_new_tokens,
-        sampling: RequestSampling::Greedy,
+        sampling: match request.forced {
+            None => RequestSampling::Greedy,
+            Some(tokens) => RequestSampling::Forced(tokens),
+        },
         stop_tokens: request.stop_tokens,
         cache_salt: b.salt.clone(),
         deadline: None,
@@ -607,6 +713,26 @@ async fn submit_one(b: &Bridge, sub: Submission) {
             return;
         }
     };
+    // Packet SEAL: the admission is on disk before the request's first token
+    // can reach its client. A log that cannot be written ends the request
+    // (dropping its stream cancels it): a reply the record cannot place is
+    // not served.
+    let appended = match b.edge.lock() {
+        Ok(mut w) => w.append(id, stream.ticket(), body, &prompt),
+        Err(_) => Err(OmError::Refused(
+            "server.edge_log: the edge log's lock was poisoned by a panic".to_string(),
+        )),
+    };
+    if let Err(e) = appended {
+        drop(stream);
+        tell(&events, Event::EngineFault(e.to_string()), &b.faults).await;
+        return;
+    }
+    // Set once, here; the edge reads it only after the first event, which is
+    // the next line. The channel is new and holds at least one, so it is not
+    // full; a client that has left is the follower's to settle.
+    let _ = ticket.set(stream.ticket());
+    let _ = events.try_send(Event::Admitted);
     tokio::spawn(follow(
         b.handle.clone(),
         stream,
@@ -881,6 +1007,344 @@ mod tests {
 
     fn refused(kind: RefusalKind, request: u64, detail: [u64; 3]) -> SubmitError {
         SubmitError::Rejected(DriveError::Refused(Refusal::new(kind, request, detail)))
+    }
+
+    /// A new folder of this test's own, with mode 0700 whatever the umask
+    /// is (third review, finding R3-5). The rule on the directories above a
+    /// private folder refuses one that every account may write, and under
+    /// umask 000 a folder made at the umask is one: the tests below failed
+    /// there for their own base folder, not for what they test.
+    #[cfg(unix)]
+    fn closed_base(name: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        base
+    }
+
+    /// Packet HARDEN-1: the run directory, made here or found empty and
+    /// open, is closed to every other account before the record starts.
+    #[cfg(unix)]
+    #[test]
+    fn private_the_run_directory_is_closed_to_other_accounts() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = closed_base("om-run-private");
+        let (made, found) = (base.join("made"), base.join("found"));
+        std::fs::create_dir_all(&found).unwrap();
+        std::fs::set_permissions(&found, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for dir in [&made, &found] {
+            prepare_run_dir(dir).unwrap();
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode, 0o700, "{}", dir.display());
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// HARDEN-1 review, SE-2 and SE-3: a mode of 0700 is not the whole
+    /// rule. A link at the name is refused and what it points at is left as
+    /// it was, and a directory of another account is refused whatever its
+    /// mode: its owner would read the record.
+    #[cfg(unix)]
+    #[test]
+    fn private_the_run_directory_is_this_accounts_own_and_not_a_link() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let base = closed_base("om-run-own");
+        let (target, link) = (base.join("target"), base.join("link"));
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let refused = prepare_run_dir(&link).unwrap_err().to_string();
+        assert!(
+            refused.contains("server.run_dir: the run directory is not private")
+                && refused.contains("the name is a link"),
+            "{refused}"
+        );
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o755);
+        // Another account's directory: as root one is made; an ordinary
+        // user has the root directory's parent of everything, `/`, which
+        // holds something and is refused for that first, so there the
+        // owner's rule is shown by om-jail's own tests.
+        if om_private::user() == Some(0) {
+            let theirs = base.join("theirs");
+            std::fs::create_dir(&theirs).unwrap();
+            std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::os::unix::fs::chown(&theirs, Some(12345), None).unwrap();
+            let refused = prepare_run_dir(&theirs).unwrap_err().to_string();
+            assert!(
+                refused.contains("belongs to another account")
+                    && refused.contains("owner uid 12345"),
+                "{refused}"
+            );
+            assert_eq!(std::fs::metadata(&theirs).unwrap().uid(), 12345);
+            assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0);
+        } else {
+            eprintln!(
+                "NOT CHECKED (not root): a run directory of another account is refused. \
+                 Run as root to check it (scripts/ci/root_tests.sh)."
+            );
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Second review, finding SP-7: the folder of `--restore-points` is
+    /// held to the rule of the record folders before the engine makes it at
+    /// the umask. Nothing there: made closed. Open to others: closed. A link
+    /// at the name: refused by the flag's name, and what it points at left
+    /// as it was. And the difference to the run directory: a folder that
+    /// holds an earlier run's restore points is taken, where the run
+    /// directory refuses anything that is not empty.
+    #[cfg(unix)]
+    #[test]
+    fn private_the_restore_points_folder_is_closed_and_may_hold_earlier_points() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = closed_base("om-restore-private");
+        let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777;
+        let open = |dir: &Path| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let (made, found, held) = (base.join("made"), base.join("found"), base.join("held"));
+        open(&found);
+        open(&held);
+        std::fs::write(held.join("0707.snap"), b"an earlier point").unwrap();
+        for dir in [&made, &found, &held] {
+            restore_points_dir(dir).unwrap();
+            assert_eq!(mode(dir), 0o700, "{}", dir.display());
+        }
+        assert_eq!(
+            std::fs::read(held.join("0707.snap")).unwrap(),
+            b"an earlier point"
+        );
+        // The control for the last case: the run directory's rule refuses
+        // the same folder.
+        let refused = prepare_run_dir(&held).unwrap_err().to_string();
+        assert!(
+            refused.contains("the run directory is not empty"),
+            "{refused}"
+        );
+        // A link at the name.
+        let (target, link) = (base.join("target"), base.join("link"));
+        open(&target);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let refused = restore_points_dir(&link).unwrap_err();
+        assert!(
+            refused.starts_with(&format!("--restore-points {}: ", link.display()))
+                && refused.contains("the name is a link"),
+            "{refused}"
+        );
+        assert_eq!(mode(&target), 0o755);
+        // What a backend's start does with both folders: the same refusal
+        // ends it, and with no restore points only the run directory is
+        // looked at.
+        let run = base.join("run");
+        let refused = prepare_folders(&run, Some(&link)).unwrap_err().to_string();
+        assert!(
+            refused.starts_with(&format!(
+                "server.restore_points: the folder of restore points is not private \
+                 (--restore-points {}: ",
+                link.display()
+            )) && refused.contains("the name is a link"),
+            "{refused}"
+        );
+        let points = base.join("points");
+        prepare_folders(&base.join("run-2"), Some(&points)).unwrap();
+        assert_eq!(mode(&points), 0o700);
+        prepare_folders(&base.join("run-3"), None).unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Third review, finding R3-3: what a folder of restore points already
+    /// holds is not taken on trust. The store reads back or writes through
+    /// every entry by name, so a link there (to a file that exists, or to
+    /// nowhere), a file with a second name, and a file of another account
+    /// each refuse the start, by the flag and the entry's name, and what
+    /// the entry points at is left as it was. Control: a folder that holds
+    /// this account's own files is taken, with the files as they were.
+    #[cfg(unix)]
+    #[test]
+    fn private_the_restore_points_folder_holds_only_this_accounts_own_entries() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let base = closed_base("om-restore-entries");
+        let mode = |at: &Path| std::fs::metadata(at).unwrap().permissions().mode() & 0o7777;
+        // A folder as an earlier run or another account's visit left it:
+        // open to others until this start closes it.
+        let folder = |name: &str| {
+            let dir = base.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            dir
+        };
+        let refused_for = |dir: &Path, entry: &str, why: &str| {
+            let said = restore_points_dir(dir).unwrap_err();
+            assert!(
+                said.starts_with(&format!("--restore-points {}: ", dir.display()))
+                    && said.contains(&format!("({}: ", dir.join(entry).display()))
+                    && said.contains(why)
+                    && said.ends_with(
+                        "remove the entry, or name a folder that holds only this account's own \
+                         restore points"
+                    ),
+                "{entry}: {said}"
+            );
+            // The folder was closed before its entries were looked at, and
+            // the entry stands as it was.
+            assert_eq!(mode(dir), 0o700, "{entry}");
+            assert!(
+                std::fs::symlink_metadata(dir.join(entry)).is_ok(),
+                "{entry}"
+            );
+        };
+        let outside = base.join("outside");
+        std::fs::write(&outside, b"not a restore point").unwrap();
+        let unchanged = || {
+            assert_eq!(std::fs::read(&outside).unwrap(), b"not a restore point");
+            assert!(std::fs::symlink_metadata(base.join("nowhere")).is_err());
+        };
+        // A link to a file that exists, where a restore point is read.
+        let linked = folder("linked");
+        std::os::unix::fs::symlink(&outside, linked.join("0707.snap")).unwrap();
+        refused_for(&linked, "0707.snap", "the name is a link");
+        // A link to nowhere, where the store makes its index.
+        let dangling = folder("dangling");
+        std::os::unix::fs::symlink(base.join("nowhere"), dangling.join("index.sqlite")).unwrap();
+        refused_for(&dangling, "index.sqlite", "the name is a link");
+        // A second name for a file that stands elsewhere, where the store
+        // writes a restore point before it renames it.
+        let second = folder("second");
+        std::fs::hard_link(&outside, second.join("0707.snap.tmp")).unwrap();
+        refused_for(&second, "0707.snap.tmp", "the file has a second name");
+        unchanged();
+        // Another account's file among this account's own. Only root can
+        // make one.
+        if om_private::user() == Some(0) {
+            let theirs = folder("theirs");
+            std::fs::write(theirs.join("0606.snap"), b"this account's own").unwrap();
+            std::fs::write(theirs.join("0707.snap"), b"another account's").unwrap();
+            std::os::unix::fs::chown(theirs.join("0707.snap"), Some(12345), None).unwrap();
+            refused_for(&theirs, "0707.snap", "it belongs to another account");
+            let after = std::fs::metadata(theirs.join("0707.snap")).unwrap();
+            assert_eq!(after.uid(), 12345);
+            assert_eq!(
+                std::fs::read(theirs.join("0707.snap")).unwrap(),
+                b"another account's"
+            );
+        } else {
+            eprintln!(
+                "NOT CHECKED (not root): a folder of restore points that holds a file of \
+                 another account is refused. Run as root to check it \
+                 (scripts/ci/root_tests.sh)."
+            );
+        }
+        // The control: this account's own files, and nothing else.
+        let own = folder("own");
+        let held = [
+            ("0707.snap", &b"an earlier point"[..], 0o644),
+            ("index.sqlite", &b"an earlier index"[..], 0o600),
+        ];
+        for (name, bytes, open) in held {
+            std::fs::write(own.join(name), bytes).unwrap();
+            std::fs::set_permissions(own.join(name), std::fs::Permissions::from_mode(open))
+                .unwrap();
+        }
+        restore_points_dir(&own).unwrap();
+        assert_eq!(mode(&own), 0o700);
+        for (name, bytes, open) in held {
+            assert_eq!(std::fs::read(own.join(name)).unwrap(), bytes, "{name}");
+            assert_eq!(mode(&own.join(name)), open, "{name}");
+        }
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), held.len());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Fourth review, finding S4-1: a folder of restore points that cannot
+    /// be listed is refused for that, in words that are true. The shared
+    /// rule takes this account's own folder of mode 0300 (it is closed to
+    /// every other account), and the listing then fails. The refusal was
+    /// the one for an entry that is not this account's own, with the advice
+    /// to remove the entry, when no entry had been found. It names the
+    /// flag, the folder and the system's error, names no entry, and leaves
+    /// the folder's mode as it was. Control: the same folder with mode 0700
+    /// is taken, with what it holds. Root lists a folder whatever its mode
+    /// says, so the refusal is a case for an ordinary user. Review of that
+    /// fix: a folder its owner can list and not enter (0600, 0400) was
+    /// still refused as holding an entry that is not this account's own;
+    /// it is refused as a folder that cannot be entered.
+    #[cfg(unix)]
+    #[test]
+    fn private_the_restore_points_folder_that_cannot_be_listed_is_refused_as_that() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = closed_base("om-restore-unlisted");
+        let mode = |at: &Path| std::fs::metadata(at).unwrap().permissions().mode() & 0o7777;
+        let set = |at: &Path, to: u32| {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(to)).unwrap();
+        };
+        let dir = base.join("points");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("0707.snap"), b"an earlier point").unwrap();
+        set(&dir, 0o300);
+        if om_private::user() == Some(0) {
+            eprintln!(
+                "NOT CHECKED (root): a folder of restore points that its owner cannot list \
+                 (mode 0300) is refused as a folder that cannot be listed, and one its owner \
+                 cannot enter (0600, 0400) as that. Root lists and enters a folder whatever \
+                 its mode says; run this test as an ordinary user to check it."
+            );
+        } else {
+            let system = std::fs::read_dir(&dir)
+                .expect_err("its owner cannot list a folder of mode 0300")
+                .to_string();
+            let said = restore_points_dir(&dir);
+            let left = mode(&dir);
+            // Readable again before anything is asserted, so that a failure
+            // leaves a folder the next run can remove.
+            set(&dir, 0o700);
+            let said = said.unwrap_err();
+            assert_eq!(
+                said,
+                format!(
+                    "--restore-points {}: the folder cannot be listed ({system}), so what it \
+                     holds was not looked at; give its owner the right to read it (mode 0700), \
+                     or name another folder",
+                    dir.display()
+                )
+            );
+            assert!(
+                !said.contains("entry") && !said.contains("0707.snap"),
+                "{said}"
+            );
+            assert_eq!(left, 0o300);
+            for listed_only in [0o600, 0o400] {
+                set(&dir, listed_only);
+                let system = std::fs::symlink_metadata(dir.join("0707.snap"))
+                    .expect_err("its owner cannot enter a folder without the right to")
+                    .to_string();
+                let said = restore_points_dir(&dir);
+                let left = mode(&dir);
+                set(&dir, 0o700);
+                assert_eq!(
+                    said.unwrap_err(),
+                    format!(
+                        "--restore-points {}: the folder cannot be entered ({system}), so what \
+                         it holds was not looked at; give its owner the right to enter it (mode \
+                         0700), or name another folder",
+                        dir.display()
+                    )
+                );
+                assert_eq!(left, listed_only);
+            }
+        }
+        // The control: the same folder, which its owner can now read.
+        set(&dir, 0o700);
+        restore_points_dir(&dir).unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(
+            std::fs::read(dir.join("0707.snap")).unwrap(),
+            b"an earlier point"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

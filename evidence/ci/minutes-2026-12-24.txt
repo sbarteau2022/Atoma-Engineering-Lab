@@ -1,0 +1,459 @@
+The minutes of the CI, for ONE_MIND §3.3.1, Result 11. Read from GitHub on 2026-12-24 at 20:53Z.
+
+The 275 runs of the workflow `gate` created from 2026-12-23T12:46Z to 2026-12-24T20:48Z (`gh api repos/<owner>/<repository>/
+actions/runs`, each run's jobs with their steps, and the scope job's log). Times are UTC. A minute is a billed minute: each
+job's time from start to end, rounded up to a whole minute; a job that never got a machine counts none. The repository was
+public until about 2026-12-24T19:51Z, so until then nothing was billed and the machines were twice as large (Result 10): the
+minutes say how the CI spends, not what was paid. Runs still going at 20:53Z are counted up to there.
+"Under the rules" is the same run with only the jobs scope.py names now, each as long as it took (section 5 says how).
+
+1. Where the minutes went
+
+                                                  runs  minutes under the rules
+  pull requests                                    247     6063            4528
+    full: gate.yml edited                           52     3142            1839
+    scoped                                         159     2025            2003
+    full: root Cargo.toml edited                     6      471             261
+    full: scope.py edited                            6      416             416
+    cancelled before the scope was named            24        9               9
+  main                                              24      965             419
+    full: gate.yml edited                            8      638             330
+    scoped                                          15      249              45
+    full: root Cargo.toml edited                     1       78              44
+  by night and by hand                               4      310             310
+  all                                              275     7338            5257
+
+  Of the 2081 minutes the rules save, 244 are those of runs whose root Cargo.toml changed. The rule for that file is Result 6's and
+  was on main from 11:07Z of the second day; what this change adds is the other 1837, 25% of all.
+
+  The jobs, minutes as they ran: native 1824, gate 1631, mind 1200, mlx-cpu 969, memory 558, code-c-family 395, scope 262, metal-text 255, metal-compile 158, system 86
+
+  Minutes of one green run (least, median, most):
+    full pull request run       31 runs  49, 76, 142
+    scoped pull request run    105 runs  3, 12, 54
+    full run on main             7 runs  72, 78, 144
+    scoped run on main          15 runs  3, 18, 46
+    by night and by hand         3 runs  77, 81, 83
+    On the smaller machines of a private repository, in the hour from 19:52Z to 20:53Z and the run of main after it: full
+    runs of pull requests 80 to 94, of main 91 and 92 (51664485614, 51656468819); scoped runs 5 to 20, and 22 on main.
+
+2. Main repeats what a pull request run has just tested
+
+  19 of the 24 runs on main tested a merge whose second parent had ended green in a pull request run started after main's last
+  commit before the merge: the same two trees, so the same scope and the same tests. They took 766 of main's 965 minutes.
+  Under the rules 13 of them stop after the scope job; the others run the jobs whose saved cache the change makes useless.
+
+3. The rules in JOBS against the conditions they replace
+
+  For the 144 finished scoped runs that main's rule leaves alone, JOBS in scope.py, given the crates, the touched crates and the two
+  flags the run's own scope step printed, names exactly the jobs that ran in 144 and other jobs in 0. (The system gate ran by
+  night only until pull request 228 merged at 19:52Z, so it is left out of the comparison before that.)
+
+4. Every run
+
+  same: main's run repeats a green pull request run of the same change. jobs: what the rules name beside the scope job.
+
+  run         where head     created     ended     minutes rules  cause                                same jobs
+  51335682995 main  c8427396 12-23 12:46 success        77    74  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51336516453 PR    1872ef73 12-23 12:50 success        21    21  scoped                                    gate system mlx-cpu
+  51336618715 PR    a724a83d 12-23 12:51 success        81    43  full: root Cargo.toml edited              gate memory system mind code-c-family mlx-cpu
+  51337455625 PR    8c1e3046 12-23 12:55 success        23    23  scoped                                    gate memory system mind code-c-family
+  51338994338 PR    33a3dbca 12-23 13:03 success         5     4  scoped                                    gate
+  51343332076 PR    3a6c94ff 12-23 13:25 failure         3     3  scoped                                    gate system mlx-cpu
+  51343975420 PR    141a1f9f 12-23 13:28 cancelled       1     1  cancelled before the scope was named
+  51344020051 PR    495c97f1 12-23 13:28 success        19    19  scoped                                    gate system mlx-cpu
+  51350197118 PR    e74779b2 12-23 13:59 success        54    54  scoped                                    gate native mlx-cpu metal-text metal-compile
+  51356053526 asked 8bf83774 12-23 14:27 success        83    83  asked (night or by hand)
+  51358145483 main  aaa3c461 12-23 14:37 success        22     1  scoped                               yes
+  51358311703 PR    a51dda3e 12-23 14:38 failure        41    41  scoped                                    gate native mlx-cpu metal-text metal-compile
+  51359596873 PR    58abf301 12-23 14:44 success         5     4  scoped                                    gate
+  51359889375 PR    b206349f 12-23 14:45 success        18    18  scoped                                    gate system mlx-cpu
+  51375451940 PR    e3c8c203 12-23 15:58 cancelled      51    51  scoped                                    gate native mlx-cpu metal-text metal-compile
+  51378631609 PR    3699a614 12-23 16:13 failure        38    38  scoped                                    gate native mlx-cpu metal-text metal-compile
+  51396085056 main  ec2db55e 12-23 17:35 success        24     1  scoped                               yes
+  51396537228 PR    8229ba57 12-23 17:37 success        21    21  scoped                                    gate memory system mind code-c-family
+  51397162260 PR    e411f757 12-23 17:40 cancelled      11    11  scoped                                    gate native mlx-cpu metal-text metal-compile
+  51397457336 PR    59298417 12-23 17:42 success        49    49  scoped                                    gate native mlx-cpu metal-text metal-compile
+  51397977376 main  4d86b8ba 12-23 17:44 success        18     1  scoped                               yes
+  51400300432 PR    74736235 12-23 17:56 success        20    20  scoped                                    gate memory system mind code-c-family
+  51407068305 PR    bc0fa249 12-23 18:29 success        21    21  scoped                                    gate memory system mind code-c-family
+  51413950269 PR    9218f346 12-23 19:03 success         4     4  scoped                                    gate
+  51414824830 main  c8267477 12-23 19:07 success         5     1  scoped                               yes
+  51439971009 PR    98d83ea0 12-23 21:16 success        24    24  scoped                                    gate mlx-cpu
+  51443668592 PR    fb5937f6 12-23 21:35 success        14    14  scoped                                    gate mlx-cpu
+  51444817284 PR    13725973 12-23 21:41 failure         3     3  scoped                                    gate
+  51446444910 PR    b4cb1fb0 12-23 21:50 failure        14    14  scoped                                    gate mlx-cpu
+  51446935607 PR    c6e00dce 12-23 21:53 failure         2     2  scoped                                    gate
+  51448436836 PR    814a2346 12-23 22:01 failure        13    13  scoped                                    gate mlx-cpu
+  51451323831 PR    960d9468 12-23 22:17 success        18    18  scoped                                    gate mlx-cpu
+  51452381781 PR    e29a0e71 12-23 22:22 failure         3     3  scoped                                    gate
+  51453068633 PR    02bb9162 12-23 22:26 cancelled       3     3  scoped                                    gate mlx-cpu
+  51453144422 PR    f81f3e27 12-23 22:27 cancelled       3     2  scoped                                    gate
+  51453306085 PR    bce18809 12-23 22:28 failure        13    13  scoped                                    gate mlx-cpu
+  51453365192 PR    8d04d6ae 12-23 22:28 failure        11    11  scoped                                    gate mlx-cpu
+  51453364747 PR    8d04d6ae 12-23 22:28 cancelled       0     0  cancelled before the scope was named
+  51453367005 PR    edd55975 12-23 22:28 failure         2     2  scoped                                    gate
+  51453484571 PR    a5ff6013 12-23 22:29 failure         3     3  scoped                                    gate
+  51456705196 PR    0442e823 12-23 22:47 cancelled       9     2  full: gate.yml edited                     gate
+  51456867753 PR    21eaca2f 12-23 22:48 success        81     9  full: gate.yml edited                     gate
+  51457861623 PR    5eb0e1b1 12-23 22:54 success        20    20  scoped                                    gate memory system mind code-c-family
+  51463034170 PR    fd6a612f 12-23 23:24 cancelled       1     1  scoped                                    gate mlx-cpu
+  51463092847 PR    446edda5 12-23 23:24 cancelled       1     1  cancelled before the scope was named
+  51463135811 PR    a49c4a7f 12-23 23:25 failure        12    12  scoped                                    gate mlx-cpu
+  51466003427 PR    21f1e140 12-23 23:42 failure        17    17  scoped                                    gate memory system mind code-c-family
+  51469104804 PR    e9cb4e06 12-24 00:02 cancelled       5     5  scoped                                    gate code-c-family
+  51469631488 PR    2726535b 12-24 00:05 failure         5     5  scoped                                    gate code-c-family
+  51475106119 PR    1378b330 12-24 00:40 failure         4     4  scoped                                    gate system mlx-cpu
+  51475223240 PR    2733c6d3 12-24 00:40 cancelled       1     1  cancelled before the scope was named
+  51475254940 PR    621d2fab 12-24 00:40 failure        71    30  full: gate.yml edited                     gate memory system mind code-c-family
+  51476814032 PR    71055b91 12-24 00:50 success        17    17  scoped                                    gate mlx-cpu
+  51477567993 PR    aa3ed8cf 12-24 00:55 failure        13    13  scoped                                    gate mlx-cpu
+  51477567922 PR    040a814c 12-24 00:55 failure         9     9  scoped                                    gate mlx-cpu
+  51477567743 PR    040a814c 12-24 00:55 cancelled       0     0  cancelled before the scope was named
+  51477567383 PR    aa3ed8cf 12-24 00:55 cancelled       0     0  cancelled before the scope was named
+  51477570938 PR    c74690c3 12-24 00:55 failure         2     2  scoped                                    gate
+  51477568717 PR    cbcdc75e 12-24 00:55 failure         3     2  scoped                                    gate
+  51477568706 PR    cbcdc75e 12-24 00:55 cancelled       0     0  cancelled before the scope was named
+  51478466805 PR    4016653f 12-24 01:01 failure        17    17  scoped                                    gate memory system mind code-c-family
+  51478779845 PR    a45cd852 12-24 01:03 failure         5     5  scoped                                    gate code-c-family
+  51480105747 PR    54b96a61 12-24 01:11 failure         3     3  scoped                                    gate system mlx-cpu
+  51482833159 PR    67c485e3 12-24 01:29 cancelled      79    41  full: gate.yml edited                     gate memory system mind code-c-family
+  51485183941 PR    b73294b3 12-24 01:44 cancelled      17     9  full: gate.yml edited                     gate memory system mind code-c-family
+  51485538885 PR    56eeaeb1 12-24 01:47 cancelled      71    40  full: gate.yml edited                     gate memory system mind code-c-family
+  51487041910 PR    745a76ea 12-24 01:57 success        19    19  scoped                                    gate mlx-cpu
+  51487573992 PR    01bee95f 12-24 02:01 cancelled      56    25  full: gate.yml edited                     gate memory system mind code-c-family
+  51488819947 PR    09c2f2d2 12-24 02:09 cancelled      34    17  full: gate.yml edited                     gate memory system mind code-c-family
+  51489505383 PR    3d97150f 12-24 02:13 cancelled      76    41  full: gate.yml edited                     gate memory system mind code-c-family
+  51489696245 PR    b80194b7 12-24 02:15 failure         5     5  scoped                                    gate system mlx-cpu
+  51489703185 PR    8bc1c9c2 12-24 02:15 failure         2     2  scoped                                    gate
+  51489703007 PR    c9c71555 12-24 02:15 failure         2     2  scoped                                    gate
+  51489702277 PR    c9c71555 12-24 02:15 cancelled       0     0  cancelled before the scope was named
+  51489705587 PR    9014c36d 12-24 02:15 failure         9     9  scoped                                    gate mlx-cpu
+  51489704514 PR    ed4c349c 12-24 02:15 failure         9     9  scoped                                    gate mlx-cpu
+  51489704300 PR    ed4c349c 12-24 02:15 cancelled       0     0  cancelled before the scope was named
+  51489710996 PR    7846fffa 12-24 02:15 failure        18    18  scoped                                    gate memory system mind code-c-family
+  51489716776 PR    4464c34d 12-24 02:15 failure         6     6  scoped                                    gate code-c-family
+  51490135265 PR    5c916b9e 12-24 02:17 failure         3     3  scoped                                    gate system mlx-cpu
+  51491029699 PR    8fca5702 12-24 02:23 success        12    12  scoped                                    gate system mlx-cpu
+  51491035529 PR    9d10cdb4 12-24 02:23 success        12    12  scoped                                    gate system mlx-cpu
+  51491038262 PR    06b55fec 12-24 02:23 success         4     4  scoped                                    gate
+  51491038077 PR    8b341124 12-24 02:23 success        15    15  scoped                                    gate mlx-cpu
+  51491037743 PR    8b341124 12-24 02:23 cancelled       0     0  cancelled before the scope was named
+  51491037290 PR    a3a63536 12-24 02:23 success         5     5  scoped                                    gate
+  51491037253 PR    06b55fec 12-24 02:23 cancelled       0     0  cancelled before the scope was named
+  51491043390 PR    ce1d64a0 12-24 02:23 success        15    15  scoped                                    gate mlx-cpu
+  51491047505 PR    04425770 12-24 02:23 success        21    21  scoped                                    gate memory system mind code-c-family
+  51491051332 PR    158770f4 12-24 02:23 success         9     9  scoped                                    gate code-c-family
+  51491828939 PR    cde3b09b 12-24 02:29 success        83    45  full: gate.yml edited                     gate memory system mind code-c-family
+  51494005775 PR    9869e1e2 12-24 02:43 success        73    72  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51499088890 PR    ed959ba2 12-24 03:17 success        74    73  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51499590022 main  4f8720fa 12-24 03:21 success        89     1  full: gate.yml edited                yes
+  51499730771 PR    43b027bf 12-24 03:22 success        19    19  scoped                                    gate memory system mind code-c-family
+  51499731759 PR    710ed095 12-24 03:22 cancelled      50    27  full: gate.yml edited                     gate memory system mind code-c-family
+  51499886068 PR    812272f0 12-24 03:23 cancelled      40    40  scoped                                    gate native mlx-cpu metal-text metal-compile
+  51500004816 PR    00ac4bff 12-24 03:24 success        80    43  full: root Cargo.toml edited              gate memory system mind code-c-family mlx-cpu
+  51500657704 main  eb6e6486 12-24 03:28 success        21     1  scoped                               yes
+  51501000580 PR    46e18f8e 12-24 03:30 success        82    43  full: gate.yml edited                     gate memory system mind code-c-family
+  51502172023 PR    957402ac 12-24 03:38 success        78    78  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51502940455 PR    5682290f 12-24 03:44 success        52    52  scoped                                    gate native mlx-cpu metal-text metal-compile
+  51503173230 PR    32a947a1 12-24 03:45 success        18    18  scoped                                    gate mlx-cpu
+  51503181393 PR    d95a93eb 12-24 03:45 cancelled       0     0  cancelled before the scope was named
+  51503179711 PR    a43f2b05 12-24 03:45 success        20    20  scoped                                    gate mlx-cpu
+  51503179456 PR    a43f2b05 12-24 03:45 cancelled       0     0  cancelled before the scope was named
+  51503183142 PR    24558f2f 12-24 03:45 success         4     4  scoped                                    gate
+  51503182316 PR    d95a93eb 12-24 03:45 success         5     4  scoped                                    gate
+  51503185492 PR    69e8e87e 12-24 03:45 success        15    15  scoped                                    gate mlx-cpu
+  51503193886 PR    de2dcd91 12-24 03:45 success        10    10  scoped                                    gate code-c-family
+  51503193055 PR    4d1ba320 12-24 03:45 success        24    24  scoped                                    gate memory system mind code-c-family
+  51503202025 PR    c53105ef 12-24 03:45 success        12    12  scoped                                    gate system mlx-cpu
+  51503203945 PR    5d08056b 12-24 03:45 success        12    12  scoped                                    gate system mlx-cpu
+  51503296439 PR    c23357b0 12-24 03:46 success         4     4  scoped                                    gate
+  51503474238 PR    52d8ba30 12-24 03:47 success         4     3  scoped                                    gate
+  51504676053 PR    1880e696 12-24 03:56 success        76    40  full: gate.yml edited                     gate memory system mind code-c-family
+  51504834553 PR    379b2bbf 12-24 03:57 cancelled      17    17  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51504901076 main  0daba731 12-24 03:57 success        46     1  scoped                               yes
+  51505144408 PR    73326f5f 12-24 03:59 success        69    69  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51505151819 PR    2196f1e7 12-24 03:59 cancelled      77    47  full: root Cargo.toml edited              gate memory system mind code-c-family mlx-cpu
+  51507495665 PR    b9eec626 12-24 04:15 failure         2     2  scoped                                    gate
+  51507605242 main  8e096daf 12-24 04:16 success        87    54  full: gate.yml edited                     gate memory system mind code-c-family
+  51507840544 PR    b3b76157 12-24 04:18 success         5     4  scoped                                    gate
+  51508016868 PR    8b5b8fee 12-24 04:19 success        83    48  full: root Cargo.toml edited              gate memory system mind code-c-family mlx-cpu
+  51508467977 PR    6b092416 12-24 04:22 success        76    76  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51508683260 PR    37538bce 12-24 04:23 success         5     4  scoped                                    gate
+  51509728288 PR    2f3b7df7 12-24 04:31 success        19    19  scoped                                    gate mlx-cpu
+  51509734940 PR    b324e4ef 12-24 04:31 success         6     6  scoped                                    gate
+  51509735923 PR    79b24ae2 12-24 04:31 success        23    23  scoped                                    gate mlx-cpu
+  51509744084 PR    eb1789cf 12-24 04:31 success         4     3  scoped                                    gate
+  51509747181 PR    69ca09b3 12-24 04:31 success        22    22  scoped                                    gate mlx-cpu
+  51509748720 PR    dca1977a 12-24 04:31 success        25    25  scoped                                    gate memory system mind code-c-family
+  51509752613 PR    d114c343 12-24 04:31 success         9     9  scoped                                    gate code-c-family
+  51509757950 PR    345b86c2 12-24 04:31 success        13    13  scoped                                    gate system mlx-cpu
+  51509762877 PR    e5873936 12-24 04:31 success        15    15  scoped                                    gate system mlx-cpu
+  51510381900 PR    b587b686 12-24 04:35 success         5     4  scoped                                    gate
+  51511570185 main  41e66b45 12-24 04:44 success        72    44  full: gate.yml edited                yes  gate memory mind code-c-family mlx-cpu
+  51512139846 PR    e13a6394 12-24 04:48 success        67    40  full: root Cargo.toml edited              gate memory system mind code-c-family mlx-cpu
+  51513588549 PR    469dd96d 12-24 04:58 success        13    13  scoped                                    gate mlx-cpu
+  51513593596 PR    ed65ec9d 12-24 04:58 success         6     6  scoped                                    gate
+  51513595188 PR    1369e3c7 12-24 04:58 success        13    13  scoped                                    gate mlx-cpu
+  51513599585 PR    0bc0d4c4 12-24 04:58 success         5     4  scoped                                    gate
+  51513602873 PR    b26f999d 12-24 04:58 success        11    11  scoped                                    gate mlx-cpu
+  51513609276 PR    4e0aeb72 12-24 04:58 success        22    22  scoped                                    gate memory system mind code-c-family
+  51513611790 PR    5bb774b6 12-24 04:58 success        10    10  scoped                                    gate code-c-family
+  51513617108 PR    948c7975 12-24 04:58 success        13    13  scoped                                    gate system mlx-cpu
+  51513620042 PR    e84fad0e 12-24 04:58 success        14    14  scoped                                    gate system mlx-cpu
+  51513706081 PR    153bd34e 12-24 04:59 success        26    26  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51514195968 PR    044b0a33 12-24 05:02 success        24    24  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51516160015 PR    0cd20117 12-24 05:16 success         5     4  scoped                                    gate
+  51520425895 PR    8f537458 12-24 05:45 success        77    77  full: scope.py edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51521483297 PR    ab855615 12-24 05:52 success        29    29  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51534553254 PR    a590c9c8 12-24 07:18 success         5     4  scoped                                    gate
+  51537732043 PR    b8ae46cd 12-24 07:38 success       142    16  full: gate.yml edited                     gate
+  51544671974 asked 97534f6f 12-24 08:22 success        81    81  asked (night or by hand)
+  51545784668 PR    0897bebb 12-24 08:29 cancelled      74    74  full: scope.py edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51546019998 PR    7d4dbac5 12-24 08:30 success        83    40  full: root Cargo.toml edited              gate memory system mind code-c-family mlx-cpu
+  51546486913 PR    f8cf81a1 12-24 08:33 success         5     5  scoped                                    gate
+  51547143963 PR    4bcefd84 12-24 08:37 success         5     4  scoped                                    gate
+  51547925368 PR    4dd96547 12-24 08:41 success         5     4  scoped                                    gate
+  51548618162 PR    b0164eb5 12-24 08:46 success        74    74  full: scope.py edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51549645290 main  1ef6198c 12-24 08:52 success        78    44  full: root Cargo.toml edited         yes  gate memory mind code-c-family mlx-cpu
+  51550141224 PR    c36f3988 12-24 08:55 success        29    29  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51550180712 PR    bf757fdb 12-24 08:55 success         6     6  scoped                                    gate
+  51550219912 PR    2bac908e 12-24 08:56 success         6     4  scoped                                    gate
+  51550228689 PR    2236294b 12-24 08:56 success         5     4  scoped                                    gate
+  51552119379 PR    766f3a7c 12-24 09:07 cancelled      69    69  full: scope.py edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51553179570 main  1bee3e4c 12-24 09:13 success         5     1  scoped                               yes
+  51553356351 PR    5608b812 12-24 09:14 success        25    25  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51553951888 main  df954a99 12-24 09:18 success         5     4  scoped                                    gate
+  51554559435 PR    12efe22f 12-24 09:21 cancelled      52    52  full: scope.py edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51554676672 main  9251e2e8 12-24 09:22 success         5     4  scoped                                    gate
+  51555384914 main  c1e7a21e 12-24 09:26 success        25    25  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51555536355 asked ea82fe51 12-24 09:27 success        77    77  asked (night or by hand)
+  51556366904 PR    b7ba88cd 12-24 09:32 success        70    70  full: scope.py edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51559458247 PR    e30bec08 12-24 09:50 success         4     4  scoped                                    gate
+  51560133485 main  ad977034 12-24 09:55 success         6     1  scoped                               yes
+  51565981850 PR    5832eebe 12-24 10:30 success        74    74  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51572039714 main  8078f715 12-24 11:07 success        76    44  full: gate.yml edited                yes  gate memory mind code-c-family mlx-cpu
+  51573961565 PR    587d45c3 12-24 11:19 cancelled      76     8  full: gate.yml edited                     gate
+  51575126945 PR    cf964eb9 12-24 11:26 success        80    80  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51576882828 PR    d6c6440f 12-24 11:37 success         8     8  scoped                                    gate mlx-cpu
+  51576958967 PR    9e8343f6 12-24 11:37 success        62     9  full: gate.yml edited                     gate
+  51577467643 PR    b57c8820 12-24 11:40 success         3     3  scoped                                    gate
+  51578139728 main  d05a15fb 12-24 11:45 success         3     1  scoped                               yes
+  51579017419 PR    dfcb7035 12-24 11:50 success         9     9  scoped                                    gate mlx-cpu
+  51579697020 PR    e9ce1b6f 12-24 11:55 success        13    13  scoped                                    gate system mlx-cpu
+  51581152660 PR    475a12a6 12-24 12:04 success        11    11  scoped                                    gate system mlx-cpu
+  51581263383 PR    f27e712c 12-24 12:05 failure         8     8  scoped                                    gate mlx-cpu
+  51581585781 PR    4861b1ee 12-24 12:07 failure        28    28  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51582018488 PR    9e64c4be 12-24 12:09 success        11    11  scoped                                    gate mlx-cpu
+  51583863678 PR    f7d7c90f 12-24 12:21 cancelled      48     7  full: gate.yml edited                     gate
+  51584505841 PR    7cad4822 12-24 12:25 success        10    10  scoped                                    gate mlx-cpu
+  51584605422 PR    81e3d774 12-24 12:25 success        10    10  scoped                                    gate mlx-cpu
+  51584609200 PR    1675e6cb 12-24 12:25 success         4     4  scoped                                    gate
+  51584619701 PR    1d2a7700 12-24 12:25 success         4     3  scoped                                    gate
+  51584617883 PR    520013e1 12-24 12:25 success        11    11  scoped                                    gate mlx-cpu
+  51584625554 PR    baf1861d 12-24 12:25 success        11    11  scoped                                    gate mlx-cpu
+  51584628780 PR    2baf8cf3 12-24 12:25 success        28    28  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51584635882 PR    3b21e604 12-24 12:25 success         7     7  scoped                                    gate code-c-family
+  51584643631 PR    ac2b4bf8 12-24 12:25 success        11    11  scoped                                    gate system mlx-cpu
+  51584648133 PR    5da75061 12-24 12:25 success        12    12  scoped                                    gate system mlx-cpu
+  51585152082 PR    06434799 12-24 12:29 failure        25    25  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51585174501 PR    bf064027 12-24 12:29 cancelled      52     8  full: gate.yml edited                     gate
+  51586142753 PR    98e7f4c9 12-24 12:35 cancelled       5     5  scoped                                    gate mlx-cpu
+  51586501558 PR    f928b7d1 12-24 12:37 success        20    20  scoped                                    gate memory system mind code-c-family
+  51586523421 PR    cd3b9f3f 12-24 12:37 success         8     8  scoped                                    gate mlx-cpu
+  51586762181 PR    c9250f76 12-24 12:38 cancelled      62    31  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51587065558 PR    95888107 12-24 12:40 success        49     8  full: gate.yml edited                     gate
+  51588222941 PR    95591b2d 12-24 12:47 cancelled       7     7  scoped                                    gate mlx-cpu
+  51588364939 PR    90e71362 12-24 12:48 success        88    88  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51588519500 PR    71977b14 12-24 12:49 success         4     3  scoped                                    gate
+  51588723939 PR    b9167b16 12-24 12:51 cancelled       1     1  cancelled before the scope was named
+  51588821265 PR    94b98160 12-24 12:51 success         9     9  scoped                                    gate mlx-cpu
+  51588844641 PR    64bead45 12-24 12:51 cancelled       1     1  cancelled before the scope was named
+  51588903823 PR    b00e60c5 12-24 12:52 failure         1     1  cancelled before the scope was named
+  51590922319 PR    2645f1f1 12-24 13:04 failure         1     1  cancelled before the scope was named
+  51591250190 PR    ea2ce81d 12-24 13:06 failure        63    35  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51591717782 PR    d73c1226 12-24 13:09 success        11    11  scoped                                    gate system mlx-cpu
+  51604761571 asked d05a15fb 12-24 14:28 failure        69    69  asked (night or by hand)
+  51608973289 PR    c4577ebb 12-24 14:53 cancelled      21    13  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51609372218 PR    f78c8d32 12-24 14:56 failure         8     8  scoped                                    gate system mlx-cpu
+  51609410166 PR    f2256c84 12-24 14:56 success        62    33  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51610311280 PR    bbd19b17 12-24 15:01 success        14    14  scoped                                    gate system mlx-cpu
+  51618325122 PR    3b9405e2 12-24 15:48 success        25    25  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51620889622 main  9a4c43f8 12-24 16:04 success        29     1  scoped                               yes
+  51621867300 PR    b499d768 12-24 16:10 success        59    32  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51633295878 PR    68182bb1 12-24 17:20 cancelled      28    19  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51633833567 PR    eb712929 12-24 17:23 success        59    27  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51640436151 PR    59a7d3bd 12-24 18:06 success        76    76  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51641336210 PR    abd6a773 12-24 18:11 failure         1     1  cancelled before the scope was named
+  51641695751 PR    90e93852 12-24 18:14 success        62    31  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51641732632 PR    035ddd7a 12-24 18:14 failure         1     1  cancelled before the scope was named
+  51642739381 PR    2f35deb7 12-24 18:20 success        13    13  scoped                                    gate system mlx-cpu
+  51643807388 main  bf1265d5 12-24 18:27 success       144    46  full: gate.yml edited                yes  mind
+  51645353840 PR    029b2d51 12-24 18:37 cancelled      27    18  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51645427765 PR    d3c99860 12-24 18:38 cancelled      57    57  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51645771731 PR    577abe77 12-24 18:40 cancelled      48    26  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51646976772 PR    62c45394 12-24 18:48 success        54    54  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51647397249 PR    d8ba5e4c 12-24 18:51 cancelled      53    33  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51648715556 PR    fa042168 12-24 19:00 cancelled       9     7  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51648920379 PR    63599c3e 12-24 19:01 cancelled      19    13  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51649293591 PR    3d131af7 12-24 19:03 cancelled      35    22  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51649975464 PR    812e2330 12-24 19:08 cancelled       0     0  cancelled before the scope was named
+  51650009779 PR    52823ae7 12-24 19:08 cancelled      60    36  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51651065588 PR    79f7c7e6 12-24 19:15 success        11    11  scoped                                    gate mind code-c-family
+  51651599071 PR    be63e0e0 12-24 19:19 cancelled      28    18  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51651871177 main  cdab893e 12-24 19:21 success        13     1  scoped                               yes
+  51652110278 PR    ed031016 12-24 19:22 success        72    40  full: gate.yml edited                     gate memory system mind code-c-family mlx-cpu
+  51656468819 main  579b412f 12-24 19:52 failure        92    66  full: gate.yml edited                yes  gate memory system mind code-c-family mlx-cpu
+  51656748681 PR    059a05ea 12-24 19:54 success        13    13  scoped                                    gate mlx-cpu
+  51656876473 PR    c206ee17 12-24 19:55 cancelled      80     8  full: gate.yml edited                     gate
+  51656881150 PR    d53ffc8b 12-24 19:55 success         5     3  scoped                                    gate
+  51657127304 PR    63f06d9a 12-24 19:57 success        20    20  scoped                                    gate system mlx-cpu
+  51658746438 PR    da63a7e1 12-24 20:08 failure        94    24  full: gate.yml edited                     gate memory
+  51658820602 main  435aed18 12-24 20:08 success        22     1  scoped                               yes
+  51660582524 PR    29bc411f 12-24 20:20 success        81    44  full: gate.yml edited                     gate memory mind
+  51661154109 PR    e22b4930 12-24 20:24 cancelled      48    48  scoped                                    gate memory system mind code-c-family
+  51662091640 PR    630263ef 12-24 20:31 failure        90    90  full: gate.yml edited                     gate native memory system mind code-c-family mlx-cpu metal-text metal-compile
+  51663834562 PR    13791790 12-24 20:43 success        12    12  scoped                                    gate code-c-family
+  51663834227 PR    7cf61a62 12-24 20:43 success         6     6  scoped                                    gate
+  51663833950 PR    7cf61a62 12-24 20:43 cancelled       0     0  cancelled before the scope was named
+  51663837082 PR    232118c2 12-24 20:43 cancelled       0     0  cancelled before the scope was named
+  51663836376 PR    623bfda6 12-24 20:43 running         1     1  scoped                                    gate
+  51663836367 PR    623bfda6 12-24 20:43 cancelled       0     0  cancelled before the scope was named
+  51663836013 PR    84171cae 12-24 20:43 running        18    18  scoped                                    gate memory system mind code-c-family
+  51663835819 PR    2ade806a 12-24 20:43 running        10    10  scoped                                    gate system mlx-cpu
+  51663835558 PR    c3fd5f2a 12-24 20:43 running         1     1  scoped                                    gate memory system mind code-c-family mlx-cpu
+  51663835452 PR    e4a1f5a1 12-24 20:43 running         5     5  scoped                                    gate system mlx-cpu
+  51663834912 PR    e4a1f5a1 12-24 20:43 cancelled       0     0  cancelled before the scope was named
+  51663838397 PR    232118c2 12-24 20:43 success        17    17  scoped                                    gate mlx-cpu
+  51663837644 PR    4ab82db6 12-24 20:43 running         1     1  scoped                                    gate mlx-cpu
+  51663841951 PR    6f8ef691 12-24 20:43 running         1     1  scoped                                    gate mlx-cpu
+  51663869988 PR    bf74bce9 12-24 20:44 running         1     1  scoped                                    gate memory system mind code-c-family
+  51664485614 main  5cb0b1b5 12-24 20:48 running         1     1  full: gate.yml edited                yes  memory mind
+
+5. How it was read
+
+  pull.py asks GitHub; replay4.py runs scope.py of this change on every full run of a pull request and every run on main, in a
+  worktree at the run's commit (none of these pull requests is stacked on another); price.py adds up. For a scoped run of a
+  pull request the crates are those its own scope step printed. Two parts of the gate job are priced apart: the test step
+  of a full run whose change would now test few crates or none counts as the median test step of the 92 green scoped runs,
+  156 s, or as nothing; and the clippy steps count as nothing for a change of documents alone.
+
+  pull.py
+    import json,subprocess,concurrent.futures as F,re,os
+    R='repos/<owner>/<repository>'
+    def g(p):
+        for _ in range(3):
+            r=subprocess.run(['gh','api',p],capture_output=True,text=True)
+            if r.returncode==0: return json.loads(r.stdout)
+        raise SystemExit(p+r.stderr)
+    runs=[]
+    for pg in range(1,4): runs+=g(f'{R}/actions/runs?per_page=100&page={pg}')['workflow_runs']
+    runs=[r for r in runs if r['created_at']>='2026-12-23T12:46:00Z']
+    def one(r):
+        js=g(f"{R}/actions/runs/{r['id']}/jobs?per_page=100&filter=all")['jobs']
+        out=dict(id=r['id'],name=r['name'],branch=r['head_branch'],sha=r['head_sha'],event=r['event'],concl=r['conclusion'],created=r['created_at'],
+          jobs=[dict(id=j['id'],name=j['name'],concl=j['conclusion'],s=j['started_at'],e=j['completed_at'],runner=j['runner_id'],labels=j['labels'],
+            steps=[(s['name'],s['conclusion'],s['started_at'],s['completed_at']) for s in j['steps']]) for j in js])
+        out['why']=None
+        sc=[j for j in js if j['name']=='scope' and j['runner_id']]
+        if sc:
+            t=subprocess.run(['gh','api',f"{R}/actions/jobs/{sc[-1]['id']}/logs"],capture_output=True,text=True).stdout
+            m=re.search(r'scope: (everything|scoped) \((.*?)\)',t); out['why']=m.group(1)+' '+m.group(2) if m else None
+            for k in ('crates','touched','native','native_suites'):
+                m=re.search(rf'  {k}=(.*)',t); out[k]=m.group(1).strip() if m else None
+        return out
+    with F.ThreadPoolExecutor(8) as ex: data=list(ex.map(one,runs))
+    json.dump(data,open('runs.json','w')); print(len(data),data[-1]['created'])
+
+  replay4.py
+    # scope.py as this change has it, on every run of the window that its own record does not already settle: the full runs of
+    # pull requests, and main's. Writes, for each run, what the rules name.
+    import json, os, subprocess, sys, tempfile, datetime as D
+    REPO, RUNS, SCOPE, OUT = sys.argv[1:]
+    runs = [r for r in json.load(open(RUNS)) if r["name"] == "gate"]
+    when = lambda s: D.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    def git(*a, c=REPO):
+        r = subprocess.run(["git", "-C", c, *a], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else None
+    tree, out = tempfile.mkdtemp(dir=os.path.dirname(OUT)) + "/t", {}
+    git("worktree", "add", "-q", "--detach", tree, "origin/main")
+    for r in runs:
+        if r["event"] not in ("push", "pull_request") or r["event"] == "pull_request" and not (r["why"] or "").startswith("everything"):
+            continue
+        if git("cat-file", "-e", r["sha"] + "^{commit}") is None:
+            git("fetch", "-q", "origin", r["sha"])
+        if r["event"] == "push":
+            base = git("rev-parse", r["sha"] + "^1")
+            parents = git("log", "-1", "--format=%P", r["sha"]).split()
+        else:  # none of these pull requests is stacked on another: the base is where it left main
+            base = git("merge-base", r["sha"], git("log", "origin/main", "--first-parent", "-1", "--format=%H", f"--before={r['created']}"))
+            parents = []
+        # A green run of the same change: the pull request's head ran green after the main it was merged into was made.
+        same = len(parents) == 2 and any(
+            x["event"] == "pull_request" and x["sha"] == parents[1] and x["concl"] == "success"
+            and when(x["created"]) > when(git("log", "-1", "--format=%cI", parents[0])) for x in runs)
+        git("checkout", "-q", "--detach", r["sha"], c=tree)
+        x = subprocess.run([sys.executable, "-I", "-B", SCOPE, "--root", tree, "--base", base] + ["--tested"] * same,
+                           capture_output=True, text=True, check=True).stdout.splitlines()
+        out[r["id"]] = {"head": x[0], "same": same} | dict(line.strip().split("=", 1) for line in x[1:])
+    git("worktree", "remove", "--force", tree)
+    json.dump(out, open(OUT, "w"))
+    print(len(out))
+
+  price.py
+    import sys,json,math,datetime as D,collections as C,statistics as S
+    R='./'
+    runs=sorted((r for r in json.load(open(R+'runs.json')) if r['name']=='gate'),key=lambda r:r['created'])
+    rules={int(i):o for i,o in json.load(open(R+'replay4.json')).items()}
+    T=lambda s:D.datetime.fromisoformat(s.replace('Z','+00:00'))
+    sec=lambda a,b:(T(b)-T(a)).total_seconds() if a and b else 0
+    JOB={'scope':'scope','fmt /':'gate','native engine':'native','om-memory':'memory','system gate':'system','om-mind':'mind','om-code':'code-c-family',
+         'MLX executor':'mlx-cpu','Metal kernel text':'metal-text','Metal kernels compile':'metal-compile'}
+    job=lambda name:next(v for k,v in JOB.items() if name.startswith(k))
+    ran=lambda j:sec(j['s'],j['e']) if j['runner'] else 0
+    billed=lambda s:math.ceil(s/60) if s>0 else 0
+    def cause(r):
+        w=r['why'] or 'no scope'
+        if w.startswith('asked') or r['event'] in('schedule','workflow_dispatch'): return 'asked (night or by hand)'
+        if w.startswith('everything'): return w.split(' ',1)[1]
+        return 'scoped' if w.startswith('scoped') else w
+    def with_rules(r,o):
+        """the minutes of the same run, had only the jobs the rules name run, each as long as it took"""
+        named=json.loads(o['jobs']); whole=json.loads(o['whole']); n=o['packages'].split().count('-p'); m=0
+        for j in r['jobs']:
+            t=ran(j); k=job(j['name'])
+            if k!='scope' and k not in named: t=0
+            if k=='gate' and t and 'gate' not in whole:
+                for step,_,a,b in j['steps']:
+                    if step.startswith('Tests of the crates') and n<30 and cause(r)!='scoped': t-=max(0,sec(a,b)-(TESTS if n else 0))
+                    if step.startswith('Clippy') and not n: t-=sec(a,b)
+            m+=billed(t)
+        return m
+    sys.path.insert(0,'<repository>/scripts/ci'); import scope
+    SYSTEM='2026-12-24T19:52:40Z' # until pull request 228 the system gate ran by night only
+    def recorded(r):
+        """JOBS on what the run's own scope step printed"""
+        s={'crates':set(json.loads(r['crates'])),'touched':set(json.loads(r['touched'] or '[]')),'native':r['native']=='true','native_suites':(r['native_suites'] or r['native'])=='true'}
+        return {'jobs':json.dumps([j for j,f in scope.JOBS.items() if f(s)]),'whole':'[]','packages':' '.join('-p '+c for c in sorted(s['crates'])),'same':False,'head':r['why']}
+    if __name__=='__main__':
+        tests=[sec(a,b) for r in runs if cause(r)=='scoped' and r['concl']=='success' for j in r['jobs'] if job(j['name'])=='gate' for step,c,a,b in j['steps'] if step.startswith('Tests of the crates') and c=='success']
+        TESTS=S.median(tests); print('median test step of a scoped run',TESTS,len(tests))
+        rows=[];by=C.defaultdict(lambda:[0,0,0]);ev=C.defaultdict(lambda:[0,0,0]);agree=C.Counter();diff=[]
+        for r in runs:
+            was=sum(billed(ran(j)) for j in r['jobs']); o=rules.get(r['id'])
+            if cause(r)=='scoped' and not (o and o['same']): o=recorded(r)
+            now=with_rules(r,o) if o else was
+            kind={'push':'main','pull_request':'PR'}.get(r['event'],'asked')
+            for d,k in((by,(kind,cause(r))),(ev,kind)):
+                d[k][0]+=1;d[k][1]+=was;d[k][2]+=now
+            rows.append((r,kind,was,now,o))
+            if cause(r)=='scoped' and r['concl'] in('success','failure') and not (rules.get(r['id']) or {}).get('same'):
+                did={job(j['name']) for j in r['jobs'] if j['concl']!='skipped'}-{'scope'}; want=set(json.loads(o['jobs']))
+                if r['created']<SYSTEM: want-={'system'}
+                agree[did==want]+=1
+                if did!=want: diff.append((r['id'],r['event'],r['created'],r['branch'],'ran only',sorted(did-want),'named only',sorted(want-did)))
+        print({k:v for k,v in ev.items()},[sum(v[i] for v in ev.values()) for i in range(3)])
+        for k,v in sorted(by.items(),key=lambda x:-x[1][1]): print(v,k)
+        print('jobs named by the rules = jobs that ran, scoped green runs',agree)
+        for x in diff: print(x)
+        json.dump([(r['id'],kind,was,now) for r,kind,was,now,o in rows],open(R+'rows.json','w'))

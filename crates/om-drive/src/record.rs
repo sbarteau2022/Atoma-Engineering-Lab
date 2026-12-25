@@ -323,9 +323,12 @@ pub(crate) struct Recorder {
     captured: BTreeMap<u64, Digest32>,
 }
 
+/// The rule the engine sampled with. Packet SYS-1: a forced request's engine
+/// samples greedily, and that is what its steps record; the forced tokens are
+/// in the scheduler's input log (the submit), where a replay reads them.
 fn sampling_rule(s: &RequestSampling) -> Result<SamplingRule, OmError> {
     match *s {
-        RequestSampling::Greedy => Ok(SamplingRule::GREEDY),
+        RequestSampling::Greedy | RequestSampling::Forced(_) => Ok(SamplingRule::GREEDY),
         RequestSampling::Seeded {
             seed,
             temperature,
@@ -415,7 +418,7 @@ impl Recorder {
             Live {
                 prompt: req.prompt.clone(),
                 generated: Vec::new(),
-                sampling: req.sampling,
+                sampling: req.sampling.clone(),
                 max_new: req.max_new_tokens,
                 deadline: req.deadline,
                 attempts: 0,
@@ -889,11 +892,33 @@ impl Recorder {
                         format!("request={id}"),
                     )
                 })?;
-                l.generated.extend_from_slice(&got.tokens);
+                // Packet SYS-1: what the request generated is what the core
+                // committed: under teacher forcing the forced tokens at these
+                // indexes, not the engine's (those are the step's outputs).
+                let committed: Vec<u32> = match l.sampling.forced() {
+                    None => got.tokens.clone(),
+                    Some(f) => {
+                        let at = l.generated.len();
+                        f.get(at..at + got.tokens.len())
+                            .ok_or_else(|| {
+                                refuse(
+                                    "drive.record",
+                                    "a forced request generated past its forced reply",
+                                    format!(
+                                        "request={id}, generated={at}, step_tokens={}, forced={}",
+                                        got.tokens.len(),
+                                        f.len()
+                                    ),
+                                )
+                            })?
+                            .to_vec()
+                    }
+                };
+                l.generated.extend_from_slice(&committed);
                 if let Some(o) = l.open.as_mut() {
-                    o.known += got.tokens.len() as u32;
+                    o.known += committed.len() as u32;
                 }
-                produced.extend(got.tokens.iter().map(|&t| (id, t)));
+                produced.extend(committed.iter().map(|&t| (id, t)));
             }
         }
         self.captured.extend(fresh);

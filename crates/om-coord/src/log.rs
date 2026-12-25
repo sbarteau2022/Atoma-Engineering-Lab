@@ -104,6 +104,15 @@ struct Order {
     /// taken (finding H-02).
     epochs: u64,
     pending: std::collections::VecDeque<(Vec<u8>, Digest32)>,
+    /// Packet GOV-5: the agent whose nudge a `Governed` entry just decided
+    /// (the next entry must be that nudge's `Sent`), and how many nudges
+    /// were sent governed and how many not: a chain is one or the other.
+    governed: Option<Vec<u8>>,
+    nudges: (u32, u32),
+    /// Packet EDGE-4: the agent a `Seat` entry just named (the next entry
+    /// must be a send to it), and the seat acts named so far.
+    seat: Option<Vec<u8>>,
+    seat_acts: u32,
 }
 
 impl Order {
@@ -122,7 +131,10 @@ impl Order {
         if open_epoch
             && matches!(
                 body.kind,
-                CoordKind::Read { .. } | CoordKind::Accept { .. } | CoordKind::Close { .. }
+                CoordKind::Read { .. }
+                    | CoordKind::Accept { .. }
+                    | CoordKind::Close { .. }
+                    | CoordKind::Seat { .. }
             )
         {
             return Err(out(
@@ -130,7 +142,73 @@ impl Order {
                 format!("left={}", self.pending.len()),
             ));
         }
+        if let Some(g) = self.governed.take() {
+            match &body.kind {
+                CoordKind::Sent {
+                    agent, body: 0x11, ..
+                } if *agent == g => {}
+                _ => {
+                    return Err(out(
+                        "a governed entry is not followed by the send of its nudge",
+                        String::new(),
+                    ))
+                }
+            }
+        }
+        let after_seat = self.seat.take();
+        if let Some(a) = &after_seat {
+            match &body.kind {
+                CoordKind::Sent { agent, .. } if agent == a => {}
+                _ => {
+                    return Err(out(
+                        "a seat entry is not followed by a send to its agent",
+                        String::new(),
+                    ))
+                }
+            }
+        }
+        // A seat's nudge is the person's, not the monitor's: it is counted
+        // neither governed nor plain.
+        if let (CoordKind::Sent { body: 0x11, .. }, None) = (&body.kind, &after_seat) {
+            let governed = matches!(before.map(|b| &b.kind), Some(CoordKind::Governed { .. }));
+            if governed {
+                self.nudges.0 += 1;
+            } else {
+                self.nudges.1 += 1;
+            }
+            if self.nudges.0 > 0 && self.nudges.1 > 0 {
+                return Err(out(
+                    "a chain sends some nudges governed and some not",
+                    format!("governed={}, plain={}", self.nudges.0, self.nudges.1),
+                ));
+            }
+        }
         match &body.kind {
+            CoordKind::Seat { agent, seq, .. } => {
+                if !known(&self.agents, agent) {
+                    return Err(out(
+                        "a seat entry names an agent the open did not",
+                        String::new(),
+                    ));
+                }
+                if *seq != self.seat_acts + 1 {
+                    return Err(out(
+                        "a seat entry's act is not the seat's next",
+                        format!("seq={seq}, expected={}", self.seat_acts + 1),
+                    ));
+                }
+                self.seat_acts = *seq;
+                self.seat = Some(agent.clone());
+            }
+            CoordKind::Governed { agent, .. } => {
+                if !known(&self.agents, agent) {
+                    return Err(out(
+                        "a governed entry names an agent the open did not",
+                        String::new(),
+                    ));
+                }
+                self.governed = Some(agent.clone());
+            }
             CoordKind::Open { agents, .. } => {
                 if index != 0 {
                     return Err(out("an open entry that is not the first", String::new()));

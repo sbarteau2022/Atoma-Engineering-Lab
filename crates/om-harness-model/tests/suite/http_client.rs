@@ -13,7 +13,16 @@ use om_harness::ir::harness_loop::{
 };
 use om_harness::{ModelError, ModelPort};
 use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource};
+use om_hosted::endpoint::Secret;
 use std::time::{Duration, Instant};
+
+/// A token of `value`, read the only way the type is made: from a variable
+/// of the environment. Each caller names its own variable, so tests that run
+/// at once do not write the same one.
+fn token(var: &str, value: &str) -> Secret {
+    std::env::set_var(var, value);
+    Secret::from_env(var).unwrap()
+}
 
 fn request() -> ModelRequest {
     ModelRequest {
@@ -85,7 +94,7 @@ fn the_request_has_the_head_the_client_documents() {
     let peer = Peer::start(&["text\tx"]);
     let mut config = HttpConfig::new(&peer.base(), "peer-model");
     config.context_window = Some(100);
-    config.bearer = Some("secret-token".to_string());
+    config.bearer = Some(token("OM_LOOP_TEST_TOKEN_HEAD", "secret-token"));
     let (mut port, _) = HttpModelPort::connect(config).unwrap();
     port.complete(&request(), 5000).unwrap();
     let bytes = peer.request(1);
@@ -377,10 +386,13 @@ fn the_identity_depends_on_what_changes_the_requests_and_not_on_the_token() {
     assert_ne!(base, id(&|c| c.model = "other".to_string()));
     assert_ne!(base, id(&|c| c.base = "http://127.0.0.1:10".to_string()));
     assert_ne!(base, id(&|c| c.context_window = Some(101)));
-    assert_ne!(base, id(&|c| c.bearer = Some("a".to_string())));
+    assert_ne!(
+        base,
+        id(&|c| c.bearer = Some(token("OM_LOOP_TEST_TOKEN_ID_A", "a")))
+    );
     assert_eq!(
-        id(&|c| c.bearer = Some("a".to_string())),
-        id(&|c| c.bearer = Some("b".to_string())),
+        id(&|c| c.bearer = Some(token("OM_LOOP_TEST_TOKEN_ID_A", "a"))),
+        id(&|c| c.bearer = Some(token("OM_LOOP_TEST_TOKEN_ID_B", "b"))),
         "the token is not in the identity"
     );
     assert_ne!(base.0, [0u8; 32]);
@@ -465,6 +477,96 @@ fn a_configuration_that_cannot_be_used_is_refused_at_connect() {
     let mut c = HttpConfig::new("http://127.0.0.1:9", "m");
     c.context_window = Some(0);
     assert!(HttpModelPort::connect(c).is_err());
+}
+
+/// Packet HARDEN-1. This client has no TLS, so a token goes in the clear.
+/// With a token, a host that is not written as a loopback address is refused
+/// at connect and nothing is sent to it: not the request, and not the
+/// `/v1/models` probe that asks for the window. The peer here listens on
+/// 127.0.0.1 and is named `localhost`, which this machine resolves to it, so
+/// a request would arrive if one were sent.
+#[test]
+fn a_token_is_not_sent_in_the_clear_to_a_host_that_is_not_this_machine() {
+    let peer = Peer::start(&["models\t8192", "text\tx"]);
+    let port = peer.addr.rsplit_once(':').unwrap().1;
+    let arrived = || {
+        std::fs::read_dir(peer.dir.path().join("requests"))
+            .unwrap()
+            .count()
+    };
+    // The control (review finding HC-6): `localhost` reaches the peer from
+    // this machine, shown by a connect with no token and no stated window,
+    // whose probe arrives. Without it "nothing arrived" below would say
+    // nothing on a machine where the name does not resolve to 127.0.0.1.
+    let _ = HttpModelPort::connect(HttpConfig::new(
+        &format!("http://localhost:{port}"),
+        "peer-model",
+    ));
+    assert_eq!(
+        arrived(),
+        1,
+        "`localhost` does not reach the peer on this machine, so this test cannot show that a refused token sent nothing"
+    );
+    for base in [
+        format!("http://localhost:{port}"),
+        format!("http://LOCALHOST:{port}"),
+        "http://10.0.0.5:8080".to_string(),
+        "http://192.168.1.2".to_string(),
+        "http://0.0.0.0:8080".to_string(),
+        "http://127.1:8080".to_string(),
+        "http://api.example.com".to_string(),
+        "http://[2001:db8::1]:80".to_string(),
+        "http://[::ffff:127.0.0.1]:80".to_string(),
+    ] {
+        // No window is stated, so a connect that went on would probe.
+        let mut config = HttpConfig::new(&base, "peer-model");
+        config.bearer = Some(token("OM_LOOP_TEST_TOKEN_CLEAR", "secret-token-clear"));
+        let Err(e) = HttpModelPort::connect(config) else {
+            panic!("{base}: a token was accepted for a host that is not this machine");
+        };
+        assert_eq!(e.kind, ModelFailureKind::Unrenderable, "{base}");
+        let said = e.to_string();
+        assert!(
+            said.contains(
+                "a bearer token is not sent over plain http to a host that is not this machine"
+            ),
+            "{base}: {said}"
+        );
+        assert!(
+            said.contains(&base),
+            "the refusal names the endpoint: {said}"
+        );
+        assert!(!said.contains("secret-token-clear"), "{said}");
+    }
+    assert_eq!(
+        arrived(),
+        1,
+        "a refused configuration reached the peer after the control's one request"
+    );
+
+    // The same hosts without a token are this client's ordinary business.
+    let mut plain = HttpConfig::new(&format!("http://localhost:{port}"), "peer-model");
+    plain.context_window = Some(100);
+    HttpModelPort::connect(plain).unwrap();
+    // And a token goes to this machine written as an address, v4 or v6.
+    for base in ["http://127.0.0.1:9", "http://127.8.9.1:9", "http://[::1]:9"] {
+        let mut config = HttpConfig::new(base, "m");
+        config.context_window = Some(100);
+        config.bearer = Some(token("OM_LOOP_TEST_TOKEN_CLEAR", "secret-token-clear"));
+        HttpModelPort::connect(config).unwrap_or_else(|e| panic!("{base}: {e}"));
+    }
+}
+
+/// Packet HARDEN-1. No `{:?}` of a configuration prints the token: the type
+/// that holds it prints the variable's name.
+#[test]
+fn a_configuration_printed_for_debugging_does_not_hold_the_token() {
+    let mut config = HttpConfig::new("http://127.0.0.1:9", "m");
+    config.bearer = Some(token("OM_LOOP_TEST_TOKEN_DEBUG", "secret-token-debug"));
+    let printed = format!("{config:?}");
+    assert!(!printed.contains("secret-token-debug"), "{printed}");
+    assert!(printed.contains("OM_LOOP_TEST_TOKEN_DEBUG"), "{printed}");
+    assert!(printed.contains("withheld"), "{printed}");
 }
 
 /// LOOP-2 part A: the port reads om-server's `x-om-request-id` from each

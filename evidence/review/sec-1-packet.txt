@@ -1,0 +1,387 @@
+SEC-1: the first build packet of the security layer, in the format of
+ONE_MIND.md section 8.2. Written 2026-12-23 against main c8267477bedd by the
+author of the card sec-r22 (card.txt beside this file; cited below by its
+intended home, evidence/review/sec-r22.txt). DESIGNED: nothing here is built
+or run. It is the orchestrator's to certify, change or reject.
+
+ID          SEC-1
+
+Goal        Put a typed authentication gate in front of every route of
+            om-server, so that under a token policy a request without the
+            credential is refused before its body is read or any engine,
+            tokenizer or relay work is done, and every decision, admit or
+            deny, is one chained record that can be decided again from its
+            own bytes.
+
+Tier        T-CPU (Linux x86-64, cloud). No Mac, no GPU, no weights: the
+            tests use the engine seam the transport tests already use
+            (EngineHandle::channel) and real loopback sockets.
+
+Reads       REBUILD from ONE_MIND.md 3.2 (the edge may hold JSON; records
+            are canonical encodings), 3.3 (crate-graph rules), 3.4.2 (the
+            listener; "No authentication" at line 607), 5.1 (G-WIRE, G-BND-1,
+            G-SYN, G-PROV, G-HOLE, G-DET, G-RED), 8.7 (flag rows); the card
+            evidence/review/sec-r22.txt parts 2, 5.2 and 6; the draft
+            PR-SEC-1.
+            Code to read first, not to copy: crates/om-server/src/http.rs
+            (ServerConfig 65-121, serve 128-203, route 205-257, read_body
+            375-391, json and the other response helpers 854-895),
+            main.rs (parse_args 643-, the relay arguments 1242-1310, the
+            start line 2360-2390), relay.rs (the chain 14-21, the pointer
+            equality of Relay 612-622, the clear-text rule 660-668),
+            crates/om-hosted/src/endpoint.rs 205-275 (the Secret that names
+            its variable), crates/om-harness/src/receipt.rs 1-56 (the log
+            frame and what a chain does not detect),
+            crates/om-server/tests/common/serve.rs and tests/transport.rs
+            (how a test starts the listener and holds the engine's receiver).
+
+Writes      crates/om-server/src/auth.rs          new
+            crates/om-server/src/lib.rs           pub mod auth; one line of
+                                                  crate documentation
+            crates/om-server/src/http.rs          ServerConfig.auth; the gate
+                                                  call at the top of route;
+                                                  the 401 and 503 answers;
+                                                  x-om-auth-seq; "auth" in
+                                                  GET /v1/engine
+            crates/om-server/src/main.rs          --auth-token-env,
+                                                  --auth-log,
+                                                  --unauthenticated-listen on
+                                                  serve and relay; the start
+                                                  rule; start and shutdown
+                                                  lines; FILE.head
+            crates/om-server/tests/auth.rs        new
+            ONE_MIND.md                           its own rows only: the
+                                                  packet's row and the 8.7
+                                                  rows of the three flags
+            Nothing else may change. In particular: no Cargo.toml, no
+            Cargo.lock, no other crate, no engine or relay behaviour.
+
+Contract    Every new file opens with a provenance header: "Provenance:
+            written in this repository (DATE, packet SEC-1, card
+            evidence/review/sec-r22.txt). No source file is carried."
+
+            (a) Types and functions of crates/om-server/src/auth.rs. Records
+            are canonical binary; this module holds no JSON type and does not
+            name serde or serde_json.
+
+              use om_ir::digest::Digest32;
+              use om_ir::OmError;
+              use std::path::Path;
+
+              pub const CREDENTIAL_TAG: &[u8; 21] = b"om-edge-credential-v1";
+              pub const POLICY_MAGIC: &[u8; 14] = b"om-edge-policy";
+              pub const POLICY_VERSION: u16 = 1;
+              pub const DECISION_MAGIC: &[u8; 16] = b"om-edge-decision";
+              pub const DECISION_VERSION: u16 = 1;
+              pub const LOG_MAGIC: &[u8; 11] = b"om-edge-log";
+              pub const LOG_VERSION: u16 = 1;
+              pub const MIN_TOKEN_BYTES: usize = 32;   // of the configured token
+              pub const MAX_TOKEN_BYTES: usize = 512;  // configured or shown
+              pub const MAX_DECISION_BYTES: usize = 158;
+
+              /// SHA-256(CREDENTIAL_TAG || token). The only form of a
+              /// credential this process keeps or writes.
+              #[derive(Clone, Copy, Debug, Eq, Hash)]
+              pub struct CredentialDigest(Digest32);
+              impl CredentialDigest {
+                  pub fn of(token: &[u8]) -> CredentialDigest;
+                  /// Reads the variable NAME once, checks the value (32 to
+                  /// 512 bytes, each 0x21 ..= 0x7E), digests it and
+                  /// overwrites its own copy. A refusal names the variable
+                  /// and the rule, never the value or its length.
+                  pub fn from_env(name: &str) -> Result<CredentialDigest, OmError>;
+                  /// Compares all 32 bytes; no early exit.
+                  pub fn same(&self, other: &CredentialDigest) -> bool;
+              }
+              impl PartialEq for CredentialDigest { /* by same() */ }
+
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              #[repr(u8)]
+              pub enum RouteClass { Health = 1, Describe = 2, Generate = 3,
+                                    Unknown = 4 }
+              impl RouteClass {
+                  /// /healthz: Health. /v1/engine, /v1/models: Describe.
+                  /// /v1/generate, /v1/completions, /v1/chat/completions:
+                  /// Generate. Every other path: Unknown.
+                  pub fn of(path: &str) -> RouteClass;
+              }
+
+              /// Routes admitted with no credential. Bit n-1 is the class
+              /// with tag n; a bit above 3 is refused at decode.
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub struct RouteMask(u8);
+              impl RouteMask {
+                  pub const NONE: RouteMask;
+                  pub const HEALTH: RouteMask;
+                  pub const ALL: RouteMask;
+                  pub fn holds(self, class: RouteClass) -> bool;
+              }
+
+              #[derive(Clone, Debug, PartialEq, Eq)]
+              pub struct EdgePolicy { /* private: public: RouteMask,
+                                         credential: Option<CredentialDigest> */ }
+              impl EdgePolicy {
+                  /// Every route public, no credential. The policy of a
+                  /// server started with no --auth-token-env.
+                  pub fn open() -> EdgePolicy;
+                  /// /healthz public, every other route needs `credential`.
+                  pub fn token(credential: CredentialDigest) -> EdgePolicy;
+                  pub fn is_open(&self) -> bool;
+                  pub fn encode(&self) -> Vec<u8>;
+                  pub fn decode(bytes: &[u8]) -> Result<EdgePolicy, OmError>;
+                  pub fn digest(&self) -> Digest32;   // SHA-256 of encode()
+              }
+
+              /// The Authorization field values of one request.
+              pub enum Shown<'a> { Absent, One(&'a [u8]), Many }
+
+              /// What the request showed, reduced at once. Never the bytes.
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub enum Presented { None, Malformed, TooLong,
+                                   Bearer(CredentialDigest) }
+              pub fn presented(shown: Shown<'_>) -> Presented;
+
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub enum Principal { Anonymous,
+                                   Operator { credential: CredentialDigest } }
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              #[repr(u8)]
+              pub enum DenyCause { NoCredential = 1, MalformedCredential = 2,
+                                   CredentialTooLong = 3, WrongCredential = 4 }
+              impl DenyCause { pub fn words(self) -> &'static str; }
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub enum Verdict { Admit(Principal), Deny(DenyCause) }
+
+              /// Pure: no clock, no environment, no file, no allocation.
+              pub fn decide(policy: &EdgePolicy, route: RouteClass,
+                            shown: &Presented) -> Verdict;
+
+              #[derive(Clone, Debug, PartialEq, Eq)]
+              pub struct DecisionBody { pub seq: u64, pub prev: Digest32,
+                  pub policy: Digest32, pub route: RouteClass,
+                  pub shown: Presented, pub verdict: Verdict }
+              impl DecisionBody {
+                  pub fn encode(&self) -> Vec<u8>;
+                  pub fn decode(bytes: &[u8]) -> Result<DecisionBody, OmError>;
+              }
+
+              /// A verdict that is in the log.
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub struct Recorded { pub seq: u64, pub verdict: Verdict }
+
+              /// The policy and its log. Debug prints the policy digest and
+              /// the frame count. Two gates are equal only when they are the
+              /// same gate (as Relay is).
+              pub struct Gate { /* private */ }
+              impl Gate {
+                  /// `log` must not exist or must be empty; the header is
+                  /// written and synced before this returns.
+                  pub fn open(policy: EdgePolicy, log: &Path)
+                      -> Result<Gate, OmError>;
+                  pub fn policy(&self) -> &EdgePolicy;
+                  pub fn policy_digest(&self) -> Digest32;
+                  /// Decides, appends the frame, then returns. An Err means
+                  /// no frame was written and the caller admits nothing.
+                  pub fn check(&self, route: RouteClass, shown: Shown<'_>)
+                      -> Result<Recorded, OmError>;
+                  /// Frames written and the last frame's digest (32 zero
+                  /// bytes for none).
+                  pub fn head(&self) -> (u64, Digest32);
+              }
+
+              /// Reads a whole log: header, every frame's digest, the chain
+              /// (seq from 0, prev), the policy digest in every frame, and
+              /// decide() over each frame's recorded route and shown value
+              /// under `policy` equal to its recorded verdict; the last
+              /// digest must be `head`. Returns the frame count. A refusal
+              /// names the frame and the byte offset.
+              pub fn verify_log(bytes: &[u8], policy: &EdgePolicy,
+                                head: &Digest32) -> Result<u64, OmError>;
+
+            (b) The encodings. Integers little-endian; every enum one tag
+            byte, tag 0 never used; a decoder refuses an unknown magic at
+            offset 0, an unknown version, an unknown tag at its offset, input
+            that ends inside a field, and bytes after the last field;
+            decode(encode(x)) == x and encode(decode(b)) == b.
+
+              policy   = "om-edge-policy" (14)  version:u16 (=1)
+                         public:u8 (bits 0..=3 only)
+                         0x01                 no credential
+                       | 0x02 digest:32       the credential's digest
+              decision = "om-edge-decision" (16)  version:u16 (=1)
+                         seq:u64  prev:digest  policy:digest  route:u8
+                         shown    = 0x01 none | 0x02 malformed | 0x03 too long
+                                  | 0x04 bearer digest:32
+                         verdict  = 0x01 admit principal | 0x02 deny cause:u8
+                         principal = 0x01 anonymous | 0x02 operator digest:32
+              log      = "om-edge-log" (11)  version:u16 (=1)  frame*
+              frame    = body_len:u32 (<= 158)  body  digest:32
+                         digest = SHA-256(body); prev of frame 0 is 32 zero
+                         bytes; prev of frame n is the digest of frame n-1.
+
+            No time, no address and no request byte is in a decision.
+
+            (c) The rules of presented() and decide().
+              presented: Absent is None. Many is Malformed. One(v): longer
+              than 7 + MAX_TOKEN_BYTES is TooLong and is not hashed; else v
+              must be the scheme "Bearer" (compared without case), one space,
+              and a token of 1 or more bytes each 0x21 ..= 0x7E, else
+              Malformed; else Bearer(CredentialDigest::of(token)).
+              decide, in this order: a route the policy makes public is
+              Admit(Anonymous) and the shown value is not examined; None is
+              Deny(NoCredential); Malformed is Deny(MalformedCredential);
+              TooLong is Deny(CredentialTooLong); Bearer(d) is
+              Admit(Operator { credential: d }) when the policy holds a
+              credential c and c.same(&d), else Deny(WrongCredential).
+
+            (d) http.rs. ServerConfig gains
+              pub auth: Option<std::sync::Arc<crate::auth::Gate>>,  // None
+            With None, route() is byte for byte what it is today. With a
+            gate, the first thing route() does, before it matches the path
+            and before any handler can touch the body, is
+              fn admit(gate: &crate::auth::Gate, req: &Request<Incoming>)
+                  -> Result<u64, Response<Body>>;
+            which builds Shown from every Authorization field of the request,
+            calls gate.check(RouteClass::of(path), shown), and answers:
+              Admit           Ok(seq); the response the handler then makes
+                              carries the header x-om-auth-seq: SEQ
+              Deny(cause)     401, www-authenticate: Bearer, x-om-auth-seq,
+                              {"error":{"code":"unauthenticated","message":
+                              "edge.auth: <cause.words()>"}}; the request is
+                              dropped with its body unread
+              Err(e)          503, {"error":{"code":"auth_log","message":
+                              "<e>"}}; nothing is admitted that is not
+                              recorded
+            GET /v1/engine gains "auth": {"open": bool, "policy": "<hex>"}
+            when a gate is present.
+
+            (e) main.rs, on serve and on relay alike.
+              --auth-token-env NAME   the NAME of the variable holding the
+                                      token; the same name check as
+                                      --api-key-env (main.rs:1272-1285)
+              --auth-log FILE         the decision log; new or empty
+              --unauthenticated-listen  serve on an address that is not
+                                      loopback with no token, as before
+                                      2026-12-23
+            Refused at parse, by name: --auth-token-env without --auth-log
+            (no decision without a record); --unauthenticated-listen beside
+            --auth-token-env. --auth-log alone records an open policy.
+            Refused at start, before the listener is bound, by
+              fn check_listen(listen: std::net::SocketAddr, token: bool,
+                              waived: bool) -> Result<(), String>;
+            a --listen address whose IP is not loopback with no token and no
+            waiver; the text names the address, what it exposes (on a relay,
+            the upstream key) and both ways out.
+            The start line gains "auth: token policy <16 hex> log -> FILE" or
+            "auth: open". At shutdown, after the drain: one line "auth: N
+            decisions, head <hex>" and FILE.head holding the head in hex.
+
+            (f) Tests. Every test of this packet has "auth" in its name. No
+            test double: the engine side is the receiver a test already
+            holds, sockets are real, the unwritable log is /dev/full.
+              auth.rs (unit): round trips and refusals by offset for policy
+              and decision; presented() for each header shape; the whole
+              decide() table; a token that differs in its last byte is
+              WrongCredential; verify_log passes on a log the gate wrote and
+              refuses every single-byte change of it, a removed last frame
+              and two swapped frames; a gate whose file is /dev/full returns
+              Err from check() for a right credential and its head does not
+              move.
+              tests/auth.rs (HTTP/1.1 and h2c, token policy unless said):
+              auth_denied_request_reaches_no_engine (absent, malformed,
+              too long, wrong, doubled on each gated route: 401 with the
+              cause, and the engine receiver stays empty);
+              auth_refuses_before_the_body_is_read (a raw socket writes a
+              head with content-length 1048576 and no body: 401 within 2 s);
+              auth_right_credential_reaches_the_engine;
+              auth_healthz_stays_public;
+              auth_every_decision_is_one_frame (a fixed mix of 40 requests:
+              40 frames, the x-om-auth-seq values are 0..40 in order on one
+              connection, verify_log passes with the gate's head, and the
+              same mix run again gives the same log bytes);
+              auth_token_bytes_appear_nowhere (the token, its hex, base64
+              and base64url forms are in no byte of the log, of any response,
+              of format!("{:?}") of the gate and the configuration, or of any
+              refusal text);
+              auth_open_gate_records_anonymous;
+              auth_no_gate_changes_no_answer (ServerConfig::default(): the
+              answers of the transport suite's cases, status and body).
+              main.rs (unit): the three flags parse on serve and relay; the
+              two parse refusals; check_listen for 127.0.0.1, ::1, 0.0.0.0
+              and a LAN address with and without a token and the waiver;
+              CredentialDigest::from_env for unset, empty, 31 bytes, 513
+              bytes and a control byte, the value in no error text.
+
+            (g) The three planted faults the tests must catch. The reviewer
+            applies each to a scratch copy; the named test must fail.
+              PF-1  A late gate: admit() is called after read_body in one
+                    handler (or after try_submit). Caught by
+                    auth_refuses_before_the_body_is_read and
+                    auth_denied_request_reaches_no_engine.
+              PF-2  A silent denial: the Deny path returns its 401 without
+                    appending the frame (or check()'s Err is ignored and the
+                    request goes on). Caught by
+                    auth_every_decision_is_one_frame and the /dev/full unit
+                    test.
+              PF-3  A credential in the clear: the frame's shown field, a
+                    refusal text or a Debug output carries the token's bytes
+                    instead of its tagged digest. Caught by
+                    auth_token_bytes_appear_nowhere.
+            Also caught, though not one of the three: decide() admitting any
+            Bearer value (the wrong and near cases), and a decision that
+            reads a clock (the byte-identical log).
+
+            Rules cited: R22 (grounding: the card), R14 (PR-SEC-1), 0.4 (no
+            stub, no canned return), 3.2, 3.3 rules 1 to 4, G-WIRE, G-BND-1,
+            G-SYN, G-PROV, G-HOLE (no hole is added), G-DET, G-RED, R15.
+
+Accept      cargo test -p om-server auth
+            and these stay green:
+              cargo fmt --check
+              cargo clippy -p om-server --all-targets -- -D warnings
+              cargo test --workspace
+              cargo run -p om-freeze -- check wiring
+              cargo run -p om-freeze -- check boundary
+              cargo run -p om-freeze -- check holes
+              cargo run -p om-freeze -- check prov syn
+              python3 -I -B scripts/checks/check_crate_limits.py
+            (om-server gains no dependent and no dependency; it has two
+            dependents today, om-harness-model and om-reuse, and no entry in
+            crate_limits.toml).
+
+Size        Target 600 changed lines or fewer: auth.rs about 300 with its
+            unit tests, http.rs 50, main.rs 70, lib.rs 3, tests/auth.rs 165,
+            ONE_MIND.md rows 8. Above the house target of 400 by the brief
+            that asked for this packet. If it passes 600, split: SEC-1a is
+            auth.rs with its unit tests (the module then has an "owed" row in
+            8.7 until 1b), SEC-1b is http.rs, main.rs and tests/auth.rs.
+
+Depends     The card sec-r22 accepted by the orchestrator, and PR-SEC-1
+            frozen by the owner (R22 step 3) before this packet's build is
+            measured or cited. The CI gate H-5 (built). No other packet.
+
+Not allowed Stubs, canned returns, a scripted engine or upstream. A new
+            dependency of any kind (sha2, hyper, tokio and om-ir are the
+            crate's already). serde or serde_json in auth.rs. A clock, a
+            peer address or a request byte in a decision. Reading or polling
+            a body before admit() returns Ok. Keeping the token after start
+            in any form but its digest. A change to any answer of a server
+            with no gate. A new hole. A Python file under crates/. Edits to
+            ONE_MIND.md beyond this packet's own rows: the sentence "No
+            authentication" in 3.4.2 and a G-SEC-1 row in 5.2 are the
+            orchestrator's, and the hand-back names them.
+
+Stated limits, to be carried into the module's documentation.
+  - The listener is still clear text. A token sent to it from another
+    machine can be read on the path; this packet makes a remote listener
+    refuse by default, it does not make one safe (SEC-7).
+  - One credential, one principal. Anyone who holds the token is the
+    operator.
+  - The log is a chain with no key and its head is written beside it
+    (SEC-5).
+  - A flood of denied requests is a flood of frames (SEC-2).
+  - The variable that held the token stays in the process's environment as
+    the operating system keeps it; the process itself holds only the digest.
+  - A frame is written, not synced, before the answer; the file is synced at
+    shutdown. A crash can lose the frames the operating system had not yet
+    written.

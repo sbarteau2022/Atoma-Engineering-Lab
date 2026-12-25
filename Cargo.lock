@@ -3515,6 +3515,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-ares"
+version = "0.1.0"
+dependencies = [
+ "om-coord",
+ "om-harness",
+ "om-ir",
+ "om-json",
+ "om-private",
+ "sha2 0.10.9",
+ "ts-rs",
+]
+
+[[package]]
 name = "om-bench"
 version = "0.1.0"
 dependencies = [
@@ -3637,6 +3650,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-gate"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "om-private",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-harness"
 version = "0.1.0"
 dependencies = [
@@ -3662,8 +3684,11 @@ dependencies = [
 name = "om-harness-model"
 version = "0.1.0"
 dependencies = [
+ "om-ares",
  "om-code",
  "om-coord",
+ "om-discover",
+ "om-drive",
  "om-frontier",
  "om-harness",
  "om-harness-mcp",
@@ -3674,10 +3699,16 @@ dependencies = [
  "om-memory",
  "om-mind",
  "om-prereg",
+ "om-private",
+ "om-regulator",
+ "om-seal",
  "om-server",
  "om-telemetry",
+ "om-torus",
+ "om-transduce",
  "serde_json",
  "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]
@@ -3739,6 +3770,7 @@ name = "om-mind"
 version = "0.1.0"
 dependencies = [
  "om-ir",
+ "om-private",
  "sha2 0.10.9",
  "surrealdb",
  "tokio",
@@ -3767,6 +3799,13 @@ version = "0.1.0"
 [[package]]
 name = "om-prereg"
 version = "0.1.0"
+
+[[package]]
+name = "om-private"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "om-regulator"
@@ -3805,6 +3844,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-seal"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "om-core",
+ "om-drive",
+ "om-harness",
+ "om-ir",
+ "om-sched",
+ "om-server",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-server"
 version = "0.1.0"
 dependencies = [
@@ -3818,8 +3871,10 @@ dependencies = [
  "om-engine-ir",
  "om-engine-sys",
  "om-fixed",
+ "om-gate",
  "om-intel",
  "om-ir",
+ "om-private",
  "om-regulator",
  "om-sched",
  "om-torus",

@@ -10,6 +10,7 @@
 //! om-loop mind withdraw    --dir DIR --run HEX --receipt HEX
 //! om-loop mind write-behind --dir DIR --home URL
 //! om-loop mind show        --dir DIR --atom HEX
+//! om-loop mind export      --dir DIR --out NEWDIR
 //! ```
 //!
 //! `open` opens the mind (cloning from the home when one is given and
@@ -18,38 +19,37 @@
 //! receipt, unplaced (the origin of H³ at phase zero), and with
 //! `--trajectory` the trajectory through them in the order given; it prints
 //! each atom id. This is how a minting run (T-7, the distillation protocol)
-//! puts atoms in the mind until it calls [`crate::Mind::mint`] itself. Every
+//! puts atoms in the mind until it calls [`crate::Mind::mint`] itself.
+//! `export` (packet CIRC-2) writes every text atom the mind serves to a new
+//! directory, one file per atom named by its id (`<id>.txt`, the payload's
+//! bytes, read back against their digest), and `atoms.txt`, one line per
+//! file in id order: `atom ID run HEX receipt HEX payload SHA LEN`. A
+//! withdrawn run's atoms are not served, so they are not exported; it is
+//! what `om-server recall-store --text` reads through the served tokenizer.
+//! Every
 //! digest is 64 lowercase hex characters. Output is text lines; no JSON.
 //!
 //! Without the `surreal` feature every subcommand fails with the error that
 //! names it, and nothing is created on disk.
 
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: om-loop mind open --dir DIR [--home URL]\n\
        om-loop mind mint --dir DIR --run HEX --receipt HEX --class w|h|x [--trajectory] FILE...\n\
        om-loop mind withdraw --dir DIR --run HEX --receipt HEX\n\
        om-loop mind write-behind --dir DIR --home URL\n\
-       om-loop mind show --dir DIR --atom HEX";
+       om-loop mind show --dir DIR --atom HEX\n\
+       om-loop mind export --dir DIR --out NEWDIR";
 
 /// Parses 64 lowercase hex characters.
 pub fn parse_digest(flag: &str, s: &str) -> Result<Digest32, String> {
-    if s.len() != 64
-        || !s
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(format!(
+    unhex(s).map(Digest32).ok_or_else(|| {
+        format!(
             "{flag} must be 64 lowercase hex characters (got {} characters)",
             s.len()
-        ));
-    }
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).map_err(|e| format!("{flag}: {e}"))?;
-    }
-    Ok(Digest32(out))
+        )
+    })
 }
 
 /// The parsed flags of one subcommand.
@@ -63,6 +63,8 @@ pub struct Args {
     pub class: Option<crate::AtomClass>,
     pub trajectory: bool,
     pub files: Vec<std::path::PathBuf>,
+    /// `--out`: the new directory `export` writes.
+    pub out: Option<std::path::PathBuf>,
 }
 
 /// Parses the flags after the subcommand name.
@@ -90,6 +92,7 @@ pub fn parse(rest: &[String]) -> Result<Args, String> {
                 })
             }
             "--trajectory" => a.trajectory = true,
+            "--out" => a.out = Some(val("--out")?.into()),
             s if s.starts_with("--") => return Err(format!("unknown flag {s}")),
             file => a.files.push(file.into()),
         }
@@ -292,8 +295,49 @@ pub fn run(sub: &str, args: &Args) -> Result<Vec<String>, String> {
                 format!("in_links {}", m.view().in_links(&id).len()),
             ])
         }
+        "export" => {
+            let out = need(&args.out, "--out")?;
+            let (m, _) = Mind::open(&cfg).map_err(|e| e.to_string())?;
+            export(&m, &out)
+        }
         other => Err(format!("unknown subcommand {other}\n{USAGE}")),
     }
+}
+
+/// `export` (packet CIRC-2): every text atom the mind serves, as files.
+#[cfg(feature = "surreal")]
+fn export(m: &crate::Mind, out: &std::path::Path) -> Result<Vec<String>, String> {
+    let mut atoms: Vec<(Digest32, crate::Atom)> = m
+        .view()
+        .atoms()
+        .filter(|(_, a)| a.class == crate::AtomClass::Text && !m.view().is_withdrawn(&a.run))
+        .map(|(id, a)| (*id, *a))
+        .collect();
+    atoms.sort_by_key(|x| x.0 .0);
+    om_private::keep_empty(out).map_err(|e| match e {
+        om_private::NotKept::Holds => format!(
+            "--out must be a new or empty directory (dir={})",
+            out.display()
+        ),
+        om_private::NotKept::Refused(why) => format!("--out: {why}"),
+    })?;
+    let mut manifest = String::new();
+    for (id, a) in &atoms {
+        let bytes = m.payload(a).map_err(|e| e.to_string())?;
+        let file = out.join(format!("{id}.txt"));
+        std::fs::write(&file, &bytes).map_err(|e| format!("{e} (file={})", file.display()))?;
+        manifest.push_str(&format!(
+            "atom {id} run {} receipt {} payload {} {}\n",
+            a.run, a.receipt, a.payload, a.payload_len
+        ));
+    }
+    let file = out.join("atoms.txt");
+    std::fs::write(&file, manifest.as_bytes())
+        .map_err(|e| format!("{e} (file={})", file.display()))?;
+    Ok(vec![
+        format!("exported {}", atoms.len()),
+        format!("manifest {}", crate::sha256(manifest.as_bytes())),
+    ])
 }
 
 #[cfg(test)]

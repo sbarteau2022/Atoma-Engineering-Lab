@@ -5,7 +5,7 @@
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19.
 
 use crate::common::{facts_of, parsed, read};
-use om_harness::ir::code_graph::{SymbolKind, UnitFacts};
+use om_code::code_graph::{SymbolKind, UnitFacts};
 use om_ir::digest::Digest32;
 
 type Digest32Pair = (Digest32, Digest32);

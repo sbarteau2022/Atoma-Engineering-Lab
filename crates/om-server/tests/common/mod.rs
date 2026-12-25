@@ -15,8 +15,10 @@
 //! 2026-12-13, "om-server: tests for the reference engine backend").
 #![allow(dead_code)]
 
+pub mod h2raw;
 pub mod process;
 pub mod serve;
+pub mod tls;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -49,6 +51,13 @@ pub const WAIT: Duration = Duration::from_secs(20);
 pub struct Dir(pub PathBuf);
 
 impl Dir {
+    /// Makes the folder and, on Unix, sets it to mode 0700 whatever the
+    /// umask is (fourth review, finding S4-2). Tests put a record folder, a
+    /// folder of restore points or a log inside it, and the rule for
+    /// private folders refuses what stands under a directory that every
+    /// account may write. Under umask 000 a folder made at the umask is
+    /// such a directory, and those tests failed for their own folder, not
+    /// for what they test. Set here once, for every test program.
     pub fn new(name: &str) -> Dir {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -56,6 +65,11 @@ impl Dir {
             .join(format!("om-server-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         Dir(path)
     }
 
@@ -68,6 +82,30 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The file of a gate's principals: a role, a name and a token each.
+pub fn principals_text(all: &[(&str, &str, &str)]) -> String {
+    let mut text = format!("{}\n", om_gate::FILE_HEADER);
+    for (role, name, token) in all {
+        let digest = om_gate::CredentialDigest::of(token.as_bytes()).digest();
+        text += &format!("{role} {name} {digest}\n");
+    }
+    text
+}
+
+/// One operator, called `ci`, who holds `token`.
+pub fn one_principal(token: &str) -> om_gate::Principals {
+    let text = principals_text(&[("operator", "ci", token)]);
+    om_gate::Principals::parse(text.as_bytes()).unwrap()
+}
+
+/// That file at `path`, this account's own.
+pub fn principals_file(path: &Path, all: &[(&str, &str, &str)]) -> PathBuf {
+    use std::io::Write;
+    let mut out = om_private::new_own(path).unwrap();
+    out.write_all(principals_text(all).as_bytes()).unwrap();
+    path.to_path_buf()
 }
 
 /// `config.json` of a small dense model: three full-attention layers, hidden
@@ -153,12 +191,17 @@ pub fn vocabulary() -> Vocabulary {
 /// added token `<x>`. (The real template's typed form needs the real
 /// tokenizer's added tokens; the ignored tests use that one.)
 pub fn template() -> Template {
+    Template::new(template_parts()).unwrap()
+}
+
+/// The parts of [`template`].
+pub fn template_parts() -> TemplateParts {
     let lit = |s: &str| TurnPiece::Literal(s.into());
     let turn = |kind, head: &str| TurnLayout {
         kind,
         pieces: vec![lit(head), TurnPiece::Content, lit(";")],
     };
-    Template::new(TemplateParts {
+    TemplateParts {
         source_digest: [1; 32],
         system: turn(SpanKind::System, "<x>s:"),
         user: turn(SpanKind::UserTurn, "<x>u:"),
@@ -182,8 +225,40 @@ pub fn template() -> Template {
         response_open: "{".into(),
         response_close: "}".into(),
         tools: None,
-    })
-    .unwrap()
+    }
+}
+
+/// [`template`] with a tool layout of short marks, so a request that offers
+/// tools renders (packet SYS-1: the recorded sessions are agentic). Every
+/// turn still starts at the added token `<x>`.
+pub fn tool_template() -> Template {
+    let mut parts = template_parts();
+    parts.source_digest = [2; 32];
+    // As the real template does, the reply after the last query opens with
+    // the generation prompt's own marks, so a conversation with its reply
+    // extends the prompt that asked for it.
+    parts.assistant_after_query.pieces[0] = TurnPiece::Literal("<x>a:".into());
+    parts.tools = Some(om_ir::text::ToolLayout {
+        schema_open: "<x>[t".into(),
+        schema_item: "|".into(),
+        schema_close: "t]".into(),
+        schema_system: "s".into(),
+        schema_end: ";".into(),
+        call_open: "<x>[c".into(),
+        call_name_end: ":".into(),
+        argument_open: "(".into(),
+        argument_name_end: "=".into(),
+        argument_close: ")".into(),
+        call_close: "c]".into(),
+        call_after_text: " ".into(),
+        call_between: ",".into(),
+        result_header: "<x>r".into(),
+        result_lead: ":".into(),
+        result_open: "<x>[r".into(),
+        result_close: "r]".into(),
+        result_end: ";".into(),
+    });
+    Template::new(parts).unwrap()
 }
 
 /// The text edge over the small vocabulary: ids of the prompt, the stop token.
@@ -391,7 +466,9 @@ pub const BOTH: [Version; 2] = [Version::HTTP_11, Version::HTTP_2];
 pub fn parse_sse(body: &[u8]) -> Vec<(String, serde_json::Value)> {
     let text = std::str::from_utf8(body).unwrap();
     text.split("\n\n")
-        .filter(|chunk| !chunk.is_empty())
+        // A line that starts with a colon is a comment: a stream that has
+        // nothing to send says one now and then.
+        .filter(|chunk| !chunk.is_empty() && !chunk.starts_with(':'))
         .map(|chunk| {
             let mut name = None;
             let mut data = None;

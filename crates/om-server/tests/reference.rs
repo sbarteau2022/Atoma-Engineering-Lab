@@ -257,6 +257,7 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
     .await;
     assert_eq!(a.status, StatusCode::NOT_IMPLEMENTED);
     assert_eq!(a.json()["error"]["hole"], "H-TOKENIZER-01");
+    assert_eq!(a.json()["engine"]["label"], LABEL);
     srv.shutdown().await;
 }
 
@@ -314,8 +315,11 @@ async fn every_response_carries_the_label_and_the_engine_report_says_what_was_as
         srv.run_dir.0.display().to_string()
     );
     // The error bodies of the generation routes carry the label too.
-    let a = post_json(Version::HTTP_11, srv.addr, "/v1/generate", "{").await;
-    assert_eq!(a.json()["engine"]["label"], LABEL);
+    for body in ["{", "[[1,2],2]", ""] {
+        let a = post_json(Version::HTTP_11, srv.addr, "/v1/generate", body).await;
+        assert_eq!(a.status, StatusCode::BAD_REQUEST);
+        assert_eq!(a.json()["engine"]["label"], LABEL, "{body:?}");
+    }
     srv.shutdown().await;
 }
 
@@ -772,12 +776,16 @@ async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_det
         om_drive::run::FILE_FORWARD,
         om_drive::run::FILE_MANIFEST,
         om_drive::run::FILE_ACTIVATION,
-        // Packet WAL-1: the server writes its record as it goes.
-        om_drive::journal::FILE_CHECKPOINTS,
+        // Packet SEAL: the record's id and the edge's admission log.
+        om_server::edge_log::FILE_RECORD_ID,
+        om_server::edge_log::FILE_EDGE_LOG,
     ] {
         assert!(rec.dir.join(f).is_file(), "{f}");
     }
-    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 8);
+    // Packet WAL-1: the server journals its record as it goes; a closed run
+    // keeps the logs and no journal (revision 2).
+    assert!(!rec.dir.join(om_drive::journal::FILE_CHECKPOINTS).exists());
+    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 9);
     assert_eq!(rec.manifest.regulator_mode, Mode::Shadow);
     assert!(rec.manifest.counts.regulator_receipts > 0);
     let (_, core) = read_logs(&rec);
@@ -1169,6 +1177,7 @@ fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end(
                         stop_tokens: Vec::new(),
                         spans: None,
                         lane: om_ir::lane::Lane::interactive(),
+                        forced: None,
                     },
                     1,
                 )
@@ -1180,6 +1189,8 @@ fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end(
         let mut first = Vec::with_capacity(LIVE);
         tokio::time::timeout(Duration::from_secs(120), async {
             for rx in &mut live {
+                // That the driver took it comes first, and is no token.
+                assert_eq!(rx.recv().await, Some(om_server::Event::Admitted));
                 first.push(rx.recv().await);
             }
         })
@@ -1294,6 +1305,7 @@ fn pump_live_load_measure() {
                         stop_tokens: Vec::new(),
                         spans: None,
                         lane: om_ir::lane::Lane::interactive(),
+                        forced: None,
                     },
                     256,
                 )
@@ -1302,6 +1314,7 @@ fn pump_live_load_measure() {
                 let mut got = Vec::new();
                 loop {
                     match rx.recv().await {
+                        Some(om_server::Event::Admitted) => {}
                         Some(om_server::Event::Token(t)) => got.push(t),
                         Some(om_server::Event::Done { .. }) => break,
                         other => panic!("request {i}: {other:?}"),
@@ -1329,6 +1342,13 @@ fn pump_live_load_measure() {
 
 /// `--restore-points` reaches the scheduler: on a model with no recurrent
 /// layer there is no checkpoint to spill, and the start is refused by name.
+///
+/// Second review, finding SP-7, held here in the start path (third review,
+/// finding R3-2). The engine refuses before it opens the store, so nothing
+/// but the start's own call makes the folder of restore points: it is there
+/// after the refusal, and closed to other accounts. With that call gone the
+/// folder is not made and this test fails; the unit test of the folders
+/// calls the helpers itself and cannot see that.
 #[test]
 fn restore_points_on_a_model_without_recurrent_layers_are_refused_at_start() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1338,8 +1358,9 @@ fn restore_points_on_a_model_without_recurrent_layers_are_refused_at_start() {
         let run_dir = Dir::new("restore-dense-run");
         std::fs::remove_dir_all(&run_dir.0).unwrap();
         let points = Dir::new("restore-dense-points");
+        let folder = points.file("points");
         let cfg = ReferenceConfig {
-            restore_points: Some(points.file("points")),
+            restore_points: Some(folder.clone()),
             ..ReferenceConfig::default()
         };
         let Err(e) = om_server::reference::start(identity, spec, cfg, &run_dir.0) else {
@@ -1350,5 +1371,125 @@ fn restore_points_on_a_model_without_recurrent_layers_are_refused_at_start() {
             e.contains("spilling checkpoints needs a recurrent model"),
             "{e}"
         );
+        let made = std::fs::symlink_metadata(&folder).unwrap_or_else(|e| {
+            panic!(
+                "{}: the start did not make the folder of restore points: {e}",
+                folder.display()
+            )
+        });
+        assert!(made.is_dir(), "{}", folder.display());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(made.permissions().mode() & 0o7777, 0o700);
+        }
     });
+}
+
+/// Third review, finding R3-3, in the start path. A folder of restore points
+/// that holds a link refuses the start by the flag and the entry's name,
+/// before the engine is asked anything, and what the link points at is left
+/// as it was. Control: with the link gone the same start reaches the
+/// engine's own refusal, the one a dense model gets.
+#[cfg(unix)]
+#[test]
+fn restore_points_folder_that_holds_a_link_refuses_the_start() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let checkpoint = checkpoint("restore-link", 260);
+        let top = Dir::new("restore-link-points");
+        let (folder, outside) = (top.file("points"), top.file("outside"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&outside, b"not a restore point").unwrap();
+        let entry = folder.join("0707.snap");
+        std::os::unix::fs::symlink(&outside, &entry).unwrap();
+        let refusal = |run: &str| {
+            let (identity, spec) = attached(&checkpoint);
+            let run_dir = Dir::new(run);
+            let cfg = ReferenceConfig {
+                restore_points: Some(folder.clone()),
+                ..ReferenceConfig::default()
+            };
+            match om_server::reference::start(identity, spec, cfg, &run_dir.0) {
+                Err(e) => e.to_string(),
+                Ok(_) => panic!("a dense model took restore points"),
+            }
+        };
+        let e = refusal("restore-link-run");
+        assert!(
+            e.contains(&format!(
+                "--restore-points {}: the folder holds an entry",
+                folder.display()
+            )) && e.contains(&format!("{}: the name is a link", entry.display()))
+                && e.contains("remove the entry, or name a folder that holds only"),
+            "{e}"
+        );
+        assert_eq!(std::fs::read(&outside).unwrap(), b"not a restore point");
+        std::fs::remove_file(&entry).unwrap();
+        let e = refusal("restore-link-run-control");
+        assert!(
+            e.contains("spilling checkpoints needs a recurrent model"),
+            "{e}"
+        );
+    });
+}
+
+// ------------------------------------------------------------ the run seal
+
+/// Packet SEAL (task SEAL-3): every reply of an admitted request names the
+/// record and the driver ticket that served it, and the edge's admission log
+/// in the run directory joins the edge's number to that ticket, the body the
+/// edge read and the tokens it submitted. The ticket is the record's own
+/// request id: its core requests are `(attempt << 48) | ticket`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_admitted_reply_names_its_record_and_ticket_and_the_edge_log_joins_them() {
+    use om_server::edge_log::{body_digest, prompt_digest, read_edge_log, RecordId};
+    let srv = start("seal", Options::default()).await;
+    let mut seen = Vec::new();
+    for (k, v) in BOTH.iter().enumerate() {
+        let p = prompt(5 + k as u32, 24);
+        let body = generate_body(&p, 4, false);
+        let a = post_json(*v, srv.addr, "/v1/generate", &body).await;
+        assert_eq!(a.status, StatusCode::OK, "{v:?}");
+        let edge: u64 = a.header("x-om-request-id").parse().unwrap();
+        let ticket: u64 = a.header("x-om-ticket").parse().unwrap();
+        let record = a.header("x-om-record").to_string();
+        seen.push((
+            edge,
+            ticket,
+            record,
+            body_digest(body.as_bytes()),
+            prompt_digest(&p),
+        ));
+    }
+    let info = send(Version::HTTP_11, get(srv.addr, "/v1/engine"))
+        .await
+        .json();
+    let (end, dir, spec) = srv.shutdown().await;
+    let rec = end.record.unwrap();
+    verify(&dir.0, rec.digest, &spec).unwrap();
+    let id = RecordId::read(&dir.0).unwrap();
+    assert_eq!(info["engine"]["record"], id.record.to_string());
+    let log = read_edge_log(&dir.0).unwrap();
+    assert_eq!(log.record, id.record);
+    assert_eq!(log.torn, 0);
+    assert_eq!(log.frames.len(), seen.len());
+    let (_, core) = read_logs(&rec);
+    let closed_ids: Vec<u64> = closed(&core)
+        .iter()
+        .map(|c| c.0 & ((1 << 48) - 1))
+        .collect();
+    for (edge, ticket, record, body, prompt) in seen {
+        assert_eq!(record, id.record.to_string());
+        let f = log
+            .by_edge_id(edge)
+            .expect("an admitted request has a frame");
+        assert_eq!(f.ticket, ticket);
+        assert_eq!(f.body, body);
+        assert_eq!(f.prompt, prompt);
+        assert!(
+            closed_ids.contains(&ticket),
+            "ticket {ticket} closed in the core log"
+        );
+    }
 }

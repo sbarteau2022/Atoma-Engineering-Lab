@@ -13,7 +13,8 @@
 
 use super::common::*;
 use super::dispatch::{
-    code, decomposition, dispatch, repo, s, shown, template_with, RoutedPeer, ALPHA, A_SCRIPT,
+    code, decomposition, dispatch, repo, s, says_the_dispatch_s_name_is_lost,
+    says_the_dispatch_was_moved, set_mode, shown, swap, template_with, RoutedPeer, ALPHA, A_SCRIPT,
 };
 use om_coord::{read_tap_chain, CoordLog};
 use om_harness::ir::harness_loop::bus::{BusBody, BusMessage, CoordKind, Trigger, Verdict};
@@ -62,9 +63,14 @@ fn attempt(id: &str, answers: u32, summary: &str) -> String {
 /// proposes, then edits and passes: an empty manifest twice (the second
 /// stalls: limit 1), a proposal, the edit, the clean manifest.
 fn stall_redesign_finish() -> Vec<String> {
+    stall_redesign_finish_after("echo look")
+}
+
+/// The same with the first command chosen by the test.
+fn stall_redesign_finish_after(first: &str) -> Vec<String> {
     vec![
         attempt("f0", 0, "{}"),
-        call("c1", "shell", serde_json::json!({"script": "echo look"})),
+        call("c1", "shell", serde_json::json!({"script": first})),
         attempt("f1", 1, "{}"),
         call(
             "p1",
@@ -341,6 +347,8 @@ fn policy_file(
 
 fn coord_log(out: &Path) -> CoordLog {
     let head = hex(&std::fs::read_to_string(out.join("coord/coord.head")).unwrap());
+    // Every closed coordinated run of these tests can be shown (EDGE-3).
+    om_ares::record::events_of(out).unwrap();
     CoordLog::read_verified(&out.join("coord/coord.log"), head).unwrap()
 }
 
@@ -555,6 +563,300 @@ fn the_coordinator_nudges_a_child_that_repeats_a_call() {
     assert!(v.coordinator.unwrap().contains("sent 1"));
 }
 
+/// Packet EDGE-4: a person on the seat nudges a running child. The test
+/// plays the edge: once the child's chain is on the tap, it writes one seat
+/// act to `spool/.seat/in/`. The coordinator takes it in as a `Seat` entry
+/// right before the nudge's `Sent`; the nudge carries the seat signal and no
+/// evidence; the child's next request shows the person's words; and
+/// `dispatch verify` replays the coordinator's chain from the stored act.
+#[test]
+fn a_person_on_the_seat_nudges_a_running_child() {
+    let lines = vec![
+        call("c1", "shell", serde_json::json!({"script": "echo one"})),
+        // A slow reply: the seat's act is written and taken while it waits.
+        "slow\t3000".to_string(),
+        call("c2", "shell", serde_json::json!({"script": "echo two"})),
+        call("c5", "shell", serde_json::json!({"script": A_SCRIPT})),
+        "finish-call".to_string(),
+    ];
+    let peer = RoutedPeer::start(&[(ALPHA, lines)]);
+    let dir = TempDir::new("coord-seat");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &[],
+    );
+    let policy = policy_file(dir.path(), 3, 0, "own", "on");
+    let mut text = std::fs::read_to_string(&policy).unwrap();
+    text.push_str("governed off\nseat on\n");
+    std::fs::write(&policy, text).unwrap();
+    let out = dir.path().join("out");
+    let spool = out.join("spool");
+    let edge = std::thread::spawn(move || {
+        let tap = spool.join("packet-a/tap");
+        let start = std::time::Instant::now();
+        while std::fs::read_dir(&tap)
+            .map(|d| {
+                d.filter_map(Result::ok)
+                    .all(|e| e.file_name().to_string_lossy().starts_with(".tmp-"))
+            })
+            .unwrap_or(true)
+        {
+            assert!(
+                start.elapsed().as_secs() < 60,
+                "the child's tap never filled"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let mut w = om_coord::SeatWriter::open(&spool).unwrap();
+        w.write(&om_coord::SeatAct {
+            principal: Digest32([7; 32]),
+            seq: w.next_seq(),
+            agent: b"packet-a".to_vec(),
+            kind: om_coord::SeatKind::Nudge {
+                text: b"check the empty input first".to_vec(),
+            },
+        })
+        .unwrap()
+    });
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    let act = edge.join().unwrap();
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+
+    let clog = coord_log(&out);
+    let kinds: Vec<_> = clog.entries().iter().map(|e| &e.body().kind).collect();
+    let at = kinds
+        .iter()
+        .position(|k| matches!(k, CoordKind::Seat { .. }))
+        .expect("a seat entry");
+    let CoordKind::Seat {
+        agent,
+        act: named,
+        seq,
+    } = kinds[at]
+    else {
+        unreachable!()
+    };
+    assert_eq!((agent.as_slice(), *named, *seq), (&b"packet-a"[..], act, 1));
+    assert!(matches!(kinds[at + 1], CoordKind::Sent { body: 0x11, .. }));
+    let sent = sent_bodies(&out, &clog);
+    let BusBody::Nudge {
+        signal,
+        evidence,
+        text,
+    } = &sent[0]
+    else {
+        panic!("not a nudge: {sent:?}")
+    };
+    assert_eq!(*signal, om_harness::ir::harness_loop::bus::Signal::Seat);
+    assert!(evidence.is_empty());
+    assert_eq!(text, b"check the empty input first");
+
+    let run = out.join("slices/packet-a/run");
+    let (_, log) = read_run(&run);
+    assert_eq!(outcome(&log), LoopOutcome::Finished);
+    assert_eq!(
+        inbox_bodies(&log).len(),
+        1,
+        "the seat's nudge, taken in once"
+    );
+    let shown_in = std::fs::read_dir(run.join("transcript"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with("-request.json"))
+        .filter(|p| {
+            std::fs::read_to_string(p)
+                .unwrap()
+                .contains("Nudge from a person on the run's seat")
+        })
+        .count();
+    assert!(shown_in >= 1, "no request shows the seat's nudge");
+
+    let v = verify(&out).unwrap();
+    assert!(v.coordinator.unwrap().contains("sent 1"));
+
+    the_app_edge_shows_the_run(&out, &clog, act);
+}
+
+/// Packet EDGE-3: the run's events log filled from the coordinated run just
+/// made: every entry of both chains and the act, once, in the order the
+/// coordinator saw them. A changed act, tap or read is refused.
+fn the_app_edge_shows_the_run(out: &Path, clog: &CoordLog, act: Digest32) {
+    use om_ares::record::{check, events_of, fill, EVENTS_LOG};
+    use om_ares::view::{EventBody, EventSource};
+
+    let f = fill(out).unwrap();
+    let c = check(out).unwrap();
+    assert_eq!((f.held, c.missing), (0, 0));
+    assert_eq!(c.log.end.map(|e| e.0), Some(clog.head().0));
+    let events = c.log.events;
+    let (_, child) = read_run(&out.join("slices/packet-a/run"));
+    let of = |s: &EventSource| -> Vec<[u8; 32]> {
+        let mut r: Vec<_> = events.iter().filter(|e| e.source == *s).collect();
+        r.retain(|e| !matches!(e.body, EventBody::End { .. }));
+        r.iter().map(|e| e.receipt.0).collect()
+    };
+    let digests = |d: Vec<Digest32>| d.iter().map(|d| d.0).collect::<Vec<_>>();
+    let agent = "packet-a".to_string();
+    assert_eq!(
+        of(&EventSource::Tap { agent }),
+        digests(child.entries().iter().map(|e| e.digest()).collect())
+    );
+    assert_eq!(
+        of(&EventSource::Coord),
+        digests(clog.entries().iter().map(|e| e.digest()).collect())
+    );
+    let at = events
+        .iter()
+        .position(|e| e.source == EventSource::Seat)
+        .expect("the person's act is an event");
+    assert_eq!(events[at].receipt.0, act.0);
+    let EventBody::SeatAct {
+        act: shown,
+        principal,
+    } = &events[at].body
+    else {
+        panic!("not a seat act: {:?}", events[at])
+    };
+    assert_eq!(principal.0, [7; 32]);
+    assert_eq!(
+        *shown,
+        om_ares::view::SeatAct::Nudge {
+            agent: "packet-a".into(),
+            text: "check the empty input first".into()
+        }
+    );
+    assert!(matches!(&events[at + 1].body, EventBody::CoordEntry { entry } if entry == "seat"));
+    // Every read stands right after the tap entry whose digest it names.
+    let mut coord = clog.entries().iter();
+    for (i, e) in events.iter().enumerate() {
+        if e.source != EventSource::Coord || matches!(e.body, EventBody::End { .. }) {
+            continue;
+        }
+        if let CoordKind::Read { head, .. } = &coord.next().unwrap().body().kind {
+            assert_eq!(events[i - 1].receipt.0, head.0);
+        }
+    }
+
+    // The dispatch still verifies with the edge's folder in it.
+    verify(out).unwrap();
+    // The stored act changed, then the newest tap entry gone.
+    let log = std::fs::read(out.join(EVENTS_LOG)).unwrap();
+    let stored = out.join("coord/store").join(act.to_string());
+    let bytes = std::fs::read(&stored).unwrap();
+    let mut bad = bytes.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    std::fs::write(&stored, &bad).unwrap();
+    assert!(events_of(out).unwrap_err().contains(&act.to_string()));
+    std::fs::write(&stored, &bytes).unwrap();
+    let tap = out.join("spool/packet-a/tap");
+    let mut frames: Vec<_> = std::fs::read_dir(&tap)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    frames.sort();
+    std::fs::remove_file(frames.last().unwrap()).unwrap();
+    assert!(events_of(out)
+        .unwrap_err()
+        .contains("does not end where its own log does"));
+    // With the child's own head gone too, the coordinator's reads or the
+    // events already written still tell.
+    std::fs::remove_file(out.join("slices/packet-a/run/loop.head")).unwrap();
+    assert!(check(out).is_err() && fill(out).is_err());
+    assert_eq!(std::fs::read(out.join(EVENTS_LOG)).unwrap(), log);
+}
+
+/// Packet GOV-5: the same nudge under `governed on`. The coordinator shows
+/// the nudge to its Shadow regulator first: a `Governed` entry comes right
+/// before the nudge's `Sent`, the nudge's bytes are the ungoverned run's,
+/// the regulator log replays to the entry's receipt, and `dispatch verify`
+/// proves it again and refuses an edited regulator log by name.
+#[test]
+fn a_governed_coordinator_shows_its_nudge_to_the_regulator_first() {
+    let same = || call("c", "shell", serde_json::json!({"script": "echo same"}));
+    let lines = vec![
+        same(),
+        same(),
+        same(),
+        "slow\t1500".to_string(),
+        call("c5", "shell", serde_json::json!({"script": A_SCRIPT})),
+        "finish-call".to_string(),
+    ];
+    let peer = RoutedPeer::start(&[(ALPHA, lines)]);
+    let dir = TempDir::new("coord-governed");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &[],
+    );
+    let policy = policy_file(dir.path(), 3, 0, "own", "on");
+    let mut text = std::fs::read_to_string(&policy).unwrap();
+    text.push_str("governed on\n");
+    std::fs::write(&policy, text).unwrap();
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+
+    let clog = coord_log(&out);
+    let kinds: Vec<_> = clog.entries().iter().map(|e| &e.body().kind).collect();
+    let at = kinds
+        .iter()
+        .position(|k| matches!(k, CoordKind::Governed { .. }))
+        .expect("a governed entry");
+    let CoordKind::Governed { agent, signal, .. } = kinds[at] else {
+        unreachable!()
+    };
+    assert_eq!(agent.as_slice(), b"packet-a");
+    assert_eq!(
+        *signal,
+        om_harness::ir::harness_loop::bus::Signal::RepeatedCall
+    );
+    assert!(matches!(kinds[at + 1], CoordKind::Sent { body: 0x11, .. }));
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, CoordKind::Governed { .. }))
+            .count(),
+        1
+    );
+    let sent = sent_bodies(&out, &clog);
+    let BusBody::Nudge { text, .. } = &sent[0] else {
+        panic!("not a nudge: {sent:?}")
+    };
+    assert!(String::from_utf8_lossy(text).starts_with("Coordinator nudge (repeated_call)"));
+    let g = om_harness_model::regulate::verify_coord_governed(&out.join("coord"), &kinds).unwrap();
+    assert_eq!(g.verdicts, 1);
+    // Least tokens: waiting costs none, so the shadow verdict is to wait.
+    assert_eq!(g.moved, 1);
+
+    let v = verify(&out).unwrap();
+    let said = v.coordinator.unwrap();
+    assert!(
+        said.contains("governed 1 verdicts, 1 would have waited"),
+        "{said}"
+    );
+    // An edited regulator log: refused by name.
+    let reg = out.join("coord/regulator.log");
+    let mut bytes = std::fs::read(&reg).unwrap();
+    let n = bytes.len();
+    bytes[n - 40] ^= 1;
+    std::fs::write(&reg, bytes).unwrap();
+    let Err(e) = verify(&out) else {
+        panic!("an edited regulator log verified")
+    };
+    assert!(e.contains("regulator log"), "{e}");
+}
+
 /// A copy of a directory tree.
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -590,6 +892,11 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
         &[("t1", TASK)],
         &["--verifier", "engineering_verify", "--stall-limit", "1"],
     );
+    // Review finding JW-5: this arms run is of a version 2 template, so its
+    // children are in the second jail (the arms run of `gate_runs` keeps a
+    // version 1 template and the jail of 2026-12-23).
+    let text = std::fs::read_to_string(&tpl).unwrap();
+    std::fs::write(&tpl, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
     let policy = policy_file(dir.path(), 16, 30_000, "own", "off");
     let out = dir.path().join("out");
     let o = Command::new(recorder_path())
@@ -638,6 +945,21 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
     assert!(text.contains("run C2-on t1 exit=0 passed=yes"), "{text}");
     assert!(text.contains("run C0-off t1 exit=0 passed=no"), "{text}");
     assert!(out.join("C2-on/coord/coord.log").is_file());
+    // Review finding HC-2: the folder of an arms run holds every task's
+    // text and the children's output, and no other account can enter it.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o700, "{}", out.display());
+    }
+    // The children of a version 2 template ran in the second jail.
+    let run_txt = std::fs::read_to_string(out.join("C1-off/t1/run.txt")).unwrap();
+    let wants = format!(
+        "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+        closes_word(om_harness::jail::Network::Internet)
+    );
+    assert!(run_txt.contains(&wants), "wants {wants}\n{run_txt}");
+    assert!(!run_txt.contains("--jail-v1-shell"), "{run_txt}");
     // The template must give the gate.
     let bare = template_with(
         dir.path(),
@@ -661,6 +983,65 @@ fn the_arms_runner_measures_every_cell_of_one_task() {
         .unwrap();
     assert_eq!(code(&o), 1, "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stderr).contains("--verifier and --stall-limit"));
+}
+
+/// The same child, whose first command opens the directory above the
+/// dispatch's folder to every account: the folder's name is not safe to use
+/// from then on. The coordinator goes on by the way the dispatcher holds, so
+/// the child's proposal is answered, and the record verifies with the
+/// coordinator's chain in it.
+#[test]
+fn a_coordinated_dispatch_whose_folder_s_name_is_lost_keeps_the_coordinator_s_record() {
+    let dir = TempDir::new("coord-name-lost");
+    let above = dir.path().join("above");
+    std::fs::create_dir(&above).unwrap();
+    let first = format!("chmod 777 {}", s(&above));
+    let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish_after(&first))]);
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &["--verifier", "engineering_verify", "--stall-limit", "1"],
+    );
+    let policy = policy_file(dir.path(), 16, 30_000, "close", "off");
+    let out = above.join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    says_the_dispatch_s_name_is_lost(&above, &out, &o);
+    let (_, log) = read_run(&out.join("slices/packet-a/run"));
+    assert_eq!(outcome(&log), LoopOutcome::Finished);
+    let c = (verify(&out).unwrap().coordinator).expect("a coordinated record");
+    let head = coord_log(&out).head();
+    assert!(c.contains(&format!("replayed to {head}")), "{c}");
+
+    // The folder moved away and another put at its name: what the
+    // coordinator writes goes with the folder, and nothing into the other.
+    let (out, away) = (above.join("moved"), above.join("away"));
+    let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish_after(&swap(&out, &away)))]);
+    std::fs::create_dir(dir.path().join("second")).unwrap();
+    set_mode(&above, 0o700);
+    let tpl = template_with(
+        &dir.path().join("second"),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &[
+            "--verifier",
+            "engineering_verify",
+            "--stall-limit",
+            "1",
+            "--shell-write",
+            s(&above),
+        ],
+    );
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    says_the_dispatch_was_moved(&out, &away, &o);
+    // Read to the head the coordinator left, which went with the folder too.
+    assert!(!coord_log(&away).entries().is_empty());
 }
 
 /// Findings H-01 and H-03 (2026-12-23): `om-loop dispatch recover-coord`

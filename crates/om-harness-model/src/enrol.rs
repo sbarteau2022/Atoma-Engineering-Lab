@@ -320,12 +320,12 @@ fn derive<S: DeliverableStore>(
     log: &LoopLog,
     store: &S,
     accept: Option<&[u8]>,
-) -> Result<Enrolment, String> {
+) -> Result<Enrolment, Refusal> {
     if log.closed() != Some(LoopOutcome::Finished) {
-        return Err(format!(
+        return Err(Refusal::NotKnowledge(format!(
             "the run did not end in an accepted finish (outcome={:?})",
             log.closed()
-        ));
+        )));
     }
     let record = accept
         .map(|b| std::str::from_utf8(b).map_err(|e| format!("the acceptance record: {e}")))
@@ -346,9 +346,9 @@ fn derive<S: DeliverableStore>(
         )
         .into_bytes(),
         (None, None) => {
-            return Err(
+            return Err(Refusal::NotKnowledge(
                 "no verifier passed this run and no acceptance record was given (--accept)".into(),
-            )
+            ))
         }
     };
     let summary = load(store, &summary, "finish summary")?;
@@ -535,15 +535,51 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("{e} (file={})", path.display()))
 }
 
+/// Why a run gave no atoms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The run is not knowledge: it did not end in an accepted finish, or
+    /// no verifier passed it. Not a fault: its exploration is not enrolled.
+    NotKnowledge(String),
+    /// Anything else: a file, the chain, the replay, the acceptance record.
+    Fault(String),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::NotKnowledge(why) | Refusal::Fault(why) => f.write_str(why),
+        }
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Refusal {
+        Refusal::Fault(why)
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(why: &str) -> Refusal {
+        Refusal::Fault(why.to_string())
+    }
+}
+
 /// Reads a run folder, checks and replays its chain, and derives its atoms.
 pub fn enrol(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, String> {
+    enrol_classified(run_dir, accept).map_err(|r| r.to_string())
+}
+
+/// [`enrol`], saying whether a refusal is a fault or a run that is not
+/// knowledge.
+pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, Refusal> {
     let plan = LoopPlan::decode(&read(&run_dir.join("plan.bin"))?).map_err(|e| e.to_string())?;
     let head = String::from_utf8_lossy(&read(&run_dir.join("loop.head"))?).into_owned();
     let head = om_mind::command::parse_digest("loop.head", head.trim())?;
     let log = LoopLog::read_verified(&run_dir.join("loop.log"), head).map_err(|e| e.to_string())?;
     let at = run_dir.join("store");
     if !at.is_dir() {
-        return Err(format!("the run has no store (dir={})", at.display()));
+        return Err(format!("the run has no store (dir={})", at.display()).into());
     }
     let mut store = DirStore::open(at).map_err(|e| e.to_string())?;
     let again = replay_loop(&plan, &log, &mut store).map_err(|e| e.to_string())?;
@@ -551,9 +587,39 @@ pub fn enrol(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, String>
         return Err(format!(
             "the run replays to another chain (recorded={head}, replayed={})",
             again.log.head()
-        ));
+        )
+        .into());
     }
     derive(&plan, &log, &store, accept)
+}
+
+/// Makes the folder the atoms are written to. Second review, finding
+/// HV2-12: it was made with the process's umask, and the atoms are a run's
+/// own content (its task, its causes, its result). It is now this account's
+/// own directory that no other account can enter
+/// ([`om_private::keep_empty`]). The rule of before stands: the
+/// directory must be new, so a name anything stands at is refused before
+/// anything is changed there.
+fn new_folder(out: &Path) -> Result<(), String> {
+    use om_private::NotKept;
+    let refused = |why: &str| {
+        format!(
+            "--out must be a new directory: {why} (dir={})",
+            out.display()
+        )
+    };
+    if std::fs::symlink_metadata(out).is_ok() {
+        return Err(refused(
+            "something already stands at that name; name a directory that does not exist yet",
+        ));
+    }
+    match om_private::keep_empty(out) {
+        Ok(_) => Ok(()),
+        Err(NotKept::Holds) => Err(refused(
+            "files were put in it while it was made; name another directory",
+        )),
+        Err(NotKept::Refused(why)) => Err(refused(&why)),
+    }
 }
 
 fn run(rest: &[String]) -> Result<Vec<String>, String> {
@@ -576,15 +642,13 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
     let out = out.ok_or_else(|| format!("--out is required\n{USAGE}"))?;
     let record = accept.as_deref().map(read).transpose()?;
     let e = enrol(&run_dir, record.as_deref())?;
+    write_and_mint(&e, &out, mind)
+}
 
-    std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")))
-        .and_then(|()| std::fs::create_dir(&out))
-        .map_err(|err| {
-            format!(
-                "--out must be a new directory: {err} (dir={})",
-                out.display()
-            )
-        })?;
+/// Writes an enrolment's atoms and receipt into `out` (a new directory) and,
+/// with a mind folder, mints them there.
+fn write_and_mint(e: &Enrolment, out: &Path, mind: Option<PathBuf>) -> Result<Vec<String>, String> {
+    new_folder(out)?;
     let write = |name: String, bytes: &[u8]| -> Result<PathBuf, String> {
         let p = out.join(name);
         std::fs::write(&p, bytes).map_err(|err| format!("{err} (file={})", p.display()))?;
@@ -616,6 +680,28 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
         )?);
     }
     Ok(lines)
+}
+
+/// The enrolment at close (packet CIRC-1): `om-loop run --enrol-mind MIND`.
+/// The run folder's chain is read back and replayed, and when the run ended
+/// in an accepted finish that its plan's verifier passed, its atoms are
+/// written to `RUN/enrol/` and minted in `MIND`, bound to the run's head and
+/// the enrolment receipt. A run that is not knowledge enrols nothing and
+/// says why in one line; any other refusal is an error. There is no
+/// acceptance record here: only the verifier the run itself carried counts.
+pub fn enrol_at_close(run_dir: &Path, mind: &Path) -> Result<Vec<String>, String> {
+    match enrol_classified(run_dir, None) {
+        Ok(e) => {
+            let mut lines = write_and_mint(&e, &run_dir.join("enrol"), Some(mind.to_path_buf()))?;
+            lines.insert(
+                0,
+                format!("enrol: {} atoms into {}", e.atoms.len(), mind.display()),
+            );
+            Ok(lines)
+        }
+        Err(Refusal::NotKnowledge(why)) => Ok(vec![format!("enrol: nothing: {why}")]),
+        Err(Refusal::Fault(why)) => Err(format!("the enrolment at close: {why}")),
+    }
 }
 
 /// `om-loop mind enrol ...`.

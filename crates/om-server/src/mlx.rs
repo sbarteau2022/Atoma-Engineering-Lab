@@ -87,8 +87,8 @@ use om_intel::{
     certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
     DeviceBudget, Evidence, Note, Operator, Purpose, RuleId,
 };
-use om_ir::digest::hex;
 use om_ir::digest::Digest32;
+use om_ir::digest::{hex, unhex};
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
@@ -475,9 +475,12 @@ pub struct MlxConfig {
     pub sched_policy: om_drive::SchedPolicy,
     /// The file of measured width costs (`--width-costs`, packet INT-4).
     pub width_costs: Option<std::path::PathBuf>,
-    /// A new or empty directory to spill evicted recurrent checkpoints to
-    /// and restore them from (`--restore-points`, stage OFF, ONE_MIND.md
-    /// §3.4.5.6). Off (`None`) by default.
+    /// The directory to spill evicted recurrent checkpoints to and restore
+    /// them from (`--restore-points`, stage OFF, ONE_MIND.md §3.4.5.6). It
+    /// may hold the restore points of an earlier run. The start makes it
+    /// this account's own closed folder (mode 0700) and refuses it unless
+    /// every entry in it is this account's own file or directory (packet
+    /// HARDEN-1). Off (`None`) by default.
     pub restore_points: Option<PathBuf>,
     /// Steps between run-journal checkpoints (packet WAL-1,
     /// `--checkpoint-every`, default 1); see `BackendConfig`.
@@ -572,22 +575,13 @@ impl Proven {
 
     pub fn pinned_answer(&self) -> Result<[u8; 32], OmError> {
         let text = self.kernel_answer;
-        let mut out = [0u8; 32];
-        let parsed = text.len() == 64
-            && text.is_ascii()
-            && out.iter_mut().enumerate().all(|(i, b)| {
-                u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
-                    .map(|v| *b = v)
-                    .is_ok()
-            });
-        if !parsed || hex(&out) != text {
-            return Err(OmError::Refused(format!(
-                "server.mlx: {}: the pinned known answer is not 64 hex digits (checkpoint={}, pinned={text})",
+        unhex(text).ok_or_else(|| {
+            OmError::Refused(format!(
+                "server.mlx: {}: the pinned known answer is not 64 lowercase hex digits (checkpoint={}, pinned={text})",
                 HoleId::KernelPin01.code(),
                 self.name
-            )));
-        }
-        Ok(out)
+            ))
+        })
     }
 }
 
@@ -1699,7 +1693,13 @@ mod tests {
         for p in PROVEN {
             assert_eq!(hex(&p.pinned_answer().unwrap()), p.kernel_answer);
         }
-        for text in ["", "77", &"g".repeat(64), &"+1".repeat(32)] {
+        for text in [
+            "",
+            "77",
+            &"g".repeat(64),
+            &"+1".repeat(32),
+            &"AB".repeat(32),
+        ] {
             let bad = Proven {
                 kernel_answer: Box::leak(text.to_string().into_boxed_str()),
                 ..PROVEN[0]
@@ -2045,7 +2045,7 @@ mod tests {
         match kind {
             AcceleratorKind::Metal => "applegpu_g13g",
             AcceleratorKind::MlxCpu => "mlx-cpu:x86_64",
-            AcceleratorKind::Cuda => "sm_75",
+            AcceleratorKind::Cuda => "mlx-cuda:sm_75",
         }
     }
 

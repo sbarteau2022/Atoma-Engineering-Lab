@@ -379,7 +379,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
             100,
         ),
         OmError::Invalid(
-            "body is not a valid text request: unknown field `frequency_penalty`, expected one of `prompt`, `max_tokens`, `stream`, `model`, `temperature`, `top_p`, `seed`, `n`, `lane` at line 1 column 65"
+            "body is not a valid text request: unknown field `frequency_penalty`, expected one of `prompt`, `max_tokens`, `stream`, `stream_options`, `model`, `temperature`, `top_p`, `seed`, `n`, `lane` at line 1 column 65"
                 .into()
         )
     );
@@ -1161,7 +1161,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(resp.headers()["allow"], "GET");
+    assert_eq!(resp.headers()["allow"], "GET, HEAD");
     srv.shutdown().await.expect("serve result");
     // An engine that states the most positions a request may take: the entry
     // carries it, under the name the harness reads. One that states none
@@ -1201,6 +1201,7 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
                 ingress: 1,
                 faults: Arc::default(),
                 liveness: Default::default(),
+                record: None,
             },
         );
         let srv = start(engine, cfg_with(small_edge().named("tiny"))).await;
@@ -1276,6 +1277,7 @@ async fn the_health_check_reports_an_engine_that_has_stopped() {
             ingress: 1,
             faults: Arc::default(),
             liveness: om_server::engine::Liveness::from_fn(move || read.lock().unwrap().clone()),
+            record: None,
         },
     );
     let srv = start(engine, cfg_with(small_edge())).await;

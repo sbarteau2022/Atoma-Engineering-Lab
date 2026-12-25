@@ -110,6 +110,8 @@
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
 use crate::dispatch::{parse_template, parse_template_settings, Template};
 use crate::gate::{parse_gate, TEST_COMMAND};
+use crate::record_lines::CommandFolder;
+use crate::regulate::{verify_coord_governed, ShadowRegulator};
 use crate::task_set::{copy_tree, materialize, parse_task_set, read_pinned, TaskSet};
 use crate::work_recall::checks_of;
 use om_coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
@@ -380,8 +382,30 @@ fn per_million(passed: u32, tokens: u64) -> String {
     format!("{}.{:03}", milli / 1000, milli % 1000)
 }
 
+/// The folder of the run of `name` in `cell`, made closed or checked
+/// ([`om_private::keep`]). Second review, finding HV2-5: the command
+/// that starts a run makes the run's folder, before a task's start state is
+/// copied into it and before the run begins. Made by the copy it had the
+/// umask's mode, and every run would record that its folder had stood open.
+///
+/// Review of the second round's fixes, finding H4-1: `keep` refuses under a
+/// directory every account can write, and a run's command can make the
+/// command's own folder one (`chmod 777`). The command's folder is closed
+/// again first ([`CommandFolder::before_a_run`]), and so is the cell's or
+/// the arm's under it ([`CommandFolder::run`]), so one such command does
+/// not end the arms run or the trial at the next run's folder.
+pub(crate) fn run_folder_of(
+    folder: &mut CommandFolder,
+    cell: &str,
+    name: &str,
+) -> Result<PathBuf, String> {
+    folder.before_a_run()?;
+    let dir = folder.out().join(cell).join(name);
+    folder.run(&dir)?;
+    Ok(dir)
+}
+
 fn spawn(exe: &Path, out: &Path, args: &[String], name: &str, dir: &Path) -> Result<Child, String> {
-    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let stdout = fs::File::create(dir.with_extension("stdout"))
         .map_err(|e| format!("cannot create the stdout file of {name}: {e}"))?;
     let stderr = fs::File::create(dir.with_extension("stderr"))
@@ -416,14 +440,28 @@ impl std::fmt::Display for Exit {
 /// Runs one cell: every task, at most `parallel` at once, each stopped at
 /// `wall`, pumping `pump` at every look. Returns how each task's run ended,
 /// in task order.
+///
+/// Second review, finding HV2-4: once a run ended or was stopped, its
+/// folder is looked at again and closed
+/// ([`crate::record_lines::child_folder_at_the_end`]). A run that ends by
+/// itself closes its own folder; one stopped at its wall did not get to.
+/// What the check found is kept by `folder`, the command's own
+/// ([`CommandFolder::child`]): a line for each folder that had not stood
+/// closed.
 pub(crate) fn run_cell(
-    out: &Path,
+    folder: &mut CommandFolder,
     runs: &[(String, Vec<String>)],
     cell: &str,
     parallel: usize,
     wall: u64,
     mut pump: Option<&mut dyn FnMut() -> Result<(), String>>,
 ) -> Result<Vec<Exit>, String> {
+    let out = folder.out().to_path_buf();
+    // The folder of run `i` and its name in a record line.
+    let place = |i: usize| -> (PathBuf, String) {
+        let name = &runs[i].0;
+        (out.join(cell).join(name), format!("{cell}/{name}"))
+    };
     let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
     let mut exits = vec![Exit::default(); runs.len()];
     let wall = Duration::from_secs(wall);
@@ -433,8 +471,8 @@ pub(crate) fn run_cell(
         while running.len() < parallel {
             let Some(i) = pending.pop_front() else { break };
             let (name, args) = &runs[i];
-            let dir = out.join(cell).join(name);
-            let child = spawn(&exe, out, args, name, &dir)?;
+            let dir = run_folder_of(folder, cell, name)?;
+            let child = spawn(&exe, &out, args, name, &dir)?;
             running.push((i, child, Instant::now()));
         }
         if running.is_empty() && pending.is_empty() {
@@ -442,10 +480,18 @@ pub(crate) fn run_cell(
         }
         std::thread::sleep(POLL);
         if let Some(p) = pump.as_mut() {
-            if let Err(why) = p() {
-                for (_, mut c, _) in running.drain(..) {
+            if let Err(mut why) = p() {
+                for (i, mut c, _) in running.drain(..) {
                     let _ = c.kill();
                     let _ = c.wait();
+                    // No record is written on this way out: what the end
+                    // check of the stopped run's folder found is said
+                    // beside the fault.
+                    let (dir, name) = place(i);
+                    let line = folder.stopped(&dir, &name);
+                    if !line.is_empty() {
+                        why = format!("{why}; {}", line.trim_end());
+                    }
                 }
                 return Err(why);
             }
@@ -463,6 +509,8 @@ pub(crate) fn run_cell(
                         code: status.code(),
                         millis: ran.as_millis(),
                     };
+                    let (dir, name) = place(*i);
+                    folder.child(&dir, &name);
                     running.swap_remove(k);
                 }
                 None if ran >= wall => {
@@ -473,6 +521,8 @@ pub(crate) fn run_cell(
                         .wait()
                         .map_err(|e| format!("cannot reap a run: {e}"))?;
                     exits[*i].millis = ran.as_millis();
+                    let (dir, name) = place(*i);
+                    folder.child(&dir, &name);
                     running.swap_remove(k);
                 }
                 None => k += 1,
@@ -541,7 +591,9 @@ pub(crate) fn check_set(
 }
 
 /// Writes OUT/task-set.txt and OUT/gates/NAME.txt, and makes each task's
-/// start state once under OUT/start/NAME.
+/// start state once under OUT/start/NAME. `credentials` are the variables
+/// the runs name as credentials: the helper programs that make a start
+/// state are started without them (second review, finding HV2-8).
 pub(crate) fn lay_out_set(
     out: &Path,
     set: &TaskSet,
@@ -549,6 +601,7 @@ pub(crate) fn lay_out_set(
     gates: &[Vec<u8>],
     set_dir: &Path,
     repo: Option<&Path>,
+    credentials: &[String],
 ) -> Result<Vec<Started>, String> {
     fs::write(out.join("task-set.txt"), set_bytes).map_err(|e| e.to_string())?;
     fs::create_dir_all(out.join("gates")).map_err(|e| e.to_string())?;
@@ -568,6 +621,7 @@ pub(crate) fn lay_out_set(
             set_dir,
             repo.as_deref(),
             &out.join("start").join(&t.name),
+            credentials,
         )?;
         started.push(Started {
             name: t.name.clone(),
@@ -637,7 +691,16 @@ fn read_tasks(req: &ArmsRequest) -> Result<ReadTasks, String> {
 }
 
 /// Runs every cell and writes OUT/results.txt; returns its text.
+///
+/// Review of the second round's fixes, finding H4-1: once OUT is taken,
+/// every way out closes it and says what the end check found
+/// ([`CommandFolder::to_the_end`]).
 pub fn arms(req: &ArmsRequest) -> Result<String, String> {
+    CommandFolder::to_the_end("arms", |folder| arms_in(req, folder))
+}
+
+/// [`arms`], with the slot its folder goes into as soon as OUT is taken.
+fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<String, String> {
     let (template, tasks, set) = read_tasks(req)?;
     let dc = parse_dispatch_coord(&req.coord)?;
     let names: Vec<String> = tasks.iter().map(|(n, _)| n.clone()).collect();
@@ -664,17 +727,28 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
             }
         }
     }
-    if let Ok(mut entries) = fs::read_dir(&req.out) {
-        if entries.next().is_some() {
-            return Err(format!(
-                "{} already holds files; arms writes to a new or empty directory",
-                req.out.display()
-            ));
-        }
-    }
-    fs::create_dir_all(req.out.join("tasks"))
-        .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
+    // Review finding HC-2: OUT holds every task's text and the children's
+    // output, and is this account's own closed directory before the first.
+    crate::dispatch::new_or_empty(&req.out, "arms")?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
+    let folder = folder.insert(CommandFolder::taken(&out)?);
+    fs::create_dir_all(out.join("tasks"))
+        .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
+    // Second review, finding HV2-8: each run holds the credential the
+    // template names, and each run's own warning goes to a file under OUT.
+    // It is said once here, where the operator reads, for what the cells
+    // that run add to the template: a gate with a task set, work plans in
+    // the W cells.
+    let mut reach = crate::record_lines::Reach::of_template(&template.child_args());
+    let plans = |c: &Cell| matches!(c.arm, Arm::W0 | Arm::W1);
+    let run: Vec<Cell> = (req.cells.iter().copied())
+        .filter(|c| not_run(*c).is_none())
+        .collect();
+    reach.gate = set.is_some();
+    reach.plans |= run.iter().any(plans);
+    reach.shell &= run.iter().any(|c| !plans(c));
+    let credentials = reach.variables();
+    let reach = crate::record_lines::children_s_reach("arms", &reach);
     for (n, t) in &tasks {
         let path = out.join("tasks").join(format!("{n}.txt"));
         fs::write(&path, t).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -685,7 +759,8 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
     // state, made once.
     let started = match (&set, &req.task_set) {
         (Some(set), Some((_, bytes))) => {
-            lay_out_set(&out, set, bytes, &gates, &set_dir, req.repo.as_deref())?
+            let repo = req.repo.as_deref();
+            lay_out_set(&out, set, bytes, &gates, &set_dir, repo, &credentials)?
         }
         _ => Vec::new(),
     };
@@ -711,14 +786,14 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
         for st in &started {
             copy_tree(
                 &out.join("start").join(&st.name),
-                &out.join(&cname).join(&st.name).join("work"),
+                &run_folder_of(folder, &cname, &st.name)?.join("work"),
                 st.tree,
             )?;
         }
         let runs: Vec<(String, Vec<String>)> = names
             .iter()
             .map(|n| {
-                let mut args = template.args.clone();
+                let mut args = template.child_args();
                 args.extend(["--out".to_string(), format!("{cname}/{n}")]);
                 if let Some(st) = started.iter().find(|st| &st.name == n) {
                     args.extend([
@@ -742,7 +817,7 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
             // C1's runs make their own queues on a spool no one reads.
             Arm::C0 | Arm::C1 | Arm::W0 | Arm::W1 => (
                 run_cell(
-                    &out,
+                    folder,
                     &runs,
                     &cname,
                     req.parallel,
@@ -765,11 +840,23 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
                     &out.join(&cname).join("coord/coord.log"),
                 )
                 .map_err(err)?;
+                // Packet GOV-5: a governed coordinator (`governed on` in the
+                // coord file) shows each nudge to a Shadow regulator first;
+                // its log sits beside the chain.
+                let coord_dir = out.join(&cname).join("coord");
+                let mut regulator = if dc.governed {
+                    Some(ShadowRegulator::create(&coord_dir).map_err(err)?)
+                } else {
+                    None
+                };
+                if let Some(r) = regulator.as_mut() {
+                    c.govern(r).map_err(err)?;
+                }
                 let exits = {
                     let mut pump =
                         || -> Result<(), String> { c.pump(&mut side).map(|_| ()).map_err(err) };
                     run_cell(
-                        &out,
+                        folder,
                         &runs,
                         &cname,
                         req.parallel,
@@ -780,11 +867,9 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
                 c.pump(&mut side).map_err(err)?;
                 let closed = c.close().map_err(err)?;
                 let head = closed.log.head();
-                fs::write(
-                    out.join(&cname).join("coord/coord.head"),
-                    format!("{head}\n"),
-                )
-                .map_err(|e| e.to_string())?;
+                let head_file = out.join(&cname).join("coord/coord.head");
+                fs::write(&head_file, format!("{head}\n"))
+                    .map_err(|e| format!("cannot write {}: {e}", head_file.display()))?;
                 // The coordinator replays against the taps before the table
                 // names it.
                 let mut taps = Vec::new();
@@ -798,10 +883,25 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
                 let replayed =
                     replay_coordinator(&closed.log, &dc.coordinator, &closed.store, &chains)
                         .map_err(|e| format!("{cname}: the coordinator does not replay: {e}"))?;
+                // The regulator log is bound to the chain before the table
+                // names the cell governed.
+                let governed = if dc.governed {
+                    let kinds: Vec<_> = closed
+                        .log
+                        .entries()
+                        .iter()
+                        .map(|e| &e.body().kind)
+                        .collect();
+                    let g = verify_coord_governed(&coord_dir, &kinds)
+                        .map_err(|e| format!("{cname}: the coordinator's regulator log: {e}"))?;
+                    format!(",governed={},moved={}", g.verdicts, g.moved)
+                } else {
+                    String::new()
+                };
                 (
                     exits,
                     format!(
-                        "rule(head={head},sent={},took={})",
+                        "rule(head={head},sent={},took={}{governed})",
                         replayed.sent, replayed.took
                     ),
                 )
@@ -862,8 +962,22 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
             st.name, st.tree, st.gate
         ));
     }
-    let text = format!("{table}{details}");
-    fs::write(out.join("results.txt"), &text).map_err(|e| e.to_string())?;
+    // Second review, finding HV2-4: OUT was closed when the command began,
+    // and a run's command can open it meanwhile (a jail does not govern a
+    // mode). It is looked at again before the results are written. The
+    // lines of the credential (finding HV2-8), of the runs' folders and of
+    // OUT are empty for a command that names no credential and whose
+    // folders stood closed: its results are byte for byte those of before.
+    // Finding H4-1: the lines kept when OUT was closed before a run stand
+    // before the end check's line.
+    let (own_lines, unkept) = folder.at_the_end();
+    let text = format!("{table}{details}{reach}{}{own_lines}", folder.children());
+    let results = folder.way()?.join("results.txt");
+    fs::write(&results, &text).map_err(|e| format!("cannot write {}: {e}", results.display()))?;
+    folder.recorded();
+    if let Some(unkept) = unkept {
+        return Err(unkept.error("the folder of the arms run", "results.txt"));
+    }
     Ok(text)
 }
 

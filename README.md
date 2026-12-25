@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=55 prereg=25 crates=32 -->
+<!-- readme-facts: ledger=55 prereg=25 crates=36 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -19,6 +19,9 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 |---|---|---|
 | Model forward pass (MLX) | **Passes** PR-MLX-3 against a float32 reference; PR-MLX-1 and PR-MLX-2 failed and stay failed. | R-020, R-022, R-030 |
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
+| Server access | Every route but `/healthz` can ask for the bearer token of a named principal: a viewer reads what the server is, an operator or owner runs it, and a role that does not open a route is answered 403. The principals stand in a file of token digests (`--principals FILE`, its lines made by `om-server auth-issue`), and every decision about one goes into a chained record, checked by `om-server auth-verify` (refused strangers at a stated rate, the rest counted). Off by default; an address off loopback is refused without it, and without TLS, unless each is waived by name. With or without it, a request a web page made, or one sent to a host name the server was not told of, is refused. Unmeasured. The gate as it stood with one token was reviewed twice by reviewers who built none of it (2026-12-24: 61 findings, 60 confirmed, none high, fixed or stated as open). The fixes were then read again, which found one high regression made by a fix and four medium points: all fixed before they were pushed but one, which is stated as open. The principals, the roles and the crate the gate moved to were read twice on 2026-12-25 by others who had written none of it (none high, six medium points, all fixed). Not independently reviewed: the jail against the kernel, and the harness's last round of fixes. No assessor has looked. | ONE_MIND §3.4.2, §8.4.48, §8.4.55 |
+| Limits of the edge | Every transport limit is one checked record, those that apply shown at `GET /v1/engine`: connections, streams, headers, resets, body time and body bytes. Attack shapes are tests against the real binary. An independent review rejected the first form (a body in tiny chunks held forty times its size); mended, the mend unreviewed. | ONE_MIND §3.4.2 |
+| Streaming and TLS at the edge | A streamed token reaches the client before the next one is made, over HTTP/1.1 and HTTP/2, in clear text and over TLS 1.3: at one token every 10 ms and 1 to 32 streams, 0.10 to 0.22 ms after the engine's side of the channel at the median, at most 1.4 times Go's `net/http`. Cloud CPU, a stand-in that keeps time in place of the engine, no model. TLS 1.3 alone, a new key for every connection, off until it is given a certificate. curl, Go, Node, Python and OpenAI's client stream from it. A relay still answers whole replies only. | ONE_MIND §8.4.56 |
 | Live requests at the edge | No thread per live request: 10 to 11 threads from 64 to 4,096 live requests; the 256 cap is gone. Cloud CPU, reference engine. | R-041 |
 | Speed against mlx-lm | **Lost** 36 of 36 verdicts, today's engine (main `ed03e56`). One stream, decode tok/s, ours against mlx-lm: 8-bit 51.7 vs 52.2 (inside the noise band), 4-bit 77.1 vs 85.3. At 4 streams per-stream decode is about half of mlx-lm's (8-bit 22.9 vs 39.5, 4-bit 22.5 vs 46.4), and first token takes 9 to 26% longer. oMLX not measured this time; R-035 (72 of 72 lost, 16 December) is superseded. | R-047 |
 | Batched verify and rollback | Exact at 2 to 16 rows. One verify pass costs 1.26 to 1.28 single steps at 2 rows, 1.79 to 1.81 at 4, 13.9 to 14.2 at 8 (cause unmeasured). Lookup draft lane off by default, reference engine only. | R-036, R-042 |
@@ -34,6 +37,18 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Boundary transducer | Ids equal to the reference tokenizer on every Unicode scalar and the baseline prompts. | R-019 |
 | Regulator | Receipts and replay built; shadow mode; drift estimator is a named hole. Learning from history, counted in replay (not served): learning within a run drafts better than history withheld in 5 of 8 cells (0.3 to 2.9% fewer steps per token, none worse); a seed carried across runs adds nothing; a curve fitted once beats it. | regulator-R15, R-053 |
 | Persistent embedded mind | Built, empty: embedded SurrealDB copy cloned bucket by bucket from a home, a bad bucket refused by name, cold start with no server, withdrawal that syncs, reads served from memory. Cloud CPU: 100,000 atoms mint in 218 s and reopen in 1.06 s. Nothing minted yet. | ONE_MIND §3.5.4 |
+
+<!-- edge-table:begin -->
+The five edges between the engine and the harness, and what closes each (generated from [edges.toml](evidence/system/edges.toml) by `scripts/docs/edge_table.py`).
+
+| Edge | Connects | Closed by | State | Receipts |
+|---|---|---|---|---|
+| 1 | Loop log and the server's run logs | Run seal | Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. Signing and the step-timing projection (SEAL-5) are owed. | [seal_e2e.rs](crates/om-harness-model/tests/suite/seal_e2e.rs) |
+| 2 | Agent loop to step loop | System gate | Built on the reference oracle (proves the path, not a model): recorded sessions served by our engine with replies forced; `om-loop --seal` against a server process killed mid-request, restarted, every log replayed, four planted faults refused. Nightly in CI. Not run: two-slice `dispatch --coord`; the M1 leg (held, no-Mac order). | [relay_load.rs](crates/om-server/tests/relay_load.rs), [system_gate.rs](crates/om-harness-model/tests/suite/system_gate.rs) |
+| 3 | Regulator to agent loop | One governor | Not built: the trace's regulator slot is always empty. | none yet |
+| 4 | Finished run to mind to a later step | First circuit | Not built: each part exists; hand steps sit between them. | none yet |
+| 5 | App and site to the agent loop | Typed edge | Not built: no route and no generated type. | none yet |
+<!-- edge-table:end -->
 
 Full ledger: ONE_MIND §9. Preregistrations: §6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
 <!-- /block:status -->
@@ -61,7 +76,7 @@ Every source moves through: sandbox copy, audit and literature deepdive, refacto
 
 <!-- block:build -->
 ```sh
-cargo test -p <crate>                 # scoped to what changed; CI runs the whole workspace
+cargo test -p <crate>                 # scoped to what changed; CI runs the whole workspace at night
 cargo run -p om-server -- intel       # identify this machine and what is resolved for it
 cargo run -p om-server -- --listen 127.0.0.1:4800
 native/rt/tests/run_tests.sh          # native suites under ASan + UBSan
@@ -76,7 +91,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 <!-- block:map -->
 | Path | Holds |
 |---|---|
-| `crates/` | 32 Rust crates (`om-*`): edge, pinned math, scheduler, intel, harness, brigade coordinator, competition entry, shell jail, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
+| `crates/` | 36 Rust crates (`om-*`): edge, app edge, sign-in gate, run seal, pinned math, scheduler, intel, harness, brigade coordinator, competition entry, shell jail, private record folders, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
 | `sandbox/` | Unchanged source copies at pinned commits, never built |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |

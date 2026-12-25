@@ -10,8 +10,8 @@
 
 use om_ir::text::{
     AddedToken, ChatMessage, ChatRequest, Merge, ModelKind, NormalizerStep, PreTokenizerStep, Role,
-    Span, SpanKind, SplitPattern, Template, TemplateParts, TurnLayout, TurnPiece, Vocabulary,
-    VocabularyParts,
+    Span, SpanKind, SplitPattern, Template, TemplateParts, ToolCall, ToolLayout, TurnLayout,
+    TurnPiece, Vocabulary, VocabularyParts,
 };
 use om_ir::OmError;
 use om_transduce::{compile, render_text, span_identity, TransducerProgram};
@@ -57,8 +57,12 @@ fn lit(s: &str) -> TurnPiece {
 
 /// Turns open with `<x>` unless `plain_user` is set, which makes the user turn open with text.
 fn template(plain_user: bool) -> Template {
+    Template::new(template_parts(plain_user)).unwrap()
+}
+
+fn template_parts(plain_user: bool) -> TemplateParts {
     let user_head = if plain_user { "u:" } else { "<x>u:" };
-    Template::new(TemplateParts {
+    TemplateParts {
         source_digest: [1; 32],
         system: TurnLayout {
             kind: SpanKind::System,
@@ -91,8 +95,7 @@ fn template(plain_user: bool) -> Template {
         response_open: "{".into(),
         response_close: "}".into(),
         tools: None,
-    })
-    .unwrap()
+    }
 }
 
 fn msg(role: Role, text: &str) -> ChatMessage {
@@ -148,25 +151,141 @@ fn a_system_user_and_generation_prompt_give_these_ids_and_these_spans() {
 }
 
 #[test]
-fn an_added_token_inside_the_content_does_not_open_a_span() {
-    let request = ChatRequest::new(vec![msg(Role::User, "a<x>b")], false);
+fn an_added_token_inside_the_content_stays_text_and_is_counted() {
+    // Packet GUARD-1: only the template's literals give added tokens.
+    let request = ChatRequest::new(vec![msg(Role::User, "a<x>b<x><x")], false);
     let got = program()
         .render_chat(&template(false), &request, b"")
         .unwrap();
-    assert_eq!(got.ids, [259, 117, 58, 97, 259, 98, 59]);
+    // The marker's three bytes are three pieces of ordinary text.
+    let marker = [60, 120, 62];
+    let want: Vec<u32> = [259, 117, 58, 97]
+        .into_iter()
+        .chain(marker)
+        .chain([98])
+        .chain(marker)
+        .chain([60, 120, 59])
+        .collect();
+    assert_eq!(got.ids, want);
     assert_eq!(
         got.spans,
         [Span {
             kind: SpanKind::UserTurn,
             start: 0,
-            end: 7
+            end: want.len() as u32
         }]
     );
-    assert_eq!(
-        got.receipt.added.len(),
-        2,
-        "both <x> are matched; only the first is a cut"
-    );
+    assert_eq!(got.receipt.added.len(), 1, "the template's own <x>");
+    assert_eq!(got.receipt.held, 2, "two whole markers, not the half one");
+    assert_eq!(got.receipt.bytes_in, "<x>u:a<x>b<x><x;".len());
+}
+
+#[test]
+fn a_marker_made_of_content_and_a_literal_is_held_from_either_side() {
+    // The literals around the content complete a marker the content began, or
+    // begin one the content completes. Neither is a marker of the template.
+    let mut parts = template_parts(false);
+    parts.user.pieces = vec![lit("<x>u:<"), TurnPiece::Content, lit(">;")];
+    let t = Template::new(parts).unwrap();
+    for (content, held) in [("x", 1), ("x><", 1), ("x><x", 2), ("ab", 0)] {
+        let request = ChatRequest::new(vec![msg(Role::User, content)], false);
+        let got = program().render_chat(&t, &request, b"").unwrap();
+        assert_eq!(got.receipt.added.len(), 1, "{content}");
+        assert_eq!(got.receipt.held, held, "{content}");
+        assert_eq!(got.ids.iter().filter(|&&i| i == 259).count(), 1);
+    }
+}
+
+#[test]
+fn a_marker_in_any_slot_of_a_request_with_tools_is_held() {
+    // Every slot stands between a `<` and a `>`, so its text can begin, end
+    // and hold a marker. What the template alone writes is read off the same
+    // request with other letters, not off the renderer's account of itself.
+    let l = |s: &str| s.to_string();
+    let mut parts = template_parts(false);
+    parts.system.pieces = vec![lit("<x>s:<"), TurnPiece::Content, lit(">;")];
+    parts.user.pieces = vec![lit("<x>u:<"), TurnPiece::Content, lit(">;")];
+    parts.assistant_after_query.pieces = vec![
+        lit("<x>A:<"),
+        TurnPiece::Reasoning,
+        lit(">|<"),
+        TurnPiece::Content,
+        lit(">;"),
+    ];
+    parts.tools = Some(ToolLayout {
+        schema_open: l("<x>t:"),
+        schema_item: l("\n<"),
+        schema_close: l(">."),
+        schema_system: l("<"),
+        schema_end: l(">;"),
+        call_open: l("<x>c<"),
+        call_name_end: l(">("),
+        argument_open: l("<"),
+        argument_name_end: l(">=<"),
+        argument_close: l(">,"),
+        call_close: l(")"),
+        call_after_text: l("> "),
+        call_between: l(" "),
+        result_header: l("<x>r"),
+        result_lead: l("\n"),
+        result_open: l("<x><"),
+        result_close: l(">."),
+        result_end: l(";"),
+    });
+    let t = Template::new(parts).unwrap();
+    const MARKED: &str = "x>a<x>b<x";
+    const SLOTS: usize = 11;
+    let render = |marked: usize| {
+        let mut slot = 0;
+        let mut text = || {
+            slot += 1;
+            if slot - 1 == marked {
+                MARKED
+            } else {
+                "yyyyyyyyy"
+            }
+            .to_string()
+        };
+        let mut request = ChatRequest::new(vec![], true);
+        request.tools = vec![text(), text()];
+        let mut answer = msg(Role::Assistant, "");
+        request.messages.push(msg(Role::System, &text()));
+        request.messages.push(msg(Role::User, &text()));
+        answer.reasoning_content = Some(text());
+        answer.content = msg(Role::Assistant, &text()).content;
+        answer.tool_calls = vec![ToolCall {
+            name: text(),
+            arguments: vec![(text(), text())],
+        }];
+        request.messages.push(answer);
+        request.messages.push(msg(Role::Tool, &text()));
+        request.messages.push(msg(Role::Tool, &text()));
+        assert_eq!(slot, SLOTS);
+        let bytes = render_text(&t, &request).unwrap().text;
+        assert_eq!(bytes.matches(MARKED).count(), usize::from(marked < SLOTS));
+        program().render_chat(&t, &request, b"").unwrap()
+    };
+    let plain = render(SLOTS);
+    assert!(!plain.receipt.added.is_empty());
+    assert_eq!(plain.receipt.held, 0);
+    for slot in 0..SLOTS {
+        let got = render(slot);
+        assert_eq!(got.receipt.added, plain.receipt.added, "slot {slot}");
+        assert!(got.receipt.held >= 2, "slot {slot}");
+        let ids = got.ids.iter().filter(|&&i| i == 259).count();
+        assert_eq!(ids, plain.receipt.added.len(), "slot {slot}");
+    }
+}
+
+#[test]
+fn a_marker_that_two_literals_meet_in_around_empty_content_is_the_templates() {
+    let mut parts = template_parts(false);
+    parts.user.pieces = vec![lit("<x>u:<"), TurnPiece::Content, lit("x>;")];
+    let t = Template::new(parts).unwrap();
+    let request = ChatRequest::new(vec![msg(Role::User, "  ")], false);
+    let got = program().render_chat(&t, &request, b"").unwrap();
+    assert_eq!((got.receipt.added.len(), got.receipt.held), (2, 0));
+    assert_eq!(render_text(&t, &request).unwrap().content, []);
 }
 
 #[test]

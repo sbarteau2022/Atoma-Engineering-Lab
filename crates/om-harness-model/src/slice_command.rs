@@ -57,6 +57,7 @@ use om_harness::agent::slice::{
 };
 use om_harness::agent::workspace::{WorkspacePort, READ_LIMIT};
 use om_harness::ir::harness_loop::{Exclusion, SliceRef, MAX_EXCLUSIONS};
+use om_ir::digest::unhex;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,20 +69,12 @@ pub const WORKSPACE_NAME: &[u8] = b"workspace";
 
 /// A commit in hex: 40 digits (SHA-1) or 64 (SHA-256), lowercase.
 pub fn commit_hex(text: &str) -> Result<Vec<u8>, String> {
-    let bytes = text.as_bytes();
-    if !(bytes.len() == 40 || bytes.len() == 64)
-        || !bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err(format!(
-            "--workspace-commit needs 40 or 64 lowercase hex digits, got {text:?}"
-        ));
-    }
-    (0..bytes.len() / 2)
-        .map(|i| {
-            u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
-                .map_err(|_| format!("--workspace-commit needs hex digits, got {text:?}"))
+    unhex::<20>(text)
+        .map(Vec::from)
+        .or_else(|| unhex::<32>(text).map(Vec::from))
+        .ok_or_else(|| {
+            format!("--workspace-commit needs 40 or 64 lowercase hex digits, got {text:?}")
         })
-        .collect()
 }
 
 /// One `--workspace-exclude PATH` or `--workspace-exclude-name NAME`.
