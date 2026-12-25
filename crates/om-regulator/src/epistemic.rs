@@ -9,6 +9,10 @@
 //! `I_0 = 0` exactly, including when `a` or ρ̂ is null: a step that drafts
 //! nothing exposes no trial. For `L ≥ 1` a null acceptance, a null ρ̂, and
 //! `a ∈ {0, 1}` are refused by name and are never scored as zero.
+//!
+//! Nothing outside this module calls it. The information gain that
+//! `Regulator::decide` checks a draft option against is
+//! [`crate::belief::AcceptanceBelief::information_gain`].
 
 use crate::holding::{NotEstimable, RhoEstimate};
 use crate::ir::regulator::MAX_DRAFTS;

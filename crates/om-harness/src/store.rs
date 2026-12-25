@@ -323,7 +323,8 @@ impl<S: DeliverableStore + ?Sized> DeliverableStore for ReplayStore<'_, S> {
 /// store's. The seam for crash tests of code built on a store (a process
 /// that dies at a write): the trait is sealed, so the wrapper is here. Only
 /// with the off-by-default `test-seam` feature, which tests turn on through
-/// a dev-dependency (this crate's own and `om-coord`'s); no served build has
+/// a dev-dependency (this crate's own, `om-coord`'s and
+/// `om-harness-model`'s); no served build has
 /// a store that can be told to fail.
 #[cfg(feature = "test-seam")]
 pub struct GatedStore<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> {

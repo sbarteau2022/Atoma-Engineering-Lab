@@ -139,9 +139,10 @@
 //! decision_input the digests a decision was chosen from, by role
 //! ```
 //!
-//! The words of the closed vocabularies (dispositions, refusals, outcomes,
-//! decision kinds) are written in `project.rs`; a file holding a decision
-//! kind this build does not know is refused when it is read.
+//! The words of the closed vocabularies are written in `project.rs`
+//! (dispositions, refusals, outcomes) and in `rows.rs`
+//! ([`crate::DecisionKind::name`], the decision kinds); a file holding a
+//! decision kind this build does not know is refused when it is read.
 
 use om_ir::OmError;
 use rusqlite::{Connection, OpenFlags};

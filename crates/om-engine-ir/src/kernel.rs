@@ -171,9 +171,11 @@ listed! {
         /// Dequantization form: per weight (K-LIN-6, K-E2 read). It rounds
         /// differently from [`KernelVariant::MlxQmv`] (`native/rt/rt_qmv_rows.h`).
         MlxQmm = 6, "mlx-qmm";
-        /// The executor's `linear_rows`: `rt_qmv_rows` (`native/rt/rt_qmv_rows.h`,
-        /// packet S-7c), every row summed as MLX's vector kernel sums it alone,
-        /// the matrix read once for all rows.
+        /// `rt_qmv_rows` (`native/rt/rt_qmv_rows.h`, packet S-7c), which the
+        /// executor's `linear_rows` runs on Metal: every row summed as MLX's
+        /// vector kernel sums it alone, the matrix read once for all rows. Off
+        /// Metal, and with the exact product, `linear_rows` runs MLX's own
+        /// product instead.
         RtQmvRows = 7, "rt-qmv-rows";
         /// `mx::fast::rope`, not traditional: the half-split rotary layout.
         MlxRope = 8, "mlx-rope";

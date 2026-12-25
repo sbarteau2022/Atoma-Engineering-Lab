@@ -9,16 +9,17 @@
 //! `operator.rs`. No source file is carried.
 //!
 //! Every state change is one typed event ([`EventBody`]): `admit`, `observe`,
-//! `skip`, `release`, `decide`. Each returns one sealed [`Receipt`] chained to
-//! the one before. [`replay`] rebuilds a regulator from a [`RegulatorLog`] by
-//! running each recorded event again and requiring the same receipt digest, so
-//! a replayed state is bit-identical to the live one for any interleaving of
-//! the five events, releases included (audit Q1).
+//! `skip`, `release`, `decide`, `propose`, `outcome`, `scored`. Each returns
+//! one sealed [`Receipt`] chained to the one before (a decision in Off returns
+//! none). [`replay`] rebuilds a regulator from a [`RegulatorLog`] by running
+//! each recorded event again and requiring the same receipt digest, so a
+//! replayed state is bit-identical to the live one for any interleaving of the
+//! events, releases included (audit Q1).
 //!
 //! # Cost (gate G-REG-3)
 //!
-//! `observe`, `skip` and `decide` are O(log n) in live entries (one ordered
-//! map lookup), allocate nothing on the heap (every list is a fixed array, the
+//! `observe`, `skip` and `decide` are O(log n) in live entries (a few ordered
+//! map lookups), allocate nothing on the heap (every list is a fixed array, the
 //! receipt is returned by value and hashed by streaming), take no lock and
 //! perform no I/O. `admit` allocates the entries it reserves and `release`
 //! frees them, O(k log n) for the k keys of the sequence. The caller's
@@ -30,9 +31,11 @@
 //! The mode is part of the policy and so of every receipt's policy digest.
 //! Off returns the caller's default and writes no decision receipt. Shadow
 //! computes F for every option and the throttle, writes the receipt with what
-//! it would choose, and returns the default. Acting returns its choice. The
-//! other four events are receipted in every mode: state tracking does not
-//! depend on the mode.
+//! it would choose, and returns the default. Acting returns its choice; it
+//! refuses a decision with `β` while the weights or `β` are uncalibrated
+//! (today always), and every agent-loop option but the reset trigger. The
+//! other events are receipted in every mode: state tracking does not depend on
+//! the mode.
 
 use crate::belief::AcceptanceBelief;
 use crate::benefit::{self, score, BenefitRefusal, DraftScores, Scored};
@@ -206,7 +209,8 @@ pub struct Regulator {
     /// Packet J-8 wiring (audit of 2026-12-21, finding 2). One holding
     /// governor per admitted (sequence, key), stepped by every Observe of
     /// that stream with the cap [`MAX_DRAFTS`] and read by the throttle. A
-    /// pure function of the stream's Observe events, so replay rebuilds it.
+    /// decision that chose an empty draft steps it once too. A pure function
+    /// of the stream's Observe and Decide events, so replay rebuilds it.
     governors: BTreeMap<(SeqId, ProposerKey), Governor>,
     /// Packets J-10e and J-11. Per admitted (sequence, key), the acceptance
     /// belief of the stream under each candidate in force, updated by every
@@ -763,10 +767,13 @@ impl Regulator {
     /// Event Decide. See the module documentation for the three modes.
     ///
     /// Kappa is read only to throttle: for a speculation decision the caps of
-    /// the policy's [`ThrottleRule`] mark options inadmissible, and F is
-    /// computed from the options' costs and the policy's weights alone. The
-    /// verdict names the lowest-F admissible option, ties to the lowest
-    /// index; Acting with no admissible option is a refusal.
+    /// the policy's [`ThrottleRule`] (and the holding governor) mark options
+    /// inadmissible. F is computed from the options' costs and the policy's
+    /// weights; a decision with `β` is scored by
+    /// [`crate::benefit::objective`] instead. The regulator proposes the
+    /// least-scoring admissible option; Acting returns it, Shadow and Off
+    /// return the caller's default. Acting with no admissible option is a
+    /// refusal.
     pub fn decide(&mut self, subject: Subject, decision: &Decision) -> Result<Decided, OmError> {
         let options = decision.options();
         if self.policy.mode() == Mode::Off {
@@ -979,7 +986,7 @@ impl Regulator {
     /// `mu` as the acceptance (POSTULATE M) and the throttle's caps as the
     /// admissible set. Read-only: no receipt, no state change, and `decide`
     /// does not read it, so Off and every recorded receipt are unchanged and
-    /// Acting still chooses on F alone. It is a pure function of the state
+    /// Acting does not choose on this report. It is a pure function of the state
     /// the log replays to and the decision, so a replayed regulator gives the
     /// same report.
     pub fn score_drafts(

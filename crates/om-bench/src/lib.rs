@@ -1,13 +1,17 @@
-//! `om-bench`: the hyperbolicity estimator of PR-MEM-3.
+//! `om-bench`: the measurements behind the geometry of an address: the
+//! hyperbolicity estimator of PR-MEM-3 with its controls, code-graph
+//! extractor, run and reader ([`mem3`]); the curvature fits of PR-SIG-1 and
+//! the stop of PR-SIG-2 ([`signature`]); and the width fits of PR-DIM-1
+//! ([`dims`]).
 //!
-//! Called by the `om-bench` binary and by the crate's own tests (packet
-//! P8-01, ONE_MIND.md §6, §8.4.4). It is outside the model boundary (§3.2):
-//! Rust, no fixed-point, no runtime inside the engine. Nothing here trains or
-//! measures quality.
+//! Called by the `om-bench` binary, by `om-reuse` and by the crate's own
+//! tests (ONE_MIND.md §6, §8.4.4). It is outside the model boundary (§3.2):
+//! Rust, no fixed-point, no runtime inside the engine. No language model is
+//! trained or scored here; what is fitted is coordinates for graph nodes.
 //!
-//! Provenance: PR-MEM-3 in §6. The reader of P8-05 will consume the raw
-//! lines printed by `om-bench mem3 measure`; until then the lines are the
-//! file format the tests pin.
+//! Provenance: written in this repository, from the blocks in §6. The lines
+//! printed by `om-bench mem3 measure` are a file format: [`mem3`] reads them
+//! and the tests pin them.
 
 #![forbid(unsafe_code)]
 

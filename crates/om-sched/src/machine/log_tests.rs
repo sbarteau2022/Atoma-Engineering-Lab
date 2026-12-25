@@ -611,8 +611,8 @@ fn replay_reproduces_the_decision_log_byte_for_byte_and_the_state() {
 }
 
 // Every input is sealed before it is decided: the decision's `input` field is
-// the sequence number of the input receipt that caused it, in order, and
-// every input has at least its own decision or none for a no-op.
+// the sequence number of the input receipt that caused it, decisions come in
+// input order, and every receipt of both logs carries the policy digest.
 #[test]
 fn every_decision_names_the_input_that_caused_it() {
     let f = finished_run(0xBEE5, Shape::Recurrent, 400);
@@ -1157,6 +1157,12 @@ fn every_decision() -> Vec<Decision> {
     }
     v.push(Decision::SnapshotSpilled { hash: [0x22; 32] });
     v.push(Decision::PageSpilled { hash: [0x24; 32] });
+    for file in [DiskFile::Snapshot, DiskFile::Page] {
+        v.push(Decision::SpilledDropped {
+            hash: [0x26; 32],
+            file,
+        });
+    }
     v.push(Decision::PageRestored {
         request: 5,
         hash: [0x25; 32],
@@ -1243,6 +1249,11 @@ fn every_event() -> Vec<InputEvent> {
     ];
     e.push(InputEvent::Spilled { hash: [0x0b; 32] });
     e.push(InputEvent::PageSpilled { hash: [0x0c; 32] });
+    e.push(InputEvent::DiskBudget {
+        bytes: u64::MAX - 1,
+        page_bytes: 4096,
+        snapshot_bytes: 1 << 33,
+    });
     let mut spill = cfg(true, true);
     spill.spill_snapshots = true;
     let (pages, snapshots) = pool(&spill);
@@ -1283,7 +1294,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(tags.len(), 26, "every decision tag was written: {tags:?}");
+    assert_eq!(tags.len(), 27, "every decision tag was written: {tags:?}");
     let mut etags = BTreeSet::new();
     for (i, e) in every_event().into_iter().enumerate() {
         let body = InputBody {
@@ -1298,7 +1309,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(etags.len(), 10, "every input tag was written: {etags:?}");
+    assert_eq!(etags.len(), 11, "every input tag was written: {etags:?}");
 }
 
 // Packet SC-3. The lane is part of the submit's canonical bytes, so the input

@@ -1,0 +1,24 @@
+dev: 10 sessions, 156 prompts, 2009948 prompt tokens; a state at every page: 1596288 hit tokens, at most 494 states
+  departs from the prompt before at most 0, 64, 128, 1024 tokens before its end: 0, 136, 136, 136 of 146; median 3, most 23970
+  Doubling, % of those lost with K = 1..8: 8.51  2.54  2.54  2.54  2.54  2.54  2.54  2.48
+  Even, % of those lost with K = 1..8: 8.51  4.57  3.64  2.84  2.22  1.53  1.57  1.28
+  Newest, % of those lost with K = 1..8: 8.51  2.54  2.54  2.54  2.54  2.54  2.54  2.54
+  Ends, % of those lost with K = 1..8: 100.00  100.00  100.00  100.00  100.00  100.00  100.00  100.00
+  one store for all sessions; a state at every page: 1607232 hit tokens, 6217 states made
+  the last: 1.90 % lost, 147 states made
+  the last two: 0.00 % lost, 292 states made
+  the last and the branch: 1.90 % lost, 154 states made
+  the last two and the branch: 0.00 % lost, 292 states made
+  the last two and the head: 0.00 % lost, 292 states made
+held: 14 sessions, 193 prompts, 2418781 prompt tokens; a state at every page: 1882624 hit tokens, at most 548 states
+  departs from the prompt before at most 0, 64, 128, 1024 tokens before its end: 0, 168, 168, 169 of 179; median 3, most 20064
+  Doubling, % of those lost with K = 1..8: 8.79  4.22  4.22  4.22  4.22  3.45  3.45  2.46
+  Even, % of those lost with K = 1..8: 8.79  4.80  3.08  2.28  2.15  1.96  1.57  1.04
+  Newest, % of those lost with K = 1..8: 8.79  4.22  4.22  4.22  4.22  4.22  4.22  4.22
+  Ends, % of those lost with K = 1..8: 100.00  100.00  100.00  100.00  100.00  100.00  100.00  100.00
+  one store for all sessions; a state at every page: 1898432 hit tokens, 8029 states made
+  the last: 0.77 % lost, 181 states made
+  the last two: 0.00 % lost, 355 states made
+  the last and the branch: 0.64 % lost, 189 states made
+  the last two and the branch: 0.00 % lost, 355 states made
+  the last two and the head: 0.00 % lost, 356 states made

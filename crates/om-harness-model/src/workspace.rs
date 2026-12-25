@@ -68,8 +68,8 @@ fn identity(meta: &Metadata) -> (u64, u64) {
 }
 
 impl DirWorkspace {
-    /// Opens `dir`, which must be a directory. Its canonical path is kept
-    /// to test every read against.
+    /// Opens `dir`, which must be a directory. Its canonical path is kept,
+    /// and every read walks down from it.
     pub fn open(dir: &Path) -> Result<DirWorkspace, String> {
         let root = fs::canonicalize(dir)
             .map_err(|e| format!("cannot open the workspace {}: {e}", dir.display()))?;

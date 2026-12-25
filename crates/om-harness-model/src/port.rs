@@ -41,8 +41,8 @@
 //!
 //! # Identity
 //!
-//! SHA-256 over the scheme text `om-harness-model-http-v1`, the base URL, the
-//! model name, whether a bearer token is sent (not the token), the context
+//! SHA-256 over the scheme text `om-harness-model-http-v1`, the chat route's
+//! URL, the model name, whether a bearer token is sent (not the token), the context
 //! window and where it came from, and, when the port has a lane (packet
 //! SC-3), the text `lane` and the lane's canonical bytes (`om_ir::lane`).
 //! Two ports with the same identity send the same requests to the same place.
@@ -150,6 +150,8 @@ pub struct HttpConfig {
 }
 
 impl HttpConfig {
+    /// No token, no lane, whole replies, and the window asked of the endpoint
+    /// with a probe of 10 s.
     pub fn new(base: &str, model: &str) -> HttpConfig {
         HttpConfig {
             base: base.trim_end_matches('/').to_string(),
@@ -217,9 +219,9 @@ pub struct HttpModelPort {
 
 /// The lane of a harness run's own calls (packet SC-3): interactive, no
 /// agent id, and the run's workflow id, the first eight bytes of the plan
-/// digest read little-endian. The loop is the root agent and nothing else
-/// calls the model: fan-out to sub-agents is not built, so no call is sent
-/// as background and no agent id is given. Two runs of the same plan share a
+/// digest read little-endian. No run sends a call as background or gives an
+/// agent id, the child runs of `om-loop dispatch` included: each takes the
+/// lane of its own plan. Two runs of the same plan share a
 /// workflow id; a per-run instance id is not built either. A digest whose
 /// first eight bytes are zero has no id to give, and is refused by name.
 pub fn run_lane(plan_digest: &Digest32) -> Result<Lane, ModelError> {
@@ -499,6 +501,7 @@ impl HttpModelPort {
         Ok((port, note))
     }
 
+    /// `None` when no window was found.
     pub fn window_source(&self) -> Option<WindowSource> {
         self.window_source
     }

@@ -184,7 +184,7 @@ impl KernelSet {
     /// Anything but a stated value (`Unknown`, or `NotApplicable`, which an
     /// attention layer cannot have) is a refusal that names the layer and the fact, and nothing
     /// stands in for it. (Experts, the epsilon, the logit cap, tying and the
-    /// weight format are not handed to a kernel by ABI v3 and decide nothing
+    /// weight format are not fields of `rt_layer_desc` and decide nothing
     /// here.)
     pub fn eligible(
         &self,

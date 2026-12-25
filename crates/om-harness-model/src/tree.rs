@@ -10,8 +10,8 @@
 //! A path and a target are a `u32` length and bytes. Times, owners and the
 //! other permission bits are not in it.
 //!
-//! A copy keeps each file's permission bits and modification time and each
-//! directory's modification time: build tools decide by them what to build
+//! A copy keeps each file's and each directory's permission bits and
+//! modification time: build tools decide by them what to build
 //! again, and a copy whose files all look new or all look alike makes a check
 //! judge an old binary.
 //!
@@ -48,6 +48,7 @@ pub const TREE_SCHEME: &str = "om-loop tree v1";
 #[derive(Clone, Debug)]
 pub enum Node {
     Dir {
+        /// The permission bits, with set-id and sticky (`st_mode & 0o7777`).
         mode: u32,
         mtime: SystemTime,
     },

@@ -31,6 +31,10 @@
 //!   The pause's reading is the `AwaitAnswer` entry. What the run sent is
 //!   taken and dropped: its bytes are rebuilt by the machine, must be in the
 //!   store, and are compared through the `Outbox` entries' digests.
+//! - the verifier, the memory, the workspace, the code graph, the library and
+//!   the regulator, where the plan names them, answer in the same way from
+//!   what the chain records, with the bytes it names read from the store.
+//!   None of the live ones is asked.
 //!
 //! The machine mints a fresh log. Replay accepts only if that log is, entry by
 //! entry, the log it was given: every digest equal. Anything else is a refusal

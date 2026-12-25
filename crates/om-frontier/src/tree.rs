@@ -2,9 +2,10 @@
 //!
 //! Provenance: written in this repository for packet PH-3 (C93 a order
 //! isolation, C96 a merge and rollback). The walk skips the loop's own folder
-//! `frontier-loop/` and `.git/`; symbolic links are refused, never followed.
-//! Paths are relative, `/`-separated byte strings in sorted order, so a tree's
-//! digest does not depend on the directory it sits in.
+//! `frontier-loop/` and `.git/` at the root; symbolic links are refused, never
+//! followed. Paths are relative, `/`-separated strings in sorted order (a name
+//! that is not UTF-8 is converted lossily), so a tree's digest does not depend
+//! on the directory it sits in.
 
 use crate::codec::{refuse, sha, Dec, Enc};
 use om_ir::digest::Digest32;

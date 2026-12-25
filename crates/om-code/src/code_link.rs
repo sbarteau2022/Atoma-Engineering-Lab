@@ -40,8 +40,9 @@
 //!
 //! - An `#include` is a [`LinkKind::Includes`] link and is **never proven**
 //!   (the rules refuse a proven one): which file the line reads depends on
-//!   search paths no tracked byte states. Its standing lists the tracked
-//!   files whose path ends with the written one ([`Standing::Unproven`] for
+//!   search paths no tracked byte states. Its standing lists the C-family
+//!   units the written path could name (beside the including file, or a path
+//!   that ends with it; rule 8 of [`crate::link`]) ([`Standing::Unproven`] for
 //!   one, [`Standing::Ambiguous`] for several); with none it is external
 //!   (angle form) or unresolved.
 //! - A Rust `extern "C"` item and the C-family declarations of the same
@@ -61,8 +62,10 @@
 //!   are linked into one binary, or that a macro does not rename either.
 //!   Declarations of one name with different signature digests (a real
 //!   conflict between two texts), or two definitions, are
-//!   [`Standing::Ambiguous`]; one declaration group beside a floored file
-//!   that also writes the name is [`Standing::Unproven`]; none is
+//!   [`Standing::Ambiguous`]; one declaration group that another file could
+//!   add to (refused, floored and writing the name, or listed and not read),
+//!   or with more than [`MAX_HOPS`] other declarations, is
+//!   [`Standing::Unproven`]; none is
 //!   [`Standing::Unresolved`] with [`Reason::AbiNoDeclaration`],
 //!   [`Reason::AbiOnlyInFloored`], [`Reason::AbiNameUnreadable`] or, when
 //!   the manifest lists C-family paths nobody read,
@@ -421,6 +424,7 @@ impl LinkKind {
 /// Where a link was read: a unit, a byte span of it and the span's line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Site {
+    /// Index into [`CodeGraph::units`].
     pub unit: u32,
     pub span: Span,
     pub line: u32,
@@ -429,6 +433,7 @@ pub struct Site {
 /// One `use` declaration a proven link went through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Hop {
+    /// Index into [`CodeGraph::units`].
     pub unit: u32,
     pub span: Span,
 }
@@ -442,6 +447,7 @@ pub struct ProvenLink {
     /// Index into [`CodeGraph::symbols`]: the innermost symbol holding the
     /// site, or the module of a file's top level.
     pub from: u32,
+    /// Index into [`CodeGraph::symbols`].
     pub to: u32,
     pub site: Site,
     /// The `use` declarations the resolution went through, in order.
@@ -600,9 +606,10 @@ pub enum Standing {
     /// A hole, and why.
     Unresolved { reason: Reason },
     /// One or more candidates (ascending) that fit what was written, and
-    /// no rule that proves any of them: an `#include` whose written path
-    /// ends a tracked file's path, or an ABI name with one parsed
-    /// declaration and a floored file that also writes the name.
+    /// no rule that proves any of them: an `#include` with one file its
+    /// written path could name, or an ABI name with one declaration group
+    /// that is not proven (another C-family file could add to it, or it has
+    /// more than [`MAX_HOPS`] other declarations).
     Unproven { candidates: Vec<u32> },
 }
 
@@ -699,6 +706,7 @@ impl HoleKind {
 /// A place the graph does not see into, at file level.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileHole {
+    /// Index into [`CodeGraph::units`].
     pub unit: u32,
     pub line: u32,
     pub kind: HoleKind,

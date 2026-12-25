@@ -18,10 +18,11 @@
 //! mints each FILE's bytes as one atom of the class, for the run under the
 //! receipt, unplaced (the origin of H³ at phase zero), and with
 //! `--trajectory` the trajectory through them in the order given; it prints
-//! each atom id. This is how a minting run (T-7, the distillation protocol)
-//! puts atoms in the mind until it calls [`crate::Mind::mint`] itself.
+//! each atom id. A minting run (T-7, the distillation protocol) can put
+//! atoms in the mind this way; a plain `om-loop` run with `--enrol-mind DIR`
+//! also mints through [`run`] at a verified close.
 //! `export` (packet CIRC-2) writes every text atom the mind serves to a new
-//! directory, one file per atom named by its id (`<id>.txt`, the payload's
+//! or empty directory, one file per atom named by its id (`<id>.txt`, the payload's
 //! bytes, read back against their digest), and `atoms.txt`, one line per
 //! file in id order: `atom ID run HEX receipt HEX payload SHA LEN`. A
 //! withdrawn run's atoms are not served, so they are not exported; it is
@@ -63,7 +64,7 @@ pub struct Args {
     pub class: Option<crate::AtomClass>,
     pub trajectory: bool,
     pub files: Vec<std::path::PathBuf>,
-    /// `--out`: the new directory `export` writes.
+    /// `--out`: the directory `export` writes, new or empty.
     pub out: Option<std::path::PathBuf>,
 }
 

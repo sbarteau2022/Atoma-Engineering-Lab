@@ -46,14 +46,16 @@ pub struct Operator {
     pub purpose: Purpose,
     /// The longest context one sequence may reach, in tokens.
     pub context_tokens: u32,
-    /// Bytes the engine may hold on the device. The accelerator record will
-    /// supply this (hole `H-ACCEL-01`).
+    /// Bytes the engine may hold on the device, as stated. `None` answers
+    /// `H-ACCEL-01`. The server's serving plan starts instead from the
+    /// accelerator's working set, which a stated value may lower (rule AI-M0).
     pub device_budget_bytes: Option<u64>,
     /// Bytes kept free for activations and scratch. Calibration at attach
     /// will measure this (hole `H-CALIB-01`).
     pub working_reserve_bytes: Option<u64>,
-    /// Resident bytes of the loaded checkpoint. Model discovery will supply
-    /// this (hole `H-DISCOVER-01`). Must be `None` when verifying.
+    /// Resident bytes of the loaded checkpoint, which model discovery reads
+    /// from it. `None` in a serving plan answers `H-DISCOVER-01`. Must be
+    /// `None` when verifying.
     pub weights_bytes: Option<u64>,
     /// `None`: as many sequences as fit.
     pub max_running: Option<u32>,
@@ -304,21 +306,29 @@ pub fn fit(usable: u64, per_sequence: u64) -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryPlan {
     pub page_tokens: u32,
+    /// K and V bytes of one page over all attention layers; 0 with no
+    /// attention layer.
     pub page_bytes: u64,
     pub snapshot_bytes: u64,
+    /// The device budget less the weights and the working reserve.
     pub usable_bytes: u64,
     pub per_sequence_bytes: u64,
     pub max_running: u32,
     /// `Derived` when the rules chose it, `Declared` when the operator did.
     pub max_running_evidence: Evidence,
+    /// `max_running`, capped at `MAX_SEQS_PER_PLAN`.
     pub max_seqs_per_step: u32,
     pub page_count: u32,
     pub snapshot_count: u32,
+    /// Host spill pages. This plan sets 0.
     pub host_page_count: u32,
+    /// Step plans in flight. This plan sets 1.
     pub max_in_flight: u32,
     pub token_budget: u32,
     pub prefill_chunk: u32,
     pub prefix_cache: bool,
+    /// Bytes of the logits buffer of one full step. A working reserve below
+    /// this is refused.
     pub logits_bytes: u64,
     /// 0 when the model has no recurrent layer or prefix reuse is off.
     pub checkpoint_stride: u32,
@@ -326,9 +336,9 @@ pub struct MemoryPlan {
     pub reuse_checkpoints: u64,
     /// 0, or 2 when the model has recurrent layers (the in-flight pair).
     pub in_flight_snapshots: u64,
-    /// Bytes of one checkpoint slab. 0 where none is kept: no recurrent layer,
-    /// or prefix reuse off.
-    /// Snapshot memory per stride: one slab at each stride boundary.
+    /// Snapshot memory per stride: the bytes of the one checkpoint slab taken
+    /// at each stride boundary. 0 where none is kept: no recurrent layer, or
+    /// prefix reuse off.
     pub snapshot_bytes_per_stride: u64,
 }
 

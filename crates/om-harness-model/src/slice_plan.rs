@@ -27,6 +27,8 @@
 //! - a file the graph holds at file level only (not code, or a file the
 //!   parser refused) and an item with nothing inside it to cut are one
 //!   unit however long, and the allocation that holds it is marked `over`.
+//!   So is an item whose inner items share a name with a definition outside
+//!   it, since a rule of the cut could not own one without the other.
 //!
 //! A line range is how the cut is shown, not how it is bound. Lines move
 //! with every edit; a symbol rule is bound to the span the graph gives at
@@ -77,7 +79,9 @@ pub struct PlanAsk {
     /// The area: slice rules (an exact path, or a directory prefix ending in
     /// `/`). Empty: every file of the manifest.
     pub areas: Vec<Vec<u8>>,
-    /// The allocations are named `<prefix><n>`.
+    /// The allocations are named `<prefix><n>`, `n` from 1 and zero-padded to
+    /// at least two digits. 1 to 48 bytes of `[A-Za-z0-9_-]`; the command's
+    /// default is `s`.
     pub prefix: String,
     /// Refuse a plan that needs more allocations than this.
     pub max_slices: Option<u32>,
@@ -92,8 +96,9 @@ pub struct Unit {
     /// The 1-based line ranges, inclusive, in file order (a symbol with
     /// several definitions has one range for each).
     pub ranges: Vec<(u32, u32)>,
+    /// The lines of all its ranges.
     pub lines: u32,
-    /// Longer than the budget and nothing inside it to cut.
+    /// Longer than the budget and not cut further (the module docs).
     pub over: bool,
 }
 
@@ -120,6 +125,7 @@ impl Unit {
 pub struct Allocation {
     pub name: String,
     pub units: Vec<Unit>,
+    /// The sum of its units' lines; above the budget only when a unit is.
     pub lines: u32,
 }
 
@@ -159,6 +165,7 @@ pub struct Plan {
     pub kept: Vec<(Vec<u8>, u32)>,
     /// The decomposition text (version 1 when no file was cut, else 2).
     pub text: String,
+    /// Files of the area, whether cut or not.
     pub files: usize,
 }
 

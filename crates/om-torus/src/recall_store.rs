@@ -29,7 +29,8 @@
 //! Given the tokens a sequence holds, the continuation that recall offers, as
 //! a [`Verdict`]: `Recall` with up to [`MAX_DRAFT`] tokens, `Hold` when
 //! stored contexts exist but agree on no next token, `Miss` when nothing in
-//! the store shares the last [`MIN_MATCH`] tokens. A recalled continuation is
+//! the store shares the last [`MIN_MATCH`] tokens (under [`Rule::Scope`],
+//! when its fallback finds no position that shares the last token either). A recalled continuation is
 //! a draft: the served lane hands it to the regulator and then to the
 //! engine's exact greedy verify, so nothing recalled is emitted unchecked
 //! (Q12: lossless first).
@@ -61,7 +62,8 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 
 /// The shortest exact match recall reads from (LIT-A-SPEC-08): the store's
-/// typed link is the last three tokens.
+/// typed link is the last three tokens. [`Rule::Scope`]'s fallback reads from
+/// a match of the last token alone.
 pub const MIN_MATCH: usize = 3;
 
 /// The longest continuation one read offers (the core's draft cap).
@@ -80,7 +82,8 @@ pub const SCOPE_SEED_XOR: u64 = 0x0073_636f_7065;
 pub const MAGIC: &[u8; 8] = b"OMRSTORE";
 
 /// The file version of a store without a byte table; [`VERSION_PIECES`] is
-/// the same layout followed by the table. This build writes and reads both.
+/// the same layout followed by the table, and [`VERSION_NAMED`] adds the
+/// stream names after that. This build writes and reads all three.
 pub const VERSION: u32 = 1;
 
 /// The file version of a store that carries the tokenizer's byte table.
@@ -97,9 +100,12 @@ pub const VERSION_NAMED: u32 = 3;
 pub enum Refuse {
     /// A parameter was outside its range; the field names it.
     Param(&'static str),
-    /// The bytes are not a store of this version; the text says where.
+    /// The bytes are not a store of a version this build reads, or the inputs
+    /// to a build do not fit each other (a token or id the byte table does not
+    /// cover, a name count that differs from the stream count); the text says
+    /// which.
     Format(String),
-    /// A stream id or token count does not fit in `u32`.
+    /// A token, stream or byte count does not fit in `u32`.
     TooLarge,
 }
 
@@ -174,7 +180,8 @@ pub enum Rule {
     Flat,
     /// [`Rule::Freq`], and where the exact key misses, the scope key (module
     /// docs). Needs a store built with [`Pieces`]; on one without, it reads
-    /// as [`Rule::Freq`], and the served lane refuses that pairing at attach.
+    /// as [`Rule::Freq`], and `om-server` refuses that pairing before it
+    /// serves.
     Scope,
 }
 
@@ -221,7 +228,9 @@ pub enum Verdict {
     Recall { tokens: Vec<u32>, from: u32 },
     /// Candidates exist, and none of their next tokens holds the share.
     Hold,
-    /// No stored context ends with the last [`MIN_MATCH`] tokens.
+    /// No stored context ends with the last [`MIN_MATCH`] tokens. Under
+    /// [`Rule::Scope`] on a store with a byte table: its fallback found no
+    /// position ending in the last token either.
     Miss,
 }
 
@@ -787,8 +796,9 @@ impl Store {
         }
     }
 
-    /// The store as bytes: magic, version, the parameters, then each stream
-    /// as its length and its ids, little-endian.
+    /// The store as bytes: magic, version, the parameters, the stream count,
+    /// then each stream as its length and its ids; then the byte table and the
+    /// stream names, when the store has them. Integers are little-endian.
     pub fn encode(&self) -> Vec<u8> {
         let streams: Vec<Vec<u32>> = (0..self.streams())
             .map(|s| self.stream_tokens(s).to_vec())
@@ -950,8 +960,10 @@ impl<'a> Reader<'a> {
 }
 
 /// The receipt chain of one asker: each read binds the store, the rule, the
-/// context it was asked about, the verdict and the tokens, and chains from
-/// the previous read's digest (32 zero bytes first).
+/// length of the context it was asked about and that context's last
+/// [`Params::window`] tokens (not the earlier ones), the verdict and, for a
+/// recall, its position, tokens and stream name (named stores). It chains
+/// from the previous read's digest (32 zero bytes first).
 #[derive(Clone, Debug, Default)]
 pub struct Chain {
     prev: [u8; 32],

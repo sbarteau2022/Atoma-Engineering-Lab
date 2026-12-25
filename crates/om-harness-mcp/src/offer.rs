@@ -44,7 +44,8 @@
 //!   `minItems` (0 ..= `maxItems`).
 //! - **`object`**: with `properties`, a closed object of typed members,
 //!   `required` naming members, `additionalProperties` absent or `false`;
-//!   without `properties`, and `additionalProperties` absent or `true`, an
+//!   without `properties`, `additionalProperties: false` makes a closed object
+//!   with no members, and `additionalProperties` absent or `true` an
 //!   UNCHECKED object (see [`ParamType::UncheckedObject`]: strict JSON,
 //!   depth and size, nothing about its members).
 //! - **on a property or object member only**: `default`, any JSON value,
@@ -68,7 +69,8 @@
 //! types; a schema with no `type`; `enum` on a `number`, `boolean`, `array`
 //! or `object`; a keyword of another type's (`maxLength` on an integer);
 //! `additionalProperties` that is a schema, or `true` beside `properties`;
-//! an array with no `items`; `default` or `format` inside `items`; a
+//! an array with no `items`; `default`, `format` or `optional` inside
+//! `items`; a
 //! `default` that is not a value of its property's type (`null` for a
 //! string included); a `required` name that is not a property; nesting past
 //! the bound. The parameters come out strictly ascending by name, the order

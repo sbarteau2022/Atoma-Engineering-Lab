@@ -11,9 +11,10 @@
 //! # States
 //!
 //! Four, and no retry state: [`Emitting`], [`Holding`], [`Collapsed`],
-//! [`FailedClosed`] (the [`State`] tags). Each is its own type and every
-//! transition consumes the state it leaves, so a state cannot be re-entered
-//! by keeping an old copy. [`Collapsed`] and [`FailedClosed`] have no method
+//! [`FailedClosed`] (the [`State`] tags). Each is its own type ([`Ready`] is a
+//! hold whose option awaits the verifier) and every transition consumes the
+//! value it leaves. Only [`Emitting`] is `Clone`, so only it can be kept as an
+//! old copy and stepped again. [`Collapsed`] and [`FailedClosed`] have no method
 //! that yields an [`Emitting`] except [`Collapsed::next_request`] and
 //! [`FailedClosed::next_request`], which take a strictly greater request id:
 //! no path returns to Emit within a request. A hold round whose held set is
@@ -44,12 +45,14 @@
 //! gain equation (PR-SPEC-1 amendment) is not built here. A hold of width
 //! `M'` and length `H'` needs the plan `draft on, width M', length H',
 //! verify_rows 1 + H'`, which the [`LosslessGate`] must admit. The only
-//! implementation in this crate, [`ServedGate`], is [`ForwardPolicy::new`]
-//! itself. **While every lossless set is the default alone, the plan is
-//! refused (`NotLossless`, field `draft`, hole U-1/G-INF-3) and every
-//! trigger ends in [`FailedClosed`] with that refusal named.** The machine
-//! then emits exactly the verified tokens up to the first trigger and stops:
-//! it never requests a value outside a lossless set.
+//! implementation in a normal build, [`ServedGate`], is [`ForwardPolicy::new`]
+//! itself. A governor with no measured threshold refuses first
+//! ([`Refusal::Governor`]). **With a threshold, while the served lossless sets
+//! are the default alone, the plan is refused (`NotLossless`, field `draft`,
+//! hole U-1/G-INF-3).** Either way every trigger ends in [`FailedClosed`] with
+//! the refusal named: the machine emits exactly the verified tokens up to the
+//! first trigger and stops, and never requests a value outside a lossless set.
+//! No served path runs this machine.
 //!
 //! # Stated limits
 //!
@@ -276,6 +279,7 @@ pub struct StepInput {
 /// One held option: its free energy and its rolled-forward tokens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
+    /// The option's F, raw Q32.31.
     pub f: i64,
     pub tokens: Vec<u32>,
 }
@@ -382,9 +386,9 @@ impl HoldReceipt {
         Sha256::digest(self.encode()).into()
     }
 
-    /// Reads the fixed head and the held sets back, and checks the rest of
-    /// the bytes re-encode identically. The refusal of an ending is carried
-    /// as its tag and text; decoding answers the encoding's fields.
+    /// Reads the encoding's fields back. Refused: a wrong magic or version,
+    /// an unknown tag, truncation and trailing bytes. The refusal of an ending
+    /// is answered as its tag and text, not as a [`Refusal`].
     pub fn decode(bytes: &[u8]) -> Result<DecodedReceipt, String> {
         let mut r = Rd { b: bytes, at: 0 };
         if r.take(HOLD_RECEIPT_MAGIC.len())? != HOLD_RECEIPT_MAGIC {

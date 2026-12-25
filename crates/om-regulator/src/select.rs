@@ -32,8 +32,8 @@
 //!   bounds come from receipted calibration, the executor meters the same
 //!   unit and an overrun cancels the work (§3.7.7, J-4); none of that is here.
 //! - **The regulator's options do not carry these fields yet.**
-//!   [`crate::free_energy::argmin`], which `Regulator::decide` calls, still
-//!   breaks a tie in F by the lowest index, so every receipt already recorded
+//!   [`crate::free_energy::argmin`], which `Regulator::decide` calls for a
+//!   version-1 decision, still breaks a tie in F by the lowest index, so every receipt already recorded
 //!   verifies unchanged. [`crate::free_energy::argmin_bounded`] is the least-F
 //!   choice with this selector as its tie-break, for a caller that holds the
 //!   bounds of each option.

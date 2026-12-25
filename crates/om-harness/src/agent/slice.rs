@@ -8,8 +8,8 @@
 //! A version 1 decomposition is file-level: a rule names a path or a
 //! directory. A version 2 decomposition (packet CODE-4, below) may also
 //! name symbols, read against a code graph ([`super::code::CodePort`]).
-//! Nothing here dispatches agents; the orchestrator hands each agent its
-//! slice by hand (a dispatcher is a later packet).
+//! Nothing here dispatches agents: `om-loop dispatch` (in
+//! `om-harness-model`) runs one child run per slice and calls these checks.
 //!
 //! # The soundness rule of the symbol level
 //!
@@ -297,6 +297,7 @@ pub struct ManifestEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     pub workspace: Vec<u8>,
+    /// The declared commit's raw bytes: 20 (SHA-1) or 32 (SHA-256).
     pub commit: Vec<u8>,
     /// Strictly ascending by path bytes.
     pub entries: Vec<ManifestEntry>,
@@ -917,6 +918,7 @@ pub struct ResolvedSymbol {
 /// One definition: its span and its digests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SymbolDef {
+    /// Byte span in the file.
     pub start: u32,
     pub end: u32,
     pub surface: Digest32,
@@ -1293,7 +1295,9 @@ impl ChangeKind {
 pub struct Change {
     pub path: Vec<u8>,
     pub kind: ChangeKind,
+    /// File key in the base; `None` for an added path.
     pub old: Option<Digest32>,
+    /// File key in the submission; `None` for a deleted path.
     pub new: Option<Digest32>,
 }
 
@@ -1538,6 +1542,8 @@ pub struct CodeMoved {
     /// whose submitted tree holds it.
     pub tree: Vec<u8>,
     pub path: Vec<u8>,
+    /// The site's line and byte span; line 0 and an empty span for a FILE
+    /// seam, which is the whole file.
     pub line: u32,
     pub start: u32,
     pub end: u32,
@@ -2353,15 +2359,15 @@ fn moved_surfaces(
     }
 }
 
+type ChangedPaths<'a> = Vec<(&'a [u8], Vec<usize>)>;
+type AppliedMerge = (Manifest, Vec<(Vec<u8>, Vec<u8>)>);
+
 /// The merge of a version 2 decomposition (packet CODE-4): the merge of
 /// the module docs with each submission checked by
 /// [`submission_check_code`], two slices allowed to change one file when
 /// each changed only its own symbols (the file is then put together from
 /// the base and each owner's spans, see [`Merged::spliced`]), and the seams
 /// computed from the code graphs. `base_port` is the base tree's graph.
-type ChangedPaths<'a> = Vec<(&'a [u8], Vec<usize>)>;
-type AppliedMerge = (Manifest, Vec<(Vec<u8>, Vec<u8>)>);
-
 pub fn merge_code(
     d: &Decomposition,
     base: &Manifest,
@@ -2948,8 +2954,10 @@ fn site_owner<'d>(
 /// surface, which the base tree does not hold). A site in the owner's own
 /// interior is left out: the owner changed the symbol and its own code
 /// together. Where a graph cannot compare a changed file's symbols, or
-/// cannot answer for a symbol, one FILE line says so: nothing is dropped
-/// unsaid.
+/// another submission's graph cannot answer for the changed symbols, a
+/// FILE line says so for each file affected. A base graph that cannot
+/// answer refuses the merge. A file the base graph was not built from is
+/// left to the file rules.
 fn computed_seams(
     dispatch: &Dispatch,
     base_port: &dyn CodePort,

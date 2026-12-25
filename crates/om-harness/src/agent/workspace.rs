@@ -209,6 +209,7 @@ pub fn pinned_text(path: &str, commit: &[u8], key: &Digest32, text: &str) -> Vec
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PinnedSymbol<'a> {
     pub name: &'a str,
+    /// Byte span in the file, `start..end`.
     pub start: u32,
     pub end: u32,
     pub surface: Digest32,

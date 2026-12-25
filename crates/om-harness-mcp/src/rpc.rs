@@ -1,5 +1,6 @@
-//! JSON-RPC 2.0 messages for the MCP stdio transport: building requests with
-//! an escaping writer, and classifying what the server sent.
+//! JSON-RPC 2.0 messages for the MCP client, over stdio and Streamable HTTP:
+//! building requests with an escaping writer, and classifying what the server
+//! sent.
 //!
 //! Provenance: written in this repository (the harness second batch,
 //! 2026-12-13, ONE_MIND.md §3.6 and the §11 log). It answers the audit
@@ -22,7 +23,7 @@ use om_ir::OmError;
 pub use om_harness::ir::harness::MAX_TOOL_ARGUMENT_BYTES;
 
 /// A request: `{"jsonrpc":"2.0","id":N,"method":...,"params":...}` plus the
-/// terminating newline.
+/// terminating newline. `params` is left out when empty.
 fn request(id: i64, method: &str, params: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(64 + params.len());
     out.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":");
@@ -134,7 +135,7 @@ pub fn check_arguments(arguments: &[u8]) -> Result<(), OmError> {
     Ok(())
 }
 
-/// What the server sent on one line.
+/// One message the server sent: a stdio line, or the data of an HTTP answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
     /// A response to a request of ours.

@@ -47,6 +47,7 @@ pub const CALLER_LINE: &str = "\n\nThe person who started this run asks:\n\n";
 
 /// A coordinated plan, read and held to every rule that its bytes settle.
 pub struct CoordinatedPlan {
+    /// Absolute.
     pub workspace: PathBuf,
     /// Of the whole dispatch; whoever starts it enforces it.
     pub wall_seconds: u64,
@@ -132,6 +133,10 @@ pub fn is_coordinated(bytes: &[u8]) -> bool {
 }
 
 impl CoordinatedPlan {
+    /// Reads a plan file. Refuses one that is not whole and in order, parts
+    /// that do not read or do not agree with each other, and a template that
+    /// would hand the run something of its starter's account. It does not
+    /// look at the workspace.
     pub fn parse(bytes: &[u8]) -> Result<CoordinatedPlan, String> {
         let mut r = Rest { bytes, at: 0 };
         if !is_coordinated(bytes) {

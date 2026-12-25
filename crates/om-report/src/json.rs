@@ -72,7 +72,8 @@ impl<T: Into<Json>> From<Had<T>> for Json {
 
 impl Json {
     /// The value's bytes: two spaces a level, a line for each member, and an
-    /// object or list of plain values on one line.
+    /// object or list of plain values on one line (the outermost object always
+    /// has a line for each member).
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         self.write(&mut out, 0);
