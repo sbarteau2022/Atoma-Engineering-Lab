@@ -50,4 +50,4 @@ that every result reproduces from committed code, not that the proposal is
 right. The TAK build and the move of the certified digest stay the owner's.
 Metal: not measured on Metal (no Metal code in the diff).
 
-CERTIFIED: PR 225 at 3a37f345441ff3b51523ab7540f8821b12c5f0a6c3da997ebb0bc8039ded5e6c
+CERTIFIED: PR 225 at d79a052d9fa703a9ced562c081e0885fb869fea2294d9626fd21a11595c53ff7
