@@ -232,6 +232,12 @@ impl Policy {
         &self.edge
     }
 
+    /// The word of the class with this tag ([`crate::DecisionBody::route`]).
+    pub fn class(&self, route: u8) -> Option<&str> {
+        let at = usize::from(route).checked_sub(1)?;
+        self.classes.get(at).map(String::as_str)
+    }
+
     /// How many route classes the edge has: the greatest tag.
     pub(crate) fn classes(&self) -> usize {
         self.classes.len()

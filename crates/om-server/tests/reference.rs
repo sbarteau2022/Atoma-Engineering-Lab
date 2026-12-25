@@ -1487,6 +1487,7 @@ async fn every_admitted_reply_names_its_record_and_ticket_and_the_edge_log_joins
         assert_eq!(f.ticket, ticket);
         assert_eq!(f.body, body);
         assert_eq!(f.prompt, prompt);
+        assert_eq!(f.gated, om_server::edge_log::Gated::NoGate);
         assert!(
             closed_ids.contains(&ticket),
             "ticket {ticket} closed in the core log"

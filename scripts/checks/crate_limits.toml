@@ -118,8 +118,10 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # Packet XPORT-3, 2026-12-25: 25900 -> 27050 for the listener's TLS (tls.rs, its flags, the reload), the stream that opens
 # before its first token, its comment line, and tool calls and counts in a stream.
 # Packet GATE, 2026-12-25: 27050 -> 24600. The sign-in gate and the host and origin rule left for om-gate.
+# Packet EDGE, 2026-12-25: 24600 -> 24750 for request log v2: each frame names the sign-in decision that let its
+# request in, and `auth-verify --served` holds the two logs against each other.
 [om-server]
-src_lines = 24600
+src_lines = 24750
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

@@ -99,8 +99,9 @@
 //! tokens.
 
 use crate::auth::{ungated, Admitted, Gate, RouteClass};
+use crate::edge_log::Gated;
 use crate::engine::{
-    reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
+    reference_label_json, Asked, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
     REFERENCE_HEADER,
 };
 use crate::intake::{gather, HeldBody, Untaken};
@@ -427,7 +428,7 @@ async fn served(state: &State, req: Request<Incoming>) -> Response<Body> {
     match admit(gate, req) {
         Err(refusal) => *refusal,
         Ok(req) => {
-            let seq = req.seq();
+            let seq = req.decision().map(|(seq, _)| seq);
             let mut resp = answer(state, req).await;
             if let Some(seq) = seq {
                 resp.headers_mut().insert(AUTH_SEQ, HeaderValue::from(seq));
@@ -547,7 +548,7 @@ fn admit(
             )))
         }
     };
-    let seq = recorded.seq();
+    let (seq, _) = recorded.decision();
     recorded.pass(req).map_err(|cause| {
         // Who they are is known and is not the question (RFC 9110, 15.5.4).
         let (status, code) = match cause {
@@ -818,6 +819,14 @@ fn content_coded(req: &Request<Incoming>) -> bool {
         .any(|c| !c.is_empty() && !c.eq_ignore_ascii_case(b"identity"))
 }
 
+/// The decision that let a request in, as the edge log states it.
+fn gated(req: &Admitted<Request<Incoming>>) -> Gated {
+    match req.decision() {
+        None => Gated::NoGate,
+        Some((seq, digest)) => Gated::Decided { seq, digest },
+    }
+}
+
 /// The request body, or the response that refuses it: not JSON by its type,
 /// coded, too large, unreadable, or not a JSON object.
 async fn read_body(
@@ -918,11 +927,13 @@ async fn text_route(
     route: TextRoute,
 ) -> Response<Body> {
     let cfg = &state.cfg;
+    let gated = gated(&req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
     };
     let body = crate::edge_log::body_digest(&bytes);
+    let asked = Asked { body, gated };
     let Some(edge) = cfg.text.as_ref() else {
         return fail(state, &OmError::hole(HoleId::Tokenizer01));
     };
@@ -940,9 +951,9 @@ async fn text_route(
             "prompt_tokens": prompt_tokens,
             "text_reply": REFERENCE_TEXT_REPLY,
         });
-        return run(state, prepared.request, prepared.stream, Some(extra), body).await;
+        return run(state, prepared.request, prepared.stream, Some(extra), asked).await;
     }
-    run_text(state, edge.clone(), prepared, body).await
+    run_text(state, edge.clone(), prepared, asked).await
 }
 
 /// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
@@ -1052,7 +1063,7 @@ async fn run_text(
     state: &State,
     edge: Arc<TextEdge>,
     prepared: Prepared,
-    body: Digest32,
+    asked: Asked,
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let Prepared {
@@ -1072,7 +1083,7 @@ async fn run_text(
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, body)
+            .try_submit_body(request, cfg.event_buffer, asked)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
@@ -1147,6 +1158,7 @@ async fn run_text(
 
 async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
     let cfg = &state.cfg;
+    let gated = gated(&req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
@@ -1156,7 +1168,10 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
     if cfg.relay.is_some() {
         return error_response(&OmError::hole(HoleId::Engine01));
     }
-    let digest = crate::edge_log::body_digest(&bytes);
+    let asked = Asked {
+        body: crate::edge_log::body_digest(&bytes),
+        gated,
+    };
     let body: GenerateBody = match serde_json::from_slice(&bytes) {
         Ok(b) => b,
         Err(e) => {
@@ -1202,7 +1217,7 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
         lane,
         forced: None,
     };
-    run(state, request, stream, None, digest).await
+    run(state, request, stream, None, asked).await
 }
 
 /// Sends `request` to the engine and answers with what comes back: the
@@ -1213,14 +1228,14 @@ async fn run(
     request: GenerateRequest,
     stream: bool,
     extra: Option<serde_json::Value>,
-    body: Digest32,
+    asked: Asked,
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let reference = state.engine.is_reference();
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, body)
+            .try_submit_body(request, cfg.event_buffer, asked)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
