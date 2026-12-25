@@ -137,7 +137,7 @@ fn a_checkpoint_the_reference_executor_cannot_stand_for_stops_the_start_and_name
     ]);
     assert_eq!(code, 1, "{err}");
     assert!(
-        err.contains("cannot start the reference executor from /nonexistent/checkpoint: discover.checkpoint: cannot read a file of the checkpoint"),
+        err.contains("cannot start the reference executor from /nonexistent/checkpoint: discover.config.json: cannot be read (path="),
         "{err}"
     );
     assert!(
