@@ -1,0 +1,48 @@
+om-coord, independent review 1 (at 3dec7d9d, 2026-12-25). The reviewer's report, shortened only in its layout.
+Provenance: written by a reviewer that had the code and the claims, not the author's reasons.
+
+VERDICT: NOT certified. Certifiable after fixes 1 to 4; correct the claims in 5 to 9.
+
+1  HIGH. A well-sealed but odd chain of one agent still ends the run (COO-3 open). check_frames checks only seq, prev, Open and
+   Close, not turn order. Tap = Open, Turn(1), Turn(1), Turn(1), each with the same call: the evidence is not strictly ascending, so
+   encoding the nudge fails in emit, after Read is already journaled. pump returns Err("a call list is not strictly ascending") with no
+   fault named, and run_children ends every child. Fix: apply the order rules of LoopLog::decode_verified in check_frames.
+2  HIGH. An agent can end the run through its own down/ folder: write_at errors propagate from the coordinator. Each separately: a
+   file at place 1 of a/down; a/down removed; a/down replaced by a file. pump returns Err and b gets nothing. The comment calls a
+   send fault "the coordinator's own"; ONE_MIND's boundary says everything an agent writes in its folder is untrusted.
+3  HIGH. One lost agent blocks recovery and verification for all. The live run survives a broken tap, but recover-coord calls
+   read_tap(..)? for every agent. With 40 zero bytes after b's tap (5 in the existing test) it exits 1 and a's kept answer is never
+   delivered. dispatch verify and Ares read through the same strict reader (from the code, not run). A chain Open, Turn(5) is accepted
+   live with no fault and read_tap then refuses it, so a record made live need not replay. The COO-3 test hides this: it
+   replays against an intact chain, not the broken tap.
+4  MEDIUM-HIGH. One agent can hold up the watch over the others.
+   Tap: pump loops until a tap is empty. A 177 MB valid tap, written in 1.0 s, made one pump last 10.2 s; a writer that keeps going
+   could hold it for ever (inferred).
+   Messages: up/ has no bound on count or bytes for each look. 6,000 valid proposals of 33 KB: 46.8 s; 500, 1,000 and 2,000 small
+   ones 1.4, 3.7 and 7.2 s.
+   Idle: up/ is listed whole at every look. 12 ms after 6,000 messages, 94 ms with 200,000 .tmp- files; the dispatcher polls every 10 ms.
+5  MEDIUM. A possible real crash leaves a journal that is refused. PREREG-FIX says COO-1 is dropped if a real cut is refused. The
+   module's power-loss model is that length is kept and bytes are lost. If the last frame's first k bytes are zeros and the rest
+   reached the disk (a frame across two pages), recovery was refused for all 134 k tried. A 14-byte all-zero header too.
+   Nothing is lost silently, but recovery is blocked.
+6  MEDIUM. One agent can stop another through the shared redesign bound. Bound 4: a sends 4 proposals and is then lost; b's first is
+   answered "Stop here; the run closes halted". Older than this change, but ONE_MIND's "What gets through" is too narrow.
+7  MEDIUM. COO-7 is still quadratic with a spend envelope: monitor.rs scans all calls when fewer than 16 follow the last move.
+   Valid chains of 8,002 and 32,002 entries: 0.23 s and 2.62 s, 11 times, against a limit of 6. Without an envelope it holds.
+8  LOW-MEDIUM. RESULTS: "Eleven faults of agent a": the text and the test both list ten. "The same probes on the fixed code": probe a3
+   panics there (it writes to the removed tap/ folder), so the evidence cannot reproduce the 188 ns, which is a tap look alone.
+9  LOW. coord_run.rs:33 still says each file of tap is named by its place and digest.
+
+PLANTED FAULTS: 41; 26 caught, 14 missed, 1 equivalent. Missed:
+ 1 prev check of tap frames; 2 Done with the right head and length on an unclosed chain; 3 a lost agent still polled; 4 seat acts still
+ taken after a wrong one in the same look; 5 spend evidence taken from the oldest calls; 6 spend evidence not reversed; 7 tap
+ create_new; 8 !replayed.closed in dispatch verify; 9 the same in Ares replay.rs; 10 the second not_closed() in recover-coord;
+ 11 unlock on drop; 12 journal sync_data; 13 tap sync_data; 14 folder sync in write_new. (11 to 14 are hard to unit-test.)
+
+HELD: 80 unit, 4 suite, 13 coord tests of om-harness-model, 6 Ares replay tests. A1: 312 edits, 0 taken for a torn end. A2 refused, the
+two-process and kill -9 test passes. Link, pipe and 2 GB file refused, peak 5 MB. A5. A10: 0.98 to 1.16 times one file. By reading: nudge
+facts match the old read_chain; the side file uses exclusive create and follows no link. The disclosed double damage is stated honestly.
+
+NOT CHECKED: A8's 20,000 edits; release timings; real power loss, a full disk, file systems without locks; a binary comparison
+with main or real old records; rename or unlink of a held journal; 1 and 2 through a real om-loop dispatch; a tap
+rewritten to a greater length while open.
