@@ -372,7 +372,7 @@ fn without_exclusions_or_a_slice_the_plan_keeps_its_ctx2_bytes() {
     // prefix-stable history (packets HAR-ARGS and HAR-NOTICE) of the version
     // that has the exclusions (7) or, without them, of version 6.
     let back = |plan: LoopPlan| {
-        assert_eq!(&plan.encode()[12..14], &[20, 0]);
+        assert_eq!(&plan.encode()[12..14], &[24, 0]);
         let plan = as_built_before_typed_calls(&plan);
         assert_eq!(&plan.encode()[12..14], &[11, 0]);
         let mut parts = plan.parts().clone();

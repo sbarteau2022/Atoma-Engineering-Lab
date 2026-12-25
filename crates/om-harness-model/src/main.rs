@@ -2684,6 +2684,8 @@ fn plan_for(
         sealed: args.seal,
         governed: args.governed || args.governor_acts.is_some(),
         acting: args.governor_acts.as_ref().map(|past| past.digest()),
+        // Owner's rule, 2026-12-24: the worker is not shown its budget.
+        budget_hidden: args.reset.is_some(),
         library,
         hooks: args.hooks,
         phases,

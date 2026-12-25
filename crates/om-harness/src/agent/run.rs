@@ -278,7 +278,7 @@ use super::ports::{
     VerifyAnswer,
 };
 use super::shown;
-use super::sitrep::{self, SitrepFacts};
+use super::sitrep::{self, Shown, SitrepFacts};
 use super::workspace::{self, WorkspaceFault, WorkspacePort};
 pub use crate::digest::argv_digest;
 use crate::digest::sha256;
@@ -1637,7 +1637,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             )?),
         };
         let section = handing.as_ref().map(|h| h.section.clone());
-        let rendered = match sitrep::render_with(&facts, section.as_ref(), budget) {
+        let shown = Shown::to_the_model(&plan.parts().policy);
+        let rendered = match sitrep::render_with(&facts, section.as_ref(), budget, shown) {
             Ok(r) => r,
             Err(e) => {
                 return Ok(Err(format!(
@@ -3025,7 +3026,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         .ok_or_else(|| format!("no reset of this run stored sitrep={}", c.facts))?;
                     let facts = &self.resets[i].1;
                     let section = self.reset_graphs.get(i).and_then(Option::as_ref);
-                    sitrep::recall_section_with(facts, section, &c.section, c.first, c.last)
+                    let shown = Shown::to_the_model(&self.plan.parts().policy);
+                    sitrep::recall_section_with(facts, section, &c.section, c.first, c.last, shown)
                         .map(|text| (c.facts, text))
                         .map_err(|e| e.to_string())
                 });

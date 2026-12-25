@@ -294,8 +294,8 @@ use crate::ir::harness_loop::{
     CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition, EntryKind, GateResult,
     GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, LoopPoint,
     MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
-    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause, SummaryLabel,
-    TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
+    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, RunPolicy, SchemaWhy, SkipCause,
+    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
     MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::{DeliverableStore, DirStore};
@@ -2427,6 +2427,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     // Packet CTX-2: under a graph policy, the handing each reset's
     // `Handed` entry must state (deep), and the reset whose entry is due.
     let graph_policy = parts.policy.graph;
+    let shown = Shown::to_the_model(&parts.policy);
     let mut handing_due: Option<(u32, u64, Option<graph::Handing>)> = None;
     // Packet HAR-TURN: the user turns, the turn whose entry waits for the
     // delivered yield of its model turn, the research and hypothesis
@@ -3085,7 +3086,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         handing = Some(graph::at_reset(&prior, &before, plan, store, gp, window)?);
                     }
                     let section = handing.as_ref().map(|h| h.section.clone());
-                    let rendered = render_with(&prior, section.as_ref(), b.budget_bytes as usize)?;
+                    let rendered =
+                        render_with(&prior, section.as_ref(), b.budget_bytes as usize, shown)?;
                     if sha256(rendered.text.as_bytes()) != b.text
                         || rendered.cuts.len() as u64 != u64::from(b.cuts)
                     {
@@ -3426,6 +3428,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         &policy,
                         &mut resets,
                         &reset_facts,
+                        shown,
                         deep,
                         native,
                         record,
@@ -4290,6 +4293,7 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
     policy: &PolicyFact,
     resets: &mut [ResetFact],
     reset_facts: &[(SitrepFacts, Option<GraphSection>)],
+    shown: Shown,
     deep: bool,
     native: &NativeCall,
     record: &CallRecord,
@@ -4408,8 +4412,14 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
                 let (held, section) = reset_facts.get(i).ok_or_else(|| {
                     place("a report recall names a reset whose facts were not rebuilt")
                 })?;
-                let again =
-                    recall_section_with(held, section.as_ref(), &cut.section, cut.first, cut.last)?;
+                let again = recall_section_with(
+                    held,
+                    section.as_ref(),
+                    &cut.section,
+                    cut.first,
+                    cut.last,
+                    shown,
+                )?;
                 if cut.facts != *facts || again.as_bytes() != stored.as_slice() {
                     return Err(place(
                         "a recalled section is not the section its cut names, rebuilt from the reset's facts",
@@ -6447,27 +6457,30 @@ fn left(max: u64, used: u64) -> u64 {
 }
 
 /// The standing lines, each with the entry that proves it.
-fn standing_lines(f: &SitrepFacts) -> Vec<(String, At)> {
-    let s = &f.standing;
-    let mut out = Vec::new();
-    let turn_at = s.turn_at.unwrap_or(f.plan.at);
-    match &s.close {
-        Some(c) => out.push((
-            format!(
-                "  outcome {}: turns {}, tool calls {}, tokens {}; {}\n",
-                outcome_name(&c.outcome),
-                c.turns,
-                c.tool_calls,
-                c.tokens,
-                at_text(&c.at)
-            ),
-            c.at,
-        )),
-        None => out.push((
-            "  outcome: none recorded (no Close entry)\n".to_string(),
-            f.plan.at,
-        )),
+/// Who a report is for (packet GOV-ACT).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Every fact.
+    Everything,
+    /// No budget and no latency: what the model reads after a reset under
+    /// [`RunPolicy::budget_hidden`].
+    BudgetHidden,
+}
+
+impl Shown {
+    /// What the model reads under `policy`.
+    pub fn to_the_model(policy: &RunPolicy) -> Shown {
+        if policy.budget_hidden {
+            Shown::BudgetHidden
+        } else {
+            Shown::Everything
+        }
     }
+}
+
+/// What the run used of its budget and what is left.
+fn budget_lines(f: &SitrepFacts, turn_at: At, out: &mut Vec<(String, At)>) {
+    let s = &f.standing;
     out.push((
         format!(
             "  turns: {} used of {}, {} left; {}\n",
@@ -6545,6 +6558,32 @@ fn standing_lines(f: &SitrepFacts) -> Vec<(String, At)> {
             ),
             f.plan.at,
         )),
+    }
+}
+
+fn standing_lines(f: &SitrepFacts, shown: Shown) -> Vec<(String, At)> {
+    let s = &f.standing;
+    let mut out = Vec::new();
+    let turn_at = s.turn_at.unwrap_or(f.plan.at);
+    match &s.close {
+        Some(c) => out.push((
+            format!(
+                "  outcome {}: turns {}, tool calls {}, tokens {}; {}\n",
+                outcome_name(&c.outcome),
+                c.turns,
+                c.tool_calls,
+                c.tokens,
+                at_text(&c.at)
+            ),
+            c.at,
+        )),
+        None => out.push((
+            "  outcome: none recorded (no Close entry)\n".to_string(),
+            f.plan.at,
+        )),
+    }
+    if shown == Shown::Everything {
+        budget_lines(f, turn_at, &mut out);
     }
     if let Some(c) = &s.close {
         if let Some(sum) = &c.summary {
@@ -6851,7 +6890,7 @@ fn cut_line(
 
 /// The sections of the report after its fixed part, in the order they are
 /// rendered, each item with its index in the facts' list for that section.
-fn sections(facts: &SitrepFacts) -> Vec<Section> {
+fn sections(facts: &SitrepFacts, shown: Shown) -> Vec<Section> {
     let mut sections = Vec::new();
     sections.push(Section {
         name: "open",
@@ -6991,7 +7030,7 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
     sections.push(Section {
         name: "standing",
         title: "standing".to_string(),
-        items: standing_lines(facts)
+        items: standing_lines(facts, shown)
             .into_iter()
             .enumerate()
             .map(|(i, (line, at))| (i, line, at))
@@ -7041,7 +7080,7 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
             .map(|(i, f)| (i, model_failure_line(f), f.at))
             .collect(),
     });
-    if facts.policy.hooks {
+    if facts.policy.hooks && shown == Shown::Everything {
         sections.push(Section {
             name: "hooks.served",
             title: "request ids the server gave, newest first".to_string(),
@@ -7106,12 +7145,12 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
 /// the bytes needed, since a rendering that cut silently would break
 /// H-SIT-3.
 pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmError> {
-    render_with(facts, None, budget_bytes)
+    render_with(facts, None, budget_bytes, Shown::Everything)
 }
 
 /// The sections of a report: under a graph policy (packet CTX-2), the
 /// work graph section first among those that may be cut, then the others.
-fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>) -> Vec<Section> {
+fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>, shown: Shown) -> Vec<Section> {
     let mut all = Vec::new();
     if let Some(g) = graph {
         all.push(Section {
@@ -7120,16 +7159,18 @@ fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>) -> Vec<Secti
             items: g.items.clone(),
         });
     }
-    all.extend(sections(facts));
+    all.extend(sections(facts, shown));
     all
 }
 
 /// [`render`] with the work graph section of a reset under a graph policy
-/// (packet CTX-2). Without one it is [`render`], byte for byte.
+/// (packet CTX-2), for the reader `shown` names (packet GOV-ACT). Without a
+/// graph, showing everything, it is [`render`], byte for byte.
 pub fn render_with(
     facts: &SitrepFacts,
     graph: Option<&GraphSection>,
     budget_bytes: usize,
+    shown: Shown,
 ) -> Result<Rendered, OmError> {
     let digest = facts.digest();
     let goal_text = std::str::from_utf8(&facts.goal.text).map_err(|_| {
@@ -7232,7 +7273,7 @@ pub fn render_with(
         }
     }
 
-    let sections = sections_with(facts, graph);
+    let sections = sections_with(facts, graph, shown);
 
     // What each section costs at the least: the whole section, or its title
     // and the line announcing all its items cut, whichever is shorter.
@@ -7380,19 +7421,21 @@ pub fn recall_section(
     first: usize,
     last: usize,
 ) -> Result<String, OmError> {
-    recall_section_with(facts, None, name, first, last)
+    recall_section_with(facts, None, name, first, last, Shown::Everything)
 }
 
 /// [`recall_section`] of a report that holds a work graph section (packet
-/// CTX-2): `work_graph` names it.
+/// CTX-2): `work_graph` names it. `shown` is what the report was rendered
+/// with, so a cut names the same lines here.
 pub fn recall_section_with(
     facts: &SitrepFacts,
     graph: Option<&GraphSection>,
     name: &str,
     first: usize,
     last: usize,
+    shown: Shown,
 ) -> Result<String, OmError> {
-    let all = sections_with(facts, graph);
+    let all = sections_with(facts, graph, shown);
     let Some(section) = all.iter().find(|s| s.name == name) else {
         return Err(refuse(
             "the report has no section of that name",

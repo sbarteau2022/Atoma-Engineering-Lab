@@ -38,7 +38,7 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # 58000 to 53150, 2026-12-24: the code graph's records and their links (4,810 lines) left for om-code, which alone reads
 # them (Result 9). The room left is about what it was before the cut.
 [om-harness]
-src_lines = 53600
+src_lines = 53700
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
 # + om-ares, packet EDGE-3, 2026-12-25: the app edge shows a run from its own loop log, read by the crate that writes it.
@@ -48,6 +48,8 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # src_lines 53500 -> 53600, packet GOV-ACT, 2026-12-25: the plan field that lets a governor choose the reset trigger, the
 # options it is given and the audit of its choice (ONE_MIND.md §8.4.57). The loop, its replay and its checker decide with
 # them. How a choice is priced (past_runs.rs) sits in om-harness-model.
+# src_lines 53600 -> 53700, packet GOV-ACT, 2026-12-25: the plan field that hides the run's budget in a reset report, and
+# the report's two readers. The loop, replay and the audit all render that report.
 
 # 24 to 25 dependents, 2026-12-24: om-coord, cut out of om-harness, which was one already. Its errors and digests are
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,

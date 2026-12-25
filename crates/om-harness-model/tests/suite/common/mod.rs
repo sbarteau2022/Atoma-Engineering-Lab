@@ -449,6 +449,7 @@ pub fn as_built_before_typed_calls(plan: &LoopPlan) -> LoopPlan {
     };
     let mut parts = plan.parts().clone();
     parts.policy.typed_calls = false;
+    parts.policy.budget_hidden = false;
     for tool in &mut parts.tools {
         if tool.offer.name == b"shell" {
             tool.offer.description = was.offer.description.clone();

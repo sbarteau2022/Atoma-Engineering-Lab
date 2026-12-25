@@ -861,3 +861,109 @@ fn h_ctx_6_each_report_is_committed_and_a_failing_port_does_not_stop_the_reset()
     ));
     replays(&mut rig, &plan, &run);
 }
+
+// ------------------------------------------------- the budget, hidden
+
+/// What a report says of the run's budget, one mark for each line, and of
+/// latency under hooks.
+const BUDGET_MARKS: [&str; 8] = [
+    "  turns: ",
+    "  tool calls: ",
+    "  tokens: ",
+    "  idle turns in a row: ",
+    "  wall: ",
+    "  context: ",
+    "model attempt latencies",
+    "call latencies",
+];
+
+/// Under `budget_hidden` neither the report nor a recalled section tells the
+/// model what the run used or has left; the stored facts still hold it, and
+/// the run replays. The same run without the rule shows every line.
+#[test]
+fn a_report_that_hides_the_budget_holds_no_line_of_it_and_recalls_none() {
+    for hidden in [false, true] {
+        let mut rig = Rig::new("budget-hidden");
+        let mut p = with_reset(parts(), 500, 100, 2);
+        p.policy.hooks = true;
+        p.policy.budget_hidden = hidden;
+        let plan = plan(p);
+        let start = || {
+            vec![
+                big(vec![echo("e1", "one")]),
+                calling(vec![restate("r1", GOAL, "", "")]),
+            ]
+        };
+        let mut script = start();
+        script.push(calling(vec![finish("f1", "done")]));
+        let mut model = HandBuilt::replies(script);
+        let first = run_with(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(first.outcome, LoopOutcome::Finished, "{:?}", first.faults);
+        let r = &resets_of(&first)[0];
+        assert_eq!(r.cuts, 0);
+        let report = String::from_utf8(get(&rig, &r.text)).unwrap();
+        for mark in BUDGET_MARKS {
+            assert_eq!(report.contains(mark), !hidden, "{hidden} {mark}\n{report}");
+        }
+        assert_eq!(report.contains(" left"), !hidden, "{report}");
+        assert!(report.contains("  outcome: none recorded"), "{report}");
+
+        let mut script = start();
+        script.push(calling(vec![
+            report_recall("c1", &format!("sitrep={} standing[0..=0]", r.facts)),
+            report_recall("c2", &format!("sitrep={} standing[1..=1]", r.facts)),
+            report_recall("c3", &format!("sitrep={} hooks.model[0..=0]", r.facts)),
+        ]));
+        script.push(calling(vec![finish("f1", "done")]));
+        let mut model = HandBuilt::replies(script);
+        let run = run_with(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(run.outcome, LoopOutcome::Finished, "{:?}", run.faults);
+        assert_eq!(resets_of(&run)[0].facts, r.facts);
+        assert!(shown_in(&model, 3, "c1").contains("  outcome: none recorded"));
+        // The second line: the first of the budget, or what follows them.
+        let turns = shown_in(&model, 3, "c2");
+        let latency = shown_in(&model, 3, "c3");
+        if hidden {
+            assert!(turns.contains("  policy: hooks on"), "{turns}");
+            for text in [&turns, &latency] {
+                assert!(BUDGET_MARKS.iter().all(|m| !text.contains(m)), "{text}");
+            }
+        } else {
+            assert!(turns.contains("  turns: 1 used of "), "{turns}");
+            assert!(latency.contains(" ms, between entries "), "{latency}");
+        }
+
+        // The record keeps every fact.
+        let at = kinds_of(&run.log)
+            .iter()
+            .position(|k| matches!(k, EntryKind::Reset(_)))
+            .unwrap();
+        let held = facts(&run.log.prefix(at).unwrap(), &plan, &rig.store).unwrap();
+        assert_eq!(held.encode(), get(&rig, &r.facts));
+        let all = recall_section(&held, "standing", 0, 5).unwrap();
+        assert!(all.contains("  turns: 1 used of "), "{all}");
+        replays(&mut rig, &plan, &run);
+    }
+}
+
+/// The rule is plan version 24, whatever else the plan asks, and needs a
+/// reset policy.
+#[test]
+fn a_plan_that_hides_the_budget_is_version_24_and_resets() {
+    let past = sha256(b"the past runs");
+    for (governed, acting) in [(false, None), (true, None), (true, Some(past))] {
+        let mut p = with_reset(parts(), 500, 100, 2);
+        p.policy.governed = governed;
+        p.policy.acting = acting;
+        p.policy.budget_hidden = true;
+        let bytes = plan(p.clone()).encode();
+        assert_eq!(bytes[12], 24);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back.parts().policy, p.policy);
+        assert_eq!(back.encode(), bytes);
+    }
+    let mut p = parts();
+    p.policy.budget_hidden = true;
+    let e = LoopPlan::new(p).unwrap_err().to_string();
+    assert!(e.contains("hides the budget"), "{e}");
+}
