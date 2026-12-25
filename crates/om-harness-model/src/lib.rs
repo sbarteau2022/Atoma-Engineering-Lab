@@ -71,6 +71,7 @@ pub mod kit_pack;
 pub mod kit_trial;
 pub mod mcp_http;
 pub mod memory;
+pub mod past_runs;
 pub mod port;
 pub mod record_lines;
 pub mod regulate;

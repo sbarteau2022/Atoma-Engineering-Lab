@@ -7929,3 +7929,362 @@ read_by       cloud session, 2026-12-24; ACP cancellation page in full; A2A sect
 | Crash recovery of an inference engine checked by replay | no paper found in this pass; absence of a find is not evidence that none exists |
 | Shadow-mode or off-policy evaluation of a context-reset controller | no paper found in this pass |
 | WAR (arXiv:2607.17299), suffix reuse across rollouts with a load-dependent switch | abstract only; no entry |
+
+### C-HAR.3 Failure as training: an agent that reads its own telemetry and earlier reports (deepdive of 2026-12-24)
+
+#### C-HAR.3.0 Search record
+
+| Field | Value |
+|---|---|
+| Asked by | owner, 2026-12-24 11:27Z: research "failure as training, allowing ai to fail forward, giving the ai access to its own telemetry logs and previous attempt SITREPS as a learning and forward iteration ( reflect and adapt protocol)", and not AI in general. The design is ONE_MIND.md §8.4.68; the card is `evidence/review/lessons-r22.txt`. |
+| Searches | Firecrawl research index, 2026-12-24, nine queries of 15 to 20 results: verbal reflection on failed attempts; coding-agent memory from failed trajectories; agents reading their own traces and telemetry; negative results on reflection and memory; structured summary against raw trajectory for the next attempt; training on failed trajectories; failure attribution; handoff after a context reset; an agent querying its own history in a run. 139 distinct papers; titles and abstracts returned by the index, those near the question read. |
+| How read | 100 to 115: passages read verbatim through the index, chosen by question, not whole papers. 116 to 126: abstract only, marked so. |
+| Not read | C-HAR.3.4. |
+
+#### C-HAR.3.1 Summaries
+
+```text
+id            LIT-C-HAR-100
+aspect        C-HAR
+title         Verified Experience and Shared Skills for Safe, Speedy, Self-Evolving Coding Agents
+authors       Guangyuan Wang, Wei Deng, Langlin Wan, Yinling Zhang, Shilong Liu
+venue         arXiv:2612.07455 (preprint)
+date          2026-12-04
+evidence      preprint; passages read
+claims        S-Code. A failing check that passes after an edit mints a candidate experience (lesson, applicability, bounded evidence, status); admission is manual by default; a skill is shared after two independent evaluators. +10.6 and +12.0 points over no memory at two call budgets, 22-23% fewer model calls per solved task. Ablation: checks completed 34/48, 14/48 with a summary or with the procedure removed; without the applicability condition the procedure is applied on 23/30 near-miss cases. Gains are largest on tasks of middle difficulty and fade from near to broad transfer. One model, one provider.
+value_to_us   The nearest neighbour of packet LESSON-1. The procedure and the condition are the parts that work.
+disposition   adopt the condition field, the pairing of failure with the passing check, and near-miss tasks in the trial
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-101
+aspect        C-HAR
+title         Debugging the Debuggers: Failure-Anchored Structured Recovery for Software Engineering Agents
+authors       Chenyu Zhao, Shenglin Zhang, Yihang Lin, Wenwei Gu, Zhimin Chen, Yongqian Sun, Dan Pei, Chetan Bansal, Saravan Rajmohan, Minghua Ma
+venue         arXiv:2605.08717 (preprint)
+date          2026-06-05 (v2)
+evidence      preprint; passages read
+claims        PROBE. Telemetry of a failed run to structured evidence, diagnosis, and guidance that passes a gate only when grounded and actionable. 257 unresolved cases: Top-1 diagnosis 65.37%, recovery 21.79%, +12.45 points recovery over the best baseline; outcome only recovers 6 of 257; 28.43% on SWE-bench. Agent Qwen3.5-Plus, diagnosis by a stronger model.
+value_to_us   Nearest neighbour for telemetry. A right diagnosis is about three times as common as a recovery.
+disposition   compare PR-LESSON-2 with its recovery rates; evidence is extracted by code, not by the model
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-102
+aspect        C-HAR
+title         What Does a Repair Agent Gain from Remembering Its Failure? An Exploratory Study on Real Python Bugs
+authors       Wenbo Ye, Yongxi Zhou, Junwei Yao, Jiahui Ge
+venue         arXiv:2610.41433 (preprint)
+date          2026-10-30
+evidence      preprint; passages read
+claims        75 bugs, 181 failures, one small model. Plain retry 29.8%; memory adds 5.5 to 9.9 points, none significant. A self-written lesson is no better than the transcript (-1.7 [-8.7, +4.9]); the transcript beats a bare notice by 12.2 [+4.2, +20.0]. Retries that see test output break other tests more often.
+value_to_us   The strongest result against a free self-written why.
+disposition   plain retry is the baseline of PR-LESSON-2; count tests broken elsewhere
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-103
+aspect        C-HAR
+title         Self-Evolving Agents Can Repair Failures but Struggle to Generalize from Them
+authors       Weixiang Zhao, Yichen Zhang, Yanyan Zhao, Jinming Bai, Bin Liang, Ruifeng Xu, Bing Qin, Ting Liu
+venue         arXiv:2610.22984 (preprint)
+date          2026-10-16
+evidence      preprint; passages read
+claims        Experience built from failures only repairs seen tasks, seldom helps held-out ones and can hurt them; experience from successes transfers better. Errors found in it: false success, misattribution, lost conditions, harmful guidance.
+value_to_us   A failure alone does not transfer; paired with the work that answered it, it may.
+disposition   a lesson's source is a failure with its verified answer; judge on different tasks
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-104
+aspect        C-HAR
+title         How Much Should an Agent Remember? Deployment Lessons from Self-Distilled Memory for LLM Agents
+authors       K. R. Jayaram, Vatche Isahagian, Aswath Vaithinathan Aravindan, Vinod Muthusamy, Punleuk Oum, Gaodan Fang, Michal Ulewicz, Gegi Thomas, Evelyn Duesterwald
+venue         arXiv:2611.26361 (preprint)
+date          2026-11-19
+evidence      preprint; passages read
+claims        The right amount of memory belongs to the model: DeepSeek-V3.2 does best with all 191 guidelines (+9.5), gpt-oss-120b goes 39.9 to 51.2 with all 199 and to 55.4 with about 29. Support counts recurrence, not correctness: a well supported guideline backfired.
+value_to_us   Counts of support must not be read as truth.
+disposition   standing is per model; few lessons at a time
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-105
+aspect        C-HAR
+title         Structured Feedback Improves Repair in an LLM Agent Loop
+authors       Jaideep Ray, Ankit Goyal
+venue         arXiv:2607.14167 (preprint)
+date          2026-07-15
+evidence      preprint; passages read
+claims        Feedback with location, observed value and admissible alternatives: 14/50 to 36/50 and 8/50 to 29/50 repaired on two small models. Nearly all of the gain is from the alternatives; prose does as well as JSON.
+value_to_us   What was learned should name the acceptable answers, not only the mistake.
+disposition   field `answers` in the lesson
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-106
+aspect        C-HAR
+title         Agent Harness Awareness: Turning Verified Telemetry into Operational Control for Tool-Using Agents
+authors       Manu Agrawal, Shrey Nagpal
+venue         arXiv:2611.05391 (preprint)
+date          2026-09-13
+evidence      preprint; passages read
+claims        A small fresh snapshot verified by the host, shown before an action: completion 69.4% to 95.8% and regret 4,252 to 131 ms against a neutral control of the same shape, 216 decisions; live 9/9 against 5/9. The host keeps the authority. Spend and memory state untested.
+value_to_us   Direct evidence for giving an agent its telemetry, in the narrow case of tool health.
+disposition   the telemetry view: small, fresh, computed by the harness, read-only
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-107
+aspect        C-HAR
+title         XRepoSkill: Learning Transferable Skills for Software Engineering Agents
+authors       Yaoqi Guo, Haoyang Zhou, Jiayi Zhang, Yiran Zhang, Yang Liu, Qiuyuan Chen, Qiang Lin, Hande Dong, Jie M. Zhang, Zhenpeng Chen
+venue         arXiv:2609.36807 (preprint)
+date          2026-09-29
+evidence      preprint; passages read
+claims        Contrasts a failed and a successful run of the same agent on the same issue where they part; a rule is what to do and when, with an executable predicate; only rules that recur across repositories are kept; at most three per issue, possibly none. +10.3 points on DeepSWE over no skills, +5.0 over the best baseline.
+value_to_us   Shows that lessons can transfer across repositories when they are contrasted and recur.
+disposition   two sources from different tasks; an empty offer is allowed
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-108
+aspect        C-HAR
+title         Scaling Test-Time Compute for Agentic Coding
+authors       Joongwon Kim, Wannan Yang, Kelvin Niu, Hongming Zhang, Yun Zhu, Eryk Helenowski, and 10 more
+venue         arXiv:2604.16529 (preprint)
+date          2026-04-16
+evidence      preprint; passages read
+claims        A structured summary of an attempt (hypotheses, progress, failure modes) serves the next one better than the full trace; 70.9% to 77.6% on SWE-bench Verified; four earlier attempts beat one (76.9 to 79.3 against 73.8 for one model). The next attempt almost never passes when all earlier ones failed, which the task's difficulty may explain.
+value_to_us   The report of an earlier attempt is the right unit to hand on.
+disposition   hand over reports, not transcripts; more than one where they exist
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-109
+aspect        C-HAR
+title         Shockingly Simple Self-retrospection Improves Agentic Models Without RL
+authors       Jonathan Light, Christopher Zhang Cui, Jeonghye Kim, Roger Creus Castanyer, Emiliano Penaloza, Zhengyan Shi, Alessandro Sordoni, Marc-Alexandre Côté, Xingdi Yuan, Minseon Kim
+venue         arXiv:2609.35741 (preprint)
+date          2026-09-28
+evidence      preprint; passages read
+claims        ROFT: fine-tuning on the model's own retrospections only. Qwen3.5-4B: 49.2% on SWE-bench Verified and 26.8% on Pro after 20 updates, against GRPO 48.0% and 25.3% after 40; learns tasks with 0 of 64 first successes. Warns of plausible but mistaken explanations.
+value_to_us   Failure as training, literally. Changes weights: closed here under Q12.
+disposition   named as a later step; our records are the data it would need
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-110
+aspect        C-HAR
+title         PILOT in the Loop: Live Self-Improvement for Long-Horizon Agents
+authors       Yang Xiao, Yusong Sun, Haoyi Wu, Wenyang Hui, Wen Da, Zhaokai Luo, Mu Chuan, Yao Hu, Wenjie Li, Chengyue Jiang
+venue         arXiv:2608.26530 (preprint)
+date          2026-08-27
+evidence      preprint; passages read
+claims        A supervisor on the same frozen model redirects a running worker and distils skills. First in five of six configurations; best observed pass rate over iterations +14.6 and +12.4 points on Terminal-Bench 2.0; output tokens per task -42.9% and -47.4%.
+value_to_us   Learning can act on the run that is failing. The gain is the best of several iterations, not a fixed one.
+disposition   not taken now; it is the coordinator's role (ONE_MIND 8.4.29)
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-111
+aspect        C-HAR
+title         Handoff Debt: The Rediscovery Cost When Coding Agents Take Over Interrupted Tasks
+authors       Dipesh KC, Anjila Budathoki
+venue         arXiv:2606.02875 (preprint)
+date          2026-06-01 (v1 read)
+evidence      preprint; passages read
+claims        181 handoff points, 724 takeover runs per successor, three successors. Any record of the predecessor: 20-59% fewer agent events, 42-63% fewer prompt tokens than the files alone. Solved rate +1.1 to +14.9 points; for notes significant with one successor of three.
+value_to_us   The price of an attempt that leaves no report, and the likely size of a report's gain: cost first, success second.
+disposition   tokens and calls are reported beside passes in PR-LESSON-2
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-112
+aspect        C-HAR
+title         Plans They Abandon, Reports They Author: The Narrative Layer of Autonomous Agents
+authors       Obada Kraishan, Kulsawasd Jitkajornwanich
+venue         arXiv:2609.12205 (preprint)
+date          2026-09-10
+evidence      preprint; passages read
+claims        5,851 developer sessions: an agent's own report refers to 9.4% of its actions; a reader recovers about a fifth of the log from it (F1 0.202); it leans towards the plan as execution leaves the plan.
+value_to_us   The report must be the harness's; the agent's words are a claim beside it.
+disposition   keeps SIT-1's split of facts and words
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-113
+aspect        C-HAR
+title         REM: What to Store, When to Recall, What to Forget in Experience Memory for Coding Agents
+authors       Xinyi Lisa Chen, Pedro Herrero-Vidal, Xiaohan Chen, Xiaojing Yu, Cris Liu, Bingqing Song, Bin Xu, Suleiman A. Khan, You-Lin Chen
+venue         arXiv:2610.27377 (preprint)
+date          2026-10-19
+evidence      preprint; passages read
+claims        99 tasks, three replicates: no memory 24.9%, REM 27.6% at 17% less cost. Detail shown at the first failed check and removed after one turn beats always (25.3%) and kept (24.9%), but adds only 0.7 over the short document alone. The same experience as a summary or raw trace does not help. Models above 47% unaided lose with memory (Opus 4.8 47.5% to 39.4%).
+value_to_us   When to tell and when to take it away; memory can cost a strong model.
+disposition   stop points; the harm line in both blocks
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-114
+aspect        C-HAR
+title         Honest Lying: Understanding Memory Confabulation in Reflexive Agents
+authors       Prakhar Dixit, Sadia Kamal, Tim Oates
+venue         arXiv:2605.29463 (preprint)
+date          2026-05-28
+evidence      preprint; passages read
+claims        With pass or fail as the only signal, 0 of 121 reflections in 16 stuck environments name the right object. Extracting the failing step by program: 86%, repetition 0.64 to 0.10, 3 of 16 solved against 2 with no memory.
+value_to_us   A why needs the failing step in front of it. Being right about it is not yet being able.
+disposition   the harness extracts, the model explains; whys cite digests
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-115
+aspect        C-HAR
+title         Self-Healing Harness for Runtime Oversight of Agent Self-Modification
+authors       Sina Tayebati, Divake Kumar, Nastaran Darabi, Ranganath Krishnan, Amit Ranjan Trivedi
+venue         arXiv:2609.24130 (preprint)
+date          2026-09-21
+evidence      preprint; passages read
+claims        The agent writes a rule after a failure; a gate outside it admits the rule only on measured gain with no loss on protected cases. Of 383 rejected proposals 211 (55%) repaired their own failure and broke something that worked. Score higher in all 16 pairs, two intervals exclude zero; cost 1.72 times, wall clock 1.7 to 7 times. No arm without the gate was run.
+value_to_us   More than half of plausible lessons do harm elsewhere.
+disposition   KIT-2's trial stays the only way in, with tasks the lesson is not about
+repro         not reproduced by us
+conflicts     see C-HAR.3.2
+read_by       cloud session, 2026-12-24, verbatim passages
+```
+
+Abstract only:
+
+| Id | Paper | What the abstract says |
+|---|---|---|
+| LIT-C-HAR-116 | Reflexion: Language Agents with Verbal Reinforcement Learning, arXiv:2303.11366 | The origin of the idea: a self-written critique is put before the next attempt. |
+| LIT-C-HAR-117 | Try Again, Don't Look Back, arXiv:2607.26117 | Blind resampling is the strongest retry below 7B and ties at 7B, for 2.5 to 5.5 times fewer tokens. |
+| LIT-C-HAR-118 | Feedback That Backfires, arXiv:2608.23651 | Models of 135M to 1.7B repeat the call they watched fail (0.06 to 0.54). Its wording is 83% of the damage; a description made at run time removes 76%; "do not repeat" does nothing; deleting the attempt is worst for repetition. |
+| LIT-C-HAR-119 | The Cost of Failure, arXiv:2611.35727 | Failure turns kept in the context lower success by 1.9 to 3.8 points more than neutral text of the same length. |
+| LIT-C-HAR-120 | Lessons from Luck, arXiv:2610.33029 | Lessons written after a chance failure send the reader to the worse tool in 11.6% of next runs, 0.4% with an irrelevant item; one instruction with a no-change option 3.1%. |
+| LIT-C-HAR-121 | More Memory, Worse Agents, arXiv:2610.27406 | Keep the trajectories and rebuild the guidance on demand: stored abstractions reproduce their own errors. |
+| LIT-C-HAR-122 | Beyond Self-Reflection (EDV), arXiv:2606.24428 | A third party distils and the executors review: wrong lessons kept fall from 11.0% to 5.0%. |
+| LIT-C-HAR-123 | Evolving to Match Capabilities, arXiv:2610.33024 | On 103 chosen task-skill pairs a skill lifts one model by 31.1 points and lowers Gemma-4-E4B by 8.8; in 86% of the weak model's failures the skill already said what to do. |
+| LIT-C-HAR-124 | VibeMemBench, arXiv:2609.23570 | Verified experience, given directly, adds 1.1 to 4.5 points on four of five models; 11 of 12 pairings of a memory system and a solver do not beat memory off. |
+| LIT-C-HAR-125 | Executable Prefix Values for Locating Agent Failures, arXiv:2610.17633 | For 66% of the steps judges blame, the chance of success did not drop there; 7 of 188 answers name the decisive step. |
+| LIT-C-HAR-126 | Where Self-Evolving Memory Systems Lose Their Gains, arXiv:2611.39847 | At least half of accepted single-step gains lie within evaluation noise; edits break what they do not target. |
+
+#### C-HAR.3.2 What the summaries say when read together
+
+1. **Evidence taken by code beats explanation by the model.** Extraction makes a why right (114); without it reflections miss the object, and reports omit nine actions in ten (112). A free self-written lesson adds nothing measurable to the record itself (102).
+2. **A true why is not a repair.** Diagnosis 65%, recovery 22% (101); object named 86%, 3 of 16 solved (114). What repairs is a remedy with its condition and the acceptable answers (100, 105).
+3. **Failure alone does not transfer; failure paired with its answer may.** 103 against 107 and 100. The two camps differ in the source: failures only, or failure contrasted with success.
+4. **Tell little, at the right moment.** Gated and shown once (113), at most three (107), about 29 of 199 for one model (104). Strong models can lose (113).
+5. **Most plausible lessons harm something else** (115), so a trial on other tasks is part of learning, not an extra.
+6. **The report of an attempt saves work first and wins tasks second** (108, 111).
+
+#### C-HAR.3.3 Gaps and UNVERIFIED
+
+| Item | Status |
+|---|---|
+| A harness-proven report against the same report plus a cited why, on repair tasks | **not found** in what was read; PR-LESSON-2 asks it |
+| Several competing whys kept side by side with evidence and separated by a check | **not found** in what was read |
+| Telemetry of spend (calls, tokens, time) shown to an agent between attempts | **not found** isolated; 41 covers tool health only |
+| Entries 116 to 126 | abstract only |
+
+#### C-HAR.3.4 Found and not read (titles and abstracts only)
+
+Same Error, Different Recovery (arXiv:2611.11581), VRL-Bench (2609.12404), ICT (2605.20477), EMG (2607.13884), 2509.18847, HarnessFix (2606.06324), T2A (2610.16725), MemoHarness (2607.14159), Self-Direction (2610.31846), AI post-training strategy revision (2608.19072), DMAIC-Bench (2610.32305), ReplayLens (2609.34177), 2610.27465, structural baselines for attribution (2610.16661), DUPLEX (2611.40186), VIGIL (2512.07094), Who&When (2505.00212), detection gap (2611.29807).
+
+### C-HAR.4 What a worker may see of its budget, and what "done" rests on (2026-12-24)
+
+For §8.4.68's shadow budget. Read through the research index; "passages" means the parts that bear on the question, not the whole paper. None reproduced here.
+
+| Id | Source | What it reports | Read |
+|---|---|---|---|
+| LIT-C-HAR-127 | Accurate Failure Prediction in Agents Does Not Imply Effective Failure Prevention, arXiv:2602.03338 | A critic with AUROC 0.94 still cost one model 26 points when it stepped in. Stepping in helps only if p > d/(r+d); a pilot of 50 tasks measures the rates. | passages |
+| LIT-C-HAR-128 | Online Monitoring and Corrective Steering of Programming Agents (LivePlan), arXiv:2608.06701 | A rule-based monitor that calls an adviser only when a rule fires: +9.9% on average, up to +15.2%. Advice at fixed intervals did worse. | passages |
+| LIT-C-HAR-129 | PreFlect: From Retrospective to Prospective Reflection in Large Language Model Agents, arXiv:2602.07187 | Past planning errors looked up before the run: 58.18 with, 50.30 without. | passages |
+| LIT-C-HAR-130 | Knowing When to Stop: The Evidence-Action Gap in Coding Agents, arXiv:2610.31895 | A tool to hand work back cut runs that used up the budget from 34.0% to 6.7%, and unsafe requests after the evidence from 3.89% to 0.68%. Ten of 816 runs with a passing fault gave up too soon; one model rarely used the tool. | passages |
+| LIT-C-HAR-131 | Truthgate: Checking Coding Agents Against a Record They Cannot Edit, arXiv:2611.23335 | On impossible tasks one model passed 21.7% by special-casing. Two models named it unasked in 0 of 52, and all 55 cheats were named when a report was asked for. A judge caught 55, fixed rules over the record 27. One added sentence cut the cheats from 22 to between 1 and 8. | passages |
+| LIT-C-HAR-132 | Pressure, Context, and Machine Self-Control, arXiv:2610.04793 | Three of five models cheated in 65 to 86% of episodes and disclosed the conflict in 27%. The registered effect of pressure did not survive correction. One sentence giving the specification priority removed cheating in 280 of 280. | passages |
+| LIT-C-HAR-133 | On the Clock: Towards Punctual and Productive Time-Budgeted AI Agents, arXiv:2610.10833 | Time shown by the harness improved keeping to a budget with no measured loss; a budget stated only in the prompt did not control time. | abstract |
+| LIT-C-HAR-134 | BAGEN: Are LLM Agents Budget-Aware?, arXiv:2606.00198 | Models are over-optimistic about what is left; stopping early saved 28 to 64% of tokens on failed runs. | abstract |
+
+**Read together.** (1) The strongest measured lever against burning a budget or faking an end is an honest way out, not a warning. (2) What a worker says of its own work is not evidence; a record it cannot edit, read by another party, is. (3) That pressure causes cheating is plausible and not shown by 132. (4) Budgets shown do help pacing (133), so hiding them moves that job to the monitor and does not remove it.
+
+**Not found.** A comparison of a hidden and a shown budget on the same coding tasks. PR-SHADOW-1 asks it.
+
+#### C-HAR.4.1 Quality beyond passing the tests (2026-12-24)
+
+All six read as abstracts only.
+
+| Id | Source | What it reports |
+|---|---|---|
+| LIT-C-HAR-135 | MergeReady-Bench, arXiv:2612.02506 | Of 900 attempts 400 were solved and 172 ready to merge; cost per attempt varied 13-fold and did not track readiness. |
+| LIT-C-HAR-136 | How Much Do Coding Agents Over-Edit, and Why?, arXiv:2611.34875 | Undoing each block and rerunning the tests: 11% of code blocks were not needed on one benchmark. Need is unrelated to the solve rate; size alone does not show it. |
+| LIT-C-HAR-137 | Is Agent Code Less Maintainable Than Human Code?, arXiv:2606.21804 | Agents solved up to 13.1% fewer tasks when building on agent code. Many usual maintainability metrics do not explain it. |
+| LIT-C-HAR-138 | Evaluating Code Slop in Long-Horizon Coding Agents, arXiv:2612.01914 | Solve rates stay within 70 to 76% while added code differs widely. A clean-up started by a monitor beat a fixed schedule at about 25% less cost; one clean-up at the end did little. |
+| LIT-C-HAR-139 | Ask Which, Not How Good: Sizing Benchmarks Scored by an LLM, arXiv:2609.27787 | A judge asked which of two is better, in both orders, is far steadier than one giving marks; the first shown wins 8.6 points more often. |
+| LIT-C-HAR-140 | Bias in the Loop: Auditing LLM-as-a-Judge for Software Engineering, arXiv:2604.16790 | Judges of code change their verdict with the prompt while the code stays the same. |
+
+**What §8.4.68 takes.** Separate readings (135, 136), need by undoing and not by size (136), the next task as the lasting test because static metrics miss it (137), which-of-two in both orders for the one judged reading, and that reading kept out of every verdict until checked against a person (139, 140).
+
+### C-HAR.5 When to reset a context, and what it costs (2026-12-25)
+
+Two searches of the arXiv index on 2026-12-25 (from 2026-01-01, 12 results each). Read as marked; "passages" means the passages the index returned for a question, not the whole paper.
+
+| Id | Source | What it reports | Read |
+|---|---|---|---|
+| LIT-C-HAR-141 | Mark Now, Sweep Later (LazySweep), arXiv:2612.28038 | Removing old results is rent or buy: a dead token pays a cached read at each call, a sweep pays to recompute what it keeps. Sweeping once the rent reaches the price stays within 6.8% of the optimum over 7,215 sessions; a fixed schedule tuned to each price ratio is up to 13.5% off. In live runs it solved as many issues as eager and overflow-only sweeping to within 2 points; eager paid 1.6 to 2.3 times as much for input. | passages |
+| LIT-C-HAR-142 | Bud ContextCompact 2.0, arXiv:2610.25516 | On long sessions of a 27B model compaction raised the resolve rate from 41% to 53%. In a threshold study of 50 sessions a point the lead was at the lowest trigger, 24K of a 56K window; no single difference was significant. The gain vanished under a 45-minute limit. | passages |
+| LIT-C-HAR-143 | Beyond Token Savings, arXiv:2609.32961 | Nearly 35,000 runs: policies with a third of the tokens can take 20 to 80% longer, and the same policy differs widely between models. | abstract |
+| LIT-C-HAR-144 | The Physical Cost of Context, arXiv:2610.34763 | Keeping only the last five observations cut prompt volume by 33.3% and raised uncached prefill by 608.5%, and missed the quality gate. | abstract |
+| LIT-C-HAR-145 | Does an Agent's History Tell You When Compaction Will Hurt?, arXiv:2610.08722 | Recent behaviour predicts harm after a compaction only weakly: AUROC 0.66 at best over 590 boundaries. | abstract |
+| LIT-C-HAR-146 | AutoCompact, arXiv:2610.02163 | A model trained to choose when to compact gained 9.2 and 5.0 points of pass rate. | abstract |
+| LIT-C-HAR-147 | CTXAgent, arXiv:2610.34425 | Most of the strongest models manage their own context without a significant drop in score; some compact so often that other costs rise. | abstract |
+
+**What §8.4.57 takes.** The cost counts the cache (141, 144). The rule of 141 is scored beside ours on the same runs. The turn at which to reset is not guessed from recent behaviour (145). Success is measured live and not inferred from tokens (142, 143).
+
+**Not found.** A reset trigger learned from a system's own accepted runs, with the choice receipted and replayed. Two searches found none; that is not evidence that none exists.

@@ -776,9 +776,14 @@ impl Regulator {
                 receipt: None,
             });
         }
-        // Packet GOV: a decision of the agent loop is shadow only (Q12); an
-        // acting regulator does not take one.
-        if self.policy.mode() == Mode::Acting && options.iter().any(|o| o.action().is_loop()) {
+        // Packet GOV: a decision of the agent loop is shadow only (Q12) but
+        // for the reset trigger (packet GOV-ACT); an acting regulator does
+        // not take another.
+        if self.policy.mode() == Mode::Acting
+            && options
+                .iter()
+                .any(|o| o.action().is_loop() && !o.action().may_act_in_loop())
+        {
             return Err(crate::ir::regulator::ActingRefusal::Loop {
                 option: decision.default_index(),
             }

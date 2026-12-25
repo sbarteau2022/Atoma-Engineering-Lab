@@ -44,7 +44,7 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # 58000 to 53150, 2026-12-24: the code graph's records and their links (4,810 lines) left for om-code, which alone reads
 # them (Result 9). The room left is about what it was before the cut.
 [om-harness]
-src_lines = 54150
+src_lines = 54250
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
@@ -55,6 +55,9 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # the loop's own replay and goes on in the loop itself, so it cannot sit in om-harness-model.
 # Main's packet PIN-1, 2026-12-24 (C65), 150 lines, joined 2026-12-25: the core view the model pins with
 # memory_commit(pin=true), rewritten only by an archive step and kept through a reset (NoticeRole::Core, tag 0x0f).
+# 54150 -> 54250, packet GOV-ACT, 2026-12-25: the plan field that lets a governor choose the reset trigger, the
+# options it is given and the audit of its choice (ONE_MIND.md §8.4.57). The loop, its replay and its checker decide with
+# them. How a choice is priced (past_runs.rs) sits in om-harness-model.
 
 # 24 to 25 dependents, 2026-12-24: om-coord, cut out of om-harness, which was one already. Its errors and digests are
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,
@@ -131,8 +134,8 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # the crate that holds the engine and the run can see. PR 248 merged without this line while CI was refused.
 [om-drive]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
-# With both, 17300.
-src_lines = 17300
+# With both, 17300. 17350, 2026-12-25: main's crate audit (PR 252, om-drive +60 lines: restore.rs) joined with it.
+src_lines = 17350
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
