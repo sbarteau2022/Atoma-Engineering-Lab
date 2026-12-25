@@ -13,7 +13,7 @@ mod common;
 use common::h2raw::*;
 use common::process::{http, listen_addr, Server};
 use om_server::limits::{EdgeLimits, LimitField};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -314,13 +314,23 @@ fn half_a_post(addr: SocketAddr, declared: usize, sent: usize) -> TcpStream {
 fn answer(s: &mut TcpStream, wait: Duration) -> Option<String> {
     s.set_read_timeout(Some(wait)).unwrap();
     let mut buf = vec![0; 4096];
-    match s.read(&mut buf) {
-        Ok(n) if n > 0 => Some(String::from_utf8_lossy(&buf[..n]).into_owned()),
-        _ => None,
-    }
+    // A signal that comes while this waits is no answer.
+    let n = loop {
+        match s.read(&mut buf) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            n => break n.unwrap_or(0),
+        }
+    };
+    (n > 0).then(|| String::from_utf8_lossy(&buf[..n]).into_owned())
 }
 
+/// Thirty seconds of waiting: a leg of the system gate, whose job runs beside the
+/// gate job when this crate, `om-sched` or `om-drive` changes and in every full run
+/// (ONE_MIND.md §3.3.1, Result 14). In every run that tests this crate `limits`
+/// holds a body to the time of its own field, and the first test here reads the
+/// 30 s off the binary.
 #[test]
+#[ignore = "waits out the stated 30 s: a leg of scripts/ci/system_gate.sh"]
 fn a_body_that_stalls_is_answered_408_at_the_deadline() {
     let (srv, addr) = server();
     let began = Instant::now();
