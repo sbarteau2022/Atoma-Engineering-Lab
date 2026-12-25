@@ -74,7 +74,7 @@ use om_core::ir::{
 use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
-use om_drive::{EngineSpec, Executor, MlxSource};
+use om_drive::{EngineSpec, Executor, MlxSource, PlannedMemory};
 use om_engine_ir::fact::Fact;
 use om_engine_ir::ids::{BandId, Phase};
 use om_engine_ir::kernel::{Band, KernelVariant, Operation};
@@ -418,8 +418,9 @@ pub struct MlxConfig {
     /// Most positions one request may take: its prompt plus its new tokens
     /// less the last. Every running sequence has this many reserved.
     pub context_tokens: u32,
-    /// Bytes kept free for activations and scratch. Nothing measures it yet
-    /// (hole `H-CALIB-01`), so this is the operator's statement.
+    /// Bytes kept free for activations and scratch. Nothing sizes it yet
+    /// (hole `H-CALIB-01`), so this is the operator's statement; what a run
+    /// really needs is reported beside it (packet AIN-8, [`om_drive::memory`]).
     pub working_reserve_bytes: u64,
     /// `None`: what the device budget holds, at most [`DEFAULT_MAX_RUNNING`].
     /// `Some`: the operator's `--max-running`.
@@ -1042,11 +1043,9 @@ pub struct Planned {
     pub sched: SchedulerConfig,
     pub max_running: Sourced<u32>,
     pub budget: DeviceBudget,
-    pub working_reserve_bytes: u64,
-    /// The page pool and the snapshot store as the executor allocates them,
-    /// one array each.
-    pub page_pool_bytes: u64,
-    pub snapshot_store_bytes: u64,
+    /// What the plan counts, part by part. The page pool and the snapshot
+    /// store are as the executor allocates them, one array each.
+    pub memory: PlannedMemory,
     /// The largest buffer the device reports.
     pub max_buffer_bytes: Option<u64>,
 }
@@ -1080,7 +1079,7 @@ impl Planned {
             line("device_budget_bytes", self.budget.bytes.to_string(), budget),
             line(
                 "working_reserve_bytes",
-                self.working_reserve_bytes.to_string(),
+                self.memory.working_reserve_bytes.to_string(),
                 plan("kept free for the forward pass, --working-reserve; unmeasured (H-CALIB-01)"),
             ),
             line(
@@ -1095,12 +1094,12 @@ impl Planned {
             ),
             line(
                 "page_pool_bytes",
-                self.page_pool_bytes.to_string(),
+                self.memory.page_pool_bytes.to_string(),
                 pool.clone(),
             ),
             line(
                 "snapshot_store_bytes",
-                self.snapshot_store_bytes.to_string(),
+                self.memory.snapshot_store_bytes.to_string(),
                 pool,
             ),
             line(
@@ -1310,10 +1309,16 @@ pub fn plan_sourced(
     Ok(Planned {
         max_running: sourced_width,
         budget,
-        working_reserve_bytes: cfg.working_reserve_bytes,
-        // At most one buffer each where the device states one.
-        page_pool_bytes: u64::from(max_running).saturating_mul(page_sequence_bytes),
-        snapshot_store_bytes: u64::from(max_running).saturating_mul(state_sequence_bytes),
+        memory: PlannedMemory {
+            weights_bytes,
+            // At most one buffer each where the device states one.
+            page_pool_bytes: u64::from(max_running).saturating_mul(page_sequence_bytes),
+            snapshot_store_bytes: u64::from(max_running).saturating_mul(state_sequence_bytes),
+            states_outside_pool_bytes: (u64::from(max_running)
+                * u64::from(cfg.states_outside_pool()))
+            .saturating_mul(memory.snapshot_bytes),
+            working_reserve_bytes: cfg.working_reserve_bytes,
+        },
         max_buffer_bytes,
         sched,
     })
@@ -1557,6 +1562,7 @@ pub fn start(
         chosen.push(fact);
     }
     let backend = BackendConfig {
+        memory: Some(planned.memory),
         sched: planned.sched,
         ingress: cfg.ingress,
         queue: cfg.queue,
@@ -3098,9 +3104,14 @@ mod tests {
                 )
             );
             assert_eq!(
-                (p.page_pool_bytes, p.snapshot_store_bytes),
+                (p.memory.page_pool_bytes, p.memory.snapshot_store_bytes),
                 (512 * 786_432, 8 * 20_201_472)
             );
+            // The parts the working memory is reported beside (AIN-8): every
+            // admitted sequence's three states outside the pool with them.
+            assert_eq!(p.memory.weights_bytes, weights);
+            assert_eq!(p.memory.states_outside_pool_bytes, 4 * 3 * 20_201_472);
+            assert_eq!(p.memory.working_reserve_bytes, 1 << 30);
             let lines = p.lines();
             let line = |name: &str| {
                 let f = lines.iter().find(|f| f.name == name).unwrap();
@@ -3141,7 +3152,7 @@ mod tests {
         // Four sequences exactly: the clause changes nothing.
         let exact = plan_on(Some(4 * SEQUENCE), &cfg).unwrap();
         assert_eq!(
-            (exact.sched.max_running, exact.page_pool_bytes),
+            (exact.sched.max_running, exact.memory.page_pool_bytes),
             (4, 4 * SEQUENCE)
         );
         let why = exact.max_running.source.to_string();
@@ -3208,7 +3219,7 @@ mod tests {
         };
         let exact = plan_on(4 * SEQUENCE);
         assert_eq!(
-            (exact.sched.max_running, exact.page_pool_bytes),
+            (exact.sched.max_running, exact.memory.page_pool_bytes),
             (4, 4 * SEQUENCE)
         );
         assert_eq!(plan_on(4 * SEQUENCE - 1).sched.max_running, 3);
@@ -3229,7 +3240,7 @@ mod tests {
         let device = reports(1 << 40, Some(4 * SEQUENCE - 1));
         let p = plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), &cfg).unwrap();
         assert_eq!((p.sched.max_running, p.sched.snapshot_count), (3, 3 * 18));
-        assert_eq!(p.snapshot_store_bytes, 3 * SEQUENCE);
+        assert_eq!(p.memory.snapshot_store_bytes, 3 * SEQUENCE);
         let why = p.max_running.source.to_string();
         assert!(why.contains("the snapshot store is one array"), "{why}");
     }

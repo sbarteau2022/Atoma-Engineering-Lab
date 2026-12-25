@@ -17,7 +17,8 @@ use om_core::ir::{
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_drive::width::WidthSeeds;
 use om_drive::{
-    regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MlxSource, Outcome,
+    regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MemoryWatch,
+    MlxSource, Outcome, PlannedMemory, Service, ShutdownMode, SpawnOptions, SubmitSpec,
 };
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::Dtype;
@@ -658,4 +659,87 @@ fn plan_cost() {
          \"active_and_cache_most\": {kept}, \"step_ns\": {steps:?}, \"produced\": {produced:?}}}",
         resident("VmHWM:")
     );
+}
+
+/// Packet AIN-8 on the engine it is for: a service given a memory plan
+/// reports what MLX's allocator showed, its replies are those of one given
+/// none, and a reading costs under 1% of the shortest step. No reserve is
+/// planned, so the need passes it and is said on stderr.
+#[test]
+fn the_8bit_run_reports_the_working_memory_it_needed() {
+    let Some(dir) = std::env::var_os("OM_MLX_MODEL_8BIT") else {
+        println!("not run: OM_MLX_MODEL_8BIT is unset");
+        return;
+    };
+    let (mut spec, identity) = attach(Path::new(&dir));
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let config = || config(sched(&spec, PAGE, 2, 2, 1));
+    let mut driver = Driver::open(config(), &spec, identity.clone()).unwrap();
+    let caps = driver.engine_mut().caps();
+    let (page_pool_bytes, snapshot_store_bytes) = (2 * caps.page_bytes, 2 * caps.snapshot_bytes);
+    let opened = driver.engine_mut().memory().unwrap().active_bytes;
+    let mut shortest = std::time::Duration::MAX;
+    driver.submit(request(0, passage(0, 5), 6)).unwrap();
+    while !driver.core().is_idle() {
+        let start = std::time::Instant::now();
+        driver.step().unwrap();
+        shortest = shortest.min(start.elapsed());
+    }
+    let plan = PlannedMemory {
+        weights_bytes: opened - page_pool_bytes - snapshot_store_bytes,
+        page_pool_bytes,
+        snapshot_store_bytes,
+        states_outside_pool_bytes: 3 * caps.snapshot_bytes,
+        working_reserve_bytes: 0,
+    };
+    let watch = MemoryWatch::new(PlannedMemory {
+        working_reserve_bytes: u64::MAX,
+        ..plan
+    });
+    const READINGS: u32 = 100_000;
+    let start = std::time::Instant::now();
+    for _ in 0..READINGS {
+        watch.read(driver.engine_mut().memory());
+    }
+    let each = start.elapsed() / READINGS;
+    println!("a reading {each:?}, the shortest step {shortest:?}");
+    assert!(each * 100 < shortest);
+    drop(driver);
+
+    let serve = |memory| {
+        let options = SpawnOptions {
+            memory,
+            ..Default::default()
+        };
+        let service =
+            Service::spawn_with(config(), spec.clone(), identity.clone(), 4, options).unwrap();
+        let handle = service.handle();
+        let mut stream = handle
+            .submit(SubmitSpec {
+                prompt: passage(0, 5),
+                max_new_tokens: 6,
+                sampling: RequestSampling::Greedy,
+                stop_tokens: Vec::new(),
+                cache_salt: Vec::new(),
+                deadline: None,
+                spans: None,
+                lane: Lane::interactive(),
+            })
+            .unwrap();
+        let reply: Vec<u32> = std::iter::from_fn(|| stream.next_token()).collect();
+        service.shutdown(ShutdownMode::Drain, None).unwrap();
+        (reply, handle.memory().map(|m| m.report()))
+    };
+    let (plain, none) = serve(None);
+    let (watched, report) = serve(Some(plan));
+    assert_eq!(none, None);
+    assert_eq!((plain.len(), &watched), (6, &plain));
+    let seen = report.unwrap().seen.unwrap();
+    let need = plan.need(seen.peak_active_bytes, seen.kept_bytes);
+    println!("needed {need} bytes, {seen:?}");
+    assert!(seen.peak_active_bytes > opened);
+    assert!(plan.passes_reserve(need), "{need}");
 }

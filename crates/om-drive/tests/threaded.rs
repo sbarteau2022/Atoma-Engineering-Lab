@@ -597,3 +597,53 @@ fn a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed() {
         svc.shutdown(ShutdownMode::Drain, None).unwrap();
     });
 }
+
+/// Packet AIN-8. A service given a memory plan reads its engine after each
+/// step. The reference engine does not allocate through MLX and says so: that
+/// stands in the report in the place of a figure, and no reply changes.
+#[test]
+fn the_memory_watch_changes_no_reply_and_names_an_engine_it_cannot_read() {
+    under_watchdog("memory-watch", || {
+        let plan = om_drive::PlannedMemory {
+            weights_bytes: 1,
+            page_pool_bytes: 1,
+            snapshot_store_bytes: 1,
+            states_outside_pool_bytes: 1,
+            working_reserve_bytes: 1,
+        };
+        let serve = |memory| {
+            let f = Fixture::new(false);
+            let svc = Service::spawn_with(
+                drive_config(&f, big(), Mode::Shadow),
+                f.spec.clone(),
+                f.identity.clone(),
+                16,
+                om_drive::SpawnOptions {
+                    memory,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let h = svc.handle();
+            let replies: Vec<_> = (1..=4)
+                .map(|i| h.submit(spec(i, 9 + i, 6)).unwrap())
+                .map(|mut s| {
+                    (
+                        std::iter::from_fn(|| s.next_token()).collect::<Vec<_>>(),
+                        s.outcome(),
+                    )
+                })
+                .collect();
+            let seen = h.memory().map(|m| m.report().seen);
+            svc.shutdown(ShutdownMode::Drain, None).unwrap();
+            (replies, seen)
+        };
+        let (plain, none) = serve(None);
+        let (watched, seen) = serve(Some(plan));
+        assert_eq!(none, None);
+        let why = seen.unwrap().unwrap_err();
+        assert!(why.contains("(UNSUPPORTED)"), "{why}");
+        assert_eq!(watched, plain);
+        assert!(plain.iter().all(|r| r.0.len() == 6));
+    });
+}

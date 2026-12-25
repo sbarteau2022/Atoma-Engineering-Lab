@@ -305,6 +305,11 @@ async fn every_response_carries_the_label_and_the_engine_report_says_what_was_as
     assert_eq!(info["engine"]["pipeline_depth"], 2);
     assert_eq!(info["engine"]["pipeline_depth_asked"], 2);
     assert!(info["engine"]["no_step_ahead"].is_null());
+    // Packet AIN-8: it does not allocate through MLX, so it claims no figure.
+    assert_eq!(
+        info["engine"].get("working_memory"),
+        Some(&serde_json::Value::Null)
+    );
     // The faults the backend could not pass on are reported, and a fresh
     // backend has none. A number, not an absent key: absence would hide them.
     for key in ["cancel_refusals", "pump_faults", "lost_faults"] {

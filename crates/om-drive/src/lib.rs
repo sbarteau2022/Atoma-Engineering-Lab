@@ -36,6 +36,7 @@
 //! - [`front`]: [`front::Service`], the thread front: std threads and bounded
 //!   std channels, no runtime.
 //! - [`map`]: the ABI mapping, field by field.
+//! - [`memory`]: the working memory a run has needed, beside its reserve.
 //! - [`policy`]: the regulated policy, and every decision point's options.
 //! - [`record`]: how steps become `om_core` receipts. They are digested and
 //!   appended on a thread of their own (`writer`), off the step's path.
@@ -80,6 +81,7 @@ pub mod journal;
 pub mod lane;
 pub mod ledger;
 pub mod map;
+pub mod memory;
 mod pipeline;
 pub mod policy;
 pub mod recall_source;
@@ -101,6 +103,7 @@ pub use front::{
     Service, ServiceHandle, ShutdownEnd, SpawnOptions, SubmitError, SubmitSpec, TokenStream,
 };
 pub use lane::{DraftLane, DraftLength, DraftSource, LaneTables, RecallLane};
+pub use memory::{MemoryReport, MemorySeen, MemoryWatch, PlannedMemory};
 pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};
 pub use run::{
     verify_run, verify_unclosed, RunHeads, RunManifest, RunRecord, Verified, VerifiedUnclosed,
