@@ -556,10 +556,9 @@ mod tests {
         assert_eq!(left, want);
         // No row and no digest of the earlier run is left either.
         assert_eq!(s.rows().unwrap().len(), 0);
-        let pages: i64 = s
-            .db
-            .query_row("SELECT COUNT(*) FROM restore_pages", [], |r| r.get(0))
-            .unwrap();
+        let pages: i64 =
+            s.db.query_row("SELECT COUNT(*) FROM restore_pages", [], |r| r.get(0))
+                .unwrap();
         assert_eq!(pages, 0);
         for e in [s.restore(&[1; 32], 64), s.restore_page(&[2; 32], 100)] {
             let e = e.unwrap_err().to_string();
