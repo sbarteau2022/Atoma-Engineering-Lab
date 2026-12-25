@@ -52,8 +52,7 @@ pub struct ToolOutcomeCount {
     pub run_id: Digest32,
     /// `None` for calls to a name the plan does not offer.
     pub tool_name: Option<String>,
-    /// `refused`, `gated`, `ran`, `executor_failed`, `finished`,
-    /// `finish_refused` or `recalled`.
+    /// The word of [`crate::ToolCallRow::disposition`].
     pub disposition: String,
     /// The reason, gate kind or way of ending, where the disposition has one.
     pub detail: Option<String>,
