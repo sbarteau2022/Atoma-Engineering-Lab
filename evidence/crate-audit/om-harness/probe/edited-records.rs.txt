@@ -1,0 +1,251 @@
+//! Probe of the crate audit. Provenance: written in this repository (ONE_MIND 3.3.2).
+use super::common::sha;
+use om_harness::agent::{graph, sitrep};
+use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody, LoopPlan};
+use om_harness::store::MemStore;
+use om_harness::{replay_loop, DeliverableStore, LoopLog};
+use om_ir::digest::Digest32;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::Instant;
+
+struct R(u64);
+impl R {
+    fn n(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn b(&mut self, n: usize) -> usize {
+        (self.n() % n.max(1) as u64) as usize
+    }
+}
+
+pub fn rechain(kinds: &[EntryKind]) -> (Vec<u8>, Digest32) {
+    let mut out = b"om-loop-log".to_vec();
+    out.extend_from_slice(&1u16.to_le_bytes());
+    let mut prev = Digest32::ZERO;
+    for (seq, kind) in kinds.iter().enumerate() {
+        let e = LoopEntryBody { prev, seq: seq as u64, kind: kind.clone() }.encode();
+        let d = sha(&e);
+        out.extend_from_slice(&(e.len() as u32).to_le_bytes());
+        out.extend_from_slice(&e);
+        out.extend_from_slice(&d.0);
+        prev = d;
+    }
+    (out, prev)
+}
+
+fn digests(bytes: &[u8], store: &MemStore) -> Vec<(usize, Digest32)> {
+    let mut v = Vec::new();
+    if bytes.len() >= 32 {
+        for i in 0..=bytes.len() - 32 {
+            let mut d = [0u8; 32];
+            d.copy_from_slice(&bytes[i..i + 32]);
+            if store.0.contains_key(&Digest32(d)) {
+                v.push((i, Digest32(d)));
+            }
+        }
+    }
+    v
+}
+
+fn edit(r: &mut R, b: &mut Vec<u8>) {
+    if b.is_empty() {
+        return;
+    }
+    let i = r.b(b.len());
+    match r.b(7) {
+        0 => b[i] ^= 1 << r.b(8),
+        1 => b[i] = [0, 1, 2, 0x7f, 0x80, 0xff][r.b(6)],
+        2 | 3 => {
+            let v: u32 = [0, 1, 2, 3, 0xff, 0xffff, 1 << 20, 0x7fff_ffff, 0x8000_0000, u32::MAX - 1, u32::MAX][r.b(11)];
+            for (k, x) in v.to_le_bytes().iter().enumerate() {
+                if i + k < b.len() {
+                    b[i + k] = *x;
+                }
+            }
+        }
+        4 => {
+            let v: u64 = [0, 1, u64::MAX, u64::MAX - 1, 1 << 63][r.b(5)];
+            for (k, x) in v.to_le_bytes().iter().enumerate() {
+                if i + k < b.len() {
+                    b[i + k] = *x;
+                }
+            }
+        }
+        5 => {
+            // a small step in a 32-bit number
+            if i + 4 <= b.len() {
+                let mut a = [0u8; 4];
+                a.copy_from_slice(&b[i..i + 4]);
+                let v = u32::from_le_bytes(a);
+                let v = if r.b(2) == 0 { v.wrapping_add(1) } else { v.wrapping_sub(1) };
+                b[i..i + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        _ => {
+            b.remove(i);
+        }
+    }
+}
+
+type Run = (LoopPlan, Vec<EntryKind>, MemStore, String);
+pub fn corpus() -> Vec<Run> {
+    let dir = std::env::var("PROBE_CORPUS").unwrap();
+    let mut runs = Vec::new();
+    let mut names: Vec<_> = std::fs::read_dir(format!("{dir}/runs")).unwrap().map(|e| e.unwrap().path()).collect();
+    names.sort();
+    let all: std::collections::HashMap<Digest32, Vec<u8>> = std::fs::read_dir(format!("{dir}/store")).unwrap()
+        .map(|e| { let b = std::fs::read(e.unwrap().path()).unwrap(); (sha(&b), b) }).collect();
+    let mut left = (0, 0);
+    for n in names {
+        let plan = LoopPlan::decode(&std::fs::read(n.join("plan.bin")).unwrap()).unwrap();
+        let bytes = std::fs::read(n.join("loop.log")).unwrap();
+        let head = std::fs::read_to_string(n.join("loop.head")).unwrap();
+        let mut d = [0u8; 32];
+        for i in 0..32 { d[i] = u8::from_str_radix(&head[2 * i..2 * i + 2], 16).unwrap(); }
+        let Ok(log) = LoopLog::decode_verified(&bytes, Digest32(d)) else { left.0 += 1; continue };
+        // the part of the store this run reaches
+        let mut st = MemStore::default();
+        let mut todo = vec![bytes];
+        while let Some(b) = todo.pop() {
+            if b.len() < 32 { continue; }
+            for i in 0..=b.len() - 32 {
+                let mut d = [0u8; 32];
+                d.copy_from_slice(&b[i..i + 32]);
+                if let Some(x) = all.get(&Digest32(d)) {
+                    if st.0.insert(Digest32(d), x.clone()).is_none() { todo.push(x.clone()); }
+                }
+            }
+        }
+        st.0.insert(sha(b""), Vec::new());
+        let mut s2 = st.clone();
+        if let Err(e) = replay_loop(&plan, &log, &mut s2) { left.1 += 1; if left.1 < 6 { println!("left out: {e}"); } continue; }
+        let kinds = log.entries().iter().map(|e| e.body().kind.clone()).collect();
+        runs.push((plan, kinds, st, n.file_name().unwrap().to_string_lossy()[..8].to_string()));
+    }
+    println!("corpus={} not_verifying={} not_replaying={}", runs.len(), left.0, left.1);
+    runs
+}
+
+fn what(k: &EntryKind) -> String {
+    let s = format!("{k:?}");
+    s.split([' ', '(', '{']).next().unwrap().to_string()
+}
+
+#[test]
+#[ignore]
+fn fuzz() {
+    let runs = corpus();
+    let n: u64 = std::env::var("PROBE_N").unwrap().parse().unwrap();
+    let seed: u64 = std::env::var("PROBE_SEED").unwrap().parse().unwrap();
+    let last = std::env::var("PROBE_LAST").unwrap();
+    let mut seen: std::collections::BTreeMap<String, (u64, String)> = Default::default();
+    let mut c = [0u64; 8];
+    std::panic::set_hook(Box::new(|i| {
+        LAST.with(|l| *l.borrow_mut() = format!("{} {}", i.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default(), i.payload().downcast_ref::<String>().cloned().or(i.payload().downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()));
+    }));
+    let only: Option<u64> = std::env::var("PROBE_ONLY").ok().map(|s| s.parse().unwrap());
+    for case in 0..n {
+        if only.is_some_and(|o| o != case) { continue; }
+        let mut r = R((seed << 32) ^ (case.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1);
+        for _ in 0..4 { r.n(); }
+        let (plan, kinds, store, name) = &runs[r.b(runs.len())];
+        let (mut plan, mut kinds, mut store) = (plan.clone(), kinds.clone(), store.clone());
+        let mode = r.b(12);
+        let at = r.b(kinds.len());
+        let mut label = format!("mode={mode} run={name} at={at} {}", what(&kinds[at]));
+        let mut made = false;
+        for _ in 0..40 {
+            match mode {
+                0 => { if kinds.len() > 2 { kinds.remove(at); made = true; } }
+                1 => { let k = kinds[at].clone(); kinds.insert(at, k); made = true; }
+                2 => { let j = r.b(kinds.len()); kinds.swap(at, j); made = at != j; }
+                3 => { // an entry of another run
+                    let o = &runs[r.b(runs.len())];
+                    let j = r.b(o.1.len());
+                    kinds[at] = o.1[j].clone();
+                    for (d, b) in &o.2 .0 { store.0.insert(*d, b.clone()); }
+                    label += &format!(" <- {} {}", o.3, what(&kinds[at]));
+                    made = true;
+                }
+                4 => { // plan
+                    let mut p = plan.encode();
+                    edit(&mut r, &mut p);
+                    if let Ok(q) = LoopPlan::decode(&p) {
+                        let d = sha(&q.encode());
+                        if let EntryKind::Open { plan: pd, .. } = &mut kinds[0] { if *pd != d { *pd = d; made = true; plan = q; } }
+                    }
+                }
+                5..=7 => { // a stored blob, put again under its own digest
+                    let e = LoopEntryBody { prev: Digest32::ZERO, seq: 0, kind: kinds[at].clone() }.encode();
+                    let ds = digests(&e, &store);
+                    if ds.is_empty() { break; }
+                    let (o, d) = ds[r.b(ds.len())];
+                    let mut b = store.0[&d].clone();
+                    if mode == 7 { let ks: Vec<_> = store.0.keys().copied().collect(); let mut ks = ks; ks.sort(); b = store.0[&ks[r.b(ks.len())]].clone(); }
+                    else { edit(&mut r, &mut b); }
+                    let nd = store.put(&b).unwrap();
+                    if nd == d { continue; }
+                    if mode == 6 { // everywhere
+                        for k in kinds.iter_mut() {
+                            let mut e = LoopEntryBody { prev: Digest32::ZERO, seq: 0, kind: k.clone() }.encode();
+                            for i in 0..=e.len().saturating_sub(32) { if i + 32 <= e.len() && e[i..i + 32] == d.0 { e[i..i + 32].copy_from_slice(&nd.0); } }
+                            if let Ok(x) = LoopEntryBody::decode(&e, 0) { *k = x.kind; }
+                        }
+                        made = true;
+                    } else {
+                        let mut e = e;
+                        e[o..o + 32].copy_from_slice(&nd.0);
+                        if let Ok(x) = LoopEntryBody::decode(&e, 0) { kinds[at] = x.kind; made = true; }
+                    }
+                }
+                _ => {
+                    let mut e = LoopEntryBody { prev: Digest32::ZERO, seq: 0, kind: kinds[at].clone() }.encode();
+                    let from = 40.min(e.len());
+                    let mut tail = e.split_off(from);
+                    edit(&mut r, &mut tail);
+                    e.extend(tail);
+                    if let Ok(x) = LoopEntryBody::decode(&e, 0) {
+                        if x.kind != kinds[at] { kinds[at] = x.kind; made = true; }
+                    }
+                }
+            }
+            if made { break; }
+        }
+        if !made { c[0] += 1; continue; }
+        std::fs::write(&last, format!("{case} {label} now={:.600?}", kinds.get(at))).unwrap();
+        let (bytes, head) = rechain(&kinds);
+        let log = match catch_unwind(|| LoopLog::decode_verified(&bytes, head)) {
+            Ok(Ok(l)) => l,
+            Ok(Err(_)) => { c[1] += 1; continue; }
+            Err(_) => { let w = LAST.with(|l| l.borrow().clone()); seen.entry(format!("PANIC decode {w}")).or_insert((0, format!("{case} {label}"))).0 += 1; continue; }
+        };
+        c[2] += 1;
+        let mut out = [false; 3];
+        for (i, tag) in ["replay", "facts", "graph"].iter().enumerate() {
+            let t = Instant::now();
+            let mut st = store.clone();
+            let res = catch_unwind(AssertUnwindSafe(|| match i {
+                0 => replay_loop(&plan, &log, &mut st).map(|_| ()),
+                1 => sitrep::facts(&log, &plan, &st).map(|f| { let _ = f.encode(); let _ = sitrep::render(&f, 20_000); }),
+                _ => graph::build(&log, &plan, &st).map(|_| ()),
+            }));
+            let el = t.elapsed().as_millis();
+            if el > 2_000 { seen.entry(format!("SLOW {tag}")).or_insert((0, format!("{case} {el}ms {label}"))).0 += 1; }
+            match res {
+                Ok(Ok(())) => out[i] = true,
+                Ok(Err(_)) => {}
+                Err(_) => { let w = LAST.with(|l| l.borrow().clone()); seen.entry(format!("PANIC {tag} {w}")).or_insert((0, format!("{case} {label}"))).0 += 1; }
+            }
+        }
+        if out[0] { c[3] += 1; }
+        if out[1] { c[4] += 1; }
+        if out[0] { seen.entry(format!("ACCEPTED facts={} mode={} {}", out[1], mode.min(8), what(&kinds[at.min(kinds.len()-1)]))).or_insert((0, format!("{case} {label}"))).0 += 1; }
+        if !out[0] && out[1] { seen.entry(format!("FACTS-ONLY mode={} {}", mode.clamp(4, 8), what(&kinds[at.min(kinds.len()-1)]))).or_insert((0, format!("{case} {label}"))).0 += 1; }
+    }
+    println!("no_edit={} refused_by_decoder={} reached={} replay_ok={} facts_ok={}", c[0], c[1], c[2], c[3], c[4]);
+    for (k, v) in seen { println!("{:6} {k}   first: {}", v.0, v.1); }
+}
+thread_local!(static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) });
