@@ -159,6 +159,12 @@ fn coordinated(run: &Path, head: Digest32, agents: &[AgentStatus]) -> Result<(),
     }
     let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, t)| (*a, t)).collect();
     let again = replay_coordinator(&log, &policy, &store, &chains).map_err(|e| e.to_string())?;
+    if !again.closed {
+        return Err(at(
+            "the coordinator's record stops before its close",
+            format!("entries={}", again.entries),
+        ));
+    }
     if again.head != head {
         return Err(at(
             "the coordinator made another chain",

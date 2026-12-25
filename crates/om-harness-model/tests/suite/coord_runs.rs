@@ -1184,6 +1184,13 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
         )
         .unwrap();
         c.pump(&mut side).unwrap();
+        // Beside the live coordinator recovery is refused, nothing changed.
+        let journal = out.join("coord/coord.log");
+        let before = std::fs::read(&journal).unwrap();
+        let o = om_loop_args(&["dispatch", "recover-coord", out.to_str().unwrap()]);
+        assert!(!o.status.success());
+        assert!(shown(&o).contains("live coordinator"), "{}", shown(&o));
+        assert_eq!(std::fs::read(&journal).unwrap(), before);
         // The process dies here: the chain is never closed.
     }
     let down = spool.join("a/down");

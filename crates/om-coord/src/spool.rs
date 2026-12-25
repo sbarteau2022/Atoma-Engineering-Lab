@@ -88,7 +88,8 @@ fn name(agent: &[u8]) -> String {
     String::from_utf8_lossy(agent).into_owned()
 }
 
-fn valid_agent(agent: &[u8]) -> bool {
+/// The one rule for an agent's name, which is a folder's name too.
+pub(crate) fn valid_agent(agent: &[u8]) -> bool {
     !agent.is_empty()
         && agent.len() <= 64
         && agent

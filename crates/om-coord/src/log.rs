@@ -28,9 +28,20 @@
 //! coordinator acts on it. So the file on disk is always the chain up to the
 //! last entry whose effect may have begun, and nothing the coordinator did
 //! lives only in memory. A process that dies mid-append leaves at most one
-//! torn frame at the end: [`read_journal`] drops it (and says so), and
-//! refuses every other fault as [`CoordLog::decode_verified`] does. A closed
-//! journal is a log file this module's readers accept as it is.
+//! torn frame at the end: [`Journal::recover`] keeps its bytes in a file
+//! beside the journal, cuts it off and says so. A closed journal is a log
+//! file this module's readers accept as it is.
+//!
+//! A torn end is only what one interrupted append leaves: the start of one
+//! frame, a last frame of its stated length whose digest is wrong, or zeros
+//! where one frame would be (a power loss can keep a file's new length and
+//! lose its bytes). It is refused as damage, and nothing is written, when
+//! the length is one no entry can have, when a whole frame lies further on,
+//! or when the rest is a whole frame but for its length (finding COO-1).
+//!
+//! The writer holds an exclusive lock on the open file until it is dropped or
+//! its process dies, and [`Journal::recover`] takes it before it reads
+//! (finding COO-2). [`CoordLog::read_so_far`] needs no lock: it only reads.
 //!
 //! # What a verified log holds
 //!
@@ -50,8 +61,9 @@ use om_harness::ir::harness_loop::bus::{
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// First bytes of a coordinator log file.
@@ -333,6 +345,12 @@ impl Order {
     }
 }
 
+fn header_bytes() -> Vec<u8> {
+    let mut out = COORD_LOG_MAGIC.to_vec();
+    out.extend_from_slice(&COORD_LOG_VERSION.to_le_bytes());
+    out
+}
+
 fn frame_bytes(body: &[u8], digest: &Digest32) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 36);
     out.extend_from_slice(&(body.len() as u32).to_le_bytes());
@@ -393,9 +411,7 @@ impl CoordLog {
     /// The log file bytes. Every body was encoded when it was minted, so
     /// this cannot fail.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(COORD_LOG_MAGIC);
-        out.extend_from_slice(&COORD_LOG_VERSION.to_le_bytes());
+        let mut out = header_bytes();
         for e in &self.entries {
             let body = e.body.encode().expect("a minted or verified body encodes");
             out.extend_from_slice(&frame_bytes(&body, &e.digest));
@@ -424,9 +440,8 @@ impl CoordLog {
 
     /// The entries of `bytes`, every check of [`CoordLog::decode_verified`]
     /// but the head's, and the length of the whole frames read. With
-    /// `torn_tail`, a last frame that is cut short or whose digest is not
-    /// its bytes' ends the log there instead of refusing it (a write the
-    /// process did not finish); a fault before the last frame is refused.
+    /// `torn_tail`, an end that one interrupted append can leave (module
+    /// text) ends the log there; every other fault is refused.
     fn parse(bytes: &[u8], torn_tail: bool) -> Result<(CoordLog, usize), OmError> {
         let header = COORD_LOG_MAGIC.len() + 2;
         if bytes.len() < header || &bytes[..COORD_LOG_MAGIC.len()] != COORD_LOG_MAGIC {
@@ -485,9 +500,13 @@ impl CoordLog {
             })();
             let (body_at, len, body_bytes, digest) = match frame {
                 Ok(f) => f,
-                // Only a fault that reaches the end of the input is a torn
-                // write: a whole frame after it means the fault is earlier.
-                Err(_) if torn_tail && CoordLog::last_frame_from(bytes, pos) => break,
+                Err(_) if torn_tail && torn_end(&bytes[pos..]) => break,
+                Err(e) if torn_tail => {
+                    return Err(refuse(
+                        "the log is damaged, not cut short by an unfinished write",
+                        format!("entry={index}, offset={pos}, cause=\"{e}\""),
+                    ))
+                }
                 Err(e) => return Err(e),
             };
             if !body_bytes.starts_with(COORD_ENTRY_MAGIC) {
@@ -516,21 +535,8 @@ impl CoordLog {
         Ok((log, pos))
     }
 
-    /// True when the frame at `pos` is the last thing in `bytes`: its
-    /// length field is cut short, or its stated end reaches or passes the
-    /// end of the input.
-    fn last_frame_from(bytes: &[u8], pos: usize) -> bool {
-        match bytes.get(pos..pos + 4) {
-            None => true,
-            Some(l) => {
-                let len = u32::from_le_bytes([l[0], l[1], l[2], l[3]]) as usize;
-                len > MAX_COORD_ENTRY_BYTES || pos + 4 + len + 32 >= bytes.len()
-            }
-        }
-    }
-
-    /// Writes the log to a new file and returns its head. Refuses if `path`
-    /// exists.
+    /// Writes the log to a new file, synced with its folder, and returns its
+    /// head. Refuses if `path` exists.
     pub fn write_new(&self, path: &Path) -> Result<Digest32, OmError> {
         let io = |what: &str, e: std::io::Error| {
             refuse(what, format!("path={}, error=\"{e}\"", path.display()))
@@ -543,12 +549,13 @@ impl CoordLog {
         file.write_all(&self.encode())
             .and_then(|()| file.sync_all())
             .map_err(|e| io("cannot write the coordinator log file", e))?;
+        sync_dir(path)?;
         Ok(self.head())
     }
 
     /// The whole entries of a log its coordinator may still be writing, each
     /// checked as [`CoordLog::decode_verified`] checks it; an entry that is
-    /// not finished yet is left out. No head is asked for: what was cut off
+    /// not finished yet is left out, and damage is refused. No head is asked for: what was cut off
     /// the end is not seen here. The file is only read.
     pub fn read_so_far(path: &Path) -> Result<CoordLog, OmError> {
         let bytes = fs::read(path).map_err(|e| {
@@ -557,7 +564,7 @@ impl CoordLog {
                 format!("path={}, error=\"{e}\"", path.display()),
             )
         })?;
-        if bytes.len() < COORD_LOG_MAGIC.len() + 2 {
+        if header_bytes().starts_with(&bytes) {
             return Ok(CoordLog::default());
         }
         CoordLog::parse(&bytes, true).map(|(log, _)| log)
@@ -575,16 +582,58 @@ impl CoordLog {
     }
 }
 
-/// What [`read_journal`] found.
+/// The most bytes one append writes.
+const MAX_FRAME_BYTES: usize = 4 + MAX_COORD_ENTRY_BYTES + 32;
+
+/// Whether `rest`, the bytes from the first frame that does not verify to
+/// the end of the file, is what one interrupted append can leave (module
+/// text).
+fn torn_end(rest: &[u8]) -> bool {
+    let Some(len) = stated_len(rest) else {
+        return true;
+    };
+    // Zeros hold no entry that a cut could lose.
+    if rest.len() <= MAX_FRAME_BYTES && rest.iter().all(|b| *b == 0) {
+        return true;
+    }
+    if len > MAX_COORD_ENTRY_BYTES || 4 + len + 32 < rest.len() {
+        return false;
+    }
+    let whole_but_its_length = rest[4..]
+        .split_last_chunk::<32>()
+        .is_some_and(|(body, digest)| sha256(body).0 == *digest);
+    !whole_but_its_length && !(1..rest.len()).any(|at| starts_whole_frame(&rest[at..]))
+}
+
+fn stated_len(frame: &[u8]) -> Option<usize> {
+    let len = frame.first_chunk::<4>()?;
+    Some(u32::from_le_bytes(*len) as usize)
+}
+
+fn starts_whole_frame(bytes: &[u8]) -> bool {
+    let Some(len) = stated_len(bytes).filter(|len| *len <= MAX_COORD_ENTRY_BYTES) else {
+        return false;
+    };
+    // The magic first: it spares a digest at nearly every offset.
+    bytes[4..].starts_with(COORD_ENTRY_MAGIC)
+        && bytes
+            .get(4..4 + len + 32)
+            .and_then(|b| b.split_last_chunk::<32>())
+            .is_some_and(|(body, digest)| sha256(body).0 == *digest)
+}
+
+/// What [`Journal::recover`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JournalRead {
     /// The whole entries on disk, every check of a log file passed.
     pub log: CoordLog,
-    /// The bytes of a torn last frame that were dropped, if any; the file
-    /// was cut back to the last whole frame.
+    /// The bytes of a torn end, if any; the file was cut back to the last
+    /// whole frame. With `no_header`, the bytes of the header that were there.
     pub torn_bytes: usize,
+    /// The new file beside the journal that holds the bytes cut off it.
+    pub torn_kept: Option<PathBuf>,
     /// True when the file held no whole header (the process died while
-    /// creating it); it was removed.
+    /// creating it); the header was completed and the journal begins again.
     pub no_header: bool,
 }
 
@@ -595,6 +644,9 @@ pub struct Journal {
     path: PathBuf,
     file: File,
     written: usize,
+    /// An append failed: how much of its frame is in the file is not known,
+    /// so nothing may follow it.
+    failed: bool,
     /// Test seam: the number of appends to do before the next one fails as
     /// a dead process's would (nothing of it reaches the file).
     #[cfg(test)]
@@ -613,48 +665,109 @@ fn sync_dir(path: &Path) -> Result<(), OmError> {
 }
 
 impl Journal {
-    /// Creates the journal at `path` (refused if it exists), writes and
-    /// syncs the header and syncs the directory.
+    /// Creates the journal at `path` (refused if it exists), locks it, writes
+    /// and syncs the header and syncs the directory.
     pub fn create(path: &Path) -> Result<Journal, OmError> {
-        let io = |what: &str, e: std::io::Error| {
-            refuse(what, format!("path={}, error=\"{e}\"", path.display()))
+        let mut options = OpenOptions::new();
+        options.create_new(true);
+        let mut journal = Journal::hold(path, &mut options, "cannot create")?;
+        journal.begin(0)?;
+        Ok(journal)
+    }
+
+    /// Takes over a journal whose process may have died writing it: locks it
+    /// (refused at once beside a live writer), reads the whole entries,
+    /// verified as a log file is, and keeps and cuts off a torn end (module
+    /// text). A journal with no whole header is begun again. Every other
+    /// fault is refused with nothing written. The file that was locked and
+    /// read is the one the returned journal appends to.
+    pub fn recover(path: &Path) -> Result<(Journal, JournalRead), OmError> {
+        let mut journal = Journal::hold(path, &mut OpenOptions::new(), "cannot open")?;
+        let mut bytes = Vec::new();
+        journal.file.read_to_end(&mut bytes).map_err(|e| {
+            refuse(
+                "cannot read the coordinator journal",
+                format!("path={}, error=\"{e}\"", path.display()),
+            )
+        })?;
+        let header = header_bytes();
+        if bytes.len() < header.len() && header.starts_with(&bytes) {
+            journal.begin(bytes.len())?;
+            let read = JournalRead {
+                log: CoordLog::default(),
+                torn_bytes: bytes.len(),
+                torn_kept: None,
+                no_header: true,
+            };
+            return Ok((journal, read));
+        }
+        let (log, good) = CoordLog::parse(&bytes, true)?;
+        let torn = &bytes[good..];
+        let mut torn_kept = None;
+        if !torn.is_empty() {
+            torn_kept = Some(keep_torn(path, torn)?);
+            journal
+                .file
+                .set_len(good as u64)
+                .and_then(|()| journal.file.sync_all())
+                .map_err(|e| {
+                    refuse(
+                        "cannot cut a torn frame off the coordinator journal",
+                        format!("path={}, error=\"{e}\"", path.display()),
+                    )
+                })?;
+        }
+        journal.written = log.len();
+        let read = JournalRead {
+            log,
+            torn_bytes: torn.len(),
+            torn_kept,
+            no_header: false,
         };
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|e| io("cannot create the coordinator journal", e))?;
-        let mut header = COORD_LOG_MAGIC.to_vec();
-        header.extend_from_slice(&COORD_LOG_VERSION.to_le_bytes());
-        file.write_all(&header)
-            .and_then(|()| file.sync_all())
-            .map_err(|e| io("cannot write the coordinator journal's header", e))?;
-        sync_dir(path)?;
+        Ok((journal, read))
+    }
+
+    /// Opens the file to read and append, and locks it.
+    fn hold(path: &Path, options: &mut OpenOptions, what: &str) -> Result<Journal, OmError> {
+        let file = options.read(true).append(true).open(path).map_err(|e| {
+            refuse(
+                &format!("{what} the coordinator journal"),
+                format!("path={}, error=\"{e}\"", path.display()),
+            )
+        })?;
+        file.try_lock().map_err(|e| match e {
+            TryLockError::WouldBlock => refuse(
+                "the coordinator journal is held by a live coordinator",
+                format!("path={}", path.display()),
+            ),
+            TryLockError::Error(e) => refuse(
+                "cannot lock the coordinator journal",
+                format!("path={}, error=\"{e}\"", path.display()),
+            ),
+        })?;
         Ok(Journal {
             path: path.to_path_buf(),
             file,
             written: 0,
+            failed: false,
             #[cfg(test)]
             fail_after: None,
         })
     }
 
-    /// Opens a journal [`read_journal`] has read, to append after its
-    /// `entries` whole entries.
-    pub fn reopen(path: &Path, entries: usize) -> Result<Journal, OmError> {
-        let file = OpenOptions::new().append(true).open(path).map_err(|e| {
-            refuse(
-                "cannot open the coordinator journal to append",
-                format!("path={}, error=\"{e}\"", path.display()),
-            )
-        })?;
-        Ok(Journal {
-            path: path.to_path_buf(),
-            file,
-            written: entries,
-            #[cfg(test)]
-            fail_after: None,
-        })
+    /// Writes the header past its first `there` bytes, and syncs the file and
+    /// its folder.
+    fn begin(&mut self, there: usize) -> Result<(), OmError> {
+        self.file
+            .write_all(&header_bytes()[there..])
+            .and_then(|()| self.file.sync_all())
+            .map_err(|e| {
+                refuse(
+                    "cannot write the coordinator journal's header",
+                    format!("path={}, error=\"{e}\"", self.path.display()),
+                )
+            })?;
+        sync_dir(&self.path)
     }
 
     pub fn path(&self) -> &Path {
@@ -668,9 +781,16 @@ impl Journal {
 
     /// Appends and syncs every entry of `log` past the ones written. The
     /// entries before must be the ones written (the caller's chain is the
-    /// journal's).
+    /// journal's). After an append that failed, every further one is refused.
     pub fn append(&mut self, log: &CoordLog) -> Result<(), OmError> {
+        if self.failed {
+            return Err(refuse(
+                "an append to the coordinator journal failed before: it takes no more",
+                format!("path={}, entries={}", self.path.display(), self.written),
+            ));
+        }
         for e in &log.entries()[self.written.min(log.len())..] {
+            self.failed = true;
             #[cfg(test)]
             if let Some(left) = &self.fail_after {
                 if left.get() == 0 {
@@ -696,64 +816,59 @@ impl Journal {
                     )
                 })?;
             self.written += 1;
+            self.failed = false;
         }
         Ok(())
     }
 }
 
-/// Reads a journal a process may have died writing: the whole entries,
-/// verified as a log file is, with a torn last frame dropped and the file
-/// cut back to the last whole frame (synced). A file with no whole header
-/// is removed and read as no entry. Every other fault is refused, naming
-/// the entry or offset.
-pub fn read_journal(path: &Path) -> Result<JournalRead, OmError> {
-    let bytes = fs::read(path).map_err(|e| {
-        refuse(
-            "cannot read the coordinator journal",
-            format!("path={}, error=\"{e}\"", path.display()),
-        )
-    })?;
-    let header = COORD_LOG_MAGIC.len() + 2;
-    if bytes.len() < header {
-        let mut whole = COORD_LOG_MAGIC.to_vec();
-        whole.extend_from_slice(&COORD_LOG_VERSION.to_le_bytes());
-        if !whole.starts_with(&bytes) {
-            return Err(refuse(
-                "the input is not a coordinator log",
-                format!("path={}, offset=0, len={}", path.display(), bytes.len()),
-            ));
-        }
-        fs::remove_file(path).map_err(|e| {
-            refuse(
-                "cannot remove a coordinator journal with no whole header",
-                format!("path={}, error=\"{e}\"", path.display()),
-            )
-        })?;
-        sync_dir(path)?;
-        return Ok(JournalRead {
-            log: CoordLog::default(),
-            torn_bytes: bytes.len(),
-            no_header: true,
-        });
+impl Drop for Journal {
+    /// Closing the file is not enough: a child process being started in
+    /// another thread shares it, and its lock, until it runs its program.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
-    let (log, good) = CoordLog::parse(&bytes, true)?;
-    let torn_bytes = bytes.len() - good;
-    if torn_bytes > 0 {
+}
+
+/// Writes the bytes about to be cut off the journal to a new file beside it,
+/// synced with its folder, and returns its path.
+fn keep_torn(journal: &Path, torn: &[u8]) -> Result<PathBuf, OmError> {
+    let mut n = 1u32;
+    loop {
+        let mut name = journal.as_os_str().to_owned();
+        name.push(format!(".torn-{n}"));
+        let path = PathBuf::from(name);
         let io = |e: std::io::Error| {
             refuse(
-                "cannot cut a torn frame off the coordinator journal",
+                "cannot keep the torn end of the coordinator journal",
                 format!("path={}, error=\"{e}\"", path.display()),
             )
         };
-        let f = OpenOptions::new().write(true).open(path).map_err(io)?;
-        f.set_len(good as u64).map_err(io)?;
-        f.sync_all().map_err(io)?;
+        let opened = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path);
+        let mut file = match opened {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && n < u32::MAX => {
+                n += 1;
+                continue;
+            }
+            opened => opened.map_err(io)?,
+        };
+        file.write_all(torn)
+            .and_then(|()| file.sync_all())
+            .map_err(io)?;
+        sync_dir(&path)?;
+        return Ok(path);
     }
-    Ok(JournalRead {
-        log,
-        torn_bytes,
-        no_header: false,
-    })
+}
+
+/// [`Journal::recover`] for a caller that only wants what was found: the
+/// journal is let go again. Refused beside a live writer; a reader of a live
+/// journal uses [`CoordLog::read_so_far`].
+pub fn read_journal(path: &Path) -> Result<JournalRead, OmError> {
+    Journal::recover(path).map(|(_, read)| read)
 }
 
 #[cfg(test)]
@@ -1014,9 +1129,12 @@ mod tests {
             log.mint(e.body().kind.clone()).unwrap();
             j.append(&log).unwrap();
             // On disk after each append: exactly the entries so far.
-            let r = read_journal(&path).unwrap();
-            assert_eq!((r.log.len(), r.torn_bytes, r.no_header), (i + 1, 0, false));
+            assert_eq!(CoordLog::read_so_far(&path).unwrap().len(), i + 1);
         }
+        drop(j);
+        let r = read_journal(&path).unwrap();
+        assert_eq!((r.log.len(), r.torn_bytes, r.no_header), (7, 0, false));
+        assert_eq!(r.torn_kept, None);
         // A closed journal is a log file.
         assert_eq!(CoordLog::read_verified(&path, full.head()).unwrap(), full);
         let bytes = fs::read(&path).unwrap();
@@ -1054,19 +1172,219 @@ mod tests {
         // A header cut short: the process died creating the file.
         fs::write(&path, &bytes[..5]).unwrap();
         let r = read_journal(&path).unwrap();
-        assert!(r.no_header && r.log.is_empty() && !path.exists());
+        assert!(r.no_header && r.log.is_empty());
+        assert_eq!(fs::read(&path).unwrap(), header_bytes());
         // Bytes that are not a header at all are refused.
         fs::write(&path, b"nope").unwrap();
         assert!(read_journal(&path).is_err());
         // Reopened after a torn tail, appending goes on from the last whole
         // entry.
         fs::write(&path, &bytes[..bytes.len() - 3]).unwrap();
-        let r = read_journal(&path).unwrap();
-        let mut j = Journal::reopen(&path, r.log.len()).unwrap();
+        let (mut j, r) = Journal::recover(&path).unwrap();
         let mut log = r.log;
         log.mint(full.entries()[6].body().kind.clone()).unwrap();
         j.append(&log).unwrap();
         assert_eq!(CoordLog::read_verified(&path, full.head()).unwrap(), full);
         fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An empty folder of its own, and the path of a journal in it.
+    fn place(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("om-coord-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("coord.log");
+        (dir, path)
+    }
+
+    /// Where each frame of a whole log begins, and where the last one ends.
+    fn frame_starts(bytes: &[u8]) -> Vec<usize> {
+        let mut starts = vec![header_bytes().len()];
+        while *starts.last().unwrap() < bytes.len() {
+            let at = *starts.last().unwrap();
+            starts.push(at + 4 + stated_len(&bytes[at..]).unwrap() + 32);
+        }
+        starts
+    }
+
+    /// Both doors refuse the file at `path`, and no byte and no file changes.
+    fn refused_untouched(path: &Path, bytes: &[u8], what: &str) {
+        fs::write(path, bytes).unwrap();
+        assert!(read_journal(path).is_err(), "{what}");
+        assert!(CoordLog::read_so_far(path).is_err(), "{what}");
+        assert_eq!(fs::read(path).unwrap(), bytes, "{what}");
+        assert_eq!(
+            fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1,
+            "{what}"
+        );
+    }
+
+    #[test]
+    fn a_damaged_length_is_refused_and_nothing_is_cut() {
+        let (dir, path) = place("length");
+        let log = sample();
+        let bytes = log.encode();
+        let starts = frame_starts(&bytes);
+        assert_eq!(starts.len(), log.len() + 1);
+        let mut edits = 0;
+        // The last whole frame too: whole but for its length.
+        for (i, at) in starts[..log.len()].iter().enumerate() {
+            for b in 0..4 {
+                for x in [1u8, 0x10, 0x80] {
+                    let mut bad = bytes.clone();
+                    bad[at + b] ^= x;
+                    refused_untouched(&path, &bad, &format!("frame={i}, byte={b}, xor={x}"));
+                    edits += 1;
+                }
+            }
+        }
+        assert_eq!(edits, 12 * log.len());
+        // A length no entry can have, with nothing whole after it.
+        let mut bad = bytes[..starts[6]].to_vec();
+        bad.extend_from_slice(&(MAX_COORD_ENTRY_BYTES as u32 + 1).to_le_bytes());
+        refused_untouched(&path, &bad, "too long");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_journal_cut_at_any_byte_recovers_and_keeps_what_was_cut() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path) = place("cuts");
+        let log = sample();
+        let bytes = log.encode();
+        let starts = frame_starts(&bytes);
+        let mut kept = 0;
+        for cut in 0..=bytes.len() {
+            fs::write(&path, &bytes[..cut]).unwrap();
+            let r = read_journal(&path).unwrap();
+            let whole = starts.iter().filter(|s| **s <= cut).count().max(1) - 1;
+            assert_eq!(r.log.entries(), &log.entries()[..whole], "cut={cut}");
+            let end = starts[whole];
+            assert_eq!(fs::read(&path).unwrap(), &bytes[..end], "cut={cut}");
+            if cut > end {
+                // Each in a file of its own: none is written over.
+                kept += 1;
+                let at = r.torn_kept.unwrap();
+                assert_eq!(at, dir.join(format!("coord.log.torn-{kept}")));
+                assert_eq!(fs::read(&at).unwrap(), &bytes[end..cut]);
+                let mode = fs::metadata(&at).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600);
+            } else {
+                assert_eq!(r.torn_kept, None);
+            }
+        }
+        assert_eq!(kept, bytes.len() - starts[0] - log.len());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn zeros_of_at_most_one_append_are_a_torn_end() {
+        let (dir, path) = place("zeros");
+        let log = sample();
+        let bytes = log.encode();
+        for n in [1, 4, 36, 37, 500, MAX_FRAME_BYTES] {
+            fs::write(&path, [&bytes[..], &vec![0; n]].concat()).unwrap();
+            assert_eq!(CoordLog::read_so_far(&path).unwrap(), log);
+            let r = read_journal(&path).unwrap();
+            assert_eq!((r.log.len(), r.torn_bytes), (log.len(), n));
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            fs::remove_file(r.torn_kept.unwrap()).unwrap();
+        }
+        let more = [&bytes[..], &vec![0; MAX_FRAME_BYTES + 1]].concat();
+        refused_untouched(&path, &more, "more zeros than one append writes");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_live_journal_is_held_and_a_header_is_completed_on_the_same_file() {
+        let (dir, path) = place("held");
+        let log = sample();
+        fs::write(&path, &header_bytes()[..5]).unwrap();
+        let (mut j, r) = Journal::recover(&path).unwrap();
+        assert!(r.no_header);
+        j.append(&log).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(bytes, log.encode());
+        let e = Journal::recover(&path).unwrap_err().to_string();
+        assert!(
+            e.contains("live coordinator") && e.contains("coord.log"),
+            "{e}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(CoordLog::read_so_far(&path).unwrap(), log);
+        drop(j);
+        assert_eq!(Journal::recover(&path).unwrap().1.log, log);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    const HOLD: &str = "OM_COORD_TEST_HOLD_JOURNAL";
+
+    /// Not a check of its own: the other process of the test below, which
+    /// runs it with the journal's path. It holds the journal, a frame half
+    /// written, until it is killed or its parent is gone.
+    #[test]
+    fn hold_a_journal_for_another_process() {
+        let Some(path) = std::env::var_os(HOLD) else {
+            return;
+        };
+        let mut j = Journal::create(Path::new(&path)).unwrap();
+        j.append(&sample()).unwrap();
+        j.file.write_all(&[9, 0, 0, 0, 1, 2]).unwrap();
+        println!("\nheld");
+        let _ = std::io::stdin().read(&mut [0]);
+    }
+
+    #[test]
+    fn a_journal_held_by_another_process_is_refused_until_that_process_is_killed() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        let (dir, path) = place("two");
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("log::tests::hold_a_journal_for_another_process")
+            .env(HOLD, &path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(lines.any(|l| l.unwrap() == "held"));
+        let bytes = fs::read(&path).unwrap();
+        let e = Journal::recover(&path).unwrap_err().to_string();
+        assert!(e.contains("live coordinator"), "{e}");
+        assert!(Journal::create(&path).is_err());
+        assert_eq!(CoordLog::read_so_far(&path).unwrap(), sample());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        // SIGKILL: nothing of the child's own runs after it.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let (_, r) = Journal::recover(&path).unwrap();
+        assert_eq!((r.log, r.torn_bytes), (sample(), 6));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_append_closes_the_journal_for_good() {
+        let (dir, path) = place("failed");
+        let full = sample();
+        let mut log = CoordLog::default();
+        let mut j = Journal::create(&path).unwrap();
+        log.mint(full.entries()[0].body().kind.clone()).unwrap();
+        j.append(&log).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        log.mint(full.entries()[1].body().kind.clone()).unwrap();
+        // A file open only to read takes no write.
+        let good = std::mem::replace(&mut j.file, File::open(&path).unwrap());
+        let e = j.append(&log).unwrap_err().to_string();
+        assert!(e.contains("cannot append"), "{e}");
+        // The file could be written again; the journal does not.
+        j.file = good;
+        for _ in 0..2 {
+            let e = j.append(&log).unwrap_err().to_string();
+            assert!(e.contains("takes no more"), "{e}");
+        }
+        assert_eq!((fs::read(&path).unwrap(), j.written()), (bytes, 1));
+        fs::remove_dir_all(dir).unwrap();
     }
 }
