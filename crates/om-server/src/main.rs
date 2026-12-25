@@ -232,9 +232,9 @@ const USAGE: &str =
                   sequence). For long prompts start at 64: on recorded
                   agent sessions with 2 to 8 GB for pages and states, 1
                   left too few pages for the longest prompt and 64 was
-                  best or near it in 9 of 11 cases. --engine mlx needs it with --prefix dag and
-                  refuses it otherwise; the reference engine uses it for any
-                  reuse.
+                  best or at most 16% worse in 9 of 11 cases. --engine
+                  mlx needs it with --prefix dag and refuses it
+                  otherwise; the reference engine uses it for any reuse.
   --restore-points DIR
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot

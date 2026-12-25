@@ -127,7 +127,7 @@ Two faults older than this packet, found by it and fixed:
 The files are counted by their length; a disk gives whole blocks. The next measurement of free space corrects for it.
 
 PACKET MEM-4, FIRST HALF: WHICH STATES TO KEEP (PREREG-MEM-4.txt; om-reuse mem4; mem4-states.txt; corpus c1, 24 sessions, 349
-prompts of 12,688 tokens on average; counted, no model run)
+prompts of 12,690 tokens on average; counted, no model run)
                           dev, 10 sessions                       held, 14 sessions
   a state at every page   1,596,288 tokens reused, 494 states    1,882,624 tokens reused, 548 states
   lost with K =           2       3       8                      2       3       8
@@ -161,6 +161,22 @@ G2  HOLDS.  G3  WRONG.
 H1  WRONG.  The guess for a stride the server chooses alone resumes 51 % and 77 % of the best plain stride at 4 and 8 GB. Not built.
 H2  HOLDS.
 I1  WRONG, by 1.7 points in one case of four.  I2  HOLDS.
+E1  WRONG (the last two alone lose 0.00 % on both splits).  E2 HOLDS.  E3 has nothing left to reduce.  E4 is in mem4-states.txt.
+F1 (equal tokens) was not run: the rule went before it was due.
+H1 also gave 49,075 against 1,009,153 at 2 GB: 4.9 %.
+WHAT WAS NOT SAID, found by the independent review. The two arms differed in one more thing. A plain stride also makes the scheduler keep a state at each
+prompt's exact end, off every page boundary (machine.rs, "unfull"), which D5 above found useful 0 of 325 times; the rule's arm switched it off (commit 6579efcb) and
+neither this file nor the prereg said so. The reviewer ran c3 sessions 25-48 with that state alone switched off (tokens resumed):
+  budget, pages for a state    plain stride    the same without that state    rule of few states
+  4 GB, 64                     2,002,944       2,711,552                      2,169,600
+  4 GB, 128                    2,334,720       3,866,624                      4,465,088
+  8 GB, 64                     5,718,016       7,651,328                      7,139,712
+  8 GB, 128                    1,892,352       7,241,728                      7,238,912
+So most of the rule's lead in these rows, and in the table above for all we know, is that state and not the choice of few; at 8 GB a plain stride without it is ahead of the rule.
+It takes the slots the useful states need. Dropping it is the next packet (MEM-6), with its own prediction. The "64" of the help text was measured with it on.
+The measuring programs had few tests of their own. Seven faults planted by hand (the last token not run, twice; tool texts left out of the head; the
+scheduler's hit count read in place of tokens not computed; the running states or their slots left out of the budget; a stall taken for the end): six
+fail a new test. The stall does not: a pool too small is refused by the scheduler before one can happen.
 DECIDED: the rule is dropped, by the line written before the last run. In the table above it is ahead everywhere, and it is dropped all the same:
 the line was mine to set and was set before the numbers. Coming back to it takes a new packet with another ground (for instance measured time on a
 device), not these numbers read again.
@@ -170,10 +186,13 @@ best), and no use in one (c1 held, 2 GB, where none is). The help text says so.
 Prediction C3 (ONE_MIND 3.5.6), "under 5 % lost against a state at every page", is WRONG for the scheduler: 10.0 % on dev.
 What it says for MEM-3: at one state for 64 pages, 71 % of a restore point's bytes are pages. Coded at 1.40 and 1.16 times it becomes 1.32 times smaller,
 under MEM-3's line of 1.35 if states are counted too.
+The pools are a budget cut in two, not the server's plan: `--max-running 4` with a context of 560 pages plans 2,240 pages, these runs have 87 to 8,301.
+Read "9 of 11" and "cannot hold the longest prompt" as of such a cut; "in 2, 4 and 8 GB" was read on c1 alone. Each round waits for all sessions before
+the next, which is hard on a policy that drops what was used longest ago.
 Not shown: branching workloads, another harness, another model's sizes of page and state, time.
 
 WHAT WAS DECIDED
-M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states and rebuild (MEM-4).
+M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states was measured and dropped (MEM-4), rebuilding across a restart not begun.
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
 tokens promising pages by need is not worth its risk by the stated line; at 32,768 it is asked again with its own line.
 

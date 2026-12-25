@@ -1,6 +1,9 @@
 G: the same bytes for every arm.
 Program: `om-reuse mem4-sched` of commit 8256fa74712c7b402f220ce0896a35442eae1b7e3ad6431f0de08b22ef5d2168, which still holds the rule of few states
 ("few"). It was taken out of the code after these runs, so on today's code only the rows "every" can be made again.
+CORRECTED after the review: that commit's program words its header lines otherwise and gives the rule at all 8 distances, so the blocks headed "N sessions in turn"
+were made by the working copy before it. Run again with the committed program (dev, 4 GB, 10 in turn, from 16): the same number in each of the 7 rows, and
+1,180,736 for the rule at 128, which the older program did not run.
 Tokens "resumed" are prompt tokens less prompt tokens computed; below zero means more was computed again after preemptions than was saved.
 Corpus c1 (evidence/mem/corpus-c1), its two splits.
 Command: om-reuse mem4-sched --corpus c1.txt --budget-gb N, all sessions in turn. The held split at 2 GB was run apart, 12 in turn and from

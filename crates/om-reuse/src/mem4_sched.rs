@@ -118,17 +118,22 @@ fn run(arm: &Arm, groups: &[&[&Session]]) -> Result<SchedStats, OmError> {
     Ok(core.stats())
 }
 
-/// One slot for every `each` pages, beside the two of each running sequence.
+/// What `budget` bytes hold with a state every `each` pages: one slot for
+/// each such run of pages, beside the two of each running sequence.
+fn arm(budget: u64, each: u64) -> Arm {
+    let running = u64::from(2 * RUNNING);
+    let left = budget.saturating_sub(running * STATE_BYTES);
+    let pages = left * each / (each * PAGE_BYTES + STATE_BYTES);
+    Arm {
+        stride: each as u32,
+        snapshots: (running + pages / each) as u32,
+        pages: pages as u32,
+    }
+}
+
 fn same_bytes(budget: u64, least: u64, prompt: usize, groups: &[&[&Session]]) {
     for each in STRIDES.into_iter().filter(|s| *s >= least) {
-        let running = u64::from(2 * RUNNING);
-        let left = budget.saturating_sub(running * STATE_BYTES);
-        let pages = left * each / (each * PAGE_BYTES + STATE_BYTES);
-        let arm = Arm {
-            stride: each as u32,
-            snapshots: (running + pages / each) as u32,
-            pages: pages as u32,
-        };
+        let arm = arm(budget, each);
         match run(&arm, groups) {
             Ok(s) => println!(
                 "  {budget} bytes, a state every {each} pages: pages {} slots {}: resumed {} preempted {}",
@@ -182,4 +187,77 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
         same_bytes(budget, least, prompt, &groups);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_ir::text::{Span, SpanKind};
+
+    #[test]
+    fn a_budget_is_spent_and_not_passed_and_holds_the_running_states() {
+        for each in STRIDES {
+            for budget in [2_000_000_000, 8_000_000_000] {
+                let a = arm(budget, each);
+                let bytes = |pages: u64, slots: u64| pages * PAGE_BYTES + slots * STATE_BYTES;
+                let (pages, slots) = (u64::from(a.pages), u64::from(a.snapshots));
+                assert_eq!(slots - pages / each, u64::from(2 * RUNNING));
+                assert!(bytes(pages, slots) <= budget);
+                assert!(bytes(pages + 1, slots + 1) > budget, "{each}: room left");
+            }
+        }
+    }
+
+    fn session(prompts: &[Vec<u32>]) -> Session {
+        let request = |ids: &Vec<u32>| crate::corpus::Request {
+            spans: vec![Span {
+                kind: SpanKind::UserTurn,
+                start: 0,
+                end: ids.len() as u32,
+            }],
+            ids: ids.clone(),
+            reply_len: 1,
+            reply_tool: false,
+            think_ms: 0,
+            calls: Vec::new(),
+        };
+        Session {
+            name: "s".into(),
+            split: Split::Dev,
+            run_head: String::new(),
+            requests: prompts.iter().map(request).collect(),
+        }
+    }
+
+    /// The second prompt repeats the first's 130 tokens: two pages are
+    /// resumed, and what the scheduler calls hits is not what is read.
+    #[test]
+    fn resumed_is_what_was_not_computed() {
+        let ids: Vec<u32> = (1..=130).collect();
+        let s = session(&[ids.clone(), ids]);
+        let a = Arm {
+            stride: 1,
+            snapshots: 12,
+            pages: 20,
+        };
+        let stats = run(&a, &[&[&s]]).unwrap();
+        assert_eq!(resumed(260, &stats), 128);
+        let twice = SchedStats {
+            prefill_tokens: 300,
+            prefix_hit_tokens: 90,
+            ..stats
+        };
+        assert_eq!(resumed(260, &twice), -40);
+    }
+
+    #[test]
+    fn a_pool_too_small_is_an_error_and_no_row() {
+        let s = session(&[(1..=130).collect()]);
+        let a = Arm {
+            stride: 1,
+            snapshots: 12,
+            pages: 2,
+        };
+        assert!(run(&a, &[&[&s]]).is_err());
+    }
 }

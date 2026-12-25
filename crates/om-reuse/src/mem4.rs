@@ -252,6 +252,33 @@ mod tests {
         assert_eq!(run(Arm::Doubling, 5, &line).0, 640 + 128);
     }
 
+    /// A prompt asked again whole still computes its last token, so a state at
+    /// its very end is of no use to it.
+    #[test]
+    fn the_last_token_always_runs() {
+        let a: Vec<u32> = (0..128).collect();
+        assert_eq!(run(Arm::Every, 0, &[&a, &a]).0, 64);
+        assert_eq!(store(None, More::Nothing, &[(&a, 0), (&a, 0)]).0, 64);
+    }
+
+    #[test]
+    fn the_head_is_system_and_tools_up_to_the_first_other_span() {
+        let of = |kinds: &[SpanKind]| -> Vec<Span> {
+            let at = |i: usize| i as u32 * 10;
+            let span = |(i, k): (usize, &SpanKind)| Span {
+                kind: *k,
+                start: at(i),
+                end: at(i + 1),
+            };
+            kinds.iter().enumerate().map(span).collect()
+        };
+        use SpanKind::{System, ToolSchema, UserTurn};
+        assert_eq!(head(&of(&[System, ToolSchema, UserTurn, System])), 20);
+        assert_eq!(head(&of(&[ToolSchema, System])), 20);
+        assert_eq!(head(&of(&[UserTurn, System])), 0);
+        assert_eq!(head(&[]), 0);
+    }
+
     /// The second prompt that departs at token 300 leaves a state at 256; the
     /// third finds it.
     #[test]
