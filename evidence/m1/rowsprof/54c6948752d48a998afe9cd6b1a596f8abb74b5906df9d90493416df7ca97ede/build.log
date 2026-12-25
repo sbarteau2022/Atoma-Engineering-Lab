@@ -1,0 +1,91 @@
+== 2026-12-22T16:50:18Z BEFORE
+vm.swapusage: total = 2048.00M  used = 1042.12M  free = 1005.88M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-rp head 54c6948752d48a998afe9cd6b1a596f8abb74b5906df9d90493416df7ca97ede
+== cmd: cargo build --release --offline -p om-server --features mlx
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling cc v1.14.0
+   Compiling om-ir v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-ir)
+   Compiling cfg-if v1.0.5
+   Compiling generic-array v0.14.7
+   Compiling smallvec v1.16.6
+   Compiling itoa v1.0.19
+   Compiling bytes v1.12.2
+   Compiling pin-project-lite v0.2.19
+   Compiling unicode-general-category v1.1.0
+   Compiling futures-core v0.3.34
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling cpufeatures v0.2.17
+   Compiling digest v0.10.7
+   Compiling errno v0.3.15
+   Compiling socket2 v0.6.7
+   Compiling signal-hook-registry v1.4.9
+   Compiling syn v3.0.10
+   Compiling sha2 v0.10.9
+   Compiling mio v1.2.6
+   Compiling om-engine-sys v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-engine-sys)
+   Compiling http v1.6.0
+   Compiling vcpkg v0.2.15
+   Compiling pkg-config v0.3.34
+   Compiling serde_core v1.0.230
+   Compiling futures-sink v0.3.34
+   Compiling libsqlite3-sys v0.41.0
+   Compiling httparse v1.10.1
+   Compiling tracing-core v0.1.37
+   Compiling zmij v1.0.23
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling tracing v0.1.44
+   Compiling indexmap v2.15.0
+   Compiling http-body v1.1.0
+   Compiling fnv v1.0.7
+   Compiling om-fixed v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-fixed)
+   Compiling om-transduce v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-transduce)
+   Compiling atomic-waker v1.1.2
+   Compiling om-core v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-core)
+   Compiling try-lock v0.2.5
+   Compiling serde_json v1.0.157
+   Compiling slab v0.4.12
+   Compiling serde v1.0.230
+   Compiling om-dag v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-dag)
+   Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.230
+   Compiling tokio v1.54.2
+   Compiling want v0.3.2
+   Compiling om-regulator v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-regulator)
+   Compiling futures-channel v0.3.34
+   Compiling om-drive v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-drive)
+   Compiling httpdate v1.0.3
+   Compiling memchr v2.8.4
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling bitflags v2.13.2
+   Compiling om-intel v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-intel)
+   Compiling om-sched v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-sched)
+   Compiling tokio-util v0.7.20
+   Compiling om-torus v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-torus)
+   Compiling h2 v0.4.21
+   Compiling om-server v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-server)
+   Compiling http-body-util v0.1.5
+   Compiling hyper v1.13.1
+   Compiling hyper-util v0.1.22
+   Compiling rusqlite v0.44.0
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-rp/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 39.69s
+== exit 0
+== 2026-12-22T16:50:57Z AFTER
+vm.swapusage: total = 2048.00M  used = 1042.12M  free = 1005.88M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
