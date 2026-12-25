@@ -1,0 +1,5 @@
+om-server: run verified (dir=/tmp/att-run-8bit-2-NEW, manifest=14ec124309315b0326bcc91a47c25501a937df568795433bd72d8c62d406f74c)
+  inputs=1645 plans_rerun=819 plans_failed_as_logged=0 decisions=1780 core_entries=1635 regulator_receipts=1644
+  regulator_mode=Shadow identity=2f4135078786996e04fe4ccbbee736481978eabc00258567ad82aabed4ba0f85
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit

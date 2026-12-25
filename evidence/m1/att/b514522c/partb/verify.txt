@@ -1,0 +1,2 @@
+8bit-2-NEW verify-run rc=0
+4bit-2-NEW verify-run rc=0

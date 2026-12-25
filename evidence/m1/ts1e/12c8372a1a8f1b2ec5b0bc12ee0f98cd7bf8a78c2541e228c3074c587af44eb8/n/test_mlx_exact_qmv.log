@@ -1,0 +1,25 @@
+== 2026-12-22T04:17:36Z BEFORE
+vm.swapusage: total = 5120.00M  used = 4440.25M  free = 679.75M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mfix head 12c8372a1a8f1b2ec5b0bc12ee0f98cd7bf8a78c2541e228c3074c587af44eb8
+== cmd: native/rt/tests/run_tests.sh test_mlx_exact_qmv
+=== test_mlx_exact_qmv
+  device: gpu (Metal kernels)
+PASS device_equals_the_twin_bit_for_bit
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  bits=8: error/|terms| exact mean 0.000101 max 0.000974; library mean 0.000101 max 0.000974; exact correctly rounded 8192 of 8192
+  bits=4: error/|terms| exact mean 0.000101 max 0.000757; library mean 0.000101 max 0.000757; exact correctly rounded 8189 of 8192
+PASS error_against_double_with_the_library_beside_it
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_mlx_exact_qmv
+== exit 0
+== 2026-12-22T04:17:57Z AFTER
+vm.swapusage: total = 5120.00M  used = 4368.25M  free = 751.75M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

@@ -1,0 +1,18 @@
+== 2026-12-22T16:32:50Z BEFORE
+vm.swapusage: total = 2048.00M  used = 890.31M  free = 1157.69M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-117 head 6cd7de0021fbb78e5c8e47396272f70f668c042ce713b6b00d9531f6334675dd
+== cmd: ~/dev/targets/ts1e-6cd/om-server-6cd7de0 verify-run --engine mlx --run-dir ~/dev/targets/ts1e-6cd/offruns/R-4bit --manifest-digest 19f2e5873e23073a76e0439ff01a505e8482796b9a114c3a861d02710b70cbc0 --model ~/models/Qwen3.5-0.8B-4bit
+om-server: run verified (dir=~/dev/targets/ts1e-6cd/offruns/R-4bit, manifest=19f2e5873e23073a76e0439ff01a505e8482796b9a114c3a861d02710b70cbc0)
+  inputs=375 plans_rerun=179 plans_failed_as_logged=0 decisions=535 core_entries=322 regulator_receipts=345
+  regulator_mode=Shadow identity=b7bab6a72cdd0de4689a33a7ec60e68a4c903e3f5191694172c98fd8c580c2e0
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-4bit
+== exit 0
+== 2026-12-22T16:33:04Z AFTER
+vm.swapusage: total = 2048.00M  used = 874.31M  free = 1173.69M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

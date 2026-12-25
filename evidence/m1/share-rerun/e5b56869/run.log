@@ -1,0 +1,92 @@
+   Compiling om-ir v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-ir)
+   Compiling om-engine-sys v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-engine-sys)
+   Compiling om-core v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-core)
+   Compiling om-drive v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-drive)
+   Compiling om-server v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-server)
+   Compiling om-transduce v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-transduce)
+   Compiling om-fixed v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-fixed)
+   Compiling om-regulator v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-regulator)
+   Compiling om-torus v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-torus)
+   Compiling om-dag v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-dag)
+   Compiling om-intel v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-intel)
+   Compiling om-sched v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-sched)
+   Compiling om-discover v0.1.0 (/private/var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.AeHv6BDhbN/tree/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 33.23s
+00:55:14Z 8bit-ours-r1-none done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+00:55:55Z 8bit-ours-r1-matrices done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+00:56:33Z 8bit-ours-r1-head done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+00:57:09Z 8bit-ours-r1-attention done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+00:57:45Z 8bit-ours-r1-recurrence done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+00:58:21Z 8bit-ours-r1-rotation done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+00:58:57Z 8bit-ours-r1-convolution done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+00:59:48Z 8bit-ours-r1-all done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:00:16Z 8bit-mlxlm-r1-none done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:00:51Z 8bit-mlxlm-r1-matrices done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:01:22Z 8bit-mlxlm-r1-head done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:01:50Z 8bit-mlxlm-r1-attention done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:02:18Z 8bit-mlxlm-r1-recurrence done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:02:45Z 8bit-mlxlm-r1-rotation done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:03:13Z 8bit-mlxlm-r1-convolution done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:03:54Z 8bit-mlxlm-r1-all done, total = 2048.00M  used = 1219.88M  free = 828.12M  (encrypted)
+01:04:46Z 8bit-ours-r2-all done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:05:22Z 8bit-ours-r2-convolution done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:05:57Z 8bit-ours-r2-rotation done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:06:33Z 8bit-ours-r2-recurrence done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:07:11Z 8bit-ours-r2-attention done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:07:49Z 8bit-ours-r2-head done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:08:32Z 8bit-ours-r2-matrices done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:09:07Z 8bit-ours-r2-none done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:09:49Z 8bit-mlxlm-r2-all done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:10:17Z 8bit-mlxlm-r2-convolution done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:10:44Z 8bit-mlxlm-r2-rotation done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:11:13Z 8bit-mlxlm-r2-recurrence done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:11:40Z 8bit-mlxlm-r2-attention done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:12:11Z 8bit-mlxlm-r2-head done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:12:46Z 8bit-mlxlm-r2-matrices done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+01:13:14Z 8bit-mlxlm-r2-none done, total = 2048.00M  used = 1211.88M  free = 836.12M  (encrypted)
+replies: 10 requests, 0 differ between parts
+
+8bit mlxlm streams=1: step 20.24 ms (runs 20.24 20.25)
+  matrices        9.75 ms  (runs 9.79 9.71)
+  head            4.78 ms  (runs 4.79 4.77)
+  attention       0.22 ms  (runs 0.21 0.23)
+  recurrence      0.85 ms  (runs 0.78 0.91)
+  rotation       -0.15 ms  (runs -0.21 -0.09)
+  convolution     0.42 ms  (runs 0.81 0.04)
+  sum 15.87 ms, all at once 16.44 ms: adds up
+  rest of the step (norms, gates, copies, idle) 4.37 ms
+
+8bit mlxlm streams=4: step 27.12 ms (runs 26.35 27.90)
+  matrices        9.77 ms  (runs 9.55 10.00)
+  head            4.33 ms  (runs 4.54 4.11)
+  attention       0.79 ms  (runs 0.73 0.85)
+  recurrence      2.26 ms  (runs 2.31 2.22)
+  rotation       -0.84 ms  (runs -0.93 -0.75)
+  convolution    -0.47 ms  (runs -0.24 -0.69)
+  sum 15.85 ms, all at once 20.98 ms: DOES NOT ADD UP, do not use this split
+  rest of the step (norms, gates, copies, idle) 11.28 ms
+
+8bit ours streams=1: step 19.87 ms (runs 19.87 19.87)
+  matrices        9.19 ms  (runs 9.53 8.86)
+  head            4.03 ms  (runs 4.14 3.91)
+  attention       0.11 ms  (runs 0.01 0.21)
+  recurrence      1.23 ms  (runs 1.16 1.29)
+  rotation        0.03 ms  (runs 0.72 -0.66)
+  convolution    -0.39 ms  (runs -0.25 -0.53)
+  sum 14.20 ms, all at once 16.96 ms: adds up
+  rest of the step (norms, gates, copies, idle) 5.66 ms
+
+8bit ours streams=4: step 34.93 ms (runs 32.37 37.48)
+  matrices        9.98 ms  (runs 8.73 11.22)
+  head            4.60 ms  (runs 4.27 4.94)
+  attention       9.37 ms  (runs 7.93 10.82)
+  recurrence      4.41 ms  (runs 4.14 4.69)
+  rotation        2.01 ms  (runs 2.01 2.01)
+  convolution     1.59 ms  (runs 1.17 2.02)
+  sum 31.97 ms, all at once 33.26 ms: adds up
+  rest of the step (norms, gates, copies, idle) 2.95 ms
+
+ours less mlx-lm, ms
+  8bit streams=1: step -0.38; matrices -0.55, head -0.75, attention -0.11, recurrence +0.38, rotation +0.18, convolution -0.81, rest +1.29
+  8bit streams=4: step +7.80; matrices +0.20, head +0.28, attention +8.58, recurrence +2.15, rotation +2.85, convolution +2.06, rest -8.32
+exit=0

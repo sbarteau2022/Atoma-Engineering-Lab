@@ -1,0 +1,60 @@
+8bit-1-BASE | om-server: steps enqueued ahead: overlap=on enqueued=1525 used=1516 dropped=9
+8bit-1-BASE | om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=8 digested_in_place=1629
+8bit-1-BASE | om-server: several sequences in one pass: passes=256 rows=1019
+8bit-1-BASE | om-server: run: steps=818 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+8bit-1-BASE | 2734033536  peak memory footprint
+8bit-2-NEW | om-server: steps enqueued ahead: overlap=on enqueued=1517 used=1508 dropped=9
+8bit-2-NEW | om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=8 digested_in_place=1629
+8bit-2-NEW | om-server: several sequences in one pass: passes=257 rows=1017
+8bit-2-NEW | om-server: run: steps=820 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+8bit-2-NEW | 2469906856  peak memory footprint
+8bit-3-NEW | om-server: steps enqueued ahead: overlap=on enqueued=1521 used=1509 dropped=12
+8bit-3-NEW | om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=8 digested_in_place=1629
+8bit-3-NEW | om-server: several sequences in one pass: passes=256 rows=1017
+8bit-3-NEW | om-server: run: steps=819 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+8bit-3-NEW | 2427406688  peak memory footprint
+8bit-4-BASE | om-server: steps enqueued ahead: overlap=on enqueued=1525 used=1514 dropped=11
+8bit-4-BASE | om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=6 digested_in_place=1629
+8bit-4-BASE | om-server: several sequences in one pass: passes=256 rows=1017
+8bit-4-BASE | om-server: run: steps=818 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+8bit-4-BASE | 2741144192  peak memory footprint
+4bit-1-BASE | om-server: steps enqueued ahead: overlap=on enqueued=1517 used=1505 dropped=12
+4bit-1-BASE | om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=8 digested_in_place=1629
+4bit-1-BASE | om-server: several sequences in one pass: passes=256 rows=1015
+4bit-1-BASE | om-server: run: steps=820 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+4bit-1-BASE | 2360379768  peak memory footprint
+4bit-2-NEW | om-server: steps enqueued ahead: overlap=on enqueued=1525 used=1515 dropped=10
+4bit-2-NEW | om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=8 digested_in_place=1629
+4bit-2-NEW | om-server: several sequences in one pass: passes=255 rows=1017
+4bit-2-NEW | om-server: run: steps=818 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+4bit-2-NEW | 2202798336  peak memory footprint
+4bit-3-NEW | om-server: steps enqueued ahead: overlap=on enqueued=1517 used=1505 dropped=12
+4bit-3-NEW | om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=8 digested_in_place=1629
+4bit-3-NEW | om-server: several sequences in one pass: passes=256 rows=1015
+4bit-3-NEW | om-server: run: steps=820 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+4bit-3-NEW | 2205092072  peak memory footprint
+4bit-4-BASE | om-server: steps enqueued ahead: overlap=on enqueued=1525 used=1515 dropped=10
+4bit-4-BASE | om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=8 digested_in_place=1629
+4bit-4-BASE | om-server: several sequences in one pass: passes=255 rows=1017
+4bit-4-BASE | om-server: run: steps=818 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+4bit-4-BASE | 2313603448  peak memory footprint
+
+checkpoint streams repeat arm median_ms_per_step requests longest_gap_ms(stream,chunk) [gap over all chunks 0..256 of every request in the cell]
+8bit 1 1 BASE 18.31 1 29.40 (stream 0, chunk 255)
+8bit 4 1 BASE 32.48 4 133.39 (stream 1, chunk 1)
+8bit 1 2 NEW 17.99 1 29.06 (stream 0, chunk 255)
+8bit 4 2 NEW 31.13 4 197.64 (stream 3, chunk 1)
+8bit 1 3 NEW 18.38 1 29.35 (stream 0, chunk 255)
+8bit 4 3 NEW 31.14 4 240.98 (stream 3, chunk 1)
+8bit 1 4 BASE 18.43 1 29.25 (stream 0, chunk 255)
+8bit 4 4 BASE 32.68 4 282.79 (stream 2, chunk 1)
+4bit 1 1 BASE 12.11 1 19.42 (stream 0, chunk 1)
+4bit 4 1 BASE 33.56 4 254.73 (stream 2, chunk 1)
+4bit 1 2 NEW 12.02 1 27.53 (stream 0, chunk 2)
+4bit 4 2 NEW 32.25 4 284.10 (stream 1, chunk 2)
+4bit 1 3 NEW 12.16 1 19.11 (stream 0, chunk 1)
+4bit 4 3 NEW 32.31 4 256.00 (stream 2, chunk 1)
+4bit 1 4 BASE 12.11 1 19.16 (stream 0, chunk 1)
+4bit 4 4 BASE 33.66 4 269.41 (stream 2, chunk 1)
+
+requests compared: 12 arms per request: [4] differing: 0

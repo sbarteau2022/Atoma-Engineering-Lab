@@ -1,0 +1,27 @@
+Tue Dec 22 16:35:59 UTC 2026
+vm.swapusage: total = 2048.00M  used = 866.31M  free = 1181.69M  (encrypted)
+round 128 0 R ttft_ns - hit 0 tokens 1558,4706,11,1558,15977,11,1558,22449,11,1558,42903,11,1558,22449,11,1558 verify ok
+round 128 0 C ttft_ns - hit 0 tokens 1558,4706,11,1558,15977,11,1558,22449,11,1558,42903,11,1558,22449,11,1558 verify - 
+round 512 0 R ttft_ns - hit 0 tokens 91,220,16,15,735,58428,735,28833,1132,735,198,91,220,16,16,735 verify ok points_byt
+round 512 0 C ttft_ns - hit 0 tokens 91,220,16,15,735,58428,735,28833,1132,735,198,91,220,16,16,735 verify - points_byte
+round 1024 0 R ttft_ns - hit 0 tokens 1132,364,5138,7262,13,271,4277,271,550,220,16,13,38622,321,2397,19319 verify ok po
+round 1024 0 C ttft_ns - hit 0 tokens 1132,364,5138,7262,13,271,4277,271,550,220,16,13,38622,321,2397,19319 verify - poi
+round 128 0 R ttft_ns - hit 0 tokens 321,748,383,8,735,198,91,2544,735,220,17,15,17,20,12,15 verify ok points_bytes 1228
+round 128 0 C ttft_ns - hit 0 tokens 321,748,383,8,735,198,91,2544,735,220,17,15,17,20,12,15 verify - points_bytes 0 spi
+round 512 0 R ttft_ns - hit 0 tokens 91,220,16,15,735,58428,735,28833,1132,735,198,91,220,16,16,735 verify ok points_byt
+round 512 0 C ttft_ns - hit 0 tokens 91,220,16,15,735,58428,735,28833,1132,735,198,91,220,16,16,735 verify - points_byte
+round 1024 0 R ttft_ns - hit 0 tokens 1132,303,279,1510,14352,63,8265,11,321,781,513,524,5064,303,279,1534 verify ok poi
+round 1024 0 C ttft_ns - hit 0 tokens 1132,303,279,1510,14352,63,8265,11,321,781,513,524,5064,303,279,1534 verify - poin
+H-OFF-0 HOLDS: every read arm-R round restored exactly the evicted, spilled checkpoint for B, its record replays, and B's tokens equal the no-reuse run's
+VOID rounds: 12
+Label: F_NOCACHE read, fsync (no F_FULLFSYNC: no durability claim)
+8bit P=128: dry; restored depth None; arm R read False; arm C read False
+8bit P=512: dry; restored depth None; arm R read False; arm C read False
+8bit P=1024: dry; restored depth None; arm R read False; arm C read False
+4bit P=128: dry; restored depth None; arm R read False; arm C read False
+4bit P=512: dry; restored depth None; arm R read False; arm C read False
+4bit P=1024: dry; restored depth None; arm R read False; arm C read False
+reader exit 0
+exit 0
+Tue Dec 22 16:40:06 UTC 2026
+vm.swapusage: total = 2048.00M  used = 1122.12M  free = 925.88M  (encrypted)

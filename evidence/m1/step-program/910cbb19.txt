@@ -1,0 +1,164 @@
+== 2026-12-22T17:34:19Z BEFORE
+vm.swapusage: total = 2048.00M  used = 481.31M  free = 1566.69M  (encrypted)
+== cwd ~/dev/atoma-ts1e-816 head 910cbb1937d3ce5e41a18117c793690328d2008857a8a63c8d478e4c315a7322
+== OM_MLX_ROOT=~/baselines/mlx-lm/lib/python3.12/site-packages/mlx  OUT_DIR=~/dev/targets/ts1e-816/rt-tests
+== cmd: native/rt/tests/run_tests.sh test_mlx_step_program
+=== test_mlx_step_program
+  step program: programs=20 steps=80 traces=20 stacked=4
+  pinned: program vs lazy 0 state floats differ; pinned nodes lazy=420 compiled=120 fused=120; vs library math: 24 of 84 tokens differ, 4 of 4 states differ
+  exact: lazy = compiled = fused in tokens and state; exact nodes lazy=1764; vs pinned library products: 0 of 84 tokens differ
+RT_PROFILE seq=1 ctx=0 L=5 gather_kv_ms=0.000 read_state_ms=0.007 build_ms=0.913 eval_ms=2.421 writeback_ms=0.036 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=2.441 graph_nodes=301 encode_ms=1.511 wait_ms=0.445 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=3.464 gap_ms=-1.000
+RT_PROFILE seq=1 ctx=5 L=1 gather_kv_ms=0.014 read_state_ms=0.006 build_ms=0.195 eval_ms=1.561 writeback_ms=0.022 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.951 graph_nodes=138 encode_ms=0.719 wait_ms=0.601 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.834 gap_ms=0.194
+RT_PROFILE seq=1 ctx=6 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.184 eval_ms=1.493 writeback_ms=0.023 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.918 graph_nodes=138 encode_ms=0.697 wait_ms=0.532 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.755 gap_ms=0.157
+RT_PROFILE seq=1 ctx=7 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.187 eval_ms=1.485 writeback_ms=0.020 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.905 graph_nodes=138 encode_ms=0.686 wait_ms=0.560 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.745 gap_ms=0.155
+RT_PROFILE seq=1 ctx=8 L=1 gather_kv_ms=0.011 read_state_ms=0.005 build_ms=0.188 eval_ms=1.477 writeback_ms=0.023 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.904 graph_nodes=138 encode_ms=0.682 wait_ms=0.555 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.755 gap_ms=0.147
+RT_PROFILE seq=1 ctx=9 L=1 gather_kv_ms=0.011 read_state_ms=0.005 build_ms=0.201 eval_ms=1.460 writeback_ms=0.018 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.934 graph_nodes=138 encode_ms=0.704 wait_ms=0.505 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.739 gap_ms=0.168
+RT_PROFILE seq=1 ctx=10 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.186 eval_ms=1.521 writeback_ms=0.021 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.931 graph_nodes=138 encode_ms=0.713 wait_ms=0.568 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.779 gap_ms=0.158
+RT_PROFILE seq=2 ctx=0 L=5 gather_kv_ms=0.000 read_state_ms=0.005 build_ms=0.308 eval_ms=2.294 writeback_ms=0.022 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.706 graph_nodes=301 encode_ms=1.378 wait_ms=0.484 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=2.667 gap_ms=0.263
+RT_PROFILE seq=2 ctx=5 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.182 eval_ms=1.493 writeback_ms=0.020 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.908 graph_nodes=138 encode_ms=0.694 wait_ms=0.555 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.761 gap_ms=0.147
+RT_PROFILE seq=2 ctx=6 L=1 gather_kv_ms=0.010 read_state_ms=0.004 build_ms=0.184 eval_ms=1.562 writeback_ms=0.024 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.940 graph_nodes=138 encode_ms=0.725 wait_ms=0.595 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.821 gap_ms=0.146
+RT_PROFILE seq=2 ctx=7 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.180 eval_ms=1.481 writeback_ms=0.020 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.898 graph_nodes=138 encode_ms=0.686 wait_ms=0.553 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.745 gap_ms=0.144
+RT_PROFILE seq=2 ctx=8 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.185 eval_ms=1.481 writeback_ms=0.024 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.903 graph_nodes=138 encode_ms=0.686 wait_ms=0.550 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.740 gap_ms=0.146
+RT_PROFILE seq=2 ctx=9 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.186 eval_ms=1.488 writeback_ms=0.020 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.915 graph_nodes=138 encode_ms=0.694 wait_ms=0.550 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.738 gap_ms=0.143
+RT_PROFILE seq=2 ctx=10 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.185 eval_ms=1.641 writeback_ms=0.020 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.974 graph_nodes=138 encode_ms=0.765 wait_ms=0.632 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.909 gap_ms=0.145
+RT_PROFILE seq=1 ctx=0 L=5 gather_kv_ms=0.000 read_state_ms=0.007 build_ms=0.871 eval_ms=2.442 writeback_ms=0.039 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=2.389 graph_nodes=301 encode_ms=1.497 wait_ms=0.519 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=3.445 gap_ms=-1.000
+RT_PROFILE seq=1 ctx=5 L=1 gather_kv_ms=0.013 read_state_ms=0.006 build_ms=0.191 eval_ms=1.939 writeback_ms=0.027 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.909 graph_nodes=138 encode_ms=0.720 wait_ms=0.008 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.208 gap_ms=0.188
+RT_PROFILE seq=1 ctx=6 L=1 gather_kv_ms=0.009 read_state_ms=0.005 build_ms=0.181 eval_ms=1.915 writeback_ms=0.037 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.870 graph_nodes=138 encode_ms=0.769 wait_ms=0.008 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.223 gap_ms=0.612
+RT_PROFILE seq=1 ctx=7 L=1 gather_kv_ms=0.014 read_state_ms=0.007 build_ms=0.264 eval_ms=1.939 writeback_ms=0.040 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.976 graph_nodes=138 encode_ms=0.710 wait_ms=0.007 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.336 gap_ms=0.562
+RT_PROFILE seq=1 ctx=8 L=1 gather_kv_ms=0.010 read_state_ms=0.006 build_ms=0.184 eval_ms=1.816 writeback_ms=0.018 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.771 graph_nodes=138 encode_ms=0.703 wait_ms=0.005 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.081 gap_ms=0.541
+RT_PROFILE seq=1 ctx=9 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.178 eval_ms=1.803 writeback_ms=0.022 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.756 graph_nodes=138 encode_ms=0.710 wait_ms=0.005 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.051 gap_ms=0.563
+RT_PROFILE seq=1 ctx=10 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.184 eval_ms=1.896 writeback_ms=0.021 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.851 graph_nodes=138 encode_ms=0.720 wait_ms=0.005 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.150 gap_ms=0.600
+RT_PROFILE seq=2 ctx=0 L=5 gather_kv_ms=0.000 read_state_ms=0.006 build_ms=0.302 eval_ms=2.322 writeback_ms=0.025 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.757 graph_nodes=301 encode_ms=1.435 wait_ms=0.469 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=2.695 gap_ms=0.714
+RT_PROFILE seq=2 ctx=5 L=1 gather_kv_ms=0.011 read_state_ms=0.005 build_ms=0.189 eval_ms=1.946 writeback_ms=0.031 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.906 graph_nodes=138 encode_ms=0.761 wait_ms=0.008 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.246 gap_ms=0.160
+RT_PROFILE seq=2 ctx=6 L=1 gather_kv_ms=0.011 read_state_ms=0.005 build_ms=0.209 eval_ms=1.858 writeback_ms=0.034 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.834 graph_nodes=138 encode_ms=0.694 wait_ms=0.005 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.164 gap_ms=0.572
+RT_PROFILE seq=2 ctx=7 L=1 gather_kv_ms=0.010 read_state_ms=0.006 build_ms=0.178 eval_ms=1.804 writeback_ms=0.030 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.761 graph_nodes=138 encode_ms=0.700 wait_ms=0.005 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.060 gap_ms=0.552
+RT_PROFILE seq=2 ctx=8 L=1 gather_kv_ms=0.009 read_state_ms=0.005 build_ms=0.189 eval_ms=1.792 writeback_ms=0.017 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.758 graph_nodes=138 encode_ms=0.685 wait_ms=0.005 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.042 gap_ms=0.610
+RT_PROFILE seq=2 ctx=9 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.177 eval_ms=1.795 writeback_ms=0.026 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.751 graph_nodes=138 encode_ms=0.698 wait_ms=0.004 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.044 gap_ms=0.594
+RT_PROFILE seq=2 ctx=10 L=1 gather_kv_ms=0.010 read_state_ms=0.005 build_ms=0.192 eval_ms=1.806 writeback_ms=0.026 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.773 graph_nodes=138 encode_ms=0.698 wait_ms=0.004 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.071 gap_ms=0.581
+PASS the_program_replays_itself_and_keeps_the_lazy_tokens
+PASS pinned_math_makes_the_program_and_the_lazy_step_bit_equal
+PASS exact_math_makes_lazy_compiled_and_fused_bit_equal
+PASS the_step_profile_changes_no_token_or_state_byte
+PASS the_setting_is_refused_where_it_is_not_measured
+5 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_mlx_step_program
+== exit 0 2026-12-22T17:34:41Z
+
+== 2026-12-22T17:34:41Z BEFORE
+vm.swapusage: total = 2048.00M  used = 481.31M  free = 1566.69M  (encrypted)
+== cwd ~/dev/atoma-ts1e-816 head 910cbb1937d3ce5e41a18117c793690328d2008857a8a63c8d478e4c315a7322
+== OM_MLX_ROOT=~/baselines/mlx-lm/lib/python3.12/site-packages/mlx  OUT_DIR=~/dev/targets/ts1e-816/rt-tests
+== cmd: native/rt/tests/run_tests.sh test_mlx_exact_qmv
+=== test_mlx_exact_qmv
+  device: gpu (Metal kernels)
+PASS device_equals_the_twin_bit_for_bit
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  bits=8: error/|terms| exact mean 0.000101 max 0.000974; library mean 0.000101 max 0.000974; exact correctly rounded 8192 of 8192
+  bits=4: error/|terms| exact mean 0.000101 max 0.000757; library mean 0.000101 max 0.000757; exact correctly rounded 8189 of 8192
+PASS error_against_double_with_the_library_beside_it
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_mlx_exact_qmv
+== exit 0 2026-12-22T17:34:59Z
+
+== 2026-12-22T17:34:59Z BEFORE
+vm.swapusage: total = 2048.00M  used = 481.31M  free = 1566.69M  (encrypted)
+== cwd ~/dev/atoma-ts1e-816 head 910cbb1937d3ce5e41a18117c793690328d2008857a8a63c8d478e4c315a7322
+== OM_MLX_ROOT=~/baselines/mlx-lm/lib/python3.12/site-packages/mlx  OUT_DIR=~/dev/targets/ts1e-816/rt-tests
+== cmd: native/rt/tests/run_tests.sh test_mlx_fx_qmv
+=== test_mlx_fx_qmv
+  device: gpu (Metal kernels)
+PASS device_equals_the_twin_bit_for_bit
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  bits=8 out=1024 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=8 out=1024 k=3584: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=8 out=3584 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=1024 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=1024 k=3584: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=3584 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+PASS any_m_any_rb_one_call_equals_each_vector_alone
+  refused: rt fx qmv: rows a block 0 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+  refused: rt fx qmv: rows a block 9 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+PASS the_row_kernel_refuses_only_what_it_cannot_represent
+  bits=8: rows vs long double 0 of |terms|; requant worst 0.500 of a grid step
+  bits=4: rows vs long double 0 of |terms|; requant worst 0.500 of a grid step
+PASS the_rows_are_the_product_and_requant_rounds_once
+PASS a_vector_with_an_infinite_input_gives_no_token
+  refused: rt fx: the boundary conversion takes bfloat16 [..., k]
+  refused: rt fx qmv: x is not int32 [..., 1024]
+  refused: rt fx qmv: group size 32 (the fixed-point kernel takes 64)
+  refused: rt fx qmv: emin is not one int32 a row (fx_row_exponents makes it)
+  refused: rt fx: the matrix cannot be taken: row 0 group 5 has an infinite or NaN scale or bias
+PASS refuses_what_it_cannot_take
+7 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_mlx_fx_qmv
+== exit 0 2026-12-22T17:35:30Z
+
+== 2026-12-22T17:35:30Z BEFORE
+vm.swapusage: total = 2048.00M  used = 481.31M  free = 1566.69M  (encrypted)
+== cwd ~/dev/atoma-ts1e-816 head 910cbb1937d3ce5e41a18117c793690328d2008857a8a63c8d478e4c315a7322
+== OM_MLX_ROOT=~/baselines/mlx-lm/lib/python3.12/site-packages/mlx  OUT_DIR=~/dev/targets/ts1e-816/rt-tests
+== cmd: native/rt/tests/run_tests.sh test_mlx_fx_ops
+=== test_mlx_fx_ops
+  device: gpu (Metal kernels)
+  150 cases, 1225560 output elements, all equal
+PASS device_equals_the_twin_bit_for_bit
+PASS an_infinite_weight_makes_every_vector_bad
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  refused: rt fx norm: eps (float32 bits 3045472189) is not a positive normal float32
+  refused: rt fx norm: eps (float32 bits 0) is not a positive normal float32
+  refused: rt fx norm: eps (float32 bits 2139095040) is not a positive normal float32
+  refused: rt fx norm: x is not int64 [..., n] with n > 0
+  refused: rt fx norm: x has n = 65536, outside the twin's domain [1, 65536)
+  refused: rt fx norm: x's exponents are not one int32 exponent a vector
+  refused: rt fx norm: x's exponents are not one int32 exponent a vector
+  refused: rt fx norm: the weight is not bfloat16 [64]
+  refused: rt fx norm: the weight is not bfloat16 [64]
+  refused: rt fx swiglu: the gate and the up projection differ in shape
+  refused: rt fx swiglu: the gate is not int32 [..., n] with n > 0
+  refused: rt fx swiglu: the up projection's exponents are not one int32 exponent a vector
+  refused: rt fx residual: the residual and the delta differ in shape
+  refused: rt fx residual: the residual is not int64 [..., n] with n > 0
+  refused: rt fx residual: the delta is not int32 [..., n] with n > 0
+  refused: rt fx residual: the residual's exponents are not one int32 exponent a vector
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_mlx_fx_ops
+== exit 0 2026-12-22T17:35:40Z
+
