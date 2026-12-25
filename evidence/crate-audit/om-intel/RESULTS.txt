@@ -45,3 +45,13 @@ Splitting a row group by measured times (s4-wait-t4.txt, a T4) against the fixed
 
 A self-test on a sample of the judged positions cannot stand in for the judge. The T4's 4-bit run fails at 1 of 297
     positions: to meet it with 95% certainty takes 283 of them. The CPU's 8-bit run fails at 7 of 297: 103 of them.
+
+After the first review (REVIEW.txt, finding numbers are its own)
+    AIN-11: real opens on the CPU backend, page of 64 tokens / one state: library, pinned and exact math 786,432 /
+    20,201,472; fixed 1,579,008 / 39,077,208, and the plan says the same. --max-running 21 at 8,192 tokens with
+    --math fixed is refused with 10 fitting (main refused it with 12: it sized the state too small). A plan that differs
+    from the opened pools is refused, naming both. om-server's own start was not run here: the 8-bit row has no CPU
+    receipt, so the opens went through om-drive's tests with the bytes om-server's tests assert.
+    AIN-8: the need is the active peak alone, 189 MiB (4 x 512) and 111 MiB (1 x 8,000). The line above was fitted to
+    active and kept bytes together, so it says more than the need as now defined, never less.
+    The planted faults that passed are each caught by a named test now, except the label column, whose omission is stated.
