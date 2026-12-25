@@ -7366,7 +7366,7 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 
 ### 8.4.59 Packet POLICY-1: the execution policy (2026-12-25; design, nothing built)
 
-**Owner.** 2026-12-25 04:59Z: "we need to continue to define the execution policy". In short, from the message: the orchestrator calls tools in parallel, thinks at its highest setting in the first audit and has a bounded allowance for reasoning; every computation stands in a workbook outside the model, on the harness's fixed-point calculator, and "not allowed to use the computations first round answers until the orchestrator verifies and certifies"; the objective, a document inventory, the category's best practices, checkpoints with automatic rollback, invariants, a relational context DAG, a typed code graph and isolated workspaces come before work; the givens are re-derived and pinned to a SITREP; each submission is attacked and recertified against the safety thresholds as first-principle constraints; integration passes a suite that also covers security, NIST, identity and AI regulation. The message ends in the middle of the file layout ("Tolerances explicitly,"); its second part, at 05:16Z, gives the brigade. What neither part names is a proposal and is marked so.
+**Owner.** 2026-12-25 04:59Z: "we need to continue to define the execution policy". In short, from the message: the orchestrator calls tools in parallel, thinks at its highest setting in the first audit and has a bounded allowance for reasoning; every computation stands in a workbook outside the model, on the harness's fixed-point calculator, and "not allowed to use the computations first round answers until the orchestrator verifies and certifies"; the objective, a document inventory, the category's best practices, checkpoints with automatic rollback, invariants, a relational context DAG, a typed code graph and isolated workspaces come before work; the givens are re-derived and pinned to a SITREP; each submission is attacked and recertified against the safety thresholds as first-principle constraints; integration passes a suite that also covers security, NIST, identity and AI regulation. The message ends in the middle of the file layout ("Tolerances explicitly,"); its second part, at 05:16Z, gives the brigade, and two more, at 05:23Z and 05:25Z, ask for each role's scope and its batch of plugins to be defined. What neither part names is a proposal and is marked so.
 
 **What "certified" means here.** The harness has checked a statement in the ways its class asks for, and holds the receipt. It is not an engineer's certification. Where a law or a client asks for a licensed engineer's seal, the package is prepared and stops at that person.
 
@@ -7459,26 +7459,184 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 - *Allowance.* The orchestrator's reasoning tokens are bounded for each phase and it sees them. To start with, and to be replaced by measured shares: audit 30%, givens 15%, plan 15%, review 30%, integration and hand-over 10%. What a phase leaves goes to review. At a phase's end of allowance it closes with what is open listed, and never by certifying.
 - *Subagents.* The harness holds a shadow allowance. At its end the worker is paused and the orchestrator decides: extend, narrow the packet, start a fresh worker, or stop. The run is then recorded as unfinished, never as done.
 
-**The brigade.** Owner, 2026-12-25 05:16Z, the second part of the layout: a team of agents under a principal engineer, who is orchestrator, coordinator and dispatcher, defines the team the work needs, and gives each agent its tooling, scope, gates, constraints, safety limits, calculator and tests. A packet names one role; a small task has one implementer and one reviewer.
+**The brigade.** Owner, 2026-12-25 05:16Z and 05:23Z: a principal engineer who is orchestrator, coordinator and dispatcher, and four kinds of subagent: senior engineer, software engineer, security and compliance engineer, testing engineer; what each is responsible for and which plugins it gets is to be defined in the protocols. And 05:23Z, on tools: "the harness doesnt have them, the phy eng last exam scope per task will require them". So the packs below are drawn from what the exam's tasks ask for, and most of them are to be built.
 
-| Role | Does | Gets | May not |
-|---|---|---|---|
-| Principal engineer (orchestrator, coordinator, dispatcher) | phases 0 to 3 and 7; defines the team; writes, sends and closes the assignments; certifies | everything, its budget | do a packet's work itself, or certify its own numbers without rungs 3 and 5 |
-| Document reader | inventory, conflicts, givens with their clauses | the documents | choose between conflicting documents: it lists them |
-| Implementation engineer, one per discipline (structural, mechanical, electrical, civil, process, software) | one packet | its assignment and workspace | widen its scope, see a budget |
-| Review engineer | rung 3, and whether the submission does what was ordered | the submission, its lines and their sources | see the author's derivation of a number before giving its own |
-| Adversarial auditor | rung 5 | question, clean derivation, sources | see the author's thinking or other verdicts; mend what it breaks |
-| Integration engineer | phase 6 | submissions that passed review | change one: it sends it back |
-| Security and compliance auditor | the table below | the diff and the record | waive a finding |
+*The principal's review of that layout: seven rulings.*
 
-*Which roles a task needs* follows from phase 1 and is not left to taste: each discipline that owns a requirement gets an implementation engineer; any computed number brings a review engineer; any safety threshold an adversarial auditor; two packets or more an integration engineer; code or a service a security auditor. The principal engineer may add a role and may not drop one of these. The roster says why each is there.
+1. *The principal reviews every submission and is not the only check on itself.* It writes the audit, the givens and the plan, so an error there passes into every assignment and it would review the work against its own mistake. A testing engineer with a fresh context attacks the audit, the givens and the plan before phase 3 closes.
+2. *"Compliance" is two jobs.* Engineering codes (electrical, structural, fire, geotechnical) belong to the senior engineer, who has the discipline. Security, identity, privacy and AI rules belong to the security and compliance engineer. Neither signs for the other.
+3. *Security is in every level of the harness on every run; the seat is filled only when there is something for it to judge.* Of the exam's 29 development tasks 14 hand in one Word document. An agent auditing the code security of a memo spends tokens and finds nothing. The seat is filled when code, a service, an account, personal data or a new outside tool is involved.
+4. *Senior and software engineers split at one line.* The senior engineer owns every number and every engineering decision. The software engineer owns the machinery that puts them into files, and may not change a value, only refuse one that will not fit.
+5. *The testing engineer works from the audit and not from the submission.* It writes the checks before the work starts and shows each one failing. Checks written after reading the work tend to agree with it.
+6. *Small teams, and the first helpers go to reading.* On from-scratch programs teams beat a single agent at 3 to 7 times the cost, and a dollar spent on helpers that investigate before anything is written bought about 1.6 times what it bought anywhere else (2610.17471); where the plan was already given, implementation was the better place. On small self-contained tasks a planner, coder and reviewer cost 3.2 times one call and solved no more (2610.37700). A larger team is a claim to be measured (prediction 7).
+7. *Practice tasks teach the packs and never supply answers.* An audit of a development task may add a rule, a reader or a test to a pack. Its values, file names and findings may not go in: the entry would be hard-coded, which the exam disqualifies.
+
+**Protocol P1, principal engineer.** One seat, for the whole run.
+
+| | |
+|---|---|
+| Responsible for | the task audit; the workspace; the documents of `RUN/`; splitting the task; choosing seats and packs; every assignment; the adversarial review of every submission; certifying; the order of integration; the hand-over |
+| Gets | read of everything; the calculator; `sources`; the packs' practice pages, so that it can judge; `dispatch`, `certify`, `rollback`, `integrate`; the one hand on the task's own applications (`apps`); its own budget |
+| Does not get | the writing packs. It does not write a deliverable or a design value itself |
+| Hands in | the audit, the roster, the assignments, a verdict on each submission with its reasons, the final read-back |
+| Checked by | a testing engineer (audit, givens, plan); the ladder (its numbers); the harness (each phase's closing condition) |
+| Stops when | every requirement has a certified answer or stands in the open list with its reason |
+
+*The task audit* is a form, filled in phase 1 for each task, before any seat is filled: the objective; the as-of date; what is handed in, with exact paths, sheets, columns, layers and formats; how it will be graded, in the brief's own words, each sentence as a check; every document with its revision and which governs; conflicts and rulings; the discipline and the codes adopted, by edition; the tolerance and printed precision of each quantity; what is out of scope; the packs and seats needed and why; what is missing. It is the first thing written and the thing the testing engineer attacks.
+
+*How it reviews a submission.* In this order, stopping at the first that fails: the form's checks passed; every requirement assigned is answered; every number is certified and is the one in the file; each threshold holds at its worst corner, re-derived from its clause and not from the author's page; each interface fits what the other side holds; then the attempt to break it: what would have to be true for this to be wrong, and was that looked at. The verdict is accept, return with findings, or refuse and restart clean. It may not repair the work: a mended submission has no author.
+
+**Protocol P2, senior engineer.** One seat for each discipline that owns a requirement. In phases 1 and 2 the same seat reads: one packet for a group of documents, up to four at once.
+
+| | |
+|---|---|
+| Responsible for | the engineering: reading the governing documents of its discipline, drawing the givens with their clauses, choosing methods, sizing and checking, load cases and edge cases, the decision and its reason, the engineering text of a memo |
+| Gets | `sources`, the calculator and workbook, its own discipline pack, `cost` and `solve` where the audit asks for them, and `office` when the hand-in is one document, since no software seat is filled then |
+| Does not get | the packs of other disciplines, `apps`, the network, the checks that are held back |
+| Hands in | its workbook section, the decision record, the constraint register rows it owns, the text, the open points |
+| Checked by | testing (second route, edges), principal (review) |
+| Stops when | every assigned requirement is met with margin shown, or is blocked with the evidence |
+
+**Protocol P3, software engineer.** Filled when the task hands in anything other than one document: a package of files, a drawing, a model, a script.
+
+| | |
+|---|---|
+| Responsible for | the files: workbooks (stored values or live formulas, as the brief says), CSV, JSON, DXF, IFC, scripts that must run alone; exact names, sheets, layers and units; the skeleton of the whole deliverable first, so that its place is never empty; putting certified values in by id; the same input giving the same bytes |
+| Gets | `office`, `drawings`, `bim` as the audit asks; the shell in the jail; the code graph; read of the workbook |
+| Does not get | the power to write or change a workbook line, `apps`, new dependencies without the security engineer's word |
+| Hands in | the files, the generator that made them, its own tests, a list of every value used by id |
+| Checked by | testing (form, read-back by another reader than the one that wrote it), security when code is handed in, principal |
+| Stops when | the file opens in the reader's tool, and every value in it equals the workbook's |
+
+**Protocol P4, security and compliance engineer.** Filled as ruling 3 says. It may stop a hand-over; only a person can overrule it (X4).
+
+| | |
+|---|---|
+| Responsible for | the threat list of the task; which of the levels below apply beyond the standing ones; review of code, dependencies, accounts and data handled; the dated table of rules below; findings with a way to reproduce each |
+| Gets | `security`; read of the code, the record and the workspace's rights; a workspace of its own in which it may attack a copy |
+| Does not get | write to anybody's work, keys, `apps` |
+| Hands in | findings by severity, each reproduced; what was looked at and found clean; what was not looked at |
+| Checked by | a planted fault for each class it claims to cover; principal |
+| Stops when | no finding of high or medium severity is open, or each one left is listed and waived by a person |
+
+**Protocol P5, testing engineer.** Always filled, and never by the author of what it tests. Where more than one verdict is wanted, each is a fresh seat that cannot see the others.
+
+| | |
+|---|---|
+| Responsible for | the attack on the audit, givens and plan; the checks of every assignment, written before work starts; rung 3 (a second route to each number) and rung 5 (the adapted olympiad attack); rung 4's corners and design events; the integration suite; regression after each merge |
+| Gets | `testing`, `attack`, `sources`, the calculator, the discipline pack of what it tests, read of the submission |
+| Does not get | the author's thinking; the author's derivation before its own answer is in; write to the work |
+| Hands in | the checks with the receipt of each failing first; verdicts by line; the held-back checks, to the principal alone |
+| Checked by | planted faults: a suite that lets one through is returned; principal |
+| Stops when | every gate has run, every class of edge case has an answer or a reason |
+
+*Which seats a task fills.* The harness works this out from the audit; the principal may add and may not remove.
+
+| Shape of the hand-in | Development tasks | Seats beside the principal |
+|---|---|---|
+| One Word document, some with a record in an application | 14: `footing-settlement-verification`, `backfeed-energization-reply`, `emergency-spillway-check`, `engineers-estimate-check`, `fill-compaction-acceptance`, `fire-solve-convergence`, `fire-test-validation-memo`, `landscape-sheet-revision`, `les-mesh-resolution`, `permission-to-operate-memo`, `pre-application-capacity-response`, `shoring-design-verification`, `solar-supplemental-review`, `solar-witness-test-package` | senior, testing |
+| A package of files | 12: `lv-cable-sizing`, `mv-conveyance-study`, `roof-deck-design`, `cooling-water-flush-plan`, `data-hall-device-takeoff`, `division-26-specifications`, `eor-review-corrections`, `foundation-strategy`, `frame-extension-method`, `heat-rejection-life-cycle-cost`, `seismic-diaphragm-shear`, `wind-diaphragm-shear` | senior, software, testing |
+| A 3D model or the script that builds it | 3: `data-hall-mep-routing`, `data-center-site-model`, `data-hall-mep-routing-offset` | senior, software, testing, security |
+
+**The packs.** Read off section 6a of the exam audit (`evidence/intake/ple-competition/AUDIT.md`, PR 241), and set beside the exam thread's own table of what each task needs (2026-12-25). In both, the longest briefs were not read to the end, so the counts are a floor. *There* means on main today; nothing in the third column is a claim that it works.
+
+| Pack | Must hold | Tasks | Seat | There |
+|---|---|---|---|---|
+| `sources` | readers for PDF text, tables and page pictures (some are scans), XLSX values and formulas, DOCX, EML, CSV, DXF, IFC, FCStd, PNG sheets; revision, date and clause of every fact; which document governs | 29 | senior, testing, principal | `read_file`, `view_image`, and `bash` for the rest |
+| calculator, workbook | CALC-1; units; tolerances; rounding once; the ladder | 29 | all but security | `om-fixed` only |
+| `office` | Word from a house template with its sections kept; XLSX with stored values or live formulas as asked; CSV, JSON, Markdown; PDF annotations read; placeholders refused | 26 | software; senior for a memo | none |
+| `drawings` | DXF with exact layers and text; symbols counted against the legend, the unknown listed; sheets to coordinates | 6 | software | none |
+| `bim` | IFC4 read, written and checked; clash and clearance; a script that runs alone in the time given | 4 | software | none |
+| `cost` | takeoff to price, schedules of rates, bands and cartons, life-cycle cost, construction sequence and dates | 9 | senior | none |
+| `solve` | small exact searches over compliant designs, cheapest first, with the proof that a cheaper one fails | 8 | senior | none |
+| `apps` | the task's own applications (mail, calendar, work packages, case records); one hand only, each write read back | 4 | principal | `mcp_find`, `mcp_call` |
+| `electrical` | voltage drop, ampacity, fill, fault duty, load; interconnection screens and records | 9 | senior | none |
+| `structural` | load combinations, diaphragms, chords, foundations, temporary works; document control of a revision | 6 | senior | none |
+| `civil` | settlement, compaction, shoring, drainage, site, noise | 7 | senior | none |
+| `mechanical` | piping and flushing, cooling, routing, sprinkler clearance, fire tests, fire simulation checks | 7 | senior | none |
+| `testing` | schema and format checks, second readers, worked examples from the brief, corners, planted faults, the suite | 29 | testing | the gate of `om-loop`; no content |
+| `attack` | the adapted olympiad method and its patterns | 29 | testing | none |
+| `security` | secret scan, dependency check, static analysis, the levels below as checks | 3 | security | parts, as `om-freeze` checks and the CI |
+
+A pack holds methods, checks and where to look. It does not hold the text of a published code, which is mostly under copyright; the values come from the task's own documents, and where the document is absent that is a finding and not a gap to fill from memory. Every tool in a pack states its privilege in its own description (read, write here, run, write outside), together with the rule to use the least that will do: the two together lowered the use of over-powerful tools on every model with room to improve, and did not remove it (2610.40975), so the harness enforces the list as well.
+
+**The batch each engineer is started with.** Owner, 2026-12-25 05:25Z: the breakdown, scope and tool allocations of each engineer are "how we will scope the invoking of batch plugins that will allow skills/tooling/docs comprehensively for each engineer". So the packs are not picked one by one. Each engineer has one batch: a core that always comes, and additions that a line of the task audit switches on. A batch names skills (how to do it), tools (what does it) and documents (what it is checked against). Skill and tool names below are the names to build under; none exists unless the pack table says so.
+
+| Engineer | Part, and what switches it on | Skills | Tools | Documents |
+|---|---|---|---|---|
+| Principal | core | `task-audit`, `split-and-assign`, `review-submission`, `certify`, `hand-over` | `dispatch`, `certify`, `rollback`, `integrate`; read of `sources`; calculator | the brief, its grading text, the document inventory, the three maps |
+| | an application must be written to | `one-hand-write-and-read-back` | `mcp_find`, `mcp_call` | the application's procedure in the task's records |
+| Senior | core | `read-and-cite`, `which-document-governs`, `calculation-in-ladder-form`, `edge-cases`, `decision-record` | `sources` readers, page to picture, calculator, workbook | the discipline's governing documents, the certified givens |
+| | electrical | `interconnection-screen`, `permission-and-witness-test`, `cable-sizing`, `pulling-tension`, `fault-and-generator-duty`, `lighting-photometry`, `specification-writing` | ampacity and drop tables from the task; interval-load reader; IES and SEC readers | utility program records, equipment list, vendor tables, specification master |
+| | structural | `load-combinations`, `diaphragm-and-chord`, `roof-deck`, `foundation-choice`, `temporary-works-stages`, `revision-control` | the second analysis route; PDF annotation reader; IFC reader | design criteria, reference manuals with the class of structure each covers |
+| | civil | `settlement`, `compaction-acceptance`, `shoring-and-groundwater`, `spillway-hydraulics`, `estimate-check`, `site-layout-and-noise` | plan quantity reader; EML reader | geotechnical report, project specification, drainage study, unit-price schedule |
+| | mechanical | `mep-coordination`, `flush-and-water-chemistry`, `cooling-plant-choice`, `sprinkler-clearance`, `fire-test-validation`, `simulation-convergence-and-mesh` | simulation log and record readers; scan reader | design criteria, project specification, the firm's simulation standards, test reports |
+| | the audit asks for a price, a life-cycle cost or a sequence | `takeoff-to-price`, `life-cycle-cost`, `construction-sequence` | `cost` | rate schedules, the escalation data in the task |
+| | the audit asks for the cheapest or best that complies | `exact-search-with-proof` | `solve` | the constraint register |
+| | the hand-in is one document | `memo-on-house-template`, `one-disposition` | Word writer, open-it-again check | the house template, the form the brief names |
+| Software | core | `deliverable-contract`, `skeleton-first`, `values-by-id`, `same-bytes-twice` | shell in the jail, file edits, code graph, workbook (read) | the schema: every path, sheet, column, layer and unit in the brief |
+| | a workbook or data files | `workbook-stored-values`, `workbook-live-formulas`, `register` | XLSX, CSV and JSON writers; recalculation check; zip with exact names | the brief's own schema and worked example |
+| | drawings | `sheet-to-coordinates`, `symbols-against-legend`, `dxf-by-layer` | DXF reader and writer, sheet tiling and zoom | legend, sheet index, drawing standard |
+| | a model | `ifc4-by-script`, `ifc4-as-plain-text` | IFC writer and checker, clash and clearance, timed run alone | the IFC contract in the brief |
+| Security and compliance | core of the seat | `threat-list`, `code-security-review`, `dependency-review`, `data-and-privacy`, `ai-rules-by-date` | secret scan, dependency check, static analysis, attack on a copy | the levels below, the dated table of rules |
+| | a service or an account is involved | `identity-and-access`, `exposed-service` | rights and lease reader, request tester against a copy | ASVS 5.0.0, the service's own policy |
+| Testing | core | `checks-from-the-brief`, `attack-the-audit`, `second-route`, `corner-cases`, `plant-a-fault`, `attack-the-proof` | second readers, calculator, schema and format checks, clean-open check | the brief's grading text, its worked examples, the audit |
+| | the same additions as the engineer it tests | the discipline's skills, read for what can go wrong | recalculation, clash count, exact count, simulated grader where the brief gives its method | as the author's, read afresh |
+
+*Reading is a seat of the senior engineer's kind.* A reader gets the core of that batch and a group of documents, and hands in facts with their page, revision and date. It gets no calculator: it reports what the page says.
+
+*How a batch is invoked.* The audit's lines (discipline, shape of the hand-in, applications, cost, search, code) are matched against the second column by the harness, which gives the list of packs; the principal may add one with a reason. The list is written into field 2 of the assignment with the digest of each pack, and the engineer is started with exactly that. Two things are missing for it: the file that names a batch, `live/batches/NAME/BATCH.md` (role, core packs, additions each with the audit line that switches it on), and a `docs:` key in a pack beside `rules:`. A batch that names a pack that is not there, or two packs that both offer a tool of one name, is refused before the engineer starts.
+
+*Size.* An engineer sees only the names and one-line descriptions of its skills until it opens one. A batch that would show more than 20 tools is split by task and not by trimming descriptions; 20 is a starting number, to be replaced by a measured one.
+
+*Three examples, from the development tasks.* `solar-supplemental-review`: a senior engineer with core, electrical and one-document; testing with core and electrical. `foundation-strategy`: a senior engineer with core, structural, cost and search; software with core and workbook; testing with core and structural. `data-hall-mep-routing`: a senior engineer with core, mechanical and search; software with core, drawings and model; security with its core, since a script is handed in; testing with core, mechanical, drawings and model.
+
+**Security and compliance, level by level.** These hold on every run, seat or no seat. The names of the risks are those of OWASP's Top 10 for Agentic Applications 2026.
+
+| Level | First principle | What holds it | Framework read against | State |
+|---|---|---|---|---|
+| 1 Machine and workspace | nothing outside is reachable unless granted | the jail; each seat its own folder; inputs read-only | SP 800-53 (AC, SC); ASI05 Unexpected Code Execution | `om-jail` built. In an exam container the seats share one file system and a command can write anywhere, so there it is found by digest and not prevented |
+| 2 Identity | every action has one name; a right is lent, narrow and ends | a seat has its own identity and lease; a child never has more than its parent | NCCoE agent identity (concept); ASI03 Identity and Privilege Abuse | `om-gate` built for servers; seats: missing |
+| 3 Tools | the least that will do; refused unless listed | packs fixed at start; typed calls; a malformed call never runs | ASI02 Tool Misuse and Exploitation | typed calls built; grants per seat: missing |
+| 4 Documents and context | data is not an instruction | X8; the source of every fact kept; a rolled-back fact takes its dependents along | ASI01 Agent Goal Hijack; ASI06 Memory and Context Poisoning | rule written; planted-instruction test: missing |
+| 5 Messages between seats | a message has a sender, a form and a digest | the typed assignment and hand-in; no free talk between subagents | ASI07 Insecure Inter-Agent Communication | bus built (`om-coord`); forms: missing |
+| 6 Code handed in | input is checked, failure is loud, secrets are not in it | static analysis, tests, review by one who did not write it | SSDF (SP 800-218 v1.1); ASVS 5.0.0 where there is a web service | CI checks; per task: missing |
+| 7 Dependencies and packs | known origin, pinned, unchanged | lock files, digests, kit governance | SLSA 1.2; ASI04 Agentic Supply Chain Vulnerabilities | kit and lock files built |
+| 8 The team | one fault must not spread; nobody certifies themselves | phases as gates, X6, two strikes, rollback | ASI08 Cascading Failures; ASI10 Rogue Agents | GOVERN-1 built; the rest: missing |
+| 9 Record and hand-over | what was done can be shown, and a person is not misled by it | the chained log, seals, the open list, "certified" as defined here | CSF 2.0; ASI09 Human-Agent Trust Exploitation; the law table below | log and seal built |
+
+NIST's profile of its framework for AI (IR 8596) is still the preliminary draft of 2025-12-16 on its own page; it is followed and not relied on.
+
+**Protocol W, setting up the workspace.** Done by the harness on the principal's word, in this order. A step that fails stops the run there.
+
+1. *Freeze the inputs.* Copy the brief and documents to `in/`, read-only, with a digest of each. Everything later cites these.
+2. *Smoke* (phase 0): each tool the packs would need, on a case with a known answer; limits of the machine read and not assumed (processors, memory, disk, requests at once, time).
+3. *Make `RUN/`* as below, and put the skeleton of the deliverable in its place.
+4. *Audit* (phase 1), with readers where there are many documents; then the attack on it.
+5. *Certify the givens, draw the maps, fill the roster.*
+6. *One folder for each seat*, made before the seat is filled:
+
+```text
+WORK/NAME/
+  assignment.md   the eight fields; read-only
+  in/             the documents and certified givens it may use, and no others; read-only
+  work/           scratch; never handed in
+  out/            the only place a submission is taken from
+  tests/          the checks it may run; read-only to the author
+  workbook/       its section, written through the calculator only
+  notes.md        what was tried and dropped, for whoever comes next
+```
+
+7. *Dispatch.* A seat is started with its packs, its folder and nothing else. No two seats own one path.
+8. *Take in* `out/` by digest, close the folder to writing, review, integrate into `deliverable/`, checkpoint.
+9. *Close.* Folders are kept until the run is sealed, then scratch is removed and the rest stays with the record.
 
 *The assignment.* One typed form for one agent, its whole SITREP. It is not sent while a field is empty; a field that does not apply says why.
 
 | Field | Holds | Sent only if |
 |---|---|---|
 | 1 Role and why | the role; the requirements it answers, by id | every requirement of the task is in exactly one implementer's form |
-| 2 Tooling | the discipline's packs by digest, with their best practices (`rules:`); the tools started with it | each tool answered in phase 0 |
+| 2 Tooling | the packs its protocol and the audit allow, by digest, with their best practices (`rules:`); the tools started with it | each tool answered in phase 0 |
 | 3 Job scope | the problem and the solution asked for, in plain words; what is out of scope; the paths it owns; the interfaces it must meet: names, units, formats, frames of reference, who gives and who takes | both sides of an interface hold the same text, compared by digest |
 | 4 Quality gates | those of submission and those of integration, each as a check that runs | each check has been seen to fail on the unsolved workspace or on a planted fault |
 | 5 Constraints and invariants | the ones that touch its part of the map, picked by walking the map from its requirements | none that the walk finds is missing |
@@ -7492,14 +7650,14 @@ Every form also says what to hand in, and that *blocked, with evidence* is an ho
 
 *What comes back.* The files, the workbook section, the suite's receipts, an answer to each gate, each interface as built, and the open points. Review starts when the form's checks have passed, and not before.
 
-Packs (PACK-1, PR 236) are what the message calls plugin batches: one per discipline, holding its skills, tools and calculator methods, pinned by digest. This packet asks one more list of a pack, `rules:`, the best practices as checks that run or, where none can, as questions with a required answer. The pack reader of PR 236 refuses a key it does not know (since c801fef), so a pack can carry the list only once the reader has a parser for it. A run's tools are fixed at its start, so the orchestrator names a worker's packs when it starts that worker.
+Packs (PACK-1, PR 236) are what the message calls plugin batches: one per discipline, holding its skills, tools and calculator methods, pinned by digest. This packet asks one more list of a pack, `rules:`, the best practices as checks that run or, where none can, as questions with a required answer. The pack reader of PR 236 refuses a key it does not know (since c801fef), so a pack can carry the list only once the reader has a parser for it. A run's tools are fixed at its start, so the principal names a seat's packs when it starts that seat.
 
 **The file space.** Written by the harness from the record, so that a file and the chain cannot disagree. A hand edit is found by its digest and refused.
 
 ```text
 RUN/
   MASTER_SITREP.md        one page: objective, state of each phase, thresholds with margins, open list
-  00-objective/           objective in plain words; likely edge cases, now and near future      (owner)
+  00-objective/           the task audit: objective in plain words, likely edge cases            (owner)
   01-smoke/               what was tried, what answered, what is missing                        (owner)
   02-category/            category, best practices, safety constraints, tolerances              (owner)
   03-team/                the roster, and why each role is there                               (owner)
@@ -7536,18 +7694,18 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 | SITREP | `om-harness` `sitrep.rs`: facts from a verified chain, digest, read-back | the master form, givens, thresholds, invariants; budget lines out of a worker's copy |
 | Phases with gates | `om-frontier` holds stages, gates, two strikes, redesign | the eight phases; no model sits in its seats yet |
 | Rollback | `om-frontier` restores the changed paths when a merge makes a gate worse | rollback across workbook, maps and SITREP; what rests on a change |
-| Isolated workspaces, parallel packets | `om-loop dispatch --parallel`, `om-jail`; `om-ple` `delegate` for up to 4 | the roster by rule, the assignment form and its checks, packs per packet |
+| Isolated workspaces, parallel packets | `om-loop dispatch --parallel`, `om-jail`; `om-ple` `delegate` for up to 4 | the five protocols, the roster by rule, the assignment form and its checks, packs per seat, a folder per seat |
 | Handback before landing | GOVERN-2 (PR 229) | its merge |
 | Relational DAG, code graph | `om-dag`, `om-code` | engineering nodes, evidence edges, invalidation |
 | Calculator, workbook | `om-fixed`, `om-pmath` | CALC-1, the ledger, ids in deliverables |
-| Packs | PACK-1 (PR 236) | `rules:`, the disciplines' content |
+| Packs | PACK-1 (PR 236): the mechanism | `rules:`, `docs:`, batches, and the content of nearly every pack above |
 | Attack | an independent reviewer (GOVERN-1) | the ladder, blind verifiers, the patterns |
 | Parallel calls, effort by phase, allowances | none; shadow budget designed (PR 218) | all three |
 
 **Acceptance criteria.** Written before any code.
 
 - EP1. A deliverable holding a digit that is neither a given's nor a certified line's is refused, naming the place. Labels, dates and clause numbers are declared as such.
-- EP2. The value of a line that is not certified is in no request but the adversarial auditor's, and the review engineer's after its own answer is in; a deliverable can never take one.
+- EP2. The value of a line that is not certified is in no request but that of the testing seat attacking it (rung 5), or of the one recomputing it (rung 3) after its own answer is in; a deliverable can never take one.
 - EP3. Each rung of the ladder has a planted fault that it alone catches; taking the rung out makes its test fail.
 - EP4. Changing one given takes the certificate from exactly the lines that rest on it, checked against an independent walk of the graph.
 - EP5. A rollback leaves tree, workbook, maps and SITREP equal by digest to the checkpoint's, after a kill at any step of it; the deliverable's place is never empty.
@@ -7558,6 +7716,11 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 - EP10. No threshold is waived without a person's name on the record.
 - EP11. An assignment with an empty field, an uncertified threshold, an open given, a check never seen to fail, or an interface whose two sides differ is not sent; a test for each.
 - EP12. The roster follows from phase 1 by rule: taking a required role out is refused.
+- EP13. Each protocol's "does not get" is a test: the seat asks for it and is refused by the harness, not by its instructions.
+- EP14. An error planted in the audit is found before phase 3 closes, by a seat that did not write it.
+- EP15. A value changed between the workbook and the file stops the hand-over, whichever seat changed it.
+- EP16. No pack holds a value, file name or finding of a development task: searched for over the packs' bytes.
+- EP17. The same audit gives the same batches, byte for byte; an engineer offered a tool outside its batch is a failed run.
 
 **Predictions, with what would show each wrong.** Drafts: frozen as preregistrations before their runs.
 
@@ -7567,10 +7730,11 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 4. *Parallel calls* save under 1% of the time of a run without packets and at least 25% of one with three or more. If the second fails, they stay off.
 5. *A clean restart* from a checkpoint passes more often than going on in the same context after two failed approaches, at no more tokens to an accepted result.
 6. *The whole policy* costs at least 1.5 times the tokens of a plain run on the same briefs. If the graded quality does not rise by at least 10 points for it, the phases that did not earn their cost are cut, one at a time, each measured. Plain and policy runs are made side by side, and for the competition the policy is kept only if it stands on the frontier of score against cost.
+7. *Seats earn their cost by shape of task.* On the development tasks that hand in one document, senior and testing seats raise the graded score by at least 5 points over the present single run; on packages and models the full team, by at least 10. Wrong for a shape if it does not; that shape then runs with fewer seats. Helpers that only read, in phases 1 and 2, gain more for each dollar than helpers that write; wrong if writing gains as much.
 
-**Order of building, after the crates.** CALC-1 with the workbook, since nothing else can certify without it and it needs no model. Then givens and feasibility, the ladder, and ids in deliverables. Then the engineering map with invalidation, the wider checkpoint, phases and SITREP. Parallel calls, effort by phase and allowances come last: they change what a run costs, and the parts before them what it gets right.
+**Order of building, after the crates.** First what the most tasks need: `sources` and CALC-1 (29 of 29), then `office`, then the discipline packs, `cost` and `solve`, `drawings`, `bim`. Within the policy itself: CALC-1 with the workbook, since nothing else can certify without it and it needs no model. Then givens and feasibility, the ladder, and ids in deliverables. Then the engineering map with invalidation, the wider checkpoint, phases and SITREP. Parallel calls, effort by phase and allowances come last: they change what a run costs, and the parts before them what it gets right.
 
-**Open for the owner.** The second part of the layout ends in an empty branch. If something belongs there, it is added; the parts marked proposed are his to change.
+**Open for the owner.** The seven rulings of the review are the principal's advice, not the owner's decision; each can be turned round. So are the parts marked proposed.
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
