@@ -275,7 +275,9 @@ impl Queue {
 
     fn stamp(&self) -> Result<Stamp, OmError> {
         let m = fs::metadata(&self.dir).map_err(|e| self.unlisted(e))?;
-        Ok((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+        // A file may be given the number the folder had.
+        let ino = if m.is_dir() { m.ino() } else { 0 };
+        Ok((m.dev(), ino, m.ctime(), m.ctime_nsec()))
     }
 
     fn unlisted(&self, e: std::io::Error) -> OmError {

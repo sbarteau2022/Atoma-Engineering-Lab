@@ -267,8 +267,6 @@ struct Agent {
     lost: bool,
     /// What was wrong, until the entry that says so can be made.
     wrong: Option<String>,
-    /// Its down queue did not take a message: no other is sent to it.
-    unsent: bool,
     head: Digest32,
     run: Option<Digest32>,
     grace: Grace,
@@ -292,7 +290,6 @@ impl Agent {
             waiting: Vec::new(),
             lost: false,
             wrong: None,
-            unsent: false,
             head: Digest32::ZERO,
             run: None,
             grace: Grace::default(),
@@ -777,9 +774,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 )
             })?;
             match self.send(bus, &agent, seq, &bytes)? {
-                Some(Delivery::Written) => done.sent_again += 1,
-                Some(Delivery::AlreadyThere) => done.already_there += 1,
-                Some(Delivery::Undeliverable(_)) | None => {}
+                Delivery::Written => done.sent_again += 1,
+                Delivery::AlreadyThere => done.already_there += 1,
+                Delivery::Undeliverable(_) => {}
             }
         }
         self.settle_all()?;
@@ -1175,24 +1172,19 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     }
 
     /// Sends one message whose `Sent` entry is made. A queue that does not
-    /// take it is what is wrong with its agent, to which nothing is sent any
-    /// more (`None`): a later message would find its place's one before empty.
+    /// take it is what is wrong with its agent.
     fn send(
         &mut self,
         bus: &mut dyn CoordinatorBus,
         agent: &[u8],
         seq: u32,
         message: &[u8],
-    ) -> Result<Option<Delivery>, OmError> {
-        if self.agent(agent)?.unsent {
-            return Ok(None);
-        }
+    ) -> Result<Delivery, OmError> {
         let sent = bus.send_down(agent, seq, message)?;
         if let Delivery::Undeliverable(why) = &sent {
-            self.agent_mut(agent)?.unsent = true;
             self.wrong(agent, format!("message {seq} cannot be sent to it: {why}"))?;
         }
-        Ok(Some(sent))
+        Ok(sent)
     }
 
     /// Takes one up message from `agent`. Returns the digest of the answer
@@ -2509,6 +2501,21 @@ mod tests {
             assert_eq!((found.completed, found.entries_on_disk), (0, log.len()));
             let (mut side, _) = SpoolCoordinator::reopen(&root, &c.positions()).unwrap();
             c.reconcile(&mut side).unwrap();
+            // Dead at any entry before, it comes to the same chain: what was
+            // sent is there, and what cannot be is found again.
+            let whole = std::fs::read(&journal).unwrap();
+            let mut end = super::super::log::header_bytes().len();
+            while whole_tap && !root.join("a/up/x").exists() && end < whole.len() {
+                end += 36 + u32::from_le_bytes(whole[end..end + 4].try_into().unwrap()) as usize;
+                let cut = dir.0.join(format!("cut-{end}"));
+                std::fs::write(&cut, &whole[..end]).unwrap();
+                let (mut c, _) =
+                    Coordinator::recover(&cut, policy, &agents(), at(), None, &chains).unwrap();
+                let (mut side, _) = SpoolCoordinator::reopen(&root, &c.positions()).unwrap();
+                c.reconcile(&mut side).unwrap();
+                c.pump(&mut side).unwrap();
+                assert!(c.log() == &log, "{words}: cut at {end}");
+            }
             // b is still heard, and a is not.
             let ask = BusBody::Proposal(Box::new(proposal(9, 1, "X")));
             b.send(&up(b"b", lb.entries()[0].digest(), 1, ask)).unwrap();

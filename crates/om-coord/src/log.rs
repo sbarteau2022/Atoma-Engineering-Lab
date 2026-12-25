@@ -379,7 +379,7 @@ impl Order {
     }
 }
 
-fn header_bytes() -> Vec<u8> {
+pub(crate) fn header_bytes() -> Vec<u8> {
     let mut out = COORD_LOG_MAGIC.to_vec();
     out.extend_from_slice(&COORD_LOG_VERSION.to_le_bytes());
     out
