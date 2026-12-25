@@ -76,7 +76,7 @@ use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 // Both files are this account's own (0600), as the security packet asks of
 // a run directory's files.
 use std::os::unix::fs::OpenOptionsExt;
@@ -141,24 +141,8 @@ pub struct RecordId {
 impl RecordId {
     /// Draws a new id from 32 bytes of the operating system's random source.
     pub fn draw(identity: Digest32, activation: Digest32) -> Result<RecordId, OmError> {
-        use std::os::unix::fs::FileTypeExt;
-        let mut nonce = [0u8; 32];
-        let cannot = |e: std::io::Error| {
-            refuse(
-                "cannot read 32 bytes of /dev/urandom for the record id; none is invented",
-                format!("error=\"{e}\""),
-            )
-        };
-        let mut f = File::open("/dev/urandom").map_err(cannot)?;
-        // A plain file planted at the path would give a chosen, repeatable id.
-        let kind = f.metadata().map_err(cannot)?.file_type();
-        if !kind.is_char_device() {
-            return Err(refuse(
-                "/dev/urandom is not a character device; the record id is not drawn from it",
-                format!("file_type={kind:?}"),
-            ));
-        }
-        f.read_exact(&mut nonce).map_err(cannot)?;
+        let nonce = om_private::random_32()
+            .map_err(|why| refuse("no record id can be drawn", format!("error={why:?}")))?;
         Ok(RecordId::from_nonce(&nonce, identity, activation))
     }
 
