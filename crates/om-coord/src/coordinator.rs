@@ -2073,7 +2073,7 @@ fn compare(
 #[cfg(test)]
 mod tests {
     use super::super::membus::MemBus;
-    use super::super::monitor::tests::{open, start, turn, C};
+    use super::super::monitor::tests::{attempt, open, start, turn, C};
     use super::*;
     use om_harness::agent::ports::{BusPort, ModelError};
     use om_harness::agent::ModelPort;
@@ -2201,7 +2201,8 @@ mod tests {
     fn what_is_wrong_with_one_agent_ends_the_watch_over_that_agent_alone() {
         let la = loop_log(vec![opened(1)]);
         let ra = la.entries()[0].digest();
-        let ended = grown(&la, vec![closing(0, 0, 0)]);
+        let ended = grown(&la, vec![start(1), closing(0, 0, 0)]);
+        let going = ended.prefix(2).unwrap();
         let p = up(
             b"a",
             ra,
@@ -2220,8 +2221,14 @@ mod tests {
             (open(), up(b"a", ra, 1, BusBody::Cancel), "came up the bus"),
             (vec![], p.clone(), "has not read"),
             (vec![broken], p.clone(), "tap frame"),
-            // Early, of another head, of another length.
+            // Early, of a chain that is not closed, of another head, of another
+            // length.
             (open(), false_done(la.head(), 2), "done message"),
+            (
+                frames(&going, 0..),
+                up(b"a", ra, 1, done(&going)),
+                "done message",
+            ),
             (frames(&ended, 0..), false_done(d(77), 2), "done message"),
             (
                 frames(&ended, 0..),
@@ -2263,6 +2270,390 @@ mod tests {
                     .closed
             );
         }
+    }
+
+    /// A small generator of the same numbers every time (xorshift).
+    struct Dice(u64);
+
+    impl Dice {
+        fn roll(&mut self, sides: u32) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 33) as u32 % sides
+        }
+    }
+
+    /// Frames that follow one another, each a right link, in no checked order.
+    fn unchecked(kinds: Vec<EntryKind>) -> Vec<Vec<u8>> {
+        let mut head = Digest32::ZERO;
+        let one = |(seq, kind)| {
+            let (frame, digest) = frame_of(head, seq, kind);
+            head = digest;
+            frame
+        };
+        (0..).zip(kinds).map(one).collect()
+    }
+
+    /// Review 1, finding 1: what the coordinator reads live, in parts, and
+    /// what `read_tap` reads afterwards are the same chains, right or wrong.
+    #[test]
+    fn a_chain_is_read_live_exactly_when_its_tap_reads_back() {
+        let (dir, s) = store("same-rules");
+        let root = dir.0.join("spool");
+        let names: Vec<Vec<u8>> = (0..250).map(|n| format!("a{n}").into_bytes()).collect();
+        let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+        let mut seen = [0; 2];
+        let mut s = Some(s);
+        for round in 0..8 {
+            let s = match s.take() {
+                Some(s) => s,
+                None => DirStore::open(&dir.0).unwrap(),
+            };
+            let mut bus = MemBus::new(&names).unwrap();
+            let mut c =
+                Coordinator::open(CoordinatorPolicy::with_defaults(4), &names, s, None).unwrap();
+            for (i, agent) in names.iter().enumerate() {
+                let mut kinds = Vec::new();
+                let mut t = 1;
+                for n in 0..1 + dice.roll(8) {
+                    // Mostly the turn in progress, now and then another.
+                    let at = [t, t, t, t, t, t, t, t, t + 1, t - 1][dice.roll(10) as usize];
+                    let kind = match dice.roll(24) {
+                        _ if n == 0 && dice.roll(16) > 0 => open(),
+                        0 => open(),
+                        1 => closing(t, 0, 0),
+                        2..=9 => start(at),
+                        10..=13 => attempt(at, dice.roll(2) == 0),
+                        _ => {
+                            t += u32::from(at == t);
+                            turn(at, &[C(i as u8, n as u8, false)], u64::from(t))
+                        }
+                    };
+                    kinds.push(kind);
+                }
+                let mut frames = unchecked(kinds);
+                if dice.roll(8) == 0 {
+                    // A changed byte under a digest made anew.
+                    let last = frames.pop().unwrap();
+                    let mut body = last[4..last.len() - 32].to_vec();
+                    let at = dice.roll(body.len() as u32) as usize;
+                    body[at] ^= 1 << dice.roll(8);
+                    let digest = sha256(&body);
+                    if let Ok(read) = LoopEntryBody::decode(&body, 0) {
+                        assert_eq!(read.encode(), body, "two encodings of {read:?}");
+                    }
+                    frames.push([&last[..4], &body, &digest.0].concat());
+                }
+                let folder = root.join(name(agent));
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("tap.log"), frames.concat()).unwrap();
+                let rest = frames.split_off(dice.roll(frames.len() as u32 + 1) as usize);
+                bus.put_tap(agent, frames);
+                if i % 2 == 0 {
+                    c.pump(&mut bus).unwrap();
+                }
+                bus.put_tap(agent, rest);
+            }
+            c.pump(&mut bus).unwrap();
+            for agent in &names {
+                let live = c.agent(agent).unwrap();
+                let back = super::super::spool::read_tap(&root, agent);
+                assert_eq!(!live.lost, back.is_ok(), "round {round}: {:?}", c.faults());
+                if let Ok(back) = &back {
+                    assert_eq!(back.chain.as_ref().map(LoopLog::head), Some(live.head));
+                }
+                seen[usize::from(live.lost)] += 1;
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 300), "{seen:?}");
+    }
+
+    /// Review 1, finding 1: a frame whose number is right and whose `prev` is
+    /// of another chain.
+    #[test]
+    fn a_tap_frame_of_the_right_number_and_a_wrong_link_is_refused() {
+        let (_dir, s) = store("link");
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut c =
+            Coordinator::open(CoordinatorPolicy::with_defaults(4), &agents(), s, None).unwrap();
+        let (first, _) = frame_of(Digest32::ZERO, 0, open());
+        let (second, _) = frame_of(d(9), 1, start(1));
+        c.step(&mut bus, b"a", &[first]).unwrap();
+        let e = c.step(&mut bus, b"a", &[second]).unwrap_err().to_string();
+        assert!(
+            e.contains("does not continue") && e.contains("seq=1"),
+            "{e}"
+        );
+    }
+
+    /// Review 1, findings 1 to 3: what agent a does to its own folder, before
+    /// the first look or after it, ends the watch over a alone; the journal
+    /// says why; and the coordinator, dead, is recovered from the folder as
+    /// it then is, its tap broken or its queue gone, and replays from it.
+    #[test]
+    fn an_agent_that_breaks_its_folder_is_lost_and_the_dead_coordinator_is_recovered_from_it() {
+        use super::super::log::read_journal;
+        use super::super::spool::{file_name, read_recorded_tap, read_tap};
+        type Harm = fn(&Path);
+        fn more(root: &Path, bytes: &[u8]) {
+            use std::io::Write as _;
+            let mut options = std::fs::OpenOptions::new();
+            let tap = options
+                .append(true)
+                .create(true)
+                .open(root.join("a/tap.log"));
+            tap.unwrap().write_all(bytes).unwrap();
+        }
+        fn again(root: &Path, at: u32) {
+            let kind = turn(at, &[C(1, 1, false)], 20);
+            more(root, &frame_of(repeats().head(), 3, kind).0);
+        }
+        let nothing: Harm = |_| {};
+        let cases: [(Harm, Harm, bool, &str); 10] = [
+            // Its tap: never a chain; a turn twice; one skipped; a wrong
+            // link; not a frame.
+            (
+                |r| more(r, &[0xff; 40]),
+                nothing,
+                false,
+                "longer than any entry",
+            ),
+            (nothing, |r| again(r, 1), false, "not the next turn"),
+            (nothing, |r| again(r, 3), false, "not the next turn"),
+            (
+                nothing,
+                |r| more(r, &frame_of(d(9), 3, start(2)).0),
+                false,
+                "does not continue",
+            ),
+            (nothing, |r| more(r, &[0; 40]), false, "digest"),
+            (
+                nothing,
+                |r| std::fs::write(r.join("a/up/x"), b"").unwrap(),
+                true,
+                "not named",
+            ),
+            // Its down queue: the place taken; gone; a file; b's.
+            (
+                |r| std::fs::write(r.join("a/down").join(file_name(1, &d(5))), b"x").unwrap(),
+                nothing,
+                true,
+                "another message holds this place",
+            ),
+            (
+                |r| std::fs::remove_dir(r.join("a/down")).unwrap(),
+                nothing,
+                true,
+                "spool queue",
+            ),
+            (
+                |r| {
+                    std::fs::remove_dir(r.join("a/down")).unwrap();
+                    std::fs::write(r.join("a/down"), b"").unwrap();
+                },
+                nothing,
+                true,
+                "spool queue",
+            ),
+            (
+                |r| {
+                    std::fs::remove_dir(r.join("a/down")).unwrap();
+                    std::os::unix::fs::symlink("../b/down", r.join("a/down")).unwrap();
+                },
+                nothing,
+                true,
+                "spool queue",
+            ),
+        ];
+        for (before, after, whole_tap, words) in cases {
+            let (dir, _) = store("broken-folder");
+            let (root, journal) = (dir.0.join("spool"), dir.0.join("coord.log"));
+            let at = || DirStore::open(dir.0.join("store")).unwrap();
+            let policy = CoordinatorPolicy::with_defaults(4);
+            let mut side = SpoolCoordinator::open(&root, &agents()).unwrap();
+            let mut c =
+                Coordinator::open_journaled(policy, &agents(), at(), None, &journal).unwrap();
+            before(&root);
+            more(&root, &frames(&repeats(), 0..).concat());
+            c.pump(&mut side).unwrap();
+            after(&root);
+            let mut b = SpoolEndpoint::open(&root, b"b").unwrap();
+            let lb = repeats();
+            lb.entries().iter().for_each(|e| b.sealed(e).unwrap());
+            c.pump(&mut side).unwrap();
+            assert_eq!(b.poll().unwrap().len(), 1, "{words}: {:?}", c.faults());
+            let [fault] = c.faults() else {
+                panic!("{words}: {:?}", c.faults())
+            };
+            assert!(
+                fault.contains("agent a") && fault.contains(words),
+                "{fault}"
+            );
+            // The process dies.
+            drop((c, side));
+            let log = read_journal(&journal).unwrap().log;
+            let why = log.lost(b"a").expect("a lost entry");
+            assert!(why.contains(words) && log.lost(b"b").is_none(), "{why}");
+            assert_eq!(read_tap(&root, b"a").is_ok(), whole_tap, "{words}");
+            let taps: Vec<(Vec<u8>, LoopLog)> = agents()
+                .into_iter()
+                .filter_map(|n| {
+                    let tap = read_recorded_tap(&root, &n, &log).unwrap();
+                    tap.chain.map(|chain| (n, chain))
+                })
+                .collect();
+            let chains: Vec<_> = taps.iter().map(|(a, l)| (a.as_slice(), l)).collect();
+            let (mut c, found) =
+                Coordinator::recover(&journal, policy, &agents(), at(), None, &chains).unwrap();
+            assert_eq!((found.completed, found.entries_on_disk), (0, log.len()));
+            let (mut side, _) = SpoolCoordinator::reopen(&root, &c.positions()).unwrap();
+            c.reconcile(&mut side).unwrap();
+            // b is still heard, and a is not.
+            let ask = BusBody::Proposal(Box::new(proposal(9, 1, "X")));
+            b.send(&up(b"b", lb.entries()[0].digest(), 1, ask)).unwrap();
+            more(&root, b"anything");
+            c.pump(&mut side).unwrap();
+            assert_eq!(b.poll().unwrap().len(), 1, "{words}");
+            let closed = c.close().unwrap();
+            let r = replay_coordinator(&closed.log, &policy, &closed.store, &chains).unwrap();
+            assert!(r.closed && r.took == 1);
+
+            // What the journal read must be there, and no other agent's tap
+            // may be broken.
+            if log.read_of(b"a").is_some() {
+                let tap = root.join("a/tap.log");
+                let bytes = std::fs::read(&tap).unwrap();
+                let mut bad = bytes.clone();
+                bad[60] ^= 1;
+                for bad in [&bad[..], &bytes[..bytes.len() / 4]] {
+                    std::fs::write(&tap, bad).unwrap();
+                    assert!(read_recorded_tap(&root, b"a", &log).is_err(), "{words}");
+                }
+            }
+            let tap = root.join("b/tap.log");
+            let bytes = [std::fs::read(&tap).unwrap(), vec![0; 40]].concat();
+            std::fs::write(&tap, bytes).unwrap();
+            let e = read_recorded_tap(&root, b"b", &log)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("digest"), "{e}");
+        }
+    }
+
+    /// Review 1, planted fault 3, and finding 4: a bus that counts what is
+    /// asked of it for agent a, over a spool.
+    struct Counted(SpoolCoordinator, u32);
+
+    impl CoordinatorBus for Counted {
+        fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
+            self.0.send_down(a, s, m)
+        }
+        fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            self.1 += u32::from(a == b"a");
+            self.0.take_up(a)
+        }
+        fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            self.1 += u32::from(a == b"a");
+            self.0.tap(a)
+        }
+        fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+            self.0.take_seat()
+        }
+        fn no_more(&mut self) {
+            self.0.no_more();
+        }
+    }
+
+    #[test]
+    fn a_lost_agent_is_asked_for_nothing_any_more() {
+        let (dir, s) = store("not-asked");
+        let root = dir.0.join("spool");
+        let mut bus = Counted(SpoolCoordinator::open(&root, &agents()).unwrap(), 0);
+        let mut c =
+            Coordinator::open(CoordinatorPolicy::with_defaults(4), &agents(), s, None).unwrap();
+        std::fs::write(root.join("a/tap.log"), [0xff; 40]).unwrap();
+        c.pump(&mut bus).unwrap();
+        assert_eq!((bus.1, c.faults().len()), (2, 1));
+        c.pump(&mut bus).unwrap();
+        c.pump_rest(&mut bus).unwrap();
+        assert_eq!((bus.1, c.faults().len()), (2, 1));
+    }
+
+    /// Review 1, finding 4: one look takes a share of agent a's long tap and
+    /// of its many messages, and b is answered in the same look; nothing is
+    /// lost, the record replays, and the last look takes what is left though
+    /// a process of a's writes on.
+    #[test]
+    fn a_look_takes_a_share_of_each_agent_and_the_last_one_takes_the_rest() {
+        let (dir, s) = store("shares");
+        let root = dir.0.join("spool");
+        let policy = CoordinatorPolicy::with_defaults(4);
+        let mut bus = SpoolCoordinator::open(&root, &agents()).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+        let mut kinds = vec![open()];
+        kinds.extend(std::iter::repeat_with(|| start(1)).take(5_000));
+        let la = loop_log(kinds);
+        let tap = root.join("a/tap.log");
+        std::fs::write(&tap, frames(&la, 0..).concat()).unwrap();
+        let mut a = SpoolEndpoint::open(&dir.0.join("other"), b"a").unwrap();
+        for n in 1..=40 {
+            let p = BusBody::Proposal(Box::new(proposal(9, n, "X")));
+            a.send(&up(b"a", la.entries()[0].digest(), n, p)).unwrap();
+        }
+        std::fs::remove_dir(root.join("a/up")).unwrap();
+        std::fs::rename(dir.0.join("other/a/up"), root.join("a/up")).unwrap();
+        let mut b = SpoolEndpoint::open(&root, b"b").unwrap();
+        let lb = repeats();
+        lb.entries().iter().for_each(|e| b.sealed(e).unwrap());
+
+        c.pump(&mut bus).unwrap();
+        assert_eq!(b.poll().unwrap().len(), 1);
+        let read = c.agent(b"a").unwrap().read as usize;
+        assert!((LOOK_FRAMES..=2 * LOOK_FRAMES).contains(&read), "{read}");
+        let mut looks = 1;
+        while c.pump(&mut bus).unwrap().took == 0 {
+            looks += 1;
+        }
+        // Its messages wait for the end of its tap, and then come by shares.
+        assert_eq!(c.agent(b"a").unwrap().read, la.len() as u64);
+        assert!((4..=10).contains(&looks), "{looks}");
+        assert_eq!(c.agent(b"a").unwrap().up as usize, LOOK_MESSAGES);
+
+        // What is written once the last look began is not looked at.
+        struct Writes(SpoolCoordinator, PathBuf, LoopLog);
+        impl CoordinatorBus for Writes {
+            fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
+                self.0.send_down(a, s, m)
+            }
+            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+                self.0.take_up(a)
+            }
+            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+                let got = self.0.tap(a);
+                if a == b"a" {
+                    self.2 = grown(&self.2, vec![start(1)]);
+                    let all = frames(&self.2, 0..).concat();
+                    std::fs::write(&self.1, all).unwrap();
+                }
+                got
+            }
+            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+                self.0.take_seat()
+            }
+            fn no_more(&mut self) {
+                self.0.no_more();
+            }
+        }
+        let mut bus = Writes(bus, tap, la);
+        c.pump_rest(&mut bus).unwrap();
+        assert_eq!(c.agent(b"a").unwrap().up, 40);
+        let written = bus.2.len() as u64;
+        assert!(c.agent(b"a").unwrap().read + 2 < written);
+        let closed = c.close().unwrap();
+        assert!(closed.faults.is_empty(), "{:?}", closed.faults);
+        let views: [(&[u8], &LoopLog); 2] = [(b"a", &bus.2), (b"b", &lb)];
+        replay_coordinator(&closed.log, &policy, &closed.store, &views).unwrap();
     }
 
     /// Finding COO-5: agent a opens and sends between two looks of one pump.
@@ -2389,6 +2780,8 @@ mod tests {
         let mut bus = MemBus::new(&agents()).unwrap();
         let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
         bus.put_seat(&seat_act(2, b"a", SeatKind::Cancel));
+        // Right by its number, and after the wrong one.
+        bus.put_seat(&seat_act(1, b"a", SeatKind::Cancel));
         assert_eq!(c.pump(&mut bus).unwrap().seat, 0);
         bus.put_seat(&seat_act(1, b"a", SeatKind::Cancel));
         bus.endpoint(b"b").unwrap().publish(&repeats()).unwrap();
