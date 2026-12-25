@@ -24,15 +24,18 @@
 //! cost of a row of `Linear` or `Head` depends on the matrices) and the
 //! registry it describes. A store read under another of the four is refused
 //! by name. A registry entry changed in any field that decides what an entry
-//! is voids the store through the registry's digest; a changed native source
-//! or build switch voids it through the engine digest.
+//! is voids the store through the registry's digest; a changed native source,
+//! build switch or MLX file voids it through the engine digest. MLX's library,
+//! its headers and the files installed beside it are in that digest by their
+//! bytes, read at the build, and an engine refuses to start on an MLX library
+//! other than the one it was built with.
 //!
 //! What the key does not tell apart: two devices the probe describes alike
 //! (it reports no GPU core count), the operating system's version and its
-//! Metal compiler, environment variables MLX reads at run time, an MLX
-//! library changed under unchanged headers, a compiler replaced at the same
-//! path, and the Rust code around the native engine. A seed that such a
-//! change made wrong is the controller's to correct by measurement.
+//! Metal compiler, environment variables MLX reads at run time, a compiler
+//! replaced at the same path, and the Rust code around the native engine. A
+//! seed that such a change made wrong is the controller's to correct by
+//! measurement.
 //!
 //! [`in_motion`] is the join: the registry's lossless alternatives for one
 //! ask (`kernels::choices`) and this store's records become the candidates
@@ -43,7 +46,7 @@
 //! order or filed twice, a trailing byte). Durable replacement of the file
 //! (checksum, atomic swap) is packet SV-9's.
 
-use crate::kernels::{Choices, Registry};
+use crate::kernels::{bands_within, Choices, Entry, Registry};
 use om_engine_ir::ids::{BandId, OperationId, VariantId};
 use om_engine_ir::kernel::{Band, Family, KernelVariant, Operation};
 use om_engine_ir::substrate::{AccelFeature, AcceleratorArch, GpuFamily, Substrate};
@@ -141,9 +144,9 @@ pub struct EngineDigest([u8; 32]);
 
 impl EngineDigest {
     /// SHA-256 over named byte strings, in name order: the digests of the
-    /// native sources and the build switches `om-engine-sys` states
-    /// (`ENGINE_BUILD`). Refused: an
-    /// empty list, and a name listed twice.
+    /// native sources and of MLX's files, and the build switches, as
+    /// `om-engine-sys` states them (`ENGINE_BUILD`). Refused: an empty list,
+    /// and a name listed twice.
     pub fn of(parts: &[(&str, &[u8])]) -> Result<EngineDigest, OmError> {
         let refuse = |what: String| {
             Err(OmError::Refused(format!(
@@ -275,8 +278,22 @@ fn refuse(what: &str, detail: impl fmt::Display) -> OmError {
 }
 
 const HEADER: usize = STORE_MAGIC.len() + 2 + 32 + 32 + 32 + 32 + 4;
-const RECORD: usize = 2 + 2 + 2 + 8 + 4 + 8;
+/// Three ids of two bytes, the cost, the sample count and the step.
+const RECORD: usize = 3 * 2 + 8 + 4 + 8;
 const WIDTH: usize = 4 + 8 + 4;
+/// The bytes of the width count, which follows the kernel records.
+const WIDTH_COUNT: usize = 4;
+
+/// The largest scheduler width a record can be filed under.
+pub const MAX_WIDTH: u32 = u16::MAX as u32;
+
+/// Whether `entry` serves `operation` in all of `band`.
+fn serves(entry: &Entry, operation: Operation, band: Band) -> bool {
+    entry.operations.contains(&operation)
+        && entry.phases.contains(&band.phase())
+        && entry.rows.holds(band.rows())
+        && entry.context.holds(band.context())
+}
 
 /// A cost a selection ledger can hold, over at least one measurement.
 fn measured(what: impl fmt::Display, ns_per_row: u64, samples: u32) -> Result<(), OmError> {
@@ -315,28 +332,38 @@ impl CalibrationStore {
         &self.key
     }
 
-    /// What `insert` and `decode_for` hold of every record.
-    fn admit(&self, registry: &Registry<'_>, record: &CalibrationRecord) -> Result<(), OmError> {
-        let digest = registry.digest();
-        if digest != self.key.registry {
-            return Err(refuse(
-                REGISTRY_MISMATCH,
-                format!(
-                    "store={}, registry={}",
-                    hex(&self.key.registry),
-                    hex(&digest)
-                ),
-            ));
+    /// Every operation, band and variant a kernel record can be filed under,
+    /// each once, in canonical order: those an entry of `registry` serves.
+    pub fn sites(registry: &Registry<'_>) -> Vec<(Operation, Band, KernelVariant)> {
+        let mut sites = BTreeMap::new();
+        for e in registry.entries() {
+            for phase in e.phases {
+                for band in bands_within(*phase, e.rows, e.context) {
+                    for o in e.operations.iter().filter(|o| serves(e, **o, band)) {
+                        sites.insert((o.id(), band.id(), e.variant.id()), (*o, band, e.variant));
+                    }
+                }
+            }
         }
+        sites.into_values().collect()
+    }
+
+    /// The bytes of the largest store `decode_for` accepts for `registry`: the
+    /// header, one record for every site and one for every width. A reader need
+    /// not take more.
+    pub fn max_len(registry: &Registry<'_>) -> usize {
+        HEADER + Self::sites(registry).len() * RECORD + WIDTH_COUNT + MAX_WIDTH as usize * WIDTH
+    }
+
+    /// What `insert` and `decode_for` hold of every record. `registry` is the
+    /// store's: each of the two checks its digest once.
+    fn admit(registry: &Registry<'_>, record: &CalibrationRecord) -> Result<(), OmError> {
         measured(record, record.ns_per_row, record.samples)?;
         let band = record.band;
-        let registered = registry.entries().iter().any(|e| {
-            e.variant == record.variant
-                && e.operations.contains(&record.operation)
-                && e.phases.contains(&band.phase())
-                && e.rows.holds(band.rows())
-                && e.context.holds(band.context())
-        });
+        let registered = registry
+            .entries()
+            .iter()
+            .any(|e| e.variant == record.variant && serves(e, record.operation, band));
         if !registered {
             return Err(refuse(
                 "no registry entry of the variant serves the operation in the band",
@@ -356,7 +383,18 @@ impl CalibrationStore {
         registry: &Registry<'_>,
         record: CalibrationRecord,
     ) -> Result<(), OmError> {
-        self.admit(registry, &record)?;
+        let digest = registry.digest();
+        if digest != self.key.registry {
+            return Err(refuse(
+                REGISTRY_MISMATCH,
+                format!(
+                    "store={}, registry={}",
+                    hex(&self.key.registry),
+                    hex(&digest)
+                ),
+            ));
+        }
+        Self::admit(registry, &record)?;
         self.records.insert(record.key(), record);
         Ok(())
     }
@@ -386,7 +424,7 @@ impl CalibrationStore {
     /// cost above `om_regulator::selection::MAX_COST`.
     pub fn insert_width(&mut self, record: WidthRecord) -> Result<(), OmError> {
         let what = format!("width={}", record.width);
-        if !(1..=u32::from(u16::MAX)).contains(&record.width) {
+        if !(1..=MAX_WIDTH).contains(&record.width) {
             return Err(refuse("a width outside 1..=65535 is no candidate", what));
         }
         measured(what, record.ns_per_row, record.samples)?;
@@ -554,7 +592,7 @@ impl CalibrationStore {
                 ));
             }
             last = Some(record.key());
-            store.admit(registry, &record)?;
+            Self::admit(registry, &record)?;
             store.records.insert(record.key(), record);
         }
         for (i, w) in widths.as_chunks::<WIDTH>().0.iter().enumerate() {

@@ -75,8 +75,9 @@
 //! cost rows that overlap) has no single answer, and it cannot reach
 //! `select`.
 
-use crate::registry::{KernelClass, SubstrateClass};
+use crate::registry::{KernelClass, Storage, SubstrateClass};
 use crate::resolve::Purpose;
+use crate::rule::RuleId;
 use om_engine_ir::fact::Fact;
 use om_engine_ir::ids::Phase;
 use om_engine_ir::kernel::{
@@ -134,8 +135,12 @@ pub struct Entry {
     /// (K-LIN-6). Stated exactly when it reads quantized weights; `check`
     /// refuses a missing one by name.
     pub form: Option<DequantForm>,
-    /// Element types of the rows, pages and state it reads and writes.
-    pub elements: &'static [Dtype],
+    /// Element type of the rows it computes.
+    pub element: Dtype,
+    /// Element types of the K/V pages and the recurrent state it keeps.
+    /// `check` refuses one missing where an operation keeps that kind, and
+    /// one stated where none does.
+    pub stores: Storage,
     pub row_invariance: RowInvariance,
     /// Substrate classes with a parity receipt, and the §9 ledger row.
     pub certified: &'static [(SubstrateClass, &'static str)],
@@ -242,6 +247,12 @@ const AFTER_ONE: ContextSpan = ContextSpan {
 /// before it.
 const FIRST: ContextSpan = ContextSpan { min: 0, max: 1 };
 
+/// What the attention entries of the served path keep: pages in bfloat16.
+const MLX_PAGES: Storage = Storage {
+    kv: Some(Dtype::Bf16),
+    state: None,
+};
+
 /// The served MLX entries' common fields; each row below overrides what is
 /// its own.
 const MLX: Entry = Entry {
@@ -258,7 +269,8 @@ const MLX: Entry = Entry {
     context: ContextSpan::ANY,
     weights: WeightAccept::ReadsNone,
     form: None,
-    elements: &[Dtype::Bf16],
+    element: Dtype::Bf16,
+    stores: Storage::NONE,
     row_invariance: RowInvariance::Proven {
         evidence: JOINT_EQUALS_SOLO,
     },
@@ -267,12 +279,14 @@ const MLX: Entry = Entry {
 };
 
 /// The paged read's row invariance on the served path: in a joint pass the
-/// executor calls it once per row, each on its own pages
-/// (`rt_mlx_model_executor.cpp` `build_rows`).
+/// executor hands it every row, each with its own pages. R-036 ran one call a
+/// row; since `b514522c` Metal makes one for all, which an engine compares
+/// with the rows alone at every width before it starts.
 const PAGED_ROWS: &str = "rt::paged_sdpa reads each sequence's own pages through its own block \
-                          table (native/rt/rt_paged_sdpa.cpp), called once per row of a joint \
-                          pass (build_rows); R-036 property 1 and crates/om-server/tests/rows.rs \
-                          (s7c-R15) show the joint pass equal to solo";
+                          table (native/rt/rt_paged_sdpa.cpp); R-036 property 1 and \
+                          crates/om-server/tests/rows.rs (s7c-R15) show the joint pass equal to \
+                          solo with one call a row; one call for all (b514522c) is held to that \
+                          by check_attention_widths at every start";
 
 /// Every kernel variant in this source tree.
 ///
@@ -316,7 +330,11 @@ pub const VARIANTS: &[Entry] = &[
         context: ContextSpan::ANY,
         weights: WeightAccept::ReadsNone,
         form: None,
-        elements: &[Dtype::F32],
+        element: Dtype::F32,
+        stores: Storage {
+            kv: Some(Dtype::F32),
+            state: None,
+        },
         row_invariance: RowInvariance::Proven {
             evidence: "native/rt/tests/test_attention.cpp batch_invariance_bitwise (a sequence's \
                        rows are bit-equal alone and inside a three-sequence plan, full and \
@@ -340,7 +358,8 @@ pub const VARIANTS: &[Entry] = &[
         context: ContextSpan::ANY,
         weights: WeightAccept::ReadsNone,
         form: None,
-        elements: &[Dtype::F32],
+        element: Dtype::F32,
+        stores: Storage::NONE,
         row_invariance: RowInvariance::Proven {
             evidence: "native/rt/rt_position.cpp apply_position takes one head vector and its \
                        absolute position and nothing of any other row; \
@@ -399,7 +418,8 @@ pub const VARIANTS: &[Entry] = &[
     Entry {
         variant: KernelVariant::MlxQmv,
         operations: &[Operation::Head],
-        layer_kinds: ATTN_AND_GD,
+        // The model needs a head; no layer does.
+        layer_kinds: KindSet::NONE,
         phases: &[Phase::PrefillChunk],
         rows: TWO_UP,
         weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
@@ -451,8 +471,8 @@ pub const VARIANTS: &[Entry] = &[
             variant: KernelVariant::MlxQmv,
             evidence: "native/rt/rt_qmv_rows.h sums every row as MLX's qmv_fast sums it alone, \
                        factored as it is (K-LIN-3, K-LIN-6); R-036 property 1 (M rows equal M \
-                       single steps at M = 2, 4, 8, 16) and crates/om-server/tests/rows.rs \
-                       (s7c-R15)",
+                       single steps at M = 2, 4, 8, 16); the text rebuilt since (b6880a8a) gave \
+                       MLX's bits on the M1 (evidence/m1/nightly-2026-12-21/pr117)",
         },
         operations: &[Operation::Linear, Operation::Head],
         layer_kinds: ATTN_AND_GD,
@@ -474,6 +494,7 @@ pub const VARIANTS: &[Entry] = &[
         variant: KernelVariant::MlxSdpa,
         operations: &[Operation::AttentionPaged],
         capability: Capability::UnifiedMemory,
+        stores: MLX_PAGES,
         phases: &[Phase::PrefillChunk],
         rows: TWO_UP,
         row_invariance: RowInvariance::NotShown,
@@ -483,6 +504,7 @@ pub const VARIANTS: &[Entry] = &[
         variant: KernelVariant::MlxSdpa,
         operations: &[Operation::AttentionPaged],
         capability: Capability::UnifiedMemory,
+        stores: MLX_PAGES,
         phases: &[Phase::PrefillChunk],
         rows: ONE_ROW,
         context: FIRST,
@@ -495,6 +517,7 @@ pub const VARIANTS: &[Entry] = &[
         variant: KernelVariant::RtPagedSdpa,
         operations: &[Operation::AttentionPaged],
         capability: Capability::UnifiedMemory,
+        stores: MLX_PAGES,
         phases: &[Phase::Decode],
         rows: ONE_UP,
         context: AFTER_ONE,
@@ -508,6 +531,7 @@ pub const VARIANTS: &[Entry] = &[
         variant: KernelVariant::RtPagedSdpa,
         operations: &[Operation::AttentionPaged],
         capability: Capability::UnifiedMemory,
+        stores: MLX_PAGES,
         phases: &[Phase::PrefillChunk],
         rows: ONE_ROW,
         context: AFTER_ONE,
@@ -522,8 +546,13 @@ pub const VARIANTS: &[Entry] = &[
     Entry {
         variant: KernelVariant::MlxGatedDelta,
         operations: &[Operation::GatedDeltaUpdate],
+        // The snapshot store reads and writes its rows from the host.
+        capability: Capability::UnifiedMemory,
         layer_kinds: KindSet::of(&[LayerKind::GatedDelta]),
-        elements: &[Dtype::Bf16, Dtype::F32],
+        stores: Storage {
+            kv: None,
+            state: Some(Dtype::F32),
+        },
         ..MLX
     },
     // The dense feed-forward's activation: the compiled `swiglu`.
@@ -601,14 +630,6 @@ pub enum Unfit {
     NotRowInvariant,
 }
 
-fn phase_name(p: Phase) -> &'static str {
-    match p {
-        Phase::PrefillChunk => "prefill",
-        Phase::Decode => "decode",
-        Phase::Verify => "verify",
-    }
-}
-
 impl fmt::Display for Unfit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -634,7 +655,7 @@ impl fmt::Display for Unfit {
             Unfit::NotCertified(c) => {
                 write!(f, "it holds no parity receipt for substrate class {c}")
             }
-            Unfit::Phase(p) => write!(f, "it does not run in the {} phase", phase_name(*p)),
+            Unfit::Phase(p) => write!(f, "it does not run in the {} phase", p.name()),
             Unfit::Rows { serves } => write!(
                 f,
                 "it serves rows {}..={}, which do not hold the band's rows",
@@ -918,7 +939,7 @@ impl<'r> Registry<'r> {
     /// SHA-256 over every field of every entry that [`Entry::fit`] or the
     /// family rule reads, in registry order: variant, family, class,
     /// backend, device, capability, operations, layer kinds, phases, spans,
-    /// accepted weights, dequantization form, element types, row invariance
+    /// accepted weights, dequantization form, element and store types, row invariance
     /// and certified substrate classes. A calibration store is filed under
     /// it, so a registry that gains or loses an entry, or changes one in any
     /// of those fields, voids the store. Measured costs (`costs`) and the
@@ -934,7 +955,7 @@ pub fn digest_of(entries: &[Entry]) -> [u8; 32] {
     {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
-        h.update(b"om-intel-registry-v2");
+        h.update(b"om-intel-registry-v3");
         h.update((entries.len() as u32).to_le_bytes());
         let name = |h: &mut Sha256, text: &str| {
             h.update((text.len() as u32).to_le_bytes());
@@ -1011,7 +1032,10 @@ pub fn digest_of(entries: &[Entry]) -> [u8; 32] {
                     name(&mut h, form.name());
                 }
             }
-            types(&mut h, e.elements);
+            name(&mut h, e.element.name());
+            for kept in [e.stores.kv, e.stores.state] {
+                name(&mut h, kept.map_or("none", Dtype::name));
+            }
             h.update([u8::from(e.row_invariance.is_proven())]);
             h.update((e.certified.len() as u32).to_le_bytes());
             for (class, _) in e.certified {
@@ -1181,7 +1205,9 @@ const fn contexts_overlap(a: ContextSpan, b: ContextSpan) -> bool {
 /// between them would have no rule).
 ///
 /// Also refuses: an entry that lists an operation only layers need and
-/// serves it in no layer kind; a device capability on the CPU; an accepted
+/// serves it in no layer kind; an entry that keeps K/V pages or recurrent
+/// state and does not state their element type, or states one and keeps
+/// none; a device capability on the CPU; an accepted
 /// format list with nothing in it, or a check at load that names no check;
 /// an entry that reads quantized weights and states no dequantization form,
 /// or states one and reads none (K-LIN-6); two quantized entries of one
@@ -1220,6 +1246,19 @@ pub fn check(registry: &[Entry]) -> Result<(), OmError> {
                 e,
                 "an entry serves an operation only layers need in no layer kind",
             ));
+        }
+        for (kept, stated, what) in [
+            (KEEPS_PAGES, e.stores.kv, "K/V pages"),
+            (KEEPS_STATE, e.stores.state, "recurrent state"),
+        ] {
+            if e.operations.iter().any(|o| kept.contains(o)) != stated.is_some() {
+                return Err(bad(
+                    e,
+                    &format!(
+                        "an entry's stated store of {what} disagrees with the operations it lists"
+                    ),
+                ));
+            }
         }
         if e.capability != Capability::None && e.device == Device::Cpu {
             return Err(bad(e, "an entry on the CPU states a device capability"));
@@ -1343,6 +1382,11 @@ pub fn check(registry: &[Entry]) -> Result<(), OmError> {
     }
     Ok(())
 }
+
+/// Operations that read and write K/V pages.
+const KEEPS_PAGES: &[Operation] = &[Operation::AttentionPaged, Operation::AttentionSliding];
+/// Operations that read and write recurrent state.
+const KEEPS_STATE: &[Operation] = &[Operation::GatedDeltaUpdate, Operation::Mamba2Update];
 
 /// Operations only a layer needs, never the model as a whole.
 const fn layer_only(o: Operation) -> bool {
@@ -1626,6 +1670,56 @@ pub fn bands_within(phase: Phase, rows: RowSpan, context: ContextSpan) -> Vec<Ba
 /// gives them.
 pub type BoundBands<'r> = Vec<(Band, Vec<(Operation, &'r Entry)>)>;
 
+/// The element types the bound entries keep K/V pages and recurrent state in
+/// (rule AI-K3), checked against the type `model` states.
+///
+/// Refuses two bound entries that keep one pool in two types, and a stated
+/// type of which a bound store does not hold every value. A model that states
+/// no type is not compared.
+pub fn bound_storage(model: &ModelFacts, bound: &BoundBands<'_>) -> Result<Storage, OmError> {
+    let one = |what: &str, of: fn(&Storage) -> Option<Dtype>| -> Result<Option<Dtype>, OmError> {
+        let mut found: Option<(Dtype, KernelVariant)> = None;
+        for (_, entry) in bound.iter().flat_map(|(_, chosen)| chosen) {
+            let Some(kept) = of(&entry.stores) else {
+                continue;
+            };
+            match found {
+                None => found = Some((kept, entry.variant)),
+                Some((first, by)) if first != kept => {
+                    return Err(OmError::Refused(format!(
+                        "intel.kernels: {}: two bound kernels store the {what} in two element \
+                         types ({by}={}, {}={})",
+                        RuleId::K3,
+                        first.name(),
+                        entry.variant,
+                        kept.name()
+                    )))
+                }
+                Some(_) => {}
+            }
+        }
+        let kept = found.map(|(t, _)| t);
+        if let (Some(store), Some(stated)) = (kept, model.dtype) {
+            // Float32 holds every value of the two 16-bit types; neither of
+            // those holds the other's or float32's.
+            if store != stated && store != Dtype::F32 {
+                return Err(OmError::Refused(format!(
+                    "intel.kernels: {}: the model states {stated} (dtype) and the bound kernels \
+                     store its {what} in {}, which does not hold every {stated} value",
+                    RuleId::K3,
+                    store.name(),
+                    stated = stated.name()
+                )));
+            }
+        }
+        Ok(kept)
+    };
+    Ok(Storage {
+        kv: one("K/V pages", |s| s.kv)?,
+        state: one("recurrent state", |s| s.state)?,
+    })
+}
+
 /// The entries bound in each of `bands`, in the order given, each as
 /// [`bind`] gives it; or the first band, in that order, with a need that
 /// has none (K-R6). What a server binds at attach for every band it can
@@ -1642,6 +1736,9 @@ pub fn bind_bands<'r>(
         .map(|band| Ok((*band, bind(registry, machine, needs, purpose, *band)?)))
         .collect()
 }
+
+#[cfg(test)]
+mod claims;
 
 #[cfg(test)]
 mod tests {
@@ -1714,7 +1811,11 @@ mod tests {
         context: ContextSpan::ANY,
         weights: WeightAccept::ReadsNone,
         form: None,
-        elements: &[Dtype::F32],
+        element: Dtype::F32,
+        stores: Storage {
+            kv: Some(Dtype::F32),
+            state: None,
+        },
         row_invariance: RowInvariance::Proven { evidence: NO_TEST },
         certified: &[(LINUX_X86_64, NO_PARITY_RUN), (MACOS_ARM64, NO_PARITY_RUN)],
         costs: &[],
@@ -2079,6 +2180,7 @@ mod tests {
         };
         let decode = Entry {
             operations: &[Operation::Linear],
+            stores: Storage::NONE,
             weights: reads,
             form: Some(DequantForm::Factored),
             ..STAND
@@ -2120,6 +2222,17 @@ mod tests {
             );
             assert_eq!(e.hole(), HoleId::Discover01, "{e}");
         }
+        // An entry on a device this machine does not have says nothing about
+        // what is missing here, unless every entry in the band is one.
+        let elsewhere = Entry {
+            variant: KernelVariant::ReferencePosition,
+            device: Device::Accelerator(AcceleratorKind::Metal),
+            ..decode
+        };
+        let e = chosen(&[decode, elsewhere], &s, &a).unwrap_err();
+        assert_eq!(e.hole(), HoleId::Discover01, "{e}");
+        let e = chosen(&[elsewhere], &s, &a).unwrap_err();
+        assert_eq!(e.hole(), HoleId::Kernel01, "{e}");
         // An in-band entry unfit for another reason is the kernel's hole.
         let oracle_only = Entry {
             variant: KernelVariant::ReferencePosition,
@@ -2135,6 +2248,7 @@ mod tests {
         let s = linux();
         let reg = [Entry {
             operations: &[Operation::Linear],
+            stores: Storage::NONE,
             weights: WeightAccept::Affine {
                 bits: 8,
                 group_size: 64,
@@ -2633,6 +2747,24 @@ mod tests {
         }
     }
 
+    /// A span whose ends are one value holds it; one whose ends are the wrong
+    /// way round holds nothing, in rows as in contexts.
+    #[test]
+    fn a_span_of_one_value_is_a_span_and_a_reversed_one_is_refused() {
+        let rows = |min, max| narrowed(RowSpan { min, max }, ContextSpan::ANY);
+        let context = |min, max| narrowed(RowSpan::ANY, ContextSpan { min, max });
+        for entry in [rows(4, 4), context(4, 4), context(0, 0)] {
+            assert_eq!(check(&[entry]), Ok(()));
+        }
+        for entry in [rows(5, 4), context(5, 4)] {
+            assert_eq!(
+                refused(&[entry]),
+                "intel.kernel.registry: an entry's row or context span is empty \
+                 (variant=reference-attention)"
+            );
+        }
+    }
+
     #[test]
     fn a_cost_measured_outside_the_entrys_own_rows_or_contexts_is_refused() {
         const OUTSIDE: &str = "intel.kernel.registry: a cost is measured outside the entry's own \
@@ -2707,6 +2839,7 @@ mod tests {
         let own = Entry {
             variant: KernelVariant::ReferencePosition,
             operations: &[Operation::Position],
+            stores: Storage::NONE,
             ..STAND
         };
         for entries in [[STAND, good, own], [STAND, own, good]] {
@@ -2735,6 +2868,7 @@ mod tests {
         let position = Entry {
             variant: KernelVariant::ReferencePosition,
             operations: &[Operation::Position],
+            stores: Storage::NONE,
             family: Family::EqualTo {
                 variant: KernelVariant::ReferenceAttention,
                 evidence: NO_TEST,
@@ -2801,6 +2935,7 @@ mod tests {
         Entry {
             variant,
             operations: &[Operation::Linear],
+            stores: Storage::NONE,
             weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
             form,
             ..STAND
@@ -2944,6 +3079,7 @@ mod tests {
         );
         let norm = |types: &'static [Dtype], check: &'static str| Entry {
             operations: &[Operation::Norm],
+            stores: Storage::NONE,
             weights: WeightAccept::DenseCheckedAtLoad { types, check },
             ..STAND
         };

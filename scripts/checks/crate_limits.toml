@@ -122,7 +122,9 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # gate verifies the killed and the closed server runs by replay (`verify_unclosed`, `verify_run`).
 [om-drive]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
-src_lines = 16850
+# 16850 -> 17300 with main's packet AIN-8 (PR 248), 2026-12-25: the watch on the engine's working memory (memory.rs, 422
+# lines), which the driving thread fills after each step. Main went over its own limit with it while CI was refused.
+src_lines = 17300
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -148,8 +150,10 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # Packet EDGE, 2026-12-25: 24600 -> 24750 for request log v2: each frame names the sign-in decision that let its
 # request in, and `auth-verify --served` holds the two logs against each other.
 # Packet EDGE-2, 2026-12-25: 24750 -> 24150. The limits, the accept loop and the gate's answers left for om-edge.
+# 24150 -> 24700 with main's crate audit of om-intel (PR 248), 2026-12-25: the opened engine's pools held to the plan
+# and the working memory `GET /v1/engine` shows (569 lines, most in mlx.rs). Main went over its own limit with it too.
 [om-server]
-src_lines = 24150
+src_lines = 24700
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

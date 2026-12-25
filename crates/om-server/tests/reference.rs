@@ -305,6 +305,11 @@ async fn every_response_carries_the_label_and_the_engine_report_says_what_was_as
     assert_eq!(info["engine"]["pipeline_depth"], 2);
     assert_eq!(info["engine"]["pipeline_depth_asked"], 2);
     assert!(info["engine"]["no_step_ahead"].is_null());
+    // Packet AIN-8: it does not allocate through MLX, so it claims no figure.
+    assert_eq!(
+        info["engine"].get("working_memory"),
+        Some(&serde_json::Value::Null)
+    );
     // The faults the backend could not pass on are reported, and a fresh
     // backend has none. A number, not an absent key: absence would hide them.
     for key in ["cancel_refusals", "pump_faults", "lost_faults"] {
@@ -1385,6 +1390,69 @@ fn restore_points_on_a_model_without_recurrent_layers_are_refused_at_start() {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(made.permissions().mode() & 0o7777, 0o700);
         }
+    });
+}
+
+/// Packets AIN-8 and AIN-11: a memory plan given to the backend reaches the
+/// driver, which reads the engine at open and refuses one whose pools are not
+/// the planned size, and the handle the HTTP edge reports from follows it.
+#[test]
+fn a_backend_given_a_memory_plan_follows_it_and_refuses_another_engine() {
+    use om_server::backend::{Backend, BackendConfig};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let (identity, spec) = attached(&checkpoint("planned-memory", 260));
+        let cfg = ReferenceConfig::default();
+        let sched = om_server::reference::scheduler_config(&spec, &cfg);
+        // A reference page holds one token count with om-intel's.
+        assert_eq!(sched.page_tokens, om_intel::PAGE_TOKENS);
+        let page = om_intel::page_bytes(&spec.model.facts(), spec.kv_dtype);
+        let planned = om_drive::PlannedMemory {
+            weights_bytes: 0,
+            page_pool_bytes: page * u64::from(sched.page_count),
+            snapshot_store_bytes: 0,
+            states_outside_pool_bytes: 0,
+            working_reserve_bytes: 0,
+        };
+        let start = |memory, run_dir: &Dir| {
+            let backend = BackendConfig {
+                sched: sched.clone(),
+                ingress: cfg.ingress,
+                queue: cfg.queue,
+                regulator: cfg.regulator,
+                max_positions: None,
+                pipeline_depth: cfg.pipeline_depth,
+                sched_policy: cfg.sched_policy,
+                width_costs: None,
+                attached: om_server::reference::attached_entries().unwrap(),
+                planned: Vec::new(),
+                restore_points: None,
+                checkpoint_every: cfg.checkpoint_every,
+                memory: Some(memory),
+            };
+            let kind = om_server::EngineKind::Reference;
+            Backend::start(kind, identity.clone(), spec.clone(), backend, &run_dir.0)
+        };
+        let run_dir = Dir::new("planned-memory-run");
+        let (backend, engine) = start(planned, &run_dir).unwrap();
+        let watch = engine.memory().expect("the handle has the watch");
+        assert_eq!(watch.report().planned, planned);
+        assert_eq!(watch.readings(), 1, "read at open");
+        backend.shutdown().await.unwrap();
+
+        let wrong = om_drive::PlannedMemory {
+            page_pool_bytes: planned.page_pool_bytes - 1,
+            ..planned
+        };
+        let Err(e) = start(wrong, &Dir::new("planned-memory-wrong")) else {
+            panic!("served with pools of another size than planned");
+        };
+        let e = e.to_string();
+        let both = format!(
+            "planned_bytes={}, engine_bytes={}",
+            wrong.page_pool_bytes, planned.page_pool_bytes
+        );
+        assert!(e.contains(&both), "{e}");
     });
 }
 

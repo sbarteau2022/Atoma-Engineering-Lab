@@ -400,6 +400,10 @@ jobs:
           python3 -I -B scripts/ci/tests/test_step_times.py
           python3 -I -B scripts/ci/tests/test_root_tests.py
           python3 -I -B scripts/checks/tests/test_crate_map.py
+      # G-AI-2 reads ONE_MIND.md, and a change of documents alone selects no crate, so it runs in every run.
+      - name: G-AI-2, the rule table of ONE_MIND §3.4.4 is the code's
+        run: cargo test --quiet --package om-intel --lib
+
       # A new check goes here, below the tests of the crates and every step with a condition of the
       # scope's: then the pull request that adds it runs this job for its own crates, and not
       # everything.

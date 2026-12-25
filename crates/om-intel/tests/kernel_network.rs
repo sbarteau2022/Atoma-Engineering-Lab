@@ -20,11 +20,13 @@ use om_engine_ir::substrate::{
     Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, Backends, Os, Substrate,
 };
 use om_intel::kernels::{
-    bind, bind_bands, choices, coverage, needs, select, Ask, Cost, Entry, Machine, Need,
-    NeedsRefusal, Registry, Unfit, VARIANTS,
+    bind, bind_bands, bound_storage, choices, coverage, needs, select, Ask, Cost, Entry, Machine,
+    Need, NeedsRefusal, Registry, Unfit, VARIANTS,
 };
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, Why};
-use om_intel::{select_kernels, KernelClass, KernelPlan, KernelSetId, Purpose, SubstrateClass};
+use om_intel::{
+    select_kernels, KernelClass, KernelPlan, KernelSetId, Purpose, Storage, SubstrateClass,
+};
 use om_ir::q32::Q32_31;
 use om_regulator::ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption};
 mod real_models;
@@ -262,6 +264,7 @@ fn a_norm_kernel_is_not_chosen_while_the_facts_state_no_format_for_norm_weights(
     let entries = [Entry {
         operations: &[Operation::Norm],
         weights: WeightAccept::Dense(&[Dtype::F16]),
+        stores: Storage::NONE,
         ..STAND
     }];
     let registry = Registry::new(&entries).unwrap();
@@ -483,7 +486,11 @@ const STAND: Entry = Entry {
     context: ContextSpan::ANY,
     weights: WeightAccept::ReadsNone,
     form: None,
-    elements: &[Dtype::F32],
+    element: Dtype::F32,
+    stores: Storage {
+        kv: Some(Dtype::F32),
+        state: None,
+    },
     row_invariance: RowInvariance::Proven { evidence: NO_TEST },
     certified: &[
         (
@@ -537,6 +544,7 @@ fn stand_in(verify_rows: u32) -> Vec<Entry> {
             bias: Dtype::F16,
         },
         form: Some(DequantForm::Factored),
+        stores: Storage::NONE,
         ..STAND
     };
     vec![
@@ -550,11 +558,16 @@ fn stand_in(verify_rows: u32) -> Vec<Entry> {
                 Operation::Activation,
                 Operation::Sample,
             ],
+            stores: Storage {
+                kv: Some(Dtype::F32),
+                state: Some(Dtype::F32),
+            },
             ..STAND
         },
         Entry {
             operations: &[Operation::Norm],
             weights: WeightAccept::Dense(&[Dtype::F16]),
+            stores: Storage::NONE,
             ..STAND
         },
         Entry {
@@ -884,6 +897,27 @@ fn every_decode_step_a_draft_stands_for_is_compared_also_past_a_context_octave()
         "{}",
         withheld[0].1
     );
+}
+
+/// The decode steps a draft of L stands for end at 1 to 1 + L tokens past the
+/// context: none ends at or before the context itself, and the first is named
+/// first.
+#[test]
+fn a_draft_stands_for_no_decode_step_before_the_pass_it_replaces() {
+    let needs = stored("qwq");
+    // From 1024 tokens the steps end in the octave from 1025, which this set
+    // serves; it has no decode variant for a step that ends at 1024 or before.
+    let mut entries = stand_in(32);
+    entries[DECODE].context = ContextSpan {
+        min: 1025,
+        max: u32::MAX,
+    };
+    let (offered, withheld) = offered_drafts(&entries, &needs, &alone(1024), 1..=16);
+    assert_eq!(offered, (0..=16).collect::<Vec<u8>>(), "{withheld:?}");
+    // An empty context takes the largest draft too.
+    entries[DECODE].context = ContextSpan::ANY;
+    let (offered, _) = offered_drafts(&entries, &needs, &alone(0), [16]);
+    assert_eq!(offered, [0, 16]);
 }
 
 #[test]
@@ -1318,8 +1352,15 @@ fn serving_selects_the_network_set_on_each_certified_device() {
         let a = serve_on(&substrate, &accelerator, &record, &model).unwrap();
         assert_eq!(a.set, KernelSetId::MlxNetwork, "{id}");
         assert_eq!(a.class, KernelClass::Throughput);
-        // Gated-delta state is float32; the plan states the widest.
-        assert_eq!(a.storage, Dtype::F32);
+        // Two types, each in its own field: pages in bfloat16, state in
+        // float32.
+        assert_eq!(
+            a.storage,
+            Storage {
+                kv: Some(Dtype::Bf16),
+                state: Some(Dtype::F32),
+            }
+        );
         assert_eq!(a.receipts, receipts, "{id}");
         assert_eq!(
             a.bindings,
@@ -1385,6 +1426,100 @@ fn serving_refuses_with_the_networks_own_refusal() {
     );
 }
 
+/// AIN-4: the bound kernels keep K/V pages in bfloat16, which does not hold
+/// every float16 or float32 value. A model that states one of those is
+/// refused; one that states bfloat16, or nothing, is bound.
+#[test]
+fn serving_refuses_a_model_whose_stated_type_no_bound_kernel_stores() {
+    let record = arch(AcceleratorKind::Metal, Some("applegpu_g13g"));
+    let bind = |dtype| {
+        let mut model = dense_hybrid();
+        model.dtype = dtype;
+        serve_on(&m1_mlx(), &m1_metal(), &record, &model)
+    };
+    for stated in [Dtype::F16, Dtype::F32] {
+        assert_eq!(
+            bind(Some(stated)).unwrap_err().to_string(),
+            format!(
+                "intel.kernels: AI-K3: the model states {name} (dtype) and the bound kernels \
+                 store its K/V pages in bf16, which does not hold every {name} value",
+                name = stated.name()
+            )
+        );
+    }
+    for stated in [Some(Dtype::Bf16), None] {
+        assert!(bind(stated).is_ok(), "{stated:?}");
+    }
+}
+
+/// Two bound kernels that keep one pool in two element types have no one page
+/// size: refused, naming both.
+#[test]
+fn two_bound_kernels_that_store_one_pool_in_two_types_are_refused() {
+    let mut entries = VARIANTS.to_vec();
+    let paged = entries
+        .iter_mut()
+        .find(|e| e.variant == KernelVariant::RtPagedSdpa && e.phases == [Phase::Decode])
+        .unwrap();
+    paged.stores.kv = Some(Dtype::F16);
+    let registry = Registry::new(&entries).unwrap();
+    let (substrate, metal) = (m1_mlx(), m1_metal());
+    let machine = Machine {
+        substrate: &substrate,
+        accelerator: Some(&metal),
+    };
+    let model = dense_hybrid();
+    let bound = bind_bands(
+        &registry,
+        &machine,
+        &needs(&model).unwrap(),
+        Purpose::Serve,
+        &om_intel::served_bands(64),
+    )
+    .unwrap();
+    let e = bound_storage(&model, &bound).unwrap_err().to_string();
+    assert!(
+        e.starts_with("intel.kernels: AI-K3: two bound kernels store the K/V pages in two")
+            && e.contains("rt-paged-sdpa=f16")
+            && e.contains("mlx-sdpa=bf16"),
+        "{e}"
+    );
+}
+
+/// An entry states the element type of what its operations keep, and of
+/// nothing else.
+#[test]
+fn an_entry_that_keeps_a_pool_must_state_its_type_and_no_other() {
+    for (variant, stores, pool) in [
+        (KernelVariant::MlxSdpa, Storage::NONE, "K/V pages"),
+        (
+            KernelVariant::MlxGatedDelta,
+            Storage::NONE,
+            "recurrent state",
+        ),
+        (
+            KernelVariant::MlxQmm,
+            Storage {
+                kv: Some(Dtype::Bf16),
+                state: None,
+            },
+            "K/V pages",
+        ),
+    ] {
+        let mut entries = VARIANTS.to_vec();
+        for e in entries.iter_mut().filter(|e| e.variant == variant) {
+            e.stores = stores;
+        }
+        assert_eq!(
+            Registry::new(&entries).unwrap_err().to_string(),
+            format!(
+                "intel.kernel.registry: an entry's stated store of {pool} disagrees with the \
+                 operations it lists (variant={variant})"
+            )
+        );
+    }
+}
+
 /// What `rt_mlx_model_executor.cpp` runs under the served settings, stated
 /// from its code and independently of the registry:
 ///
@@ -1400,6 +1535,9 @@ fn serving_refuses_with_the_networks_own_refusal() {
 /// - `paged_step` is one query row with a context before it (a context of
 ///   at least two after the step), on every decode row and on a one-token
 ///   prefill chunk that follows another.
+/// - `swiglu` is MLX's compiled one under `Math::Library`, the served default.
+///   `--math pinned`, `exact` and `fixed` run kernels the registry does not
+///   name.
 fn executor_runs(op: Operation, phase: Phase, rows: u32, context_after: u32) -> KernelVariant {
     use KernelVariant::*;
     match op {
