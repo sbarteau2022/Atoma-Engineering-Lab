@@ -5,6 +5,9 @@ run again on untouched files: 137 calls, 5172 s, 34.0% of tool time, in 80 sessi
   of them next turn: 82 calls, 3857 s
   of them same script: 1 calls, 2 s
   of them same but its last filter: 59 calls, 1337 s
+C2 side by side, any read-only call: 22 turns, at most 0 ms saved, 0.0000% of all time
+C2 side by side, no cargo check: 22 turns, at most 0 ms saved, 0.0000% of all time
+turns with a tool call: 3669, with two or more: 22
 calculated, had it been so in every session (whole corpus, median session):
   no check run again on untouched files: 1.318x, 1.062x
   model twice as fast: 1.169x, 1.333x

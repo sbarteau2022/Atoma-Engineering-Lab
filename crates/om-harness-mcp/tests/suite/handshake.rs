@@ -6,7 +6,7 @@
 
 use crate::common::*;
 use om_harness_mcp::{
-    file_sha256, mcp_tool_id, McpConfig, McpStdio, PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED,
+    file_sha256, mcp_tool_id, McpClient, McpConfig, PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED,
     TOOLS_LIST_SCHEME,
 };
 use sha2::{Digest, Sha256};
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 fn refused(rig: &Rig, mode: &str) -> String {
     message(
-        McpStdio::start(rig.config(mode))
+        McpClient::start(rig.config(mode))
             .err()
             .unwrap_or_else(|| panic!("mode {mode} was accepted")),
     )
@@ -150,7 +150,7 @@ fn a_server_that_is_too_slow_to_start_hits_the_startup_deadline_and_is_killed() 
     let mut config = rig.config("slow-start");
     config.startup_millis = 400;
     let started = Instant::now();
-    let text = message(McpStdio::start(config).err().expect("refused"));
+    let text = message(McpClient::start(config).err().expect("refused"));
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "{:?}",
@@ -248,7 +248,7 @@ fn a_program_that_echoes_our_request_is_not_a_server() {
     // method and an id: a server asking us something.
     let dir = TempDir::new("echo");
     let text = message(
-        McpStdio::start(script_program(dir.path(), "echo-server", "exec cat"))
+        McpClient::start(script_program(dir.path(), "echo-server", "exec cat"))
             .err()
             .expect("refused"),
     );
@@ -268,7 +268,7 @@ fn a_program_that_prints_one_plausible_line_is_not_a_server() {
         "-c".to_string(),
         r#"read line; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{}}'; sleep 5"#.to_string(),
     ];
-    let text = message(McpStdio::start(config).err().expect("refused"));
+    let text = message(McpClient::start(config).err().expect("refused"));
     assert!(text.contains("no protocolVersion"), "{text}");
     // The offset is where the result value begins in the server's output.
     assert!(text.contains("stream_offset=33"), "{text}");
@@ -280,7 +280,7 @@ fn a_program_that_exits_at_once_is_refused_with_its_exit_status() {
     // race; both refusals name the exit status and the offset.
     let dir = TempDir::new("exits");
     let text = message(
-        McpStdio::start(script_program(dir.path(), "exits-server", "exit 0"))
+        McpClient::start(script_program(dir.path(), "exits-server", "exit 0"))
             .err()
             .expect("refused"),
     );

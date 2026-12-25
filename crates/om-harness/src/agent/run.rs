@@ -492,6 +492,9 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     pinned_len: usize,
     /// The digest of the encoding of the pinned head, checked every turn.
     pinned: Digest32,
+    /// The entries the model pinned (C65, packet PIN-1), oldest first: the
+    /// entry's id and its summary text. The core view shows the newest.
+    core: Vec<([u8; 16], Vec<u8>)>,
     /// Each archive of the run, in order: the span's digest and how many
     /// messages it holds.
     archives: Vec<(Digest32, u32)>,
@@ -688,6 +691,13 @@ fn refusal(native: &NativeCall, reason: CallRefusal, text: &str) -> CallRecord {
         disposition: Disposition::Refused(reason),
         shown: sha256(text.as_bytes()),
     }
+}
+
+fn bool_arg(values: &[(Vec<u8>, ArgValue)], name: &[u8]) -> Option<bool> {
+    values.iter().find_map(|(n, v)| match v {
+        ArgValue::Bool(b) if n.as_slice() == name => Some(*b),
+        _ => None,
+    })
 }
 
 fn text_arg<'v>(values: &'v [(Vec<u8>, ArgValue)], name: &[u8]) -> Option<&'v [u8]> {
@@ -1043,6 +1053,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         store,
         log,
         pinned_len: head.len(),
+        core: Vec::new(),
         messages: head,
         window,
         completed: 0,
@@ -1476,6 +1487,49 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         // fails the check that follows it.
         let mut head = self.messages[..start].to_vec();
         head.push(pointer.clone());
+        // Packet PIN-1 (C65): the core view is refreshed with the head, in
+        // the place it holds, or put before the first archive pointer.
+        let mut start = start;
+        if let Some(core) = shown::core_view(&self.core) {
+            let core = Message::Notice {
+                role: NoticeRole::Core,
+                text: core,
+            };
+            let held = head.iter().position(|m| {
+                matches!(
+                    m,
+                    Message::Notice {
+                        role: NoticeRole::Core,
+                        ..
+                    }
+                )
+            });
+            match held {
+                Some(at) => {
+                    head[at] = core.clone();
+                    self.messages[at] = core;
+                }
+                None => {
+                    let at = head
+                        .iter()
+                        .position(|m| {
+                            matches!(
+                                m,
+                                Message::Notice {
+                                    role: NoticeRole::Archived(_),
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap_or(start);
+                    head.insert(at, core.clone());
+                    self.messages.insert(at, core);
+                    self.pinned_len += 1;
+                    start += 1;
+                    cut += 1;
+                }
+            }
+        }
         self.pinned = span_digest(&head)?;
         self.pinned_len += 1;
         self.messages.splice(start..cut, [pointer]);
@@ -1660,6 +1714,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     text: pinned.clone(),
                 });
             }
+        }
+        // Packet PIN-1 (C65): what the model pinned outlives a reset.
+        if let Some(core) = shown::core_view(&self.core) {
+            self.messages.push(Message::Notice {
+                role: NoticeRole::Core,
+                text: core,
+            });
         }
         self.messages.push(Message::Notice {
             role: NoticeRole::Reset(number),
@@ -3494,6 +3555,15 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         } = answer
                         {
                             self.new_entries += 1;
+                        }
+                        // Packet PIN-1 (C65): a pinned commit joins the core
+                        // view at the next archive step; a pin of an entry
+                        // already pinned moves it to the newest place.
+                        if let MemoryAnswer::Committed { entry, .. } = &answer {
+                            if bool_arg(values, b"pin") == Some(true) {
+                                self.core.retain(|(e, _)| e != entry);
+                                self.core.push((*entry, text.to_vec()));
+                            }
                         }
                         if let (MemoryOp::Commit, Some(c)) = (op, self.coord.as_mut()) {
                             c.commits.push(digest);

@@ -52,7 +52,14 @@ fn the_crate_has_no_binary_target_and_the_test_server_is_only_an_example() {
             examples.push(name.to_string());
         }
     }
-    assert_eq!(examples, vec!["om-mcp-test-server".to_string()]);
+    examples.sort();
+    assert_eq!(
+        examples,
+        vec![
+            "om-mcp-http-test-server".to_string(),
+            "om-mcp-test-server".to_string()
+        ]
+    );
     // The program the other tests spawn is that example's build.
     let built = super::common::server_path();
     assert!(

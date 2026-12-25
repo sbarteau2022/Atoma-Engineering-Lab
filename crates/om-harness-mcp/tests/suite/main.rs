@@ -14,6 +14,7 @@ mod calls;
 mod determinism;
 mod gate;
 mod handshake;
+mod http;
 mod identity;
 mod protocol;
 mod replay_tools;

@@ -1,5 +1,5 @@
-//! The process edge of the harness: an MCP stdio transport for
-//! [`om_harness::ToolExecutor`].
+//! The process edge of the harness: MCP clients over stdio ([`stdio`]) and
+//! Streamable HTTP ([`http`]) for [`om_harness::ToolExecutor`].
 //!
 //! Provenance: written in this repository (the harness second batch,
 //! 2026-12-13, ONE_MIND.md §3.6 and the §11 log). It answers the audit
@@ -121,7 +121,7 @@
 //! - **No restart.** After any fault, timeout, output overrun or end of
 //!   output the session is over and every later call is a refusal. The
 //!   engine records each as a receipt. A caller that wants another try
-//!   starts a new [`McpStdio`], which has its own identity check.
+//!   starts a new [`McpClient`], which has its own identity check.
 //! - **Hash then spawn is not atomic.** The program file is hashed and then
 //!   executed by path; a writer to that path in between wins. Only the final
 //!   path component is checked for being a symlink.
@@ -155,6 +155,7 @@
 compile_error!("om-harness-mcp spawns child processes by raw path and builds only on unix");
 
 pub mod engineering;
+pub mod http;
 pub mod offer;
 pub mod rpc;
 pub mod stdio;
@@ -164,10 +165,11 @@ pub use engineering::{
     engineering_verify, verify_manifest_json, EngineeringVerifier, INPUT_SCHEMA, TOOL_DESCRIPTION,
     TOOL_NAME,
 };
+pub use http::{check_url, HttpAnswer, HttpPost, McpHttpConfig, PostFault, HTTP_IDENTITY_SCHEME};
 pub use offer::{arg_value, tool_offer};
 pub(crate) use om_json as json;
 pub use stdio::{
-    file_sha256, mcp_tool_id, EnvFrom, ListedTool, McpConfig, McpStdio, CLIENT_NAME,
+    file_sha256, mcp_tool_id, EnvFrom, ListedTool, McpClient, McpConfig, CLIENT_NAME,
     IDENTITY_SCHEME, PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,
 };
 pub use turns::{split, McpShared, McpTurnPort, TURNS_END, TURN_HEADER, TURN_PORT_SCHEME};

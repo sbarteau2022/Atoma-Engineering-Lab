@@ -36,6 +36,7 @@ mod later_tools;
 mod library_tool;
 mod loop2_options;
 mod loop_e2e;
+mod mcp_url;
 mod no_builtin_tools;
 mod past_runs;
 mod real_endpoint;

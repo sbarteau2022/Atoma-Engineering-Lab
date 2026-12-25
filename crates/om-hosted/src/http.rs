@@ -66,9 +66,10 @@ pub enum Fault {
     /// handshake failed (a certificate the trust roots do not cover
     /// included).
     Tls,
-    /// An answer came that is not HTTP/1.1 as [`crate::http1`] reads it, or
-    /// is over its bound.
+    /// An answer came that is not HTTP/1.1 as [`crate::http1`] reads it.
     BadAnswer,
+    /// The answer's body passed the caller's bound.
+    TooLarge,
     /// The call was not made: its path holds a character this client does
     /// not send.
     NotSent,
@@ -105,7 +106,8 @@ fn fault_of(e: &HttpError) -> Fault {
         HttpError::Connect(_) | HttpError::Io(_) | HttpError::TimedOut | HttpError::Cut(_) => {
             Fault::Unreachable
         }
-        HttpError::Protocol(_) | HttpError::TooLarge(_) => Fault::BadAnswer,
+        HttpError::Protocol(_) => Fault::BadAnswer,
+        HttpError::TooLarge(_) => Fault::TooLarge,
     }
 }
 
@@ -176,15 +178,33 @@ impl Client {
 
     /// The exact bytes of a request (headers and body), as they go on the
     /// wire. The key header is written last and only here.
-    fn request_bytes(&self, method: &str, path: &str, body: Option<&[u8]>) -> Vec<u8> {
+    fn request_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(method.as_bytes());
         out.push(b' ');
+        if self.endpoint.prefix.is_empty() && path.is_empty() {
+            out.push(b'/');
+        }
         out.extend_from_slice(self.endpoint.prefix.as_bytes());
         out.extend_from_slice(path.as_bytes());
         out.extend_from_slice(b" HTTP/1.1\r\nHost: ");
         out.extend_from_slice(self.endpoint.authority().as_bytes());
-        out.extend_from_slice(b"\r\nConnection: close\r\nAccept: application/json\r\n");
+        out.extend_from_slice(b"\r\nConnection: close\r\n");
+        if !headers.iter().any(|(n, _)| *n == "accept") {
+            out.extend_from_slice(b"Accept: application/json\r\n");
+        }
+        for (name, value) in headers {
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(b": ");
+            out.extend_from_slice(value.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
         if let Some(b) = body {
             out.extend_from_slice(b"Content-Type: application/json\r\n");
             out.extend_from_slice(format!("Content-Length: {}\r\n", b.len()).as_bytes());
@@ -224,12 +244,32 @@ impl Client {
         body: Option<&[u8]>,
         max_body: usize,
     ) -> Result<Response, CallError> {
+        self.try_exchange(method, path, &[], body, max_body, self.timeout)
+    }
+
+    /// One request with headers of the caller's (the MCP edge: `accept`,
+    /// `mcp-session-id`, `mcp-protocol-version`) and a time limit of its
+    /// own. A header name is a lower-case token and is not one this client
+    /// writes itself (`host`, `connection`, `content-type`,
+    /// `content-length`, the key header); a value is visible ASCII and
+    /// spaces. Anything else is not sent ([`Fault::NotSent`]).
+    pub fn try_exchange(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+        max_body: usize,
+        timeout: Duration,
+    ) -> Result<Response, CallError> {
         let ep = &self.endpoint;
         let failed = |fault: Fault, text: String| CallError {
             fault,
             text: scrub(self.secret(), text),
         };
-        if !path.starts_with('/')
+        // An empty path is the endpoint's own path (the MCP edge posts to
+        // the URL it was given, not below it).
+        if !(path.is_empty() || path.starts_with('/'))
             || !path
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"/._-?=&%".contains(&b))
@@ -243,9 +283,31 @@ impl Client {
                 ),
             ));
         }
-        let bytes = self.request_bytes(method, path, body);
+        let own = ["host", "connection", "content-type", "content-length"];
+        let key_name = self.key.as_ref().map(|(n, _)| n.as_str());
+        for (name, value) in headers {
+            let name_ok = header_name_ok(name) && !own.contains(name) && Some(*name) != key_name;
+            let value_ok = value.bytes().all(|b| (0x20..0x7f).contains(&b));
+            if !name_ok || !value_ok || headers.iter().filter(|(n, _)| n == name).count() > 1 {
+                return Err(failed(
+                    Fault::NotSent,
+                    refuse_text(
+                        ep,
+                        "a request header is not one this client sends",
+                        format!("name={name:?}, value_len={}", value.len()),
+                    ),
+                ));
+            }
+        }
+        if timeout.is_zero() {
+            return Err(failed(
+                Fault::NotSent,
+                refuse_text(ep, "the time limit is zero", "timeout=0"),
+            ));
+        }
+        let bytes = self.request_bytes(method, path, headers, body);
         let (mut conn, deadline) = self
-            .connect()
+            .connect(timeout)
             .map_err(|(fault, text)| failed(fault, text))?;
         let wire = conn.wire();
         http1::write_all(wire, &bytes, &deadline)
@@ -263,7 +325,7 @@ impl Client {
 
     /// The connection, any TLS handshake done, and the deadline of the
     /// exchange on it.
-    fn connect(&self) -> Result<(Conn, Deadline), (Fault, String)> {
+    fn connect(&self, timeout: Duration) -> Result<(Conn, Deadline), (Fault, String)> {
         let ep = &self.endpoint;
         let addrs: Vec<_> = (ep.host.as_str(), ep.port)
             .to_socket_addrs()
@@ -287,7 +349,7 @@ impl Client {
         let mut last = None;
         let mut tcp = None;
         for a in &addrs {
-            match TcpStream::connect_timeout(a, self.timeout) {
+            match TcpStream::connect_timeout(a, timeout) {
                 Ok(s) => {
                     tcp = Some(s);
                     break;
@@ -309,7 +371,7 @@ impl Client {
             ));
         };
         let _ = tcp.set_nodelay(true);
-        let deadline = Deadline::after(self.timeout);
+        let deadline = Deadline::after(timeout);
         #[cfg(feature = "tls")]
         if let Some(config) = &self.tls {
             let tls = |what: &str, e: &dyn std::fmt::Display| {
@@ -450,7 +512,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let bytes = c.request_bytes("POST", "/x", Some(b"{}"));
+        let bytes = c.request_bytes("POST", "/x", &[], Some(b"{}"));
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("POST /pre/x HTTP/1.1\r\nHost: 127.0.0.1:9\r\n"));
         assert_eq!(text.matches("abc123").count(), 1);
@@ -464,6 +526,36 @@ mod tests {
             None
         )
         .is_err());
+    }
+
+    /// Packet MCP-HTTP: the caller's headers go after the client's own, an
+    /// `accept` of the caller's replaces the default one, and a header the
+    /// client writes itself, a folded value or a repeated name is not sent.
+    #[test]
+    fn caller_headers_are_written_and_checked() {
+        let ep = Endpoint::parse("http://127.0.0.1:9/mcp", "--mcp-url").unwrap();
+        let c = Client::new(ep, None, Duration::from_secs(1), None).unwrap();
+        let h = [
+            ("accept", "application/json, text/event-stream"),
+            ("mcp-session-id", "s-1"),
+        ];
+        let text = String::from_utf8(c.request_bytes("POST", "", &h, Some(b"{}"))).unwrap();
+        assert!(text.starts_with("POST /mcp HTTP/1.1\r\n"), "{text}");
+        assert_eq!(text.matches("ccept:").count(), 1, "{text}");
+        assert!(text.contains("accept: application/json, text/event-stream\r\n"));
+        assert!(text.contains("mcp-session-id: s-1\r\n"));
+        let bad: [&[(&str, &str)]; 4] = [
+            &[("host", "x")],
+            &[("mcp-session-id", "a\r\nb: c")],
+            &[("Accept", "x")],
+            &[("a", "1"), ("a", "2")],
+        ];
+        for headers in bad {
+            let e = c
+                .try_exchange("POST", "", headers, None, 10, Duration::from_secs(1))
+                .unwrap_err();
+            assert_eq!(e.fault, Fault::NotSent, "{headers:?}: {}", e.text);
+        }
     }
 
     /// The connect-time rule holds on its own: an endpoint that reached the
