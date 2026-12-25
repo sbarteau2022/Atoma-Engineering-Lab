@@ -58,7 +58,7 @@ pub use coordinator::{
     replay_coordinator, tap_frame, BusPosition, Closed, Coordinator, CoordinatorBus, Delivery,
     DeliveryState, MessageState, Pumped, Reconciled, Recovery, Replayed,
 };
-pub use line::{line, Line, Place};
+pub use line::{line, reads_past, Line, Place};
 pub use log::{
     read_journal, CoordLog, CoordReceipt, Journal, JournalRead, COORD_LOG_MAGIC, COORD_LOG_VERSION,
 };

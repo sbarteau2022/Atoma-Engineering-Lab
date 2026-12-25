@@ -1357,6 +1357,10 @@ fn run_txt_line(dir: &Path, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// How the lines begin that a child says as it starts, whatever comes after:
+/// none of them is why it ended.
+pub const SAID_AT_START: [&str; 2] = ["shell-network: ", "control-files: "];
+
 /// Why a child that left no `run.txt` ended: its last line that names this
 /// program as the speaker (a refused option is said before the usage text),
 /// or its last line.
@@ -1366,8 +1370,13 @@ fn last_line(path: &Path) -> String {
         .and_then(|t| {
             let mut lines = t.lines().rev().filter(|l| !l.trim().is_empty());
             let last = lines.clone().next();
-            let said =
-                lines.find(|l| l.starts_with("om-loop: ") && !l.starts_with("om-loop: warning: "));
+            let cause = |l: &&str| {
+                l.strip_prefix("om-loop: ").is_some_and(|said| {
+                    !said.starts_with("warning: ")
+                        && !SAID_AT_START.iter().any(|s| said.starts_with(s))
+                })
+            };
+            let said = lines.find(cause);
             said.or(last).map(str::to_string)
         })
         .unwrap_or_else(|| "the child wrote nothing on standard error".to_string())
@@ -1454,8 +1463,13 @@ impl Judge<'_> {
                 content: read.map(|r| r.1),
             };
         let Some(0) = code else {
-            let cause = run_txt_line(&run, "error")
-                .unwrap_or_else(|| last_line(&self.out.join(&rel).join("child.stderr")));
+            // No exit code: it did not end by itself, and nothing it wrote
+            // says why.
+            let cause = match code {
+                None => "the child was ended by a signal".to_string(),
+                Some(_) => run_txt_line(&run, "error")
+                    .unwrap_or_else(|| last_line(&self.out.join(&rel).join("child.stderr"))),
+            };
             return fail("child-exit", cause, None);
         };
         let (head, content) = match child_head(&run) {
@@ -2747,7 +2761,7 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
     }
     let code = tree_graph(&d, &base, Some(&dir.join("base")))?;
     let names: Vec<&[u8]> = d.slices.iter().map(|s| s.name.as_slice()).collect();
-    again::check(dir, &plan, &names)?;
+    again::check(dir, &bodies, &names)?;
     let previous = match plan.get("previous")? {
         "none" => None,
         p => {
@@ -3375,6 +3389,10 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     let start = match (&retry, &again) {
         (_, Some(asked)) => again::Again::open(asked).map(|(start, of)| {
             policy = of;
+            // They are run as they stand, and PREV may be someone else's.
+            if let Ok(t) = parse_template(&start.template_bytes) {
+                eprintln!("om-loop dispatch: the settings of --from: {:?}", t.args);
+            }
             start
         }),
         (None, None) => {
@@ -3732,6 +3750,22 @@ mod tests {
         bad.extend_from_slice(b"\xff\xfe\n");
         let e = parse_template(&bad).unwrap_err();
         assert!(e.contains("a task is not UTF-8"), "{e}");
+    }
+
+    /// What a child said as it started is not why it ended.
+    #[test]
+    fn the_last_line_is_no_line_of_the_start() {
+        let path = std::env::temp_dir().join(format!("om-last-line-{}", std::process::id()));
+        let start = SAID_AT_START
+            .map(|s| format!("om-loop: {s}open\n"))
+            .concat();
+        let last = |text: &str| {
+            fs::write(&path, format!("{start}{text}")).unwrap();
+            last_line(&path)
+        };
+        assert_eq!(last("thread 'main' panicked\nat a.rs:1\n"), "at a.rs:1");
+        assert_eq!(last("om-loop: no --out\nusage\n"), "om-loop: no --out");
+        fs::remove_file(&path).unwrap();
     }
 
     /// A template of version 1 is refused by name, whatever it holds: the

@@ -81,6 +81,13 @@ fn within(kind: &CoordKind, at: &BTreeMap<&[u8], &Place>) -> bool {
     }
 }
 
+/// The first of `entries` that reads or takes more of an agent than its place
+/// holds. An agent that is not in `places` never began.
+pub fn reads_past(entries: &[CoordReceipt], places: &[(&[u8], Place)]) -> Option<usize> {
+    let at = places.iter().map(|(n, p)| (*n, p)).collect();
+    entries.iter().position(|e| !within(&e.body().kind, &at))
+}
+
 /// The line of a finished team whose agent `agent` stands at the start of
 /// `turn`. `runs` are the chains of the agents that ran, and `log` the
 /// coordinator's.
@@ -100,7 +107,8 @@ pub fn line(
     };
     if let Some(e) = entries.iter().find(opened_once) {
         return Err(refuse(
-            "a coordinator that is governed or has a seat is not begun again from its middle",
+            "a coordinator that was governed, or whose seat was used, is not begun again from its \
+             middle",
             format!("entry={}", e.body().seq),
         ));
     }
@@ -305,5 +313,199 @@ mod tests {
         assert_eq!((two.places[1].turn, two.places[1].entries), (Some(3), 5));
         let end = line(&log, &[a, b], b"b", 3).unwrap();
         assert_eq!(end.places[1].turn, Some(3));
+    }
+
+    /// Three agents and a coordinator that made up what they did, one entry
+    /// at a time and in any order, from a seed. The comparison is the second
+    /// reader's (PR 268), who ran it over 6,000 histories.
+    struct Made {
+        chains: Vec<LoopLog>,
+        log: CoordLog,
+    }
+
+    const NAMES: [&[u8]; 3] = [b"a", b"b", b"c"];
+
+    fn made(seed: u64) -> Made {
+        let mut state = seed.wrapping_mul(7919).wrapping_add(13);
+        let mut below = |n: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) as usize % n
+        };
+        let mut kinds: Vec<Vec<EntryKind>> = (0..3).map(|_| vec![open()]).collect();
+        let want: Vec<u32> = (0..3).map(|_| 2 + below(4) as u32).collect();
+        // Turns begun, and what the turn does next: begin, answer, send.
+        let (mut turns, mut next) = ([0; 3], [0; 3]);
+        let (mut up, mut down) = (vec![vec![]; 3], vec![vec![]; 3]);
+        let (mut taken_in, mut took, mut read_to) = ([0; 3], [0; 3], [0; 3]);
+        let mut log = CoordLog::default();
+        let agents = NAMES.map(<[u8]>::to_vec).to_vec();
+        let policy = d(9);
+        log.mint(CoordKind::Open { policy, agents }).unwrap();
+        let mut said = Vec::new();
+        let mut messages = 0;
+        loop {
+            let live: Vec<usize> = (0..3)
+                .filter(|i| turns[*i] < want[*i] || next[*i] != 0)
+                .collect();
+            if live.is_empty() && below(3) == 0 {
+                break;
+            }
+            if !live.is_empty() && below(2) == 0 {
+                let i = live[below(live.len())];
+                if next[i] == 0 {
+                    turns[i] += 1;
+                    kinds[i].push(start(turns[i]));
+                    next[i] = 1;
+                } else if taken_in[i] < down[i].len() && below(3) != 0 {
+                    let message = down[i][taken_in[i]];
+                    taken_in[i] += 1;
+                    kinds[i].push(taken(message, taken_in[i] as u32));
+                } else if next[i] == 1 {
+                    kinds[i].push(turn(turns[i], &[], 10));
+                    next[i] = 2;
+                } else if messages < 190 && below(2) == 0 {
+                    messages += 1;
+                    up[i].push(d(messages));
+                    kinds[i].push(EntryKind::Outbox {
+                        message: d(messages),
+                        body: 0x01,
+                        seq: up[i].len() as u32,
+                    });
+                } else {
+                    next[i] = 0;
+                }
+                continue;
+            }
+            let i = below(3);
+            if took[i] < up[i].len() && below(2) == 0 {
+                said.push((i, Err(up[i][took[i]])));
+                took[i] += 1;
+            } else if read_to[i] < kinds[i].len() {
+                read_to[i] += 1 + below(kinds[i].len() - read_to[i]);
+                said.push((i, Ok(read_to[i] as u64 - 1)));
+            } else {
+                continue;
+            }
+            while messages < 190 && below(3) == 0 {
+                let to = below(3);
+                messages += 1;
+                down[to].push(d(messages));
+                said.push((to + 3, Err(d(messages))));
+            }
+        }
+        let chains: Vec<LoopLog> = kinds.into_iter().map(loop_log).collect();
+        let mut seq = [0; 6];
+        for (i, what) in said {
+            let agent = NAMES[i % 3];
+            log.mint(match what {
+                Ok(upto) => read((agent, &chains[i]), upto),
+                Err(message) => {
+                    seq[i] += 1;
+                    let (agent, seq) = (agent.to_vec(), seq[i]);
+                    match i < 3 {
+                        true => CoordKind::Took {
+                            agent,
+                            message,
+                            body: 0x01,
+                            seq,
+                        },
+                        false => CoordKind::Sent {
+                            agent,
+                            message,
+                            body: 0x11,
+                            seq,
+                        },
+                    }
+                }
+            })
+            .unwrap();
+        }
+        let (took, sent) = (seq[..3].iter().sum(), seq[3..].iter().sum());
+        log.mint(CoordKind::Close { sent, took }).unwrap();
+        Made { chains, log }
+    }
+
+    /// The rule as it is written, on one line: nothing kept reads or takes
+    /// past a place, and what each agent took in was sent in what is kept.
+    fn fits(kept: &[CoordReceipt], at: &[(&[u8], Place)]) -> bool {
+        let sent_to = |name: &[u8]| -> Vec<Digest32> {
+            let of = |e: &CoordReceipt| match &e.body().kind {
+                CoordKind::Sent { agent, message, .. } if agent == name => Some(*message),
+                _ => None,
+            };
+            kept.iter().filter_map(of).collect()
+        };
+        reads_past(kept, at).is_none() && at.iter().all(|(n, p)| sent_to(n).starts_with(&p.taken))
+    }
+
+    /// Against every line there is: the answer is the latest that fits, and
+    /// a refusal means that none does.
+    #[test]
+    fn the_line_is_the_latest_of_all_that_fit() {
+        let (mut whole, mut back, mut refused) = (0, 0, 0);
+        for seed in 0..150 {
+            let Made { chains, log } = made(seed);
+            let runs: Vec<(&[u8], &LoopLog)> = NAMES.into_iter().zip(&chains).collect();
+            // Each agent's places, the earliest first and its end last.
+            let all: Vec<Vec<Place>> = chains
+                .iter()
+                .map(|c| {
+                    let before = |t| {
+                        let start = start_of_turn(c, t).unwrap();
+                        Place::before(t, &c.entries()[..start.entry])
+                    };
+                    let end = Place {
+                        turn: None,
+                        ..Place::before(0, c.entries())
+                    };
+                    (1..=last_turn(c)).map(before).chain([end]).collect()
+                })
+                .collect();
+            let ends: Vec<usize> = (1..log.len())
+                .filter(|k| !matches!(log.entries()[*k].body().kind, CoordKind::Sent { .. }))
+                .collect();
+            let mut fit = Vec::new();
+            for x in 0..all[0].len() {
+                for y in 0..all[1].len() {
+                    for z in 0..all[2].len() {
+                        let which = [x, y, z];
+                        let at: Vec<_> = (0..3)
+                            .map(|i| (NAMES[i], all[i][which[i]].clone()))
+                            .collect();
+                        let kept = ends.iter().filter(|k| fits(&log.entries()[..**k], &at));
+                        fit.extend(kept.map(|k| (*k, which)));
+                    }
+                }
+            }
+            for who in 0..3 {
+                for t in 1..all[who].len() {
+                    let of: Vec<_> = fit.iter().filter(|f| f.1[who] == t - 1).collect();
+                    let got = line(&log, &runs, NAMES[who], t as u32);
+                    if of.is_empty() {
+                        refused += 1;
+                        assert!(got.is_err(), "seed={seed} {who} {t}: {got:?}");
+                        continue;
+                    }
+                    let got = got.unwrap();
+                    let is =
+                        [0, 1, 2].map(|i| all[i].iter().position(|p| *p == got.places[i]).unwrap());
+                    assert!(of.contains(&&(got.kept, is)), "seed={seed} {who} {t}");
+                    let later =
+                        |f: &&(usize, [usize; 3])| f.0 > got.kept || (0..3).any(|i| f.1[i] > is[i]);
+                    assert!(!of.iter().any(later), "seed={seed} {who} {t}");
+                    match got.places.iter().filter(|p| p.turn.is_some()).count() {
+                        1 => whole += 1,
+                        _ => back += 1,
+                    }
+                }
+            }
+        }
+        // Every kind of answer was met.
+        assert!(
+            whole > 100 && back > 100 && refused > 20,
+            "{whole} {back} {refused}"
+        );
     }
 }

@@ -17,7 +17,7 @@ use super::*;
 use crate::step_command::{From, Past};
 use crate::tree::Tree;
 use om_coord::spool::lay;
-use om_coord::{line, Place};
+use om_coord::{line, reads_past, Place};
 use om_harness::{DeliverableStore, Origin, FILE_FROM};
 use om_ir::OmError;
 
@@ -321,10 +321,21 @@ fn kept(chain: &CoordLog) -> String {
     format!("entries={} head={}", chain.len(), chain.head())
 }
 
+/// The turn a slice's child was started from: the `--from-turn` its own
+/// entry in the record gives it.
+fn told(slice: &Body) -> Option<&str> {
+    let args = slice.all("arg");
+    let at = args.iter().position(|a| *a == "--from-turn")?;
+    args.get(at + 1).copied()
+}
+
 /// Holds `from.txt` of the dispatch in `dir`, whose slices are `names`, to
-/// its plan's `from` line, to the coordinator's chain and to each agent's
-/// own record.
-pub(super) fn check(dir: &Path, plan: &Body, names: &[&[u8]]) -> Result<(), String> {
+/// its plan's `from` line, to the coordinator's chain, to each slice's
+/// arguments and to each agent's own record. Not held, because only PREV can
+/// say it: PREV's head, that the coordinator kept no more than is said, and
+/// which of the agents that were put to no turn were kept and which are new.
+pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<(), String> {
+    let plan = Body::parse(&bodies[0]);
     let path = dir.join(FILE_FROM);
     let said = match plan.all("from").as_slice() {
         [] if path.exists() => {
@@ -346,48 +357,81 @@ pub(super) fn check(dir: &Path, plan: &Body, names: &[&[u8]]) -> Result<(), Stri
         line.ok_or_else(|| differs(start))
     };
     next(SCHEME)?;
-    for start in ["run: ", "agent: ", "turn: "] {
-        next(start)?;
-    }
-    let said = next("coordinator: ")?;
-    let is = match plan.all("coord").is_empty() {
-        true => "none".to_string(),
-        false => {
-            let n = said
-                .strip_prefix("entries=")
-                .and_then(|l| l.split(' ').next());
-            let n = n.and_then(|n| n.parse().ok()).unwrap_or(0);
-            let log = read_journal(&dir.join(COORD_LOG)).map_err(words)?.log;
-            kept(&log.beginning(n).map_err(words)?)
-        }
-    };
-    if is != said {
-        return Err(differs("coordinator"));
-    }
-    for name in names {
-        let name = String::from_utf8_lossy(name);
+    next("run: ")?;
+    let (agent, turn) = (next("agent: ")?, next("turn: ")?);
+    let coordinator = next("coordinator: ")?;
+    let coordinated = !plan.all("coord").is_empty();
+    let slices: Vec<Body> = bodies[1..].iter().map(|b| Body::parse(b)).collect();
+    let mut places: Vec<(&[u8], Place)> = Vec::new();
+    let mut asked = None;
+    for bytes in names {
+        let name = String::from_utf8_lossy(bytes);
         let said = next(&format!("slice {name}: "))?;
-        let run = dir.join("slices").join(&*name).join("run");
-        // An agent that ended in an error has no head, and its slice's
-        // status says so.
-        if !run.join("loop.head").exists() {
-            continue;
-        }
         let at = |e: String| format!("slice {name}: {e}");
-        let (head, _) = child_head(&run).map_err(at)?;
-        let log = LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| at(words(e)))?;
-        let origin = Origin::read(&run, &log).map_err(|e| at(words(e)))?;
-        let is = match (said.starts_with("end "), &origin) {
-            (true, _) => format!("end run={head}"),
-            (false, Some(origin)) => at_turn(origin),
-            (false, None) => "new".to_string(),
+        let entry = slices
+            .iter()
+            .find(|b| b.get("kind") == Ok("slice") && b.get("name") == Ok(&*name))
+            .ok_or_else(|| at("the record has no entry for it".to_string()))?;
+        let told = told(entry);
+        if name == agent {
+            asked = told;
+        }
+        let run = dir.join("slices").join(&*name).join("run");
+        // An agent that ended in an error has no head: its coordinator's tap
+        // has its chain, and without one there is only the turn it was told.
+        let log = if run.join("loop.head").exists() {
+            let (head, _) = child_head(&run).map_err(at)?;
+            Some(LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| at(words(e)))?)
+        } else if coordinated {
+            read_tap_chain(&dir.join(DISPATCH_SPOOL), bytes).map_err(|e| at(words(e)))?
+        } else {
+            None
         };
-        if is != said {
+        let holds = match (told, &log) {
+            (Some(turn), Some(log)) => {
+                let origin = Origin::read(&run, log).map_err(|e| at(words(e)))?;
+                if let Some(o) = &origin {
+                    let before = &log.entries()[..o.start.entry];
+                    places.push((bytes, Place::before(o.turn, before)));
+                }
+                origin.is_some_and(|o| o.turn.to_string() == turn && at_turn(&o) == said)
+            }
+            (Some(turn), None) => said.starts_with(&format!("turn={turn} ")),
+            (None, _) if said == "new" => !run.join(FILE_FROM).exists(),
+            (None, Some(log)) => {
+                let end = Place {
+                    turn: None,
+                    ..Place::before(0, log.entries())
+                };
+                places.push((bytes, end));
+                said == format!("end run={}", log.head())
+            }
+            (None, None) => false,
+        };
+        if !holds {
             return Err(differs(&format!("slice {name}")));
         }
     }
-    match lines.next() {
-        None => Ok(()),
-        Some(more) => Err(differs(more)),
+    if let Some(more) = lines.next() {
+        return Err(differs(more));
+    }
+    if asked != Some(turn) {
+        return Err(differs("the agent and the turn asked for"));
+    }
+    let holds = match coordinated {
+        false => coordinator == "none",
+        true => {
+            let log = read_journal(&dir.join(COORD_LOG)).map_err(words)?.log;
+            let n = coordinator
+                .strip_prefix("entries=")
+                .and_then(|l| l.split(' ').next()?.parse().ok())
+                .unwrap_or(0);
+            let chain = log.beginning(n).map_err(words)?;
+            kept(&chain) == coordinator && reads_past(chain.entries(), &places).is_none()
+        }
+    };
+    match holds {
+        true => Ok(()),
+        false => Err(differs("coordinator")),
     }
 }

@@ -7,11 +7,12 @@
 
 use super::common::*;
 use super::coord_runs::{attempt, clean_manifest, policy_file};
-use super::dispatch::{code, copy_dir, forge, s, shown, B_SCRIPT};
+use super::dispatch::{code, copy_dir, s, shown, B_SCRIPT};
 use super::report::{call, copy_tree, flip, redesigned, shell, team, text, Team};
 use om_coord::spool::lay;
 use om_coord::{CoordLog, Place, SpoolEndpoint};
 use om_harness::LoopLog;
+use om_harness_model::dispatch::{parse_record_of, record_text_of};
 use om_harness_model::tree::Tree;
 use serde_json::json;
 use std::path::Path;
@@ -98,6 +99,8 @@ fn held(team: &Team, agent: &str, turn: u32, out: &Path) -> [Option<usize>; 2] {
         &["--parallel", "2"],
     );
     assert_eq!(code(&done), 0, "{agent} {turn}: {}", shown(&done));
+    let settings = "the settings of --from: [\"--endpoint\", \"http://127.0.0.1:";
+    assert!(shown(&done).contains(settings), "{}", shown(&done));
     ok(&verify(out));
     // Every agent began, now or in the first run, with the plan's base.
     assert!(!text(&out.join("dispatch.record")).contains("\ncopy none\n"));
@@ -293,32 +296,44 @@ fn an_edit_of_what_was_laid_is_refused() {
     }
     let record = ["dispatch.record", "dispatch.head"].map(|f| std::fs::read(out.join(f)).unwrap());
     // With the plan's digest made to match: its lines are held to the
-    // coordinator's chain and to each agent's own record.
+    // coordinator's chain, to each slice's arguments and to each agent's own
+    // record.
     let names = |text: &str| {
         std::fs::write(&from, text).unwrap();
-        let digest = om_harness::sha256(text.as_bytes());
-        forge(&out, &|bodies| {
-            let was = bodies[0].lines().find(|l| l.starts_with("from ")).unwrap();
-            bodies[0] = bodies[0].replace(was, &format!("from {digest}"));
-        });
+        let (coordinated, mut bodies, _) = parse_record_of(&record[0]).unwrap();
+        let was = bodies[0].lines().find(|l| l.starts_with("from ")).unwrap();
+        let with = format!("from {}", om_harness::sha256(text.as_bytes()));
+        bodies[0] = bodies[0].replace(was, &with);
+        let (text, head) = record_text_of(coordinated, &bodies);
+        std::fs::write(out.join("dispatch.record"), text).unwrap();
+        std::fs::write(out.join("dispatch.head"), format!("{head}\n")).unwrap();
+        verify(&out)
     };
+    ok(&names(&was));
+    let line = |start: &str| was.lines().find(|l| l.starts_with(start)).unwrap();
+    let chain = coord_log(&out);
+    let (a, b) = (line("slice packet-a: "), line("slice packet-b: "));
+    let a_end = format!(
+        "slice packet-a: end run={}",
+        run_log(&out, "packet-a").head()
+    );
+    let all = format!("coordinator: entries={} head={}", chain.len(), chain.head());
     for (line, with) in [
-        ("coordinator: ", "x"),
-        ("slice packet-a: ", "x"),
-        ("slice packet-b: ", "x"),
+        (line("agent: "), "agent: packet-b"),
+        (line("turn: "), "turn: 4"),
+        (line("coordinator: "), "coordinator: x"),
+        (line("coordinator: "), "coordinator: none"),
+        (line("coordinator: "), &all),
+        (a, "slice packet-a: x"),
+        (a, "slice packet-a: new"),
+        (a, &a_end),
+        (b, "slice packet-b: x"),
+        (b, "slice packet-b: new"),
+        (b, ""),
+        (b, &format!("{b}\nslice packet-c: new")),
     ] {
-        let held = was.lines().find(|l| l.starts_with(line)).unwrap();
-        names(&was.replace(held, &format!("{held}{with}")));
-        let e = shown(&verify(&out));
-        assert!(e.contains("is not what the record holds"), "{line}: {e}");
-    }
-    for edited in [
-        was.replace(was.lines().last().unwrap(), ""),
-        was.clone() + "slice packet-c: new\n",
-    ] {
-        names(&edited);
-        let e = shown(&verify(&out));
-        assert!(e.contains("is not what the record holds"), "{e}");
+        let e = shown(&names(&was.replace(line, with)));
+        assert!(e.contains("is not what the record holds"), "{with}: {e}");
     }
     for (file, bytes) in ["dispatch.record", "dispatch.head"].iter().zip(&record) {
         std::fs::write(out.join(file), bytes).unwrap();

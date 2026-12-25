@@ -3894,9 +3894,11 @@ fn run_in(
     }
     let (held, kept) = run_folder(&args.out)?;
     let out = held.dir().to_path_buf();
-    let told = ["shell-network: ", "control-files: "];
     for said in grant_lines(&args).lines() {
-        if told.iter().any(|line| said.starts_with(line)) {
+        if om_harness_model::dispatch::SAID_AT_START
+            .iter()
+            .any(|line| said.starts_with(line))
+        {
             eprintln!("om-loop: {said}");
         }
     }

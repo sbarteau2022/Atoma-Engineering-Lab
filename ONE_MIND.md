@@ -8765,14 +8765,14 @@ There was no reason for a second Linux jail for CUDA machines, and one reason ag
 2. *What is kept.* An agent at its end is copied whole and judged again; its model is not asked. An agent at a turn is started with `--from` (§8.4.66). A slice PREV never started runs as new.
 3. *The coordinator.* The kept beginning is its journal in OUT; `Coordinator::recover` rebuilds its state by its own rules and refuses the first entry that differs; `reconcile` puts the messages it had sent into the agents' queues. It then goes on live.
 4. *The agent's side.* Its bus gives back the recorded messages up to the turn and is the live queue after. Its tap and its sent messages are laid in OUT beforehand and are held to its record by digest; nothing is tapped or sent twice.
-5. *The record.* `OUT/from.txt` names PREV's head, the coordinator's kept entries with their last digest, and each agent's place. The plan entry of the dispatch record has its digest on a `from` line, which stands only there, so every other dispatch keeps its bytes. `dispatch verify` holds each line of `from.txt` but PREV's head and the turn asked for to the coordinator's chain and to each agent's own record. It needs no PREV.
+5. *The record.* `OUT/from.txt` names PREV's head, the coordinator's kept entries with their last digest, and each agent's place. The plan entry of the dispatch record has its digest on a `from` line, which stands only there, so every other dispatch keeps its bytes. `dispatch verify` holds the lines of `from.txt` to the coordinator's chain, to the arguments each slice was started with and to each agent's own record. It needs no PREV, and so cannot tell three things: PREV's head, that the coordinator had kept no more than is said, and which of the agents put to no turn were kept and which are new.
 
 A dispatch with no coordinator has the same command: its agents share nothing, so the others are all kept whole.
 
 | Refused by name | Why |
 |---|---|
 | a dispatch that does not verify, was not finished, or is governed by a preregistration | its record is not one to stand on; a governed claim is opened once |
-| a coordinator that is governed or has a seat | what the regulator had weighed, and what a person had asked, would be made again |
+| a coordinator that was governed, or whose seat was used | what the regulator had weighed, and what a person had asked, would be made again |
 | a slice carried from an earlier attempt | its run is not in PREV; name the attempt that has it |
 | an agent without `--keep-steps`, or that ended in an error | its files at the turn are not had |
 | a line that would take a message from NAME that it had taken in before turn N | the domino effect reached the agent asked for; an earlier turn is named |
@@ -8784,7 +8784,7 @@ A dispatch with no coordinator has the same command: its agents share nothing, s
 - H-TEAM-3: where another agent had taken a message sent after the line, that agent goes back too, to the turn the rule gives.
 - H-TEAM-4: each edit of `from.txt`, of a tap frame or of a message laid in OUT is refused by `verify`, by the coordinator or by the agent, by name.
 
-*Security card (§3.9).* Opens: a copy of PREV's kept agents, their files and messages, under OUT. For whom: who may read PREV. Held by: 5; OUT is this account's alone (`om-private`), PREV is only read, OUT may not lie in it. Off by: nobody restarts a team without the command. Shown by: the `from` line of the record and `from.txt`. Gets through: whatever PREV kept, as §8.4.66 says. Evidence for: a team run that can be gone on from at any agent's turn. A digest shows a cut or a rewrite only against a head kept elsewhere.
+*Security card (§3.9).* Opens: a copy of PREV's kept agents, their files and messages, under OUT; and PREV's settings are run as they stand: its endpoint, the variable that holds the key, the variables and paths its shell is given, and whether that shell has a jail. `verify` shows that a folder agrees with itself, not who made it, so read a run folder from someone else as you would a script of theirs before starting it again. The settings are printed before the first agent starts. For whom: who may read PREV. Held by: 5; OUT is this account's alone (`om-private`), PREV is only read, OUT may not lie in it. Off by: nobody restarts a team without the command. Shown by: the `from` line of the record and `from.txt`. Gets through: whatever PREV kept, as §8.4.66 says. Evidence for: a team run that can be gone on from at any agent's turn. A digest shows a cut or a rewrite only against a head kept elsewhere.
 
 **What was built.** `om_coord::line()` (the line), `om_coord::spool::lay` and `SpoolEndpoint::reopen` (the queues), the bus of `resume_loop` that is the record before the turn and live after, `om-harness-model::dispatch::again` (the command and the check of `from.txt`). No plan, chain or template changed form; a dispatch record has one new optional line.
 
@@ -8792,13 +8792,15 @@ A dispatch with no coordinator has the same command: its agents share nothing, s
 - H-TEAM-1 held, by the command itself. A dispatch of two agents that both stall, propose and are answered was started again from each of its 12 turns; none was refused, each verified and merged the same files. The refusal of the domino effect was therefore not seen in a run; it is tested on two chains written for it.
 - H-TEAM-2 held: in each of them the coordinator's kept entries and every agent's entries before its turn are the first run's by digest, and an agent at its end has the first run's head. A nudge, which comes unasked, is taken in once whether the start is before or after it.
 - H-TEAM-3 held: `packet-a` from its turn 1 puts `packet-b`, answered later, back to the turn in which it had proposed; `packet-b` from its turn 5 leaves `packet-a` at its end.
-- H-TEAM-4 held for each line of `from.txt`, also with the record forged to match, and for a tap frame or a message that is changed or left out, or one too many. The line of PREV's head and the lines of what was asked are held only to the plan's digest.
+- H-TEAM-4 held for each line of `from.txt`, also with the record forged to match but for the three things named under 5, and for a tap frame or a message that is changed or left out, or one too many.
 - A hosted model's team (Nemotron 3.5 Lightning; `evidence/harness/live-step/`): `wrap` from its turn 5 put `table` back to its turn 12, because the coordinator had nudged `table` after that; both went on live, finished and merged. One run shows that it works, and no rate of anything.
 - Fifteen faults were planted in the code. Six went unseen at first: two were code that did nothing, now gone, and four got a test and are caught.
 
 **Limits.** The team goes on in a new history: models may answer otherwise, and an agent that goes back does its later turns again. Who is answered first after the line depends on the clock, as in any dispatch. The endpoint is PREV's address: a relay must listen there again. A kept agent's times are those of its own run. An agent that was itself started from a turn has only the turns since then; for one before, name the run it came from. A seal over such a run is refused, as §8.4.66 says.
 
-**Not done.** Several agents put to turns of one's choosing in one command. A governed coordinator or one with a seat. A second author's read (R15).
+**Not done.** Several agents put to turns of one's choosing in one command. A governed coordinator or one whose seat was used.
+
+**Second read (R15)**, 2026-12-25, by the security thread, at `18e6d913`: nothing high or medium, four low findings, all mended. (1) `verify` passed an untrue place of an agent, or any beginning of the coordinator's chain, when the record was forged to match; it now holds each place to the slice's own arguments and the beginning to the places, and names what only PREV can tell. (2) The table said *has a seat* where the code refuses a seat that was used. (3) An agent ended by a signal was recorded with a line it had said as it started; the record now says that a signal ended it, and lines of the start are never a cause. (4) The card did not say that PREV's settings are run. The reader also compared the line with every possible one over 6,000 made-up histories of three agents: the latest that fits in all 62,984 questions, 2,223 of them refusals because none fits. That comparison is now a test, over 150 histories. Not covered by the read: a hosted team, a team under load, an attack on the jail or the queues.
 
 ### 8.4.68 Packet LESSON-1: a failure becomes what was learned from it (2026-12-24; design, nothing built)
 
