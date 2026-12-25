@@ -87,9 +87,25 @@ fn facts(report: &Path) -> Result<String, String> {
     ))
 }
 
+/// Whether a report says it was compiled with a server record (`--record`):
+/// an agent's log carries the seal body's digest, not the reason it has none.
+fn compiled_with_record(report: &Path) -> bool {
+    let Ok(dir) = std::fs::read_dir(report.join("agents")) else {
+        return false;
+    };
+    dir.filter_map(|e| std::fs::read(e.ok()?.path()).ok())
+        .filter_map(|bytes| om_json::parse(&bytes).ok())
+        .any(|log| {
+            log.get("record")
+                .and_then(|r| r.value.get("seal_body"))
+                .is_some_and(|s| s.value.as_str().is_some())
+        })
+}
+
 /// The table of every report in `root`, one line each, in name order. Each is
-/// checked with no server record, so one compiled with `--record` is listed
-/// as not holding.
+/// checked with no server record. One compiled with `--record` that does not
+/// hold without its records is listed as `needs-record`: whether it holds is
+/// for `om-report check` with those records, which the folder does not name.
 pub fn index(root: &Path) -> Result<String, String> {
     let mut names: Vec<String> = std::fs::read_dir(root)
         .map_err(|e| format!("cannot read {}: {e}", root.display()))?
@@ -108,6 +124,9 @@ pub fn index(root: &Path) -> Result<String, String> {
         } else {
             match crate::check(&record, &[], &report) {
                 Ok(sums) => format!("holds sums={sums}"),
+                Err(_) if compiled_with_record(&report) => "needs-record (compiled with --record; \
+                     check it with `om-report check` and its server records)"
+                    .to_string(),
                 Err(why) => format!("does-not-hold ({})", why.replace('\n', " ")),
             }
         };

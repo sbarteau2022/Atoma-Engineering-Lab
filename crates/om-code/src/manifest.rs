@@ -29,7 +29,9 @@
 //!   `autoexamples`, `autobenches`; `[lib] name, path`; `[[bin]]`,
 //!   `[[test]]`, `[[example]]`, `[[bench]]` `name, path`; and the keys of
 //!   `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` with
-//!   their `path`. Other keys, `package` among them, are read for their
+//!   their `path`, a `[dependencies.NAME]` table read as `NAME = { .. }`
+//!   (a deeper header such as `[dependencies.NAME.features]` is refused).
+//!   Other keys, `package` among them, are read for their
 //!   syntax and not used; `workspace = true` and a dotted dependency key are
 //!   refused.
 //!
@@ -597,11 +599,37 @@ fn deps_of(
     file: &str,
     by_dir: &BTreeMap<String, (String, Vec<Table>)>,
 ) -> Result<Vec<Dep>, ManifestError> {
-    let Some(t) = tables.iter().find(|t| t.header == header && !t.array) else {
-        return Ok(Vec::new());
-    };
+    // `[header] NAME = ..` and cargo's table form `[header.NAME]`, read as
+    // `NAME = { .. }` at the header's line.
+    let mut given: Vec<(String, Value, u32)> = tables
+        .iter()
+        .filter(|t| t.header == header && !t.array)
+        .flat_map(|t| t.entries.iter().cloned())
+        .collect();
+    for t in tables.iter().filter(|t| !t.array) {
+        let Some(name) = t
+            .header
+            .strip_prefix(header)
+            .and_then(|r| r.strip_prefix('.'))
+        else {
+            continue;
+        };
+        let fail = |what: String| ManifestError {
+            file: file.to_string(),
+            line: t.line,
+            what,
+        };
+        if name.contains('.') {
+            return Err(fail(format!("the table [{}] is not read", t.header)));
+        }
+        if given.iter().any(|g| g.0 == name) {
+            return Err(fail(format!("the dependency {name} is given twice")));
+        }
+        let entries = t.entries.iter().map(|(k, v, _)| (k.clone(), v.clone()));
+        given.push((name.to_string(), Value::Table(entries.collect()), t.line));
+    }
     let mut out = Vec::new();
-    for (key, value, line) in &t.entries {
+    for (key, value, line) in &given {
         let fail = |what: String| ManifestError {
             file: file.to_string(),
             line: *line,

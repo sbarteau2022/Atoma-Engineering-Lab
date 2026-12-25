@@ -37,7 +37,7 @@
 //! | `phase` | `Decode` when `position_start` is at or after the attempt's prompt length, else `PrefillChunk` |
 //! | `outputs` | the token the engine returned, in the last row, when that row is the last known token of the attempt (`context_len + rows == tokens known`), a verify step also giving one per accepted draft in the rows after it; other rows `Unused` |
 //! | `engine_receipt` | `receipt_sha256` of the report |
-//! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read. At pipeline depth 2 the digest is the one taken from the step capture that last wrote the page |
+//! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them, and so is a page restored from disk); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read. At pipeline depth 2 the digest is the one taken from the step capture that last wrote the page |
 //! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read; at pipeline depth 2 from the step's capture) |
 //! | `state_after` | the plan's `snapshot_out` as the step left it (leased from the engine, else a copy, at pipeline depth 2 from the step's capture), digested on the writer's threads; `Value(None)` without one |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
@@ -48,6 +48,7 @@
 //! | measured `wall_ns`, `encode_ns` | the engine's timeline (`done_ns - submit_ns`) and the report's `encode_ns` |
 //! | measured `gpu_ns`, `launch_times` | `NotReported(NoGpuTimer)`, `NotReported(NoPerKernelCounters)` |
 //! | `time_budget_ms` | `(deadline - now) * ms_per_tick` at admission; `u32::MAX` for a request with no deadline (the field has no "none") |
+//! | `pages_restored`, `snapshots_restored` | always empty, and empty does not mean nothing was restored. A restore from disk (`RestorePage`, `RestoreSnapshot` in the pipeline's `do_io`) is a scheduler input that names no request and comes after the admission whose open is already written; `RestoreStore` checks the restored bytes against the SHA-256 it wrote, and the core log does not hold them |
 //! | `SamplingRule` | the request's own (a seeded request's base seed; the plans carry seeds derived per step); a forced request records greedy |
 //!
 //! A step the engine refused (the whole step or this sequence) writes no step
@@ -467,6 +468,7 @@ impl Recorder {
             sampling: sampling_rule(&l.sampling)?,
             token_budget: l.max_new - l.generated.len() as u32,
             time_budget_ms,
+            // Not filled: restores are not recorded (module doc, the table).
             pages_restored: Vec::new(),
             snapshots_restored: Vec::new(),
         })?;

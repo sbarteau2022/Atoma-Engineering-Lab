@@ -68,10 +68,11 @@
 //!
 //! # Stated limits
 //!
-//! - **Typed submits are not matched.** The joins above read plain `Submit`
-//!   inputs only. A request a server took as `SubmitTyped` (the typed-DAG
-//!   prefix index, `--prefix dag`, with spans) has an admission frame and no
-//!   match, so such a run is refused.
+//! - **Spans are bound, not checked against the body.** A request a server
+//!   took as `SubmitTyped` (the typed-DAG prefix index, `--prefix dag`) joins
+//!   its admission frame on its prompt like a plain `Submit`. Its spans are
+//!   held by the input log, whose head the manifest holds, so a changed span
+//!   is refused; nothing here rebuilds them from the request body.
 //! - **An unclosed run may lack its last admissions.** A kill can fall between
 //!   the scheduler's admission and the frame's sync, so the check above is for
 //!   closed runs only: on an unclosed one a cut tail and a crash look alike.
@@ -652,10 +653,8 @@ impl ServerRun {
         self.inputs
             .receipts()
             .iter()
-            .find_map(|r| match &r.body().event {
-                InputEvent::Submit(q) if q.id == ticket => Some(&q.prompt[..]),
-                _ => None,
-            })
+            .find_map(|r| submitted(&r.body().event).filter(|q| q.id == ticket))
+            .map(|q| &q.prompt[..])
     }
 
     /// The core receipt of the last attempt of `ticket`, if closed.
@@ -668,6 +667,15 @@ impl ServerRun {
             }
             _ => None,
         })
+    }
+}
+
+/// The request of a submit input, plain or typed (`--prefix dag`, with spans):
+/// both are admissions the edge recorded a frame for.
+fn submitted(event: &InputEvent) -> Option<&om_sched::Request> {
+    match event {
+        InputEvent::Submit(q) | InputEvent::SubmitTyped { request: q, .. } => Some(q),
+        _ => None,
     }
 }
 
@@ -687,7 +695,7 @@ fn check_admissions(dir: &Path, edge: &EdgeLog, inputs: &InputLog) -> Result<(),
     }
     let mut frames: BTreeMap<u64, &EdgeFrame> = edge.frames.iter().map(|f| (f.ticket, f)).collect();
     for r in inputs.receipts() {
-        let InputEvent::Submit(q) = &r.body().event else {
+        let Some(q) = submitted(&r.body().event) else {
             continue;
         };
         let Some(f) = frames.remove(&q.id) else {

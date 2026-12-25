@@ -50,8 +50,8 @@
 //! find: [`refuse_c_family_enum`] is the typed refusal the command line
 //! gives, and the function itself answers with the C-family floor above.
 //!
-//! Unresolved paths and method calls are compared after a leading `r#` is
-//! stripped, hole names as written; an alias that
+//! Unresolved paths, method calls and hole names are compared after a
+//! leading `r#` is stripped; an alias that
 //! renames a variant through an import that did resolve is followed by the
 //! resolution itself, so only a renaming hidden in a hole escapes, and a
 //! hole is file level already only when it writes one of the names (a
@@ -412,8 +412,11 @@ fn file_floor(
         }
     }
     for h in &g.holes {
-        let hit =
-            h.kind == HoleKind::RefusedFile || h.names.iter().any(|n| names.contains(n.as_slice()));
+        let hit = h.kind == HoleKind::RefusedFile
+            || h.names.iter().any(|n| {
+                let n = n.strip_prefix(b"r#").unwrap_or(n);
+                names.contains(n)
+            });
         if hit {
             out.push(file(
                 h.unit,

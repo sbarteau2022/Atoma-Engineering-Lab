@@ -1,0 +1,29 @@
+PACKET MEM-6: THE STATE AT EACH PROMPT'S EXACT END GOES
+Written 2026-12-25, before any line of the packet. Ground: evidence/memory-audit/RESULTS.txt, "PACKET MEM-4".
+
+WHAT IS THERE. With a recurrent model the scheduler keeps, beside a state every `checkpoint_stride` pages, one at the exact end of each prompt
+(packet SV-2, om-sched machine.rs, `prompt_ends`). Read today, 2026-12-25:
+ - No lookup asks for it. The map is written, counted, and emptied; admission never reads it. So no request can resume from one.
+ - Its slot is not given back when slots run short: `evict_snapshots` looks at the other map only. It comes back when the page that
+   holds the prompt's last token leaves the cache.
+So it is a slot of 20,201,472 bytes (Qwen3.5-0.8B) for each distinct prompt, taken from the states that are of use.
+ - On recorded sessions it could not have been of use if it were read: 0 of 325 prompts (D5).
+Older work it came from: LMCache keeps the last, unfull chunk of a prompt so that the same prompt sent again finds it. Here the same prompt sent
+again resumes from its last whole boundary, at most one stride back.
+
+WHAT CHANGES. A run opened from now on keeps no such state. A record says which rule its run had (the byte before the stride: 0x02 with, 0x03
+without), so older records replay with the state and new ones without. The code of the old rule stays only for replay.
+
+NOT CHANGED. Which token comes out: a state is a cache of a computation. How many slots a server plans.
+
+PREDICTIONS
+P1  Recorded sessions c3 25-48, the scheduler alone (om-reuse mem4-sched), 64 and 128 pages for a state at 4 and 8 GB: the reviewer's four rows come out to
+    the token: 2,711,552; 3,866,624; 7,651,328; 7,241,728. 85 %.
+P2  On c1, dev and held out, no row resumes fewer tokens than with the state. 80 %. (Not read by anybody yet. Fewer slots taken changes which blocks
+    are dropped, so one row could lose by chance.)
+P3  c3 sessions 1-24, not read by anybody either: the best plain stride at 4 and at 8 GB resumes at least 10 % more than before. 75 %.
+P4  All 202 recordings made by main before MEM-2 replay, and the om-sched, om-drive and om-server suites pass with no expected number changed
+    but those that count states or slots. 85 %.
+P5  Tokens of the reference engine are equal with and without, over the suites' own workloads. 97 %.
+KILL LINES. P5 false: stop, a fault. P4 false for a recording: the packet does not land. P2 worse by more than 1 % in any row, or P3
+under 3 %: the state still goes (nothing reads it), but the gain is reported as none.

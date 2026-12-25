@@ -81,7 +81,14 @@
 //! A `v1` record (packet GOVERN-1, no contracts) is refused by name.
 //!
 //! Each write replaces the file through a synced temporary file and a
-//! rename, and syncs the directory. `govern verify` proves the chain, the
+//! rename, and syncs the directory. An entry is written into the record
+//! first and named by the head after it, so a run stopped between the two
+//! leaves a whole record whose head names the entry before the last. That
+//! state is read as what it is: `govern verify` says it, and the next
+//! `review`, `integrate` or `rollback` sets the head right, whether it goes
+//! on or refuses (no entry follows a `rolled-back` one, so the next entry
+//! alone would not do it). A head that names anything else is refused.
+//! `govern verify` proves the chain, the
 //! stored block and its shape, the dispatch (the whole of `dispatch
 //! verify`) against the recorded head, every handback again from the trees
 //! against its stored contract, every stored review and evidence file by
@@ -432,6 +439,48 @@ pub(crate) fn parse_record_in(
     Ok((bodies, prev))
 }
 
+/// What the head file beside a record says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeadFile {
+    /// It names the record's last entry.
+    Last,
+    /// It names the entry before the last, or is missing beside a first
+    /// entry: what a run stopped after the record and before the head
+    /// leaves.
+    Behind,
+}
+
+/// The line `verify` adds when the head file is [`HeadFile::Behind`].
+pub(crate) const HEAD_BEHIND: &str =
+    "the head file is one entry behind the record: a command was stopped between the two";
+
+/// The head file beside a record of this layout, if it is one its writer
+/// leaves (`head` is the digest of the record's last entry). Nothing is
+/// hidden by reading a [`HeadFile::Behind`]: the entry is whole and chained,
+/// and whoever can write one can write the head.
+pub(crate) fn head_file(
+    domain: &[u8],
+    bodies: &[String],
+    head: Digest32,
+    file: &Path,
+) -> std::io::Result<Option<HeadFile>> {
+    let before = &bodies[..bodies.len().saturating_sub(1)];
+    let text = match fs::read_to_string(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && before.is_empty() => {
+            return Ok(Some(HeadFile::Behind))
+        }
+        read => read?,
+    };
+    let named = digest_from_hex(text.trim());
+    Ok(if named == Some(head) {
+        Some(HeadFile::Last)
+    } else if !before.is_empty() && named == Some(record_text_in("", domain, before).1) {
+        Some(HeadFile::Behind)
+    } else {
+        None
+    })
+}
+
 /// Writes `bytes` to `path` through a synced temporary file and a rename,
 /// then syncs the directory.
 pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -459,6 +508,24 @@ fn gdir(out: &Path) -> PathBuf {
 }
 
 pub(crate) fn read_bodies(out: &Path) -> Result<Vec<String>, String> {
+    read_record(out).map(|(bodies, _, _)| bodies)
+}
+
+/// The entries for a command that may write: a head file one entry behind is
+/// set right first, so it is right also when the command then refuses.
+fn read_to_write(out: &Path) -> Result<Vec<String>, String> {
+    let (bodies, head, file) = read_record(out)?;
+    if file == HeadFile::Behind {
+        write_durable(
+            &gdir(out).join("govern.head"),
+            format!("{head}\n").as_bytes(),
+        )?;
+    }
+    Ok(bodies)
+}
+
+/// The entries, the last one's digest, and what the head file says.
+fn read_record(out: &Path) -> Result<(Vec<String>, Digest32, HeadFile), String> {
     let g = gdir(out);
     let text = fs::read(g.join("govern.record")).map_err(|e| {
         format!(
@@ -467,14 +534,12 @@ pub(crate) fn read_bodies(out: &Path) -> Result<Vec<String>, String> {
         )
     })?;
     let (bodies, head) = parse_record(&text)?;
-    let head_text = fs::read_to_string(g.join("govern.head"))
-        .map_err(|e| format!("cannot read {DIR}/govern.head: {e}"))?;
-    if digest_from_hex(head_text.trim()) != Some(head) {
-        return Err(format!(
-            "the governed record's head {head} is not the one {DIR}/govern.head holds"
-        ));
-    }
-    Ok(bodies)
+    let file = head_file(ENTRY_DOMAIN, &bodies, head, &g.join("govern.head"))
+        .map_err(|e| format!("cannot read {DIR}/govern.head: {e}"))?
+        .ok_or_else(|| {
+            format!("the governed record's head {head} is not the one {DIR}/govern.head holds")
+        })?;
+    Ok((bodies, head, file))
 }
 
 /// Appends one entry: the record is written, then its head.
@@ -1264,7 +1329,7 @@ fn claim_and_dispatch(out: &Path, bodies: &[String]) -> Result<Work, String> {
 /// `govern review OUT FILE`: the challenge, held to the review rules, recorded
 /// with the review file and its evidence copied in by digest.
 pub fn review(out: &Path, file: &Path) -> Result<String, String> {
-    let bodies = read_bodies(out)?;
+    let bodies = read_to_write(out)?;
     let work = claim_and_dispatch(out, &bodies)?;
     if bodies[2..]
         .iter()
@@ -1461,7 +1526,7 @@ fn between(
 /// only on an independent accept of the recorded head, and only onto the
 /// dispatch's base.
 pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {
-    let bodies = read_bodies(out)?;
+    let bodies = read_to_write(out)?;
     let work = claim_and_dispatch(out, &bodies)?;
     if bodies
         .last()
@@ -1680,7 +1745,7 @@ fn stored_rollback(out: &Path, body: &str, l: &Landing) -> Result<Rollback, Stri
 /// rollback file and its evidence and a `rolled-back` entry. It ends the
 /// record: work rolled back is dispatched again, not integrated again.
 pub fn rollback(out: &Path, file: &Path, into: &Path) -> Result<String, String> {
-    let bodies = read_bodies(out)?;
+    let bodies = read_to_write(out)?;
     let work = claim_and_dispatch(out, &bodies)?;
     let l = &work.landing;
     let last = bodies.last().map(|b| kind(b)).transpose()?.unwrap_or("");
@@ -1768,6 +1833,8 @@ pub fn rollback(out: &Path, file: &Path, into: &Path) -> Result<String, String> 
 #[derive(Clone, Debug)]
 pub struct Verified {
     pub head: Digest32,
+    /// The head file names the entry before the last (module docs).
+    pub head_behind: bool,
     pub prereg: String,
     pub predictions: usize,
     /// False when the record ends at its claim: the dispatch did not finish.
@@ -1800,9 +1867,7 @@ pub struct RolledBack {
 /// Proves a governed dispatch again (module docs). With `root`, the block is
 /// also still frozen there with the claimed digest.
 pub fn verify_governed(out: &Path, root: Option<&Path>) -> Result<Verified, String> {
-    let bodies = read_bodies(out)?;
-    let text = fs::read(gdir(out).join("govern.record")).map_err(|e| e.to_string())?;
-    let (_, head) = parse_record(&text)?;
+    let (bodies, head, file) = read_record(out)?;
     let claim = stored_claim(out, &bodies[0])?;
     if let Some(root) = root {
         let (block, _) = frozen_block(root, &claim.id)?;
@@ -1816,6 +1881,7 @@ pub fn verify_governed(out: &Path, root: Option<&Path>) -> Result<Verified, Stri
     }
     let mut v = Verified {
         head,
+        head_behind: file == HeadFile::Behind,
         prereg: claim.id.clone(),
         predictions: claim.governed.predictions.len(),
         dispatched: false,
@@ -2055,6 +2121,10 @@ pub fn govern_command(args: &[String]) -> ExitCode {
                         "governed record verified: head {} prereg {} ({} predictions)\n",
                         v.head, v.prereg, v.predictions
                     );
+                    if v.head_behind {
+                        s.push_str(HEAD_BEHIND);
+                        s.push_str("; the next review, integrate or rollback sets it right\n");
+                    }
                     s.push_str(if v.dispatched {
                         "dispatch: verified against the recorded head\n"
                     } else {
@@ -2101,6 +2171,66 @@ mod tests {
     use super::*;
 
     const BLOCK: &str = "\n**Design.** Two slices raise a() and b().\n\n**Predictions.**\n\n| Id | Prediction | Falsified if |\n|---|---|---|\n| P1 | a() returns 10 | a() returns anything else |\n| P2 | b() returns 20 | b() returns anything else |\n\nText after the table.\n";
+
+    /// A run stopped after the record and before its head leaves a folder
+    /// that is still read, whole, and that the next entry sets right. Every
+    /// other head is refused: two entries behind, ahead of a record that was
+    /// cut, missing, or no digest.
+    #[test]
+    fn a_stop_between_the_record_and_its_head_is_read_and_repaired() {
+        let d = std::env::temp_dir().join(format!("om-govern-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let head = gdir(&d).join("govern.head");
+        let text_of = |bodies: &[String]| record_text(bodies);
+        let mut bodies = Vec::new();
+        for n in 1..=3 {
+            let before = bodies.clone();
+            let body = format!("kind test\nn {n}");
+            bodies.push(body.clone());
+            append(&d, body).unwrap();
+            let (_, whole) = text_of(&bodies);
+            assert_eq!(fs::read_to_string(&head).unwrap(), format!("{whole}\n"));
+            // The same entry, stopped before its head was written.
+            if before.is_empty() {
+                fs::remove_file(&head).unwrap();
+            } else {
+                fs::write(&head, format!("{}\n", text_of(&before).1)).unwrap();
+            }
+            assert_eq!(read_bodies(&d).unwrap(), bodies, "entry {n}");
+            // Reading leaves it; a command that may write sets it right.
+            let behind = |d: &Path| read_record(d).unwrap().2 == HeadFile::Behind;
+            assert!(behind(&d), "entry {n}");
+            if n == 2 {
+                assert_eq!(read_to_write(&d).unwrap(), bodies);
+                assert!(!behind(&d));
+                assert_eq!(fs::read_to_string(&head).unwrap(), format!("{whole}\n"));
+            }
+        }
+        let one = text_of(&bodies[..1]).1.to_string();
+        let zero = "0".repeat(64);
+        for wrong in [one.as_str(), zero.as_str(), "", "no digest"] {
+            fs::write(&head, wrong).unwrap();
+            let why = read_bodies(&d).unwrap_err();
+            assert!(
+                why.contains("the governed record's head"),
+                "{wrong:?}: {why}"
+            );
+            assert!(append(&d, "kind test\nn 4".into()).is_err(), "{wrong:?}");
+        }
+        fs::remove_file(&head).unwrap();
+        assert!(read_bodies(&d).unwrap_err().contains("cannot read"));
+        // The record lost its last entry: the head is ahead of it.
+        fs::write(&head, format!("{}\n", text_of(&bodies).1)).unwrap();
+        fs::write(gdir(&d).join("govern.record"), text_of(&bodies[..2]).0).unwrap();
+        assert!(read_bodies(&d).is_err());
+        // One entry, and a head that names nothing of it.
+        fs::write(gdir(&d).join("govern.record"), text_of(&bodies[..1]).0).unwrap();
+        for wrong in [zero.as_str(), ""] {
+            fs::write(&head, wrong).unwrap();
+            assert!(read_bodies(&d).is_err(), "{wrong:?}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
 
     /// Packet DEC-2: a rollback file has its four lines, a known cause and a
     /// plain relative evidence path; each other form is refused by name.

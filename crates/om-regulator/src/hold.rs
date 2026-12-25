@@ -13,8 +13,8 @@
 //! Four, and no retry state: [`Emitting`], [`Holding`], [`Collapsed`],
 //! [`FailedClosed`] (the [`State`] tags). Each is its own type ([`Ready`] is a
 //! hold whose option awaits the verifier) and every transition consumes the
-//! value it leaves. Only [`Emitting`] is `Clone`, so only it can be kept as an
-//! old copy and stepped again. [`Collapsed`] and [`FailedClosed`] have no method
+//! value it leaves. None is `Clone`, so no state can be kept as an old copy
+//! and stepped again. [`Collapsed`] and [`FailedClosed`] have no method
 //! that yields an [`Emitting`] except [`Collapsed::next_request`] and
 //! [`FailedClosed::next_request`], which take a strictly greater request id:
 //! no path returns to Emit within a request. A hold round whose held set is
@@ -519,8 +519,10 @@ impl<'a> Rd<'a> {
     }
 }
 
-/// The Emit state of one request.
-#[derive(Clone, Debug)]
+/// The Emit state of one request. Not `Clone`: a copy kept back could be
+/// stepped again after the other went on to a hold, a return to Emit within
+/// the request.
+#[derive(Debug)]
 pub struct Emitting {
     params: HoldParams,
     request: u64,

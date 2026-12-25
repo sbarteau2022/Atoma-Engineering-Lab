@@ -12,7 +12,7 @@
 
 use super::common::*;
 use super::text_yield::{
-    indexed, ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
+    ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
     turns_script, SECOND,
 };
 use om_harness::ir::harness_loop::{CallRefusal, Disposition, EntryKind, LoopOutcome, ToolTarget};
@@ -140,6 +140,50 @@ fn a_server_tool_is_offered_from_a_later_user_turn() {
         .map(|d| (d.turn, d.choice.clone(), d.arg))
         .collect();
     assert_eq!(offers, vec![(Some(3), "added".to_string(), Some(1))]);
+    indexed(&dir, &out);
+}
+
+/// Two tools offered from the same user turn: one decision names both, and
+/// the run can be indexed. The index refused such a run as a duplicate while
+/// the key of a decision's inputs was the role alone (schema version 10).
+#[test]
+fn two_tools_offered_from_one_user_turn_are_indexed() {
+    let peer = Peer::start(&["text\tfirst answer", "text\tsecond answer"]);
+    let dir = TempDir::new("two-later-tools");
+    let task = task_file(&dir);
+    let turns = dir.path().join("turns.txt");
+    std::fs::write(&turns, write_turns(&[SECOND.as_bytes().to_vec()])).unwrap();
+    let server = server();
+    let out = dir.path().join("run");
+    ok(&om_loop(
+        &peer,
+        &out,
+        &task,
+        &[
+            "--turns",
+            turns.to_str().unwrap(),
+            "--text-yields",
+            "--mcp-server",
+            &server.0,
+            "--mcp-server-sha256",
+            &server.1,
+            "--mcp-tool-from-turn",
+            "echo=2",
+            "--mcp-tool-from-turn",
+            "cwd=2",
+        ],
+    ));
+    let p = om_telemetry::project_folder(&out).unwrap();
+    let offer = p
+        .decisions
+        .iter()
+        .find(|d| d.kind == om_telemetry::DecisionKind::ToolsOffered)
+        .unwrap();
+    assert_eq!((offer.choice.as_str(), offer.arg), ("added", Some(2)));
+    let tools = p.decision_inputs.iter().filter(|i| {
+        (i.entry_seq, i.ordinal, i.role.as_str()) == (offer.entry_seq, offer.ordinal, "tool")
+    });
+    assert_eq!(tools.count(), 2);
     indexed(&dir, &out);
 }
 

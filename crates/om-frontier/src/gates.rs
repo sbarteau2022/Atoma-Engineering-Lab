@@ -13,9 +13,12 @@
 //! - a gate runs `repeats` times every time it is read: it passes when every
 //!   run passes and the mean value is at least `min`; its value is the mean;
 //!   its noise is max − min of the values (0 for one run);
-//! - a holdout gate is left out of what the model is shown and out of the
-//!   completion test, and it decides merges like any other gate (C90 a: a
-//!   holdout failure vetoes a merge);
+//! - a holdout gate is left out of what a model is shown (the report of a
+//!   plan, an order and its contract, the lessons of a redesign) and out of
+//!   the completion test, and it decides merges like any other gate (C90 a: a
+//!   holdout failure vetoes a merge). Its name, program and values are left
+//!   out. That one decided can still be told: a lesson whose order was rolled
+//!   back though no shown gate regressed leaves no other cause;
 //! - regression after a merge: a gate that passed in the reference and fails
 //!   now, or a metric that fell by more than the baseline's noise (strictly),
 //!   a missing value counting as minus infinity (C91).
@@ -162,8 +165,15 @@ pub fn visible_pass(readings: &[GateReading]) -> bool {
     readings.iter().filter(|r| !r.holdout).all(|r| r.passed)
 }
 
+/// The readings a model may be shown: the holdouts are left out (C90 a).
+pub fn visible(readings: &[GateReading]) -> Vec<GateReading> {
+    readings.iter().filter(|r| !r.holdout).cloned().collect()
+}
+
 /// The first regression of `now` against `reference`, holdouts included,
 /// with metric noise from `baseline` (C91). `None` when nothing regressed.
+/// The text names the gate and its values, so it is for the log and the
+/// owner; a model gets the text of the [`visible`] readings alone.
 pub fn regressed(
     reference: &[GateReading],
     now: &[GateReading],

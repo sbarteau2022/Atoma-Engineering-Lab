@@ -1,0 +1,107 @@
+Provenance: written in this repository (packet MEM-6, PREREG-MEM-6.txt), 2026-12-25. The scheduler over recorded sessions, no model, no time measured.
+Program: `om-reuse mem4-sched` built from the tree of commit d43f88720989a331604991b1c48acdea7ebe79419784b0f2e941fd87e48bb331, which keeps no state at a prompt's end.
+Compare with the rows "every" of mem4-bytes-c1.txt, mem4-bytes-c3.txt and mem4-bytes-c3b.txt: the same program, corpora, budgets and pools before the packet.
+Tokens "resumed" are prompt tokens less prompt tokens computed; below zero means more was computed again after preemptions than was saved.
+c1 at 8 GB was begun from distance 1, stopped, and run from 16, to save machine time; nothing of the stopped run was read but its first refusals.
+
+$ om-reuse mem4-sched --corpus c3-b.txt --budget-gb 4 --in-turn 12 --from-stride 64
+held: 24 sessions, 12 in turn, 19850115 prompt tokens, context of 720 pages, 4 running
+  4000000000 bytes, a state every 64 pages: pages 3482 slots 62: resumed 2711552 preempted 0
+  4000000000 bytes, a state every 128 pages: pages 4064 slots 39: resumed 3866624 preempted 0
+exit 0
+
+$ om-reuse mem4-sched --corpus c3-b.txt --budget-gb 8 --in-turn 12 --from-stride 64
+held: 24 sessions, 12 in turn, 19850115 prompt tokens, context of 720 pages, 4 running
+  8000000000 bytes, a state every 64 pages: pages 7112 slots 119: resumed 7651328 preempted 0
+  8000000000 bytes, a state every 128 pages: pages 8301 slots 72: resumed 7241728 preempted 0
+exit 0
+
+$ om-reuse mem4-sched --corpus c3-24.txt --budget-gb 4 --in-turn 12 --from-stride 8
+held: 24 sessions, 12 in turn, 17047614 prompt tokens, context of 656 pages, 4 running
+  4000000000 bytes, a state every 8 pages: pages 1159 slots 152: resumed -492867 preempted 1616
+  4000000000 bytes, a state every 16 pages: pages 1873 slots 125: resumed 1437539 preempted 4
+  4000000000 bytes, a state every 32 pages: pages 2707 slots 92: resumed 2205696 preempted 0
+  4000000000 bytes, a state every 64 pages: pages 3482 slots 62: resumed 4493312 preempted 0
+  4000000000 bytes, a state every 128 pages: pages 4064 slots 39: resumed 3448832 preempted 0
+exit 0
+
+$ om-reuse mem4-sched --corpus c3-24.txt --budget-gb 8 --in-turn 12 --from-stride 8
+held: 24 sessions, 12 in turn, 17047614 prompt tokens, context of 656 pages, 4 running
+  8000000000 bytes, a state every 8 pages: pages 2366 slots 303: resumed 1311016 preempted 1
+  8000000000 bytes, a state every 16 pages: pages 3825 slots 247: resumed 5065728 preempted 0
+  8000000000 bytes, a state every 32 pages: pages 5528 slots 180: resumed 5769216 preempted 0
+  8000000000 bytes, a state every 64 pages: pages 7112 slots 119: resumed 7794688 preempted 0
+  8000000000 bytes, a state every 128 pages: pages 8301 slots 72: resumed 7847936 preempted 0
+exit 0
+
+$ om-reuse mem4-sched --corpus c1.txt --budget-gb 4
+dev: 10 sessions, 10 in turn, 2009948 prompt tokens, context of 560 pages, 4 running
+  4000000000 bytes, a state every 1 pages: does not serve it: sched.submit: prompt plus max_new_tokens cannot fit the page pool (request=56, need_pages=232, pool_pages=182, page_tokens=64)
+  4000000000 bytes, a state every 2 pages: does not serve it: sched.submit: prompt plus max_new_tokens cannot fit the page pool (request=99, need_pages=362, pool_pages=352, page_tokens=64)
+  4000000000 bytes, a state every 4 pages: pages 657 slots 172: resumed -2838326 preempted 2649
+  4000000000 bytes, a state every 8 pages: pages 1159 slots 152: resumed -72363 preempted 193
+  4000000000 bytes, a state every 16 pages: pages 1873 slots 125: resumed 521216 preempted 0
+  4000000000 bytes, a state every 32 pages: pages 2707 slots 92: resumed 1075200 preempted 0
+  4000000000 bytes, a state every 64 pages: pages 3482 slots 62: resumed 1236992 preempted 0
+  4000000000 bytes, a state every 128 pages: pages 4064 slots 39: resumed 1073152 preempted 0
+held: 14 sessions, 14 in turn, 2418781 prompt tokens, context of 560 pages, 4 running
+  4000000000 bytes, a state every 1 pages: does not serve it: sched.submit: prompt plus max_new_tokens cannot fit the page pool (request=47, need_pages=230, pool_pages=182, page_tokens=64)
+  4000000000 bytes, a state every 2 pages: does not serve it: sched.submit: prompt plus max_new_tokens cannot fit the page pool (request=110, need_pages=405, pool_pages=352, page_tokens=64)
+  4000000000 bytes, a state every 4 pages: pages 657 slots 172: resumed -3173187 preempted 2682
+  4000000000 bytes, a state every 8 pages: pages 1159 slots 152: resumed -221356 preempted 61
+  4000000000 bytes, a state every 16 pages: pages 1873 slots 125: resumed 368640 preempted 0
+  4000000000 bytes, a state every 32 pages: pages 2707 slots 92: resumed 520192 preempted 0
+  4000000000 bytes, a state every 64 pages: pages 3482 slots 62: resumed 1130496 preempted 0
+  4000000000 bytes, a state every 128 pages: pages 4064 slots 39: resumed 1097728 preempted 0
+exit 0
+
+$ om-reuse mem4-sched --corpus c1.txt --budget-gb 2 --in-turn 12 --from-stride 16
+dev: 10 sessions, 12 in turn, 2009948 prompt tokens, context of 560 pages, 4 running
+  2000000000 bytes, a state every 16 pages: pages 897 slots 64: resumed -512607 preempted 335
+  2000000000 bytes, a state every 32 pages: pages 1296 slots 48: resumed -76196 preempted 84
+  2000000000 bytes, a state every 64 pages: pages 1668 slots 34: resumed 253952 preempted 0
+  2000000000 bytes, a state every 128 pages: pages 1946 slots 23: resumed 319488 preempted 0
+held: 14 sessions, 12 in turn, 2418781 prompt tokens, context of 560 pages, 4 running
+  2000000000 bytes, a state every 16 pages: pages 897 slots 64: resumed -670112 preempted 290
+  2000000000 bytes, a state every 32 pages: pages 1296 slots 48: resumed -87208 preempted 15
+  2000000000 bytes, a state every 64 pages: pages 1668 slots 34: resumed 47341 preempted 4
+  2000000000 bytes, a state every 128 pages: pages 1946 slots 23: resumed 81920 preempted 0
+exit 0
+
+$ om-reuse mem4-sched --corpus c3-24.txt --budget-gb 2 --in-turn 12 --from-stride 32
+held: 24 sessions, 12 in turn, 17047614 prompt tokens, context of 656 pages, 4 running
+  2000000000 bytes, a state every 32 pages: pages 1296 slots 48: resumed -83815 preempted 484
+  2000000000 bytes, a state every 64 pages: pages 1668 slots 34: resumed 1373697 preempted 35
+  2000000000 bytes, a state every 128 pages: pages 1946 slots 23: resumed 245683 preempted 7
+exit 0
+
+$ om-reuse mem4-sched --corpus c1.txt --budget-gb 8 --from-stride 16
+dev: 10 sessions, 10 in turn, 2009948 prompt tokens, context of 560 pages, 4 running
+  8000000000 bytes, a state every 16 pages: pages 3825 slots 247: resumed 1481728 preempted 0
+  8000000000 bytes, a state every 32 pages: pages 5528 slots 180: resumed 1427456 preempted 0
+  8000000000 bytes, a state every 64 pages: pages 7112 slots 119: resumed 1298432 preempted 0
+  8000000000 bytes, a state every 128 pages: pages 8301 slots 72: resumed 1105920 preempted 0
+held: 14 sessions, 14 in turn, 2418781 prompt tokens, context of 560 pages, 4 running
+  8000000000 bytes, a state every 16 pages: pages 3825 slots 247: resumed 1464320 preempted 0
+  8000000000 bytes, a state every 32 pages: pages 5528 slots 180: resumed 1585152 preempted 0
+  8000000000 bytes, a state every 64 pages: pages 7112 slots 119: resumed 1536000 preempted 0
+  8000000000 bytes, a state every 128 pages: pages 8301 slots 72: resumed 1294336 preempted 0
+exit 0
+
+Added after the independent review: c3 25-48 again, now from distance 16. The rows for 64 and 128 come out to the token.
+
+$ om-reuse mem4-sched --corpus c3-b.txt --budget-gb 4 --in-turn 12 --from-stride 16
+held: 24 sessions, 12 in turn, 19850115 prompt tokens, context of 720 pages, 4 running
+  4000000000 bytes, a state every 16 pages: pages 1873 slots 125: resumed 1352305 preempted 4
+  4000000000 bytes, a state every 32 pages: pages 2707 slots 92: resumed 1398784 preempted 0
+  4000000000 bytes, a state every 64 pages: pages 3482 slots 62: resumed 2711552 preempted 0
+  4000000000 bytes, a state every 128 pages: pages 4064 slots 39: resumed 3866624 preempted 0
+exit 0
+
+$ om-reuse mem4-sched --corpus c3-b.txt --budget-gb 8 --in-turn 12 --from-stride 16
+held: 24 sessions, 12 in turn, 19850115 prompt tokens, context of 720 pages, 4 running
+  8000000000 bytes, a state every 16 pages: pages 3825 slots 247: resumed 5459968 preempted 0
+  8000000000 bytes, a state every 32 pages: pages 5528 slots 180: resumed 6262784 preempted 0
+  8000000000 bytes, a state every 64 pages: pages 7112 slots 119: resumed 7651328 preempted 0
+  8000000000 bytes, a state every 128 pages: pages 8301 slots 72: resumed 7241728 preempted 0
+exit 0

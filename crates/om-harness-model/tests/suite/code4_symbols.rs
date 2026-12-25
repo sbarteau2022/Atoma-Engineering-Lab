@@ -12,7 +12,7 @@
 use super::common::om_loop_args as om_loop;
 use super::common::*;
 use om_harness::ir::harness_loop::{CallRefusal, CodeFault, Disposition, EntryKind, LoopPlan};
-use om_harness::{replay_loop, DirStore, LoopLog};
+use om_harness::{replay_loop, sha256, DirStore, LoopLog};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -707,6 +707,20 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
             graph: hex_unchecked(&code),
         })
     );
+    // The tool's name and the symbol's are two roles: under one role the
+    // telemetry store refused every such run.
+    indexed(&dir, &out);
+    let projected = om_telemetry::project_folder(&out).unwrap();
+    let of_role = |role: &str, text: &str| {
+        let is = |i: &&om_telemetry::DecisionInputRow| {
+            i.role == role && i.digest == sha256(text.as_bytes())
+        };
+        projected.decision_inputs.iter().filter(is).count()
+    };
+    assert_eq!(of_role("symbol", "Kind"), 2);
+    assert_eq!(of_role("name", "Kind"), 0);
+    assert_eq!(of_role("name", "symbol_read"), 2);
+    assert_eq!(of_role("name", "seam_walk"), 1);
 
     // Without the flag the plan is what it was: version 9, no code policy.
     let peer = Peer::start(&["finish-call"]);

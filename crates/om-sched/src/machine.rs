@@ -64,6 +64,11 @@
 //! (`RT_SEQ_RELAY`): its query token is the one the engine produces for it in
 //! the step before. Of the policy only [`Policy::take`] is asked, row by row
 //! in admission order; [`Policy::width`] and [`Policy::take_order`] are not.
+//! Under a policy that answers either (`fcfs-lane`, `fcfs-lane+width`), the
+//! step ahead may order its rows otherwise than depth 1 would, and does not
+//! ask the width again where depth 1 would, so the decision logs of the two
+//! depths can differ for the same requests; each replays from its own
+//! inputs. Asking them here would change what recorded depth-2 runs decided.
 //! Under a policy that answers neither, the plan is the one depth 1 builds
 //! after the result, unless a sequence ends in the step in flight by a stop
 //! token, an engine failure or a cancel. Such a sequence is then in the step
@@ -522,7 +527,12 @@ pub struct SchedulerCore {
     /// resident; an admission writes it back into a fresh page.
     spilled_pages: BTreeMap<BlockHash, SpilledBlock>,
     /// Stage OFF, page runs. For a block, how many of its children's pages
-    /// went to disk: the block's page is part of their restore point.
+    /// went to disk: the block's page is part of their restore point. Under
+    /// a disk budget (packet MEM-2) a page leaving the disk takes its count
+    /// away, so this is exact. Without one it only grows, one entry per
+    /// parent a child was ever spilled under, and such a parent is spilled
+    /// when evicted even once no child is listed on disk: runs recorded
+    /// before the budget decided so, and replay so.
     spilled_children: BTreeMap<BlockHash, u32>,
     /// Packet MEM-2. For a block, in the cache or not, how many of its
     /// children are cached: they need its page to be found.
@@ -3669,12 +3679,16 @@ impl SchedulerCore {
                 // checkpoint at the prompt end. A rule, not a tuned constant.
                 // When the prompt ends on a stride boundary, `unfull` is false
                 // and the boundary checkpoint above is the only one.
+                // Packet MEM-6: only to replay a record made before it. No
+                // lookup ever read these states.
                 let stride = self.cfg.checkpoint_stride.unwrap_or(0);
                 let page_tokens = self.cfg.page_tokens;
                 let chunk = stride.saturating_mul(page_tokens);
                 let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0) as u32;
-                let unfull =
-                    self.cfg.has_recurrent && chunk > 0 && !prompt_len.is_multiple_of(chunk);
+                let unfull = self.cfg.prompt_end_states
+                    && self.cfg.has_recurrent
+                    && chunk > 0
+                    && !prompt_len.is_multiple_of(chunk);
                 if unfull && self.running[idx].computed == prompt_len && !self.free_snaps.is_empty()
                 {
                     let page_i = (prompt_len as usize).saturating_sub(1) / page_tokens as usize;

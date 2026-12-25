@@ -1,0 +1,467 @@
+Independent review of packet DOCS-2, the six faults of the documentation audit (ONE_MIND §8.4.75), 2026-12-25
+
+What was reviewed: a commit on f4b175aa, before any pull request (om-telemetry, om-hosted, om-frontier, om-harness-model, the
+section, evidence/harness/six-faults-2026-12-25.txt, the adjustment log row).
+By whom: two agents with no part in the work and no sight of each other, one for the stores and the loop (B8, B16, A8) and one for
+the harness (A14, A20, A16), each with its own clone, asked to find what is wrong; then for each of them another agent, asked to
+refute every finding.
+Result: thirteen findings, none refuted as a whole. The reviewers rated four medium, the refuters one of those. Under each finding
+stands what was done, in the commit that brought this file. The corrections had no second review; the faults the reviewers name
+of the corrected code were put in, and all are noticed.
+Paths under a session's scratch folder are left as the reviewers wrote them.
+
+1. The stores and the loop (B8, B16, A8)
+
+  Checked:
+    - B8: every column the export checks was compared with its writer. run.outcome, model_call.stop, model_call.failure
+    and tool_call.disposition are now written only through words.rs, and decision.kind is typed. No other text column is
+    exported.
+    - B8: is_outcome accepts `model_failed_<kind>` for the ten kinds only and refuses bare `model_failed`, `model_failed_`
+    and unknown kinds; outcome_name writes exactly those forms.
+    - B8: the old lists on main lacked exactly `halted` and `proposed`, as the text says.
+    - B8: the four macro tables have no wildcard arm, so a new harness variant fails to compile until it has a word, as
+    claimed.
+    - Other closed lists: om-report/src/agent.rs keeps its own list of dispositions and refusal words. All 20 dispositions
+    and every refusal, gate and ended word that project.rs writes are placed there, and an unknown one is an error.
+    om-ares and om-harness sitrep match the enums without a wildcard, with the same words.
+    - B16: two rows of one role and one digest cannot come from a chain for files, because the decoder refuses a file key
+    named twice. Identical rows were already dropped by Projection::normalize before the change, so the old key never
+    showed those either.
+    - B16: DDL, insert, Projection::load, decision_digests, verify/diff and the fault tests all agree on the new key and
+    order; there is no view; the export does not read decision_input; no script or other document names a current
+    telemetry schema version other than 11.
+    - B16: files of version 0 to 10, 12 and 99 are refused with path, found and supported version and the advice to delete
+    and index again, for index, open and export alike.
+    - A8: every port call in frontier.rs was read. The plan gets visible readings, digests of failed orders and refusals
+    of its own plan. The stage seats finish before any gate is read. Errors go to the caller and to no model. No code
+    reads LOG.md or GOAL.md back.
+    - A8: gate_lesson compares the visible readings with the same reference and the full baseline, matched by gate name,
+    so filtering cannot shift them; a visible regression behind a hidden one is reported correctly.
+    - A8: the claim that no shipped program drives om-frontier with a model holds: om-harness-model uses only entry_reason
+    and EntryReason, and only the test implements FrontierPorts.
+    - Evidence: plant.py taken from the evidence file and run in my copy for B8 (4), B16 (3) and A8 (5): 12 of 12 noticed,
+    by the tests the file names. The unchanged om-frontier suite passes (14 tests and 2 unit tests).
+    - Changed text of §8.4.73: run_loop_from does refuse, through may_start_from, a plan that names a memory, a turn port
+    or a regulator before the run opens; the bus is taken now, so its absence from the sentence is right.
+    - Not checkable from the repository: the counts 44, 35, 2 and 7 and the ratings of the audit list, which is kept
+    outside it.
+
+  Finding 1 (medium): B16: the digest in the key hides a real role collision. One symbol_read or seam_walk decision has two
+  `name` rows (the tool's name and the symbol's name), and this third cause of the refusal is named nowhere
+    Where: crates/om-telemetry/src/project.rs: `call()` starts `from` with ("name", call.name); the SymbolRead and
+    SeamWalked arms then push ("name", *name). Text: schema.rs "# Version 11", rows.rs DecisionInputRow doc, ONE_MIND.md
+    §8.4.75 row 2, the log row
+    Shown by: In my copy I added an index call and a dump of `decision_input` to the existing test
+    code4_symbols::a_run_under_code_reads_a_symbol_walks_its_seams_and_replays. With the change: `SymbolRead entry=4 role
+    name -> [f5387f9bb6ed, f7ea9a37e03d]` and `SeamWalked entry=8 role name -> [a055a991434f, f5387f9bb6ed]`, where
+    sha256(symbol_read)=f7ea9a37e03d, sha256(seam_walk)=a055a991434f, sha256(Kind)=f5387f9bb6ed; index exit 0. With only
+    the version 10 key put back: index exit 1, `UNIQUE constraint failed: decision_input.run_id, decision_input.entry_seq,
+    decision_input.ordinal, decision_input.role`.
+    Two consequences. (1) Before the change `om-loop index` refused every run with one answered symbol_read or seam_walk,
+    a far more ordinary case than the two named. The texts give only two files or two tools as the cause, and no test
+    indexes such a run. (2) Now the run is indexed, but whoever calls `decision_digests` gets two rows called `name` that
+    mean different things. They are ordered by digest: the symbol comes first in one decision and the tool first in the
+    other, so nothing in the row says which is which. The comment "Several rows of one decision can have the same role
+    (each file handed in, each tool added)" is not true of these. The double role was there before the change; the old key
+    turned it into a refusal, the new key makes it silent.
+    Refuter: stands: yes; low (the finding said medium). I could not refute it. I dumped `decision_input` and ran `om-loop
+    index` inside the existing test a_run_under_code_reads_a_symbol_walks_its_seams_and_replays.
+    - With the change: `SymbolRead entry=4 role=name [f5387f9bb6ed, f7ea9a37e03d]`, `SeamWalked entry=8 role=name
+    [a055a991434f, f5387f9bb6ed]`, index exit 0. sha256(Kind)=f5387f9bb6ed, symbol_read=f7ea9a37e03d,
+    seam_walk=a055a991434f. So the symbol comes first in one decision and the tool first in the other.
+    - With only the version 10 key put back: exit 1, `UNIQUE constraint failed: decision_input.run_id, .entry_seq,
+    .ordinal, .role`.
+    The third cause is real, and schema.rs, the rows.rs doc, §8.4.75 row 2 and the log row name only files and tools. No
+    test indexed such a run. ONE_MIND line 4101 says the 24 sessions of corpus c1 were offered these two tools, so the
+    case is ordinary.
+    Why low:
+    - The refusal is gone.
+    - `decision_digests` has no caller outside om-telemetry's own tests.
+    - The two rows can be told apart: `tool_call.name_digest` of the same entry is the tool's digest (checked:
+    f7ea9a37e03d and a055a991434f).
+    Two details. A symbol named exactly like the tool gives two identical rows. `Projection::normalize` drops one of them,
+    so that run indexes (I ran it with a function `symbol_read`, exit 0), but one of the two facts is lost. For the same
+    reason "every run" before the change has that one exception.
+    Before the change: the double role was there, as a refusal. New is the silent ambiguity and the incomplete text. A
+    role of its own (`symbol`) is cheapest now, while version 11 is unreleased.
+    Done: The symbol has the role `symbol` in both arms, before version 11 was released. The tests that index a run now
+    fail when any role but `handed`, `cut` and `tool` repeats in a decision. The third cause is named in schema.rs, in
+    §8.4.75 and in the row.
+
+  Finding 2 (medium): A8: the worker is still handed the hidden order gate (name, program, arguments, limits) in
+  OrderRequest.order; only the contract text was filtered
+    Where: crates/om-frontier/src/frontier.rs run_order: `let req = OrderRequest { round, order, contract: &contract }`;
+    `Order.gates` holds every gate. Claims: gates.rs module text ("a holdout gate is left out of what a model is shown ...
+    the contract of an order"), test an_order_gate_marked_holdout_is_named_to_no_model
+    Shown by: I added a test to tests/frontier.rs in my copy that records `req.order.gates.iter().filter(|g| g.holdout)`
+    inside `Peer::work`, with the same `secret` gate as the packet's own test. It fails: `["round 1: secret runs /bin/sh
+    checks/holdout.sh", "round 2: secret runs /bin/sh checks/holdout.sh", "round 3: secret runs /bin/sh
+    checks/holdout.sh"]`.
+    So the contract hides the gate while the request beside it states it. The packet's test looks only at `req.contract`,
+    so its name claims more than it checks. A worker's `Failed` or `Blocked` reason also goes back word for word into the
+    redesigner's lessons (lesson_reason), so the name can come round again. It was so before the change. Nothing leaks
+    today because no port with a model exists; it affects whoever writes the worker port from this type.
+    Refuter: stands: yes; low (the finding said medium). Shown by my own test, which records `req.order.gates` with
+    `holdout` inside `Peer::work`. It fails with `["round 1: secret", "round 2: secret", "round 3: secret"]`. The way back
+    is also real. A worker that answers `Failed` and lists the gates it was given makes the redesigner receive `order o1:
+    failed: cannot satisfy nonempty, secret`.
+    The packet's test an_order_gate_marked_holdout_is_named_to_no_model checks only `req.contract` and the lessons, so its
+    name claims more than it tests.
+    Before the change: the same. All my tests fail in the same way with the old om-frontier/src.
+    Why low:
+    - No implementation of the port with a model exists (the trait's own doc says so).
+    - Each gate in the request carries its `holdout` flag, so whoever writes the port can see what to leave out.
+    - An order's gates are written by the planning model itself, so "to no model" was never literally possible.
+    The correction is small: hand over an order without its holdout gates and assert on `req.order` too.
+    Done: The worker is given `Order::shown()`, the order without its hidden gates, and the contract is written from the
+    same. The test looks at the request's order as well.
+
+  Finding 3 (low): A8: the folder the worker works in lies inside the loop's own folder, where the hidden gate's reason
+  stands in plain text
+    Where: crates/om-frontier/src/frontier.rs work_dir (`<target>/frontier-loop/work/rN-ID`) and merge
+    (`cx.blobs.put(why.as_bytes())`); run_order (`read_tree(&cx.target)` then `write_tree(&copy, &base)`)
+    Shown by: A test in my copy reads the files above the `copy` path that `ports.work` is given and looks for `gate
+    hidden went from pass to fail`. It fails with `round 2: .../target/frontier-loop/work/r2-o2/../../blobs/2e8686d8...`
+    and the same for round 3. The copy also holds the script a hidden gate runs (here checks/holdout.sh), because the
+    whole target is copied and check_gates only forbids such a script from lying in the builders' scope.
+    A worker with a file or shell tool that is not jailed to `copy` can therefore read the text the lessons no longer
+    give. It was so before the change. The Limits paragraph of §8.4.75 names only the preregistration document.
+    Refuter: stands: yes; low. Shown by my own test. It walks the loop folder two levels above `copy`, leaving out `copy`
+    itself, and looks for `gate hidden went from pass to fail`. It fails with `round 2: blobs/2e8686d8...` and `round 3:
+    blobs/2e8686d8...`. The copy also holds checks/holdout.sh, because `run_order` writes the whole target tree into it.
+    Before the change: identical, same blob, with the old source. Nothing in om-frontier/src mentions confinement: a
+    search for `jail` or `confine` finds nothing, and the doc of `work` says only "Change files in `copy`". The Limits of
+    §8.4.75 do not name it.
+    It matters only for a worker whose tools are not confined to `copy`, and no such port exists yet. Of the two
+    corrections, stating that the port must confine the worker is the real one. Moving the copies elsewhere does not stop
+    an unconfined worker.
+    Done: The documentation of the port says what whoever writes it must confine; it is the first limit of §8.4.75.
+
+  Finding 4 (low): A8: the redesigner is still told that a hidden gate failed and which order did it, and gates.rs says
+  otherwise
+    Where: crates/om-frontier/src/frontier.rs Progress::gate_lesson; crates/om-frontier/src/gates.rs module text;
+    ONE_MIND.md §8.4.75 row 3 and Limits
+    Shown by: The new lessons are `order o2: rolled back: no gate of the report regressed` and `order o1: failed: order
+    gate: no gate the contract names failed` (both asserted in tests/frontier.rs). `merge` rolls back only when
+    `regressed` over all gates returns a reason, so each sentence is true only when a hidden gate decided it. It gives the
+    redesigning model one certain bit per order, enough to steer towards the hidden gate over rounds.
+    gates.rs says a holdout is "left out of ... the lessons of a redesign". §8.4.75 says "it says that and no more" and
+    does not list the remaining bit among its limits. The sentence also names "the report", which `redesign(round, design,
+    lessons)` is never given, and the lesson carries the order's id but not its objective, so there is little to act on.
+    Before the change the leak was larger (name and values).
+    Refuter: stands: in part; low. True:
+    - My runs gave `order o1: rolled back: no gate of the report regressed` and `order o1: failed: order gate: no gate the
+    contract names failed`.
+    - `merge` rolls back only when `regressed` over all gates gives a reason, and `GateFailed` only when some gate failed.
+    So each sentence is certain evidence that a hidden gate decided.
+    - `redesign(round, design, lessons)` is given no report, so "the report" points at something the reader does not have.
+    - The lesson carries the order's id and not its objective. That was so before.
+    Not upheld:
+    - That the text says otherwise. §8.4.75 row 3 states openly that the lesson says none of the visible gates regressed,
+    and the veto follows from that. gates.rs speaks of the gate being left out, and its name and values are.
+    - That the bit is "enough to steer towards the hidden gate over rounds". That is an argument; nothing was shown.
+    Before the change the leak was larger: the same runs gave `gate hidden went from pass to fail` and `order gate:
+    secret`. What remains is a sentence in the Limits and better wording of the lesson.
+    Done: The two sentences the redesigner can read name no report any more ("none of the gates shown regressed");
+    gates.rs says what a loop can still tell; it is the second limit.
+
+  Finding 5 (low): A8: the reviewer reads the preregistration, and its words go unfiltered into the redesigner's lessons;
+  the Limits name only the first half
+    Where: crates/om-frontier/src/frontier.rs run_order (ReviewRequest.preregistration = PREREGISTRATION.md) and
+    lesson_reason (`OrderVerdict::Rejected(d) => cx.blobs.get(d).ok()`); ONE_MIND.md §8.4.75 Limits
+    Shown by: In my copy the test reviewer rejected with a quote of the document it was given. The redesigner received:
+    `order o1: rejected by the reviewer: against the preregistration: Preregistration: score >= 3, holdout != 7`.
+    The Limits say the document may name its hidden gates "and the reviewer is shown it", but not that this is a path to
+    the redesigner, the seat this fix is about. It was so before the change.
+    Refuter: stands: yes; low. Shown by my own test, with a reviewer that rejects and quotes the first 41 bytes of
+    `req.preregistration`. The redesigner received `order o1: rejected by the reviewer: against: Preregistration: score >=
+    3, holdout != 7`, and the same for o2 and o3. `lesson_reason` returns the stored blob of `Rejected` as it is.
+    Before the change: the same with the old source. The Limits say the document may name its hidden gates and that the
+    reviewer is shown it. They do not say that the reviewer's reason is passed on word for word to the redesigner, which
+    is the seat this fix is about.
+    It needs a preregistration document that names the hidden gate and a reviewer that quotes it, and no model drives this
+    yet. One sentence in the Limits is enough.
+    Done: The third limit names both halves.
+
+  Finding 6 (low): B8: the test `every_word_the_projection_writes_is_exported` covers two of the four checked columns; a
+  narrower check on model_call.stop or model_call.failure goes unnoticed
+    Where: crates/om-hosted/src/otlp.rs, tests module; evidence/harness/six-faults-2026-12-25.txt (B8 plants)
+    Shown by: I planted in otlp.rs `!STOPS.contains(..) || s == "filtered" || s == "length"` and `FAILURES.contains(..) &&
+    f != "malformed" && f != "context_length"`, which is the B8 fault again in the other two columns. `cargo test -p
+    om-hosted --lib --test export` gave 33 passed and 7 passed, 0 failed.
+    The test puts words only into runs[0].outcome and tool_calls[0].disposition, although its doc says "Every word the
+    projection can write leaves". The B8 plants cover only run.outcome. The current code is right; this is a gap in the
+    guard against the same fault.
+    Refuter: stands: yes; low. Confirmed, and the gap is wider than stated. Each plant below in otlp.rs left `cargo test
+    -p om-hosted --lib --test export` at 33 passed and 7 passed, 0 failed:
+    - `filtered` and `length` refused as stops, together with `malformed` and `context_length` refused as failures;
+    - only `stop` and `tool_calls` accepted as stops;
+    - every failure word refused (`FAILURES.contains(..)` replaced by `false`).
+    So no test in those two targets exports a single `model_call.failure` word, although the test's doc says "Every word
+    the projection can write leaves". The evidence file's B8 plants touch only `run.outcome`.
+    Before the change: also untested. The code as committed is right for both columns, so nobody is hurt today. Two more
+    loops in the same test close it.
+    Done: The test walks all four lists. The two plants are in the evidence.
+
+  Finding 7 (low): §8.4.75 says the export "sent nothing" from a store with one halted run; the batches before that run did
+  leave
+    Where: ONE_MIND.md §8.4.75 table row 1; crates/om-hosted/src/export.rs, loop over `todo.chunks(batch)` (encode, send,
+    append_cursor per batch)
+    Shown by: With the three recorded runs, `--batch 1` and a refused word in the run with the highest run id, a dry run
+    printed `sent=2 cursor=2 why=... (column=run.outcome, ...)`. Runs go in run-id order in batches of 16 by default.
+    So the old fault sent nothing only when the halted run was in the first pending batch. Otherwise it sent the earlier
+    batches and then stopped at the same batch on every later export. An owner who reads "sent nothing" would wrongly
+    conclude that the endpoint holds none of the runs. The refusal and batching are the same before and after; only the
+    text is wrong.
+    Refuter: stands: yes; low. Tested against the real old encoder: otlp.rs of origin/main, three recorded runs, `halted`
+    put in the run with the highest id.
+    - batch 1: 2 bodies sent, cursor 2, then the refusal.
+    - batch 2: 1 body sent, cursor 2, then the refusal.
+    - batch 16: 0 bodies sent, cursor 0.
+    - A second export at each size sent 0 bodies and gave the same refusal.
+    So "sent nothing" is true only when the halted run is in the first pending batch. With the default of 16 that means
+    any store with at most 16 pending runs, which is why the sentence is often right. Otherwise the earlier batches left
+    and every later export stopped at the same place.
+    The batching in export.rs is not touched by the change. Only the new sentence in ONE_MIND.md is too strong; the log
+    row says "refused a store", which is closer. The proposed wording is correct.
+    Done: Corrected: the export stopped at the batch and the ones before it were sent.
+
+2. The harness (A14, A20, A16)
+
+  Checked:
+    - A16 states: I enumerated 6,390 folder states of a governed record of 1 to 3 entries (every byte prefix of the
+    record; head missing, empty, a bare newline, zeros, each entry's digest, a half-written digest, the next entry's
+    digest). Old and new readers differ in exactly three, the intended ones: head missing at entry 1, and head naming the
+    entry before the last at entries 2 and 3. Every other state is refused as before.
+    - A16 repair: in every state that is read, the next append writes the right head. In every refused state that has a
+    record, append refuses too.
+    - A16 cut record: with an up-to-date head, a record cut by its last entry is still refused by `govern verify`. The
+    kit's ledger uses the same function (head_is_the_writers) for its check.
+    - A16 readers: every place that reads govern.head or kit.head goes through read_bodies in govern.rs or kit.rs.
+    aggregate.rs and om-report reach them the same way, and no script reads the files.
+    - A16 two writers at once, 1,500 forced races each: the same main outcomes with the old and the new rule. Either one
+    writer wins, or one entry is lost silently, or the folder ends with another writer's head and is refused for good.
+    Refused endings were 823 with the new rule and 1,071 with the old. There is no lock, as before the change.
+    - A14: a changed, added or partly dropped tool is named by its own name. A removed tool, or a pack removed whole, is
+    named by nothing. A changed or added pack, or one whose list alone changed, is named load_pack. In a real trial,
+    load_pack and kit tool calls are recorded as ToolReturned and are counted.
+    - A14: a trial template may not give --pack (`the run template gives --pack, which is not an option a dispatched run
+    may take`), so a trial offers every kit tool whatever a pack's lists say. A list change is seen there only through
+    load_pack.
+    - A20 files on record: made again from both archives with a debug build. past-runs.txt is eb27f416... (69 runs of c3)
+    and ad937234... (10 of pilot 3), equal to the two SHA256SUMS files. They are the same with the from_root call taken
+    out and with origin/main's past_runs.rs.
+    - A20 counts: 17 of the 79 runs name a file in full. root_of finds a directory in 8 (7 of c3, 1 of the pilot),
+    /c3/repo each time. The two pairs that misled the first version (.cargo/config.toml beside config.toml,
+    /tests/common/mod.rs) are among the other 9.
+    - Planted faults: the plant.py printed in the evidence file is the same as the script used. I ran all 17 plants of
+    A14, A16 and A20 in my copy. All were noticed, by the tests the evidence file names.
+    - With origin/main's kit_trial.rs the trial names a changed skill in a pack `skill` only. With origin/main's
+    past_runs.rs the new suite test fails, so that test does show the fault.
+    - My copy, its target directory and the unpacked runs are deleted, and /tmp/claude-0/r17/repo is unchanged. My tests
+    are kept as a patch on c3ba3b82:
+    /tmp/claude-0/-home-user/f6d855a0-804b-5408-8928-f4cea5362e12/scratchpad/harness/my-tests.patch
+
+  Finding 1 (medium): kit trial now calls a changed skill worthy when the candidate run only loaded a different pack and
+  never saw the change (before: unworthy)
+    Where: crates/om-harness-model/src/kit_trial.rs: changed_names (skills arm inserts LOAD_PACK), calls_of, module doc
+    lines 63-66; ONE_MIND.md §8.4.75 table row on kit trial
+    Shown by: Whole-program test (zz_review_which_calls_exercise_a_pack_change in
+    /tmp/claude-0/-home-user/f6d855a0-804b-5408-8928-f4cea5362e12/scratchpad/harness/my-tests.patch). The live kit has
+    pack alpha (skills: beams), pack beta (tools: greet) and tool greet. The proposal changes only skills/beams/SKILL.md.
+    The candidate run calls load_pack {"name":"beta"}, then greet, then finishes.
+    This commit: exit 0, `changed load_pack skill`, `run candidate t1 1 ... passed=yes ... changed_calls=1`, `verdict
+    worthy: the candidate passed 1 gates, the baseline 0`.
+    Same test with origin/main's kit_trial.rs: exit 3, `changed skill`, `changed_calls=0`, `verdict unworthy: no candidate
+    run made a passing call of an entry the change adds or changes`.
+    Who it hurts: the owner and the reviewer of a kit with two or more packs. The system message lists every pack, so
+    loading any one of them satisfies the only check that the change was used. The receipt the reviewer must cite then
+    says a changed entry was called. An independent accept is still needed, hence medium.
+    Was it so before: for a skill inside a pack, no; this is a regression by load_pack. The same looseness for `skill`
+    (any skill counts) is older. A change to pack alpha itself is likewise counted when only beta is loaded; it could
+    never pass before.
+    The doc says a skill held by a pack is exercised because 'loading the pack shows it', but the code counts loading any
+    pack. The doc's reason, 'the call's argument ... is kept only as a digest', does not hold: the run's store keeps the
+    reply with its parsed arguments. arms.rs read_run opens that store for the replay and drops it, and past_runs.rs
+    turns_of reads the arguments of every call from it.
+    Refuter: stands: yes; medium at most: it weakens a check and corrupts nothing; no pack is shipped in the repository
+    today. Reproduced with my own whole-program test. Live kit: pack alpha (skill beams), pack beta (tool greet), and a
+    skill loose in no pack.
+    This commit:
+    - Only beams changed, candidate loads beta: exit 0, `changed load_pack skill`, `changed_calls=1`, `verdict worthy: the
+    candidate passed 1 gates, the baseline 0`.
+    - Only pack alpha changed, candidate loads beta: also worthy.
+    - Control with no load at all: exit 3, unworthy.
+    origin/main's kit_trial.rs: both cases give `changed_calls=0`, exit 3, unworthy.
+    The argument is available. I decoded the ModelReply in the candidate run's store and found the load_pack call with its
+    name `beta`. The doc's reason ('kept only as a digest') therefore does not hold, though for `skill` that sentence is
+    older than this change.
+    Three things limit it:
+    1. The same looseness existed before for `skill`. With beams changed and the candidate calling `skill loose`, the
+    verdict is worthy on both versions.
+    2. The old refusal was no working check. With beams changed and the RIGHT pack loaded, origin/main also said unworthy.
+    3. The module doc states 'a change to a pack by any of `load_pack`'. The table row in §8.4.75 does not say 'any'.
+    The gate still needs a better result than the baseline and an independent accept. `git ls-files` finds no PACK.md, so
+    no shipped kit is affected yet. Correction: compare the stored `name` argument, or state the limit in §8.4.75 and
+    correct the reason.
+    Done: A call counts when it shows the change: the name is read from the stored reply, `load_pack` counts for the
+    changed pack or a pack that holds the changed skill, `skill` for the changed skill. A whole run in which another pack
+    is loaded is in the test of the command.
+
+  Finding 2 (medium): past runs: root_of picks another tree's directory, so two different files are joined and the run's own
+  file is kept as two, where the old /repo/ cut was right
+    Where: crates/om-harness-model/src/past_runs.rs: root_of (ties go to the shorter directory, one vote is enough),
+    from_root; ONE_MIND.md §8.4.75 'What the last one does not change' and 'Limits'
+    Shown by: Recorded runs through past_run, a 16,000-byte result each, `again` per turn (test zz_review_roots in
+    my-tests.patch):
+    1. Reads /tmp/orig/src/a.rs (a copy), later names only src/a.rs. Now [0, 4000, 4000, 0]; origin/main [0, 0, 0, 0]. Two
+    different files are joined.
+    2. Reads /w/repo/src/a.rs, names /old/src/a.rs once, then src/a.rs. Now [0, 0, 0, 0]; origin/main [0, 4000, 4000, 0].
+    It is a tie, /old is shorter and wins, so the run's own file counts as two.
+    3. Reads /w/repo/src/a.rs, names two files of /tmp/orig both ways. Now [0, 0, 0, 0]; origin/main [0, 4000, 4000, 0].
+    4. Reads /c3/repo/Cargo.toml, then names Cargo.toml. Now [0, 0, 0, 0]; origin/main [0, 4000, 4000, 0].
+    Effect on the price: for a made-up 12-turn past-runs file (paper rule), PastRuns::price at trigger 16384 is 60950 with
+    again=0 and 70150 with again=4000. At trigger 26214 it is 64384 and 70784. Never resetting stays at 78600.
+    Who it hurts: whoever lets the governor choose a trigger from runs that compare against a copy or a second checkout.
+    Was it so before: not for these four. The old rule failed for directories not named repo, and joined any two trees
+    both named repo. The two files on record are unaffected. Case 1 and the tie rule are admitted in root_of's doc
+    comment, but §8.4.75's Limits do not mention them.
+    Refuter: stands: in part; low (not medium). The behaviour is real. My own runs through past_run with 8,000-byte
+    results, this commit against origin/main:
+    - Copy in /tmp/orig read, own file named by path: [0,2000,2000,0] against [0,0,0,0].
+    - Tie with the shorter /old: [0,0,0,0] against [0,2000,2000,0].
+    - Outvoted two to one: [0,0,0,0] against [0,2000,2000,0].
+    - /c3/repo/Cargo.toml, then the bare name: [0,0,0,0] against [0,2000,2000,0].
+    The weight given to it does not hold:
+    1. I printed the votes for all 106 recorded sessions (10 pilot, 96 corpus c3). root_of finds a directory in 12, always
+    /c3/repo. No other directory gets a single vote, and no file of the root is named both in full and bare. None of the
+    four cases occurs on record.
+    2. Both past-runs files come out with the recorded digests (ad937234..., eb27f416...).
+    3. The price example uses a version 1 (paper) file, which ActingRegulator::create refuses to act on. On the recorded
+    version 2 file I added 4,000 to `again` on every turn after the fifth of all ten runs, and separately set it to 0
+    everywhere. The choice stayed 800 permille at all three cached prices. At price 100 the options' costs moved by about
+    4 percent at most.
+    4. The new rule is also right where the old one was wrong. /tmp/repo/src/a.rs and /c3/repo/src/a.rs were joined before
+    and are not now, and /home/u/proj is joined now.
+    Case 1 and the shorter-wins tie are admitted in root_of's doc comment. What remains: §8.4.75's Limits do not mention
+    them, and returning None on a tie between unrelated directories would be a small improvement.
+    Done: The plan's own words come first; where they name none of the directories, two that do not hold each other give
+    no answer and the names stay apart. Three of the four cases are corrected and in the unit tests. The first, a copy
+    read in full beside the run's own file named by its path alone, is left; it is in the doc of `root_of` and in the
+    limits.
+
+  Finding 3 (low): Three statements that justify the A20 change do not hold: '/repo/ ... nothing in this system works
+  there', 'No part of a run's record says where it worked', and 'the code as it was is among the 29 for each of the six'
+    Where: ONE_MIND.md §8.4.75 (table row on past runs; the *Evidence.* line); crates/om-harness-model/src/past_runs.rs,
+    doc of root_of; tests/suite/past_runs.rs comment 'where only corpus c3's runs worked';
+    evidence/harness/six-faults-2026-12-25.txt section 1
+    Shown by: 1. I read plan.bin of every recorded run folder. All 10 runs of the third governor pilot and all 96 of
+    corpus c3 hold the system text `a writable clone of the same commit is at /c3/repo.`.
+    scripts/bench/mem_corpus_c3_setup.sh:70 clones into "$base/repo". So the pilot runs the governor prices from work
+    under /repo/, and it is not only corpus c3.
+    2. The same text is in the plan, and turns_of is handed that plan. The record does say where the run worked, in all
+    106 folders.
+    3. The first A20 plant, 'A20 not brought together', turns the joining off altogether. The code as it was cut names at
+    `/repo/` (`word.rsplit("/repo/")`), and no plant puts that back. I put origin/main's past_runs.rs back and the suite
+    test does notice it (`left: [0, 0, 0] right: [0, 500, 0]`), so the gap is in the evidence text, not in the test.
+    Who it hurts: a reader who takes the /repo/ rule for dead code and the directory for unknowable. That is how the cases
+    of the finding above came to be accepted. New with this change.
+    Refuter: stands: yes; low (text only). All three checked from the start.
+    1. I unpacked pilot-3 and the c3 sessions. `a writable clone of the same commit is at /c3/repo.` is in plan.bin of 10
+    of 10 pilot-3 runs and of every c3 plan (181, which include the 96 sessions). Pilots 1 and 2 have it too (10 of 10 and
+    6 of 6). mem_corpus_c3_setup.sh:70 clones into "$base/repo". So the runs the governor prices from do work under a
+    /repo/, and the test comment 'where only corpus c3's runs worked' is wrong as well.
+    2. The same sentence shows that the plan states the directory, and turns_of is handed that plan. One reservation: it
+    is prose in the system text the caller wrote, not a typed field, so reading it would be a heuristic too. The absolute
+    sentence is still false.
+    3. The first A20 plant is `root_of(&all).filter(|_| false)`, which means no joining at all. I ran it beside the code
+    as it was. For /w/repo/src/a.rs, then /old/src/a.rs, then src/a.rs, the plant gives [0,0,0,0] and origin/main gives
+    [0,2000,2000,0]. They are different programs, so the old code is not among the 29 for A20.
+    The suite test does fail on origin/main's past_runs.rs (`left: [0, 0, 0] right: [0, 500, 0]`), so the fault is in the
+    evidence text, not in the test. New with this change. That these sentences led to the cases of the finding above being
+    accepted is a guess, not shown.
+    Done: The three sentences are gone or corrected, and the cut at `/repo/` as it was is among the plants.
+
+  Finding 4 (low): 'The next entry sets it right' is not true after the last entry: the governed record's head stays stale
+  for good, verify says nothing, and in that state a record cut by one entry verifies as whole
+    Where: crates/om-harness-model/src/govern.rs: module doc ('the next entry sets the head right'), read_bodies,
+    verify_governed; ONE_MIND.md §8.4.75 row on govern
+    Shown by: In the suite's governed_work_needs... test, after the integration I put the head back to the entry before
+    `integrated`, which is what a kill at that append leaves. `om-loop govern verify`: exit 0, `governed record verified:
+    head 9690645536c2...`, `integrated: yes`, with no word that govern.head holds another digest. `om-loop govern
+    integrate`: exit 1 `this work is already integrated`, and the head file is not repaired. Only a rollback could append
+    after `integrated`, and nothing can after `rolled-back`.
+    Then I removed the last entry from the record: `govern verify` exits 0 with `integrated: no`. With an up-to-date head
+    the same cut is refused: `the governed record's head ... is not the one govern/govern.head holds`.
+    Who it hurts: whoever relies on the head to notice a lost last entry, in a folder where a command was killed once.
+    Before the change this folder was refused until edited by hand, so it was noisy but never silently wrong. The kit's
+    ledger can always get a next entry, so there it is only the silence.
+    Refuter: stands: in part; low (a doc sentence and a missing line of output). True and new with this change. With the
+    head put back by one after `integrated`:
+    - `govern verify`: exit 0, `integrated: yes`, no word about the head file.
+    - `govern integrate`: exit 1, `already integrated`, head file not repaired.
+    After `rolled-back`, integrate and rollback both refuse and the head is not repaired. No entry can follow that one, so
+    'the next entry sets the head right' has an exception that the doc does not name. After `integrated`, a rollback would
+    still repair it.
+    Not new: that a cut record verifies as whole in that state. I ran the same steps on origin/main's code. With the stale
+    head and the record cut by one entry, `govern verify` exits 0 there too, with `integrated: no`. So 'before the change
+    ... never silently wrong' is not right. What the change removes is only the noisy refusal of the uncut folder.
+    The practical harm is small. The verdict on the uncut folder is correct. The record is replaced by a synced rename
+    before the head is written, so a kill does not lose the entry; somebody must cut the file by hand. §8.4.75's Limits
+    already say the head is no guard against whoever can write the folder. With an up-to-date head the cut is refused, as
+    before.
+    Done: `review`, `integrate` and `rollback` write the head at once, also when they then refuse; `govern verify` and
+    `kit verify` say that the head is one behind. The kit's ledger has no such last entry.
+
+  Finding 5 (low): The dispatch record has the same record-then-head fault, and there a kill still makes the whole dispatch
+  unreadable
+    Where: crates/om-harness-model/src/dispatch.rs:2398-2399 (writer), 2713-2722 (verify_attempt), `earlier`
+    (--retry-failed)
+    Shown by: By reading, not run. Writer: `write(&out.join("dispatch.record"), ...)?; write(&out.join("dispatch.head"),
+    ...)?;`. Reader: `fs::read_to_string(dir.join("dispatch.head")).map_err(|e| format!("cannot read dispatch.head:
+    {e}"))?`.
+    A kill between the two, after every slice has run and merged, leaves a whole record and no head. `dispatch verify`
+    refuses it, `--retry-failed` refuses it (`earlier` calls verify first), and the governed record stays at its claim.
+    That is the state §8.4.75 repairs for a first governed entry. The section says the kit's ledger was taken along
+    because it shares the layout, and does not mention this third one.
+    It was so before the change; not made worse.
+    Refuter: stands: yes; low; older than the change and not made worse. The other reviewer had only read the code; I ran
+    it. On a finished, governed and merged dispatch I removed dispatch.head, which is what a kill between dispatch.rs:2398
+    and 2399 leaves:
+    - `dispatch verify`: exit 1, `cannot read dispatch.head: No such file or directory`.
+    - `govern verify`: exit 1, the same words.
+    - `dispatch --retry-failed`: exit 1, `... does not verify: cannot read dispatch.head`.
+    Output of the two verify commands is identical with origin/main's govern.rs and kit.rs, and dispatch.rs is not in the
+    diff. §8.4.75 does not mention it.
+    The proposed fix would not be enough for a governed dispatch. With dispatch.head present and the governed record still
+    at its claim, which is the same kill a moment later, `dispatch verify` passes. But `govern integrate` answers `the
+    governed dispatch did not finish: the record ends at its claim`, and record_dispatched is called only from inside
+    dispatch, so nothing completes it.
+    dispatch.record is also written with a plain fs::write, not the synced rename, so a kill can leave half a record too.
+    Naming it under Limits as still open is the fitting correction for this packet.
+    Done: Named as the fourth limit, still open.
+
+  Finding 6 (low): A kill while `kit apply` writes versions/DIGEST locks that proposal until somebody deletes the folder by
+  hand
+    Where: crates/om-harness-model/src/kit.rs: apply (`if !version_dir(kit, p.kit).exists() { write_tree(...) }` then
+    `version(kit, p.kit)?`); module doc step 5 'killed in between, the next `kit` command finishes it'
+    Shown by: Test zz_apply_killed_while_the_version_is_written in my-tests.patch. After a worthy trial and an accept,
+    versions/DIGEST holds only the first of the tool's two files, as a kill during write_tree leaves it. `kit apply`,
+    twice: exit 1 `the kept version eb42c4b8...: tools/greet holds ["TOOL.md"]; it must hold exactly ["TOOL.md",
+    "plan.json"]`. `kit verify`: exit 0 `kit: verified`, so nothing points at the cause.
+    It was so before the change; the packet does not touch it. It is outside the record and its head, but it is the same
+    kind of lock the packet set out to remove from the kit.
+    Refuter: stands: yes; low; older than the change and outside what the packet touches. Reproduced with two other kill
+    points than the reviewer's, after a worthy trial and an accept.
+    - versions/DIGEST made but still empty: `kit apply` exits 1 with `the kept version eb42c4b8... is not the kit it is
+    named after`.
+    - Only an unfinished .tmp-TOOL.md in it: exit 1, `tools/greet holds [".tmp-TOOL.md"]; it must hold exactly ["TOOL.md",
+    "plan.json"]`.
+    - `kit verify` in that state: exit 0, `kit: verified`.
+    - After I deleted versions/DIGEST by hand, `kit apply` succeeded.
+    Output is identical with origin/main's kit.rs, so it was so before. The live kit is untouched and nothing is lost. The
+    error names the digest, so the folder can be found. The module doc's 'killed in between, the next `kit` command
+    finishes it' is about a kill after the intent entry, and this kill comes before it, so that sentence is not strictly
+    false. The folder is still not repaired by any command.
+    Done: `kit apply` writes a cut-off version again, unless it was ever live; a damaged one that was live is refused as
+    before. The test of the interrupted command has the case.

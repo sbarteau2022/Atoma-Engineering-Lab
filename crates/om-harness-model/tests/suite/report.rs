@@ -293,7 +293,13 @@ fn our_own_server_s_record_adds_each_step_and_the_seal() {
     let at = |n: &str| dir.path().join(n);
     std::fs::create_dir_all(at("model")).unwrap();
     std::fs::write(at("task.txt"), "Say ab.").unwrap();
-    super::seal_e2e::sealed_run(&at("model"), &at("server"), &at("run"), &at("task.txt"));
+    super::seal_e2e::sealed_run(
+        &at("model"),
+        &at("server"),
+        &at("run"),
+        &at("task.txt"),
+        om_server::backend::PrefixChoice::Pages,
+    );
     let sums = compile(&at("run"), &[at("server")], &at("with")).unwrap();
     assert_eq!(
         check(&at("run"), &[at("server")], &at("with")).unwrap(),
@@ -301,6 +307,18 @@ fn our_own_server_s_record_adds_each_step_and_the_seal() {
     );
     let with = read_json(&at("with").join("agents/loop.json"));
     assert!(with["record"]["seal_body"].is_string(), "{with}");
+    // B13: beside its record, the index cannot hold such a report to the
+    // server records it does not name, and does not call it broken. The one
+    // om-loop compiled at close, without them, makes way for it.
+    std::fs::remove_dir_all(at("run.report")).unwrap();
+    compile(&at("run"), &[at("server")], &at("run.report")).unwrap();
+    let listed = om_report::index::index(dir.path()).unwrap();
+    let line = listed.lines().find(|l| l.starts_with("run.report\t"));
+    assert!(
+        line.is_some_and(|l| l.contains("\tneeds-record (")),
+        "{listed}"
+    );
+    std::fs::remove_dir_all(at("run.report")).unwrap();
     assert!(
         with["gap_between_token_steps_ns"]["median"].is_u64(),
         "{with}"

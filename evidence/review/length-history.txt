@@ -275,3 +275,15 @@ after the first run except by a dated amendment that says what and why.
   Still owed: a committed in-run test with a cancelled request (the reviewer
   ran one by hand: it works and replays), and a workload long enough for the
   window to bind.
+
+
+6. AMENDMENT (2026-12-25, packet MEM-6)
+
+ The recurrent scheduler no longer keeps a state at each prompt's exact end;
+ nothing ever read one. The totals of 5.4 move with it, exact counts again:
+    off       steps 7632  engine tokens 43802  preemptions 202
+    withheld  steps 8661  engine tokens 41966  preemptions  52
+    in-run    steps 8503  engine tokens 41898  preemptions  54
+  H-2 HOLDS. H-3 HOLDS: 4.3 % fewer engine tokens than Off (5.2 % before),
+  because Off itself got cheaper. In-run computes more tokens than withheld
+  in 2 of 48 cases, as before.

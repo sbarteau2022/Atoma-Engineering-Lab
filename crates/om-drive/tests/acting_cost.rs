@@ -644,7 +644,10 @@ fn length_history_on_the_hold_out_seeds() {
     assert!(h2, "H-2 no longer holds");
     assert!(h3, "H-3 no longer holds");
     // The totals quoted in part 5.4, exactly.
-    assert_eq!((off.steps, off.tokens_in), (7662, 44168));
-    assert_eq!((wh.steps, wh.tokens_in), (8667, 41916));
-    assert_eq!((inr.steps, inr.tokens_in), (8497, 41874));
+    // Renewed for packet MEM-6 (2026-12-25, part 6 there): the recurrent
+    // model no longer keeps a state nothing reads. Before: Off 7662 and
+    // 44168, withheld 8667 and 41916, in-run 8497 and 41874.
+    assert_eq!((off.steps, off.tokens_in), (7632, 43802));
+    assert_eq!((wh.steps, wh.tokens_in), (8661, 41966));
+    assert_eq!((inr.steps, inr.tokens_in), (8503, 41898));
 }

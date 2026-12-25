@@ -53,8 +53,24 @@ fn die(e: OmError) -> ! {
     std::process::exit(2)
 }
 
+/// Every subcommand `main` takes, one line each, as the module documentation
+/// gives them; `LOAD` is the session load described there.
+const USAGE: &str = "usage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...
+       om-reuse mem1 --corpus FILE [options, see sim.rs]
+       om-reuse mem4 --corpus FILE
+       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N] [--disk]
+       om-reuse mem2 LOAD [--arms [--diag]]
+       om-reuse mem2x LOAD [--arms]
+       om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]
+       om-reuse mem2d LOAD --code-commit HEX [--excluded FILE] [--budget-ids ruled] [--ruled-out FILE] [--timing]
+       om-reuse helix0 LOAD --code-commit HEX [--excluded FILE] [--rows FILE]
+       om-reuse ktrace LOAD --out DIR
+       om-reuse ktrace2 LOAD --out DIR
+       om-reuse sig2 controls|run|read DIR [--only STEM]
+LOAD: --sessions DIR --tokenizer DIR --code-repo REPO --split FILE [--code-commit HEX] [--shell-root ROOT --pin-tree DIR]";
+
 fn usage(msg: &str) -> ! {
-    eprintln!("om-reuse: {msg}\nusage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...\n       om-reuse mem1 --corpus FILE [options, see sim.rs]\n       om-reuse mem4 --corpus FILE\n       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N]\n       om-reuse helix0 --sessions DIR --tokenizer DIR --code-repo REPO --code-commit HEX --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR]");
+    eprintln!("om-reuse: {msg}\n{USAGE}");
     std::process::exit(2)
 }
 
@@ -150,4 +166,27 @@ fn cmd_corpus(args: &[String]) -> Result<(), OmError> {
         ));
     }
     std::fs::write(out, text).map_err(|e| OmError::Refused(format!("om-reuse: {out} ({e})")))
+}
+
+#[cfg(test)]
+mod tests {
+    /// B14: the usage names every subcommand the dispatcher in `main` takes.
+    #[test]
+    fn the_usage_names_every_subcommand() {
+        let src = include_str!("main.rs");
+        let body = &src[src.find("let r = match cmd.as_str() {").unwrap()..];
+        let body = &body[..body.find("_ => usage(").unwrap()];
+        let cmds: Vec<&str> = body
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('"')?.split_once("\" =>"))
+            .map(|(c, _)| c)
+            .collect();
+        assert_eq!(cmds.len(), 12, "{cmds:?}");
+        for c in cmds {
+            assert!(
+                super::USAGE.contains(&format!("om-reuse {c} ")),
+                "the usage does not name {c}"
+            );
+        }
+    }
 }

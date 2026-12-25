@@ -3741,6 +3741,7 @@ dependencies = [
  "om-private",
  "om-regulator",
  "om-report",
+ "om-sched",
  "om-seal",
  "om-server",
  "om-telemetry",

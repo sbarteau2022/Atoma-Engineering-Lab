@@ -19,7 +19,7 @@ mod hosted;
 
 use super::common::*;
 use super::dispatch as d;
-use super::text_yield::{indexed, ok, read_run, refused, run_txt, task_file};
+use super::text_yield::{ok, read_run, refused, run_txt, task_file};
 use hosted::{answer, capture, point_json, query_bodies, snapshot};
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, ToolTarget,

@@ -42,7 +42,9 @@
 //! tool result of an earlier turn counts while this turn or a later one has a
 //! call naming a file the result's call named, at the harness's bytes per
 //! token and at most the plan's clip. A result under 100 tokens never counts,
-//! and of those about one file only the latest does.
+//! and of those about one file only the latest does. A file named in full and
+//! by its path from the directory the run worked in is one file; the
+//! directory is read off the plan's text and the run's names (`root_of`).
 //!
 //! [`PastRuns::price`] is the paper rule. For one trigger it runs every
 //! past run again on paper, with its own turns and its own growth, resetting
@@ -58,12 +60,12 @@
 //! Provenance: written in this repository (2026-12-25, packet GOV-ACT). No
 //! source file is carried.
 
+use crate::arms::reply_of;
 use crate::enrol::{judged, Judged};
 use om_harness::agent::{trigger_options, trigger_steps, LoopOption};
 use om_harness::ir::harness::{Digest32, Ended};
 use om_harness::ir::harness_loop::{
-    ArgValue, CallArgs, Disposition, EntryKind, LoopPlan, LoopPoint, ModelReply,
-    REPORT_BYTES_PER_TOKEN,
+    ArgValue, CallArgs, Disposition, EntryKind, LoopPlan, LoopPoint, REPORT_BYTES_PER_TOKEN,
 };
 use om_harness::{sha256, DeliverableStore, LoopLog};
 use std::collections::{BTreeMap, BTreeSet};
@@ -531,22 +533,111 @@ impl PastRuns {
     }
 }
 
+/// The words of a text that a path can be made of, without a stop at the end.
+fn path_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || "_./-".contains(c)))
+        .map(|word| word.trim_end_matches('.'))
+}
+
 /// The file names in a call's text: runs of name characters that end in one
-/// of a fixed list of source and text extensions. A name holding `/repo/` is
-/// cut to what follows it, and a leading `./` is dropped.
+/// of a fixed list of source and text extensions. A leading `./` is dropped.
 fn files(text: &str, into: &mut BTreeSet<String>) {
     const ENDS: [&str; 10] = [
         "rs", "toml", "md", "py", "sh", "txt", "json", "metal", "cpp", "h",
     ];
-    for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || "_./-".contains(c))) {
-        let word = word.trim_end_matches('.');
+    for word in path_words(text) {
         if word
             .rsplit_once('.')
             .is_some_and(|(stem, end)| !stem.is_empty() && ENDS.contains(&end))
         {
-            let word = word.rsplit("/repo/").next().unwrap_or(word);
             into.insert(word.trim_start_matches("./").to_string());
         }
+    }
+}
+
+/// The directories a plan tells the model of: the absolute paths in its
+/// system text and its task.
+fn told_of(plan: &LoopPlan) -> BTreeSet<String> {
+    let parts = plan.parts();
+    let texts = [&parts.system, &parts.task].map(|t| String::from_utf8_lossy(t).into_owned());
+    texts
+        .iter()
+        .flat_map(|t| path_words(t))
+        .filter(|w| w.starts_with('/'))
+        .map(|w| w.trim_end_matches('/').to_string())
+        .collect()
+}
+
+/// What `name` is called from the directory `dir`, when it is under it.
+fn from_dir<'a>(name: &'a str, dir: &str) -> Option<&'a str> {
+    name.strip_prefix(dir)?.strip_prefix('/')
+}
+
+/// The directory a run worked in, as far as its plan and its own names tell.
+///
+/// The names speak for a directory with each file they name both in full and
+/// by its path from there. When some of those directories are in the plan's
+/// text (`told`), only they count. The one with the most files is taken, the
+/// shorter of two with as many; but when two directories have files and
+/// neither holds the other, the run worked beside a copy, nothing says which
+/// of the two is its own, and there is no answer.
+///
+/// Under a directory the plan does not name, a path from there must have a
+/// directory in it: every directory can hold a `config.toml`. And the run did
+/// not work in `/`: what follows a shell variable (`"${dir}/tests/a.rs"`)
+/// reads like a file there. Of 114 recorded runs (`evidence/mem/corpus-c3`,
+/// the third governor pilot and the long one) this finds a directory for 16,
+/// each time the one the plan names; without the two rules, and not asking
+/// the plan, it found a wrong one for 6 more.
+///
+/// It is a reading, not a fact. A run that names a file of a copy in full,
+/// and its own file of that name by its path alone, has the two taken for
+/// one, unless its plan names the directory it works in and it names a file
+/// there in full too.
+fn root_of<'a>(names: &'a BTreeSet<String>, told: &BTreeSet<String>) -> Option<&'a str> {
+    // By length, so that the shorter of two comes first.
+    let mut votes: BTreeMap<(usize, &str), usize> = BTreeMap::new();
+    // `//host/a.md` is what is left of an address, not a path.
+    let full = |n: &&String| n.starts_with('/') && !n.starts_with("//");
+    for name in names.iter().filter(full) {
+        for (at, _) in name.match_indices('/').skip(1) {
+            let (dir, from_there) = (&name[..at], &name[at + 1..]);
+            let says_which = from_there.contains('/') || told.contains(dir);
+            if says_which && names.contains(from_there) {
+                *votes.entry((at, dir)).or_default() += 1;
+            }
+        }
+    }
+    if votes.keys().any(|(_, dir)| told.contains(*dir)) {
+        votes.retain(|(_, dir), _| told.contains(*dir));
+    }
+    let mut best: Option<(&str, usize)> = None;
+    let mut last: Option<&str> = None;
+    for ((_, dir), files) in votes {
+        if last.is_some_and(|shorter| from_dir(dir, shorter).is_none()) {
+            return None;
+        }
+        last = Some(dir);
+        if best.is_none_or(|(_, most)| files > most) {
+            best = Some((dir, files));
+        }
+    }
+    best.map(|(dir, _)| dir)
+}
+
+/// Cuts every name under the run's own directory to its path from there, so
+/// that a file named in full and by its path is one file.
+fn from_root(calls: &mut [Vec<(BTreeSet<String>, u64)>], told: &BTreeSet<String>) {
+    let sets = || calls.iter().flatten().map(|(named, _)| named);
+    let all: BTreeSet<String> = sets().flatten().cloned().collect();
+    let Some(root) = root_of(&all, told) else {
+        return;
+    };
+    for (named, _) in calls.iter_mut().flatten() {
+        *named = named
+            .iter()
+            .map(|n| from_dir(n, root).unwrap_or(n).to_string())
+            .collect();
     }
 }
 
@@ -564,12 +655,9 @@ fn turns_of<S: DeliverableStore>(
         let EntryKind::Turn(t) = &entry.body().kind else {
             continue;
         };
-        let Some(record) = &t.reply else { continue };
-        let bytes = store
-            .get(&record.digest)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("the store does not hold turn {}'s reply", t.turn))?;
-        let reply = ModelReply::decode(&bytes).map_err(|e| e.to_string())?;
+        let (Some(record), Some(reply)) = (&t.reply, reply_of(store, t)?) else {
+            continue;
+        };
         let mut made = Vec::new();
         for (call, asked) in t.calls.iter().zip(&reply.calls) {
             let mut named = BTreeSet::new();
@@ -601,6 +689,7 @@ fn turns_of<S: DeliverableStore>(
             again: 0,
         });
     }
+    from_root(&mut calls, &told_of(plan));
     // The last turn that names each file.
     let mut last_named: BTreeMap<&str, usize> = BTreeMap::new();
     for (i, made) in calls.iter().enumerate() {
@@ -960,5 +1049,97 @@ pub fn past_runs_command(rest: &[String]) -> ExitCode {
             eprintln!("om-loop past-runs: {e}");
             ExitCode::from(1)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(of: &[&str]) -> BTreeSet<String> {
+        of.iter().map(|n| n.to_string()).collect()
+    }
+
+    /// The root of `of` when the plan tells the model of `told`.
+    fn root(of: &[&str], told: &[&str]) -> Option<String> {
+        root_of(&names(of), &names(told)).map(str::to_string)
+    }
+
+    #[test]
+    fn the_root_is_where_most_files_are_named_both_ways() {
+        // One file both ways is enough, wherever the run worked.
+        for dir in ["/home/u/proj", "/c3/repo", "/w"] {
+            let full = format!("{dir}/src/a.rs");
+            assert_eq!(root(&[&full, "src/a.rs"], &[]).as_deref(), Some(dir));
+        }
+        // Two files say `/p`, one says `/p/x`.
+        let most = [
+            "/p/x/src/a.rs",
+            "/p/src/b.rs",
+            "src/a.rs",
+            "src/b.rs",
+            "x/src/a.rs",
+        ];
+        assert_eq!(root(&most, &[]).as_deref(), Some("/p"));
+        // Equal counts: the shorter.
+        let even = ["/p/x/src/a.rs", "src/a.rs", "x/src/a.rs"];
+        assert_eq!(root(&even, &[]).as_deref(), Some("/p"));
+        for none in [
+            &["/p/src/a.rs", "src/b.rs"][..],
+            // Paths that only end alike.
+            &["/p/mysrc/a.rs", "src/a.rs"],
+            // A name every directory can hold; a recorded run has these two.
+            &["/c3/repo/.cargo/config.toml", "config.toml"],
+            // What follows a shell variable; a recorded run has these two.
+            &["/tests/common/mod.rs", "tests/common/mod.rs"],
+            &["//host/docs/a.md", "docs/a.md"],
+            &["src/a.rs"],
+            &[],
+        ] {
+            assert_eq!(root(none, &[]), None, "{none:?}");
+        }
+    }
+
+    /// Two trees that hold the same paths: a run that compares its own with a
+    /// copy, or works in one of two checkouts.
+    #[test]
+    fn beside_a_copy_only_the_plan_can_say_which_directory_is_the_runs() {
+        let both = ["/w/repo/src/a.rs", "/old/src/a.rs", "src/a.rs"];
+        assert_eq!(root(&both, &[]), None);
+        assert_eq!(root(&both, &["/w/repo"]).as_deref(), Some("/w/repo"));
+        assert_eq!(root(&both, &["/w/repo", "/old"]), None);
+        // More files of the copy do not make it the run's directory.
+        let more = [
+            "/w/repo/src/a.rs",
+            "/tmp/orig/src/a.rs",
+            "/tmp/orig/src/b.rs",
+            "src/a.rs",
+            "src/b.rs",
+        ];
+        assert_eq!(root(&more, &[]), None);
+        assert_eq!(root(&more, &["/w/repo"]).as_deref(), Some("/w/repo"));
+        // One name goes on where the other ends: no directory holds the other.
+        let alike = ["/w/a/src/a.rs", "/w/ab/src/a.rs", "src/a.rs"];
+        assert_eq!(root(&alike, &[]), None);
+        // A file of the root itself, in a directory the plan names.
+        let bare = ["/c3/repo/Cargo.toml", "Cargo.toml"];
+        assert_eq!(root(&bare, &[]), None);
+        assert_eq!(root(&bare, &["/c3/repo"]).as_deref(), Some("/c3/repo"));
+        let deeper = ["/c3/repo/.cargo/config.toml", "config.toml"];
+        assert_eq!(root(&deeper, &["/c3/repo"]), None);
+    }
+
+    #[test]
+    fn a_file_named_in_full_and_by_its_path_is_one_file() {
+        let mut calls = vec![
+            vec![(names(&["/home/u/proj/src/a.rs", "/etc/x.txt"]), 200)],
+            vec![(names(&["src/a.rs", "/home/u/project/src/a.rs"]), 0)],
+        ];
+        from_root(&mut calls, &names(&["/home/u/proj"]));
+        assert_eq!(calls[0][0], (names(&["/etc/x.txt", "src/a.rs"]), 200));
+        assert_eq!(
+            calls[1][0].0,
+            names(&["/home/u/project/src/a.rs", "src/a.rs"])
+        );
     }
 }
