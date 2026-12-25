@@ -117,11 +117,11 @@ pub(crate) mod sealed {
 }
 
 pub use agent::{
-    approach_digest, may_start_from, replay_loop, run_loop, run_loop_from, run_loop_ports,
-    run_loop_verified, start_of_turn, Dispatched, EnginePort, FaultSite, LoopAbort, LoopFault,
-    LoopLog, LoopPorts, LoopReceipt, LoopRun, MemoryPort, ModelError, ModelPort, Origin, Reading,
-    RunControl, ToolPort, TurnStart, VerifierPort, VerifyAnswer, FILE_FROM, LOOP_LOG_MAGIC,
-    LOOP_LOG_VERSION,
+    approach_digest, may_start_from, replay_loop, run_facts, run_loop, run_loop_from,
+    run_loop_ports, run_loop_verified, start_of_turn, Dispatched, EnginePort, FaultSite, LoopAbort,
+    LoopFault, LoopLog, LoopPorts, LoopReceipt, LoopRun, MemoryPort, ModelError, ModelPort, Origin,
+    Reading, RunControl, ToolPort, TurnStart, VerifierPort, VerifyAnswer, FILE_FROM,
+    LOOP_LOG_MAGIC, LOOP_LOG_VERSION,
 };
 pub use agent::{file_key, ListFault, Listing, WorkspaceFault, WorkspacePort};
 pub use digest::{

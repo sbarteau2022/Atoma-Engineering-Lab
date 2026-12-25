@@ -24,7 +24,9 @@ use om_harness::ir::harness_loop::{
     CallArgs, EntryKind, LoopPlan, Message, ModelReply, ModelRequest, TurnBody,
 };
 use om_harness::store::{DeliverableStore, DirStore, ReplayStore};
-use om_harness::{may_start_from, replay_loop, sha256, start_of_turn, LoopLog, Origin, TurnStart};
+use om_harness::{
+    may_start_from, replay_loop, run_facts, sha256, start_of_turn, LoopLog, Origin, TurnStart,
+};
 use om_ir::digest::{unhex, Digest32};
 use std::fmt::Write as _;
 use std::fs;
@@ -67,6 +69,15 @@ impl Past {
         let store = DirStore::open(dir.join("store")).map_err(words)?;
         replay_loop(&plan, &log, &mut ReplayStore::over(&store)).map_err(words)?;
         let steps = Steps::read(&dir, sha256(&plan.encode()))?;
+        let facts = run_facts(&dir).map_err(words)?;
+        let said = facts.iter().find_map(|l| l.strip_prefix("steps_head: "));
+        let found = steps.as_ref().map(|s| s.head.to_string());
+        if said.is_some() && found.as_deref() != said {
+            return Err(format!(
+                "{}/steps.log is not the one run.txt names: it was cut, changed or taken away",
+                dir.display()
+            ));
+        }
         let origin = Origin::read(&dir, &log).map_err(words)?;
         Ok(Past {
             dir,
@@ -430,6 +441,9 @@ pub struct From {
     pub origin: Origin,
 }
 
+/// The lines of `run.txt` that say what a run's shell reaches.
+const REACH: [&str; 3] = ["shell-confinement: ", "shell-env: ", "shell-grants: "];
+
 /// The directory in a new run's folder where the first run's files stand
 /// while its code graph and slice are read again.
 const FIRST: &str = "from-first";
@@ -479,6 +493,24 @@ impl From {
             true => Ok(()),
             false => Err(format!(
                 "--from {}: the options and the task given make the plan {now}, and that run's is {was}; a run starts from a turn of another only under the same plan",
+                self.past.dir.display()
+            )),
+        }
+    }
+
+    /// Refuses a shell that reaches more or less than the first run's: its
+    /// jail, the paths and the variables given to it are not in the plan.
+    /// `lines` are this run's of `run.txt`, held to that run's file, which no
+    /// chain covers. A variable's value is in neither.
+    pub fn same_reach(&self, lines: &str) -> Result<(), String> {
+        let of = |l: &&str| REACH.iter().any(|name| l.starts_with(name));
+        let now: Vec<&str> = lines.lines().filter(of).collect();
+        let facts = run_facts(&self.past.dir).map_err(|e| e.to_string())?;
+        let was: Vec<&str> = facts.iter().map(String::as_str).filter(of).collect();
+        match was == now {
+            true => Ok(()),
+            false => Err(format!(
+                "--from {}: a run starts from a turn of another only with the same shell; that run's was {was:?}, this one's is {now:?}",
                 self.past.dir.display()
             )),
         }

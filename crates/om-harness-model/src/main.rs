@@ -3873,6 +3873,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     )?;
     if let Some(from) = &from {
         from.same_plan(&plan)?;
+        from.same_reach(&format!("{}{}", executor_lines(&args), grant_lines(&args)))?;
         write(&out.join(FILE_FROM), from.origin.text().as_bytes())?;
     }
     write(&out.join("plan.bin"), &plan.encode())?;
@@ -4050,12 +4051,6 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         run_loop(&plan, &mut asked, &mut tools, &mut clock, &mut store)
     };
     let ended = SystemTime::now();
-    let mut step_lines = from.as_ref().map(From::lines).unwrap_or_default();
-    match keeper.as_mut().map(Keeper::close) {
-        None => {}
-        Some(Ok(head)) => step_lines.push_str(&format!("steps_head: {head}\n")),
-        Some(Err(why)) => step_lines.push_str(&format!("steps: not whole: {why}\n")),
-    }
     // Second review, finding HV2-1: the folder is looked at again here,
     // once, before the first write that follows the loop. A command may
     // have taken the owner's own rights away (`chmod 555 ..`), and the
@@ -4070,6 +4065,14 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     // From here on the run writes, and reads back, by the way it holds when
     // the folder's name is not safe to use, and by the name otherwise.
     end.check();
+    // After the look, which gives back the rights a command took from the
+    // run's own folder: the last reading needs them.
+    let mut step_lines = from.as_ref().map(From::lines).unwrap_or_default();
+    match keeper.as_mut().map(Keeper::close) {
+        None => {}
+        Some(Ok(head)) => step_lines.push_str(&format!("steps_head: {head}\n")),
+        Some(Err(why)) => step_lines.push_str(&format!("steps: not whole: {why}\n")),
+    }
     let out = end.way()?;
     let transcript = out.join("transcript");
 
@@ -4077,7 +4080,11 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     // before the loop's own result is looked at, so a loop that could not
     // run still leaves what was sent and received.
     let exchanges = port.take_exchanges();
-    let times = port.close_times();
+    let times = match port.close_times() {
+        None => String::new(),
+        Some(Ok(head)) => format!("times_head: {head}\n"),
+        Some(Err(e)) => format!("times: not whole: {e}\n"),
+    };
     let mut sums = String::new();
     for (i, ex) in exchanges.iter().enumerate() {
         let n = i + 1;
@@ -4113,6 +4120,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             text.push_str(&format!("turns_with_a_receipt: {}\n", abort.turns));
             text.push_str(&format!("entries_minted: {}\n", abort.log.len()));
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
+            text.push_str(&times);
             text.push_str(&step_lines);
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
@@ -4184,11 +4192,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     text.push_str(&format!("tokens_reported: {}\n", run.tokens));
     text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
     text.push_str(&format!("log_head: {head}\n"));
-    match times {
-        None => {}
-        Some(Ok(head)) => text.push_str(&format!("times_head: {head}\n")),
-        Some(Err(e)) => text.push_str(&format!("times: not whole: {e}\n")),
-    }
+    text.push_str(&times);
     text.push_str(&step_lines);
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     // Only a run that sent a lane says so: a `--no-lane` run's run.txt is

@@ -93,6 +93,24 @@ pub fn start_of_turn(log: &LoopLog, turn: u32) -> Result<TurnStart, OmError> {
 pub const FILE_FROM: &str = "from.txt";
 const FROM_SCHEME: &str = "om-loop from v1";
 
+/// The lines of a run's `run.txt` before the model's own text, which is its
+/// `summary` and stands last. Empty when the folder has no such file.
+pub fn run_facts(dir: &Path) -> Result<Vec<String>, OmError> {
+    let path = dir.join("run.txt");
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes)
+            .lines()
+            .take_while(|l| !l.starts_with("summary ("))
+            .map(str::to_string)
+            .collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(refuse_replay(
+            "the run's facts cannot be read",
+            format!("path={}, {e}", path.display()),
+        )),
+    }
+}
+
 /// Which run a run was started from, and at which turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Origin {

@@ -25,14 +25,15 @@
 //! steps were kept. Nothing the run starts is told of it, and the shell's jail
 //! does not reach it.
 //!
-//! A folder that cannot be carried (a socket in it, a file still being
-//! written after [`TRIES`] readings) is a `lacking` line. A reading that
+//! A folder that cannot be carried (a socket in it, a file longer than
+//! [`MAX_FILE`], one still being written after [`TRIES`] readings) is a `lacking` line. A reading that
 //! cannot be written down ends the run at that model call, by name.
 //!
 //! A file is read again unless its length, permissions, modification time and
 //! change time are those of the reading before, and the change time is older
 //! than that reading by [`SETTLED`]. A command can set a file's modification
-//! time and not its change time.
+//! time and not its change time. A process that outlives its command and
+//! writes through a shared memory map changes neither, and is not seen.
 
 use crate::tree::{self, Fault, Node, Tree};
 use om_harness::ir::harness_loop::{ModelReply, ModelRequest};
@@ -58,10 +59,46 @@ pub const TRIES: u32 = 5;
 /// How much older than a reading a change must be to be seen by it for sure.
 pub const SETTLED: Duration = Duration::from_secs(1);
 
+/// The longest file that is kept: a file is read into memory whole.
+pub const MAX_FILE: u64 = 512 << 20;
+
 const SCHEME: &str = "om-loop steps v1";
 
 fn link(prev: Digest32, line: &str) -> Digest32 {
     sha256(format!("{prev} {line}").as_bytes())
+}
+
+/// The first file under `dir` that is longer than [`MAX_FILE`], by its length
+/// alone. A folder that cannot be listed is left to the reading to name.
+fn too_long(dir: &Path) -> Result<Option<String>, Fault> {
+    let bad = |e: std::io::Error| {
+        let what = format!("cannot list {}: {e}", dir.display());
+        match e.kind() {
+            ErrorKind::NotFound => Fault::Moved(what),
+            _ => Fault::Io(what),
+        }
+    };
+    let names = match fs::read_dir(dir) {
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => return Ok(None),
+        names => names.map_err(bad)?,
+    };
+    for e in names {
+        let e = e.map_err(bad)?;
+        let meta = e.metadata().map_err(bad)?;
+        if meta.is_file() && meta.len() > MAX_FILE {
+            let name = tree::one_line(e.file_name().as_encoded_bytes());
+            let len = meta.len();
+            return Ok(Some(format!(
+                "{name} has {len} bytes, and the most that is kept of one file is {MAX_FILE}"
+            )));
+        }
+        if meta.is_dir() {
+            if let Some(what) = too_long(&e.path())? {
+                return Ok(Some(what));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// What a reading saw of a folder, for the next one.
@@ -140,6 +177,11 @@ impl Keeper {
     }
 
     fn read(&mut self, i: usize, root: &Path) -> Result<Result<String, Fault>, String> {
+        match too_long(root) {
+            Ok(None) => {}
+            Ok(Some(what)) => return Ok(Err(Fault::Io(what))),
+            Err(fault) => return Ok(Err(fault)),
+        }
         let began = SystemTime::now();
         let changed = RefCell::new(BTreeMap::new());
         let last = self.last[i].take();
@@ -483,8 +525,16 @@ impl Steps {
             }
             ended = call == END;
         }
+        // Opening a store makes it, and a run is only read.
+        let kept = dir.join(DIR_STEPS);
+        if !kept.is_dir() {
+            return Err(format!(
+                "{} is gone, which {FILE_STEPS} needs",
+                kept.display()
+            ));
+        }
         Ok(Some(Steps {
-            store: DirStore::open(dir.join(DIR_STEPS)).map_err(|e| e.to_string())?,
+            store: DirStore::open(kept).map_err(|e| e.to_string())?,
             dir: dir.to_path_buf(),
             readings,
             head,
@@ -518,7 +568,9 @@ impl Steps {
 
     /// Puts folder `i` of `step` at `to`, an empty directory, or finds that
     /// what is at `to` is it. The tree there is then read and its digest held
-    /// to the log's.
+    /// to the log's. A file is not given back its set-user, set-group and
+    /// sticky bits, which the digest does not hold: it would run as whoever
+    /// opens the run.
     pub fn put_back(&self, step: &Step, i: usize, to: &Path) -> Result<(), String> {
         let Some((digest, listing)) = &step.folders[i] else {
             return Ok(());
@@ -534,7 +586,12 @@ impl Steps {
                 to.display()
             ));
         }
-        let tree = decode(&self.get(listing)?)?;
+        let mut tree = decode(&self.get(listing)?)?;
+        for node in tree.0.values_mut() {
+            if let Node::Dir { mode, .. } | Node::File { mode, .. } = node {
+                *mode &= 0o777;
+            }
+        }
         tree.write(&to, &|sha256| self.get(sha256).map_err(Fault::Io))?;
         let now = Tree::read(&to)?.digest()?;
         if now != *digest {
@@ -644,15 +701,26 @@ mod tests {
         drop(sock);
         fs::remove_file(d.join("work/s")).unwrap();
         k.keep().unwrap();
+        // Its length is all that is read of it.
+        let long = File::create(d.join("work/long")).unwrap();
+        long.set_len(MAX_FILE + 1).unwrap();
+        k.keep().unwrap();
+        fs::remove_file(d.join("work/long")).unwrap();
         tree::remove(&d.join(DIR_STEPS)).unwrap();
         fs::write(d.join("work/new"), "new").unwrap();
         let why = k.keep().unwrap_err();
         assert!(why.contains("cannot write"), "{why}");
         fs::remove_file(d.join("work/new")).unwrap();
         assert_eq!(k.keep().unwrap_err(), why, "the first failure stays");
+        let why = Steps::read(&d, plan).err().unwrap();
+        assert!(why.contains("steps is gone"), "{why}");
+        assert!(!d.join(DIR_STEPS).exists(), "a read makes nothing");
+        fs::create_dir(d.join(DIR_STEPS)).unwrap();
         let steps = Steps::read(&d, plan).unwrap().unwrap();
         let why = steps.at(1).unwrap_err();
         assert!(why.contains("work: s is neither"), "{why}");
+        let why = steps.at(3).unwrap_err();
+        assert!(why.contains("long has 536870913 bytes"), "{why}");
         assert!(steps.at(2).is_ok() && !steps.ended);
         tree::remove(&d).unwrap();
     }

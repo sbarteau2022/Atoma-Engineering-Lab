@@ -13,12 +13,13 @@ use om_harness::LoopLog;
 use om_harness_model::steps::Steps;
 use om_harness_model::tree::Tree;
 use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const COMMIT: &str = "0a0b0c0d0a0b0c0d0a0b0c0d0a0b0c0d0a0b0c0d";
 const FIRST: &str = "mkdir -p d && echo one > d/a && ln -s a d/l && echo kept > \"$TMPDIR/t\"";
-const SECOND: &str = "echo two > d/a && rm d/l && printf b > b";
+const SECOND: &str = "echo two > d/a && rm d/l && printf b > b && chmod 6755 b";
 /// Run again it would not give what it gave.
 const THIRD: &str = "date +%s%N > when; cat when";
 const LOOK: &str = "cat d/a b \"$TMPDIR/t\"; test -e when && echo when stands; test -e d/l && echo d/l stands; true";
@@ -120,6 +121,10 @@ fn a_finished_run_opens_at_any_turn_and_goes_on_from_one() {
             assert!(text(&to.join("call.1.args.json")).contains("date"));
         }
     }
+    // Whoever opens a run is not given a program that runs as them.
+    let mode = |p: PathBuf| p.metadata().unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(a.join("work/b")), 0o6755);
+    assert_eq!(mode(runs.at("open3/files/work/b")), 0o755);
     let four = runs.at("open4/files");
     assert_eq!(tree(&four.join("work")), tree(&a.join("work")));
     let list = ok_stdout(&step(&a, &[]));
@@ -231,6 +236,17 @@ fn what_a_run_cannot_start_from_is_refused_by_name() {
         1,
         "only under the same plan",
     );
+    // The plan does not hold what the shell is given beside its folder.
+    let more = runs.at("more");
+    std::fs::create_dir(&more).unwrap();
+    for given in [
+        ["--shell-env", "HOME"],
+        ["--shell-read", s(&more)],
+        ["--shell-write", s(&more)],
+    ] {
+        let name = format!("other{}", given[0]);
+        asked(&name, &a, "2", &given, 1, "only with the same shell");
+    }
     asked("a/work/in", &a, "2", &[], 1, "which is only read");
     asked(
         "kit",
@@ -274,8 +290,32 @@ fn what_a_run_cannot_start_from_is_refused_by_name() {
         );
         assert!(e.contains(&one) || e.contains("steps.log"), "{name}: {e}");
     }
+    // A log cut at a line, and one taken away: each link still holds.
+    let cut = runs.at("cut");
+    copy_tree(&a, &cut);
+    let log = text(&cut.join("steps.log"));
+    let last = log.trim_end().rfind('\n').unwrap();
+    std::fs::write(cut.join("steps.log"), &log[..=last]).unwrap();
+    let e = refused(&step(&cut, &["2"]), 1);
+    assert!(e.contains("not the one run.txt names"), "{e}");
+    std::fs::remove_file(cut.join("steps.log")).unwrap();
+    let e = refused(&step(&cut, &["2"]), 1);
+    assert!(e.contains("not the one run.txt names"), "{e}");
+
     let e = refused(&step(&a, &["2", "--out", s(&a.join("in"))]), 1);
     assert!(e.contains("which is only read"), "{e}");
+}
+
+/// The end is read after the loop has given the folder's rights back. Only a
+/// user who is not root can fail this one.
+#[test]
+fn the_files_at_the_end_are_kept_when_a_command_closed_the_folder() {
+    let last = shell("c1", "echo x > x; chmod 000 ..");
+    let runs = Runs::new("steps-closed", &[vec![last, "finish-call".into()]]);
+    let (_, a) = runs.run("a", &["--keep-steps", "--unjailed-shell"]);
+    let log = text(&a.join("steps.log"));
+    let end = log.lines().last().unwrap();
+    assert!(end.starts_with("end work "), "{log}");
 }
 
 /// The code graph is of the files the first run began with, as its plan has

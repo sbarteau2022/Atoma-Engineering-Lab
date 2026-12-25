@@ -7,7 +7,7 @@ use crate::served::Served;
 use om_harness::{LoopLog, LoopReceipt, Origin};
 use om_ir::digest::Digest32;
 use om_telemetry::{DecisionKind, DecisionRow, ModelCallRow, Projection, ToolCallRow};
-use om_times::{Call, How, Side, Times};
+use om_times::{Call, How, Times};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -19,6 +19,7 @@ pub(crate) fn fault(what: &str, detail: impl std::fmt::Display) -> String {
 const NO_READING: &str =
     "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)";
 const NO_TAP: &str = "the run was not timed (run om-loop with --tap)";
+const NOT_ASKED: &str = "the loop could not ask the model, so nothing was sent";
 const BEFORE: &str = "it was made by the run this one was started from, whose times.log has it";
 
 /// What an agent was doing.
@@ -199,7 +200,7 @@ impl Recorded {
         let rows = om_telemetry::project_folder(dir).map_err(|e| e.to_string())?;
         let mut calls = rows.model_calls.clone();
         calls.sort_by_key(|c| (c.turn, c.attempt));
-        let times = om_times::read(dir).map_err(|e| e.to_string())?;
+        let times = om_seal::harness_times(dir, rows.runs[0].plan).map_err(|e| e.to_string())?;
         let file = ["loop.log", "loop.partial.log"].map(|f| dir.join(f));
         let file = if file[0].exists() { &file[0] } else { &file[1] };
         let log = LoopLog::read_verified(file, rows.runs[0].run_id).map_err(|e| e.to_string())?;
@@ -229,21 +230,14 @@ impl Recorded {
         self.run().close_receipt.is_some()
     }
 
-    /// The times log is this run's: it stands beside this plan, its calls are
-    /// the transcript's requests in order, and there is one for each model
-    /// attempt of the chain. A run that ended in an error may have made one
-    /// call more than its chain could record.
+    /// The times log is this run's: its calls are the transcript's requests in
+    /// order, and there is one for each model attempt of the chain, but for
+    /// the last ones when the loop could not ask. A run that ended in an
+    /// error may have made one call more than its chain could record.
     fn hold_times(&self, dir: &Path) -> Result<(), String> {
         let Some(t) = &self.times else {
             return Ok(());
         };
-        let run = self.run();
-        if t.side != Side::Harness || t.beside != run.plan {
-            return Err(fault(
-                "times.log stands beside another run",
-                format!("beside={}, plan={}", t.beside, run.plan),
-            ));
-        }
         if self.finished() && !t.closed {
             return Err(fault(
                 "the run closed and its times.log did not",
@@ -265,7 +259,7 @@ impl Recorded {
         let made = self.calls.len().checked_sub(self.before());
         let made = made.ok_or_else(|| fault("from.txt names calls the chain lacks", self.before()));
         let (had, want) = (t.calls().count(), made?);
-        if had < want || (self.finished() && had != want) {
+        if had < want.saturating_sub(self.not_asked()) || (self.finished() && had > want) {
             return Err(fault(
                 "times.log does not hold one call for each model attempt of the chain",
                 format!("calls={had}, attempts={want}"),
@@ -279,10 +273,20 @@ impl Recorded {
         self.origin.map_or(0, |o| o.start.calls as usize)
     }
 
+    /// The last attempts that failed before there was a request to send (a
+    /// history too long to write down, files that can no longer be kept).
+    /// Only these may have no call in `times.log`.
+    fn not_asked(&self) -> usize {
+        let last = self.calls.iter().rev();
+        last.take_while(|c| c.failure.as_deref() == Some("unrenderable"))
+            .count()
+    }
+
     /// Why a call has no timing.
     fn untimed(&self, c: &ModelCallRow) -> &'static str {
         match self.origin {
             Some(o) if c.turn < o.turn && self.times.is_some() => BEFORE,
+            _ if self.times.is_some() => NOT_ASKED,
             _ => NO_TAP,
         }
     }
@@ -372,17 +376,17 @@ impl Recorded {
     /// A count the endpoint gives with each reply, summed; absent as soon as
     /// one reply came without it, because the sum would then be too small.
     fn total(&self, of: impl Fn(&ModelCallRow, Option<&Call>) -> Option<u64>) -> Had<u64> {
-        let (mut sum, mut lacking, mut replies) = (0u64, 0usize, 0usize);
+        let (mut sum, mut lacking, mut replies) = (Some(0u64), 0usize, 0usize);
         for (c, t) in self.timed().filter(|(c, _)| c.reply.is_some()) {
             replies += 1;
             match of(c, t) {
-                Some(n) => sum += n,
+                Some(n) => sum = sum.and_then(|s| s.checked_add(n)),
                 None => lacking += 1,
             }
         }
         match (lacking, &self.times) {
             _ if replies == 0 => Err("no model call was answered".into()),
-            (0, _) => Ok(sum),
+            (0, _) => sum.ok_or_else(|| "the counts the endpoint reported are too large to add".into()),
             (_, None) => Err(NO_TAP.into()),
             (n, _) if self.before() > 0 => Err(format!(
                 "{n} of {replies} replies have none: the endpoint did not report it, or the run this one was started from has it"
@@ -432,22 +436,10 @@ pub fn tool_name(t: &ToolCallRow) -> String {
 
 /// The digests of the requests of a run's transcript, in order.
 fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
-    let at = dir.join("transcript");
-    let bad = |e: std::io::Error| fault("cannot read the transcript", e);
-    let mut names = Vec::new();
-    for e in std::fs::read_dir(&at).map_err(bad)? {
-        let name = e.map_err(bad)?.file_name();
-        if name.to_string_lossy().ends_with("-request.json") {
-            names.push(name);
-        }
-    }
-    names.sort();
-    let digest = |n| std::fs::read(at.join(n)).map(|b| om_harness::sha256(&b));
-    names
-        .iter()
-        .map(digest)
-        .collect::<Result<_, _>>()
-        .map_err(bad)
+    let digest = |p: &std::path::PathBuf| std::fs::read(p).map(|b| om_harness::sha256(&b));
+    let files = om_seal::requests(dir).map_err(|e| e.to_string())?;
+    let all: Result<_, std::io::Error> = files.iter().map(digest).collect();
+    all.map_err(|e| fault("cannot read the transcript", e))
 }
 
 /// The stretches the loop read its clock on both sides of.

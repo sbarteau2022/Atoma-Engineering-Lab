@@ -61,7 +61,9 @@ pub use ports::{
     TurnPort, VerifierPort, VerifyAnswer,
 };
 pub use replay::replay_loop;
-pub use resume::{may_start_from, run_loop_from, start_of_turn, Origin, TurnStart, FILE_FROM};
+pub use resume::{
+    may_start_from, run_facts, run_loop_from, start_of_turn, Origin, TurnStart, FILE_FROM,
+};
 pub use run::{
     approach_digest, run_loop, run_loop_ports, run_loop_verified, FaultSite, LoopAbort, LoopFault,
     LoopRun,

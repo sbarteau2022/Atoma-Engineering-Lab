@@ -267,6 +267,21 @@ fn our_own_server_s_record_adds_each_step_and_the_seal() {
         "{with}"
     );
 
+    // A times log that lost its end, or is gone, while the run closed.
+    let times = std::fs::read(at("run").join("times.log")).unwrap();
+    let copy = at("cut");
+    copy_tree(&at("run"), &copy);
+    let open = || om_seal::LoopRun::open(&copy).err().unwrap().to_string();
+    std::fs::write(copy.join("times.log"), &times[..times.len() - 1]).unwrap();
+    for e in [open(), compile(&copy, &[], &at("never")).unwrap_err()] {
+        assert!(e.contains("not the one run.txt names"), "{e}");
+    }
+    std::fs::remove_file(copy.join("times.log")).unwrap();
+    assert!(open().contains("not the one run.txt names"));
+    std::fs::write(copy.join("times.log"), &times[..times.len() - 1]).unwrap();
+    std::fs::remove_file(copy.join("run.txt")).unwrap();
+    assert!(open().contains("frames were cut"));
+
     compile(&at("run"), &[], &at("without")).unwrap();
     let without = read_json(&at("without").join("agents/loop.json"));
     assert!(without["record"]["seal_body"]["absent"].is_string());
@@ -307,6 +322,38 @@ fn an_unfinished_run_and_an_untimed_one_say_what_they_lack() {
     let log = read_json(&report.join("agents/loop.json"));
     assert_eq!(log["record"]["finished"], json!(false), "{log}");
     assert!(text(&report.join("index.html")).contains("ended in an error"));
+
+    // The files can no longer be kept, so the loop fails its next call
+    // before anything is sent: no call of times.log, and still a report.
+    let breaks = "call\tc1\tshell\t{\"script\":\"rm -rf ../steps && echo x > x\"}";
+    let flags = ["--tap", "--keep-steps", "--unjailed-shell"];
+    let (_, stopped) = run("stopped", &[breaks], &flags);
+    let facts = text(&stopped.join("run.txt"));
+    assert!(facts.contains("steps: not whole"), "{facts}");
+    let report = dir.path().join("stopped-report");
+    compile(&stopped, &[], &report).unwrap();
+    let log = read_json(&report.join("agents/loop.json"));
+    let calls = log["model_calls"].as_array().unwrap();
+    let why = calls[1]["first_token_ns"]["absent"].as_str().unwrap();
+    assert!(
+        calls.len() == 2 && why.contains("nothing was sent"),
+        "{log}"
+    );
+
+    // Counts no sum holds are said to be that.
+    let huge = |id: &str| {
+        let line = streamed(1, &shell(id, "true"), 9);
+        let usage =
+            "\"usage\":{\"completion_tokens_details\":{\"reasoning_tokens\":9223372036854775807},";
+        line.replace("\"usage\":{", usage)
+    };
+    let [a, b, c] = ["c1", "c2", "c3"].map(huge);
+    let (_, much) = run("much", &[&a, &b, &c], &["--tap", "--max-turns", "3"]);
+    let report = dir.path().join("much-report");
+    compile(&much, &[], &report).unwrap();
+    let log = read_json(&report.join("agents/loop.json"));
+    let why = log["tokens"]["thinking"]["absent"].as_str();
+    assert!(why.is_some_and(|w| w.contains("too large")), "{log}");
 
     // A folder with no head is a run that is still going, or none.
     std::fs::remove_file(plain.join("loop.head")).unwrap();

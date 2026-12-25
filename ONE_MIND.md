@@ -7586,7 +7586,9 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 
 **Limits.** Where an endpoint puts several tokens in one piece the gap is between pieces, and is called so; gaps per step come from our own server only. A run through `om-server relay` has no time to the first token. Not given, and said so in each log: cost (no dated price list), engineering decisions, work packages, audit findings, rollbacks (not built). A command that ends with a code other than 0 counts as failed also where that is its answer (`grep` that finds nothing). A dispatch is replayed to be proven, so compiling takes as long as `dispatch verify`.
 
-**Not done.** The trigger at the submission. A second author's read (R15). Opening a finished run at a turn is §8.4.66.
+**Second author's read (R15, 2026-12-25, with TAP, of 09e8efdd).** One medium, three low, all mended. A run of 1,000 calls or more got no report, and would have got no seal: the transcript's names have three digits and were sorted as text. They are now read by number in one place (`om_seal::requests`), and a missing number is refused. A `times.log` that was cut or taken away was let through by the seal: it is now held to `times_head:` in `run.txt`, and a closed run's must be closed. Counts too large to add give an absent total with that reason, not a wrong one. A run whose last attempt failed before there was a request has a report, and the attempt says that nothing was sent. The page's escaping and its policy were read and found right.
+
+**Not done.** The trigger at the submission. Opening a finished run at a turn is §8.4.66.
 
 
 #### 8.4.66 Packet STEP: a finished run opened at any turn, and a new run from there (2026-12-25)
@@ -7605,6 +7607,7 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 | Refused by name | Why |
 |---|---|
 | other options, task, model, address or window | it would be another plan or another model under an old history |
+| a shell with another jail, other paths or other variables than `run.txt` of the first run names | it would reach more, or less, under an old history. `run.txt` is not in the chain, and a variable's value is not in it |
 | a coordinated, governed or memory-using run, a turn port | what the port held at that turn is not in the run's record |
 | a kit, a work plan, an MCP server | the same; `--from` with one is refused before anything is read |
 | a run with no steps, a turn it has not, a folder inside it | |
@@ -7616,9 +7619,11 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 
 *Security card (§3.9).* Opens: a copy of the run's files, and of what the model was sent, wherever `--out` says. For whom: who may read the run's folder. Held by: 5; every folder is this account's alone (`om-private`), the first run is only read, a listing that names a path outside its folder is refused, and the shell's jail does not reach `steps/`. Off by: `--keep-steps` and `--from` are off by default; a dispatch's template may keep steps and may not start from one. Shown by: `steps_head:` and `from:` in `run.txt`. Gets through: whatever secret stood in `work` or the shell's temporary folder at any call is kept as long as the run is, also after the agent removed it. Evidence for: a run that can be reproduced and gone on from. A digest shows a cut or a rewrite only against a head kept elsewhere.
 
-**Limits.** A step is the start of a turn, not a call within it. A new run is a new history from there: the model may answer otherwise. A team's agent can be opened at any turn, and cannot be gone on from without its coordinator. Only `work` and `shell-tmp` are kept: a path given with `--shell-write`, a service or a remote system is not. A file that holds the old folder's path still does. Owner, extended attributes and hard links are not kept. A socket or a device in the folders makes that reading `lacking`, with the reason. An unjailed shell can reach `steps/`, as it can the run's other files. A start that is refused after its files were put back leaves them, and the same start may be made again there.
+**Limits.** A step is the start of a turn, not a call within it. A new run is a new history from there: the model may answer otherwise. A team's agent can be opened at any turn, and cannot be gone on from without its coordinator. Only `work` and `shell-tmp` are kept: a path given with `--shell-write`, a service or a remote system is not. A file that holds the old folder's path still does. Owner, extended attributes and hard links are not kept. A socket, a device or a file of more than 512 MiB in the folders makes that reading `lacking`, with the reason; what a whole run may keep has no bound. A process that outlives its command and writes through a shared memory map changes neither length nor times, so that change may be missed until the file is read again. Set-user, set-group and sticky bits are in the listing and are not put back: a program would run as whoever opens the run. An unjailed shell can reach `steps/`, as it can the run's other files. A start that is refused after its files were put back leaves them, and the same start may be made again there.
 
-**Not done.** Going on from a turn of a whole team. A seal over a run started from a turn. A second author's read (R15).
+**Second author's read (R15, 2026-12-25, of 7fb60b90, by the author of the security packets).** Nothing high; no way found out of `--out` or into the first run. Six points, all mended or stated: `--from` with more paths or variables for the shell went on (low to medium); set-user bits came back; a run whose `steps/` was gone got an empty one; the last reading was before the folder's rights were given back; the memory map and the length of a file, both under Limits. Added with them: `steps_head:` of `run.txt` is held to the log, so a log cut at a line is refused. Eleven faults were planted in these mends and those of §8.4.65, and each is caught (the order at the close only by an ordinary user's run); a run of 1,002 calls was timed and reported once, by hand.
+
+**Not done.** Going on from a turn of a whole team. A seal over a run started from a turn.
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
