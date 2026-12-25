@@ -156,7 +156,7 @@ fn header() -> Vec<u8> {
 /// A log file for these kinds with `prev`, `seq` and digests all consistent,
 /// and its head. A forger who can rewrite the file can do this; replay is
 /// what notices the content is not what the loop would have written.
-fn rechain(kinds: Vec<EntryKind>) -> (Vec<u8>, Digest32) {
+pub fn rechain(kinds: Vec<EntryKind>) -> (Vec<u8>, Digest32) {
     let mut out = header();
     let mut prev = Digest32::ZERO;
     for (seq, kind) in kinds.into_iter().enumerate() {
@@ -175,7 +175,7 @@ fn rechain(kinds: Vec<EntryKind>) -> (Vec<u8>, Digest32) {
     (out, prev)
 }
 
-fn kinds_of(run: &LoopRun) -> Vec<EntryKind> {
+pub fn kinds_of(run: &LoopRun) -> Vec<EntryKind> {
     run.log
         .entries()
         .iter()
@@ -183,7 +183,7 @@ fn kinds_of(run: &LoopRun) -> Vec<EntryKind> {
         .collect()
 }
 
-fn forged_replay(
+pub fn forged_replay(
     rig: &mut Rig,
     plan: &LoopPlan,
     run: &LoopRun,

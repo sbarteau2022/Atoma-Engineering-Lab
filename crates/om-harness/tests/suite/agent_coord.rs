@@ -1054,3 +1054,71 @@ fn a_tap_that_cannot_take_an_entry_stops_the_run_at_the_next_read_of_the_bus() {
     // Turn 1's start read the bus once; turn 2's start never did.
     assert_eq!(desk.reads, vec![None]);
 }
+
+/// A desk whose tap leaves a file when it is handed an `Intent`.
+struct Marks {
+    desk: Desk,
+    mark: std::path::PathBuf,
+}
+
+impl BusPort for Marks {
+    fn identity(&self) -> Digest32 {
+        self.desk.identity()
+    }
+
+    fn send(&mut self, message: &[u8]) -> Result<(), OmError> {
+        self.desk.send(message)
+    }
+
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        self.desk.poll()
+    }
+
+    fn wait(&mut self, millis: u64) -> Result<Vec<Vec<u8>>, OmError> {
+        self.desk.wait(millis)
+    }
+
+    fn sealed(&mut self, entry: &LoopReceipt) -> Result<(), OmError> {
+        if matches!(entry.body().kind, EntryKind::Intent { .. }) {
+            std::fs::write(&self.mark, b"seen").unwrap();
+        }
+        self.desk.sealed(entry)
+    }
+}
+
+/// The write-ahead order, seen from the call: the tap holds the `Intent`
+/// before the command it announces starts. The command itself says so.
+#[test]
+fn the_tap_has_the_intent_before_the_call_it_announces_is_made() {
+    let mut rig = Rig::new("coord-intent-first");
+    let plan = plan(coord_parts(policy(OnSilence::Own, 2, true)));
+    let mut model = HandBuilt::replies(vec![
+        calling(vec![shell("c1", "cat intent")]),
+        calling(vec![attempt("a1", 0, "start", "first", "first")]),
+    ]);
+    let mut verifier = Scripted::passing_after(&[]);
+    let mut bus = Marks {
+        desk: Desk::new(&plan, Vec::new()),
+        mark: rig.work().join("intent"),
+    };
+    let mut tools = EnginePort::new(&rig.engine);
+    let ports = LoopPorts {
+        verifier: Some(&mut verifier as &mut dyn VerifierPort),
+        bus: Some(&mut bus as &mut dyn BusPort),
+        ..Default::default()
+    };
+    let run = run_loop_ports(
+        &plan,
+        &mut model,
+        &mut tools,
+        &mut Clock::ticking(5),
+        &mut rig.store,
+        ports,
+    )
+    .unwrap();
+    let Disposition::Ran { output, .. } = dispositions(&run)[0] else {
+        panic!("{:?}", dispositions(&run)[0]);
+    };
+    assert_eq!(output, sha256(b"seen"));
+    holds(&mut rig, &plan, &run, &bus.desk);
+}

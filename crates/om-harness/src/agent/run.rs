@@ -233,10 +233,9 @@
 //!
 //! # Stated limits
 //!
-//! - The capability gate re-states the order of checks of [`crate::Engine`]
-//!   (grant found, grant calls left, executor attached and offering the tool).
-//!   It is a second statement of the same rule, tested against the same
-//!   cases; the engine's gate was not refactored to share code.
+//! - The capability gate checks, in this order: grant found, grant calls
+//!   left, executor attached and offering the tool. An executor other than
+//!   the one the grant names is an error, live and at replay.
 //! - The window check uses the token counts the endpoint reported for the
 //!   last call, so it lags by the tool results added since; a call that does
 //!   overrun is reported by the endpoint as a typed `ContextLength` failure.
@@ -3770,6 +3769,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     Ok(executor) => executor,
                     Err(kind) => return Ok(gated(kind)),
                 };
+                if executor != grant.executor {
+                    return Err(refuse(
+                        "the tool port resolved a grant to an executor the grant does not name",
+                        format!("grant={}, resolved={executor}", grant.executor),
+                    ));
+                }
                 let ordinal = self.grant_calls[grant_index] + 1;
                 let dispatch = tool_dispatch(
                     *tool_id,
