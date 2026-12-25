@@ -1,4 +1,4 @@
-"""Tests of the om_read readers on real public documents (tests/data/SOURCES.md).
+"""Tests of the om_read readers on real public documents (tests/data/SOURCES.txt).
 
 Run from crates/om-ple/readers with the readers' own Python:
     python -I tests/test_om_read.py
