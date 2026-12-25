@@ -619,6 +619,9 @@ impl Contract {
         }
     }
 
+    /// The domain label stayed `om-contract-v2` when the text became v3.
+    /// The rendered text starts with `om-contract v3`, so v2 and v3 digests
+    /// cannot collide; the label is kept so recorded v3 digests verify.
     pub fn digest(&self) -> Digest32 {
         named("om-contract-v2", &self.render())
     }

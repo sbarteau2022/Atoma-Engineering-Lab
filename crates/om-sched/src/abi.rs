@@ -193,7 +193,13 @@ abi_struct! {
         draft_count: u32 = "uint32_t",
         emit_logits: u32 = "uint32_t",
         reserved: u32 = "uint32_t",
+        /// The header says "must be 0" and the engine's validator refuses
+        /// anything else (it takes token ids only). [`StepPlan::build`]
+        /// packs a [`SeqStep`]'s spans here all the same, and `om-drive`
+        /// (module `map`) refuses such a plan by name before it reaches the
+        /// engine; the scheduler's machine plans none.
         embed_offset: u32 = "uint32_t",
+        /// As `embed_offset`.
         embed_count: u32 = "uint32_t",
     }
 }
