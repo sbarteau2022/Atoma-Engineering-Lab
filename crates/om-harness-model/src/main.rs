@@ -736,7 +736,7 @@ struct Args {
     seal: bool,
     governed: bool,
     /// Packet GOV-ACT: the past runs the governor acts on.
-    governor_acts: Option<PathBuf>,
+    governor_acts: Option<om_harness_model::past_runs::PastRuns>,
     /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
     /// at close, when its own verifier passed.
     enrol_mind: Option<PathBuf>,
@@ -1231,7 +1231,7 @@ fn parse_args() -> Result<Args, String> {
     let mut hooks = false;
     let mut seal = false;
     let mut governed = false;
-    let mut governor_acts: Option<PathBuf> = None;
+    let mut governor_acts = None;
     let mut enrol_mind: Option<PathBuf> = None;
     let mut unjailed_shell = false;
     let (mut offline_shell, mut shell_gpu) = (false, false);
@@ -1396,7 +1396,10 @@ fn parse_args() -> Result<Args, String> {
             "--hooks" => hooks = true,
             "--seal" => seal = true,
             "--governed" => governed = true,
-            "--governor-acts" => governor_acts = Some(value("--governor-acts")?.into()),
+            "--governor-acts" => {
+                let file = PathBuf::from(value("--governor-acts")?);
+                governor_acts = Some(om_harness_model::past_runs::PastRuns::read(&file)?);
+            }
             "--enrol-mind" => {
                 // Refused before anything is written: without the engine
                 // the mind cannot be opened, and a run whose atoms cannot be
@@ -2589,7 +2592,7 @@ fn plan_for(
         typed_calls: true,
         sealed: args.seal,
         governed: args.governed || args.governor_acts.is_some(),
-        acting: args.governor_acts.is_some(),
+        acting: args.governor_acts.as_ref().map(|past| past.digest()),
         library,
         hooks: args.hooks,
         phases,
@@ -3616,14 +3619,17 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         None => Box::new(EngineeringVerifier),
     };
     let mut regulator: Option<Box<dyn RegulatorPort>> = match &args.governor_acts {
-        Some(file) => {
+        Some(past) => {
             let window = port
                 .context_window()
                 .ok_or("--governor-acts needs a context window")?;
-            let past = om_harness_model::past_runs::PastRuns::read(file)?;
-            let cost = om_harness_model::past_runs::ResetCost::of(&plan, window);
-            let acting = om_harness_model::regulate::ActingRegulator::create(&out, past, cost)
-                .map_err(|e| e.to_string())?;
+            let acting = om_harness_model::regulate::ActingRegulator::create(
+                &out,
+                &plan,
+                window,
+                past.clone(),
+            )
+            .map_err(|e| e.to_string())?;
             Some(Box::new(acting))
         }
         None if args.governed => Some(Box::new(
@@ -3801,6 +3807,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         text.push_str(&format!("lane: {}\n", lane_text(&lane)));
     }
     text.push_str(&format!("{replay_text}\n"));
+    let mut verdicts_refused = false;
     if args.governed {
         // Packet GOV-6: the regulator log against the loop log.
         let kinds: Vec<_> = run.log.entries().iter().map(|e| &e.body().kind).collect();
@@ -3810,7 +3817,10 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
                     "governed: {} verdicts, {} would have moved, regulator log replays\n",
                     c.verdicts, c.moved
                 ),
-                Err(e) => format!("governed: refused: {e}\n"),
+                Err(e) => {
+                    verdicts_refused = true;
+                    format!("governed: refused: {e}\n")
+                }
             },
         );
     }
@@ -3831,8 +3841,14 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
                 (Ok(_), Some((plans, ran))) => format!(
                     "governor: acted, reset_trigger_permille={ran} (the plan's: {plans}), priced again from past-runs.txt\n"
                 ),
-                (Ok(_), None) => "governor: refused: it was never asked\n".to_string(),
-                (Err(e), _) => format!("governor: refused: {e}\n"),
+                (Ok(_), None) => {
+                    verdicts_refused = true;
+                    "governor: refused: it was never asked\n".to_string()
+                }
+                (Err(e), _) => {
+                    verdicts_refused = true;
+                    format!("governor: refused: {e}\n")
+                }
             },
         );
     }
@@ -3920,6 +3936,9 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     println!("written under {}", end.out.dir().display());
     if replay.is_err() || replay.is_ok_and(|r| r.log.head() != head) {
         return Err("the replay check failed (see run.txt)".to_string());
+    }
+    if verdicts_refused {
+        return Err("the check of the regulator's verdicts failed (see run.txt)".to_string());
     }
     // A folder whose name is not safe to use ends the run in an error, and a
     // run that ends in an error enrols nothing.

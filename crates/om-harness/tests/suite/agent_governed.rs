@@ -13,15 +13,17 @@
 //! verifier and memory are the hand-built ports of `agent_kit`,
 //! `agent_policy` and `agent_reset`.
 
+use super::agent_graph::{with_work, DEPTH_2};
 use super::agent_kit::*;
 use super::agent_policy::{commit, recall, with_memory, Notebook};
 use super::agent_reset::{big, kinds_of, rechain, resets_of, restate, with_reset, GOAL};
 use om_harness::agent::sitrep::facts;
-use om_harness::agent::{LoopOption, LoopVerdict, RegulatorPort};
+use om_harness::agent::{trigger_options, LoopOption, LoopVerdict, RegulatorPort};
 use om_harness::ir::harness_loop::{
     EntryKind, LoopOutcome, LoopPlan, LoopPlanParts, LoopPoint, Message, ModelReply,
 };
 use om_harness::{run_loop_ports, sha256, EnginePort, LoopLog, LoopPorts, LoopRun, MemoryPort};
+use om_ir::digest::Digest32;
 use om_ir::OmError;
 
 /// Proposes the option with the fewest tokens (the lowest value on a tie)
@@ -358,7 +360,7 @@ fn acting_base() -> LoopPlanParts {
 }
 
 fn acting(mut p: LoopPlanParts) -> LoopPlanParts {
-    p.policy.acting = true;
+    p.policy.acting = Some(sha256(b"the past runs"));
     governed(p)
 }
 
@@ -406,6 +408,11 @@ fn the_governor_s_trigger_runs_and_the_worker_is_shown_nothing_of_it() {
     assert_eq!(ran.outcome, LoopOutcome::Finished, "{:?}", ran.faults);
     assert!(resets_of(&ran).is_empty());
     replays(&mut rig, &act, &ran);
+    let ran_at = |ran: &LoopRun, rig: &Rig| {
+        let f = facts(&ran.log, &act, &rig.store).unwrap();
+        f.policy.reset.unwrap().trigger_permille
+    };
+    assert_eq!(ran_at(&ran, &rig), 800);
 
     // A lower one: the same plan resets, once 60,010 tokens pass it.
     let mut rig = Rig::new("act-lower");
@@ -442,6 +449,8 @@ fn the_governor_s_trigger_runs_and_the_worker_is_shown_nothing_of_it() {
         })
         .collect();
     assert_eq!(seen, [(1, LoopPoint::Trigger, 800, chosen)]);
+    // The run's facts hold the trigger that ran, not the plan's.
+    assert_eq!(ran_at(&ran, &rig), chosen);
     replays(&mut rig, &act, &ran);
 
     // What the worker is sent is what it would be sent had a person set that
@@ -494,6 +503,34 @@ fn a_forged_choice_or_another_point_in_an_acting_chain_is_refused() {
         let e = facts(&log, &act, &rig.store).unwrap_err().to_string();
         assert!(e.contains("a governed point under a plan"), "{what}: {e}");
     }
+    // The same choice, made at turn 2 and not before the first request.
+    let mut k = kinds.clone();
+    let mut later = k.remove(at);
+    if let EntryKind::Governed { turn, .. } = &mut later {
+        *turn = 2;
+    }
+    let first = k
+        .iter()
+        .position(|k| matches!(k, EntryKind::Turn(_)))
+        .unwrap();
+    k.insert(first + 1, later);
+    let (bytes, head) = rechain(&ran.log, &k);
+    let log = LoopLog::decode_verified(&bytes, head).unwrap();
+    let e = facts(&log, &act, &rig.store).unwrap_err().to_string();
+    assert!(e.contains("a governed point under a plan"), "turn: {e}");
+    // The entry as it was, under a governed plan no governor acts on.
+    let mut rig_s = Rig::new("act-under-shadow");
+    let shadow = plan(governed(acting_base()));
+    let mut model = HandBuilt::replies(acting_script(false));
+    let mut least = Least { shown: Vec::new() };
+    let ran_s = run(&mut rig_s, &shadow, &mut model, Some(&mut least)).unwrap();
+    facts(&ran_s.log, &shadow, &rig_s.store).unwrap();
+    let mut k = kinds_of(&ran_s.log);
+    k.insert(at, kinds[at].clone());
+    let (bytes, head) = rechain(&ran_s.log, &k);
+    let log = LoopLog::decode_verified(&bytes, head).unwrap();
+    let e = facts(&log, &shadow, &rig_s.store).unwrap_err().to_string();
+    assert!(e.contains("a governed point under a plan"), "version: {e}");
     // Another option of the plan passes that check; the run it would have
     // made is another one, so it does not replay.
     let log = forge(&|k| {
@@ -513,13 +550,38 @@ fn an_acting_plan_is_version_23_and_needs_a_trigger_to_choose() {
     let bytes = act.encode();
     assert_eq!(bytes[12], 23);
     let back = LoopPlan::decode(&bytes).unwrap();
-    assert!(back.parts().policy.acting && back.parts().policy.governed);
+    assert!(back.parts().policy.acting.is_some() && back.parts().policy.governed);
     assert_eq!(back.encode(), bytes);
 
+    // It names the past runs its governor chooses from.
+    let named = sha256(b"the past runs");
+    assert_eq!(back.parts().policy.acting, Some(named));
+    let mut unnamed = acting(acting_base());
+    unnamed.policy.acting = Some(Digest32::ZERO);
+    let e = LoopPlan::new(unnamed).unwrap_err().to_string();
+    assert!(e.contains("names the past runs"), "{e}");
+
     let mut ungoverned = acting_base();
-    ungoverned.policy.acting = true;
+    ungoverned.policy.acting = Some(sha256(b"the past runs"));
     for p in [ungoverned, acting(with_memory(parts()))] {
         let e = LoopPlan::new(p).unwrap_err().to_string();
         assert!(e.contains("a plan its governor acts on"), "{e}");
+    }
+}
+
+/// Every trigger the governor is offered is one a plan could ask for: after
+/// a reset with a full report, a graph policy's full files and a full reply
+/// the loop does not reset again at once.
+#[test]
+fn every_offered_trigger_leaves_room_for_the_files_a_graph_policy_pins() {
+    for (graph, least) in [(None, 104), (Some(DEPTH_2), 304)] {
+        let p = acting(with_work(acting_base(), graph));
+        let options = trigger_options(&plan(p.clone()), 100_000);
+        assert_eq!((options[0].value, options[15].value), (800, least));
+        for o in options {
+            let mut asked = p.clone();
+            asked.policy.reset.as_mut().unwrap().trigger_permille = o.value;
+            LoopPlan::new(asked).unwrap();
+        }
     }
 }

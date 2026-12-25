@@ -1186,7 +1186,7 @@ fn the_loop_points_decide_in_shadow_replay_and_are_never_acted_on() {
     let mut rng = Rng(0x5EED_0B00);
     let mut moved = 0;
     for i in 0..300 {
-        let point = LOOP[i % 3];
+        let point = LOOP[i % 4];
         let d = decision(&mut rng, point);
         let out = reg.decide(Subject::Engine, &d).unwrap();
         assert_eq!(out.verdict.chosen(), d.default_index(), "{point:?}");

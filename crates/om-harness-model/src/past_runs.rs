@@ -6,7 +6,7 @@
 //!                   --run DIR [--accept FILE] [--run DIR [--accept FILE]]...
 //! om-loop past-runs --check FILE --window N --trigger-permille N
 //!                   --budget-permille N --max-output-tokens N
-//!                   [--cached-price-permille N]
+//!                   [--file-budget-permille N] [--cached-price-permille N]
 //! ```
 //!
 //! `--check` says what the governor would have done over the file itself:
@@ -17,6 +17,8 @@
 //! replayed, and only a run that ended in an accepted `finish` its verifier
 //! (or an outside acceptance record) passed is taken. The rest are counted
 //! and left out, so a run that was cheap because it failed teaches nothing.
+//! A run its own governor acted on is read only if that choice is the one its
+//! past runs give ([`crate::regulate::verify_acting`]).
 //! That the runs are of the model and the kind of task about to run is the
 //! caller's claim.
 //!
@@ -30,9 +32,10 @@
 //! past run again on paper, with its own turns and its own growth, resetting
 //! where the trigger says, and returns the mean input cost of a run: tokens
 //! the endpoint has to read anew at full price, tokens still in its prefix
-//! cache at the file's price for them. A reset is charged the report, the
-//! turn that reads it back, the loss of the cached prefix, and reading again
-//! what the run still needed. What it does not know is whether a run would
+//! cache at the file's price for them. A reset is charged the report and a
+//! graph policy's pinned files, each at its full budget, the turn that reads
+//! the report back, the loss of the cached prefix, and reading again what the
+//! run still needed. What it does not know is whether a run would
 //! have made other turns with a shorter context, or worse work: only live
 //! runs can show that.
 //!
@@ -46,16 +49,21 @@ use om_harness::ir::harness_loop::{
     ArgValue, CallArgs, Disposition, EntryKind, LoopPlan, ModelReply, REPORT_BYTES_PER_TOKEN,
 };
 use om_harness::{sha256, DeliverableStore, LoopLog};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-loop past-runs --out FILE [--cached-price-permille N] --run DIR [--accept FILE] [--run DIR ...]\n       om-loop past-runs --check FILE --window N --trigger-permille N --budget-permille N --max-output-tokens N [--cached-price-permille N]";
+const USAGE: &str = "usage: om-loop past-runs --out FILE [--cached-price-permille N] --run DIR [--accept FILE] [--run DIR ...]\n       om-loop past-runs --check FILE --window N --trigger-permille N --budget-permille N --max-output-tokens N [--file-budget-permille N] [--cached-price-permille N]";
 const MAGIC: &str = "om-past-runs 1";
 
+/// The most bytes of a past-runs file that are read. The 69 runs of corpus c3
+/// take 36 KiB.
+pub const MAX_PAST_RUNS_BYTES: u64 = 16 << 20;
+
 /// Fewest past runs a governor may act on. On the 69 accepted sessions of
-/// corpus c3 a trigger learned from 4 runs cost held-out runs at most 1.1
+/// corpus c3 a trigger learned from 4 runs cost held-out runs at most 1.7
 /// points more than one learned from 34 (evidence/harness/governor-acting,
 /// rules.txt).
 pub const MIN_RUNS: usize = 4;
@@ -92,6 +100,8 @@ pub struct PastRuns {
 pub struct ResetCost {
     /// The report's token budget.
     pub report: u64,
+    /// The token budget of the files a graph policy pins, 0 without one.
+    pub files: u64,
     /// The plan's output allowance, which the trigger counts.
     pub output: u64,
 }
@@ -99,9 +109,12 @@ pub struct ResetCost {
 impl ResetCost {
     pub fn of(plan: &LoopPlan, window: u32) -> ResetCost {
         let parts = plan.parts();
-        let permille = parts.policy.reset.as_ref().map_or(0, |r| r.budget_permille);
+        let report = parts.policy.reset.as_ref().map_or(0, |r| r.budget_permille);
+        let files = parts.policy.graph.map_or(0, |g| g.file_budget_permille);
+        let of = |permille: u16| u64::from(window) * u64::from(permille) / 1000;
         ResetCost {
-            report: u64::from(window) * u64::from(permille) / 1000,
+            report: of(report),
+            files: of(files),
             output: u64::from(parts.sampling.max_output_tokens),
         }
     }
@@ -110,32 +123,35 @@ impl ResetCost {
 impl PastRun {
     /// The run's input cost in thousandths of a token, had it reset whenever
     /// its next request with the output allowance passed `trigger` tokens.
-    fn cost(&self, trigger: u64, cached_price: u64, reset: ResetCost) -> u64 {
+    /// In 128 bits, which counts of 32 bits and one `u64` budget a turn
+    /// cannot overflow.
+    fn cost(&self, trigger: u64, cached_price: u16, reset: ResetCost) -> u128 {
         let Some(first) = self.turns.first() else {
             return 0;
         };
-        let base = u64::from(first.prompt);
-        let (mut context, mut cached, mut total) = (base, 0u64, 0u64);
-        let mut last_reset = None;
-        for (i, turn) in self.turns.iter().enumerate() {
-            if i > 0 {
-                let before = &self.turns[i - 1];
-                let used = context + u64::from(before.completion);
-                context += u64::from(turn.prompt.saturating_sub(before.prompt));
-                // The loop never resets on the turn right after a readback.
-                let allowed = last_reset.is_none_or(|r| i > r + 1);
-                if used + reset.output > trigger && allowed {
+        let price = u128::from(cached_price);
+        let base = u128::from(first.prompt);
+        let filled = u128::from(reset.report) + u128::from(reset.files);
+        let (mut context, mut cached, mut total) = (base, 0u128, 0u128);
+        let mut before: Option<&PastTurn> = None;
+        for turn in &self.turns {
+            if let Some(before) = before {
+                let used = context + u128::from(before.completion);
+                context += u128::from(turn.prompt.saturating_sub(before.prompt));
+                // The loop may reset once a turn after the last readback has
+                // completed. Every turn here is one, so none is left out.
+                if used + u128::from(reset.output) > u128::from(trigger) {
                     // The turn that reads the report back, then this turn
                     // with the report and what the run still needed.
-                    total += cached_price * base + 1000 * reset.report;
-                    cached = base + reset.report;
-                    context = cached + u64::from(turn.again).min(context.saturating_sub(base));
-                    last_reset = Some(i);
+                    total += price * base + 1000 * filled;
+                    cached = base + filled;
+                    context = cached + u128::from(turn.again).min(context.saturating_sub(base));
                 }
             }
             let hit = cached.min(context);
-            total += cached_price * hit + 1000 * (context - hit);
+            total += price * hit + 1000 * (context - hit);
             cached = context;
+            before = Some(turn);
         }
         total
     }
@@ -143,14 +159,23 @@ impl PastRun {
 
 impl PastRuns {
     /// The mean input cost of a past run under `trigger` tokens, in tokens.
-    pub fn price(&self, trigger: u64, reset: ResetCost) -> u64 {
-        let price = u64::from(self.cached_price_permille);
-        let total: u64 = self
+    /// Refuses one that no count of 64 bits holds.
+    pub fn price(&self, trigger: u64, reset: ResetCost) -> Result<u64, String> {
+        let total: u128 = self
             .runs
             .iter()
-            .map(|r| r.cost(trigger, price, reset))
+            .map(|r| r.cost(trigger, self.cached_price_permille, reset))
             .sum();
-        total / 1000 / (self.runs.len() as u64).max(1)
+        let mean = total / 1000 / (self.runs.len() as u128).max(1);
+        u64::try_from(mean).map_err(|_| {
+            format!("past runs: a price is past 64 bits (trigger={trigger}, mean={mean})")
+        })
+    }
+
+    /// The digest of [`PastRuns::encode`]'s text, which a version 23 plan
+    /// names.
+    pub fn digest(&self) -> Digest32 {
+        sha256(self.encode().as_bytes())
     }
 
     pub fn encode(&self) -> String {
@@ -223,9 +248,31 @@ impl PastRuns {
     }
 
     pub fn read(path: &Path) -> Result<PastRuns, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("past runs: {e} (file={})", path.display()))?;
+        let bad = |e: std::io::Error| format!("past runs: {e} (file={})", path.display());
+        let mut text = String::new();
+        std::fs::File::open(path)
+            .map_err(bad)?
+            .take(MAX_PAST_RUNS_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(bad)?;
+        if text.len() as u64 > MAX_PAST_RUNS_BYTES {
+            return Err(format!(
+                "past runs: the file is past {MAX_PAST_RUNS_BYTES} bytes (file={})",
+                path.display()
+            ));
+        }
         PastRuns::decode(&text)
+    }
+
+    /// Writes the file, which must be new: nothing that stands at the name,
+    /// a link to a file not there included, is written through.
+    pub fn write_new(&self, path: &Path) -> Result<(), String> {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(self.encode().as_bytes()))
+            .map_err(|e| format!("past runs: {e} (file={})", path.display()))
     }
 }
 
@@ -298,27 +345,29 @@ fn turns_of<S: DeliverableStore>(
             again: 0,
         });
     }
-    // The files each turn or a later one names.
-    let mut later = BTreeSet::new();
-    let mut named_from = vec![BTreeSet::new(); calls.len()];
-    for (i, made) in calls.iter().enumerate().rev() {
-        later.extend(made.iter().flat_map(|(f, _)| f.iter().cloned()));
-        named_from[i] = later.clone();
-    }
-    for (i, turn) in turns.iter_mut().enumerate() {
-        // The latest result about each file still named, each result once.
-        let mut kept = BTreeSet::new();
-        for file in &named_from[i] {
-            let at = calls[..i].iter().enumerate().rev().find_map(|(j, made)| {
-                let k = made
-                    .iter()
-                    .rposition(|(f, n)| *n >= 100 && f.contains(file))?;
-                Some((j, k))
-            });
-            kept.extend(at);
+    // The last turn that names each file.
+    let mut last_named: BTreeMap<&str, usize> = BTreeMap::new();
+    for (i, made) in calls.iter().enumerate() {
+        for file in made.iter().flat_map(|(f, _)| f) {
+            last_named.insert(file, i);
         }
+    }
+    // The latest result about each file, as (turn, call).
+    let mut held: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for (i, (turn, made)) in turns.iter_mut().zip(&calls).enumerate() {
+        // Those about a file this turn or a later one names, each once.
+        let kept: BTreeSet<_> = held
+            .iter()
+            .filter(|(file, _)| last_named.get(*file).is_some_and(|last| *last >= i))
+            .map(|(_, at)| *at)
+            .collect();
         let tokens: u64 = kept.iter().map(|(j, k)| calls[*j][*k].1).sum();
         turn.again = u32::try_from(tokens).unwrap_or(u32::MAX);
+        for (k, (named, tokens)) in made.iter().enumerate() {
+            if *tokens >= 100 {
+                held.extend(named.iter().map(|f| (f.as_str(), (i, k))));
+            }
+        }
     }
     Ok(turns)
 }
@@ -346,19 +395,20 @@ pub fn past_run(run_dir: &Path, accept: Option<&[u8]>) -> Result<Option<PastRun>
 
 /// The trigger of least price, the first of equals: what om-regulator's
 /// acting decision takes, for [`check`].
-fn choose(past: &PastRuns, reset: ResetCost, options: &[LoopOption]) -> Option<LoopOption> {
+fn choose(past: &PastRuns, reset: ResetCost, options: &[LoopOption]) -> Result<LoopOption, String> {
     let mut best: Option<(u64, LoopOption)> = None;
     for o in options {
-        let cost = past.price(o.tokens, reset);
+        let cost = past.price(o.tokens, reset)?;
         if best.is_none_or(|(c, _)| cost < c) {
             best = Some((cost, *o));
         }
     }
     best.map(|(_, o)| o)
+        .ok_or_else(|| "no trigger to choose".to_string())
 }
 
 fn check(rest: &[String]) -> Result<Vec<String>, String> {
-    let (mut file, mut nums) = (None, [None::<u32>; 5]);
+    let (mut file, mut nums) = (None, [None::<u32>; 6]);
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -372,11 +422,12 @@ fn check(rest: &[String]) -> Result<Vec<String>, String> {
             "--budget-permille" => 2,
             "--max-output-tokens" => 3,
             "--cached-price-permille" => 4,
+            "--file-budget-permille" => 5,
             other => return Err(format!("unknown flag {other}\n{USAGE}")),
         };
         nums[slot] = Some(value.parse().map_err(|_| format!("{flag} is a count"))?);
     }
-    let (Some(file), [Some(window), Some(trigger), Some(budget), Some(output), price]) =
+    let (Some(file), [Some(window), Some(trigger), Some(budget), Some(output), price, files]) =
         (file, nums)
     else {
         return Err(USAGE.to_string());
@@ -391,26 +442,30 @@ fn check(rest: &[String]) -> Result<Vec<String>, String> {
     if let Some(p) = price {
         past.cached_price_permille = permille(p, "--cached-price-permille")?;
     }
+    permille(budget, "--budget-permille")?;
+    let files = files.unwrap_or(0);
+    permille(files, "--file-budget-permille")?;
     let options = trigger_steps(
         window,
         permille(trigger, "--trigger-permille")?,
-        permille(budget, "--budget-permille")?,
+        budget + files,
         output,
     );
     let plans = *options.first().ok_or("no trigger to choose")?;
     let reset = ResetCost {
         report: u64::from(window) * u64::from(budget) / 1000,
+        files: u64::from(window) * u64::from(files) / 1000,
         output: u64::from(output),
     };
-    let price = u64::from(past.cached_price_permille);
+    let price = past.cached_price_permille;
     let mut lines = Vec::new();
-    let (mut acted, mut kept, mut dearer, mut worst) = (0u64, 0u64, 0usize, 0u64);
+    let (mut acted, mut kept, mut dearer, mut worst) = (0u128, 0u128, 0usize, 0u128);
     for i in MIN_RUNS..past.runs.len() {
         let before = PastRuns {
             cached_price_permille: past.cached_price_permille,
             runs: past.runs[..i].to_vec(),
         };
-        let chosen = choose(&before, reset, &options).ok_or("no trigger to choose")?;
+        let chosen = choose(&before, reset, &options)?;
         let a = past.runs[i].cost(chosen.tokens, price, reset);
         let b = past.runs[i].cost(plans.tokens, price, reset);
         acted += a;
@@ -429,12 +484,13 @@ fn check(rest: &[String]) -> Result<Vec<String>, String> {
             "trigger_permille={} tokens={} mean_cost={}",
             o.value,
             o.tokens,
-            past.price(o.tokens, reset)
+            past.price(o.tokens, reset)?
         ));
     }
     lines.push(format!(
-        "check: cached_price_permille={price} report={} runs={} cost_permille_of_plans={} dearer_runs={dearer} worst_run_permille={worst}",
+        "check: cached_price_permille={price} report={} files={} runs={} cost_permille_of_plans={} dearer_runs={dearer} worst_run_permille={worst}",
         reset.report,
+        reset.files,
         past.runs.len().saturating_sub(MIN_RUNS),
         acted * 1000 / kept.max(1),
     ));
@@ -469,7 +525,7 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
         }
     }
     let out = out.ok_or_else(|| format!("--out is required\n{USAGE}"))?;
-    if out.exists() {
+    if std::fs::symlink_metadata(&out).is_ok() {
         return Err(format!("the file exists already (file={})", out.display()));
     }
     // Each run is read and replayed on its own; the order kept is the
@@ -512,7 +568,7 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
     };
     let text = past.encode();
     PastRuns::decode(&text)?;
-    std::fs::write(&out, &text).map_err(|e| format!("{e} (file={})", out.display()))?;
+    past.write_new(&out)?;
     Ok(vec![format!(
         "past runs: taken={} left_out_not_accepted={left} turns={} sha256={}",
         past.runs.len(),

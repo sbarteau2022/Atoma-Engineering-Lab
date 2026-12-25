@@ -4696,6 +4696,24 @@ mod tests {
     }
 
     #[test]
+    fn no_action_of_the_agent_loop_is_the_engine_s_to_act_on() {
+        for action in [
+            PlanAction::Reset { reset: true },
+            PlanAction::Recall { count: 1 },
+            PlanAction::Nudge { nudge: true },
+            PlanAction::Trigger { permille: 400 },
+        ] {
+            for backend in [Backend::Reference, Backend::Mlx] {
+                assert_eq!(
+                    acting_lossless(backend, &[action], 0),
+                    Err(ActingRefusal::Loop { option: 0 }),
+                    "{action:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn acting_on_mlx_refuses_every_scheduler_option_but_the_default_by_name() {
         for (f, pair) in schedule_pairs() {
             // The default alone is no choice and passes, wherever it stands.

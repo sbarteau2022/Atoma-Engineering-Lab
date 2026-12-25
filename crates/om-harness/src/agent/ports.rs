@@ -206,40 +206,42 @@ pub struct LoopOption {
 
 /// The reset triggers an acting plan's governor may choose (packet GOV-ACT):
 /// the plan's own first, then lower ones in up to 15 even steps down to the
-/// least at which a request holds a full report and a full reply. Never a
-/// higher one: the governor can reset earlier than the plan, not later.
+/// least at which a request holds all a reset may put in it (a full report,
+/// a graph policy's files) and a full reply. Never a higher one: the
+/// governor can reset earlier than the plan, not later.
 pub fn trigger_options(plan: &LoopPlan, window: u32) -> Vec<LoopOption> {
     let parts = plan.parts();
     let Some(reset) = &parts.policy.reset else {
         return Vec::new();
     };
+    let files = parts.policy.graph.map_or(0, |g| g.file_budget_permille);
     trigger_steps(
         window,
         reset.trigger_permille,
-        reset.budget_permille,
+        u32::from(reset.budget_permille) + u32::from(files),
         parts.sampling.max_output_tokens,
     )
 }
 
-/// [`trigger_options`] of a trigger and a report budget in thousandths of
-/// the window and an output allowance in tokens.
-pub fn trigger_steps(window: u32, trigger: u16, budget: u16, output: u32) -> Vec<LoopOption> {
+/// [`trigger_options`] of a trigger and of what a reset puts in the window,
+/// both in thousandths of it, and an output allowance in tokens.
+pub fn trigger_steps(window: u32, trigger: u16, filled: u32, output: u32) -> Vec<LoopOption> {
     let window = u64::from(window.max(1));
     let top = u64::from(trigger);
-    let least = u64::from(budget) + (u64::from(output) * 1000).div_ceil(window) + 1;
-    let mut values = vec![top];
+    let least = u64::from(filled) + (u64::from(output) * 1000).div_ceil(window) + 1;
+    let mut values = vec![trigger];
     let span = top.saturating_sub(least);
     for k in 1..=15 {
-        let v = top - span * k / 15;
+        let v = u16::try_from(top - span * k / 15).unwrap_or(trigger);
         if values.last() != Some(&v) {
             values.push(v);
         }
     }
     values
         .into_iter()
-        .map(|v| LoopOption {
-            value: v as u16,
-            tokens: window * v / 1000,
+        .map(|value| LoopOption {
+            value,
+            tokens: window * u64::from(value) / 1000,
         })
         .collect()
 }

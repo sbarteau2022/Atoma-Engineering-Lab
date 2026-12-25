@@ -205,11 +205,14 @@ impl ActingRegulator {
     /// Opens the acting regulator of a new run in `run_dir`, with the past
     /// runs it chooses from, which it copies there. Refuses fewer than
     /// [`MIN_RUNS`]: a governor with no history has nothing to act on.
+    /// Refuses past runs that are not the ones the plan names.
     pub fn create(
         run_dir: &Path,
+        plan: &LoopPlan,
+        window: u32,
         past: PastRuns,
-        reset: ResetCost,
     ) -> Result<ActingRegulator, OmError> {
+        named_by(plan, &past)?;
         if past.runs.len() < MIN_RUNS {
             return Err(refuse(
                 "too few accepted past runs to act on (run without the governor, then name the accepted runs with om-loop past-runs)",
@@ -217,19 +220,40 @@ impl ActingRegulator {
             ));
         }
         let inner = ShadowRegulator::open(run_dir, policy(Mode::Acting)?)?;
-        let path = run_dir.join(PAST_RUNS);
-        fs::write(&path, past.encode())
-            .map_err(|e| refuse("cannot write", format!("{}: {e}", path.display())))?;
-        Ok(ActingRegulator { inner, past, reset })
+        past.write_new(&run_dir.join(PAST_RUNS))
+            .map_err(OmError::Refused)?;
+        Ok(ActingRegulator {
+            inner,
+            past,
+            reset: ResetCost::of(plan, window),
+        })
     }
 }
 
-fn priced(past: &PastRuns, reset: ResetCost, options: &[LoopOption]) -> Vec<LoopOption> {
+/// The past runs are the ones whose digest the plan, and so the chain, names.
+fn named_by(plan: &LoopPlan, past: &PastRuns) -> Result<(), OmError> {
+    let (named, found) = (plan.parts().policy.acting, past.digest());
+    if named != Some(found) {
+        return Err(refuse(
+            "the past runs are not the ones the plan names",
+            format!("plan={named:?}, found={found}"),
+        ));
+    }
+    Ok(())
+}
+
+fn priced(
+    past: &PastRuns,
+    reset: ResetCost,
+    options: &[LoopOption],
+) -> Result<Vec<LoopOption>, OmError> {
     options
         .iter()
-        .map(|o| LoopOption {
-            value: o.value,
-            tokens: past.price(o.tokens, reset),
+        .map(|o| {
+            Ok(LoopOption {
+                value: o.value,
+                tokens: past.price(o.tokens, reset).map_err(OmError::Refused)?,
+            })
         })
         .collect()
 }
@@ -249,7 +273,7 @@ impl RegulatorPort for ActingRegulator {
                 place,
             ));
         }
-        let costs = priced(&self.past, self.reset, options);
+        let costs = priced(&self.past, self.reset, options)?;
         let (ran, proposed, receipt) = self
             .inner
             .settle(&decision(point, default, &costs)?, &place)?;
@@ -348,8 +372,11 @@ pub fn verify_governed(run_dir: &Path, entries: &[&EntryKind]) -> Result<Governe
 
 /// Packet GOV-ACT: [`verify_governed`] for a run its governor acted on, and
 /// each option of its decision priced again from the past runs in the run
-/// folder: the choice is the one those runs give, not only one that was
-/// logged.
+/// folder, which must be the ones the plan names, under the governor's own
+/// policy: the choice is the one those runs give, not only one that was
+/// logged. The audit and the replay of the chain alone take any trigger the
+/// plan lists; this check is what refuses the others, at the end of the run
+/// and whenever a stored run is enrolled or read as a past run.
 pub fn verify_acting(
     run_dir: &Path,
     plan: &LoopPlan,
@@ -361,9 +388,10 @@ pub fn verify_acting(
         _ => return Err(refuse("the chain does not begin with its open", "entry=0")),
     };
     let past = PastRuns::read(&run_dir.join(PAST_RUNS)).map_err(OmError::Refused)?;
+    named_by(plan, &past)?;
     let options = trigger_options(plan, window);
     let default = options.first().map_or(0, |o| o.value);
-    let costs = priced(&past, ResetCost::of(plan, window), &options);
+    let costs = priced(&past, ResetCost::of(plan, window), &options)?;
     let want = decision(LoopPoint::Trigger, default, &costs)?;
     let bytes = fs::read(run_dir.join(REGULATOR_LOG))
         .map_err(|e| refuse("cannot read", format!("{REGULATOR_LOG}: {e}")))?;
@@ -372,13 +400,18 @@ pub fn verify_acting(
         _ => None,
     });
     let log = RegulatorLog::decode_verified(&bytes, head.unwrap_or(Digest32::ZERO))?;
-    let mode = log.policy().mode();
+    if *log.policy() != policy(Mode::Acting)? {
+        return Err(refuse(
+            "the regulator log was not written under the acting governor's policy",
+            format!("policy={:?}", log.policy()),
+        ));
+    }
     let decided: Vec<_> = log.receipts().iter().map(|r| &r.body().event).collect();
     match decided[..] {
-        [EventBody::Decide(d)] if mode == Mode::Acting && *d.decision() == want => Ok(check),
+        [EventBody::Decide(d)] if *d.decision() == want => Ok(check),
         _ => Err(refuse(
             "the governor's decision is not the one its past runs give",
-            format!("mode={mode:?}, decisions={}", decided.len()),
+            format!("decisions={}", decided.len()),
         )),
     }
 }

@@ -608,6 +608,12 @@ fn replayed(run_dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), Refusal> {
         )
         .into());
     }
+    // Packet GOV-ACT: a run its governor acted on, only by the choice its
+    // past runs give.
+    if plan.parts().policy.acting.is_some() {
+        let kinds: Vec<_> = log.entries().iter().map(|e| &e.body().kind).collect();
+        crate::regulate::verify_acting(run_dir, &plan, &kinds).map_err(|e| e.to_string())?;
+    }
     Ok((plan, log, store))
 }
 

@@ -414,8 +414,9 @@ pub const LOOP_PLAN_VERSION_SEALED: u16 = 21;
 /// version 22 plan holds a [`EntryKind::Governed`] entry.
 pub const LOOP_PLAN_VERSION_GOVERNED: u16 = 22;
 /// The loop plan encoding version of a plan its governor acts on
-/// ([`RunPolicy::acting`], packet GOV-ACT): version 22's layout. Its chain
-/// holds one [`EntryKind::Governed`] entry, the [`LoopPoint::Trigger`] of
+/// ([`RunPolicy::acting`], packet GOV-ACT): version 22's layout with the
+/// digest of the past runs the governor chooses from (not zero) after the
+/// sealed byte. Its chain holds one [`EntryKind::Governed`] entry, the [`LoopPoint::Trigger`] of
 /// turn 1, whose `proposed` is the trigger that ran.
 pub const LOOP_PLAN_VERSION_ACTING: u16 = 23;
 /// The session end byte of a version 19 plan that declares a finish tool.
@@ -1755,8 +1756,9 @@ pub struct RunPolicy {
     /// Packet GOV-ACT (plan version 23): the regulator chooses the reset
     /// trigger of the run, at most the plan's own, and the loop resets at
     /// the chosen one. Needs `governed` and `reset`. The shadow points of
-    /// version 22 are not asked.
-    pub acting: bool,
+    /// version 22 are not asked. The digest is the past runs' it chooses
+    /// from, so the chain names what the choice was made on.
+    pub acting: Option<Digest32>,
     /// Read the run control after each model attempt and after each tool
     /// returns, and record the server's request id when the model port has
     /// one ([`InputPoint::AfterModel`], [`InputPoint::AfterTool`],
@@ -1811,7 +1813,7 @@ impl RunPolicy {
         !self.typed_calls
             && !self.sealed
             && !self.governed
-            && !self.acting
+            && self.acting.is_none()
             && !self.hooks
             && self.phases.is_none()
             && self.attempts.is_none()
@@ -1944,7 +1946,7 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
-            _ if p.policy.acting => LOOP_PLAN_VERSION_ACTING,
+            _ if p.policy.acting.is_some() => LOOP_PLAN_VERSION_ACTING,
             _ if p.policy.governed => LOOP_PLAN_VERSION_GOVERNED,
             _ if p.policy.sealed => LOOP_PLAN_VERSION_SEALED,
             _ if p.policy.typed_calls => LOOP_PLAN_VERSION_TYPED_CALLS,
@@ -2062,6 +2064,9 @@ impl LoopPlan {
             }
             if version >= LOOP_PLAN_VERSION_GOVERNED {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.sealed));
+            }
+            if let Some(past_runs) = &p.policy.acting {
+                put_digest(&mut out, past_runs);
             }
             if let Some(coord) = &p.policy.coord {
                 put_coord(&mut out, coord);
@@ -2416,13 +2421,15 @@ impl LoopPlan {
                     // Packet GOV: version 21's layout with the seal as an
                     // option; the version is the governed flag.
                     policy.governed = true;
-                    policy.acting = version == LOOP_PLAN_VERSION_ACTING;
                     let (at, tag) = r.tag("plan sealed")?;
                     policy.sealed = match tag {
                         0x01 => false,
                         0x02 => true,
                         other => return Err(r.unknown_tag("plan sealed", at, other)),
                     };
+                    if version == LOOP_PLAN_VERSION_ACTING {
+                        policy.acting = Some(r.digest("plan past runs")?);
+                    }
                 }
                 if coord {
                     policy.coord = Some(read_coord(&mut r)?);
@@ -3320,7 +3327,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         typed_calls: false,
         sealed: false,
         governed: false,
-        acting: false,
+        acting: None,
         hooks,
         phases,
         attempts,
@@ -4365,7 +4372,13 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
             ),
         ));
     }
-    if p.policy.acting && !(p.policy.governed && p.policy.reset.is_some()) {
+    if p.policy.acting == Some(Digest32::ZERO) {
+        return Err(broken(
+            "a plan its governor acts on names the past runs it chooses from",
+            "past_runs=zero",
+        ));
+    }
+    if p.policy.acting.is_some() && !(p.policy.governed && p.policy.reset.is_some()) {
         return Err(broken(
             "a plan its governor acts on is governed and has a reset policy (the trigger is what the governor chooses)",
             format!("governed={}, reset={}", p.policy.governed, p.policy.reset.is_some()),
@@ -12034,7 +12047,7 @@ mod tests {
             typed_calls: false,
             sealed: false,
             governed: false,
-            acting: false,
+            acting: None,
             hooks: true,
             phases: Some(PhasePolicy {
                 build_tools: vec![b"plain".to_vec(), b"run".to_vec()],

@@ -1305,7 +1305,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if self.completed >= budget.max_turns {
             return Ok(After::Stop(LoopOutcome::TurnLimit));
         }
-        if plan.parts().policy.acting && self.trigger.is_none() {
+        if plan.parts().policy.acting.is_some() && self.trigger.is_none() {
             // Packet GOV-ACT: the governor's choice, once, before the first
             // request, and it is what the rest of the run resets at.
             let options = trigger_options(plan, self.window);
@@ -1341,7 +1341,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 _ => false,
             };
             if let Some(policy) = &plan.parts().policy.reset {
-                if self.reset_allowed() && !plan.parts().policy.acting {
+                if self.reset_allowed() && plan.parts().policy.acting.is_none() {
                     // Packet GOV, decision point "reset or continue": the
                     // next request as it stands, or a reset's report at its
                     // token budget beside the same output allowance.
@@ -3456,7 +3456,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     Ok((answer, bytes))
                 });
                 if let (Ok((MemoryAnswer::Recalled { hits, .. }, _)), false) =
-                    (&checked, self.plan.parts().policy.acting)
+                    (&checked, self.plan.parts().policy.acting.is_some())
                 {
                     // Packet GOV, decision point "recall count": keep the
                     // first k hits, for each k up to all of them (at most

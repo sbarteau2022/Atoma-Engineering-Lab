@@ -867,6 +867,7 @@ pub struct PolicyFact {
 /// The reset rule of the plan (packet CTX-1b).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResetPolicyFact {
+    /// The trigger the run resets at: the governor's under an acting plan.
     pub trigger_permille: u16,
     pub budget_permille: u16,
     pub readback_limit: u32,
@@ -2401,7 +2402,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     let mut close: Option<CloseFact> = None;
 
     // Packet LOOP-2.
-    let policy = policy_fact(plan, open_at)?;
+    let mut policy = policy_fact(plan, open_at)?;
     let gate = parts.verifier.as_ref().map(|v| sha256(&v.name));
     let mut research: Vec<NoteFact> = Vec::new();
     let mut hypotheses: Vec<NoteFact> = Vec::new();
@@ -2866,12 +2867,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                 let fits = match point {
                     LoopPoint::Trigger => {
                         let options = trigger_options(plan, window);
-                        parts.policy.acting
+                        parts.policy.acting.is_some()
                             && *turn == 1
                             && options.first().is_some_and(|o| o.value == *default)
                             && options.iter().any(|o| o.value == *proposed)
                     }
-                    _ if parts.policy.acting => false,
+                    _ if parts.policy.acting.is_some() => false,
                     LoopPoint::Reset => policy.reset.is_some() && *default <= 1 && *proposed <= 1,
                     LoopPoint::Recall => policy.memory.is_some(),
                     LoopPoint::Nudge => false,
@@ -2884,6 +2885,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             at.seq
                         ),
                     ));
+                }
+                // The trigger that ran, not the plan's, is the run's rule.
+                if let (LoopPoint::Trigger, Some(r)) = (point, &mut policy.reset) {
+                    r.trigger_permille = *proposed;
                 }
             }
             EntryKind::Sealed { turn, attempt, .. } => {
