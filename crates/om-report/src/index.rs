@@ -62,10 +62,20 @@ fn facts(report: &Path) -> Result<String, String> {
                 .get("integrated")
                 .and_then(|m| m.value.as_bool())
                 .unwrap_or(false);
+            let rolled = d
+                .get("rollbacks")
+                .and_then(|m| m.value.as_array())
+                .and_then(|r| r.first())
+                .map(|r| r.get("finished").and_then(|m| m.value.as_bool()));
             format!(
-                "governed {} reviews={reviews} integrated={}",
+                "governed {} reviews={reviews} integrated={} rolled_back={}",
                 text(d, "prereg").unwrap_or("?"),
-                if integrated { "yes" } else { "no" }
+                if integrated { "yes" } else { "no" },
+                match rolled {
+                    None => "no",
+                    Some(Some(true)) => "yes",
+                    Some(_) => "started",
+                }
             )
         }
         _ => "ungoverned".to_string(),

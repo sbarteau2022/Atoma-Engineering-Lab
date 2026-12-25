@@ -808,7 +808,7 @@ fn absent(task: &Task) -> String {
             esc(why)
         ));
     }
-    line("Work packages and rollbacks: what records them is not built yet.".into());
+    line("Work packages: what records them is not built yet.".into());
     out + "</ul>\n"
 }
 
@@ -844,12 +844,18 @@ fn facts(task: &Task) -> String {
         fact(
             "Decisions",
             esc(&format!(
-                "preregistration {}, {} frozen predictions; {} reviews, the last {last}; {} findings, {open} blocking and open; integrated: {}",
+                "preregistration {}, {} frozen predictions; {} reviews, the last {last}; {} findings, {open} blocking and open; integrated: {}{}",
                 v.prereg,
                 v.claimed.len(),
                 v.reviewed.len(),
                 findings.len(),
-                if v.integrated { "yes" } else { "no" }
+                if v.integrated { "yes" } else { "no" },
+                v.rollback.as_ref().map_or(String::new(), |r| format!(
+                    "; rolled back by {} ({}){}",
+                    r.file.by,
+                    r.file.cause,
+                    if r.finished { "" } else { ", not finished" }
+                ))
             )),
         );
     }

@@ -283,10 +283,6 @@ impl Task {
             ),
             ("agents", Json::List(agents)),
             ("decisions", self.decisions()),
-            (
-                "rollbacks",
-                Json::Absent("rollback is not built yet".into()),
-            ),
             ("order_is", self.order_is().into()),
             (
                 "order",
@@ -381,6 +377,24 @@ impl Task {
                 Json::List(v.reviewed.iter().map(review).collect()),
             ),
             ("integrated", v.integrated.into()),
+            // Packet DEC-2: who undid the integration and why, in one word;
+            // the evidence by digest only.
+            (
+                "rollbacks",
+                Json::List(
+                    v.rollback
+                        .iter()
+                        .map(|r| {
+                            Json::Obj(vec![
+                                ("entry", r.entry.into()),
+                                ("by", r.file.by.as_str().into()),
+                                ("cause", r.file.cause.as_str().into()),
+                                ("finished", r.finished.into()),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
         ])
     }
 
