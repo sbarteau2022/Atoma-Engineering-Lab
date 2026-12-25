@@ -914,42 +914,21 @@ const OPTION_SET_DOMAIN: &[u8] = b"om-drive-forward-option-set-v1";
 /// Canonical bytes of one action, the tags of `om_regulator::ir::regulator`'s encoding.
 fn action_bytes(action: PlanAction) -> Vec<u8> {
     match action {
-        PlanAction::Admit { requests } => {
-            let mut b = vec![0x01];
-            b.extend_from_slice(&requests.to_le_bytes());
-            b
-        }
-        PlanAction::StepBudget { tokens } => {
-            let mut b = vec![0x02];
-            b.extend_from_slice(&tokens.to_le_bytes());
-            b
-        }
+        PlanAction::Admit { requests } => [&[0x01][..], &requests.to_le_bytes()].concat(),
+        PlanAction::StepBudget { tokens } => [&[0x02][..], &tokens.to_le_bytes()].concat(),
         PlanAction::Pages { keep, spill } => {
-            let mut b = vec![0x03];
-            b.extend_from_slice(&keep.to_le_bytes());
-            b.extend_from_slice(&spill.to_le_bytes());
-            b
+            [&[0x03][..], &keep.to_le_bytes(), &spill.to_le_bytes()].concat()
         }
         PlanAction::Speculate { draft_len, lanes } => vec![0x04, draft_len, lanes],
         PlanAction::Evict { rule, count } => {
-            let mut b = vec![0x05, rule.tag()];
-            b.extend_from_slice(&count.to_le_bytes());
-            b
+            [&[0x05, rule.tag()][..], &count.to_le_bytes()].concat()
         }
         // Packet GOV: the agent loop's actions, never an option of the
         // engine's forward pass; their bytes as the receipt writes them.
         PlanAction::Reset { reset } => vec![0x06, 0x01 + u8::from(reset)],
-        PlanAction::Recall { count } => {
-            let mut b = vec![0x07];
-            b.extend_from_slice(&count.to_le_bytes());
-            b
-        }
+        PlanAction::Recall { count } => [&[0x07][..], &count.to_le_bytes()].concat(),
         PlanAction::Nudge { nudge } => vec![0x08, 0x01 + u8::from(nudge)],
-        PlanAction::Trigger { permille } => {
-            let mut b = vec![0x09];
-            b.extend_from_slice(&permille.to_le_bytes());
-            b
-        }
+        PlanAction::Trigger { permille } => [&[0x09][..], &permille.to_le_bytes()].concat(),
     }
 }
 
