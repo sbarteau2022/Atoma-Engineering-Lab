@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=55 prereg=25 crates=36 -->
+<!-- readme-facts: ledger=55 prereg=25 crates=37 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -45,9 +45,9 @@ The five edges between the engine and the harness, and what closes each (generat
 |---|---|---|---|---|
 | 1 | Loop log and the server's run logs | Run seal | Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. Signing and the step-timing projection (SEAL-5) are owed. | [seal_e2e.rs](crates/om-harness-model/tests/suite/seal_e2e.rs) |
 | 2 | Agent loop to step loop | System gate | Built on the reference oracle (proves the path, not a model): recorded sessions served by our engine with replies forced; `om-loop --seal` against a server process killed mid-request, restarted, every log replayed, four planted faults refused. Nightly in CI. Not run: two-slice `dispatch --coord`; the M1 leg (held, no-Mac order). | [relay_load.rs](crates/om-server/tests/relay_load.rs), [system_gate.rs](crates/om-harness-model/tests/suite/system_gate.rs) |
-| 3 | Regulator to agent loop | One governor | Not built: the trace's regulator slot is always empty. | none yet |
-| 4 | Finished run to mind to a later step | First circuit | Not built: each part exists; hand steps sit between them. | none yet |
-| 5 | App and site to the agent loop | Typed edge | Not built: no route and no generated type. | none yet |
+| 3 | Regulator to agent loop | One governor | Built, recording only: under `om-loop --governed` the regulator is asked at each reset, recall count and nudge, and its verdict is a chained entry that verifies. It does not act yet. | [coord_runs.rs](crates/om-harness-model/tests/suite/coord_runs.rs) |
+| 4 | Finished run to mind to a later step | First circuit | Built on the reference oracle (proves the path, not a model): a verified run's knowledge becomes atoms, the atoms a recall store, the store a later run's drafts, each hop bound by digest. The run against a real model (PR-CIRC-1) is owed. | [circuit.rs](crates/om-harness-model/tests/suite/circuit.rs) |
+| 5 | App and site to the agent loop | Typed edge | Half built: `om-ares serve` shows closed runs, their events and receipts behind the sign-in gate, each verified before it is shown; the front end's types are generated. Starting, following and replaying a run over it, the seat's route and the front end are owed. | [serve.rs](crates/om-ares/tests/serve.rs) |
 <!-- edge-table:end -->
 
 Full ledger: ONE_MIND §9. Preregistrations: §6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
@@ -91,7 +91,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 <!-- block:map -->
 | Path | Holds |
 |---|---|
-| `crates/` | 36 Rust crates (`om-*`): edge, app edge, sign-in gate, run seal, pinned math, scheduler, intel, harness, brigade coordinator, competition entry, shell jail, private record folders, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
+| `crates/` | 37 Rust crates (`om-*`): edge, what every edge shares, app edge, sign-in gate, run seal, pinned math, scheduler, intel, harness, brigade coordinator, competition entry, shell jail, private record folders, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
 | `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
 | `sandbox/` | Unchanged source copies at pinned commits, never built |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |

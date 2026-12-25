@@ -3518,12 +3518,17 @@ dependencies = [
 name = "om-ares"
 version = "0.1.0"
 dependencies = [
+ "hyper",
+ "hyper-util",
  "om-coord",
+ "om-edge",
+ "om-gate",
  "om-harness",
  "om-ir",
  "om-json",
  "om-private",
  "sha2 0.10.9",
+ "tokio",
  "ts-rs",
 ]
 
@@ -3606,6 +3611,16 @@ dependencies = [
  "om-torus",
  "rusqlite",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "om-edge"
+version = "0.1.0"
+dependencies = [
+ "hyper",
+ "hyper-util",
+ "om-gate",
+ "tokio",
 ]
 
 [[package]]
@@ -3868,6 +3883,7 @@ dependencies = [
  "om-core",
  "om-discover",
  "om-drive",
+ "om-edge",
  "om-engine-ir",
  "om-engine-sys",
  "om-fixed",

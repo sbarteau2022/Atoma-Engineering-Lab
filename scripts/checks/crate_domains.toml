@@ -4,9 +4,9 @@
 # free: a test may drive the whole system. A new crate names its part in the change that adds it.
 
 [base]
-about = "What every part shares: errors, the digest, raw words, the rule that keeps a folder this account's own, the gate in front of a listener"
+about = "What every part shares: errors, the digest, raw words, the rule that keeps a folder this account's own, the gate in front of a listener and what a listener does before it"
 may_use = []
-crates = ["om-gate", "om-ir", "om-private"]
+crates = ["om-edge", "om-gate", "om-ir", "om-private"]
 
 [engine]
 about = "Inference: from the model file and the machine to tokens on the wire"

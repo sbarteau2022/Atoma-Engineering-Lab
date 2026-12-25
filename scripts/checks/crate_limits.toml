@@ -57,7 +57,15 @@ dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discove
 # which 1922 are unit tests.
 [om-gate]
 src_lines = 4400
-dependents = ["om-server"]
+# + om-ares, its second edge, and om-edge, which asks it for both, packet EDGE-2, 2026-12-25.
+dependents = ["om-ares", "om-edge", "om-server"]
+
+# Packet EDGE-2 (ONE_MIND.md §3.4.2.1), 2026-12-25: what both listeners do before a route is asked (limits, accept loop,
+# framing, the request before the host rule and the gate), out of om-server so that there is one copy. In the list with
+# two dependents because every edge is meant to use it. 733 lines, 417 of them the limits and their tests.
+[om-edge]
+src_lines = 800
+dependents = ["om-ares", "om-server"]
 
 # Packet HARDEN-1 (ONE_MIND.md §8.4.48) took it from 2500 to 3100 lines while the folder rule stood in it. The rule left
 # for om-private, a crate of the base, and the limit follows the crate down: 1993 lines. From 2100 to 2250 on
@@ -120,8 +128,9 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # Packet GATE, 2026-12-25: 27050 -> 24600. The sign-in gate and the host and origin rule left for om-gate.
 # Packet EDGE, 2026-12-25: 24600 -> 24750 for request log v2: each frame names the sign-in decision that let its
 # request in, and `auth-verify --served` holds the two logs against each other.
+# Packet EDGE-2, 2026-12-25: 24750 -> 24150. The limits, the accept loop and the gate's answers left for om-edge.
 [om-server]
-src_lines = 24750
+src_lines = 24150
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

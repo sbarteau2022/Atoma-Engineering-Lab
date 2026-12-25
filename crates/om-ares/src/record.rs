@@ -45,12 +45,14 @@ use std::path::Path;
 use om_coord::{read_tap_chain, CoordLog, SeatKind};
 use om_harness::agent::{LoopLog, LoopReceipt};
 use om_harness::ir::harness_loop::bus::{CoordKind, Verdict};
-use om_harness::ir::harness_loop::EntryKind;
+use om_harness::ir::harness_loop::{EntryKind, LoopOutcome, ModelFailureKind};
 use om_harness::{DeliverableStore, DirStore};
 use om_ir::digest::Digest32;
 
 use crate::events::{verify, EventsLog, Verified};
-use crate::view::{from_json, Digest, EventBody, EventSource, RunEvent, SeatAct, SeatVerdict};
+use crate::view::{
+    from_json, AgentStatus, Digest, EventBody, EventSource, LogName, RunEvent, SeatAct, SeatVerdict,
+};
 
 /// The events log of a run, inside its folder.
 pub const EVENTS_LOG: &str = "edge/events.log";
@@ -178,23 +180,103 @@ fn seat_view(act: &om_coord::SeatAct) -> Result<SeatAct, String> {
     })
 }
 
-fn of_loop(run: &Path) -> Result<Vec<Shown>, String> {
+/// A closed run as its record fixes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    /// Every event in order, the `end` event last.
+    pub events: Vec<Shown>,
+    /// What the run was run under: the loop plan's digest, or in a
+    /// coordinated run the coordinator's policy's.
+    pub plan: Digest,
+    /// The loop's own word for why it closed; `coordinated` for a coordinated
+    /// run, whose agents each have an outcome of their own.
+    pub outcome: String,
+    pub agents: Vec<AgentStatus>,
+    /// The digests of every entry of each chain, in order. The first is the
+    /// run's own and ends at `head`.
+    pub chains: Vec<(LogName, Vec<Digest>)>,
+    pub head: Digest,
+}
+
+fn agent_status(name: &str, chain: &[Digest]) -> AgentStatus {
+    AgentStatus {
+        name: name.into(),
+        chain_head: chain.last().copied().unwrap_or(Digest([0; 32])),
+        entries: chain.len() as u64,
+    }
+}
+
+fn digests(log: &LoopLog) -> Vec<Digest> {
+    let of = |e: &LoopReceipt| Digest(e.digest().0);
+    log.entries().iter().map(of).collect()
+}
+
+fn failure_word(kind: ModelFailureKind) -> &'static str {
+    match kind {
+        ModelFailureKind::RateLimited => "rate_limited",
+        ModelFailureKind::ServerError => "server_error",
+        ModelFailureKind::Connection => "connection",
+        ModelFailureKind::TimedOut => "timed_out",
+        ModelFailureKind::Unsupported => "unsupported",
+        ModelFailureKind::BadRequest => "bad_request",
+        ModelFailureKind::Auth => "auth",
+        ModelFailureKind::ContextLength => "context_length",
+        ModelFailureKind::Malformed => "malformed",
+        ModelFailureKind::Unrenderable => "unrenderable",
+    }
+}
+
+/// The word of a loop's outcome; no wildcard, as for the entries' kinds.
+pub fn outcome_word(outcome: LoopOutcome) -> String {
+    let word = match outcome {
+        LoopOutcome::Finished => "finished",
+        LoopOutcome::IdleLimit => "idle_limit",
+        LoopOutcome::TurnLimit => "turn_limit",
+        LoopOutcome::TokenCeiling => "token_ceiling",
+        LoopOutcome::TimeBudget => "time_budget",
+        LoopOutcome::ToolCallLimit => "tool_call_limit",
+        LoopOutcome::ContextWindow => "context_window",
+        LoopOutcome::Cancelled => "cancelled",
+        LoopOutcome::ModelFailed(kind) => return format!("model_failed_{}", failure_word(kind)),
+        LoopOutcome::Stalled => "stalled",
+        LoopOutcome::ReportUnrenderable => "report_unrenderable",
+        LoopOutcome::ReadbackFailed => "readback_failed",
+        LoopOutcome::TurnsDone => "turns_done",
+        LoopOutcome::TurnSourceFailed => "turn_source_failed",
+        LoopOutcome::Halted => "halted",
+    };
+    word.into()
+}
+
+fn of_loop(run: &Path) -> Result<Record, String> {
     let head = head_file(&run.join("loop.head"))?;
     let log = LoopLog::read_verified(&run.join("loop.log"), Digest32(head.0))
         .map_err(|e| e.to_string())?;
-    if log.closed().is_none() {
+    let Some(outcome) = log.closed() else {
         return Err(at(
             "the run's loop log has no close entry",
             format!("entries={}", log.len()),
         ));
-    }
+    };
+    let plan = match log.entries().first().map(|e| &e.body().kind) {
+        Some(EntryKind::Open { plan, .. }) => Digest(plan.0),
+        _ => return Err(at("the run's loop log does not start with its open", "")),
+    };
     let mut out: Vec<Shown> = log
         .entries()
         .iter()
         .map(|e| loop_event(EventSource::Loop, e))
         .collect();
     out.push(end(EventSource::Loop, head));
-    Ok(out)
+    let chain = digests(&log);
+    Ok(Record {
+        events: out,
+        plan,
+        outcome: outcome_word(outcome),
+        agents: vec![agent_status("loop", &chain)],
+        chains: vec![(LogName::Loop, chain)],
+        head,
+    })
 }
 
 fn agent_name(agent: &[u8]) -> String {
@@ -220,7 +302,7 @@ fn same_as_own_log(run: &Path, agent: &[u8], tap: &LoopLog) -> Result<(), String
     Ok(())
 }
 
-fn of_coordinated(run: &Path) -> Result<Vec<Shown>, String> {
+fn of_coordinated(run: &Path) -> Result<Record, String> {
     let head = head_file(&run.join("coord/coord.head"))?;
     let log = CoordLog::read_verified(&run.join("coord/coord.log"), Digest32(head.0))
         .map_err(|e| e.to_string())?;
@@ -243,10 +325,15 @@ fn of_coordinated(run: &Path) -> Result<Vec<Shown>, String> {
     let mut taps: BTreeMap<Vec<u8>, (LoopLog, usize)> = BTreeMap::new();
     let mut agents: Vec<Vec<u8>> = Vec::new();
     let mut out = Vec::new();
+    let mut plan = None;
     for (i, e) in log.entries().iter().enumerate() {
         let kind = &e.body().kind;
         match kind {
-            CoordKind::Open { agents: named, .. } => {
+            CoordKind::Open {
+                policy,
+                agents: named,
+            } => {
+                plan = Some(Digest(policy.0));
                 for agent in named {
                     if let Some(tap) = read_tap_chain(&spool, agent).map_err(|e| e.to_string())? {
                         same_as_own_log(run, agent, &tap)?;
@@ -329,12 +416,34 @@ fn of_coordinated(run: &Path) -> Result<Vec<Shown>, String> {
         }
     }
     out.push(end(EventSource::Coord, head));
-    Ok(out)
+    let plan = plan.ok_or_else(|| at("the coordinator's chain has no open entry", ""))?;
+    let own = log.entries().iter().map(|e| Digest(e.digest().0)).collect();
+    let mut chains = vec![(LogName::Coord, own)];
+    let mut status = Vec::new();
+    for agent in &agents {
+        let name = agent_name(agent);
+        let chain = taps.get(agent).map_or(Vec::new(), |(tap, _)| digests(tap));
+        status.push(agent_status(&name, &chain));
+        chains.push((LogName::Tap { agent: name }, chain));
+    }
+    Ok(Record {
+        events: out,
+        plan,
+        outcome: "coordinated".into(),
+        agents: status,
+        chains,
+        head,
+    })
 }
 
 /// Every event of the closed run in `run`, in order, the `end` event last.
 /// Reads only.
 pub fn events_of(run: &Path) -> Result<Vec<Shown>, String> {
+    read(run).map(|r| r.events)
+}
+
+/// The record of the closed run in `run`, every chain verified. Reads only.
+pub fn read(run: &Path) -> Result<Record, String> {
     let there = |f: &str| std::fs::symlink_metadata(run.join(f)).is_ok();
     match (there("loop.log"), there("coord/coord.log")) {
         (true, false) => of_loop(run),
@@ -445,7 +554,11 @@ pub struct Checked {
 /// much of the run it does not show, and the caller must not call it
 /// finished.
 pub fn check(run: &Path) -> Result<Checked, String> {
-    let record = events_of(run)?;
+    check_against(run, &read(run)?)
+}
+
+/// [`check`] for a caller that has read the record.
+pub fn check_against(run: &Path, record: &Record) -> Result<Checked, String> {
     let path = run.join(EVENTS_LOG);
     let bytes = std::fs::read(&path).map_err(|e| {
         at(
@@ -454,11 +567,11 @@ pub fn check(run: &Path) -> Result<Checked, String> {
         )
     })?;
     let log = verify(&bytes).map_err(|e| e.to_string())?;
-    let shown = stands(&log.events, &record)?;
+    let shown = stands(&log.events, &record.events)?;
     Ok(Checked {
         log,
         shown,
-        missing: record.len() - shown,
+        missing: record.events.len() - shown,
     })
 }
 

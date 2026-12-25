@@ -105,7 +105,6 @@ use crate::engine::{
     REFERENCE_HEADER,
 };
 use crate::intake::{gather, HeldBody, Untaken};
-use crate::limits::{EdgeLimits, LimitField, BODY_UNIT};
 use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
 use crate::text::{Prepared, TextEdge, TextRoute};
@@ -113,20 +112,22 @@ use crate::tls::{Agreed, TlsEdge};
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
-use hyper::body::{Body as _, Incoming};
+use hyper::body::Incoming;
 use hyper::header::{
-    HeaderValue, ACCEPT, ACCEPT_ENCODING, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION,
-    CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE,
-    X_CONTENT_TYPE_OPTIONS,
+    HeaderValue, ACCEPT, ACCEPT_ENCODING, ALLOW, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH,
+    CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::service::service_fn;
-use hyper::{Method, Request, Response, StatusCode, Version};
+use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::{GracefulShutdown, Watcher};
+use om_edge::admit::{admit, meant_for_us, Denied, AUTH_SEQ};
+use om_edge::limits::{EdgeLimits, LimitField, BODY_UNIT};
+use om_edge::listen::{accept, Framing};
+use om_edge::request::field;
 use om_engine_ir::substrate::Substrate;
-use om_gate::origin::{judge, Field, HostPolicy, Refusal, Seen};
-use om_gate::{Checked, DenyCause, Shown};
+use om_gate::origin::{Field, HostPolicy};
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
 use serde::Deserialize;
@@ -152,7 +153,7 @@ pub struct ServerConfig {
     pub max_new_tokens: u32,
     /// Events the engine may buffer per request ahead of a slow client.
     pub event_buffer: usize,
-    /// Every transport limit ([`crate::limits`]): checked by [`serve`] before
+    /// Every transport limit ([`om_edge::limits`]): checked by [`serve`] before
     /// it accepts, and the only source of what the protocol builders are set to.
     pub limits: EdgeLimits,
     /// After shutdown is signalled, time in-flight responses get to finish.
@@ -287,7 +288,6 @@ pub async fn serve(
         .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
     let mut builder = Builder::new(TokioExecutor::new());
     cfg.limits.apply(&mut builder);
-    let places = Arc::new(Semaphore::new(cfg.limits.max_connections as usize));
     let drain = cfg.drain_timeout;
     let secured = cfg.tls.clone().map(|tls| {
         Arc::new(Secured {
@@ -300,55 +300,30 @@ pub async fn serve(
     let state = Arc::new(State::new(engine, cfg));
     let graceful = GracefulShutdown::new();
     let (accepting, stopping) = watch::channel(());
-    tokio::pin!(shutdown);
-    loop {
-        // A place first, then a connection to put in it: one that has none
-        // waits in the kernel's queue and costs this process nothing.
-        let place = async {
-            let place = places.clone().acquire_owned().await;
-            (place.expect("never closed"), listener.accept().await)
-        };
-        tokio::select! {
-            (place, accepted) = place => {
-                let stream = match accepted {
-                    Ok((stream, _peer)) => stream,
-                    // Per-connection accept errors (reset before accept, fd
-                    // pressure) must not stop the listener.
-                    Err(e) => {
-                        eprintln!("om-server: accept failed: {e}");
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                        continue;
-                    }
-                };
-                // Tokens are small writes; do not let Nagle hold them back.
-                if let Err(e) = stream.set_nodelay(true) {
-                    eprintln!("om-server: set_nodelay failed: {e}");
-                }
-                let state = state.clone();
-                if let Some(secured) = &secured {
-                    tokio::spawn(secured.clone().serve(
-                        stream,
-                        state,
-                        graceful.watcher(),
-                        stopping.clone(),
-                        place,
-                    ));
-                    continue;
-                }
-                let service = service_fn(move |req| route(state.clone(), req));
-                let conn = builder.serve_connection(TokioIo::new(stream), service).into_owned();
-                let conn = graceful.watch(conn);
-                tokio::spawn(async move {
-                    // A connection error is the peer's problem (reset, bad
-                    // preface); the listener carries on.
-                    let _ = conn.await;
-                    drop(place);
-                });
-            }
-            () = &mut shutdown => break,
+    let most = state.cfg.limits.max_connections;
+    accept(listener, most, "om-server", shutdown, |stream, place| {
+        let state = state.clone();
+        if let Some(secured) = &secured {
+            tokio::spawn(secured.clone().serve(
+                stream,
+                state,
+                graceful.watcher(),
+                stopping.clone(),
+                place,
+            ));
+            return;
         }
-    }
-    drop(listener);
+        let service = service_fn(move |req| route(state.clone(), req));
+        let conn = builder.serve_connection(TokioIo::new(stream), service);
+        let conn = graceful.watch(conn.into_owned());
+        tokio::spawn(async move {
+            // A connection error is the peer's problem (reset, bad
+            // preface); the listener carries on.
+            let _ = conn.await;
+            drop(place);
+        });
+    })
+    .await;
     drop(accepting);
     // A relay's waiting exchanges end now, each recorded as `shutdown` and
     // answered, so the drain below is not held by an upstream's silence; the
@@ -382,51 +357,28 @@ async fn route(
     state: Arc<State>,
     mut req: Request<Incoming>,
 ) -> Result<Response<Body>, Infallible> {
-    // hyper takes the body off an answer to HEAD on HTTP/1.1 and sends it on
-    // HTTP/2, where the client then breaks off the stream. Taken off here,
-    // once, whatever made the answer.
-    let no_body = req.method() == Method::HEAD && req.version() == Version::HTTP_2;
-    let due =
-        (req.version() < Version::HTTP_2 && !req.body().is_end_stream()).then(BodyTaken::default);
+    let framing = Framing::of(&req);
+    let due = framing.body_due().then(BodyTaken::default);
     if let Some(taken) = &due {
         req.extensions_mut().insert(taken.clone());
     }
-    let mut resp = served(&state, req).await;
-    // hyper closes a connection whose request body was not read to its end,
-    // unless the rest had already come, and does not say so. Told here, once,
-    // whatever made the answer; hyper then always closes (RFC 9112, 9.6).
-    if due.is_some_and(|taken| !taken.0.load(Ordering::Relaxed)) {
-        resp.headers_mut()
-            .insert(CONNECTION, HeaderValue::from_static("close"));
-    }
-    if no_body {
-        // The length of the body a GET would have had, as on HTTP/1.1.
-        let length = resp.body().size_hint().exact();
-        *resp.body_mut() = Full::default().boxed();
-        if let Some(n) = length {
-            resp.headers_mut()
-                .insert(CONTENT_LENGTH, HeaderValue::from(n));
-        }
-    }
-    Ok(labelled(&state, resp))
+    let resp = served(&state, req).await;
+    let read = due.is_some_and(|taken| taken.0.load(Ordering::Relaxed));
+    Ok(labelled(&state, framing.finish(resp, read)))
 }
 
 async fn served(state: &State, req: Request<Incoming>) -> Response<Body> {
-    // How the message is framed, where it was sent and what sent it, before
-    // who asks: a request a web page made is not one, and costs the gate no
-    // frame.
-    if other_transfer_coding(&req) {
-        return transfer_coding();
-    }
-    let seen = seen(&req, state.cfg.tls.is_some());
-    if let Err(refusal) = judge(&state.cfg.origin, &seen) {
-        return misdirected(&refusal);
+    if let Err(why) = meant_for_us(&req, &state.cfg.origin, state.cfg.tls.is_some()) {
+        return denied(why);
     }
     let Some(gate) = &state.cfg.auth else {
         return answer(state, ungated(req)).await;
     };
-    match admit(gate, req) {
-        Err(refusal) => *refusal,
+    // The path is the one [`answer`] matches, so no spelling of it is classed
+    // as one route and served as another.
+    let class = RouteClass::of(req.uri().path());
+    match admit(gate, class, req) {
+        Err(why) => denied(*why),
         Ok(req) => {
             let seq = req.decision().map(|(seq, _)| seq);
             let mut resp = answer(state, req).await;
@@ -438,148 +390,14 @@ async fn served(state: &State, req: Request<Incoming>) -> Response<Body> {
     }
 }
 
-/// Whether the request names a transfer coding other than one `chunked`.
-/// hyper reads such a body by its last coding alone, so `gzip, chunked` came
-/// to a route as if nothing but the chunks had to be undone (RFC 9112, 6.1:
-/// a coding the server does not understand is 501).
-fn other_transfer_coding(req: &Request<Incoming>) -> bool {
-    match field(req, "transfer-encoding") {
-        Field::Absent => false,
-        Field::One(v) => !v.trim_ascii().eq_ignore_ascii_case(b"chunked"),
-        Field::Many => true,
-    }
-}
-
-/// 501 for [`other_transfer_coding`]. The body is not read, so the connection
-/// ends with this answer.
-fn transfer_coding() -> Response<Body> {
-    json(
-        StatusCode::NOT_IMPLEMENTED,
-        r#"{"error":{"code":"transfer_coding","message":"the only transfer coding this server reads is chunked"}}"#
-            .into(),
-    )
-}
-
-/// One header field's values, for [`om_gate::origin::judge`].
-fn field<'a>(req: &'a Request<Incoming>, name: &'static str) -> Field<'a> {
-    let mut all = req.headers().get_all(name).iter();
-    match (all.next(), all.next()) {
-        (None, _) => Field::Absent,
-        (Some(v), None) => Field::One(v.as_bytes()),
-        (Some(_), Some(_)) => Field::Many,
-    }
-}
-
-/// What [`om_gate::origin::judge`] looks at of one request.
-fn seen(req: &Request<Incoming>, tls: bool) -> Seen<'_> {
-    Seen {
-        // HTTP/2 carries the host as `:authority` and HTTP/1.0 may name none.
-        host_required: req.version() == Version::HTTP_11,
-        tls,
-        // On HTTP/2 every request has a scheme, and a front that ends TLS
-        // passes on the `https` it was asked for.
-        scheme: match (req.version(), req.uri().scheme_str()) {
-            (Version::HTTP_2, Some("https")) if !tls => None,
-            (_, scheme) => scheme,
-        },
-        authority: req.uri().authority().map(|a| a.as_str().as_bytes()),
-        host: field(req, "host"),
-        origin: field(req, "origin"),
-        fetch_site: field(req, "sec-fetch-site"),
-    }
-}
-
-/// 403 for a request a page made, 421 for a name that is not served, 400 for
-/// a host that cannot be read. The body of the request is not read.
-fn misdirected(refusal: &Refusal) -> Response<Body> {
-    let status = match refusal {
-        Refusal::CrossOrigin | Refusal::CrossSite => StatusCode::FORBIDDEN,
-        Refusal::HostNotServed(_) | Refusal::OtherScheme { .. } => StatusCode::MISDIRECTED_REQUEST,
-        _ => StatusCode::BAD_REQUEST,
-    };
-    json(
-        status,
-        serde_json::json!({"error": {"code": refusal.code(), "message": refusal.to_string()}})
-            .to_string(),
-    )
-}
-
-/// The number of the decision's frame in the gate's log.
-const AUTH_SEQ: &str = "x-om-auth-seq";
-
-/// Asks the gate about one request. Nothing of the request but its path and
-/// its `Authorization` fields is looked at. The path is the one [`answer`]
-/// matches, so no spelling of it is classed as one route and served as another.
-fn admit(
-    gate: &Gate,
-    req: Request<Incoming>,
-) -> Result<Admitted<Request<Incoming>>, Box<Response<Body>>> {
-    let mut fields = req.headers().get_all(AUTHORIZATION).iter();
-    let shown = match (fields.next(), fields.next()) {
-        (None, _) => Shown::Absent,
-        (Some(v), None) => Shown::One(v.as_bytes()),
-        (Some(_), Some(_)) => Shown::Many,
-    };
-    let class = RouteClass::of(req.uri().path());
-    let recorded = match gate.check(class, shown, std::time::Instant::now()) {
-        Ok(Checked::Recorded(r)) => r,
-        // Over the rate at which callers with no right credential are
-        // recorded: a public route is served, the rest is answered at once.
-        Ok(Checked::Spared(spared)) => {
-            return spared.pass(req).map_err(|_| {
-                let mut resp = json(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    serde_json::json!({"error": {"code": "refusals_over_rate",
-                        "message": format!("edge.auth: refused and not recorded: more requests \
-                            without a right credential arrive than this server records \
-                            ({} a second)", gate.rate().per_second)}})
-                    .to_string(),
-                );
-                resp.headers_mut()
-                    .insert(RETRY_AFTER, HeaderValue::from_static("1"));
-                Box::new(resp)
-            })
-        }
-        Err(e) => {
-            return Err(Box::new(json(
-                StatusCode::SERVICE_UNAVAILABLE,
-                serde_json::json!({"error": {"code": "auth_log", "message": e.to_string()}})
-                    .to_string(),
-            )))
-        }
-    };
-    let (seq, _) = recorded.decision();
-    recorded.pass(req).map_err(|cause| {
-        // Who they are is known and is not the question (RFC 9110, 15.5.4).
-        let (status, code) = match cause {
-            DenyCause::RoleMayNot => (StatusCode::FORBIDDEN, "forbidden"),
-            _ => (StatusCode::UNAUTHORIZED, "unauthenticated"),
-        };
-        let mut resp = json(
-            status,
-            serde_json::json!({"error": {"code": code,
-                "message": format!("edge.auth: {}", cause.words())}})
-            .to_string(),
-        );
-        let headers = resp.headers_mut();
-        headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge(cause)));
-        headers.insert(AUTH_SEQ, HeaderValue::from(seq));
-        Box::new(resp)
-    })
-}
-
-/// The challenge of a 401 or a 403 (RFC 6750, 3): the realm always, and that
-/// the token is not a right one, or not enough, only when one token was
-/// shown. A credential of another scheme, or one that cannot be read as a
-/// token, gets the realm alone. The body says which it was.
-fn challenge(cause: DenyCause) -> &'static str {
-    match cause {
-        DenyCause::NoCredential | DenyCause::MalformedCredential => r#"Bearer realm="om-server""#,
-        DenyCause::CredentialTooLong | DenyCause::WrongCredential => {
-            r#"Bearer realm="om-server", error="invalid_token""#
-        }
-        DenyCause::RoleMayNot => r#"Bearer realm="om-server", error="insufficient_scope""#,
-    }
+/// What a caller is told that the host rule or the gate did not let in.
+fn denied(why: Denied) -> Response<Body> {
+    let mut resp = json(
+        why.status,
+        serde_json::json!({"error": {"code": why.code, "message": why.detail}}).to_string(),
+    );
+    resp.headers_mut().extend(why.headers);
+    resp
 }
 
 async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
@@ -683,7 +501,11 @@ fn engine_info(state: &State) -> Response<Body> {
             }),
     });
     if let Some(shown) = info["limits"].as_object_mut() {
-        shown.extend(c.limits.json());
+        shown.extend(
+            c.limits
+                .shown()
+                .map(|(name, n)| (name.to_string(), n.into())),
+        );
         // In clear text there is no handshake for it to bound.
         if c.tls.is_none() {
             shown.remove(LimitField::TlsHandshakeTimeout.name());

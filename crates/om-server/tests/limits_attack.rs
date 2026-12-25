@@ -12,7 +12,7 @@ mod common;
 
 use common::h2raw::*;
 use common::process::{http, listen_addr, Server};
-use om_server::limits::{EdgeLimits, LimitField};
+use om_edge::limits::{EdgeLimits, LimitField};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};

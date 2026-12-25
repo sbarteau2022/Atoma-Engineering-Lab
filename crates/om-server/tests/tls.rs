@@ -17,7 +17,7 @@ use common::{parse_sse, principals_file, BOTH};
 use http_body_util::BodyExt;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Response, StatusCode, Version};
-use om_server::limits::EdgeLimits;
+use om_edge::limits::EdgeLimits;
 use om_server::tls::{TlsEdge, TlsRefusal};
 use om_server::{EngineHandle, Event, FinishReason, ServerConfig};
 use std::io::{BufRead, BufReader};

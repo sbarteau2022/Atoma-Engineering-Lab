@@ -13,10 +13,10 @@
 //! every other. Here a byte is copied out of its chunk at once, the buffer
 //! grows only by what the budget grants, and who sends nothing holds nothing.
 
-use crate::limits::BODY_UNIT;
 use bytes::{Buf, Bytes};
 use http_body_util::BodyExt;
 use hyper::body::Body;
+use om_edge::limits::BODY_UNIT;
 use std::fmt;
 use std::pin::pin;
 use std::sync::Arc;
