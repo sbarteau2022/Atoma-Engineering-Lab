@@ -55,4 +55,4 @@ Not merged, and why:
 - No GitHub check can run (billing, above).
 Metal: not measured on Metal (no Metal code in this PR's diff).
 
-CERTIFIED: PR 208 at 52e130a33fdf342f7180e51d56fa36537c592e4a47722435e2a5c1026058565c
+HELD: PR 208 at 52e130a33fdf342f7180e51d56fa36537c592e4a47722435e2a5c1026058565c (code checks above pass; held for the owner's kernel.rs question and the unsound, unfrozen PR-BLOCK-1 draft, so no CERTIFIED line that a merge job could act on)
