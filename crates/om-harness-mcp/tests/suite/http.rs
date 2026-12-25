@@ -291,3 +291,58 @@ fn the_executor_takes_it_and_refused_urls_are_not_asked() {
         assert!(e.contains("the MCP server URL is refused"), "{bad}: {e}");
     }
 }
+
+/// A server whose answer to `initialize` names a session id the client may
+/// not echo: every answer carries that header.
+struct BadSession(String);
+
+impl HttpPost for BadSession {
+    fn post(
+        &mut self,
+        _: &[(&str, &str)],
+        _: &[u8],
+        _: usize,
+        _: Duration,
+    ) -> Result<HttpAnswer, PostFault> {
+        Ok(HttpAnswer {
+            status: 200,
+            headers: vec![
+                ("mcp-session-id".to_string(), self.0.clone()),
+                ("content-type".to_string(), "application/json".to_string()),
+            ],
+            body: br#"{"jsonrpc":"2.0","id":0,"result":{}}"#.to_vec(),
+        })
+    }
+    fn delete(&mut self, _: &[(&str, &str)], _: Duration) -> Result<u16, PostFault> {
+        Ok(200)
+    }
+}
+
+/// The session id is echoed in every later request's headers, so one that
+/// is empty, past 256 bytes or holds a byte that is not visible ASCII (a
+/// space, CR LF) is refused at the handshake, and one of 256 is not refused
+/// for its id (night review 2026-12-25: the rule had no test).
+#[test]
+fn a_session_id_the_client_may_not_echo_is_refused() {
+    let url = "http://127.0.0.1:9/mcp";
+    for bad in [
+        String::new(),
+        "x".repeat(257),
+        "a b".to_string(),
+        "a\r\nx-injected: 1".to_string(),
+    ] {
+        let e = McpClient::connect_http(McpHttpConfig::new(url), Box::new(BadSession(bad.clone())))
+            .err()
+            .unwrap_or_else(|| panic!("{bad:?} connected"))
+            .to_string();
+        assert!(e.contains("session id is not 1 to 256"), "{bad:?}: {e}");
+    }
+    let e = McpClient::connect_http(
+        McpHttpConfig::new(url),
+        Box::new(BadSession("x".repeat(256))),
+    )
+    .err()
+    .map(|e| e.to_string())
+    .unwrap_or_default();
+    assert!(!e.contains("session id is not 1 to 256"), "{e}");
+}

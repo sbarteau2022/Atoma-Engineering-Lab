@@ -631,6 +631,14 @@ mod tests {
             assert!(check_url(bad).is_err(), "{bad:?} passed");
         }
         assert!(check_url(&format!("https://x/{}", "a".repeat(MAX_URL_BYTES))).is_err());
+        // The bound itself is allowed, one byte past it is not.
+        let at = format!(
+            "https://x/{}",
+            "a".repeat(MAX_URL_BYTES - "https://x/".len())
+        );
+        assert_eq!(at.len(), MAX_URL_BYTES);
+        assert!(check_url(&at).is_ok());
+        assert!(check_url(&format!("{at}a")).is_err());
     }
 
     #[test]
