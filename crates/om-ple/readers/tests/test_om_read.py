@@ -178,5 +178,55 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.unread[0].reason, "no reader for .step")
 
 
+class DevTaskForms(unittest.TestCase):
+    """Forms found in the files of the public dev task frame-extension-method
+    (not stored here: the dataset's terms forbid passing its data on). Each
+    case is written in the shape that task prints, with values of our own."""
+
+    def test_unit_from_header_suffix(self):
+        from om_read.csvr import header_unit
+        self.assertEqual(header_unit("radius_ft"), "ft")
+        self.assertEqual(header_unit("maximum_intended_load_lb_per_bay"), "lb/bay")
+        self.assertEqual(header_unit("voltage_band_kv"), "kV")
+        self.assertIsNone(header_unit("workers_per_bay"))
+        self.assertIsNone(header_unit("duty_class"))
+
+    def test_banded_range(self):
+        r = Reading("x", "t", "0")
+        r.quantities("over 50 to 200", {})
+        r.quantities("up to 50", {})
+        self.assertEqual([(f.kind, f.value) for f in r.facts], [("range", "(50, 200]"), ("range", "(, 50]")])
+        self.assertEqual((r.facts[0].extra["lower_inclusive"], r.facts[0].extra["upper_inclusive"]), (False, True))
+
+    def test_csv_units_from_header_and_unit_column(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "t.csv"
+            p.write_bytes(b"band_kv,clearance_ft\r\nover 5 to 7,3\r\n")
+            r = om_read.read(p)
+            rng = [f for f in r.facts if f.kind == "range"][0]
+            self.assertEqual((rng.value, rng.unit, rng.extra["unit_source"]), ("(5, 7]", "kV", "column header"))
+            cell = facts(r, row=2, col=2)[0]
+            self.assertEqual((cell.value, cell.unit, cell.place["row_label"]), ("3", "ft", "over 5 to 7"))
+            q = Path(tmp) / "p.csv"
+            q.write_bytes(b"parameter,value,unit,clause\r\nbearing,1500.0,psf,4.5\r\n")
+            r = om_read.read(q)
+            v = facts(r, row=2, col=2)[0]
+            self.assertEqual((v.value, v.unit, v.extra["unit_source"]), ("1500.0", "psf", "unit column"))
+            self.assertEqual(facts(r, row=2, col=4)[0].kind, "reference")
+
+    def test_markdown_superseded_revision_and_wrapped_values(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "proc.md"
+            p.write_text("# PROC-01 procedure, revision A — **SUPERSEDED**\n\n"
+                         "* stock: **40 feet** of face (revision B:\n  30)\n")
+            d = om_read.read(p).to_json()
+            self.assertEqual(d["facts"][0]["value"], "PROC-01")
+            q = [f for f in d["facts"] if f["kind"] == "quantity"]
+            self.assertEqual([(f["value"], f["unit"]) for f in q], [("40", "feet"), ("30", None)])
+            self.assertEqual(q[1]["revision"], "revision A; SUPERSEDED")
+            self.assertEqual(q[1]["extra"]["line_names_revision"], ["revision B"])
+            self.assertEqual(q[1]["place"]["to_line"], 4)
+
+
 if __name__ == "__main__":
     unittest.main()

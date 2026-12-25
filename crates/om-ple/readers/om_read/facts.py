@@ -38,6 +38,10 @@ UNITS = sorted(
         "s", "sec", "min", "h", "hr", "hrs", "days", "day", "yr", "°F", "°C", "degF", "degC",
         "F", "C", "K", "Btu", "BTU", "MBH", "Btuh", "tons", "hp", "HP", "dB", "dBA", "dB(A)",
         "%", "percent", "fc", "lux", "lm", "W/ft2", "W/ft²", "USD", "$",
+        # spelled out, as prose and code text print them
+        "square feet", "sq ft", "sq. ft.", "feet", "foot", "inches", "inch", "pounds", "hours",
+        "hour", "minutes", "seconds", "weeks", "months", "years", "degrees", "volts", "amperes",
+        "amps", "kilovolts", "watts", "kilowatts",
     },
     key=len,
     reverse=True,
@@ -57,6 +61,15 @@ _REFERENCE = re.compile(
     r"UFC|UFGS|IBC|IPC|IMC|IFC|AASHTO|API|Section|Sect\.|Table|Article|Art\.|Figure|Fig\.|Chapter|"
     r"Clause|Note|Item|Sheet|Drawing|Dwg\.?|Detail|Appendix|Annex|Eq\.|Equation|Rule)"
     r"\s?(?P<num>[A-Z]?\d[\w.\-]*(?:/[\w.\-]+)?)"
+)
+# Document and item identifiers: "TWP-09", "MS-14", "E-101", "RFI-007".
+_IDENT = re.compile(r"\b(?P<id>[A-Z][A-Z0-9]{0,7}-\d[\w.\-]*)")
+# Banded ranges as code tables print them: "over 50 to 200" (above 50, up to and
+# including 200), "up to 50", "not exceeding 350". One fact in interval form.
+_RANGE = re.compile(
+    rf"(?i)\b(?:(?:over|above|more than|greater than|exceeding)\s+(?P<lo>{_NUMBER})\s*"
+    rf"(?:to|through|up to|-|–)\s*(?P<hi>{_NUMBER})|(?:up to|not over|not exceeding|not more than)\s+(?P<hi2>{_NUMBER}))"
+    rf"(?:\s?(?P<unit>{_UNIT})(?![A-Za-z0-9]))?"
 )
 # Conductor sizes: "2/0 AWG", "#4 AWG", "500 kcmil". 2/0 is one size ("two-ought").
 _SIZE = re.compile(r"(?<![\w.])#?(?P<num>[1-4]/0|\d+(?:\.\d+)?)\s?(?P<unit>AWG|kcmil|MCM)(?![A-Za-z0-9])")
@@ -114,9 +127,16 @@ class Reading:
         self.facts.append(fact)
 
     def line(self, text: str, place: dict) -> None:
-        """Records one line of text and the quantities in it."""
+        """Records one line of text and the quantities in it. A line that itself
+        names a revision ("(revision C: 250)") marks its facts with it, since
+        such a value may belong to another revision than the document's."""
         self.lines.append({"place": dict(place), "text": text})
+        before = len(self.facts)
         self.quantities(text, place)
+        named = [m.group(0) for m in REVISION_TOKENS.finditer(text)]
+        if named:
+            for f in self.facts[before:]:
+                f.extra["line_names_revision"] = named
 
     def quantities(self, text: str, place: dict, kind: str = "quantity") -> int:
         """Adds one fact per number in `text`, with its unit when one follows.
@@ -135,6 +155,22 @@ class Reading:
             claimed.append(m.span())
             self.add(Fact("reference", f"{m.group('body')} {m.group('num')}", None, dict(place), src,
                           extra={"match": m.group(0)}))
+            n += 1
+        for m in _IDENT.finditer(text):
+            if not free(*m.span()):
+                continue
+            claimed.append(m.span())
+            self.add(Fact("reference", m.group("id"), None, dict(place), src, extra={"match": m.group(0)}))
+            n += 1
+        for m in _RANGE.finditer(text):
+            if not free(*m.span()):
+                continue
+            claimed.append(m.span())
+            lo = exact_decimal(m.group("lo")) if m.group("lo") else None
+            hi = exact_decimal(m.group("hi") or m.group("hi2"))
+            self.add(Fact("range", f"({lo or ''}, {hi}]", m.group("unit"), dict(place), src,
+                          extra={"match": m.group(0), "lower": lo, "lower_inclusive": False,
+                                 "upper": hi, "upper_inclusive": True}))
             n += 1
         for m in _SIZE.finditer(text):
             if not free(*m.span()):
@@ -165,7 +201,11 @@ class Reading:
         return n
 
     def to_json(self) -> dict:
-        doc_rev = next((h["text"] for h in self.revision_hints), None)
+        # The document's own revision: hints from its file name and title (the
+        # first place each reader looks), joined; else the first hint seen.
+        own = [h["text"] for h in self.revision_hints
+               if h["where"] in ("file name", "heading line 1", "metadata title")]
+        doc_rev = "; ".join(own) if own else next((h["text"] for h in self.revision_hints), None)
         out = asdict(self)
         out["reader"] = READER_VERSION
         for i, f in enumerate(out["facts"], 1):

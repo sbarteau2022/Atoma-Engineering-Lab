@@ -173,3 +173,79 @@ Formats not seen in the dev set (DWG, STEP, LaTeX): read on demand only. Mind an
 
 - Model count: Kaggle Evaluation page says "8 official" in the minimum requirements and lists 11; the kit lists 12 (adds Gemini Helium). The Kaggle page governs; confirm Helium before choosing it.
 - The ple-bench.com leaderboard says Opus 5.5 0.483; the arXiv abstract (via hyper.ai) cites a mean of 50.6 %. Not reconciled (paper not read).
+
+## 11. Constraints certification: runtime, harness, prebuilt mind and shard (2026-12-25)
+
+Asked by Stewart (2026-12-25 06:43Z): what we can and cannot implement and change; whether we CAN or CANNOT ship the runtime and the harness; if not the runtime, what runs the model; and whether a pre-compiled mind space and a Qdrant Edge shard that we fill ourselves can be embedded in the harness.
+
+Sources, all read 2026-12-25: Kaggle competition pages and Rules (fetched via the Kaggle API); ple-bench.com guide and agents spec; google-research/ple kit at 40357c967e22 (`README.md`, `kit/README.md`, `kit/model_proxy/config.yaml`, `docs/models.md`, `docs/local-models.md`, `docs/artifacts.md`, `docs/rules.md`). The kit says: "If anything in this repository differs from the Kaggle competition page, the Kaggle page governs."
+
+Verdict words: **CAN** = the text allows it. **CANNOT** = the text forbids it, or makes it impossible. **UNSAID** = the text does not decide it; we would be making a judgment, and the safe path is named.
+
+### 11.0 Summary
+
+| Question | Verdict |
+|---|---|
+| Ship our harness (om-ple and the Rust crates it builds from, readers, calculator) | **CAN** |
+| Ship om-server as the engine that serves the scored model | **CANNOT** |
+| Ship om-server code that is not model serving (fixed-point calc, regulator, DAG, scheduler logic) inside the harness | **CAN**, as harness code |
+| Run a second, local LLM in the bundle beside the declared model | **CANNOT** for a generating model; **UNSAID** for a small embedding model |
+| Use om-server to serve an open-weight model for our own dev-set runs (Writeup) | **CAN**, local runs only |
+| Ship a pre-built mind / Qdrant Edge shard inside /opt/harness | **CAN** in form, within size and RAM limits |
+| Fill it with public external knowledge | **CAN** if public and free to all, or reasonable (Rule 6) |
+| Fill it with dev-task files, our dev outputs, or anything from hidden tasks | **CANNOT** |
+| Mind that learns across hidden tasks during evaluation | **CANNOT** (nothing persists, and keeping task content is forbidden) |
+| Compute query embeddings through the model API | **UNSAID** (only the declared model's endpoint is reachable; whether it serves embeddings was not checked) |
+
+### 11.1 What runs the model in evaluation (not us)
+
+- "Entries run only on Google-sponsored models injected by the evaluator proxy (`MODEL_BASE_URL` / `OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`, `GOOGLE_GEMINI_BASE_URL`)." (Kaggle, Sponsored Models)
+- "model_api declares which model your harness uses. Entries run on Google-sponsored models only; the evaluator injects a per-submission key, and the serve container reaches only that model's endpoint." (agents spec, section 3)
+- "Call only the model you declared. In evaluation, the key works for that model alone, and requests for any other model get `403`." (docs/models.md)
+- The kit's local stand-in for the evaluator's gateway is LiteLLM 1.90 in front of **Vertex AI** (`kit/model_proxy/config.yaml`): Gemini models as `vertex_ai/gemini-*`; Claude as `vertex_ai/claude-opus-5-5`; the open-weight models as Vertex Model-as-a-Service endpoints (`vertex_ai/openai/gpt-oss-120b-maas`, `zai-org/glm-5.2-maas`, `google/gemma-4-26b-a4b-it-maas`, `meta/llama-4-maverick-17b-128e-instruct-maas`). The config says Claude "passes every request parameter through unchanged, as on the evaluation server's proxy", and the effort and judge callbacks behave "as on the server". Pricing links point at Vertex Model Garden.
+- **UNSAID:** which serving engine Vertex runs behind those endpoints, its hardware, and its number formats. Google does not say, so we cannot know whether it uses vLLM, its own TPU stack, bf16, fp8 or anything else. What the harness gets back is what the API returns: text, tool calls and token usage over HTTPS. The kit does not mention logits, logprobs, KV cache or hidden states anywhere, and none of the samples use them.
+- Defaults the harness inherits: "Google-sponsored models default to their highest reasoning level ... Pass reasoning_effort explicitly to use a lower level." "Claude Opus 5.5 rejects temperature, top_p, top_k, and thinking blocks with budget_tokens." Provider-side tools (search, URL context, code execution) "are also forbidden; ... reject them with HTTP `400`." (kit/README.md)
+
+### 11.2 Our runtime (om-server): CANNOT serve the scored model
+
+- The scored model is reached only through the evaluator's gateway (section 1). A local engine serving its own weights is not a Google-sponsored model.
+- The serve container could not hold one anyway: "2 CPUs, 4 GB RAM, read-only `/opt/harness`, writable 1 GB `/tmp` and `$HOME`, 6-hour limit per task" (Kaggle, Stage 2), with no GPU. The build image is `debian:bookworm` (kit/builder/Dockerfile).
+- "In Stage 2, the evaluation proxy blocks custom API keys (`.env`), external model servers, and web search." (Kaggle, How to submit, item 3)
+- **What we CAN do with om-server:** dev runs only. "you can run local experiments and generate `artifacts/` with any self-hosted open-weight model or personal LLM subscription/API key" (Kaggle, item 3), and criterion 3 asks to "Test on the 29 public dev tasks with at least two models (including any local open-weight or personal API models)". `docs/local-models.md` documents `model_api: openai-compatible/<model>` against "a model server you run ... for local runs only: the competition accepts only `google-cloud/<id>` models". So om-server can be one of the two models in the Writeup's comparison, but not in Stage 2.
+
+### 11.3 Our harness: CAN ship, including our own native code
+
+- "Your harness calls its model and interacts with the task environment exclusively through the competition protocol" (agents spec, section 1). The harness itself is ours to write.
+- "install: ... runs once at build time as root with internet access"; "Only /opt/harness is archived into the runtime bundle (up to 2 GiB compressed / 8 GiB unpacked)"; "The serve container uses the same base image, so binaries built during install run identically at evaluation time." (agents spec, section 4). Rust binaries (om-ple), our Python readers and the fixed-point calculator all fit this. Our current install builds om-ple plus the readers' venv (355 MB measured).
+- Licence: "Apache 2.0 or MIT License (for the agent harness and software code)" (Rules, Open Source).
+- Cannot change: the protocol (`exec`, `read_file`, `write_file`, `http`, then `done`), the model, the 2 CPU / 4 GB / 6 h limits, "up to 8 concurrent requests", runtime downloads ("Runtime package downloads are blocked"), and the environment variables the evaluator owns: "PORT, HOME, USER, proxy variables ..., and the model variables" (agents spec, section 2).
+
+### 11.4 Does the harness break on someone else's engine?
+
+The five-designs thread checks our code against this. From the rules side:
+- The harness never sees the model's numbers, only its text. So anything of ours that needs logits, KV pages, hidden states or control of the forward pass has nothing to act on in evaluation: the acting regulator on the forward pass, token-level KV reuse in the typed DAG, mind reads from activations, and fixed-point decode (`--math fixed`). These are **not available** in Stage 2. This is not a malfunction: they get no input.
+- Everything of ours that acts on text, files and numbers the harness computes itself is unaffected: the fixed-point calculator (the NO MENTAL MATH policy), the readers, verification loops, the regulator acting on tool and plan choices, and retrieval from a shipped store. Fixed-point math there runs on our CPU code, not the model's.
+- Determinism: the same request can return different text across the 3 runs ("Each finalist runs 3 independent times"). Replay of our own decisions is possible. Bit-exact replay of the model's output is not ours to give.
+
+### 11.5 A pre-compiled mind and Qdrant Edge shard inside the harness
+
+CAN, in form:
+- Files built or downloaded during `install` ship in /opt/harness (section 3), within "2 GiB compressed / 8 GiB unpacked", with "all symlinks ... inside /opt/harness", and a git repository of "at most 1 GiB". At run time the bundle is read-only and has to fit in 4 GB RAM together with the harness, so a store must be read memory-mapped or in parts.
+- "The use of External Data and models is acceptable unless specifically prohibited by the Competition Host." External Data must be "publicly available and equally accessible to use by all Participants ... at no cost to the other Participants, or satisfies the Reasonableness Standard" (Rules 6a, 6b). Qdrant Edge is Apache-2.0 software; that fits.
+
+CANNOT, by content:
+- Competition Data: "You agree not to transmit, duplicate, publish, redistribute or otherwise provide or make available the Competition Data to any party not participating" (Rules, Data Security). The entry repo must be public at close, so a shard holding dev-task files breaks this.
+- Our dev outputs: "A harness that reads its own artifacts at build or run time (from disk, git history, or the network) breaks the competition rules" (docs/artifacts.md). Also "Entries that fail reproducibility checks or hard-code outputs are disqualified" (Kaggle, Stage 2). A shard of our dev answers is both.
+- Hidden tasks: "Never log or retain copies of task content, including hidden test tasks." (agents spec, section 1). Also, every task starts "a fresh container ... with your /opt/harness bundle mounted read-only", so no mind written during one task survives to the next. The mind is fixed at build time for the whole evaluation.
+- Paid, copyrighted codes (NFPA, IEEE, ASCE, ASTM text) are not "at no cost to the other Participants" and are not ours to put under MIT/Apache. Public-domain sources (UFC, UFGS, OSHA 29 CFR, NIST, FEMP, NOAA, EIA) are the safe fill.
+
+UNSAID, our choice with a named safe path:
+- **A local embedding model** to embed queries at run time. Rule 6b allows "models" unless prohibited, but "Entries run on Google-sponsored models only" could be read to cover it. The text decides neither way. Safe path: lexical retrieval (BM25 over the shipped text) needs no model. If we want vectors, ask the organizers first: "May an entry run a small CPU embedding model in its bundle?"
+- **Embeddings from the declared model's API.** Not checked whether the gateway serves an embeddings route. The key "works for that model alone", so a separate embedding model is a 403.
+- Whether an index of the public dev-task files (not our outputs) counts as hard-coding. The data-security clause already rules it out for a public repo, so the question doesn't arise.
+
+### 11.6 Answer in one line each
+
+- Harness: **CAN** ship. Runtime as the scored model's engine: **CANNOT**. Runtime for our dev comparison runs: **CAN**.
+- The model in Stage 2 runs on Google's Vertex AI gateway; the engine behind it is not disclosed. We get text, tool calls and token counts, not logits.
+- Pre-compiled mind and Qdrant Edge shard filled with public, free knowledge: **CAN**. Filled with dev-task data, our dev outputs or hidden-task content: **CANNOT**. A local embedding model to search it: **UNSAID**, so either use lexical search or ask first.
