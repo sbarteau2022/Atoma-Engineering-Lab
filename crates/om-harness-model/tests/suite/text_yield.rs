@@ -517,7 +517,7 @@ fn the_server_arguments_and_environment_reach_the_child_and_are_bound() {
         let shown = String::from_utf8(peer.request_body(2)).unwrap();
         let (plan, _) = read_run(&out);
         let text = run_txt(&out);
-        std::fs::rename(&out, dir.path().join(format!("run-{}", ran.get()))).unwrap();
+        move_record(&out, &dir.path().join(format!("run-{}", ran.get())));
         ran.set(ran.get() + 1);
         (shown, text, plan)
     };
@@ -577,7 +577,7 @@ fn a_variable_given_by_name_reaches_the_server_and_no_record() {
         let done = om_loop_with_env(&peer, &out, &task, &flags, &[("OM_TEST_SECRET", value)]);
         let kept = dir.path().join(name);
         if out.exists() {
-            std::fs::rename(&out, &kept).unwrap();
+            move_record(&out, &kept);
         }
         (done, kept, peer)
     };
