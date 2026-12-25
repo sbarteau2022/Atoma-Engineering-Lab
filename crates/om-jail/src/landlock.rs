@@ -132,7 +132,7 @@
 //! no GPU unless the caller asks for one ([`Jail::with_gpu`]). Then the
 //! jail grants reading, writing and the driver's own calls (`ioctl`) on
 //! `/dev/nvidiactl`, `/dev/nvidia-uvm` and every `/dev/nvidia<number>`, and
-//! on nothing else: not `/dev/nvidia-uvm-tools` (the profiler's), not
+//! on no other device: not `/dev/nvidia-uvm-tools` (the profiler's), not
 //! `/dev/nvidia-modeset` (the display's), not `/dev/nvidia-caps` (slices of
 //! a GPU, MIG, which are therefore not offered). What that opens is the
 //! driver: a large body of kernel code a command can then call into, and
@@ -152,6 +152,22 @@
 //! and the one core dumps are sent to, both of which only root may open.
 //! With the network closed `connect(2)` fails with ENOENT, what a machine
 //! without the sharing daemon answers, so the socket reaches nobody.
+//!
+//! CUDA also names a thread of its own by writing `/proc/self/task/<id>/comm`
+//! and gives the same error when it may not (same machine and day). Landlock
+//! has no rule for "the processes of this jail", whose folders do not exist
+//! when the jail is made, so the grant is the contents of the files that
+//! stand under `/proc`, each still behind its own mode. For an ordinary user
+//! those are the files of the user's own processes. The kernel keeps a
+//! process outside the jail from being read or changed through them
+//! (`mem`, `environ` and the like ask what `ptrace` asks, which Landlock
+//! refuses); what is left is small: a command can make another process of
+//! the same user the first to be ended when memory runs out
+//! (`oom_score_adj`), or choose what its core dump holds. For root they
+//! are the machine's settings too, which go by mode and ask for no
+//! capability. So as root the option is refused unless the parts of
+//! [`SETTINGS`] that exist are mounted read-only, as container engines do.
+//! Even there root may write the driver's own `/proc/driver/nvidia/registry`.
 //!
 //! The names [`DEVICES_CLOSED_BUT_GPU`] and [`OTHER_SOCKETS_CLOSED_BUT_GPU`]
 //! or [`NETWORK_CLOSED_BUT_GPU`] stand in the place of the ones without, so
@@ -374,11 +390,12 @@ pub fn command(held: &Held, program: &OsStr) -> Command {
     command
 }
 
-/// The device files of the NVIDIA driver a CUDA program opens: the driver's
-/// control file, its shared memory manager and one file for each GPU.
-/// Refuses where one of the three is missing, naming it. The driver's helper
-/// that makes a missing file is setuid root, which does nothing in a jail,
-/// so the files have to stand before.
+/// What a CUDA program opens for writing: the driver's control file, its
+/// shared memory manager, one file for each GPU, and `/proc`
+/// ([`thread_names`]). Refuses where one of the three device files is
+/// missing, naming it. The driver's helper that makes a missing file is
+/// setuid root, which does nothing in a jail, so the files have to stand
+/// before.
 pub fn gpu_files() -> Result<Vec<PathBuf>, String> {
     let dir = Path::new(DEVICE_DIR);
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -403,7 +420,49 @@ pub fn gpu_files() -> Result<Vec<PathBuf>, String> {
     }
     gpus.sort();
     files.extend(gpus);
+    files.push(thread_names()?);
     Ok(files)
+}
+
+/// The parts of `/proc` that hold the machine's settings, which root may
+/// write by their mode alone: the ones Docker mounts read-only in a
+/// container by default.
+const SETTINGS: [&str; 5] = [
+    "/proc/sys",
+    "/proc/sysrq-trigger",
+    "/proc/irq",
+    "/proc/bus",
+    "/proc/fs",
+];
+
+/// `/proc`, for CUDA's thread names (module text). Refuses root where the
+/// machine's settings would be granted with it.
+fn thread_names() -> Result<PathBuf, String> {
+    if is_root() {
+        for part in SETTINGS.iter().filter(|p| Path::new(p).exists()) {
+            if !read_only_mount(part)? {
+                return Err(format!(
+                    "CUDA needs to write under /proc, and as root that would open the machine's \
+                     own settings: {part} is not mounted read-only. Run as an ordinary user, or \
+                     in a container"
+                ));
+            }
+        }
+    }
+    Ok(PathBuf::from("/proc"))
+}
+
+/// Whether what holds `path` is mounted read-only.
+fn read_only_mount(path: &str) -> Result<bool, String> {
+    let name = CString::new(path).map_err(|e| format!("{path}: {e}"))?;
+    // SAFETY: an all-zero `statvfs` is a valid value of a plain C struct.
+    let mut about: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `name` ends in a zero byte and `about` is the struct the call
+    // fills in; both live through it.
+    if unsafe { libc::statvfs(name.as_ptr(), &mut about) } != 0 {
+        return Err(format!("{path}: {}", std::io::Error::last_os_error()));
+    }
+    Ok(about.f_flag & libc::ST_RDONLY != 0)
 }
 
 /// Whether `name` is the file of one GPU: `nvidia` and a number.
@@ -1486,6 +1545,87 @@ mod tests {
     /// kernel: the jail is made with `/dev/null` in the place of a GPU's
     /// file, since no such machine is needed to show the sockets. `tests/gpu.rs`
     /// starts CUDA itself where there is one.
+    #[test]
+    fn a_jail_with_the_gpu_names_a_thread_and_keeps_other_processes() {
+        // As CUDA does it: the first thread writes the name of a second one,
+        // in a process the command's shell started.
+        const NAME: &str = r#"
+import os, sys, threading
+hold, told = threading.Event(), threading.Event()
+t = threading.Thread(target=lambda: (told.set(), hold.wait())); t.start(); told.wait()
+at = "/proc/self/task/%d/comm" % t.native_id
+try:
+    with open(at, "w") as f: f.write("named")
+except OSError as e:
+    print("refused", e.errno)
+print(open(at).read().strip() == "named")
+for name in ("mem", "environ"):
+    try:
+        open("/proc/%s/%s" % (sys.argv[1], name), "rb").close(); print(name, "opens")
+    except OSError as e:
+        print(name, "closed")
+hold.set()
+"#;
+        let work = std::env::temp_dir().join(format!("om-jail-names-{}", std::process::id()));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("name.py"), NAME).unwrap();
+        let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+        let line = format!("python3 name.py {}; exit $?", other.id());
+        let mut said = Vec::new();
+        let plain = Jail::new(Vec::new(), Vec::new(), Network::Closed).unwrap();
+        let mut with = plain.clone();
+        with.gpu = vec![PathBuf::from("/dev/null"), PathBuf::from("/proc")];
+        let runs = [
+            Command::new("/bin/bash"),
+            plain.ruleset(&work).unwrap().command("/bin/bash"),
+            with.ruleset(&work).unwrap().command("/bin/bash"),
+        ];
+        for mut command in runs {
+            let out = command
+                .args(["-c", &line])
+                .current_dir(&work)
+                .output()
+                .unwrap();
+            said.push(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+        other.kill().unwrap();
+        other.wait().unwrap();
+        std::fs::remove_dir_all(&work).unwrap();
+        // Without a jail `mem` is the machine's choice (the Yama module may
+        // keep it to a parent), `environ` is not.
+        let control = &said[0];
+        assert!(
+            control.starts_with("True\nmem ") && control.ends_with("\nenviron opens\n"),
+            "no jail: {control}"
+        );
+        assert_eq!(said[1], "refused 13\nFalse\nmem closed\nenviron closed\n");
+        assert_eq!(said[2], "True\nmem closed\nenviron closed\n");
+    }
+
+    /// Root is given `/proc` only where the machine's settings under it are
+    /// mounted read-only; which of the two this machine is, it says itself.
+    #[test]
+    fn root_gets_the_gpu_only_where_the_machines_settings_are_shut() {
+        let open: Vec<&str> = SETTINGS
+            .into_iter()
+            .filter(|p| Path::new(p).exists() && !read_only_mount(p).unwrap())
+            .collect();
+        let got = thread_names();
+        println!("root={} settings a write can reach: {open:?}", is_root());
+        match (is_root(), open.first()) {
+            (true, Some(first)) => {
+                let why = got.unwrap_err();
+                assert!(
+                    why.contains(&format!("{first} is not mounted read-only")),
+                    "{why}"
+                );
+            }
+            _ => assert_eq!(got.unwrap(), Path::new("/proc")),
+        }
+        assert!(read_only_mount("/proc/om-jail-no-such-file").is_err());
+        assert!(!read_only_mount(&std::env::temp_dir().to_string_lossy()).unwrap());
+    }
+
     #[test]
     fn a_jail_with_the_gpu_makes_cudas_socket_and_reaches_no_stream_service() {
         const ASK: &str = r#"

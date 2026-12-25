@@ -230,7 +230,8 @@ impl Jail {
     }
 
     /// This jail with the machine's NVIDIA GPUs: a command may start CUDA.
-    /// Refuses a machine that has none, and macOS, saying why.
+    /// Refuses a machine that has none, root where the machine's settings
+    /// under `/proc` would open with it, and macOS, saying why.
     pub fn with_gpu(mut self) -> Result<Jail, String> {
         self.gpu = os::gpu_files().map_err(|why| {
             refuse(
@@ -265,7 +266,8 @@ impl Jail {
         &self.write
     }
 
-    /// The GPU's device files a command may use; none unless
+    /// What a command may write for the GPU's sake: its device files, and
+    /// on Linux `/proc`, where CUDA names its threads. None unless
     /// [`Jail::with_gpu`] was asked for them.
     pub fn gpu(&self) -> &[PathBuf] {
         &self.gpu

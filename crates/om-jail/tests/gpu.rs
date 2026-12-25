@@ -107,7 +107,13 @@ fn a_command_starts_cuda_only_when_the_gpu_was_asked_for() {
         let (code, out, err) = run(Some(&plain(network)), &work, start);
         println!("{network:?} without the option: {code} {out} {err}");
         assert_ne!(code, 0, "{network:?}: CUDA started without the option");
-        let jail = plain(network).with_gpu().unwrap();
+        let jail = match plain(network).with_gpu() {
+            Err(why) if why.contains("is not mounted read-only") => {
+                eprintln!("NOT CHECKED (machine): root is refused the GPU here: {why}");
+                return;
+            }
+            jail => jail.unwrap(),
+        };
         println!("{network:?} grants {:?}", jail.gpu());
         assert_eq!(jail.closes()[0], DEVICES_CLOSED_BUT_GPU);
         let sockets = match network {
@@ -118,6 +124,10 @@ fn a_command_starts_cuda_only_when_the_gpu_was_asked_for() {
         let (code, out, err) = run(Some(&jail), &work, start);
         println!("{network:?} with the option: {code} {out} {err}");
         assert_eq!((code, &out), (0, &expected), "{network:?}: {err}");
+        // The machine's settings stay shut (opened, never written).
+        let setting = "/proc/sys/kernel/core_pattern";
+        let (code, _, err) = run(Some(&jail), &work, &format!("exec 3<> {setting}"));
+        assert_ne!(code, 0, "{setting}: {err}");
         // Nothing else of the driver's, and no other device.
         for device in ["/dev/nvidia-uvm-tools", "/dev/nvidia-modeset", "/dev/tty"] {
             if Path::new(device).exists() {

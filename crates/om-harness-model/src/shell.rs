@@ -144,7 +144,7 @@ impl JailChoice {
 
     /// For `run.txt`: [`JailChoice::shown`], then the names of what the jail
     /// of this choice closes on this machine, as om-jail gives them
-    /// (`closes=`), and the GPU's device files (`gpu=`). The names are the
+    /// (`closes=`), and what was granted for the GPU (`gpu=`). The names are the
     /// jail's own and not this option's words: a kernel that cannot scope
     /// signals and abstract sockets gives a shorter list, and the record of
     /// a run there says so.
