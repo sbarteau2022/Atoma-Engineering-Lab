@@ -265,8 +265,14 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                     verdict: LegVerdict::Fail,
                     first_fault: Some("records[0].edge_head".into()),
                 },
+                ReplayLeg {
+                    name: "dispatch".into(),
+                    verdict: LegVerdict::NotRun,
+                    first_fault: Some("not made again here".into()),
+                },
             ],
             verdict: LegVerdict::Fail,
+            edge_seq: 5,
         },
     ));
     out.push(case(

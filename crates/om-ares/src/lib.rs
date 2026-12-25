@@ -4,12 +4,13 @@
 //! JSON form written and read here through `om-json`, the TypeScript
 //! generated from them into `bindings/ares/view.ts` (G-BND-2) and the route
 //! table (EDGE-6); a run's events log (EDGE-3), with what fills it from a
-//! closed run's record and checks it against that record ([`record`]); and
+//! closed run's record and checks it against that record ([`record`]);
 //! the listener ([`serve`], EDGE-2), which shows the closed runs of one root
 //! ([`root`], [`acts`]) behind the gate the server stands behind, the crate
 //! `om-gate` (§8.4.55), with route classes of its own and no form without a
-//! gate. What is not: following a run while it runs, and the routes that act
-//! (start, seat, replay), which answer 501 with their hole.
+//! gate; and the replay of one of those runs ([`replay`], EDGE-5). What is not:
+//! following a run while it runs, and the routes that start one or sit on its
+//! seat, which answer 501 with their hole.
 //!
 //! Provenance: written in this repository (packet EDGE-6, 2026-12-24). No
 //! source file is carried.
@@ -17,6 +18,7 @@
 pub mod acts;
 pub mod events;
 pub mod record;
+pub mod replay;
 pub mod root;
 pub mod routes;
 pub mod serve;

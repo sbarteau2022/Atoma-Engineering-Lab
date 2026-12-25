@@ -743,6 +743,7 @@ fn the_app_edge_shows_the_run(out: &Path, clog: &CoordLog, act: Digest32) {
         }
     }
 
+    the_app_edge_replays_the_run(out, clog.head(), &[]);
     // The dispatch still verifies with the edge's folder in it.
     verify(out).unwrap();
     // The stored act changed, then the newest tap entry gone.
@@ -769,6 +770,78 @@ fn the_app_edge_shows_the_run(out: &Path, clog: &CoordLog, act: Digest32) {
     std::fs::remove_file(out.join("slices/packet-a/run/loop.head")).unwrap();
     assert!(check(out).is_err() && fill(out).is_err());
     assert_eq!(std::fs::read(out.join(EVENTS_LOG)).unwrap(), log);
+}
+
+/// Packet EDGE-5: the coordinated run in `out` replayed from its files by the
+/// app edge, whole and with a fault in each part, which only its own leg
+/// tells. `more` are the parts of this run the edge says it did not run,
+/// beside the dispatch.
+fn the_app_edge_replays_the_run(out: &Path, head: Digest32, more: &[&str]) {
+    use om_ares::acts::Added;
+    use om_ares::replay::{replay, verdict};
+    use om_ares::view::{Digest, LegVerdict, RunId};
+
+    om_ares::record::fill(out).unwrap();
+    let record = om_ares::record::read(out).unwrap();
+    let act = Added {
+        seq: 0,
+        principal: Digest([7; 32]),
+        name: "ann".into(),
+        run: RunId([1; 32]),
+        head: Digest(head.0),
+        plan: record.plan,
+        folder: "run".into(),
+    };
+    let root = out.with_extension("ares");
+    let run = root.join("runs/run");
+    std::fs::create_dir_all(root.join("runs")).unwrap();
+    std::fs::rename(out, &run).unwrap();
+    let ask = |failed: &str, words: &str| {
+        let legs = replay(&root, &act);
+        let mut want = vec!["record", "coord"];
+        want.extend(more);
+        want.extend(["loop:packet-a", "dispatch"]);
+        let names: Vec<_> = legs.iter().map(|l| &l.name[..]).collect();
+        assert_eq!(names, want);
+        for l in &legs {
+            let is = match &l.name[..] {
+                n if n == failed => LegVerdict::Fail,
+                n if n == "dispatch" || more.contains(&n) => LegVerdict::NotRun,
+                _ => LegVerdict::Pass,
+            };
+            assert_eq!(l.verdict, is, "{l:?}");
+            if l.name == failed {
+                assert!(l.first_fault.as_ref().unwrap().contains(words), "{l:?}");
+            }
+        }
+        let all = if failed.is_empty() {
+            LegVerdict::NotRun
+        } else {
+            LegVerdict::Fail
+        };
+        assert_eq!(verdict(&legs), all);
+    };
+    ask("", "");
+    // The policy the coordinator opened with, then the plan the agent ran.
+    for (file, leg, words) in [
+        (
+            format!("coord/store/{}", record.plan),
+            "coord",
+            "policy is not in",
+        ),
+        (
+            "slices/packet-a/run/plan.bin".to_string(),
+            "loop:packet-a",
+            "plan cannot be read",
+        ),
+    ] {
+        let good = std::fs::read(run.join(&file)).unwrap();
+        std::fs::remove_file(run.join(&file)).unwrap();
+        ask(leg, words);
+        std::fs::write(run.join(&file), good).unwrap();
+    }
+    ask("", "");
+    std::fs::rename(&run, out).unwrap();
 }
 
 /// Packet GOV-5: the same nudge under `governed on`. The coordinator shows
@@ -855,6 +928,8 @@ fn a_governed_coordinator_shows_its_nudge_to_the_regulator_first() {
         panic!("an edited regulator log verified")
     };
     assert!(e.contains("regulator log"), "{e}");
+    // The edge does not check that log, and says so and not that it passed.
+    the_app_edge_replays_the_run(&out, clog.head(), &["regulator"]);
 }
 
 /// A copy of a directory tree.

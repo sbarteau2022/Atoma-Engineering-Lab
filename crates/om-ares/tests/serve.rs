@@ -5,6 +5,7 @@
 //! Provenance: written in this repository (packet EDGE-2, 2026-12-25).
 #![cfg(unix)]
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
@@ -12,17 +13,20 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use om_ares::acts::Acts;
 use om_ares::events::verify;
 use om_ares::record::EVENTS_LOG;
 use om_ares::view::{
-    from_json, to_json, Digest, EdgeError, EdgeInfo, FactsSheet, LogName, ReceiptView, RunList,
-    RunState, RunStatus, View,
+    from_json, to_json, Digest, EdgeError, EdgeInfo, FactsSheet, LegVerdict, LogName, ReceiptView,
+    ReplayVerdict, RunList, RunState, RunStatus, View,
 };
 use om_ares::{RouteClass, ROUTES};
 use om_gate::{CredentialDigest, FILE_HEADER};
 
 const VIEWER: &str = "a-viewer-of-the-app-edge-0123456789abcd";
 const OPERATOR: &str = "an-operator-of-the-app-edge-0123456789ab";
+/// Another operator, who added none of the runs.
+const OTHER: &str = "another-operator-of-the-app-edge-0123456";
 const OWNER: &str = "an-owner-of-the-app-edge-0123456789abcde";
 /// Two runs answered by real models, one of which its server ended.
 const RUNS: [(&str, &str); 2] = [
@@ -41,6 +45,7 @@ impl Home {
         let mut text = format!("{FILE_HEADER}\n");
         for (role, name, token) in [
             ("operator", "ann", OPERATOR),
+            ("operator", "bob", OTHER),
             ("owner", "olga", OWNER),
             ("viewer", "vic", VIEWER),
         ] {
@@ -62,9 +67,14 @@ impl Home {
         let from = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(from);
-        std::fs::create_dir_all(self.run(folder)).unwrap();
-        for f in ["loop.log", "loop.head"] {
+        std::fs::create_dir_all(self.run(folder).join("store")).unwrap();
+        for f in ["loop.log", "loop.head", "plan.bin"] {
             std::fs::copy(from.join(f), self.run(folder).join(f)).unwrap();
+        }
+        for f in std::fs::read_dir(from.join("store")).unwrap() {
+            let f = f.unwrap();
+            let to = self.run(folder).join("store").join(f.file_name());
+            std::fs::copy(f.path(), to).unwrap();
         }
     }
 
@@ -276,9 +286,10 @@ fn every_role_on_every_route() {
     for (method, pattern, class) in ROUTES {
         let path = pattern.replace("{run}", &id).replace("{digest}", &entry);
         let line = format!("{} {path}", method.word().to_uppercase());
-        // What a role that may is answered: no facts file was given, and the
-        // routes that act are not built.
+        // What a role that may is answered: no facts file was given, and of
+        // the routes that act only the replay is built.
         let served = match (class, *pattern) {
+            (_, "/v1/runs/{run}/replay") => 200,
             (RouteClass::Act, _) => 501,
             (_, "/v1/facts") => 404,
             _ => 200,
@@ -334,6 +345,10 @@ fn every_role_on_every_route() {
     let auth = format!("host: {}\r\nauthorization: Bearer {OWNER}\r\n", s.at);
     let got = s.sent("POST /v1/runs", &format!("{auth}content-length: 5\r\n"));
     assert_eq!((got.status, got.field("connection")), (501, Some("close")));
+    let line = format!("POST /v1/runs/{id}/replay");
+    let got = s.sent(&line, &format!("{auth}content-length: 5\r\n"));
+    assert_eq!((got.status, got.field("connection")), (400, Some("close")));
+    assert_eq!(got.code(), "body");
     let other = s.ask(Some(OWNER), "DELETE /v1/runs", "");
     assert_eq!(
         (other.status, other.field("allow")),
@@ -659,15 +674,143 @@ fn a_run_is_added_once_by_a_name_that_may_and_not_under_a_running_edge() {
     std::fs::remove_file(home.0.join("auth.log")).unwrap();
     let s = home.serve(&[]);
     assert!(
-        s.said.contains("an entry that was not finished"),
+        s.said
+            .contains("an entry that was not finished; they were cut"),
         "{}",
         s.said
     );
     assert_eq!(ids(&s).len(), 1);
     s.stop();
-    let (code, said) = home.add("ann", RUNS[1].0);
-    assert!(code == Some(0) && said.contains("were cut"), "{said}");
+    assert_eq!(home.add("ann", RUNS[1].0).0, Some(0));
     assert_eq!(std::fs::read(&log).unwrap(), whole);
+}
+
+/// Every file under `dir` and what it holds.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut all = BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            all.extend(tree(&p));
+            all.insert(p, Vec::new());
+        } else {
+            let bytes = std::fs::read(&p).unwrap();
+            all.insert(p, bytes);
+        }
+    }
+    all
+}
+
+fn legs(v: &ReplayVerdict) -> Vec<(&str, LegVerdict)> {
+    v.legs.iter().map(|l| (&l.name[..], l.verdict)).collect()
+}
+
+/// A run replays to the log it left, for the one who added it and an owner,
+/// writes nothing to the run, and stands in `edge.log` with its answer.
+#[test]
+fn a_replay_is_for_its_own_operator_or_an_owner_and_is_written_down() {
+    let home = Home::full("replay");
+    let before = tree(&home.0.join("root/runs"));
+    let s = home.serve(&[]);
+    let ids = ids(&s);
+    let mut said = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        let line = format!("POST /v1/runs/{id}/replay");
+        let got = s.ask(Some(OTHER), &line, "");
+        assert_eq!((got.status, got.code()), (403, "not_your_run".into()));
+        assert_eq!(s.ask(Some(VIEWER), &line, "").status, 403);
+        for who in [OPERATOR, OWNER] {
+            let got = s.ask(Some(who), &line, "");
+            let v: ReplayVerdict = got.view();
+            assert_eq!(Digest(v.run.0).to_string(), *id);
+            let pass = LegVerdict::Pass;
+            assert_eq!(legs(&v), [("record", pass), ("loop", pass)], "{i}: {v:?}");
+            assert_eq!(v.verdict, pass);
+            assert_eq!(v.edge_seq, 2 + said.len() as u64);
+            said.push((v, got.body, who));
+        }
+    }
+    let nobody = format!("POST /v1/runs/{}/replay", "0".repeat(64));
+    assert_eq!(s.ask(Some(OWNER), &nobody, "").code(), "no_such_run");
+    let get = s.get(&format!("/v1/runs/{}/replay", ids[0]));
+    assert_eq!((get.status, get.field("allow")), (403, None));
+    s.stop();
+    assert_eq!(tree(&home.0.join("root/runs")), before);
+    // What was refused is in the gate's log or nowhere; what was done is here.
+    let acts = Acts::open(&home.0.join("root/edge.log")).unwrap();
+    assert_eq!(acts.replays().len(), said.len());
+    for (r, (v, body, who)) in acts.replays().iter().zip(&said) {
+        assert_eq!((r.seq, r.run, r.verdict), (v.edge_seq, v.run, v.verdict));
+        let name = if *who == OWNER { "olga" } else { "ann" };
+        assert_eq!(r.name, name);
+        let digest = CredentialDigest::of(who.as_bytes()).digest();
+        assert_eq!(r.principal.0, digest.0);
+        assert_eq!(r.answer.0, om_harness::sha256(body).0);
+    }
+    drop(acts);
+    // The entries are behind the runs' ones and the next run comes after them.
+    home.put("third", "evidence/harness/hw1/defaults-2b606f5");
+    let (code, said) = home.add("ann", "third");
+    assert!(code == Some(0) && said.contains("as entry 6 by"), "{said}");
+}
+
+/// What the record's own check does not look at is what a replay is for: the
+/// plan and the store. Each fault is told by its leg and mends nothing.
+#[test]
+fn a_replay_tells_a_changed_store_plan_or_record_by_its_leg() {
+    let home = Home::full("replay-bad");
+    let s = home.serve(&[]);
+    let id = &ids(&s)[0];
+    let dir = home.run(RUNS[0].0);
+    let ask = |want: &[(&str, LegVerdict)], words: &str| {
+        let got = s.ask(Some(OWNER), &format!("POST /v1/runs/{id}/replay"), "");
+        assert_eq!(got.status, 200);
+        let v: ReplayVerdict = got.view();
+        assert_eq!((&legs(&v)[..], v.verdict), (want, LegVerdict::Fail));
+        let fault = v.legs.last().unwrap().first_fault.clone().unwrap();
+        assert!(fault.contains(words), "{fault}");
+        assert!(!fault.contains(home.0.to_str().unwrap()), "{fault}");
+    };
+    let of_loop = [("record", LegVerdict::Pass), ("loop", LegVerdict::Fail)];
+    let mut stored: Vec<_> = tree(&dir.join("store")).into_iter().collect();
+    stored.sort_by_key(|(_, b)| b.len());
+    let (file, good) = stored.pop().unwrap();
+    let mut bad = good.clone();
+    bad[good.len() / 2] ^= 1;
+    std::fs::write(&file, &bad).unwrap();
+    ask(&of_loop, "do not hash to the digest");
+    std::fs::write(&file, &good).unwrap();
+    // Each gone in its turn: what the machine reads and what it would write.
+    stored.push((file, good));
+    for (file, good) in &stored {
+        std::fs::remove_file(file).unwrap();
+        ask(&of_loop, "not hold");
+        assert!(!file.exists(), "a replay mended the store");
+        std::fs::write(file, good).unwrap();
+    }
+    let store = dir.join("store");
+    std::fs::rename(&store, home.0.join("aside")).unwrap();
+    ask(&of_loop, "store is not there (ARES_ROOT/runs/");
+    assert!(!store.exists(), "a replay made a folder");
+    std::fs::rename(home.0.join("aside"), &store).unwrap();
+    let plan = std::fs::read(dir.join("plan.bin")).unwrap();
+    std::fs::copy(home.run(RUNS[1].0).join("plan.bin"), dir.join("plan.bin")).unwrap();
+    ask(&of_loop, "of another plan");
+    std::fs::remove_file(dir.join("plan.bin")).unwrap();
+    ask(&of_loop, "plan cannot be read");
+    std::fs::write(dir.join("plan.bin"), &plan).unwrap();
+    for file in ["loop.log", EVENTS_LOG] {
+        let good = std::fs::read(dir.join(file)).unwrap();
+        std::fs::write(dir.join(file), &good[..good.len() - 1]).unwrap();
+        ask(&[("record", LegVerdict::Fail)], "");
+        std::fs::write(dir.join(file), &good).unwrap();
+    }
+    let got = s.ask(Some(OWNER), &format!("POST /v1/runs/{id}/replay"), "");
+    let v: ReplayVerdict = got.view();
+    assert_eq!(
+        (v.verdict, v.edge_seq),
+        (LegVerdict::Pass, 8 + stored.len() as u64)
+    );
 }
 
 #[test]

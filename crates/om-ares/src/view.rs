@@ -1063,11 +1063,14 @@ record!(ReceiptView {
 pub enum LegVerdict {
     Pass,
     Fail,
+    /// Not checked here, so neither.
+    NotRun,
 }
-words!(LegVerdict { Pass => "pass", Fail => "fail" });
+words!(LegVerdict { Pass => "pass", Fail => "fail", NotRun => "not_run" });
 
 /// One leg of a replay (`replay_loop`, `dispatch verify`, `om-seal verify`)
-/// and the first fault it named.
+/// and the first fault it named, or
+/// why it was not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReplayLeg {
@@ -1081,15 +1084,24 @@ record!(ReplayLeg {
     first_fault
 });
 
-/// A closed run replayed from its files.
+/// A closed run replayed from its files. `verdict` is `fail` when a leg
+/// failed, else `not_run` when one was not run, else `pass`; `edge_seq` is the
+/// replay's entry in `edge.log`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReplayVerdict {
     pub run: RunId,
     pub legs: Vec<ReplayLeg>,
     pub verdict: LegVerdict,
+    #[cfg_attr(test, ts(type = "string"))]
+    pub edge_seq: u64,
 }
-record!(ReplayVerdict { run, legs, verdict });
+record!(ReplayVerdict {
+    run,
+    legs,
+    verdict,
+    edge_seq
+});
 
 /// The facts sheet (R-4): its digest, the commit it was generated from, and
 /// its text.

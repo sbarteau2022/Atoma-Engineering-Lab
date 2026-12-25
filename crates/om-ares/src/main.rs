@@ -9,7 +9,7 @@
 //!                            adds the closed run in ROOT/runs/FOLDER to ROOT/edge.log
 //! om-ares serve --listen ADDR --root ROOT --principals FILE --auth-log FILE
 //!               [--allow-host NAME]... [--facts FILE]
-//!                            shows the runs of ROOT until SIGTERM or ctrl-c
+//!                            shows the runs of ROOT, and replays them, until SIGTERM or ctrl-c
 //! ```
 //!
 //! `RUN` is an `om-loop` run folder or an `om-loop dispatch --coord` folder.
@@ -207,6 +207,9 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
         .build()
         .map_err(|e| format!("cannot start the runtime: {e}"))?;
     let ended = runtime.block_on(listen_until_told(listen, edge.clone()));
+    // A replay whose caller is gone does not hold up the end: it is not
+    // written down, and part of an entry is cut at the next opening.
+    runtime.shutdown_background();
     // Whatever ended it, the log gets its head.
     let (decisions, head) = edge.gate().finish().map_err(|e| e.to_string())?;
     ended?;

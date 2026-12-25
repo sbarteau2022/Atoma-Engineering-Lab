@@ -39,7 +39,7 @@ fn at(what: &str, detail: impl std::fmt::Display) -> String {
 }
 
 /// The folder of a run: a plain name, and a directory and no link there.
-fn folder(root: &Path, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn folder(root: &Path, name: &str) -> Result<PathBuf, String> {
     if !plain_folder(name) {
         return Err(at(
             "a run's folder is named by letters, digits, '.', '_' and '-', at most 128, not \
@@ -102,13 +102,13 @@ pub fn add(
     om_private::keep(root)?;
     om_private::keep(&root.join(RUNS))?;
     let dir = folder(root, name)?;
-    let acts = Acts::open(&root.join(EDGE_LOG))?;
+    let mut acts = Acts::open(&root.join(EDGE_LOG))?;
     let torn = acts.torn();
     let record = read(&dir)?;
     // Asked before the run's folder is written to.
     acts.is_new(name, &record.head)?;
     fill(&dir)?;
-    let act = acts.append(NewRun {
+    let act = acts.add(NewRun {
         principal: Digest(by.credential().digest().0),
         name: who.to_string(),
         head: record.head,
