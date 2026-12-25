@@ -17,10 +17,11 @@ name: gate
 # have issues with the implementations integrating". A newer push to a pull
 # request stops the run it replaces; other runs are never stopped.
 #
-# A suite runs once in a pull request's run (2026-12-25, ONE_MIND §3.3.1 Result
-# 13): the gate job runs it, and a job that builds the crate with a feature runs
-# the test files that can reach the feature's code. The full runs repeat every
-# suite in every job (`WHOLE` in those steps).
+# A pull request's run repeats of a suite only what a feature may reach
+# (2026-12-25, ONE_MIND §3.3.1 Result 13): the gate job runs the suite, and a job
+# that builds the crate with a feature runs the tests again that are not known to
+# stay clear of the feature's code. The full runs repeat every suite in every job
+# (`WHOLE` in those steps).
 #
 # What a run costs (2026-12-24, ONE_MIND §3.3.1 Result 11). Which jobs run is
 # decided in one place, JOBS in scripts/ci/scope.py; a job's `if` looks its own
@@ -464,13 +465,14 @@ jobs:
       # §3.3.1, Result 10). Debug assertions, overflow checks and the file and line of a panic
       # stay; a backtrace has names and no lines.
       CARGO_PROFILE_DEV_DEBUG: "0"
-      # om-harness-model always, om-memory when it is in scope, and always in one command: Cargo
-      # resolves features for the packages a command names, and om-memory alone resolves
-      # serde_json and four others differently, so in a command of its own it built Qdrant Edge
-      # a second time. om-harness-model alone resolves to the same set as the two together.
+      # om-harness-model always, om-memory when it is in scope or this job's text changed, and
+      # always in one command: Cargo resolves features for the packages a command names, and
+      # om-memory alone resolves serde_json and four others differently, so in a command of its own
+      # it built Qdrant Edge a second time. om-harness-model alone resolves to the same set as the
+      # two together.
       EDGE: >-
         -p om-harness-model --features om-harness-model/edge
-        ${{ contains(fromJSON(needs.scope.outputs.crates), 'om-memory') && '-p om-memory --features om-memory/edge' || '' }}
+        ${{ (contains(fromJSON(needs.scope.outputs.crates), 'om-memory') || contains(fromJSON(needs.scope.outputs.whole), 'memory')) && '-p om-memory --features om-memory/edge' || '' }}
     steps:
       # SHA-256 repository: see the first step of the job above.
       - name: Check out
@@ -733,8 +735,8 @@ jobs:
 
       # What reaches the C-family parser is `om-loop code`, or a run over a code graph, which states the digest that
       # `om-loop code digest` printed; so the files that ask for either are the ones run here: 6 of the suite's 270 tests
-      # reach the parser (Result 13, by making it panic). The gate job runs the suite whenever this step runs: om-code can
-      # be in scope alone, when a file changed that only its tests read, and then neither has a reason to.
+      # reach the parser (Result 13, by making it panic). The gate job runs the suite whenever this step runs shortened.
+      # om-code can be in scope alone, when a file changed that only its tests read, and then neither has a reason to.
       - name: Test om-harness-model with the c-family feature
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')
         env:

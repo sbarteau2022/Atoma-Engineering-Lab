@@ -28,8 +28,9 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
   together). h_parse is left out: it reads the repository's Rust files with the Rust parser and is the suite's slowest file.
   With MLX compiled in, the page pool and the snapshot store are other C++ code too, and no probe was put there. So a program
   without a hit is not shown to be the same without MLX, and only the seven of om-server that start no engine by their own
-  text are left out. Thirteen other files of om-server, om-core's programs and five of om-drive's (g3_status, journal_cost,
-  mlx_residency, r22_sched_concurrency_probe, seam) had no hit and still run: they take little time.
+  text are left out. Thirteen other files of om-server (acting, atom_store, conventions, dag_gate, engines, ids, memory,
+  mlx_server, origin, overlap, rows, stream_source, tool_parity), om-core's programs and five of om-drive's (g3_status,
+  journal_cost, mlx_residency, r22_sched_concurrency_probe, seam) had no hit and still run: they take little time.
 
   The filters: the harness's files that hold the text "--memory" (the option that gives a run a store) are exactly the three
   files above, and those that hold "digest" or "seams" (`om-loop code digest`, whose answer a run over
@@ -195,6 +196,12 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
       5 scoped on main                72    60  a run 14.4 12.0
       9 full of a pull request       741   722  a run 82.3 80.2
 
+  One of the four full runs on main (51677504639) was the run of a merge a pull request's run had tested: it started the scope
+  and gate jobs alone, 13 minutes. The other twelve full runs cost 1,019 minutes, 65 to 95 each.
+
+  The scope job is 68 of the 2,106 minutes, one a run, 3.2%. On GitHub's one-processor machine ($0.002 a minute in place of
+  $0.006) that would be 2.2% of the money, if it still ended within its minute.
+
   `suites` is a test run a second time in a feature job; `parity runner` its build when neither it nor a crate it is made from
   had changed; `system gate` its job for a change of om-harness-model or om-seal alone.
 
@@ -214,6 +221,10 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
      114   5.4%  pull requests, 21:09Z: main merged into ten open branches at once
       44   2.1%  main, ended by Results 11 and 12: no
 
+  The 114 minutes are the runs GitHub created at 21:09Z, after main had been merged into ten submit/* branches between 21:07:59
+  and 21:08:18. Two more such rounds started runs at 20:43Z (ten branches) and 23:50Z (eight); the replay finds nothing to
+  save there. No rule stops it.
+
   The 44 minutes on main that no rule has ended: main had moved between the pull request's run and the merge (two runs), or the
   merge brought the rule itself (51677504639).
 
@@ -224,15 +235,17 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
   Least is two set-ups fewer. Most is also the two shorter lints and the building of the two shorter test steps at no cost.
 
   The search for the crates that read a changed file: 150 paths of this repository took 20.9 s with a search each and 1.2 s
-  with one search for all, on the idle container. The review compared both on all 237 merges of main (7,876 paths): the same
-  crates every time, 2,082 s against 118 s on a loaded machine.
+  with one search for all, on the idle container. The review compared both on the 237 merges of main (7,876 paths): the
+  same crates on 230, and on the seven oldest, whose tree has no crate, both stop; 2,082 s against 118 s on a loaded machine.
 
 6. Breakages of the new checks
 
   Before the review ten were tried and all ten made scripts/ci/tests/test_scope.py fail, one of them only after its check looked
-  into folders. The review tried 33 others and 17 went unnoticed. The tests were widened from 65 to 73, and then these
-  41 were put in, each alone, in a copy of the tree (mutants.py). All make it fail. Two did not at first,
-  and a test was tightened for each: the search with the first two paths only, and the filter of c-family without "seams".
+  into folders. The review tried 33 others and 17 went unnoticed. The tests were widened from 65 to 73, and then the first
+  41 below were put in, each alone, in a copy of the tree (mutants.py). Two went unnoticed at first, and a test was tightened
+  for each: the search with the first two paths only, and the filter of c-family without "seams". The second look tried 22 and
+  10 went unnoticed. The tests are 77 now. The last 15 below are those 10 and five more; the 73 tests let 13 of them through,
+  all but the last two. All 56 make the tests fail as they stand.
 
     system without om-sched
     system without om-drive
@@ -275,6 +288,22 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
     om-server comes to use the seal
     a leg of a third crate
     threads on the gate job
+
+    EDGE without the feature
+    EDGE never names om-memory
+    EDGE names om-memory without its feature
+    EDGE without the job's own changed text
+    MIND without its features
+    system gate: first leg not a release build
+    system gate: first leg gone
+    system gate: the harness's legs as release builds
+    system gate: the seal leg run with --ignored
+    system gate: a leg names no test
+    a step on pull requests only
+    the harness's c-family lint without its feature
+    no nightly run in the workflow
+    the nightly run by scope
+    a job on pull requests only
 
 7. The scripts
 
@@ -768,6 +797,23 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
     ('a unit test beside the edge code',H+'src/memory.rs','',"\n#[cfg(all(test, feature = \"edge\"))]\nmod edge_tests {\n    #[test]\n    fn t() {}\n}\n"),
     ('om-server comes to use the seal','crates/om-server/Cargo.toml','[dependencies]\n','[dependencies]\nom-seal = { path = "../om-seal" }\n'),
     ('a leg of a third crate',T,'-p om-harness-model --test suite -- --exact \\\n    seal_e2e','-p om-seal --test suite -- --exact \\\n    seal_e2e'),
+    # Found by the second look, each unnoticed then.
+    ('EDGE without the feature',G,'-p om-harness-model --features om-harness-model/edge\n','-p om-harness-model\n'),
+    ('EDGE never names om-memory',G,"${{ (contains(fromJSON(needs.scope.outputs.crates), 'om-memory')","${{ (contains(fromJSON(needs.scope.outputs.crates), 'om-memry')"),
+    ('EDGE names om-memory without its feature',G,"'-p om-memory --features om-memory/edge'","'-p om-memory'"),
+    ('EDGE without whole',G,"(contains(fromJSON(needs.scope.outputs.crates), 'om-memory') || contains(fromJSON(needs.scope.outputs.whole), 'memory'))","contains(fromJSON(needs.scope.outputs.crates), 'om-memory')"),
+    ('MIND without its features',G,'MIND: -p om-mind -p om-harness-model --features om-mind/surreal,om-harness-model/mind','MIND: -p om-mind -p om-harness-model'),
+    ('system gate: first leg not for release',T,'cargo test --locked --release -p om-server --test relay_load -- --exact','cargo test --locked -p om-server --test relay_load -- --exact'),
+    ('system gate: first leg gone',T,'leg "1 recorded load (committed relay records)" \\\n    cargo test --locked --release -p om-server --test relay_load -- --exact \\\n    the_committed_sessions_are_served_with_their_replies_forced_and_replay --nocapture\n',''),
+    ('system gate: harness legs for release',T,'cargo test --locked -p om-harness-model','cargo test --locked --release -p om-harness-model'),
+    ('system gate: seal leg --ignored',T,'--test suite -- --exact \\\n    seal_e2e','--test suite -- --ignored --exact \\\n    seal_e2e'),
+    ('a step on pull requests only',G,'      - name: Test with the edge feature\n',"      - name: Test with the edge feature\n        if: github.event_name == 'pull_request'\n"),
+    ('harness c-family lint without its feature',G,'cargo clippy -p om-harness-model --features c-family','cargo clippy -p om-harness-model'),
+    # Added with their tests.
+    ('system gate: a leg names no test',T,'seal_e2e::a_sealed_run_joins','seal_e2e::a_sealed_run_joined'),
+    ('no nightly run',G,'  schedule:\n    - cron: "0 7 * * *" # 01:00 CST, 02:00 CDT\n',''),
+    ('the nightly run by scope',G,'            *) python3 -I -B scripts/ci/scope.py --full ;;',"            *) python3 -I -B scripts/ci/scope.py --base 'HEAD^1' ;;"),
+    ('a job on pull requests only',G,"    if: contains(fromJSON(needs.scope.outputs.jobs), 'system')","    if: contains(fromJSON(needs.scope.outputs.jobs), 'system') && github.event_name == 'pull_request'"),
     ]
     sel=sys.argv[1:]; Q=queue.Queue(); lock=threading.Lock()
     for m in M:

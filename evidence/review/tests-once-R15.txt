@@ -8,7 +8,7 @@ folder, asked to find what is wrong; then for each of them another agent, asked 
 Result: 22 findings, none refuted, none rated high. The verifiers rate five of them medium and 17 low; several say the same thing
 from two sides. What they held against the change: a test of a release build had gone from every scoped run but one kind, the
 new conditions were not held by a test, and numbers and sentences in the text were wrong. The author fixed them in the commit
-that brings this file; what a second look at that commit found stands at the end.
+that brought this file, d510426e; what a second look at that commit found, and what was done about it, stands at the end.
 Paths under a session's scratch folder are left as the reviewers wrote them.
 
 1. What the shortened feature jobs still catch
@@ -187,7 +187,8 @@ Paths under a session's scratch folder are left as the reviewers wrote them.
       few small programs run twice; in the author's log origin, ids, atom_store and stream_source each finish in 0.05 s
       or less. Rewording to "every other program that makes an engine" is enough.
     Done:
-      Sentence corrected in ONE_MIND; the evidence names the programs without a hit and says why they stay.
+      Sentence corrected in ONE_MIND; the evidence names the programs without a hit (all of them since the second look)
+      and says why they stay.
 
 2. The scope script, the workflow and their tests
 
@@ -580,8 +581,8 @@ Paths under a session's scratch folder are left as the reviewers wrote them.
       I lower the severity. This is a note about a rule that was left out, no code depends on it, and 5.5% is still a
       weak case for a second rule about what counts as tested. The numbers and the stated cause should be corrected.
     Done:
-      Split again with the finished data: 120 minutes ended, 44 on main not, 114 in the one hour, 76 of later pushes.
-      What is left, 120 of 2,106 (5.7%), is a row in the table of next cuts.
+      Split again with the finished data: 120 minutes ended, 44 on main not, 114 in the runs of 21:09Z, 76 of later
+      pushes. What is left, 120 of 2,106 (5.7%), is a row in the table of next cuts.
 
   Finding 15 (reviewer: medium, verifier: low)
     A decision recorded in Result 8 is reversed without a word, and the PORT-0 line describes the old MLX job
@@ -610,7 +611,8 @@ Paths under a session's scratch folder are left as the reviewers wrote them.
 
       I rate it low because only the document is affected and two short notes repair it.
     Done:
-      Result 8's line names Result 13, which answers its reason; the PORT-0 line describes the job as it is.
+      Result 8's line names Result 13, which answers its reason; the PORT-0 line describes the job (wrongly in two
+      places until the second look).
 
   Finding 16 (reviewer: medium, verifier: medium)
     Kill lines (2) and (3) cannot be decided by another reader, and line (2) rests on nightly runs that do not start
@@ -640,8 +642,8 @@ Paths under a session's scratch folder are left as the reviewers wrote them.
       nights exceed 2,000 minutes. The change moves more checking to the night, so this should be stated beside the
       parity paragraph.
     Done:
-      Both lines are written so that another reader can decide them, in one wording, and the text says what a full run
-      costs and that GitHub starts none while the minutes are used up.
+      Both lines are written so that another reader can decide them (the second look found that this one still could not
+      be), and the text says what a full run costs and that GitHub starts none while the minutes are used up.
 
   Finding 17 (reviewer: medium, verifier: low)
     "Estimated at 140 of the 1,729 minutes" has no derivation, and it fails the row's own kill line
@@ -740,7 +742,8 @@ Paths under a session's scratch folder are left as the reviewers wrote them.
       No check is lost. The standing rule at line 517 should be worded precisely, because later changes will be judged
       against it.
     Done:
-      Heading, rule 4 and the workflow's comment now speak of suites and of test files that can reach the feature.
+      Heading, rule 4 and the workflow's comment speak of the tests a feature may reach (since the second look: 'a suite
+      once' was still wrong for the MLX job).
 
   Finding 21 (reviewer: low, verifier: low)
     h_parse is called "most of the suite's time", but leaving it out saves about a third
@@ -789,4 +792,388 @@ Paths under a session's scratch folder are left as the reviewers wrote them.
       The effect is small: 35.1 to 5.1 s supports the same conclusion.
     Done:
       35.1 s; single readings are marked as such; both readings with two threads are given; the 150 paths are in the
-      evidence with the review's own comparison on 237 merges; the 141 pairs and the 140 minutes are gone.
+      evidence with the review's own comparison on the merges of main; the 141 pairs and the 140 minutes are gone.
+
+5. The second look
+
+  Commit d510426e, by two more agents with no part in the work, each with its own clone: one on the workflow, the script
+  and its tests, one on every number and sentence. No one was asked to refute these findings; the author read the place
+  each one names and found none wrong. They are answered in the commit after d510426e.
+
+  The workflow, the script and the tests
+
+  Checked:
+    My clone's origin/main was stale (c8267477), so I compared with c85986ac.
+
+    Held:
+    - System rule: old and new scope() on 5,292 tracked files, one at a time (Cargo.lock, root Cargo.toml, gate.yml,
+    scripts/ci and third_party left out). crates, touched, packages, native, mlx and whole are equal. The system job
+    goes only for the 75 files of om-harness-model and 5 of om-seal, as comment and ONE_MIND say. om-server is built
+    from neither.
+    - Real commits (geo patch, 9 lock entries, a binding, every scripts/ci file but scope.py, 5 job edits): old and new
+    differ only in `parity` (new) and, for the geo patch and 4 lock entries (tree-sitter, qdrant-edge, surrealdb-core,
+    tar), the system job.
+    - named() equals the old inline loop on all 58 manifests; workspace() is equal for all 36 crates. parity_crates()
+    also returns om-core, through a dev-dependency (already in the review).
+    - The c-family `if` is true when om-harness-model changed, in every full run, and when the job's text changed.
+    - The digest/seams filter picks code4_symbols, dispatch and symbol_pins_options. No other harness test file passes
+    `--code` or uses om_code. I did not repeat the panic probe.
+    - The narrowed steps, run with a stand-in cargo, name existing test targets.
+    - test_scope.py: 73 tests, OK.
+
+    22 breakages: 12 noticed, 10 not. Eight are in the findings; the others are the harness c-family clippy step without
+    its feature, and the seal leg run with --ignored. No Rust was built.
+
+  Second look, finding 1 (reviewer: medium)
+    The memory job's EDGE line can lose the feature or om-memory, in full runs too, and all 73 tests pass
+    Where:
+      .github/workflows/gate.yml:471-473 (EDGE); scripts/ci/tests/test_scope.py:800-820 (the tests pass their own EDGE)
+      and conditions()
+    Why:
+      EDGE decides which packages and features the memory job lints and tests in every run, WHOLE included. The tests
+      type in their own EDGE value, and conditions() reads single-line keys only, so the folded `EDGE: >-` is never
+      evaluated. test_a_feature_job_runs_the_files_of_the_harness_suite_that_reach_its_feature and
+      test_a_full_run_leaves_no_step_out_and_shortens_none therefore pass while the job builds without `edge`, or while
+      om-memory's edge suite runs in no run, the nightly included. That is the silent narrowing of the night that review
+      finding 8 was meant to close. The mind job's MIND line has the same gap. The committed lines are right today, and
+      EDGE is unchanged from main.
+    Evidence:
+      Each edit committed alone in a fresh clone, then `python3 -I -B scripts/ci/tests/test_scope.py`:
+      PASSES   EDGE without the feature: [] OK   (`-p om-harness-model --features om-harness-model/edge` -> `-p
+      om-harness-model`)
+      PASSES   EDGE never names om-memory, full run too: [] OK   (contains(..., 'om-memory') -> 'om-memry')
+      PASSES   EDGE names om-memory without its feature: [] OK
+      PASSES   MIND without its features: [] OK
+      None of the four is in section 6 of the evidence file.
+    Done:
+      A test works EDGE and MIND out from the workflow's text: for no crate, for om-memory, for this job's changed text
+      and for another job's. The tests of the narrowed steps take their list from there. Another check holds that every
+      lint and test command of the four feature jobs names its crates with the feature, which catches the lint step
+      without `c-family` too.
+
+  Second look, finding 2 (reviewer: low)
+    ONE_MIND says a job whose text is edited leaves nothing out; the memory job then leaves out om-memory's whole edge
+    suite
+    Where:
+      ONE_MIND.md:721 ("A full run leaves nothing out ..., and neither does the job whose text a change edits");
+      .github/workflows/gate.yml:473
+    Why:
+      EDGE adds om-memory only when it is in `crates`. It does not look at `whole`, as every other condition in the
+      feature jobs does. A pull request that edits the memory job alone, for example its om-memory lines, gets
+      WHOLE=true but an EDGE without om-memory. The suite behind `edge` then runs in no job of that run, and the edited
+      lines are not exercised. main behaved the same way, so this is a false statement and an old hole, not a new loss.
+    Evidence:
+      In a clone I renamed the memory job's clippy step, committed, and ran `python3 -I -B scripts/ci/scope.py --base
+      HEAD^1`:
+      scope: scoped (1 files; changed jobs: memory)
+        crates=["om-freeze"]
+        jobs=["gate", "memory"]
+        whole=["memory"]
+      The step's own script, run with a stand-in cargo, WHOLE=true and the EDGE that these outputs give, printed:
+      cargo test -p om-harness-model --features om-harness-model/edge
+      (In a full run it printed the same plus `-p om-memory --features om-memory/edge`.)
+    Done:
+      EDGE names om-memory also when the job's own text changed, so the statement is true now; the test above holds it.
+
+  Second look, finding 3 (reviewer: low)
+    Nothing holds that the system gate's first leg is a release build, or that it is there at all
+    Where:
+      scripts/ci/tests/test_scope.py, test_what_a_run_leaves_to_the_gate_job_the_gate_job_of_that_run_does (regex `cargo
+      test --locked (?:--release )?-p (\S+)`); scripts/ci/system_gate.sh:47-49
+    Why:
+      Commit d510426e brings the system job back for om-server, om-sched and om-drive because leg 1 is the one test of a
+      release build. The test reads only the package names in the script. Leg 1 can lose `--release`, or be deleted,
+      because the archived leg, which needs --archived, still names om-server. The other legs can also become release
+      builds, which the gate job would not repeat for an om-harness-model change. Each time the tests stay green and the
+      reason given in the comment and in ONE_MIND is gone.
+    Evidence:
+      Each edit committed alone in a fresh clone, then `python3 -I -B scripts/ci/tests/test_scope.py`:
+      PASSES   system gate leg 1 not a release build: [] OK
+      PASSES   system gate leg 1 gone from the script: [] OK
+      PASSES   harness legs of the system gate in release: [] OK
+      None of the three is in section 6 of the evidence file.
+    Done:
+      A test runs system_gate.sh with a cargo that writes its arguments down and holds each leg: crate, program,
+      `--release`, `--ignored`, and that the test it names is there (a name that no test has would pass with nothing
+      run).
+
+  Second look, finding 4 (reviewer: low)
+    "A full run leaves no step out" passes when a feature job's test step is limited to pull requests
+    Where:
+      scripts/ci/tests/test_scope.py, conditions() and test_a_full_run_leaves_no_step_out_and_shortens_none
+    Why:
+      conditions() lists only lines that contain `needs.scope.outputs.`. A step condition made of anything else is never
+      evaluated, so a step that the schedule and workflow_dispatch skip goes unnoticed by the test named for that.
+    Evidence:
+      I added `if: github.event_name == 'pull_request'` under `- name: Test with the edge feature`, committed, and ran
+      `python3 -I -B scripts/ci/tests/test_scope.py`:
+      PASSES   a step runs on pull requests only: [] OK
+      For contrast, `&& github.event_name != 'schedule'` appended to the c-family harness step's existing condition is
+      noticed (two tests error).
+    Done:
+      A test holds that a condition of a step or a job outside the scope job either reads what the scope job says, which
+      the other tests work out, or is one of three that are the same in every run. Another holds the nightly run itself:
+      that the workflow has it, and that it and a run by hand ask for everything.
+
+  Second look, finding 5 (reviewer: low)
+    For crates/om-bench/src/graph.rs the harness suite that main ran with c-family now runs in no job, and ONE_MIND's
+    list of what is given up does not say so
+    Where:
+      ONE_MIND.md:721; .github/workflows/gate.yml:734-739
+    Why:
+      ONE_MIND says that in a scoped run a test not known to reach a feature "runs in the gate job only, without the
+      feature". For this file the gate job does not have om-harness-model, and the new `if` skips the c-family step as
+      well. The whole suite, including the tests that do reach the parser, runs nowhere, where main ran all of it. Only
+      the comment in gate.yml mentions the case. It is the only tracked file in my sweep with this effect. The practical
+      risk is close to none, because om-code reads the file only as sample text.
+    Evidence:
+      In a clone, `echo '// x' >> crates/om-bench/src/graph.rs`, commit, then `python3 -I -B scripts/ci/scope.py --base
+      HEAD^1`:
+        crates=["om-bench", "om-code", "om-reuse"]
+        packages=-p om-bench -p om-code -p om-reuse
+        jobs=["gate", "code-c-family"]
+        whole=[]
+      main's scope.py gives the same crates and jobs, and main's c-family job ran `cargo test -p om-harness-model
+      --features c-family` with no condition. `grep -n 'graph.rs' ONE_MIND.md evidence/ci/tests-once-2026-12-25.txt`
+      finds no line; only evidence/review/tests-once-R15.txt names the file.
+    Done:
+      The paragraph names the file and what it no longer starts.
+
+  The numbers and the text
+
+  Checked:
+    Own clone at d510426e, since deleted; the author's repository is untouched. "main" was read as c85986ac, because the
+    clone's origin/main is an old commit.
+
+    What held:
+    - Replay: est4.py, onejob.py and save3.py rerun on copies print the evidence's numbers: 2,106 to 1,877;
+    1,002/72/1,032; 20.0 to 16.2; 27 runs, 10 to 20%; 354 = 120+114+76+44. The replay.py and onejob.py text matches the
+    files run.
+    - Timings: every number I matched to rounds.log, mlxlint.log, mlxtests.log, cpu.log and threads.log agrees, medians
+    included. 84 runs, 0 failed. MLX lint: 69 s median of 37 (41 to 103). The four full-cache logs give 36 to 59 s.
+    - Probe: 6 of 270, 3 of 271, 56 of 136, the thirteen, eight and five programs without a hit.
+    - test_scope.py: 73 tests, OK. 41 breakages listed; two survived at first.
+    - Review file: 22 findings, 5 medium. "Done" is true for 1-4, 6-14, 17-19, 21 and 22, by reading or rerun; I did not
+    rerun the mutants. Not fully true: 5, 15, 16, 20.
+    - SYS-6 line, line 664, the row, the README check.
+    - This pull request's own run is a full one.
+
+    Not checked: the edge, c-family and om-code step timings (no raw log among the files named), and the 20.9 s and 1.2
+    s.
+
+    Still open: the review file says a second look "stands at the end"; nothing stands there yet.
+
+  Second look, finding 6 (reviewer: medium)
+    Kill line (2) is tied to a run that normally runs no job, and its two wordings give different verdicts
+    Where:
+      ONE_MIND.md:723 (line 2); /tmp/claude-0/r13/body2.md, Kill lines (2); evidence/review/tests-once-R15.txt, Finding
+      16 'Done'
+    Why:
+      The line asks what 'the run of the merge which broke it' had left out. By Result 11, main's run of a merge that a
+      green pull request run tested starts no job. That run then has no job log to read, and what left the test out is
+      Result 11. ONE_MIND requires 'left out of the same job under this result', so read literally the line never fires
+      in the normal case. body2.md drops 'under this result', so read literally it fires on any such failure, even for a
+      test the pull request's own run had run. The run that is meant is the pull request's last run. This is the only
+      watch on what Result 13 gives up, and Finding 16's 'Done' says both lines can be decided by another reader 'in one
+      wording'.
+    Evidence:
+      One-line commit on crates/om-harness-model/src/main.rs on top of d510426e.
+      `scope.py --base HEAD^` -> jobs=["gate", "memory", "mind", "code-c-family"]
+      `scope.py --base HEAD^ --tested` (what gate.yml:102 runs on main after a green pull request run) -> 'tested
+      before, so only the jobs whose cache is to be made again', jobs=[]
+      ONE_MIND: 'that the run of the merge which broke it had left out of the same job under this result'. body2.md:
+      'had been left out of the same job by the run of the merge which broke it'.
+    Done:
+      The line names the last run of the pull request and the reason (the job was shortened), in the same words in
+      ONE_MIND and in the pull request.
+
+  Second look, finding 7 (reviewer: low)
+    Kill line (3) does not say what is run ten times, and body2.md drops the number of processors
+    Where:
+      ONE_MIND.md:723 (line 3); /tmp/claude-0/r13/body2.md, Kill lines (3)
+    Why:
+      'A test that fails ... is run ten times with four tests at a time' can be read as running that one test. Then the
+      thread count changes nothing and the line cannot fire. It has to say the test's whole program. ONE_MIND adds 'on
+      two processors' and body2.md does not. On a machine with more processors the comparison is a different one, so the
+      two texts can give different answers.
+    Evidence:
+      Read side by side. ONE_MIND: 'is run ten times with four tests at a time and ten times with two, on two
+      processors: one failure or more in the first ten and none in the second'. body2.md: 'is run ten times with four
+      tests at a time and ten times with two: one failure or more in the first ten and none in the second'.
+    Done:
+      The line says the test's whole program, on two processors, in both texts.
+
+  Second look, finding 8 (reviewer: low)
+    ONE_MIND says the first version left the release build out of every scoped run; it did not
+    Where:
+      ONE_MIND.md:727 ('had left the release build out of every scoped run')
+    Why:
+      The first version still ran the system gate, and with it the release leg, for a change of om-sched alone. The
+      three texts of this commit disagree: ONE_MIND says 'every scoped run', the review file says 'every scoped run but
+      one kind', and body2.md says 'most scoped runs'.
+    Evidence:
+      At 080004d8, one-line commit on crates/om-sched/src/lib.rs, `scope.py --base HEAD^` -> jobs=["gate", "system",
+      "mlx-cpu"], full=false. The same for om-server and om-drive -> ["gate", "mlx-cpu"]. Review file, line 11: 'a test
+      of a release build had gone from every scoped run but one kind'.
+    Done:
+      "Out of the scoped runs of a change of the server or the driver", in ONE_MIND and in the pull request.
+
+  Second look, finding 9 (reviewer: low)
+    The first version counted six full runs as scoped, not four
+    Where:
+      ONE_MIND.md:727; /tmp/claude-0/r13/body2.md, Review paragraph ('had counted four full runs as scoped')
+    Why:
+      Four were pull request runs and two more were runs of main. The review's Finding 13 says so: 'Pushes 51656468819
+      and 51664485614 are mislabelled in the same way'.
+    Evidence:
+      `git show 080004d8:evidence/ci/tests-once-2026-12-25.txt | grep -nE 'full on main|scoped on main|scoped of a
+      pull|full of a pull'` -> 54 scoped pull, 2 full on main, 7 scoped on main, 5 full pull. The same table now -> 50,
+      4, 5, 9. So 54+7 = 61 scoped became 50+5 = 55, which is six runs moved.
+    Done:
+      Six, in both texts.
+
+  Second look, finding 10 (reviewer: low)
+    'A suite runs once' is still not what a scoped run does for the MLX crates
+    Where:
+      ONE_MIND.md:517 (rule 4) and :715 (heading); gate.yml:20; adjustment-log row; body2.md ('With this change a scoped
+      run runs a suite once'); Finding 20 'Done'
+    Why:
+      Rule 4 now reads 'In one run a suite runs once, in the gate job'. The narrowed MLX step runs every test program of
+      om-core and om-drive and 21 of om-server's 28 again, after the gate job ran them. Only the seven programs and the
+      doc tests are left out. By the evidence 585 of 711 tests run a second time. None of om-core's eight programs hit
+      any probe. Finding 20 asked for precise wording here because later changes will be judged by this rule. Changing
+      'test' to 'suite' did not fix it.
+    Evidence:
+      Ran the step's own text from gate.yml with a stand-in cargo, WHOLE=false, PACKAGES='-p om-core -p om-drive -p
+      om-server': om-core 7 programs, 7 run again; om-drive 33, 33 run again; om-server 28, 21 run again, left out
+      [auth, limits, limits_attack, relay, streaming, text_routes, tls]. mlxtests.log: whole=true programs=75
+      passed=711; whole=false programs=65 passed=585.
+    Done:
+      The heading, rule 4, the workflow's comment, the adjustment row and the pull request's title and text speak of the
+      tests the feature may reach, and ONE_MIND gives the number the MLX job repeats, 585 of 711.
+
+  Second look, finding 11 (reviewer: low)
+    The PORT-0 CI line describes the MLX job wrongly in two places
+    Where:
+      ONE_MIND.md:5953; Finding 15 'Done' ('the PORT-0 line describes the job as it is'); also ONE_MIND.md:717 'seven
+      test programs of om-server start no engine'
+    Why:
+      (a) It says the job runs 'for a change of native/ or of one of the four mlx crates'. It also runs for a crate
+      directly under them, such as om-sched or om-intel. (b) It says the job tests om-server 'without the test programs
+      of om-server that start no engine'. Only seven of those are left out. Thirteen more hit no probe, and the review
+      showed that origin, ids, atom_store and stream_source do not even link the engine. They all still run in the job.
+      This is the claim Findings 5 and 18 had corrected elsewhere.
+    Evidence:
+      (a) One-line commits on d510426e, `scope.py --base HEAD^`: om-sched -> jobs=["gate", "system", "mlx-cpu"];
+      om-intel -> ["gate", "mlx-cpu"].
+      (b) probe.hits matched by build path with probe-mlx.txt: om-server has 20 programs with no hit: the seven plus
+      acting, atom_store, conventions, dag_gate, engines, ids, memory, mlx_server, origin, overlap, rows, stream_source,
+      tool_parity.
+    Done:
+      The PORT-0 line names the crates under the four and seven programs; the paragraph on what the second run was worth
+      counts the thirteen others.
+
+  Second look, finding 12 (reviewer: low)
+    The 114 minutes come from one minute, not 'one hour', and the cause is not shown to be gone
+    Where:
+      ONE_MIND.md:725 ('114 one hour in which main was merged into ten open branches at once') and :733 ('after the
+      causes that are gone were taken out')
+    Why:
+      The script picks the runs created at 21:09Z; the ten merge commits were made between 21:07:59 and 21:08:18. The
+      same mass merge happened three times in the seven paid hours, and nothing named in the text stops it. Yet the
+      first row of 'Next cuts' treats it as a cause that is gone. That choice decides whether 120 minutes (5.7%) or 234
+      (11%) are left.
+    Evidence:
+      save3.py: `t.startswith('12-24T21:09')`. Check of submit/* heads against main's tip at the time (`git merge-base
+      --is-ancestor`): T20:43 10 branches, main's tip merged into 10; T21:09 10 of 10; T23:50 8 of 8. The replay finds
+      savings only in the 21:09 batch.
+    Done:
+      The text gives the minute and says that the same was done three times and that nothing stops it; the row gives
+      both sums, 120 and 234.
+
+  Second look, finding 13 (reviewer: low)
+    One of the '13 runs of everything' ran two jobs
+    Where:
+      ONE_MIND.md:715 ('1,032 for 13 runs of everything'); evidence section 5, '4 full on main ... a run 72.8'
+    Why:
+      Run 51677504639 was main's run of a merge already tested. Its scope log said 'everything', but it started only the
+      scope and gate jobs, 13 minutes in all. Twelve runs of everything cost 1,019 minutes. The 72.8 minutes a run for
+      'full on main' is an average of 92, 91, 95 and this 13.
+    Evidence:
+      all2.json, for the ids in full.json: 51677504639 push, 2 jobs run [('scope', 1), ('fmt / clippy / test / freeze',
+      12)], every other job 'skipped'. The other twelve each have 9 billed jobs and 65 to 95 minutes.
+    Done:
+      Stated in ONE_MIND, and with the twelve others' minutes in the evidence.
+
+  Second look, finding 14 (reviewer: low)
+    'Stood here for a day' is false
+    Where:
+      ONE_MIND.md:736 ('A row for one job over the three features of om-harness-model stood here for a day and is
+      withdrawn')
+    Why:
+      The row was added and withdrawn inside this pull request, about an hour and a half apart. It was never in main's
+      table.
+    Evidence:
+      `git show <rev>:ONE_MIND.md | grep -nE '^\| (A job, or|Four test programs|One job)'`: 'One job builds ...' is
+      absent at c85986ac, present at 6860440a (committed 04:18:25Z) and 080004d8, absent at d510426e (05:48:11Z).
+    Done:
+      "In the first version of Result 13".
+
+  Second look, finding 15 (reviewer: low)
+    The pull request text names the wrong commit for the answers
+    Where:
+      /tmp/claude-0/r13/body2.md, Review ('All are answered in the second commit')
+    Why:
+      The pull request has three commits. The second, 080004d8, is the version that was reviewed. The answers and the
+      review file are in the third.
+    Evidence:
+      `git log --oneline c85986ac..d510426e` -> d510426e Answer the review of the one-suite-a-run change; 080004d8
+      Result 13: the same-inputs rule is left out, with its numbers; 6860440a Each test runs once in a pull request's
+      run. Review file, line 4: 'What was reviewed: commit 080004d8'.
+    Done:
+      The pull request text says "in the two later commits".
+
+  Second look, finding 16 (reviewer: low)
+    'Done' of Finding 5 says the evidence names the programs without a hit; thirteen are not named
+    Where:
+      evidence/review/tests-once-R15.txt, Finding 5 'Done' (Finding 18 points to it);
+      evidence/ci/tests-once-2026-12-25.txt:31
+    Why:
+      The evidence names om-drive's five and gives om-core's as a group. For om-server it gives only a count, and
+      om-server is the crate the finding was about.
+    Evidence:
+      Line 31: 'Thirteen other files of om-server, om-core's programs and five of om-drive's (g3_status, journal_cost,
+      ...'. `grep -n 'origin\|atom_store\|stream_source\|conventions'` on the evidence file finds only lines of the
+      quoted scripts.
+    Done:
+      The evidence names the thirteen.
+
+  Second look, finding 17 (reviewer: low)
+    Workflow comment: 'The gate job runs the suite whenever this step runs' is false when the c-family job's own text
+    changed
+    Where:
+      .github/workflows/gate.yml, comment above 'Test om-harness-model with the c-family feature'
+    Why:
+      The step also runs when only the job's text changed, and then the gate job does not test om-harness-model. No test
+      is lost, because WHOLE is true in that case. The sentence holds only for the shortened step.
+    Evidence:
+      Commit that adds one space to 'run: cargo clippy -p om-code --features c-family', `scope.py --base HEAD^` ->
+      packages=-p om-freeze, jobs=["gate", "code-c-family"], whole=["code-c-family"].
+    Done:
+      The sentence is about the shortened step now.
+
+  Second look, finding 18 (reviewer: low)
+    Two statements in Result 13 are not carried by the evidence
+    Where:
+      ONE_MIND.md:725 ('about 2% of the minutes' for the one-processor machine) and :719 ('the same crates on all 237
+      merges of main'); evidence section 5, last paragraph
+    Why:
+      The 2% has no source or calculation in the evidence. The scope job is 68 of 2,106 minutes, which is 3.2%. The
+      comparison gave crates for 230 merges. In the 7 oldest both scripts stop because the tree has no crate, as the
+      review file itself says. Finding 22 was about numbers of this kind.
+    Evidence:
+      `grep -n 'one-processor\|one processor\|slim' evidence/ci/tests-once-2026-12-25.txt ONE_MIND.md` -> only
+      ONE_MIND.md:725. Count of first-parent merges up to c85986ac: 237, of which 7 have no file under crates/. Review
+      file, section 2 (1): 'On 7 of these both versions stop, because the tree has no crates yet'.
+    Done:
+      The 2% is worked out in the evidence; 230 merges, and the seven are explained there.
