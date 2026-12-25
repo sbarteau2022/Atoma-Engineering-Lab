@@ -14,7 +14,7 @@ use crate::view::{Limits, Method, RouteRow};
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(rename_all = "snake_case"))]
 pub enum RouteClass {
-    /// No credential: liveness only.
+    /// No credential: liveness, and the page's own files.
     Public,
     /// Any principal (viewer, operator, owner).
     Read,
@@ -25,9 +25,11 @@ pub enum RouteClass {
 }
 
 /// Every route the edge serves: method, path pattern (`{run}` and `{digest}`
-/// are 64 lowercase hex digits), class.
+/// are 64 lowercase hex digits, `{file}` a name in the page's manifest), class.
 pub const ROUTES: &[(Method, &str, RouteClass)] = &[
     (Method::Get, "/healthz", RouteClass::Public),
+    (Method::Get, "/", RouteClass::Public),
+    (Method::Get, "/app/{file}", RouteClass::Public),
     (Method::Get, "/v1/edge", RouteClass::Read),
     (Method::Get, "/v1/runs", RouteClass::Read),
     (Method::Post, "/v1/runs", RouteClass::Act),

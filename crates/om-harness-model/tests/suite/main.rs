@@ -14,6 +14,8 @@
 mod common;
 mod context;
 
+mod app_edge;
+mod app_page;
 mod call_check;
 #[cfg(feature = "mind")]
 mod circuit;
@@ -47,9 +49,12 @@ mod recorded_runs;
 mod recorder;
 mod reference_model;
 mod relay_e2e;
+mod report;
 mod run_folder;
 mod seal_e2e;
 mod shell_jail;
+mod steps;
+mod streamed;
 mod symbol_pins_options;
 mod system_gate;
 mod text_yield;

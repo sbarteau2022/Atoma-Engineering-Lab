@@ -79,6 +79,22 @@ pub(crate) enum Executed {
     Failed { status: i32, text: String },
 }
 
+impl Executed {
+    /// Packet TAP. The engine's own clock readings of the step; none when it
+    /// refused the plan whole.
+    pub(crate) fn stamps(&self) -> Option<om_times::EngineStamps> {
+        match self {
+            Executed::Report { report, .. } => Some(om_times::EngineStamps {
+                submit: report.timeline.submit_ns,
+                start: report.timeline.start_ns,
+                exec_end: report.timeline.exec_end_ns,
+                done: report.timeline.done_ns,
+            }),
+            Executed::Failed { .. } => None,
+        }
+    }
+}
+
 /// Packet ASYNC-1. A plan handed to the engine and not yet finished.
 struct Submitted {
     plan: StepPlan,
@@ -740,6 +756,11 @@ impl Pipeline {
         }
         self.restore = Some(crate::restore::RestoreStore::open(dir)?);
         Ok(())
+    }
+
+    /// The digest of the identity the run is opened under.
+    pub(crate) fn identity_digest(&self) -> om_ir::digest::Digest32 {
+        self.rec.identity_digest()
     }
 
     /// Packet WAL-1. Starts writing the run into `dir` as it goes (see

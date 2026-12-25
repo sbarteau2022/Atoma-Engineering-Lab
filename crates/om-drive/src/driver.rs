@@ -173,6 +173,21 @@ pub struct Driver {
     journal_every: u32,
     /// Steps since the last checkpoint.
     since_checkpoint: u32,
+    /// Packet TAP. When each request was admitted and ended and each step
+    /// concluded, beside a journaled run's record; none without a journal.
+    times: Option<om_times::Writer>,
+}
+
+/// How many tokens a step gave each request, in the order it gave them.
+fn per_request(produced: &[(u64, u32)]) -> Vec<(u64, u32)> {
+    let mut out: Vec<(u64, u32)> = Vec::new();
+    for (ticket, _) in produced {
+        match out.iter_mut().find(|(t, _)| t == ticket) {
+            Some((_, n)) => *n += 1,
+            None => out.push((*ticket, 1)),
+        }
+    }
+    out
 }
 
 impl Driver {
@@ -244,6 +259,7 @@ impl Driver {
             flying: VecDeque::new(),
             journal_every: 0,
             since_checkpoint: 0,
+            times: None,
         })
     }
 
@@ -256,6 +272,10 @@ impl Driver {
     /// [`Driver::finish`] must then be given the same directory. Call it
     /// right after opening, before any request; `dir` must be absent or
     /// empty.
+    ///
+    /// Packet TAP. The directory also gets a `times.log` ([`om_times`]): no
+    /// part of the record, which is the same without it. If it can no longer
+    /// be written, the driver stops as for a journal that cannot.
     pub fn attach_journal(&mut self, dir: &Path, every: u32) -> Result<(), OmError> {
         if every == 0 {
             return Err(refuse(
@@ -264,9 +284,24 @@ impl Driver {
                 "every=0",
             ));
         }
+        let identity = self.pipe.identity_digest();
         self.pipe.attach_journal(dir, self.cfg.ms_per_tick)?;
+        self.times = Some(om_times::Writer::create(
+            dir,
+            om_times::Side::Server,
+            identity,
+        )?);
         self.journal_every = every;
         Ok(())
+    }
+
+    /// For a test: ends the times log, so the next reading cannot be written.
+    #[cfg(feature = "test-seam")]
+    pub fn break_times(&mut self) -> Result<(), OmError> {
+        match &mut self.times {
+            Some(t) => t.close().map(|_| ()),
+            None => Err(refuse("drive.times", "the run is not timed", "")),
+        }
     }
 
     /// Packet WAL-1. The directory the run is written into as it goes.
@@ -274,6 +309,14 @@ impl Driver {
         self.pipe
             .journal()
             .and_then(|j| j.lock().ok().map(|j| j.dir().to_path_buf()))
+    }
+
+    /// Packet TAP. Writes one reading, when the run is timed.
+    fn time(&mut self, what: &om_times::What) -> Result<(), OmError> {
+        match &mut self.times {
+            Some(t) => t.append(what).map(|_| ()),
+            None => Ok(()),
+        }
     }
 
     fn alive(&self) -> Result<(), DriveError> {
@@ -311,6 +354,16 @@ impl Driver {
                 }
             }
         }
+        // Unless the times log is what failed, or fails now: it says so.
+        if self.times.as_ref().is_some_and(|t| t.check().is_ok()) {
+            let live: Vec<u64> = self.live.iter().copied().collect();
+            for ticket in live {
+                if let Err(m) = self.time(&om_times::What::Ended { ticket }) {
+                    why = format!("{why}; and the times log: {m}");
+                    break;
+                }
+            }
+        }
         self.drain_stopped(&why);
         DriveError::Fault { why }
     }
@@ -338,6 +391,7 @@ impl Driver {
                     format!("request={}", c.id),
                 ));
             }
+            self.time(&om_times::What::Ended { ticket: c.id })?;
             self.stats.ended += 1;
             n += 1;
             self.ended.push_back(Ended {
@@ -391,7 +445,10 @@ impl Driver {
             Output::Queued => {
                 self.live.insert(id);
                 self.stats.submitted += 1;
-                Ok(())
+                match self.time(&om_times::What::Admitted { ticket: id }) {
+                    Ok(()) => Ok(()),
+                    Err(e) => Err(self.die(&e)),
+                }
             }
             Output::Refused(r) => {
                 self.stats.refused += 1;
@@ -530,10 +587,26 @@ impl Driver {
             Ok(x) => x,
             Err(e) => return Err(self.die(&e)),
         };
+        let stamps = self.times.is_some().then(|| executed.stamps());
         let ran = match self.pipe.conclude(&ran_plan, executed) {
             Ok(r) => r,
             Err(e) => return Err(self.die(&e)),
         };
+        if let Some(engine) = stamps {
+            let (status, tokens) = match &ran {
+                Ran::Result { produced, .. } => (0, per_request(produced)),
+                Ran::Failed { status } => (*status, Vec::new()),
+            };
+            let step = om_times::What::Step {
+                plan: plan_id,
+                status,
+                engine,
+                tokens,
+            };
+            if let Err(e) = self.time(&step) {
+                return Err(self.die(&e));
+            }
+        }
         self.stats.steps += 1;
         match ran {
             Ran::Result { result, produced } => {
@@ -810,6 +883,9 @@ impl Driver {
         }
         self.pipe.alive_for_finish()?;
         self.pipe.checkpoint(ms)?;
+        if let Some(t) = &mut self.times {
+            t.close()?;
+        }
         // Joins the writer: every checkpoint queued is on disk after this.
         let logs = self.pipe.into_logs()?;
         let manifest = manifest_of(&logs, ms);

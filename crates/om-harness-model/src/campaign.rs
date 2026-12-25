@@ -139,15 +139,6 @@ fn is_loopback(host: &str) -> bool {
             .is_ok_and(|a| a.is_loopback())
 }
 
-/// The `id` member of a response body, when it is a JSON object with a
-/// string `id`.
-fn response_id(body: &[u8]) -> Option<String> {
-    let node = om_json::parse(body).ok()?;
-    node.get("id")
-        .and_then(|m| m.value.as_str())
-        .map(str::to_string)
-}
-
 /// `YYYY-MM-DDTHH:MM:SS.mmmZ`, UTC; `None` before 1970.
 pub fn utc(at: SystemTime) -> Option<String> {
     let since = at.duration_since(UNIX_EPOCH).ok()?;
@@ -229,7 +220,7 @@ pub fn campaign_receipt(facts: &RunFacts<'_>) -> CampaignReceipt {
                 facts
                     .ok_bodies
                     .iter()
-                    .filter_map(|b| response_id(b))
+                    .filter_map(|b| crate::stream::response_id(b))
                     .collect(),
             ),
         },

@@ -16,6 +16,7 @@ om-sched = { path = "../om-sched" }
 om-drive = { path = "../om-drive" }
 om-server = { path = "../om-server" }
 om-harness = { path = "../om-harness" }
+om-times = { path = "../om-times" }
 sha2 = "0.10.9"
 # Packet SEAL, signatures: the algorithms of ONE_MIND.md §8.4.48.1 (ECDSA P-256
 # and P-384, Ed25519, ML-DSA-65, HMAC-SHA-256), at the version already in the

@@ -363,6 +363,12 @@ pub fn closes(jail: &Jail) -> Vec<&'static str> {
     names
 }
 
+/// A rule grants a directory with everything beneath it, and none takes a
+/// part back (docs.kernel.org/userspace-api/landlock.html, read 2026-12-25).
+pub fn keeps() -> Result<(), String> {
+    Err("Landlock grants a folder whole; grant the folders inside it one by one".to_string())
+}
+
 /// The jail of `jail` around `working_dir`. Every rule must be added; one
 /// that cannot be is an error naming its path. Refuses, as root, a working
 /// or temporary directory the command could not use: it holds no
