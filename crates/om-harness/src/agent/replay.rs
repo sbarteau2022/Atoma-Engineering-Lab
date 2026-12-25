@@ -42,8 +42,7 @@
 //!
 //! - Replay reproduces the decisions and the digests of what was recorded. It
 //!   does not run a tool or a model again, so it says nothing about whether a
-//!   live run would answer the same ([`crate::re_execute`] does that for
-//!   packets; nothing re-asks a model).
+//!   live run would answer the same.
 //! - It cannot continue a cut-off run live: a log with no `Close` is refused.
 //!   Resuming here means replaying a finished ledger, not extending one.
 //! - The text of a failed model call and of an executor failure are not in the

@@ -1133,14 +1133,6 @@ pub fn facts_from_folder(folder: &Path) -> Result<SitrepFacts, OmError> {
     facts(&log, &plan, &store)
 }
 
-/// The work graph of a run folder (packet CTX-2), read as
-/// [`facts_from_folder`] reads the facts. Writes nothing; no path enters
-/// the graph.
-pub fn graph_from_folder(folder: &Path) -> Result<graph::WorkGraph, OmError> {
-    let (log, plan, store) = open_folder(folder)?;
-    graph::build(&log, &plan, &store)
-}
-
 /// Derives the facts of `folder` again and compares them with `held`.
 pub fn verify_folder(held: &SitrepFacts, folder: &Path) -> Result<(), OmError> {
     let (log, plan, store) = open_folder(folder)?;
@@ -7362,19 +7354,9 @@ pub fn parse_cut(text: &[u8]) -> Result<CutRef, String> {
 
 /// The lines of section `name` whose indices in the facts are
 /// `first..=last`, uncut, in the order the report keeps them (packet
-/// CTX-1b: the recall a cut line names). Refuses a section the report does
-/// not have, or indices past its end.
-pub fn recall_section(
-    facts: &SitrepFacts,
-    name: &str,
-    first: usize,
-    last: usize,
-) -> Result<String, OmError> {
-    recall_section_with(facts, None, name, first, last)
-}
-
-/// [`recall_section`] of a report that holds a work graph section (packet
-/// CTX-2): `work_graph` names it.
+/// CTX-1b: the recall a cut line names). `graph` is the work graph section
+/// of a report that holds one (packet CTX-2). Refuses a section the report
+/// does not have, or indices past its end.
 pub fn recall_section_with(
     facts: &SitrepFacts,
     graph: Option<&GraphSection>,

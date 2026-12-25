@@ -32,9 +32,8 @@
 //! a `Close` is a run that was cut off; it is a log, not a refusal, and
 //! [`LoopLog::closed`] says it has no outcome.
 //!
-//! What this detects and what it does not is what `receipt.rs` says of the
-//! plan chain: an edit, a truncation or a reordering relative to a head the
-//! caller holds, and nothing more.
+//! What this detects: an edit, a truncation or a reordering relative to a
+//! head the caller holds, and nothing more. There is no secret key.
 
 use crate::digest::{frame_bytes, sha256};
 use crate::ir::harness_loop::{

@@ -33,7 +33,7 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 }
 
 /// Content-addressed storage for command output. Sealed: the guarantees the
-/// engine and replay state hold for the implementations in this crate, each
+/// loop and replay state hold for the implementations in this crate, each
 /// with its own tests.
 ///
 /// A type outside this crate cannot be a store, whatever its `put` and `get`

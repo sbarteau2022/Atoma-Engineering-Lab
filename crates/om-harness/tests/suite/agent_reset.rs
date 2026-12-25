@@ -12,7 +12,7 @@
 
 use super::agent_kit::*;
 use super::agent_policy::{attempt, with_attempts, with_memory, Notebook, Scripted};
-use om_harness::agent::sitrep::{facts, recall_section};
+use om_harness::agent::sitrep::{facts, recall_section_with};
 use om_harness::ir::harness_loop::{
     decode_span, CallRefusal, Disposition, EntryKind, LoopEntryBody, LoopOutcome, LoopPlan,
     LoopPlanParts, MemoryAnswer, Message, ModelRequest, NativeCall, NoticeRole, ParamDecl,
@@ -795,7 +795,8 @@ fn h_ctx_5_a_cut_section_is_recalled_exactly() {
     assert_eq!(held.encode(), get(&rig, &f));
     let (section, range) = cut.split_once(' ').unwrap().1.split_once('[').unwrap();
     let (a, b) = range.trim_end_matches(']').split_once("..=").unwrap();
-    let want = recall_section(&held, section, a.parse().unwrap(), b.parse().unwrap()).unwrap();
+    let want =
+        recall_section_with(&held, None, section, a.parse().unwrap(), b.parse().unwrap()).unwrap();
     assert_eq!(get(&rig, &text), want.as_bytes());
     assert_eq!(shown_in(&model, 3, "c1"), want, "uncut, as stored");
     assert!(want.lines().count() > 1);
