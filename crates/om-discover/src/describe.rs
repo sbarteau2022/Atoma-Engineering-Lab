@@ -339,7 +339,7 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
         },
         None => None,
     };
-    let rope_type = stated_type.map_or("default", |(_, t)| t);
+    let (type_key, rope_type) = stated_type.unwrap_or(("rope_type", "default"));
 
     let Some(theta) = theta else {
         // No one default exists: `RotaryEmbeddingConfigMixin.default_theta` is
@@ -431,11 +431,10 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
             }
         }
         other => {
-            let (key, _) = stated_type.unwrap_or(("rope_type", other));
             return Err(refuse(
-                &format!("{name}.{key}"),
+                &format!("{name}.{type_key}"),
                 "a rotary variant this build cannot represent",
-                format!("{key}={other:?}, known=default|mrope|proportional, layer={index}"),
+                format!("{type_key}={other:?}, known=default|mrope|proportional, layer={index}"),
             ));
         }
     };
@@ -773,7 +772,7 @@ struct AttentionGeometry {
 // Attention geometry.
 fn attention_geometry(
     c: &Cfg,
-    convention: Option<&DescriptionFamily>,
+    family: Option<&DescriptionFamily>,
     has_attention: bool,
     hidden_size: u32,
 ) -> Result<AttentionGeometry, OmError> {
@@ -801,21 +800,21 @@ fn attention_geometry(
     };
     let global_head_dim = c.u32_opt("global_head_dim")?;
     let window = c.u32_opt("sliding_window")?.unwrap_or(0);
-    let (q_scale, q_scale_origin) = match convention.and_then(|f| f.q_scale_field) {
+    let (q_scale, q_scale_origin) = match family.and_then(|f| f.q_scale_field) {
         Some((field, default)) => match c.f64_opt(field)? {
+            // A JSON number is never infinite: `parse` refuses 1e999.
+            Some(stated) if stated <= 0.0 => {
+                return Err(refuse(
+                    field,
+                    "the query scale must be finite and above zero",
+                    format!("{field}={stated}"),
+                ))
+            }
             Some(stated) => (stated, Some((field, Origin::Stated))),
             None => (default, Some((field, Origin::ReferenceDefault))),
         },
         None => (1.0, None),
     };
-    if !(q_scale.is_finite() && q_scale > 0.0) {
-        let field = q_scale_origin.map_or("attention scale", |(f, _)| f);
-        return Err(refuse(
-            field,
-            "the query scale must be finite and above zero",
-            format!("{field}={q_scale}"),
-        ));
-    }
     Ok(AttentionGeometry {
         q_heads,
         stated_kv_heads,
@@ -890,7 +889,7 @@ fn build_layers(
     blocks: &[Block],
     n: usize,
     geom: &AttentionGeometry,
-    convention: Option<&DescriptionFamily>,
+    family: Option<&DescriptionFamily>,
     attention_nope: bool,
     marks: &Markers,
     first_shared: usize,
@@ -951,7 +950,7 @@ fn build_layers(
                         ),
                     ));
                 }
-                let scale = match convention.and_then(|f| f.attn_scale) {
+                let scale = match family.and_then(|f| f.attn_scale) {
                     Some(fixed) => fixed,
                     None => (geom.q_scale / f64::from(layer_dim).sqrt()) as f32,
                 };
@@ -1113,17 +1112,16 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
             "looked_in=text_config,root",
         ));
     };
-    let (family, is_listed) = description_family(model_type, root_type);
+    let family = description_family(model_type, root_type);
     let family_note = FamilyNote {
         model_type: named_type.to_string(),
-        status: if is_listed {
+        status: if family.is_some() {
             FamilyStatus::Listed
         } else {
             FamilyStatus::Unlisted
         },
         read_from: family.map(|f| f.read_from),
     };
-    let convention: Option<&DescriptionFamily> = family.filter(|f| !f.adds_nothing());
 
     let n_layers = c.u32_req("num_hidden_layers")?;
     if n_layers == 0 || n_layers > MAX_LAYERS {
@@ -1146,12 +1144,12 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
     let blocks = pattern(&c, n)?;
     let has_attention = blocks.iter().any(|b| b.is_attention());
 
-    let geom = attention_geometry(&c, convention, has_attention, hidden_size)?;
+    let geom = attention_geometry(&c, family, has_attention, hidden_size)?;
     let (n_experts, mlp_only, hybrid) =
         feed_forward_setup(&c, n, model_type, root_type, named_type)?;
     let first_shared = first_shared_layer(&c, n)?;
 
-    let attention_nope = convention.is_some_and(|f| f.attention_nope);
+    let attention_nope = family.is_some_and(|f| f.attention_nope);
     let marks = if has_attention && !attention_nope {
         markers(&c, n)?
     } else {
@@ -1163,7 +1161,7 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
         &blocks,
         n,
         &geom,
-        convention,
+        family,
         attention_nope,
         &marks,
         first_shared,
@@ -1176,7 +1174,7 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
 
     let mut conventions = Vec::new();
     if has_attention {
-        if let Some(f) = convention {
+        if let Some(f) = family {
             if f.attn_scale.is_some() {
                 conventions.push(Convention::UnitAttentionScale);
             }

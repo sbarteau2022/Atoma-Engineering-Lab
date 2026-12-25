@@ -31,12 +31,6 @@ pub(crate) struct DescriptionFamily {
     pub read_from: &'static str,
 }
 
-impl DescriptionFamily {
-    pub const fn adds_nothing(&self) -> bool {
-        self.attn_scale.is_none() && !self.attention_nope && self.q_scale_field.is_none()
-    }
-}
-
 pub(crate) const DESCRIPTION_FAMILIES: &[DescriptionFamily] = &[
     DescriptionFamily {
         model_types: &["gemma4", "gemma4_text"],
@@ -79,22 +73,13 @@ fn listed(model_type: &str) -> Option<&'static DescriptionFamily> {
         .find(|f| f.model_types.contains(&model_type))
 }
 
-/// The entry that applies to a configuration, and whether either of its
-/// model types is in the table at all. The text configuration's type is
-/// tried first; the root's is used when the first adds nothing, as in the
-/// source.
+/// The entry that applies to a configuration: the text configuration's type
+/// is tried first, then the root's.
 pub(crate) fn description_family(
     text_type: Option<&str>,
     root_type: Option<&str>,
-) -> (Option<&'static DescriptionFamily>, bool) {
-    let first = text_type.and_then(listed);
-    let second = root_type.and_then(listed);
-    let is_listed = first.is_some() || second.is_some();
-    let applies = match first {
-        Some(f) if !f.adds_nothing() => Some(f),
-        _ => second.or(first),
-    };
-    (applies, is_listed)
+) -> Option<&'static DescriptionFamily> {
+    text_type.and_then(listed).or(root_type.and_then(listed))
 }
 
 /// Model types whose tensors follow the mlx-lm `qwen3_next` / `qwen3_5`
@@ -702,16 +687,16 @@ mod tests {
     }
 
     #[test]
-    fn the_text_type_is_tried_first_and_the_root_type_when_it_adds_nothing() {
-        let (f, is_listed) = description_family(Some("gemma4_text"), Some("gemma4"));
-        assert_eq!(f.unwrap().attn_scale, Some(1.0));
-        assert!(is_listed);
-        // A listed text type that adds nothing gives way to a root type that adds something.
-        let (f, _) = description_family(Some("qwen3_5_text"), Some("muse_glimmer"));
-        assert!(f.unwrap().q_scale_field.is_some());
-        let (f, is_listed) = description_family(Some("qwen3_5_moe_text"), Some("qwen3_5_moe"));
-        assert!(f.unwrap().adds_nothing() && is_listed);
-        let (f, is_listed) = description_family(Some("llama"), None);
-        assert!(f.is_none() && !is_listed);
+    fn the_text_type_is_tried_first_and_then_the_root_type() {
+        let types = |text, root| description_family(text, root).map(|f| f.model_types);
+        assert_eq!(
+            types(Some("nemotron_h"), Some("gemma4")),
+            Some(&["nemotron_h"][..])
+        );
+        assert_eq!(
+            types(Some("llama"), Some("gemma4")),
+            Some(&["gemma4", "gemma4_text"][..])
+        );
+        assert_eq!(types(Some("llama"), None), None);
     }
 }
