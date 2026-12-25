@@ -4,12 +4,17 @@
 //! A recurrent checkpoint the scheduler evicts from the snapshot pool is
 //! written here as a page file, `<dir>/<block hash hex>.snap`, holding the
 //! pool's own bytes of the slot; a later prefix hit on that block reads it
-//! back into a fresh slot instead of computing the prefix again. The files
-//! are the authority. A SQLite file beside them, `<dir>/index.sqlite`, holds
-//! only the index: the block hash, the SHA-256 of the bytes, the path, the
-//! size, when the file was written and when it was last restored, and how
-//! often. It is rebuilt from the files when it is opened, and a row whose
-//! file is gone or whose bytes disagree with it is dropped there.
+//! back into a fresh slot instead of computing the prefix again. A SQLite
+//! file beside them, `<dir>/index.sqlite`, holds only the index: the block
+//! hash, the SHA-256 of the bytes, the path, the size, when the file was
+//! written and when it was last restored, and how often.
+//!
+//! Packet MEM-1 (ONE_MIND.md §3.5.6): the folder belongs to one run. The
+//! scheduler's lists of what is on disk start empty, so a file an earlier
+//! run left is never asked for again, and it names no model or math it could
+//! be checked against. Opening the store therefore takes the folder's lock,
+//! so no two runs share it, and removes the earlier run's files. Everything
+//! removed can be computed again from tokens.
 //!
 //! Revision 3 (page runs, 2026-12-22): a restore point is the checkpoint at
 //! a block's end AND the K/V pages of its chain. The M1 dry run at 6cd7de00
@@ -35,6 +40,7 @@ use om_ir::OmError;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::fs::TryLockError;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -77,6 +83,8 @@ impl Kind {
 /// index.
 pub struct RestoreStore {
     dir: PathBuf,
+    /// Held from open to drop: the folder has one run at a time.
+    _lock: Locked,
     db: Connection,
     /// Kind and block hash to the SHA-256 of the bytes written for it.
     digests: BTreeMap<(Kind, [u8; 32]), [u8; 32]>,
@@ -111,8 +119,65 @@ pub struct RestoreStats {
     pub spilled_page_bytes: u64,
     pub restored_pages: u64,
     pub restored_page_bytes: u64,
-    /// Index rows dropped at open because their file was gone or disagreed.
-    pub dropped_rows: u64,
+    /// Files an earlier run left in the folder, removed at open, and their
+    /// bytes.
+    pub cleared: u64,
+    pub cleared_bytes: u64,
+}
+
+/// The folder's lock file. Dropping it unlocks first: a lock belongs to the
+/// open file, not to this handle, so closing alone leaves it held for as
+/// long as a child process started meanwhile has a copy.
+struct Locked(std::fs::File);
+
+impl Locked {
+    fn take(dir: &Path) -> Result<Locked, OmError> {
+        let path = dir.join("lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| {
+                refuse(
+                    SITE,
+                    "cannot open the lock of the restore directory",
+                    format!("{}: {e}", path.display()),
+                )
+            })?;
+        match file.try_lock() {
+            Ok(()) => Ok(Locked(file)),
+            Err(TryLockError::WouldBlock) => Err(refuse(
+                SITE,
+                "the restore directory is in use by another run",
+                dir.display(),
+            )),
+            Err(TryLockError::Error(e)) => Err(refuse(
+                SITE,
+                "cannot lock the restore directory",
+                format!("{}: {e}", path.display()),
+            )),
+        }
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Whether `name` is a file this store writes: a block hash in lower-case
+/// hex and one of its endings, or the temporary name of a write that a crash
+/// cut short.
+fn is_ours(name: &str) -> bool {
+    let name = name.strip_suffix(".tmp").unwrap_or(name);
+    Kind::ALL.iter().any(|k| {
+        name.strip_suffix(k.ext())
+            .and_then(|n| n.strip_suffix('.'))
+            .and_then(unhex::<32>)
+            .is_some()
+    })
 }
 
 fn now_ms() -> i64 {
@@ -125,10 +190,33 @@ fn sql(e: rusqlite::Error, what: &str) -> OmError {
     refuse(SITE, what, e)
 }
 
+/// Removes the files an earlier run's store left in `dir`: how many, and
+/// their bytes.
+fn clear(dir: &Path) -> Result<(u64, u64), OmError> {
+    let bad = |what: &str, at: &Path, e: std::io::Error| {
+        refuse(SITE, what, format!("{}: {e}", at.display()))
+    };
+    let list = |e| bad("cannot list the restore directory", dir, e);
+    let (mut files, mut bytes) = (0, 0);
+    for entry in std::fs::read_dir(dir).map_err(list)? {
+        let entry = entry.map_err(list)?;
+        if !entry.file_name().to_str().is_some_and(is_ours) {
+            continue;
+        }
+        let path = entry.path();
+        let gone = |e| bad("cannot remove an earlier run's restore point", &path, e);
+        let len = entry.metadata().map_err(gone)?.len();
+        std::fs::remove_file(&path).map_err(gone)?;
+        files += 1;
+        bytes += len;
+    }
+    Ok((files, bytes))
+}
+
 impl RestoreStore {
-    /// Opens (creating it) the store in `dir`. Every `*.snap` file there is
-    /// read and digested; the index keeps one row per file, and a row with
-    /// no file, or whose digest the file's bytes do not have, is dropped.
+    /// Opens (creating it) the store in `dir`, empty. Refused by name while
+    /// another run holds the folder. The files an earlier run's store left
+    /// are removed and counted; every other file there is left alone.
     pub fn open(dir: &Path) -> Result<RestoreStore, OmError> {
         std::fs::create_dir_all(dir).map_err(|e| {
             refuse(
@@ -137,11 +225,13 @@ impl RestoreStore {
                 format!("{}: {e}", dir.display()),
             )
         })?;
+        let lock = Locked::take(dir)?;
+        let (cleared, cleared_bytes) = clear(dir)?;
         let db = Connection::open(dir.join("index.sqlite"))
             .map_err(|e| sql(e, "cannot open the restore index"))?;
         for kind in Kind::ALL {
             db.execute_batch(&format!(
-                "CREATE TABLE IF NOT EXISTS {} (
+                "CREATE TABLE IF NOT EXISTS {0} (
                      block_hash TEXT PRIMARY KEY,
                      sha256 TEXT NOT NULL,
                      path TEXT NOT NULL,
@@ -149,22 +239,24 @@ impl RestoreStore {
                      written_ms INTEGER NOT NULL,
                      restored_ms INTEGER,
                      restores INTEGER NOT NULL DEFAULT 0
-                 );",
+                 );
+                 DELETE FROM {0};",
                 kind.table()
             ))
             .map_err(|e| sql(e, "cannot create the restore index"))?;
         }
-        let mut store = RestoreStore {
+        Ok(RestoreStore {
             dir: dir.to_path_buf(),
+            _lock: lock,
             db,
             digests: BTreeMap::new(),
-            stats: RestoreStats::default(),
+            stats: RestoreStats {
+                cleared,
+                cleared_bytes,
+                ..RestoreStats::default()
+            },
             times: Vec::new(),
-        };
-        for kind in Kind::ALL {
-            store.rebuild(kind)?;
-        }
-        Ok(store)
+        })
     }
 
     /// The directory the page files are in.
@@ -174,89 +266,6 @@ impl RestoreStore {
 
     fn path_of(&self, kind: Kind, hash: &[u8; 32]) -> PathBuf {
         self.dir.join(format!("{}.{}", hex(hash), kind.ext()))
-    }
-
-    /// The index of one kind from its files: the files decide, the rows
-    /// follow.
-    fn rebuild(&mut self, kind: Kind) -> Result<(), OmError> {
-        let rows: Vec<(String, String)> = {
-            let mut q = self
-                .db
-                .prepare(&format!("SELECT block_hash, sha256 FROM {}", kind.table()))
-                .map_err(|e| sql(e, "cannot read the restore index"))?;
-            let it = q
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map_err(|e| sql(e, "cannot read the restore index"))?;
-            it.collect::<Result<_, _>>()
-                .map_err(|e| sql(e, "cannot read the restore index"))?
-        };
-        let mut indexed = BTreeMap::new();
-        for (h, d) in rows {
-            indexed.insert(h, d);
-        }
-        let entries = std::fs::read_dir(&self.dir).map_err(|e| {
-            refuse(
-                SITE,
-                "cannot list the restore directory",
-                format!("{}: {e}", self.dir.display()),
-            )
-        })?;
-        for entry in entries {
-            let path = entry
-                .map_err(|e| refuse(SITE, "cannot list the restore directory", e))?
-                .path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let Some(hash) = name
-                .strip_suffix(kind.ext())
-                .and_then(|n| n.strip_suffix('.'))
-                .and_then(unhex)
-            else {
-                continue;
-            };
-            let bytes = std::fs::read(&path).map_err(|e| {
-                refuse(
-                    SITE,
-                    "cannot read a restore point",
-                    format!("{}: {e}", path.display()),
-                )
-            })?;
-            let digest: [u8; 32] = Sha256::digest(&bytes).into();
-            let key = hex(&hash);
-            if indexed.remove(&key).is_some_and(|d| d != hex(&digest)) {
-                // The file and its row disagree: the file decides.
-                self.stats.dropped_rows += 1;
-            }
-            self.db
-                .execute(
-                    &format!(
-                        "INSERT INTO {} (block_hash, sha256, path, bytes, written_ms)
-                         VALUES (?1, ?2, ?3, ?4, ?5)
-                         ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4",
-                        kind.table()
-                    ),
-                    params![
-                        key,
-                        hex(&digest),
-                        path.display().to_string(),
-                        bytes.len() as i64,
-                        now_ms()
-                    ],
-                )
-                .map_err(|e| sql(e, "cannot write the restore index"))?;
-            self.digests.insert((kind, hash), digest);
-        }
-        for gone in indexed.keys() {
-            self.db
-                .execute(
-                    &format!("DELETE FROM {} WHERE block_hash = ?1", kind.table()),
-                    params![gone],
-                )
-                .map_err(|e| sql(e, "cannot write the restore index"))?;
-            self.stats.dropped_rows += 1;
-        }
-        Ok(())
     }
 
     /// Writes the bytes of block `hash`'s checkpoint and indexes them. The
@@ -506,44 +515,69 @@ mod tests {
         }
         assert!(dir.join(format!("{}.page", hex(&[4; 32]))).exists());
         assert!(dir.join(format!("{}.snap", hex(&[4; 32]))).exists());
-        // Reopened: both kinds are rebuilt from their own files.
-        let mut s = RestoreStore::open(&dir).unwrap();
-        assert_eq!(s.stats.dropped_rows, 0);
-        assert_eq!(s.restore_page(&[4; 32], page.len()).unwrap(), page);
-        assert_eq!(s.restore(&[4; 32], snap.len()).unwrap(), snap);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_file_named_in_upper_case_is_not_a_restore_point() {
-        let dir = tmp();
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(format!("{}.snap", "AB".repeat(32))), [1u8; 64]).unwrap();
-        let s = RestoreStore::open(&dir).unwrap();
-        assert_eq!(s.rows().unwrap().len(), 0);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_index_is_rebuilt_from_the_files() {
+    fn a_start_removes_an_earlier_runs_files_and_nothing_else() {
         let dir = tmp();
         {
             let mut s = RestoreStore::open(&dir).unwrap();
+            assert_eq!((s.stats.cleared, s.stats.cleared_bytes), (0, 0));
             s.spill(&[1; 32], &[1u8; 64]).unwrap();
-            s.spill(&[2; 32], &[2u8; 64]).unwrap();
+            s.spill_page(&[2; 32], &[2u8; 100]).unwrap();
         }
-        std::fs::remove_file(dir.join(format!("{}.snap", hex(&[2; 32])))).unwrap();
-        std::fs::write(dir.join(format!("{}.snap", hex(&[1; 32]))), [5u8; 64]).unwrap();
+        // What a crash in the middle of a write leaves.
+        for (kind, len) in [("snap", 7usize), ("page", 9)] {
+            let cut = dir.join(format!("{}.{kind}.tmp", hex(&[3; 32])));
+            std::fs::write(cut, vec![0u8; len]).unwrap();
+        }
+        let others = [
+            format!("{}.snap", "AB".repeat(32)),
+            "0707.snap".into(),
+            format!("{}.txt", hex(&[4; 32])),
+            format!("{}.tmp", hex(&[4; 32])),
+            format!("{}snap", hex(&[4; 32])),
+            "notes".into(),
+        ];
+        for name in &others {
+            std::fs::write(dir.join(name), b"not ours").unwrap();
+        }
         let mut s = RestoreStore::open(&dir).unwrap();
-        assert_eq!(
-            s.stats.dropped_rows, 2,
-            "one row with no file, one that disagreed"
-        );
-        let rows = s.rows().unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].1, hex(&Sha256::digest([5u8; 64])));
-        // The file decides: its present bytes are what a restore gives.
-        assert_eq!(s.restore(&[1; 32], 64).unwrap(), vec![5u8; 64]);
+        assert_eq!((s.stats.cleared, s.stats.cleared_bytes), (4, 180));
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n != "lock" && !n.starts_with("index.sqlite"))
+            .collect();
+        left.sort();
+        let mut want = others.to_vec();
+        want.sort();
+        assert_eq!(left, want);
+        // No row and no digest of the earlier run is left either.
+        assert_eq!(s.rows().unwrap().len(), 0);
+        let pages: i64 = s
+            .db
+            .query_row("SELECT COUNT(*) FROM restore_pages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pages, 0);
+        for e in [s.restore(&[1; 32], 64), s.restore_page(&[2; 32], 100)] {
+            let e = e.unwrap_err().to_string();
+            assert!(e.contains("no restore point was written"), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_another_run_holds_is_refused_and_keeps_its_files() {
+        let dir = tmp();
+        let mut first = RestoreStore::open(&dir).unwrap();
+        first.spill(&[1; 32], &[1u8; 64]).unwrap();
+        let e = RestoreStore::open(&dir).err().unwrap().to_string();
+        assert!(e.contains("in use by another run"), "{e}");
+        assert_eq!(first.restore(&[1; 32], 64).unwrap(), vec![1u8; 64]);
+        drop(first);
+        assert_eq!(RestoreStore::open(&dir).unwrap().stats.cleared, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

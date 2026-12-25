@@ -1,0 +1,59 @@
+Memory audit: results against PREREG.txt (2026-12-25).
+Provenance: written in this repository; every number is printed by a script or test named beside it.
+Machine: 4-core cloud processor, MLX 0.32.5's CPU backend, Qwen3.5-0.8B 8-bit. Not measured on Metal or CUDA. The machine was
+shared with other jobs, so times are rough; byte counts are exact.
+
+VERDICTS
+M1  HOLDS.  bf16 pages: 11.40 of 16 bits, 1.403 times smaller, bases chosen on another text. Byte planes and xz: 1.462.
+            Exponent entropy 2.93 of 8 bits, mantissa 6.97 of 7: the gain is all in the exponent.
+M2  HOLDS.  float32 state: best 1.164 times (byte planes, xz); exponent groups 1.124 to 1.142.
+M3  HOLDS.  Against the state 64 tokens earlier: xor and xz 1.170, difference and xz 1.165, groups 1.033. No gain of 10%.
+M4  WRONG.  Fixed-point pages code to 0.943 of their size (0.931 with xz), not 0.80. The second half held: they stay 1.89
+            times the bf16 page. The low byte of a number carries 8.000 bits. State: 54.73 of 64 bits a number.
+M5  HOLDS for fixed-point math: 0 of 39,077,208 state bytes and 0 of 394,752 page bytes differ after a rebuild in chunks of 16
+            and of 5. The library-math half is WRONG on this machine: 0 of 20,201,472 and 0 of 786,432 bytes differ
+            with chunks of 16, 5 and 1, where other bytes were expected. That is one device and one text, not a promise.
+M6  WRONG.  At a limit of 8,192 tokens 3,174 of 9,335 recorded turns fit and the median fitting turn uses 0.664 of what it
+            reserves (mean 0.591), not under half. Seen beside it, not predicted: at 32,768, 8,546 fit, median 0.330,
+            mean 0.405.
+M7  HOLDS.  See the list: ten stores, one of them in the memory of the running server.
+
+Scripts: scripts/bench/state_bytes.py (M1 to M4), crates/om-core/tests/mlx_real_model/rebuild.rs (the dumps and M5),
+scripts/bench/context_used.py (M6), crates/om-drive/tests/record_growth.rs and reading (M7).
+
+M7, STORES THAT GROW WITH USE AND HAVE NO BYTE LIMIT (read at main 2ec4ae23)
+In memory, for as long as the server runs
+ 1  CoreLog.entries            crates/om-core/src/log.rs:460
+ 2  InputLog and DecisionLog   crates/om-sched/src/log.rs:265
+On disk
+ 3  Restore points and pages   crates/om-drive/src/restore.rs        (this packet: no longer across runs)
+ 4  Run journal                crates/om-drive/src/journal.rs        (removed only when the run closes)
+ 5  Edge and relay records     crates/om-server/src/relay.rs:522, 592
+ 6  Harness content store      crates/om-harness/src/store.rs
+ 7  Telemetry tables           crates/om-telemetry/src/rows.rs       (inserts, no delete)
+ 8  Mind blobs                 crates/om-mind/src/blob.rs            (put only)
+ 9  Sign-in log                crates/om-gate/src/gate.rs
+10  Coordinator log            crates/om-coord/src/log.rs
+Bounded already: the typed graph (om-dag, a node ceiling and eviction), the width store (a stated largest size), the
+page pool and the state store (allocated whole at start).
+
+THE RECORD IN MEMORY (1 and 2). Encoded bytes a step, one sequence, reference engine (record_growth.rs):
+  pages read   inputs  decisions  core    together
+  12           360     424        657     1,441
+  40           374     434        1,768   2,576
+  128          407     464        4,915   5,786
+Resident memory grew by 0.6 to 19.6 KB a step, 4 to 6 KB at most readings: the allocator grows in jumps, so the encoded sizes
+are the firmer figure. At 30 steps a second and 128 pages the encoded record alone is 0.62 GB an hour (5,786 x 30 x
+3,600). The memory plan counts none of it. This is the audit's most serious open finding. Packet MEM-5.
+
+PACKET MEM-1 (PREREG-MEM-1.txt)
+P1  WRONG.  Start with 32 checkpoints (646,447,104 bytes): 704.5 ms before, 152.3 ms after, 4.6 times and not 20. The files
+            were still in the file cache, so before is a best case; after is the cost of deleting them. Above the kill
+            line of 3.
+P2  HOLDS.  0 bytes of the earlier run left.
+P3  HOLDS.  The six tests of tests/restore_points.rs pass unchanged; three unit tests that stated the old rule gave way to two.
+
+WHAT WAS DECIDED
+M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states and rebuild (MEM-4).
+M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
+tokens promising pages by need is not worth its risk by the stated line; at 32,768 it is asked again with its own line.

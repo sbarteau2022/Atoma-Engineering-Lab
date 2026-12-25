@@ -536,7 +536,8 @@ fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
 /// directory before the engine is built ([`crate::private::keep`]: not a
 /// link, not another account's, mode 0700, under directories no other
 /// account can change). Unlike the run directory it may hold files: the
-/// restore points of an earlier run are read back. A refusal names the flag.
+/// store removes the restore points an earlier run left (packet MEM-1). A
+/// refusal names the flag.
 ///
 /// Third review, finding R3-3. What the folder holds was taken on trust,
 /// and the store reads every `<hash>.snap` and `<hash>.page` there, opens
