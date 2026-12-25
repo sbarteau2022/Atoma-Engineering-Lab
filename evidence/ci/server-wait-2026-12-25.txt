@@ -1,0 +1,127 @@
+Where the server's 30 seconds on a stalled request body are waited out, for ONE_MIND §3.3.1, Result 14. 2026-12-25.
+
+GitHub's side: the 68 runs of the workflow `gate` that did paid work between 2026-12-24T19:51Z and 2026-12-25T02:57Z, the
+same as in tests-once-2026-12-25.txt. This side: the container of the session, rustc and cargo 1.101.0 as in the CI.
+
+1. What the wait cost
+
+  `a_body_that_stalls_is_answered_408_at_the_deadline` (crates/om-server/tests/limits_attack.rs) sends the built server ten
+  bytes of a body of 1,024 and waits for the answer, which comes at the stated 30 s. The other ten tests of the program run
+  beside it and are done 4.07 to 7.06 s after the program starts, 5.04 at the median. The program's time in a log is the time
+  between its `Running` line and the next one: 30.1 or 30.2 s in all 32 jobs that ran it, the gate job and the MLX job of 16
+  of the 68 runs. (In scoped runs the MLX job leaves the program out since Result 13.)
+
+  Those 16 runs, each job from its start to its end:
+
+    run          event scope    gate job  system  longest other   (seconds)
+    51712747817  push  full         1125     261           1376 om-mind with the surreal fea
+    51712243700  pull  scoped        750     159            562 MLX executor on the CPU back
+    51711164356  pull  scoped        410       -            378 MLX executor on the CPU back
+    51710943209  push  scoped        438     266            497 MLX executor on the CPU back
+    51709075448  pull  full          817     191           1199 om-mind with the surreal fea
+    51701887072  pull  scoped        552     361            409 MLX executor on the CPU back
+    51701217522  pull  full         1043     307           1305 om-mind with the surreal fea
+    51689242956  pull  scoped        655       -            559 MLX executor on the CPU back
+    51689239689  pull  scoped        604       -            556 MLX executor on the CPU back
+    51689240445  pull  scoped        553       -            551 MLX executor on the CPU back
+    51687464638  pull  scoped        404       -            347 MLX executor on the CPU back
+    51683559684  pull  scoped        653     216            481 MLX executor on the CPU back
+    51670590813  pull  full          962     230           1017 native engine suites (MLX CP
+    51667513484  pull  scoped        453     222            389 MLX executor on the CPU back
+    51663835452  pull  scoped        475     228            370 MLX executor on the CPU back
+    51662091640  pull  full          812     215           1070 om-mind with the surreal fea
+
+  In 10 of the 11 scoped runs the gate job was the longest one, so its 30 s were 30 s of waiting for the run. In each of
+  the 11 of these 16 runs that had the system gate's job, it ended 191 s or more before the longest job (among all 68 runs, 90 s or
+  more). The leg makes that job about 35 s longer. The other five are scoped runs of a change that does not bring the job: those
+  wait out the 30 s nowhere any more. In the five full runs another job was the longest.
+
+2. The programs here, three rounds each, four tests at a time (`RUST_TEST_THREADS=4`), seconds of the clock
+
+                                            two processors        four processors
+    limits_attack with the 30 s test        30.07 30.07 30.07     30.07 30.06 30.07
+    limits_attack without it                 7.94  8.30  7.33      8.58  9.38  9.61
+    limits with its new test                 2.01  2.01  2.01      2.01  2.01  2.01
+
+  `limits` took 0.86 s before the new test (one reading, two processors). The two programs together: 30.9 to 9.9 s on two
+  processors. These readings are of the new test as it first was. Since the review it asks two servers at once, one with every other
+  time of the record at 10 s and one at 1 s: `limits` 2.00 2.01 2.00 s, `limits_attack` 8.96 8.80 9.03 s, four processors.
+  `limits` on two processors with 0, 8 and 24 endless loops beside it, 15 runs each: all 45 pass, the slowest in 2.01, 2.04 and
+  2.22 s; the test allows 3.
+
+3. The leg of the system gate
+
+    cargo test --locked --release -p om-server --test limits_attack -- --ignored --exact \
+        a_body_that_stalls_is_answered_408_at_the_deadline
+
+  `--unit-graph` names 146 units for it, 145 of them the ones of the leg before (`--test relay_load`): only the test program is
+  new. Built in 4.6 s here, and it ran 30.06 s. Stopped and resumed three times by signals while it waits, it still passes, in 30.06 s
+  (before the review the first signal ended its read, and it failed).
+
+4. Faults in the time a body is given, each alone
+
+  Against what every run that tests om-server has that could see them: the unit tests and the programs `limits` and `limits_attack`
+  (`cargo test -p om-server --lib --test limits --test limits_attack --no-fail-fast`). Without a fault all pass. Named is each
+  test that failed: "own time" is the new one, `a_body_has_the_time_its_own_field_gives_and_the_answer_says_it`; "share back" is
+  `a_stalled_body_gives_its_share_back`, "trickled" `a_trickled_body_meets_the_same_deadline`, "one-byte chunks"
+  `a_body_of_one_byte_chunks_costs_its_bytes`.
+
+    the time of h1_header_read_timeout own time
+    the time of h2_keep_alive_timeout own time
+    the time of tls_handshake_timeout own time, trickled
+    the time of sse_keep_alive       own time, share back, trickled
+    30 s whatever the record says    own time, share back, trickled
+    never over 1.5 s                 own time, one-byte chunks
+    never under 5 s                  own time, trickled
+    no time at all                   own time, share back, trickled
+    answered 400                     own time, share back, trickled
+    another code in the answer       own time
+    the answer says milliseconds     own time
+    never over h1_header_read_timeout  own time
+    never over h2_keep_alive_interval  own time
+    never under h1_header_read_timeout own time
+    half as long again               own time
+    a quarter longer                 no fast test; the 30 s test does
+    never over 10 s                  no fast test; the 30 s test does
+
+  Eight of the seventeen are noticed by the new test alone. The last two no fast test notices. A time cut to a fixed value between
+  2 and 30 s it cannot: the record says 30, the route that reports the limits says 30, and only waiting shows it. A stretched time it
+  sees from half as long again (it allows 3 s for the 2), and the 30 s test from a sixth (35 s for the 30).
+
+  The first version of the new test had every other time at 7 s or more only, and an upper bound of 4 s. The two "never over" another
+  field's time and "half as long again" passed it; the review found them.
+
+  The faults, as text of crates/om-server/src/http.rs:
+
+    W='let wait = state.cfg.limits.body_read_timeout;'
+    T='let body = tokio::time::timeout(wait, body).await;'
+    field=lambda f:(f'the time of `{f}`',H,W,W.replace('body_read_timeout',f))
+    M=[('none',H,'',''),
+     field('h1_header_read_timeout'),field('h2_keep_alive_timeout'),field('tls_handshake_timeout'),field('sse_keep_alive'),
+     ('30 s whatever the record says',H,W,'let wait = std::time::Duration::from_secs(30);'),
+     ('never over 1.5 s',H,W,W[:-1]+'.min(std::time::Duration::from_millis(1500));'),
+     ('never under 5 s',H,W,W[:-1]+'.max(std::time::Duration::from_secs(5));'),
+     ('no time at all',H,T,'let body: Result<_, tokio::time::error::Elapsed> = Ok(body.await);'),
+     ('answered 400',H,'''        Err(_) => Err(json(
+                StatusCode::REQUEST_TIMEOUT,''','''        Err(_) => Err(json(
+                StatusCode::BAD_REQUEST,'''),
+     ('another code in the answer',H,'"code": "body_timeout"','"code": "timeout"'),
+     ('the answer says milliseconds',H,'not arrive in {} s", wait.as_secs()','not arrive in {} s", wait.as_millis()'),
+     ('never over the time of `h1_header_read_timeout`',H,W,W[:-1]+'.min(state.cfg.limits.h1_header_read_timeout);'),
+     ('never over the time of `h2_keep_alive_interval`',H,W,W[:-1]+'.min(state.cfg.limits.h2_keep_alive_interval);'),
+     ('never under the time of `h1_header_read_timeout`',H,W,W[:-1]+'.max(state.cfg.limits.h1_header_read_timeout);'),
+     ('half as long again',H,W,W[:-1]+' * 3 / 2;'),
+     ('a quarter longer',H,W,W[:-1]+' * 5 / 4;'),
+     ('never over 10 s',H,W,W[:-1]+'.min(std::time::Duration::from_secs(10));'),
+    ]
+
+5. Faults in the leg and in what runs it, each alone, against `python3 -I -B scripts/ci/tests/test_scope.py -k system_gate`
+
+  Without a fault the two tests pass. With each of these one of them fails. Before the review the two without pipefail, the failed
+  leg that does not count and the leg in which no test ran went unnoticed:
+
+    system_gate.sh   without pipefail; a failed leg that does not count; a leg that passes though no test ran; a leg judged by its
+                     text alone, whatever its exit status (this one is new with the check for the text)
+    gate.yml         the step "System gate" without pipefail
+    system_gate.sh   the leg of 30 s left out; without `--ignored`; not for release
+    limits_attack.rs the moved test renamed; no longer ignored
