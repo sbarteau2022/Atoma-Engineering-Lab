@@ -593,7 +593,11 @@ pub(crate) fn load_split_tracked(
     ))
 }
 
-/// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE (--budget | --arms)`.
+/// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE [--arms [--diag]]`.
+///
+/// Without `--arms` it prints the budget line alone. `--diag` (after `--arms`)
+/// prints the priors and the post-hoc diagnostic instead of the arms. It also
+/// takes the loading options `--code-commit`, `--shell-root` and `--pin-tree`.
 pub fn cmd_mem2(args: &[String]) -> Result<(), OmError> {
     let (sessions, code) = load_all(args)?;
     let mut out = String::new();

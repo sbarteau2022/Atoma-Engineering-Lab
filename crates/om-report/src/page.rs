@@ -5,9 +5,9 @@
 //! policy allows its own style and its own script by their digests and
 //! nothing else, and every name that comes from the record is escaped.
 //!
-//! Colours are the validated reference palette of three hues (blue, orange,
-//! aqua) and a light step of the first; each is named in a legend and stands
-//! in a table too.
+//! The colours of a kind of work are the validated reference palette of three
+//! hues (blue, orange, aqua) and a light step of the first; the rest of a
+//! loop's time is grey and a refusal or a failure is red.
 //!
 //! Provenance: written in this repository (packet REPORT, 2026-12-25).
 
@@ -808,7 +808,7 @@ fn absent(task: &Task) -> String {
             esc(why)
         ));
     }
-    line("Work packages and rollbacks: what records them is not built yet.".into());
+    line("Work packages: what records them is not built yet.".into());
     out + "</ul>\n"
 }
 
@@ -844,12 +844,18 @@ fn facts(task: &Task) -> String {
         fact(
             "Decisions",
             esc(&format!(
-                "preregistration {}, {} frozen predictions; {} reviews, the last {last}; {} findings, {open} blocking and open; integrated: {}",
+                "preregistration {}, {} frozen predictions; {} reviews, the last {last}; {} findings, {open} blocking and open; integrated: {}{}",
                 v.prereg,
                 v.claimed.len(),
                 v.reviewed.len(),
                 findings.len(),
-                if v.integrated { "yes" } else { "no" }
+                if v.integrated { "yes" } else { "no" },
+                v.rollback.as_ref().map_or(String::new(), |r| format!(
+                    "; rolled back by {} ({}){}",
+                    r.file.by,
+                    r.file.cause,
+                    if r.finished { "" } else { ", not finished" }
+                ))
             )),
         );
     }

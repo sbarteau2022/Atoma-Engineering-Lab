@@ -1,7 +1,8 @@
 //! A person's act on the seat of a run under way (packet EDGE-5, ONE_MIND.md
 //! §3.4.2.1): from the request to the coordinator's own entry about it.
 //!
-//! The edge writes the seat's queue and nothing else of the run. What became
+//! For an act the edge writes the seat's queue, and nothing else in the run's
+//! folder; its entry stands in `edge.log` first. What became
 //! of an act is read from the coordinator's chain, verified from its first
 //! entry at each reading; nothing here says that an act was acted on.
 //!

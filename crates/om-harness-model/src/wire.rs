@@ -1,5 +1,5 @@
 //! The wire form of the OpenAI-compatible `/v1/chat/completions` call, with
-//! strict hand-written JSON (the reader and writer of `om-harness-mcp`).
+//! strict hand-written JSON (the reader and writer of the crate `om-json`).
 //!
 //! Provenance: written in this repository (the model edge, 2026-12-13,
 //! ONE_MIND.md §3.6 and the §11 log), against the contract
@@ -16,7 +16,9 @@
 //! offered), `temperature`, `top_p`, `max_tokens`, `seed` (when the plan sets
 //! one), `lane` (when the port has one, packet SC-3: `{"class": rank}` and
 //! `agent` and `workflow` when named, the member `om-server` schedules by) and
-//! `"stream": false`. A system message is `role: system`; the task,
+//! `"stream": false`, or, for a streamed call (packet TAP), `"stream": true`
+//! and `"stream_options": {"include_usage": true}`. A system message is
+//! `role: system`; the task,
 //! and every loop-owned notice, `role: user`; an assistant message carries its
 //! text as `content` and its calls as `tool_calls` with the argument text
 //! exactly as the endpoint produced it, and, when the message holds a
@@ -87,8 +89,10 @@
 //! `403` `Auth`; `404`, `405`, `415`, `422` and `3xx` (redirects are not
 //! followed) `Unsupported`; a `4xx` whose JSON body has `error.code` equal to
 //! `context_length_exceeded` is `ContextLength`; any other `4xx`
-//! `BadRequest`. A `2xx` whose `content-type` is not `application/json`, whose
-//! body is not strict JSON, or that breaks a rule above is `Malformed`.
+//! `BadRequest`. A `2xx` whose `content-type` is not `application/json` (or,
+//! for a streamed call, `text/event-stream`, which [`crate::stream`] puts
+//! together), whose body is not strict JSON, or that breaks a rule above is
+//! `Malformed`.
 //!
 //! # Stated limits
 //!

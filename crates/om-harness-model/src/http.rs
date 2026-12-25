@@ -5,10 +5,9 @@
 //! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03). No source
 //! file is carried.
 //!
-//! The workspace's lock file holds no HTTP client crate (only server-side
-//! `hyper`), and the harness brief is to add no dependency, so this is the
-//! client: one request on one connection, `Connection: close`, plain `http`
-//! only. It does exactly what talking to an OpenAI-compatible server on the
+//! The harness brief is to add no dependency, and no HTTP client crate is
+//! one of this crate's own, so this is the client: one request on one
+//! connection, `Connection: close`, plain `http` only. It does exactly what talking to an OpenAI-compatible server on the
 //! same machine or the same network needs, and refuses the rest by name.
 //!
 //! The response reader (status line, headers, the three framings, the
@@ -20,9 +19,11 @@
 //!
 //! # What it does
 //!
-//! - `POST` with a body and `GET`, `Host`, `Content-Length` and
-//!   `Connection: close` headers written by this module, plus the caller's
-//!   extra headers (the bearer token). No `Expect`, no compression asked for.
+//! - `POST` with a body and `GET`. This module writes `Host`,
+//!   `Connection: close` and `Accept: application/json`, and with a body
+//!   `Content-Type: application/json` and `Content-Length`, then the caller's
+//!   extra headers (the bearer token among them). No `Expect`, no compression
+//!   asked for.
 //! - One wall budget for the whole exchange (connect, write, read). The
 //!   deadline is re-applied to the socket before every read, so a server that
 //!   sends one byte at a time cannot stretch it.
@@ -56,6 +57,7 @@ use std::time::Duration;
 /// A parsed `http://host[:port]/path` URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Url {
+    /// Without the brackets of an IPv6 address.
     pub host: String,
     pub port: u16,
     /// The request target: a path (starting with `/`), with any query.

@@ -14,16 +14,18 @@
 //! caps and a [`Widening`] an amount given back; neither has a negative
 //! form, and [`compose`] is monotone in each: it never rises with a larger
 //! throttle and never falls with a larger widening, stays at or below the
-//! base (de-risk only, source law L1) and at or above 1 (L2). Kappa produces
+//! base (de-risk only, source law L1) and at or above 1 where the base is at
+//! least 1 (L2). Kappa produces
 //! only a [`Throttle`] ([`Throttle::from_caps`]); the drift estimator
 //! produces only a [`Widening`].
 //!
 //! # The estimator (packet J-10c): `H-REGULATOR-01` is the unmeasured θ
 //!
 //! The formula is the owner's (Elle `holding.ts` @ `7cd7236`, §3.6.2 (6)).
-//! `W` is the throttle κ just removed, and only when ρ̂ has persisted for
-//! three non-null windows and both valve losses are at most θ. Otherwise `W`
-//! is none. θ is measured by PR-SPEC-1 and is not in this crate, so a call
+//! `W` is the throttle κ just removed, and only when ρ̂ is estimated and both
+//! valve losses are at most θ. Otherwise `W` is none. That ρ̂ has persisted
+//! for three non-null windows is the caller's to hold
+//! ([`crate::holding::RhoPersistence`]); the estimator does not count. θ is measured by PR-SPEC-1 and is not in this crate, so a call
 //! without θ refuses under [`HoleId::Regulator01`] and the regulator records
 //! a widening of zero. The monotonicity law is proven over the type: a
 //! widening is never larger than the throttle it gives back.
@@ -36,7 +38,9 @@ use om_ir::{HoleId, OmError};
 /// An amount removed from the caps: what kappa may do, and all it may do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Throttle {
+    /// Tokens of draft length taken from the base.
     pub draft: u8,
+    /// Verifier lanes taken from the base.
     pub lanes: u8,
 }
 

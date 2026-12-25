@@ -8,16 +8,17 @@
 //!
 //! The rule is about form. It takes the script's pipelines as bash does, by
 //! its quotes, brackets, comments and separators, and looks at the last
-//! program of each. It says nothing of a script with a here-document, whose
-//! lines it would take for commands, and nothing of a pipeline inside
-//! brackets.
+//! program of each. It stops reading at a here-document, whose lines it would
+//! take for commands: a cut found before that point is named, nothing after it
+//! is judged. It says nothing of a pipeline inside parentheses, `$(…)` or
+//! backticks.
 //!
 //! Provenance: written in this repository (2026-12-24). No source file is
 //! carried.
 
 /// The first program that cuts the script's output, if one does: `tail`,
 /// `head` or a `grep` that prints, last in a pipeline whose output goes
-/// nowhere else and that no `if`, `while`, `until` or `!` asks.
+/// nowhere else and that no `if`, `elif`, `while`, `until` or `!` asks.
 pub fn cut_by(script: &str) -> Option<&str> {
     let at = |i: usize| script.as_bytes().get(i).copied().unwrap_or(0);
     // What closes each quote and bracket that is open.

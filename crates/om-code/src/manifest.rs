@@ -23,13 +23,15 @@
 //! # What is taken from it
 //!
 //! - The root manifest: `[workspace] members`, a list of directories (a
-//!   glob is refused).
+//!   glob is refused). A `[package]` in the root manifest is a member too,
+//!   listed or not, and then `[workspace]` or its `members` may be absent.
 //! - Each member: `[package] name`, `build`, `autobins`, `autotests`,
 //!   `autoexamples`, `autobenches`; `[lib] name, path`; `[[bin]]`,
 //!   `[[test]]`, `[[example]]`, `[[bench]]` `name, path`; and the keys of
 //!   `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` with
-//!   their `path` and `package`. Other keys are read for their syntax and
-//!   not used.
+//!   their `path`. Other keys, `package` among them, are read for their
+//!   syntax and not used; `workspace = true` and a dotted dependency key are
+//!   refused.
 //!
 //! Targets follow cargo's rules, applied to the manifest's file list (not
 //! the disk): the library at `src/lib.rs` unless `[lib] path` says
@@ -347,7 +349,8 @@ pub struct Package {
     /// Repository-relative directory, no trailing `/`.
     pub dir: String,
     pub name: String,
-    /// Library first, then the other targets in the order kind, name.
+    /// Library first, then the build script, binaries, tests, examples and
+    /// benches, each kind by name.
     pub targets: Vec<Target>,
     pub deps: Vec<Dep>,
     pub dev_deps: Vec<Dep>,

@@ -6,8 +6,9 @@
 //! `Last-Event-ID` and the replay viewer a year later read the same bytes:
 //! there is no retention window and no gap to report. What is built here is
 //! the log: its encoding, the one appender, the verified reader and the
-//! resume rule. [`crate::record`] fills it from a closed run's own logs;
-//! following a run while it runs comes with the listener.
+//! resume rule. [`crate::record`] fills it from a closed run's own logs, and
+//! [`crate::live`] appends to it while a coordinated run the edge started goes
+//! on.
 //!
 //! ```text
 //! file   = magic "om-ares-events" version:u16 (1) frame*

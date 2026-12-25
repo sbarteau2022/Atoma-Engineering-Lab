@@ -1,8 +1,10 @@
 //! `om-loop --governed` (packet GOV-2, ONE_MIND.md §8.4.51): the regulator
-//! port of a governed plan (version 22), over om-regulator in Shadow mode.
+//! port of a governed plan (version 22; 24 when it also has a reset policy,
+//! which `om-loop` always makes lean), over om-regulator in Shadow mode.
 //!
 //! At each loop decision point the harness shows (reset or continue at the
-//! context trigger; how many recalled entries to keep) the port builds one
+//! context trigger; how many recalled entries to keep; and, from a
+//! coordinator, wait or send a nudge) the port builds one
 //! om-regulator [`Decision`] of the point's options, decides it in Shadow
 //! (the default always runs) and appends the Decide receipt to
 //! `regulator.log` in the run folder before it answers. The loop records the
@@ -25,14 +27,17 @@
 //! to the regulator as gate failures: nothing is fed.
 //!
 //! [`ActingRegulator`] (packet GOV-ACT, §8.4.57) is the governor that acts:
-//! om-regulator in Acting mode, asked once, at the first turn of a version 23
-//! plan, at what size of the request the loop resets. Each option is priced
+//! om-regulator in Acting mode, asked once, at the first turn of an acting
+//! plan, at what size of the request the loop resets. The acting plan's own
+//! version is 23; `om-loop --governor-acts` needs a reset trigger, so the
+//! plans it builds are version 24 (the lean reset). Each option is priced
 //! by [`PastRuns::prices`], what an accepted past run cost under that trigger,
 //! and the least one runs. Those runs are copied into the run
 //! folder, so [`verify_acting`] prices every option again from them.
 //!
-//! Nothing here reaches the worker: the verdicts are in the regulator log and
-//! in `Governed` entries, which no request, reset report or recall renders.
+//! No verdict's words reach the worker: the verdicts are in the regulator log
+//! and in `Governed` entries, which no request, reset report or recall
+//! renders. What an acting verdict changes is when the loop resets.
 
 use crate::past_runs::{PastRuns, ResetCost, Rule};
 use std::fs;

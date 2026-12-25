@@ -1,7 +1,7 @@
 //! The prediction operator: conviction kappa as the de-risk observer of the
 //! unified MTP / speculative-decode loop. It turns per-(sequence, key)
 //! observations of draft acceptance into de-risk-only caps on speculation
-//! depth and MTP lanes. Deterministic: `BTreeMap`, no clock, no RNG.
+//! depth and lanes. Deterministic: `BTreeMap`, no clock, no RNG.
 //!
 //! Provenance: `sandbox/regulator/src/rt/predict/operator.rs` at `e2ef7dc524`:
 //! [`pooled_key`] `:19`, [`caps_for`] `:112` (as [`caps_for_raw`], body
@@ -29,7 +29,9 @@ use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// The single key used under G0-iso: SHA-256("pooled") (`operator.rs:19`).
+/// The pooled proposer's key, the single key under G0-iso: SHA-256("pooled")
+/// (`operator.rs:19`). The served driver observes and decides under it; a
+/// draft lane has its own key ([`crate::proposal::lane_key`]).
 pub fn pooled_key() -> ProposerKey {
     ProposerKey(Sha256::digest(b"pooled").into())
 }
@@ -210,8 +212,8 @@ impl PredictionOperator {
         Ok((keys, n))
     }
 
-    /// Creates fresh neutral state for one key. This is the only place an
-    /// entry is allocated by the regulator.
+    /// Creates fresh neutral state for one key. This is the only place the
+    /// regulator allocates an entry of this operator.
     pub(crate) fn reserve(&mut self, seq: SeqId, key: ProposerKey) {
         self.state.insert((seq, key), SpecState::FRESH);
     }

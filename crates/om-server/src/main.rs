@@ -229,9 +229,12 @@ const USAGE: &str =
                   on a model with recurrent layers: keep a reuse checkpoint
                   every PAGES pages (reuse ends only at one; 1 lets it end at
                   any page edge, each costs one recurrent state per
-                  sequence). --engine mlx needs it with --prefix dag and
-                  refuses it otherwise; the reference engine uses it for any
-                  reuse.
+                  sequence). For long prompts start at 64: on recorded
+                  agent sessions with 2 to 8 GB for pages and states, 1
+                  left too few pages for the longest prompt and 64 was
+                  best or at most 16% worse in 9 of 11 cases. --engine
+                  mlx needs it with --prefix dag and refuses it
+                  otherwise; the reference engine uses it for any reuse.
   --restore-points DIR
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot
@@ -771,7 +774,6 @@ enum Command {
     RelayVerify {
         run_dir: PathBuf,
     },
-    /// `relay-report`: what a relay record says about server and harness.
     /// `relay-load RECORD` and the flags of a server with an engine and a
     /// tokenizer (packet SYS-1): serve the record's exchanges with their
     /// replies forced, print what was served, close the run record.
@@ -779,6 +781,7 @@ enum Command {
         record: PathBuf,
         serve: Box<Command>,
     },
+    /// `relay-report`: what a relay record says about server and harness.
     RelayReport {
         run_dir: PathBuf,
         tokenizer_dir: Option<PathBuf>,
@@ -2276,7 +2279,7 @@ fn relay_report(
     )
 }
 
-/// The arguments after `d2`.
+/// The arguments after `readout`.
 fn parse_readout(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut run_dir = None;
     let mut ledger = None;
@@ -2370,6 +2373,9 @@ fn decisions_text(run_dir: &std::path::Path) -> Result<String, String> {
                     .join(",")
             ),
             Decision::PageSpilled { hash } => format!("page_spilled hash={}", hex(hash)),
+            Decision::SpilledDropped { hash, file } => {
+                format!("dropped file={file:?} hash={}", hex(hash))
+            }
             Decision::PageRestored { request, hash, .. } => {
                 format!("page_restored request={request} hash={}", hex(hash))
             }
@@ -2439,6 +2445,7 @@ fn readout(
     Ok(out)
 }
 
+/// The arguments after `d2`.
 fn parse_d2(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let sub = args.next().ok_or("d2 needs verify")?;
     if sub != "verify" {
@@ -2850,7 +2857,8 @@ fn main() -> ExitCode {
     };
     // The accelerator is the other half of the record. A platform with no
     // probe answers with a hole, which is reported and does not stop the
-    // edge: nothing here runs on the device yet.
+    // start: the edge runs nothing on the device. `--engine mlx` plans with
+    // this record.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let mut relay = None;
     let mut relay_load: Option<PathBuf> = None;
@@ -3569,12 +3577,13 @@ async fn run(
                     );
                     if let Some((st, times)) = &end.restore {
                         eprintln!(
-                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} cleared={} cleared_bytes={} spilled_pages={} spilled_page_bytes={} restored_pages={} restored_page_bytes={}",
+                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} cleared={} cleared_bytes={} spilled_pages={} spilled_page_bytes={} restored_pages={} restored_page_bytes={} dropped={} dropped_bytes={} peak_bytes={}",
                             st.spilled, st.spilled_bytes, st.restored, st.restored_bytes, st.cleared, st.cleared_bytes,
-                            st.spilled_pages, st.spilled_page_bytes, st.restored_pages, st.restored_page_bytes
+                            st.spilled_pages, st.spilled_page_bytes, st.restored_pages, st.restored_page_bytes,
+                            st.dropped, st.dropped_bytes, st.peak_bytes
                         );
                         // PR-OFF-1 H-OFF-2: one line per checkpoint spill and
-                        // restore, in order (`io=spill|restore`); revision 3
+                        // restore, in order, for the last ones the store kept (`io=spill|restore`); revision 3
                         // adds the page files as `io=page-spill|page-restore`,
                         // which the H-OFF-2 lines never match.
                         for t in times {

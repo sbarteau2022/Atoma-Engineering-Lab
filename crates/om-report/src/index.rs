@@ -62,10 +62,20 @@ fn facts(report: &Path) -> Result<String, String> {
                 .get("integrated")
                 .and_then(|m| m.value.as_bool())
                 .unwrap_or(false);
+            let rolled = d
+                .get("rollbacks")
+                .and_then(|m| m.value.as_array())
+                .and_then(|r| r.first())
+                .map(|r| r.get("finished").and_then(|m| m.value.as_bool()));
             format!(
-                "governed {} reviews={reviews} integrated={}",
+                "governed {} reviews={reviews} integrated={} rolled_back={}",
                 text(d, "prereg").unwrap_or("?"),
-                if integrated { "yes" } else { "no" }
+                if integrated { "yes" } else { "no" },
+                match rolled {
+                    None => "no",
+                    Some(Some(true)) => "yes",
+                    Some(_) => "started",
+                }
             )
         }
         _ => "ungoverned".to_string(),
@@ -77,7 +87,9 @@ fn facts(report: &Path) -> Result<String, String> {
     ))
 }
 
-/// The table of every report in `root`, one line each, in name order.
+/// The table of every report in `root`, one line each, in name order. Each is
+/// checked with no server record, so one compiled with `--record` is listed
+/// as not holding.
 pub fn index(root: &Path) -> Result<String, String> {
     let mut names: Vec<String> = std::fs::read_dir(root)
         .map_err(|e| format!("cannot read {}: {e}", root.display()))?

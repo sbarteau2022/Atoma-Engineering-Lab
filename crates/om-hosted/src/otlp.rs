@@ -24,8 +24,9 @@
 //! text the run wrote is read at all: not the tool's name, not a summary
 //! label, not a refusal's detail word. The text fields that are read are
 //! closed vocabularies (an outcome, a stop reason, a failure kind, a
-//! disposition, a decision kind), and each value is checked against the
-//! closed list in this file before it is written; a value outside it
+//! disposition, a decision kind). A decision kind is the store's typed
+//! `DecisionKind`; each of the others is checked against the closed list in
+//! this file before it is written, and a value outside it
 //! refuses the export, naming the column and the value's length and digest,
 //! never the value. So prompt text, a path or a secret planted in the store
 //! cannot reach the wire through this encoder (tests below and in
@@ -253,7 +254,9 @@ pub const EXPORTED: &[Field] = &[
     },
 ];
 
-/// `run.outcome` words (om-telemetry `outcome_name`).
+/// `run.outcome` words the export accepts. om-telemetry's `outcome_name` also
+/// writes `halted`, which is not listed, so a store that holds a halted run
+/// refuses the export.
 pub const OUTCOMES: &[&str] = &[
     "finished",
     "idle_limit",
@@ -284,7 +287,9 @@ pub const FAILURES: &[&str] = &[
 ];
 /// `model_call.stop` words.
 pub const STOPS: &[&str] = &["stop", "tool_calls", "length", "filtered", "other"];
-/// `tool_call.disposition` words.
+/// `tool_call.disposition` words the export accepts. om-telemetry also writes
+/// `proposed` (a coordination proposal), which is not listed, so a store that
+/// holds one refuses the export.
 pub const DISPOSITIONS: &[&str] = &[
     "refused",
     "gated",

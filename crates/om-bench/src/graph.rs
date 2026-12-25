@@ -1,6 +1,7 @@
 //! Edge-file parse, largest connected component, exact all-pairs distances.
 //!
-//! Called by [`crate::run_mem3_measure`] (packet P8-01, ONE_MIND.md §6, §8.4.4).
+//! Called by [`crate::run_mem3_measure`] (packet P8-01, ONE_MIND.md §6,
+//! §8.4.4), by the controls and the fits of this crate, and by `om-reuse`.
 //!
 //! Provenance: the format and the component rule are from PR-MEM-3 in §6
 //! (block "Graph" and block "Procedure"). The 64-node exclusion is a rule of
@@ -18,7 +19,7 @@ pub const MAX_COMPONENT_NODES: usize = 8192;
 #[derive(Debug)]
 pub struct Graph {
     nodes: usize,
-    /// Count of unique undirected edges as declared in the file.
+    /// Count of undirected edges, one per edge line.
     edges_total: usize,
     /// Zero-based adjacency. Each neighbour list is deduplicated and sorted.
     adj: Vec<Vec<u32>>,
@@ -29,7 +30,7 @@ impl Graph {
     pub fn nodes(&self) -> usize {
         self.nodes
     }
-    /// Edge count declared by the file.
+    /// Number of edge lines; the file declares no edge count.
     pub fn edges_total(&self) -> usize {
         self.edges_total
     }
@@ -96,8 +97,9 @@ pub enum Refuse {
     ExtraFinalNewline,
     /// The file declared `0` nodes; no component can be taken.
     ZeroNodes,
-    /// The declared node count exceeds [`MAX_COMPONENT_NODES`], the ceiling
-    /// the exact all-pairs matrix is sized for. §6 "the tool refuses by name".
+    /// The largest component has more nodes than [`MAX_COMPONENT_NODES`], the
+    /// ceiling the exact all-pairs matrix is sized for. Carries its node
+    /// count. §6 "the tool refuses by name".
     ComponentCeilingExceeded(usize),
     /// The largest component has fewer than four nodes; no quadruple exists.
     ComponentTooSmallForQuadruple(usize),

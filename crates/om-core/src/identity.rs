@@ -195,6 +195,8 @@ pub struct StateTag {
 }
 
 impl StateTag {
+    /// The identity digest and the content digest hashed together
+    /// (`om-core-state-v1`).
     pub fn digest(&self) -> Digest32 {
         state_digest(self.identity, self.content)
     }
@@ -208,8 +210,10 @@ impl Identity {
     /// Computes the record from the typed inputs and hashes it.
     ///
     /// Refuses, naming the cause: a model that breaks its own structural
-    /// rules; a vocabulary with an id the model cannot embed; and any
-    /// unknown or inapplicable field (see [`IdentityRecord::new`]).
+    /// rules; a vocabulary with an id the model cannot embed; a caller's
+    /// statement that differs from the model's; and an unknown field, or a
+    /// `NotApplicable` one that the rules of [`IdentityRecord::new`] do not
+    /// allow.
     pub fn attach(input: Attach<'_>) -> Result<Identity, OmError> {
         let (facts, mut geometry) = match input.model {
             ModelSource::Facts(f) => (f.clone(), Geometry::from_facts(f)),

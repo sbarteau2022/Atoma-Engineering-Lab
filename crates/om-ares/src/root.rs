@@ -2,11 +2,13 @@
 //! ONE_MIND.md §3.4.2.1).
 //!
 //! ```text
-//! ARES_ROOT/edge.log        what was added, by whom ([`crate::acts`])
+//! ARES_ROOT/edge.log        what was done at the edge, by whom ([`crate::acts`])
 //! ARES_ROOT/runs/FOLDER/    a run as om-loop left it, with its edge/events.log
+//! ARES_ROOT/starts/ID/      what a run started here was given ([`crate::start`])
 //! ```
 //!
-//! A run is shown only as the entry that added it fixed it: every reading
+//! A closed run is shown only as the entry that added it, or that ended it,
+//! fixed it: every reading
 //! verifies its record from the first entry to the head file, holds the head
 //! and the plan against `edge.log`, and holds the whole events log against
 //! the record. Nothing is kept from one reading to the next, so a folder

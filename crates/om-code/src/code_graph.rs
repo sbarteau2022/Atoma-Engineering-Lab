@@ -347,7 +347,9 @@ impl Visibility {
 /// A byte range of the file: `start .. end`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Span {
+    /// First byte.
     pub start: u32,
+    /// One past the last byte.
     pub end: u32,
 }
 
@@ -522,7 +524,8 @@ pub struct MatchFact {
     /// True when an arm with no guard is a wildcard `_` or a bare binding
     /// (an identifier pattern that is `mut` or `ref`, or starts with a
     /// lower-case letter or `_`), possibly inside `|`, parentheses or a
-    /// reference pattern.
+    /// reference pattern. `x @ p` counts when `p` does, and a tuple pattern
+    /// when every element is `..` or counts.
     pub catch_all: bool,
 }
 
@@ -584,12 +587,14 @@ pub enum FloorReason {
     NulByte,
     /// The file is not UTF-8.
     NotUtf8,
-    /// The grammar's tree nests deeper than the bound of `om-code`.
+    /// Brackets, unclosed `<` in one statement, the grammar's tree or the
+    /// enclosing symbols nest deeper than their bound in `om-code`.
     NestingBound,
-    /// A name or an include path is longer than its bound.
+    /// A name or an include path is empty or longer than its bound.
     NameBound,
-    /// A construct this build does not model (two symbols with one span,
-    /// an include line with no path).
+    /// A construct this build does not model (two symbols with one span, an
+    /// include line with no path, a function definition that names nothing),
+    /// or more symbols or references than a unit may hold.
     NotModelled,
 }
 
@@ -744,6 +749,7 @@ pub struct UnitFacts {
     pub language: Language,
     /// The file's length in bytes.
     pub byte_len: u64,
+    /// A refused unit has no other facts.
     pub status: ParseStatus,
     /// How many standard expression macros were parsed as expressions (the
     /// other macro calls are the holes).

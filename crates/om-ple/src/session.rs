@@ -12,15 +12,15 @@
 //!
 //! What is always true of a task that was read:
 //!
-//! - exactly one `done` is sent, whatever happened: the text the run ended
+//! - while the connection holds, one `done` is sent: the text the run ended
 //!   with ([`Session::finish`]) or, when the evaluator has cancelled and the
 //!   run has not ended [`LAST_WORDS_AFTER`] later, the last words the run
-//!   left ([`Session::last_words`]);
+//!   left ([`Session::last_words`]). A connection that breaks gets none;
 //! - a request never waits past its own limit, and one that is waiting when
 //!   the connection ends is told so.
 //!
 //! No keepalive ping is sent (the protocol asks for none). A frame that is
-//! not a result of a request made here is counted and dropped.
+//! neither a `cancel` nor the result of a request waiting here is dropped.
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -77,9 +77,12 @@ pub struct Task {
 }
 
 impl Task {
-    /// Reads the task message. A member that is missing or of the wrong kind
-    /// is refused by name; an MCP server with a transport other than
-    /// `streamable-http` is refused too, because no call could reach it.
+    /// Reads the task message. A required member that is missing or of the
+    /// wrong kind is refused by name. `limits.agent_timeout_sec` left out or
+    /// null is no time limit; the other limits left out take defaults (600 s a
+    /// command, 100,000 bytes of output, 10,000,000 bytes a write). An MCP
+    /// server with a transport other than `streamable-http` is refused,
+    /// because no call could reach it.
     pub fn parse(frame: &[u8]) -> Result<Task, String> {
         let root =
             om_json::parse(frame).map_err(|e| format!("the task is not strict JSON: {e}"))?;

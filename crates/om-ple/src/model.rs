@@ -51,6 +51,8 @@ pub struct Settings {
     /// The window the loop plans for, in tokens. It may be under the model's
     /// own: every turn pays for the whole history again.
     pub window: u32,
+    /// `OM_PLE_MAX_OUTPUT_TOKENS`, or else the lesser of 32,000 and a quarter
+    /// of the window.
     pub max_output: u32,
     pub images: bool,
     /// Sent as `reasoning_effort` when stated.

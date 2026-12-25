@@ -1,11 +1,33 @@
-//! `om-reuse`: PR-MEM-1 and PR-MEM-2 tooling (packets DAG-3, DAG-4).
+//! `om-reuse`: the offline tools of the memory preregistrations (PR-MEM-1,
+//! the PR-MEM-2 family and PR-SIG-2). No served path runs them.
 //!
-//! Provenance: written in this repository (packets DAG-3, DAG-4).
+//! Provenance: written in this repository (packets DAG-3, DAG-4, HELIX-0).
 //!
 //! - `om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...`
-//!   converts recorded sessions into the corpus file ([`corpus`]).
-//! - `om-reuse mem1 ...` runs the PR-MEM-1 simulator ([`sim`]).
-//! - `om-reuse helix0 ...` prints PR-MEM-2E's stage A headroom ([`helix0`]).
+//!   converts recorded sessions into the corpus file (module `corpus`).
+//! - `om-reuse mem1 --corpus FILE ...` runs the PR-MEM-1 K/V reuse simulator
+//!   (`sim`).
+//! - `om-reuse mem4 --corpus FILE`: which recurrent states to keep (`mem4`).
+//! - `om-reuse mem4-sched --corpus FILE`: the same in the scheduler
+//!   (`mem4_sched`).
+//! - `om-reuse mem2 LOAD [--arms [--diag]]`: PR-MEM-2 stage A, the budget rule
+//!   and the lookup arms T, MRU and BM25 (`mem2`).
+//! - `om-reuse mem2x LOAD [--arms]`: PR-MEM-2B, lookup across sessions on the
+//!   joined session graph (`mem2x`).
+//! - `om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]`: PR-MEM-2C,
+//!   lookup across sessions by node address (`mem2c`).
+//! - `om-reuse mem2d LOAD --code-commit HEX ...`: PR-MEM-2D, the dimension
+//!   sweep and the bounded search (`mem2d`).
+//! - `om-reuse helix0 LOAD --code-commit HEX ...`: PR-MEM-2E stage A, what a
+//!   phase key could add; it takes no decision (`helix0`).
+//! - `om-reuse ktrace LOAD --out DIR` and `om-reuse ktrace2 LOAD --out DIR`:
+//!   write the graph files (`mem2`, `mem2x`).
+//! - `om-reuse sig2 controls|run|read DIR [--only STEM]`: PR-SIG-2, the fits of
+//!   the joined graph against rewired controls (`sig2`).
+//!
+//! `LOAD` is `--sessions DIR --tokenizer DIR --code-repo REPO --split FILE`,
+//! with `--code-commit HEX` (default: corpus c1's pin) and, to count shell
+//! calls as reads, `--shell-root ROOT --pin-tree DIR` together.
 //!
 //! Every refusal names its cause and exits 2.
 
@@ -15,6 +37,8 @@ mod mem2;
 mod mem2c;
 mod mem2d;
 mod mem2x;
+mod mem4;
+mod mem4_sched;
 mod reads;
 mod s0;
 mod sig2;
@@ -30,7 +54,7 @@ fn die(e: OmError) -> ! {
 }
 
 fn usage(msg: &str) -> ! {
-    eprintln!("om-reuse: {msg}\nusage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...\n       om-reuse mem1 --corpus FILE [options, see sim.rs]\n       om-reuse helix0 --sessions DIR --tokenizer DIR --code-repo REPO --code-commit HEX --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR]");
+    eprintln!("om-reuse: {msg}\nusage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...\n       om-reuse mem1 --corpus FILE [options, see sim.rs]\n       om-reuse mem4 --corpus FILE\n       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N]\n       om-reuse helix0 --sessions DIR --tokenizer DIR --code-repo REPO --code-commit HEX --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR]");
     std::process::exit(2)
 }
 
@@ -48,6 +72,8 @@ fn main() {
         "mem2c" => mem2c::cmd_mem2c(rest),
         "mem2d" => mem2d::cmd_mem2d(rest),
         "mem2x" => mem2x::cmd_mem2x(rest),
+        "mem4" => mem4::cmd_mem4(rest),
+        "mem4-sched" => mem4_sched::cmd(rest),
         "helix0" => helix0::cmd_helix0(rest),
         "ktrace2" => mem2x::cmd_ktrace2(rest),
         "sig2" => sig2::cmd_sig2(rest),

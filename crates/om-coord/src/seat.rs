@@ -48,7 +48,8 @@ pub const SEAT_ACT_VERSION: u16 = 1;
 /// What a seat act asks the coordinator to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SeatKind {
-    /// A nudge in the person's words. Never stops the agent.
+    /// A nudge in the person's words (UTF-8, 1 to
+    /// [`MAX_NUDGE_TEXT_BYTES`] bytes). Never stops the agent.
     Nudge { text: Vec<u8> },
     /// Stop and redesign now, after the nudge of that digest (a nudge this
     /// coordinator sent to the same agent).
@@ -71,6 +72,7 @@ pub struct SeatAct {
     pub principal: Digest32,
     /// The act's place in the seat queue, from 1.
     pub seq: u32,
+    /// 1 to 64 bytes of `[A-Za-z0-9_-]`.
     pub agent: Vec<u8>,
     pub kind: SeatKind,
 }

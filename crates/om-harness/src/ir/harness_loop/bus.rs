@@ -45,14 +45,18 @@
 //! opt-ask  = 0x01 | 0x02 kind:u8 (0x01 question | 0x02 tools | 0x03 slice | 0x04 well
 //!                                 | 0x05 budget) text:bytes (1 ..= 16384 UTF-8)
 //! done     = head:digest (not zero) entries:u64 (>= 2)
-//! nudge    = signal evidence_count:u32 (1 ..= 16) call_at* text:bytes (1 ..= 4096 UTF-8)
-//! order    = signal nudge:digest (not zero) evidence_count:u32 (1 ..= 16) call_at*
+//! nudge    = signal evidence_count:u32 (<= 16) call_at* text:bytes (1 ..= 4096 UTF-8)
+//! order    = signal nudge:digest (not zero) evidence_count:u32 (<= 16) call_at*
 //! answer   = proposal:digest (not zero) verdict
 //! verdict  = 0x01 approve | 0x02 amend text:bytes (1 ..= 16384 UTF-8)
 //!          | 0x03 stop text:bytes (1 ..= 16384 UTF-8)
 //! cancel   = (nothing)
 //! signal   = 0x01 repeated_call | 0x02 failing_calls | 0x03 spend_without_movement
+//!          | 0x04 seat
 //! ```
+//!
+//! `evidence_count` is 0 for the signal `seat` (packet EDGE-4) and at least 1
+//! for every other. Call lists are strictly ascending.
 //!
 //! # The coordinator's chain
 //!
@@ -66,6 +70,13 @@
 //!       | 0x05 close sent:u32 took:u32
 //!       | 0x06 asked agent:bytes proposal:digest (not zero) request:digest (not zero)
 //!              reply:opt-digest                     (packet COORD-2, the model answerer)
+//!       | 0x07 accept epoch:u64 (>= 1) member_count:u32 (1 ..= 4096)
+//!              (agent:bytes message:digest (not zero))*       agents in name order
+//!       | 0x08 governed agent:bytes signal nudge:u8 (0 | 1) receipt:digest (not zero)
+//!       | 0x09 seat agent:bytes act:digest (not zero) seq:u32 (>= 1)
+//!       | 0x0a seat_refused agent:bytes act:digest (not zero) seq:u32 (>= 1) why
+//! why   = 0x01 no_agent | 0x02 agent_not_open | 0x03 no_nudge | 0x04 no_proposal
+//!       | 0x05 not_the_answerer
 //!       | 0x0b lost agent:bytes why:bytes (1 ..= 1024 UTF-8)          (2026-12-25)
 //! ```
 //!
@@ -165,8 +176,8 @@ pub enum Trigger {
     StallLimit { stalled: u32 },
     /// The same-approach refusal was reached this many times in the run.
     SameApproach { refusals: u32 },
-    /// The coordinator ordered it after a nudge was ignored; the digest of
-    /// the order message.
+    /// The coordinator ordered it, after a nudge was ignored or on the
+    /// seat's act; the digest of the order message.
     Ordered { order: Digest32 },
 }
 
@@ -930,7 +941,8 @@ pub enum CoordKind {
         body: u8,
         seq: u32,
     },
-    /// Last entry.
+    /// Last entry. `sent` and `took` count the chain's `Sent` and `Took`
+    /// entries; a log check refuses other totals.
     Close { sent: u32, took: u32 },
     /// Packet COORD-2: the coordinator's model answerer was asked about
     /// the proposal of digest `proposal` from `agent`. `request` is the
@@ -1584,7 +1596,7 @@ pub enum AnswererPolicy {
 /// coordinator chain's `Open` entry.
 ///
 /// ```text
-/// policy   = "om-coord-policy" (15 bytes) version:u16 (=1)
+/// policy   = "om-coord-policy" (15 bytes) version:u16 (1 | 2)
 ///            repeat_window:u32 (repeat_count ..= 64) repeat_count:u32 (2 ..= 16)
 ///            failing_streak:u32 (1 ..= 16) grace_turns:u32 (1 ..= 1024)
 ///            envelope:(0x01 none | 0x02 tokens:u64 (>= 1) runs:u32 (>= 1)
@@ -1603,9 +1615,14 @@ pub enum AnswererPolicy {
 /// calls that make a signal always fit a nudge's evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CoordinatorPolicy {
+    /// How many of the newest calls are searched for a repeat.
     pub repeat_window: u32,
+    /// Occurrences of one call in that window that fire `repeated_call`.
     pub repeat_count: u32,
+    /// Failing calls in a row that fire `failing_calls`.
     pub failing_streak: u32,
+    /// Turns after a nudge was taken in within which the same signal brings
+    /// an order.
     pub grace_turns: u32,
     /// No envelope, no spend signal.
     pub envelope: Option<SpendEnvelope>,

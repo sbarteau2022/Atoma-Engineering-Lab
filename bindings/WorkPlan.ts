@@ -1,8 +1,9 @@
 // Generated from crates/om-harness/src/ir/work_plan.rs by ts-rs. Do not edit.
 export type WorkPlan = { 
 /**
- * One after another until one is kept, or all at once. The first that
- * passes in the listed order is kept either way.
+ * In a plan that changes files: one after another until one is kept, or
+ * all at once; the first that passes in the listed order is kept. A plan
+ * that only looks runs every solution and keeps none.
  */
 order: Order, 
 /**

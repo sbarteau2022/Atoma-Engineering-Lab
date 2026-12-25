@@ -2,8 +2,8 @@
 //! read a metric, compare with the baseline (C90 a, C91).
 //!
 //! Provenance: written in this repository for packet PH-3 against rules C88
-//! to C91 of `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`. Ruled here,
-//! recorded in ONE_MIND.md §8.4.8 PH-3 status:
+//! to C91 of `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`. Ruled here for
+//! packet PH-3:
 //! - a gate is a program and its arguments, never `bash -c` text; it runs in
 //!   the directory named, with only the environment the caller gives, and
 //!   what it leaves running is ended with it (a supervised executor);
@@ -27,7 +27,8 @@ use om_harness::{Executor, ProcessConfig, ProcessExecutor};
 use om_ir::OmError;
 use std::path::Path;
 
-/// Most stdout bytes kept from one gate run.
+/// Most stdout bytes kept from one gate run; a gate that passes it ends
+/// `OutputLimit`, a fail.
 pub const GATE_OUTPUT_LIMIT: u64 = 1 << 20;
 
 /// Runs gates. The production runner is [`ProcessGates`]; a test may give
@@ -38,6 +39,7 @@ pub trait GateRunner {
 
 /// Runs each gate as a process with a fixed environment.
 pub struct ProcessGates {
+    /// The whole environment of every gate process; nothing is inherited.
     pub env: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -192,8 +194,9 @@ pub fn regressed(
     None
 }
 
-/// Checks of a gate list (C88): names valid and unique, at least one visible
-/// gate when `need_visible`, no program or argument naming a path in `scope`.
+/// Checks of a gate list (C88): names valid and unique, a time limit on every
+/// gate, a `min` only beside a metric, no program or argument naming a path in
+/// `scope`, and at least one visible gate when `need_visible`.
 pub fn check_gates(gates: &[Gate], scope: &[Vec<u8>], need_visible: bool) -> Result<(), String> {
     let mut seen: Vec<&[u8]> = Vec::new();
     for g in gates {

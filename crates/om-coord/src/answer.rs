@@ -1,5 +1,7 @@
 //! The coordinator's answers to a redesign proposal (card section 3.5): the
-//! rule answerer, the default, and the model answerer, opt-in.
+//! rule answerer, the default, and the model answerer, opt-in. A third
+//! choice, the seat (packet EDGE-4), has the coordinator send no answer of
+//! its own below the redesign bound; the bound's Stop applies to it too.
 //!
 //! Provenance: written in this repository 2026-12-22, packet COORD-2, from
 //! evidence/review/coord-r22.txt (sections 3.3 and 3.5). No source file is
@@ -18,8 +20,8 @@
 //!    and then failed with it: it proposed again after it (it redesigned
 //!    again), or its run closed with any outcome but `Finished`. The text
 //!    names that agent, its proposal's digest and what showed the failure.
-//!    The first such earlier proposal, in the order they were taken, is the
-//!    one named.
+//!    Only earlier epochs are read. Of several such proposals, the one with
+//!    the earliest rank, then the smallest message digest, is named.
 //! 3. **Approve** otherwise. Approving the agent's own proposal is the
 //!    default on purpose: card section 2.4 is the competing prediction that
 //!    an answering coordinator costs tokens and buys nothing.

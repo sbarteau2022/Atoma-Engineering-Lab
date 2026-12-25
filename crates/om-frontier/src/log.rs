@@ -15,8 +15,8 @@
 //! replaced (temporary file, rename) after each entry is appended and synced.
 //! A log may hold one more frame than `HEAD` names: an entry whose append
 //! finished and whose `HEAD` write did not. Opening drops that frame (the step
-//! is redone and, the ports being the same, mints the same bytes). Any other
-//! difference from `HEAD` is a refusal: the chain detects an edit, a
+//! is redone and, the ports being the same, mints the same bytes). A frame cut
+//! short and any other difference from `HEAD` are refusals: the chain detects an edit, a
 //! truncation or a reordering relative to the head, and nothing more (no
 //! secret key; the same limit as the harness's receipts).
 //!

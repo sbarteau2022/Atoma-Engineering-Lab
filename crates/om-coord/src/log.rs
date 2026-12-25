@@ -7,7 +7,7 @@
 //!
 //! A [`CoordReceipt`] is a [`CoordEntryBody`] and the SHA-256 of its
 //! encoding, with private fields and no public constructor. The coordinator
-//! is the only minter ([`CoordLog::mint`] is private to the crate); the other
+//! is the only minter (`CoordLog::mint` is private to the crate); the other
 //! door is [`CoordLog::decode_verified`].
 //!
 //! # The log file, `om-coord-log` version 1
@@ -52,12 +52,17 @@
 //!
 //! `Open` first and only first; `Close` only last, its totals the counts of
 //! `Sent` and `Took` entries; every agent named is one the `Open` entry
-//! lists; per agent, the `Sent` sequence numbers run 1, 2, ... without a gap,
+//! lists (but a `SeatRefused` for want of the agent names one it does not); per agent, the `Sent` sequence numbers run 1, 2, ... without a gap,
 //! and so do the `Took` ones; per agent, every `Read` names the same run and
 //! reads further than the one before; an `Asked` entry comes right after the
 //! `Took` of the proposal it names, from the same agent; a `Lost` entry names
 //! an agent once, and after it nothing is read, accepted or taken of that
-//! agent, and only the seat sends to it. What this detects is
+//! agent, and only the seat sends to it. `Accept` epochs
+//! count 1, 2, ..., its messages are taken in the order accepted, and no
+//! read, accept, close or seat entry comes before the last is taken. Seat
+//! acts count 1, 2, ...; a `Seat` entry is followed by a `Sent` to its agent. A
+//! `Governed` entry is followed by the `Sent` of its nudge, and the nudges
+//! not sent for the seat are all governed or all not. What this detects is
 //! what the loop log detects: an edit, a truncation or a reordering relative
 //! to a head the caller holds.
 
@@ -430,6 +435,7 @@ impl CoordLog {
         self.entries.is_empty()
     }
 
+    /// The last entry's digest, or zero for a log with no entry.
     pub fn head(&self) -> Digest32 {
         self.entries.last().map_or(Digest32::ZERO, |e| e.digest)
     }

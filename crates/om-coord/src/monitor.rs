@@ -85,8 +85,11 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallSeen {
     pub at: CallAt,
+    /// The name digest of the call's record.
     pub name: Digest32,
+    /// Its argument digest.
     pub args: Digest32,
+    /// Module text, "The calls".
     pub failing: bool,
 }
 
@@ -217,7 +220,8 @@ fn mark_after(turn: u32, point: InputPoint) -> CallAt {
 /// What made a signal fire, for its nudge's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FiredDetail {
-    /// The pair occurs `count` times in the last `window` calls.
+    /// The pair occurs `count` times in the last `window` calls (`window` is
+    /// less than the policy's while the run has fewer calls).
     Repeated { count: u32, window: u32 },
     /// `streak` failing calls in a row.
     Failing { streak: u32 },

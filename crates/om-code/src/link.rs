@@ -45,14 +45,15 @@
 //! the site), a leading `::` (a crate name), or a name looked up through
 //! the scopes around the site: each enclosing function, constant or static
 //! (the items and `use` declarations of its body; block scopes are not told
-//! apart, D9), then the enclosing module, then the crate's extern prelude
+//! apart, D9), then the enclosing module, then `std`, `core`, `alloc`,
+//! `proc_macro` and `test` (external), then the crate's extern prelude
 //! (its dependencies, [`crate::manifest::Workspace::extern_prelude`]), then
-//! `std`, `core`, `alloc` and the standard prelude and primitive types
-//! (external). A scope's names are its items, its named imports (`use a::b`,
-//! `use a::b as c`, groups, `self` in a group) and, only when neither
-//! holds the name, its glob imports (`use a::*` of a module or of an enum's
-//! variants); two globs that give different symbols make the name
-//! ambiguous. A `#[macro_export]` macro is also a name of its crate's root.
+//! the standard prelude and primitive types (external). A scope's names are
+//! its items, its named imports (`use a::b`, `use a::b as c`, groups, `self`
+//! in a group) and, only when neither holds the name, its glob imports (`use
+//! a::*` of a module or of an enum's variants); two globs that give different
+//! symbols make the name ambiguous. A `#[macro_export]` macro is also a name
+//! of its crate's root.
 //!
 //! Each later segment is a member of what the path has reached: a module's
 //! names as above (so `pub use` re-exports are followed), an enum's
@@ -63,21 +64,21 @@
 //! are joined.
 //!
 //! Every `use` declaration followed is one hop of the proof. A resolution
-//! that needs more than [`REEXPORT_DEPTH`] hops is a hole with its
-//! [`Reason`]; nothing is guessed. A `use` never resolves through itself: a
-//! lookup that reaches a declaration being resolved skips it (so `use
-//! serde;` finds the crate, and a cycle of re-exports finds nothing and is
-//! unresolved), and a result computed across such a skip is not kept for
-//! reuse. A name missing in a module that holds an item-level macro call is
-//! [`Reason::MacroInScope`], and a name bound in a scope reached by a glob
-//! but unresolved there keeps that reason. At the end, the candidates are
-//! narrowed to the namespace the place asks for (types for a type, values
-//! for an expression, variants, constants and structs for a pattern, traits
-//! for an impl's trait); one candidate is a proven link, more are
-//! ambiguous, except that a `use` whose candidates lie in different
-//! namespaces (a module and a function of one name) imports each, proven.
-//! A method call is a claimed link by name, counted against the workspace
-//! functions of that name, never proven.
+//! that needs more than [`REEXPORT_DEPTH`] hops is an unresolved link
+//! ([`Reason::ReexportDepth`]); nothing is guessed. A `use` never resolves
+//! through itself: a lookup that reaches a declaration being resolved skips
+//! it (so `use serde;` finds the crate, and a cycle of re-exports finds
+//! nothing and is unresolved), and a result computed across such a skip is
+//! not kept for reuse. A name missing in a module that holds an item-level
+//! macro call is [`Reason::MacroInScope`], and a name bound in a scope
+//! reached by a glob but unresolved there keeps that reason. At the end, the
+//! candidates are narrowed to the namespace the place asks for (types for a
+//! type, values for an expression, variants, constants and structs for a
+//! pattern, traits for an impl's trait); one candidate is a proven link, more
+//! are ambiguous, except that a `use` whose candidates lie in different
+//! namespaces (a module and a function of one name) imports each, proven. A
+//! method call is a claimed link by name, counted against the workspace
+//! functions of that name in an impl or a trait, never proven.
 //!
 //! # The C family and the ABI (packet CODE-3)
 //!
@@ -230,7 +231,8 @@ pub enum AbiStanding {
     /// are not one declaration.
     Ambiguous(u32, AbiWhy),
     /// One declaration group, and a floored, refused or unread C-family
-    /// file may declare the name too.
+    /// file may declare the name too, or the group has more declarations
+    /// than a link can list.
     Unproven,
     Unresolved(Reason),
 }

@@ -1,0 +1,130 @@
+Packet MEM-4, first half: which recurrent states a sequence keeps. Written before the simulator and before any measurement (2026-12-25).
+Provenance: written in this repository, from the memory audit of the same day (PREREG.txt, §3.5.6 level 1) and FRONTIER A-PREFIX.4.
+
+Why this comes before MEM-3 (coded pages on disk). The contract put MEM-3 first. Arithmetic on numbers already measured says that is the
+wrong order: a state is 20,201,472 bytes and a page of 64 tokens 786,432, and a restore point with a state at each page is 96.3 % state.
+Coding its page 1.403 times smaller makes the pair 1.011 times smaller, and coding both 1.17. Keeping 8 states of 128 makes the same
+8,192 tokens 10.2 times smaller (2,686 MB to 262 MB). With few states the pages are 38 % of what is left, and only then is MEM-3 worth its code.
+Both statements are for Qwen3.5-0.8B 8-bit; a model without recurrent layers has no states, and spills nothing today.
+
+Nearest neighbours (FRONTIER A-PREFIX.4). Marconi keeps states at branch points and at the end. Sparse Prefix Caching solves the placement for a
+known distribution of reuse depths. HiState picks an interval by segment and reports placement worth 9 to 10 %, eviction 37 %.
+FrontierReplay writes exact states after an uncut prefill. Where the wins came from: a state is worth something only where a later prompt
+departs from the earlier one. What none states is a bound per sequence that holds for any depth of departure: distances that double
+lose at most half of the distance back, with a number of states that grows as the logarithm.
+
+The rule. A sequence keeps at most K states: at its last page boundary (d = 0) and nearest to 64, 128, 256 ... tokens before it. When it grows, the
+new boundaries join and whatever is nearest to no distance goes. A state on a span that was reused, not computed, exists only if it was
+kept before: the simulator must not invent it.
+
+Data. corpus c1: 24 recorded agent sessions, 349 requests, the ids our server would prefill (crates/om-reuse/src/corpus.rs). It was read
+before for page eviction (PR-MEM-1), never for states. Nothing is tuned; both splits are reported. Pages are kept without limit here:
+this asks about states only. Hit = the deepest state at or before the end of the common prefix.
+Arms: a state at every page (the ceiling); doubling; even spacing with the same K; the K newest boundaries; prompt ends only. K = 1 to 8.
+
+Predictions.
+D1  Doubling with K = 8 loses under 5 % of the ceiling's hit tokens. 85 %.
+D2  Prompts depart from the one before within 64 tokens of its end in over half of the requests (the template closes the turn
+    differently when it becomes history). 75 %.
+D3  Even spacing with K = 8 loses more than doubling. 80 %.
+D4  K = 3 already loses under 5 %. 55 %.
+D5  States at the exact prompt end alone lose over 20 %. 55 %.
+Kill line: D1 false: distances that double are not the rule; the arm with the least loss is taken, or the packet stops if none is under 5 %.
+What it cannot show: branching workloads (the corpus is mostly one line of turns), other harnesses, time.
+
+SECOND HALF, written after the first was read and before anything below was run (2026-12-25).
+What the first half left out. Each session was its own line, so a head that sessions share (the system prompt and the tools) did not count.
+With only the last two boundaries kept, a new session finds the pages of that head and no state to go with them.
+The rule to test, with no number fitted to the corpus: a request leaves a state at the last two page boundaries of its prompt, and one more at
+the end of the pages it found cached when no state stood there. That end is where two prompts were seen to depart (Marconi's
+branch point, found by the lookup itself instead of by a trial insertion). At most three states a prompt.
+Measured with the same corpus, all sessions in the corpus' order in one store without limit; ceiling: a state at every page of all of them.
+E1  The last two alone lose over 5 % of that ceiling. 60 %.
+E2  With the branch state the loss is under 5 % on both splits. 75 %.
+E3  With the branch state the loss is at least a third less than without. 60 %.
+Kill line: E2 false: the scheduler gets no such rule until a better one is found.
+Then in the scheduler: the rule is an option of the run's configuration, absent in older records, which replay as before. States made only
+where they are kept; the reply keeps its own last two, which the corpus cannot judge.
+F1  Tokens are the same with the rule and without, at pipeline depth 1 and 2, with and without restore points. 90 %.
+F2  With as many state slots as the MLX server has for 4 sequences, several sessions in turn reuse more tokens than with a state at every page,
+    since one long prompt no longer pushes out the states of the others. 80 %.
+F3  With restore points the bytes written fall at least five times on prompts of 20 pages and more. 80 %.
+Kill line: F1 false after the faults found are fixed, or F2 false.
+
+AMENDMENT, after E1 to E3 were read (E1 wrong: the last two alone lose 0.00 % on both splits; E2 holds; E3 has nothing left to
+reduce) and before the scheduler was changed or anything below was run (2026-12-25).
+The branch state is not built. The corpus gives it no use, and the scheduler could not make it: a state is cached only by the request
+that wrote the page under it, and at a branch point another request wrote that page. Loosening that rule for a gain of
+nothing measured would be wrong.
+What stays open without it: prompts that share a long head and end far from it (a system prompt, then a long question). Only the
+head's own writer can leave a state there, on its first pass, and it can know the place: the prompt comes with its typed spans,
+and the head is the leading spans of system and tools. So the rule is: the last page boundary in the head, and the last two of
+the prompt. At most three states a prompt, and two of the reply.
+E4  On the corpus this loses under 1 % on both splits and makes at most a tenth of the states of one at every page. 90 %.
+F2 and F3 are asked of this rule.
+
+F2 AND F3 READ, F1 NOT RUN (2026-12-25; `om-reuse mem4-sched`, the scheduler itself over the corpus, evidence/memory-audit/mem4-sched.txt).
+F2 is WRONG. With the MLX server's pools for 4 sequences and a state at every page, the rule resumes 868,032 tokens against 964,416
+(dev) and 497,856 against 504,576 (held). The kill line fires: the rule does not go into the scheduler on this ground.
+The prediction misread the server. It plans a slot for every state the pages can hold, so slots never run out before pages, and
+fewer states per request free nothing that anyone was short of. The rule resumed the same number at 2,248 slots and at 288.
+F3 holds against a state at every page (9.0 and 10.4 times fewer bytes), but a plain state at every 8th page already gives 6.5 times.
+
+THIRD HALF, a new question with its own kill line, written after the above was read and before anything below was run (2026-12-25).
+What the numbers do show is that the memory is in the slots nobody needs: with a state at every page 4 sequences of 560 pages are given 45.4 GB of
+states beside 1.8 GB of pages. The question that matters is what the same BYTES resume, and the rival is not a state at every page but the
+best plain stride, which costs no new rule at all.
+Pools: B = 2, 4 and 8 GB (10^9) for pages and states together, 4 running, no restore points; 8 slots for the running, then P pages and one slot for
+every s pages. Plain strides s = 1, 2, 4, 8, 16, 32, 64, 128. The rule of few states with one slot for every 32 pages (16 and 64 are shown, not judged).
+Measured: prompt tokens resumed on the same corpus, both splits.
+G1  At every budget and split the best plain stride resumes at least twice what a state at every page does. 75 %.
+G2  The best plain stride is 16 pages or more at 2 and 4 GB. 65 %.
+G3  The rule resumes at least 5 % more than the best plain stride in at least four of the six cases. 45 %.
+Kill line: G3 false: the rule is taken out of the code again, and what is built instead is a stride the server chooses from its
+budget (today the operator must state it).
+
+THE MEASURE CORRECTED while G1 to G3 were being read (2026-12-25). `prefix_hit_tokens` counts what a preempted request finds of its own work,
+so with small pools it rose to 7 times the tokens of all prompts. Read instead: prompt tokens less the tokens computed. Without a
+preemption the two are the same number, and those rows had been seen when this was written. The predictions and the kill line stand.
+
+G READ (2026-12-25; mem4-bytes-c1.txt). G1 holds, more strongly than asked: a state at every page cannot hold the longest prompt of the corpus at any
+of the three budgets, so it does not serve it at all. G2 holds: the best plain stride at 2 GB is 128 and at 4 GB 64. G3 is WRONG: at one slot
+for 32 pages the rule is behind the best plain stride at 2 GB and at 4 GB (held), and 1 to 5 % ahead in the other three. The kill line stands: the rule comes out.
+Two things were learnt on this corpus, and are therefore only guesses until another one is read:
+- The best stride moves with the budget, and it was the smallest at which the page pool held about six contexts.
+- At the SAME number of slots the rule was ahead of the plain stride with a slot for 32 or 64 pages and behind it with one for 16.
+  (The commit before this one said "ahead in every case", which was wrong; corrected before corpus c3 was converted.)
+
+FOURTH QUARTER: a corpus not looked at for this packet, written before it was converted or read (2026-12-25).
+Corpus c3 (evidence/mem/corpus-c3, 69 accepted sessions of work on this repository), 12 sessions in turn, group after group in the corpus' order;
+the context is the longest prompt with its reply, as before; 4 running, no restore points, B = 2, 4 and 8 GB, strides 1 to 128.
+The server's choice S: the smallest stride of 1, 2, 4 ... 128 at which the page pool holds six contexts (one and a half times the four
+running), else 128. Nothing is fitted on c3.
+H1  At every budget S resumes at least 90 % of what the best plain stride does. 65 %.
+H2  At S the rule of few states resumes at least 5 % more than the plain stride S at all three budgets. 25 % (55 % before the correction above).
+Kill lines: H1 false: no such choice is built, the operator goes on stating the stride. H2 false: the rule is dropped for good.
+Only if H1 and H2 both hold do F1 and the review follow with the rule in; if H1 alone holds, the choice of the stride is built without it.
+Made smaller before any row of c3 was read (2026-12-25): the corpus is 96 sessions and 69 million prompt tokens, 30 times c1, hours for this grid.
+Read are its first 24 sessions by name, accepted or not (whether the work was accepted says nothing about reuse), and the strides 8 to 128:
+below 8 the pools of these budgets do not hold the longest prompt, or preempt without end. The predictions and kill lines stand.
+
+H READ (2026-12-25; mem4-bytes-c3.txt; the row of the rule at 2 GB and 128 pages was still running). H1 is WRONG: S resumes 77 % of the best plain
+stride at 8 GB (S = 32: 4,644,864 against 6,012,928 at 64) and 51 % at 4 GB (S = 128: 1,916,928 against 3,739,648 at 64). The server
+gets no automatic stride. H2, judged at 4 and 8 GB, points the other way than expected: at S the rule resumes 2.03 and 1.19 times the plain stride.
+By the line above the rule goes in only if H1 holds too, so it comes out of the scheduler now. H2 not being false, it is not dropped for good.
+What both corpora show for the rule at the SAME slots and pages, one slot for every 64 pages: ahead in all six cases read at 4 and 8 GB, by 14 to 34 %.
+
+FIFTH QUARTER, the last for this rule: 24 sessions nobody has looked at, written before they are cut out or run (2026-12-25).
+Sessions 25 to 48 of the same corpus c3 (sha256 96054391216052236a3cfe2d45c5a931bb71114651b352f4d41abcd1ab045efb of the converted file),
+12 in turn, 4 running, 4 and 8 GB, one slot for every 16, 32, 64 and 128 pages; the program of commit 8256fa74, unchanged. They come from
+the same project as the first 24, so this tests the choice of sessions and not of the kind of work; c1 is the other kind.
+I1  At one slot for 64 and for 128 pages the rule resumes at least 10 % more than the plain stride with the same slots and pages, at both
+    budgets (four cases, all four). 60 %.
+I2  The best row of the rule resumes at least 5 % more than the best plain row, at both budgets. 60 %.
+Kill line: I1 or I2 false: the rule is dropped for good. Both hold: it goes in as a choice the operator makes (off unless asked for),
+then F1 (tokens equal, runs replay) and an independent review decide whether it stays.
+
+I READ (2026-12-25; mem4-bytes-c3b.txt). I1 is WRONG: at 4 GB and one slot for 64 pages the rule is 8.3 % ahead, not 10. The other three cases are
+91 % (4 GB, 128), 24.9 % (8 GB, 64) and 3.8 times (8 GB, 128). I2 holds: the best row of the rule resumes 1.91 and 1.26 times the best plain
+row. The kill line says "I1 or I2 false: dropped for good", so it is. The rule is out of the scheduler and F1 is not run.
+Also finished: H at 2 GB, where S = 128: the rule 1,275,535, the plain stride 49,075. H2 holds at all three budgets.

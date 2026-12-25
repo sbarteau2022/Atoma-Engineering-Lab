@@ -1,0 +1,45 @@
+Packet MEM-2: the folder of restore points has a budget that moves, and what goes is a recorded decision. Written before the change
+and before any new measurement (2026-12-25).
+Provenance: written in this repository, from the memory audit of the same day (PREREG.txt, §3.5.6 rules 2 to 5).
+
+What is there (read, main 843b105b). With --restore-points every evicted checkpoint (20,201,472 bytes on Qwen3.5-0.8B) and each page of its
+chain becomes a file, and no file goes until the next start (MEM-1). The scheduler lists them in `spilled` and `spilled_pages`, and the typed
+index raises its ceiling by each page. A full disk refuses the write, which stops the run by name. The driver's list of
+times (`RestoreStore::times`) grows by one entry a file.
+
+Nearest neighbours. Web and file caches that weigh cost against size: GreedyDual-Size (Cao and Irani, 1997) keeps
+priority = clock + cost / size and raises the clock to the priority of what it drops, so an old entry ages without a time
+constant. SARIA (arXiv 2610.31169) counts what a disk tier costs in writes: at its measured rate a 4 TB drive uses its five-year
+write allowance in about 70 days. Shipped offloaders (llm-d's, read today) write in the background and drop by use. Where the wins came from: weighing by what
+a miss costs, and not writing what will not be read. What none of them needs is ours: a state is of use only with the pages
+before it, and a replay must drop the same files.
+
+Change.
+1  A new input says how many bytes the folder may hold, and what a page and a state weigh. Only a run that spills takes it.
+   Nothing is written into an older run's record, and older records read as before.
+2  The scheduler counts what is on disk and on its way there. Over the budget it drops restore points until it is under. A restore point is a state
+   and the pages that only it needs. Its priority is clock + (tokens to compute again without it) / (bytes it frees), in whole
+   numbers. Each drop is a decision in the record and an action for the driver, which deletes the files and their index rows.
+3  A page that no state on disk or in a slot still needs goes with the last state that needed it.
+4  The driver sets the budget: the folder never holds more than it leaves free on that disk. It measures after a spill, and
+   tells the scheduler when the budget falls, or when it rises and the last one was in the way.
+5  The list of times becomes a count and sums per kind.
+
+Bound. On disk: the budget, and the spills of one input more. A replay needs no measurement: the budgets are in the record.
+
+Predictions.
+B1  Tokens are the same as without a budget, and the replay is equal, with the budget cut to a tenth in the middle of a run, at pipeline depth 1
+    and 2. 85%: a drop that races a restore of the same input is the likely fault.
+B2  The folder is at or under the budget after each input, but for the spills of that input. 90%.
+B3  On sessions that share a long start, dropping by cost for each byte loses fewer prefix-hit tokens than dropping the oldest, at a budget
+    of a quarter of what the run would write. 65%.
+B4  The random test of the scheduler (`fuzz_with_page_runs_on_disk`) with budgets that change at random finds at least one fault in
+    the first version. 80%.
+B5  A server that fills its disk today stops; with the budget it goes on. 90%.
+Kill lines: B1 false on any run after the faults found are fixed; B2 over by more than one input's spills; B3 worse than dropping the oldest: then the
+oldest goes first and the priority is removed.
+
+Security card (rule R23). What opens newly: the scheduler can ask for files to be deleted. First layer: the action names a block hash and a kind,
+never a path; the store builds the path itself inside its folder. Second: only a file the store wrote in this run is deleted, any other
+is refused by name. Third: the folder's lock (MEM-1). What gets through: a process with the server's own rights. What closes: a client can no longer
+fill the disk by sending many different prompts.

@@ -15,14 +15,21 @@
 
 #![forbid(unsafe_code)]
 
+/// The document that holds the blocks, at the repository root.
 pub const DOCUMENT: &str = "ONE_MIND.md";
+/// The file of freeze lines, at the repository root.
 pub const FREEZE_FILE: &str = "preregistrations.freeze";
 
+/// One freeze line: the fields in the order the line holds them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
+    /// The preregistration id, as [`check_id`] takes it.
     pub id: String,
+    /// SHA-256 of the block's bytes, 64 lowercase hex characters.
     pub sha256: String,
+    /// The commit the line names, 40 or 64 lowercase hex characters.
     pub commit: String,
+    /// `YYYY-MM-DD`, as [`check_date`] takes it.
     pub date: String,
 }
 
@@ -64,6 +71,9 @@ pub fn block<'a>(doc: &'a str, id: &str) -> Result<&'a str, String> {
     Ok(&rest[..end_at])
 }
 
+/// Every entry of the freeze file's text, in file order. An empty text has
+/// none. Refused: a CR, a missing final newline, a blank or malformed line,
+/// and a second line for one id.
 pub fn parse_freeze(text: &str) -> Result<Vec<Entry>, String> {
     if text.is_empty() {
         return Ok(Vec::new());
@@ -102,6 +112,7 @@ fn parse_line(line: &str, n: usize) -> Result<Entry, String> {
     Entry::new(parts[0], parts[1], parts[2], parts[3]).map_err(|e| format!("line {n}: {e}"))
 }
 
+/// ASCII letters, digits and hyphens, the first a letter.
 pub fn check_id(id: &str) -> Result<(), String> {
     let ok = id.starts_with(|c: char| c.is_ascii_alphabetic())
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
@@ -122,6 +133,8 @@ fn check_hash(hash: &str) -> Result<(), String> {
     }
 }
 
+/// The shape only: 40 or 64 lowercase hex characters. Whether the commit
+/// exists is not asked.
 pub fn check_commit(commit: &str) -> Result<(), String> {
     let n = commit.len();
     if (n == 40 || n == 64) && commit.bytes().all(is_lower_hex) {
@@ -137,6 +150,8 @@ fn is_lower_hex(b: u8) -> bool {
     b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
 }
 
+/// `YYYY-MM-DD` with month 1 to 12 and day 1 to 31. The day is not held to
+/// the month's length.
 pub fn check_date(date: &str) -> Result<(), String> {
     let b = date.as_bytes();
     if b.len() != 10

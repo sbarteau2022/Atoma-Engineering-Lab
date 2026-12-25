@@ -38,7 +38,7 @@
 //! taken, and refuse, naming the file: a name of any other form, a
 //! sequence number of 0, two files of one place, a gap (a file whose place
 //! is past the next while the next is missing, in a second listing too: see
-//! [`Queue::read_listed`]), and bytes whose SHA-256 is not the name's.
+//! `Queue::read_listed`), and bytes whose SHA-256 is not the name's.
 //!
 //! Every file is opened without following a link and without waiting, and
 //! must be a regular file no longer than the longest its queue can hold
@@ -1167,9 +1167,9 @@ impl CoordinatorBus for SpoolCoordinator {
 }
 
 /// The edge's end of a spool's seat queue (packet EDGE-4): the queue's one
-/// writer. It writes each act at the place its `seq` names, so an act
-/// written again after a crash is [`Delivery::AlreadyThere`] and never a
-/// second act.
+/// writer. It writes each act at the place its `seq` names, which must be
+/// the next, so an act already in the queue is refused and no place ever
+/// holds a second act.
 pub struct SeatWriter {
     queue: Queue,
 }

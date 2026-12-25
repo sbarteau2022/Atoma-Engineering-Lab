@@ -1,6 +1,14 @@
-//! The D-2 kernel (ONE_MIND.md §3.7.1 Part K, packet P6-02).
+//! The D-2 state (ONE_MIND.md §3.7): the toroidal kernel of §3.7.1 Part K
+//! (packet P6-02) and what was built beside it.
 //!
-//! Degree `n`, floor `ε` and leak `ρ` are arguments. None has a default.
+//! [`kernel`] and [`block`] are the kernels; [`clock`] and [`flux`] the 2:1
+//! clock; [`ledger`] and [`feed`] the stored amplitude; [`hold`] and
+//! [`memory`] the residual records; [`recall`], [`recall_store`] and
+//! [`scope`] the recall reads; [`mind_read`], [`mind_read_scaled`] and
+//! [`ff_read`] the reads of a feed-forward block as keys and values.
+//!
+//! A kernel's degree `n`, floor `ε` and leak `ρ` are arguments. None has a
+//! default.
 //! The check script `scripts/verify/toroidal_math_check.py` is the reference
 //! for the tests. This crate trains nothing and measures no quality.
 //!
@@ -8,8 +16,10 @@
 //! the radial weight to the harmonics only is sandboxed at
 //! `sandbox/torus-attn/` (record IR-D-TORUS-01). That defect is not carried.
 //!
-//! `om-server d2 verify` is the consumer (packet P6-06). The tests in this
-//! crate are the other callers.
+//! Callers outside tests: `om-server d2 verify` (packet P6-06) runs
+//! `kernel`, `clock`, `ledger`, `hold` and `memory`; `om-drive` uses `feed`
+//! and `ledger` to replay a regulator log, and `recall_store` in draft lane
+//! R, which `om-server` also builds stores for and reports on.
 
 #![forbid(unsafe_code)]
 

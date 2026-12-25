@@ -25,18 +25,19 @@
 //!   `native/rt/rt_abi.h`, and the plan builder and validator.
 //! - [`machine`]: [`machine::SchedulerCore`] and [`machine::Session`].
 //! - [`policy`]: the decision points as a trait, the source's rules as the
-//!   default implementation, [`policy::FcfsLazyLru`], and the reuse policy
-//!   of packet SC-1, [`policy::FcfsReuse`].
-//! - [`record`], [`log`], [`replay`]: the records, the chained logs, replay.
+//!   default implementation, [`policy::FcfsLazyLru`], the reuse policy of
+//!   packet SC-1, [`policy::FcfsReuse`], and the lane policy of packet
+//!   SC-2, [`policy::FcfsLane`].
+//! - [`record`], [`log`], [`mod@replay`]: the records, the chained logs, replay.
 //! - [`refusal`]: every way the core says no, as data.
 //! - [`determinism`], [`pages`]: the source's seed derivation and block hash.
 //! - [`types`]: configuration, requests, finish reasons, counters.
 //!
 //! # Stated limits
 //!
-//! - **Two policies.** The decision points are a trait; the default is the
+//! - **Three policies.** The decision points are a trait; the default is the
 //!   source's rules (`fcfs-lazy-lru`, version 1, digest unchanged), and
-//!   packet SC-1 adds `fcfs-reuse` (version 1: the lowest predicted reuse
+//!   packet SC-1 adds `fcfs-reuse` (version 3: the lowest predicted reuse
 //!   evicted, the lowest expected loss preempted with anti-thrash
 //!   protection, a shrink before a preemption). Measured on the reference
 //!   engine, P1 of the R22 report: 59 steps and 8 preemptions against the
@@ -54,18 +55,24 @@
 //!   token in 1 step, its stated bound of 3 met. The B4 and M6 flags
 //!   of the source (calibrated budget, superpage, SRPT, prefix-hit order,
 //!   weighted budget, session hazard, spill) are off by default there, have
-//!   no caller, and rest on simulated evidence; they are not here.
-//! - **No trie, no spans (audit F8).** The source's typed context trie grows
-//!   without bound and depends on a fixed-point module (`cordic`) that is not
-//!   in this repository. The core keeps no structure that grows with the
-//!   number of requests served: its live state is bounded by the pool and the
-//!   queue bound, and its logs are the caller's to keep (the core keeps two
-//!   32-byte heads).
-//! - **One step in flight.** Depth-2 planning is forbidden by PR-SCHED-1
-//!   until the host-gap measurement exists.
+//!   no caller, and rest on simulated evidence; they are not here. Stage OFF's
+//!   spill to disk
+//!   ([`types::SchedulerConfig::spill_snapshots`]) is this repository's own,
+//!   not the source's.
+//! - **Not the source's trie (audit F8).** The source's typed context trie
+//!   grows without bound and depends on a fixed-point module (`cordic`) that
+//!   is not in this repository. The default prefix index is the page chain;
+//!   [`types::PrefixIndex::Dag`] adds an index of typed spans over `om-dag`,
+//!   bounded by the page pool. Without spill the core's live state is bounded
+//!   by the pool and the queue bound. With spill it also remembers every
+//!   block on disk, which grows with the blocks spilled. The logs are the
+//!   caller's to keep (the core keeps two 32-byte heads).
+//! - **At most two steps in flight** ([`machine::MAX_IN_FLIGHT`], packet
+//!   ASYNC-1). The second is planned ahead only where the first one's result
+//!   cannot change it (see [`machine`]). No timing of the gain exists here.
 //! - **No engine, no driver.** A scripted result is input data for a state
-//!   machine; it is not evidence about any engine. The driver task, the FFI
-//!   and the engine wrapper (restore, reap) are other packets.
+//!   machine; it is not evidence about any engine. The driver is `om-drive`
+//!   and the engine binding is `om-engine-sys`.
 //! - **Host placement is recorded, not honoured.** The policy may name a Host
 //!   placement for an evicted block; the core has no host tier and records
 //!   that the placement was dropped.

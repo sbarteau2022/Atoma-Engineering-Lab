@@ -27,13 +27,15 @@
 //!
 //! - `changed` is taken only where the place did change, and `holds` only
 //!   where it did not: by its symbol, and for a symbol that holds others, or a
-//!   place outside every symbol, by its own lines.
-//! - `holds` quotes the whole line of *every* site of the place, as the base
-//!   tree has it; for a place that is a whole file, a line that writes a name
-//!   the file was issued for. The contract gives line numbers and names, never
-//!   a line. Version 1 took a name the contract itself listed (review R15,
-//!   F1), and version 2 took `#[cfg(test)]` for a whole file (second read,
-//!   S5). A short line can still be guessed.
+//!   place outside every symbol, by its own lines. A whole-file place may
+//!   hold in a changed file, when every line quoted for it still stands.
+//! - `holds` quotes the whole line of *every* site of a caller place, as the
+//!   base tree has it (a dependency takes one line); for a place that is a
+//!   whole file, a line that writes a name the file was issued for. The
+//!   contract gives line numbers and names, never a line. Version 1 took a
+//!   name the contract itself listed (review R15, F1), and version 2 took
+//!   `#[cfg(test)]` for a whole file (second read, S5). A short line can
+//!   still be guessed.
 //! - Whatever differs between the trees and is not a touched symbol is named
 //!   in an `also` line: a manifest, a script, a `use`, a macro's constants, a
 //!   new `impl`. The graph cannot say what those touch, so somebody must.
@@ -211,11 +213,12 @@ pub struct Site {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Place {
     pub side: Side,
-    /// How the graph is sure of it (`use`, `hard`, `soft`, `abi`, `file`, or a
-    /// link kind for a dependency).
+    /// How the graph is sure of it (`use`, `hard`, `soft`, `abi`, `claimed`,
+    /// `file`, or a link kind for a dependency).
     pub class: String,
     pub path: String,
-    /// The enclosing symbol; `-` when the graph knows only the file.
+    /// The enclosing symbol; `-` when the graph knows only the file, or when
+    /// no symbol encloses the sites.
     pub within: String,
     /// Empty when the graph knows only the file.
     pub sites: Vec<Site>,
@@ -231,9 +234,9 @@ pub struct Contract {
     pub graph: Digest32,
     /// How many places may come back `unread`, each with its reason.
     pub may_leave: u32,
-    /// What the graph could not tie, so that both sides see it: names inside
-    /// the touched symbols it could not resolve, and files that write a
-    /// touched name and that no chain of links ties to it.
+    /// What the graph could not tie, so that both sides see it: claimed links
+    /// inside the touched symbols, and files that write a touched name and
+    /// that no chain of links ties to it.
     pub unresolved: u32,
     pub untied: u32,
     /// Path and in-file symbol name, ascending.
@@ -272,8 +275,8 @@ pub struct Handback {
     /// Files that differ in more than the touched symbols, ascending, each
     /// with what changed in it and why.
     pub also: Vec<(String, String)>,
-    /// Path and name of every symbol that was to be touched and was not, in
-    /// the contract's order, each with why.
+    /// Path and name of every symbol that was to be touched and was not, each
+    /// with why.
     pub untouched: Vec<(String, String, String)>,
     pub bounds: Vec<Bound>,
 }
@@ -1161,8 +1164,8 @@ fn judge(b: &Bound, evidence: &dyn Fn(&str) -> Option<Weighed>) -> Vec<String> {
 /// handback says of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
-    /// Every symbol of the base tree whose bytes are not the same in the
-    /// submitted one, the innermost ones, removed ones included.
+    /// Every symbol of the base tree whose code (body digest) is not the same
+    /// in the submitted one, the innermost ones, removed ones included.
     pub moved: Vec<(String, String)>,
     /// Every symbol whose code is the same and whose text is not: a comment
     /// in it changed, or how its lines are broken.

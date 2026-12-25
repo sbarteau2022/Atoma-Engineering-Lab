@@ -1,6 +1,6 @@
 //! The regulator (ONE_MIND.md §3.6, gates G-REG-1 to G-REG-5): the conviction
 //! law carried unchanged from the source, typed events with sealed, chained
-//! receipts, a log that replays to a bit-identical state, a typed free-energy
+//! receipts (a decision in Off writes none), a log that replays to a bit-identical state, a typed free-energy
 //! verdict over enumerated plan options, and the three modes Off, Shadow and
 //! Acting.
 //!
@@ -14,7 +14,18 @@
 //! - [`free_energy`], [`drift`]: F, the choice, and the two directions of the
 //!   admissible set;
 //! - [`benefit`]: the benefit of a draft in Shadow (packet J-5), F per
-//!   emitted token, derived in §3.6; read-only, never in a receipt;
+//!   emitted token, derived in §3.6, a read-only report that is never in a
+//!   receipt; and the version-2 objective `g` that a decision with `β` is
+//!   scored by and receipted with (packet J-10a);
+//! - [`belief`] and [`learning`]: each stream's Beta belief of the draft
+//!   acceptance (packet J-10e) and what a proposer key carries from one
+//!   stream to the next (packet J-11, withheld by default);
+//! - [`retired`]: the probability an observed outcome had before and after
+//!   the law's update (§3.7.1 L7a), recorded by the Observe receipt;
+//! - [`proposal`]: the one admission rule for a draft proposal (packet
+//!   B1-LANE), whose verdict the Propose event records;
+//! - [`selection`]: the in-motion selection controller (SV-8), with its own
+//!   receipt chain, separate from the regulator's;
 //! - [`epistemic`]: the information gain `I_L` of a draft (packet J-10b),
 //!   `½·ln(1 + P⁻·J_L(a))`, refused when `a` or ρ̂ is null;
 //! - [`select`]: the bounded selector of §3.7.7, the tie-break below least F

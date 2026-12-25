@@ -6,8 +6,10 @@
 //! [`om_ir::HoleId`] with the rows of §8.6. `check boundary` runs the
 //! mechanical scan of gate G-BND-1 (packet H-1), `check doc` gates G-DOC-1
 //! and G-DOC-3 (H-2), `check prov syn` gates G-PROV and G-SYN (H-3),
-//! `check intake parity` gates G-INTAKE and G-PARITY (H-4), and
-//! `check wiring` gates G-WIRE (§8.7).
+//! `check intake parity` gates G-INTAKE and G-PARITY (H-4),
+//! `check claims` gate G-CLAIM (R-1), and `check wiring` gate G-WIRE (§8.7).
+//! `facts` writes the claims that pass G-CLAIM as one page (R-4). The CI
+//! gate (`.github/workflows/gate.yml`) runs `verify` and every `check`.
 //!
 //! Provenance: ours. The freeze file is `preregistrations.freeze` at the
 //! repository root, one line per id.

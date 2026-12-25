@@ -24,7 +24,7 @@
 //! after the coordinator's last read of it stands after the coordinator's
 //! close, agents in the order its `open` names them. A `Read` whose head is
 //! not the digest of the tap's entry at that place refuses the run. A seat
-//! act stands before the `seat` entry that took it in. A tap that does not end
+//! act stands before the `seat` or `seat_refused` entry about it. A tap that does not end
 //! at the head its agent's own run left (`slices/NAME/run/loop.head`) refuses
 //! the run; an agent that never closed left none, and what the coordinator had
 //! not read of such a tap could be cut without a trace here.
