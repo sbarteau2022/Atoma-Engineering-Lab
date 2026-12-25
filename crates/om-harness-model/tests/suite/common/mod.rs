@@ -451,6 +451,12 @@ pub fn as_built_before_typed_calls(plan: &LoopPlan) -> LoopPlan {
     parts.policy.typed_calls = false;
     parts.policy.lean_reset = false;
     for tool in &mut parts.tools {
+        if tool.offer.name == b"restate" {
+            for param in &mut tool.offer.params {
+                let now = String::from_utf8(param.description.clone()).unwrap();
+                param.description = now.replace("none if there is none", "empty if none").into();
+            }
+        }
         if tool.offer.name == b"shell" {
             tool.offer.description = was.offer.description.clone();
             let ToolTarget::Process(run) = &mut tool.target else {

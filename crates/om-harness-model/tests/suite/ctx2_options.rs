@@ -157,13 +157,14 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
     let peer = Peer::start(&[
         &json_call("c1", "file_read", serde_json::json!({"path": "src/a.rs"})),
         &restate("r1"),
-        &json_call("c2", "file_read", serde_json::json!({"path": "src/a.rs"})),
+        // Each reset waits for twice what the one before it dropped.
+        &(json_call("c2", "file_read", serde_json::json!({"path": "src/a.rs"})) + "\t100"),
         &restate("r2"),
-        &json_call(
+        &(json_call(
             "c3",
             "graph_walk",
             serde_json::json!({"link": "read", "node": "call:1.0"}),
-        ),
+        ) + "\t300"),
         &restate("r3"),
         "finish-call",
     ]);

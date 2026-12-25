@@ -192,11 +192,12 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
             serde_json::json!({"path": "k/src/kind.rs"}),
         ),
         &restate("r1"),
-        &json_call(
+        // The next reset waits for twice what the first one dropped.
+        &(json_call(
             "c2",
             "symbol_read",
             serde_json::json!({"path": "k/src/kind.rs", "name": "Kind"}),
-        ),
+        ) + "\t100"),
         &restate("r2"),
         "finish-call",
     ]);
@@ -318,11 +319,12 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
             serde_json::json!({"path": "k/src/kind.rs"}),
         ),
         &restate("r1"),
-        &json_call(
+        // The next reset waits for twice what the first one dropped.
+        &(json_call(
             "c2",
             "symbol_read",
             serde_json::json!({"path": "k/src/kind.rs", "name": "Kind"}),
-        ),
+        ) + "\t100"),
         &restate("r2"),
         "finish-call",
     ]);

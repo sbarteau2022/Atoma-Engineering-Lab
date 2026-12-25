@@ -165,6 +165,8 @@ fn fixture(fields: &[&str]) -> Serve {
     let ok_text = || completion(Some("protocol fixture text"), &[], "stop", Some((11, 7)));
     match fields[0] {
         "text" => Serve::Bytes(json_ok(&completion(Some(arg(1)), &[], "stop", Some((11, 7))))),
+        // One call: id, name, arguments, and the prompt tokens the reply
+        // reports, 20 when none are given.
         "call" => Serve::Bytes(json_ok(&completion(
             Some(""),
             &[Call {
@@ -173,7 +175,10 @@ fn fixture(fields: &[&str]) -> Serve {
                 arguments: arg(3),
             }],
             "tool_calls",
-            Some((20, 9)),
+            Some((
+                fields.get(4).map_or(20, |n| n.parse().expect("the prompt tokens of `call`")),
+                9,
+            )),
         ))),
         // Several calls in one reply: `calls`, then id, name and arguments
         // for each (packet HAR-ARGS).
