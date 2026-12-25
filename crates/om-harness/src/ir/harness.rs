@@ -83,9 +83,9 @@ pub struct Command {
 }
 
 /// The identity of a tool: the digest of its declared name and the digest of
-/// its declared input schema bytes. `om-harness` computes both (`tool_id`
-/// there); this type only carries them. A grant for a tool names one `ToolId`,
-/// so a tool whose name or schema changed is a different tool.
+/// its declared input schema bytes. [`crate::tool::tool_id`] computes both;
+/// this type only carries them. A grant for a tool names one `ToolId`, so a
+/// tool whose name or schema changed is a different tool.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ToolId {
     pub name: Digest32,
@@ -103,7 +103,8 @@ pub struct ToolCall {
 /// What one process command may spend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
-    /// Tool calls the command counts as. At least 1.
+    /// Tool calls the command counts as. The executor does not read it, and
+    /// callers in this workspace set 1.
     pub tool_calls: u32,
     /// Wall time the executor may give the command, in milliseconds.
     pub wall_millis: u64,
@@ -119,7 +120,8 @@ pub struct Capability {
     pub tool: ToolId,
     /// Most calls, over a whole run. 1 ..= [`MAX_GRANT_CALLS`].
     pub max_calls: u32,
-    /// Most wall time of one call, in milliseconds.
+    /// Most wall time of one call, in milliseconds. 1 ..=
+    /// [`MAX_WALL_MILLIS`].
     pub max_wall_millis: u64,
     /// Most output bytes of one call. 1 ..= [`MAX_GRANT_OUTPUT_BYTES`].
     pub max_output_bytes: u64,
@@ -317,6 +319,8 @@ pub fn put_u32(out: &mut Vec<u8>, n: usize) {
     out.extend_from_slice(&(n as u32).to_le_bytes());
 }
 
+/// Writes a byte string field: its length as a `u32`, then the bytes. The
+/// caller holds the length to a limit, as for [`put_u32`].
 pub fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
     put_u32(out, bytes.len());
     out.extend_from_slice(bytes);
