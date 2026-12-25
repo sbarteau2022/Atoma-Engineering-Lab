@@ -178,16 +178,6 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
             &["--graph-depth", "2", "--symbol-pins"][..],
             "om-loop: --symbol-pins needs --code",
         ),
-        (
-            &[
-                "--graph-depth",
-                "2",
-                "--code",
-                "--symbol-pins",
-                "--pre-live-plan",
-            ][..],
-            "om-loop: --symbol-pins and --pre-live-plan",
-        ),
     ] {
         let usage = dir.path().join("usage");
         let e = status(&run(&none, &usage, &task, &root, flags), 2);

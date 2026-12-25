@@ -12,8 +12,15 @@
 //  - One worker thread pops tickets in FIFO order and runs the executor
 //    WITHOUT holding the mutex. That is safe because every page and snapshot
 //    the plan names is pinned for the duration (pinned slots cannot be freed,
-//    copied, spilled or restored over), and the Ticket object itself is only
-//    touched by the worker until `done` is set under the mutex.
+//    copied, spilled or restored over), and what the worker writes of the
+//    Ticket object without the mutex, no other thread reads until `done` is
+//    set under it. Outside the mutex the worker looks at no slot it has not
+//    pinned (rt_page_pool.h names the fields of a pinned slot that are its
+//    own).
+//    One read goes on after the unpin: a pass the MLX executor enqueued ahead
+//    reads the pages and snapshots of the step it follows. No pin protects
+//    it. A call that changes or frees a slot calls pools_will_change, and the
+//    executor then lets no step take the pass, so what it read goes nowhere.
 //  - The completion callback is never invoked while the mutex is held, so a
 //    callback that (illegally) re-entered the engine, or a caller collecting
 //    from another thread, cannot deadlock against it. Which thread invokes it
@@ -38,7 +45,6 @@
 #include "rt_mlx_copy.h"
 #include "rt_mlx_model_executor.h"
 #endif
-#include "rt_embed_pool.h"
 #include "rt_page_pool.h"
 #include "rt_plan_validator.h"
 #include "rt_sha256.h"
@@ -78,16 +84,6 @@ struct Captured {
     std::vector<uint8_t> bytes;
 };
 
-// Packet ASYNC-1: what the step the worker ran last left for a sequence, the
-// source of a relayed token (RT_SEQ_RELAY).
-struct RelaySource {
-    uint64_t plan_id = 0;
-    uint32_t next_pos = 0;  // context_len + query_len + accepted drafts
-    uint32_t token = 0;     // the last token the step sampled for the sequence
-    int32_t status = RT_OK; // the sequence's status in that step
-    bool has_token = false;
-};
-
 struct Ticket {
     rt::OwnedPlan plan;
     bool capture = false;                       // rt_engine_set_capture was on at submit
@@ -95,7 +91,6 @@ struct Ticket {
     uint32_t relayed = 0;                       // RT_SEQ_RELAY tokens resolved for this step
     std::vector<rt_page_ref> pinned_pages;      // deduplicated block-table refs
     std::vector<rt_snapshot_ref> pinned_snaps;  // deduplicated non-zero snapshot refs
-    std::vector<rt_embed_ref> pinned_embeds;    // deduplicated embed refs
     rt::ExecOutput out;                         // one SeqOutput per plan sequence once done
     int32_t status = RT_OK;
     std::string failure;                        // why status != RT_OK; empty when RT_OK
@@ -251,7 +246,6 @@ struct rt_engine {
     std::unique_ptr<rt::Executor> executor;
     rt::PagePool pages;
     rt::SnapshotStore snapshots;
-    rt::EmbedPool embeds;
     rt_complete_fn on_complete;
     void* ctx;
     const Clock::time_point epoch = Clock::now();  // zero of every *_ns stamp
@@ -281,7 +275,7 @@ struct rt_engine {
     std::unordered_map<uint64_t, std::vector<Captured>> captures;
     // Worker-only: the outputs of the step the worker ran last, by seq_id. A
     // relayed token comes from here and nowhere else (packet ASYNC-1).
-    std::unordered_map<uint64_t, RelaySource> relay_src;
+    std::unordered_map<uint64_t, rt::RelaySource> relay_src;
     rt_engine_timing timing{};  // running totals; now_ns filled on read
     std::string fault;          // first broken invariant; empty on a healthy engine
 
@@ -320,7 +314,6 @@ struct rt_engine {
           // rt_model_desc.recurrent_state_bytes counts four bytes an element. K/V pages are bfloat16
           // with real weights.
           snapshots(p.snapshot_count, executor->snapshot_floats(), false),
-          embeds(0, 0, model.desc.hidden_size),
           on_complete(cb),
           ctx(c) {
         shape = rt::model_shape(model.desc);
@@ -528,15 +521,13 @@ struct rt_engine {
 
             {
                 std::lock_guard<std::mutex> lk(mu);
-                // Unpin pages, snapshots and embeds independently so a failure
+                // Unpin pages and snapshots independently so a failure
                 // in one never leaves the others pinned. An unpin can only fail
                 // if a pin this plan holds was lost: that is a broken invariant.
                 unpin_locked(id, *t, "pages", [&] { pages.unpin(t->pinned_pages); });
                 unpin_locked(id, *t, "snapshots", [&] { snapshots.unpin(t->pinned_snaps); });
-                unpin_locked(id, *t, "embeds", [&] { embeds.unpin(t->pinned_embeds); });
                 t->pinned_pages.clear();
                 t->pinned_snaps.clear();
-                t->pinned_embeds.clear();
                 t->done_ns = now_ns();
                 t->done = true;
                 ++completed;
@@ -682,15 +673,7 @@ struct rt_engine {
     void keep_relay_source(const Ticket& t) {
         relay_src.clear();
         for (size_t i = 0; i < t.plan.seqs.size() && i < t.out.seqs.size(); ++i) {
-            const rt_seq_plan& p = t.plan.seqs[i];
-            const rt::SeqOutput& o = t.out.seqs[i];
-            RelaySource r;
-            r.plan_id = t.plan.plan_id;
-            r.status = o.status;
-            r.has_token = !o.tokens.empty();
-            r.token = r.has_token ? o.tokens.back() : 0;
-            r.next_pos = p.context_len + p.query_len + o.accepted_drafts;
-            relay_src[p.seq_id] = r;
+            relay_src[t.plan.seqs[i].seq_id] = rt::relay_source(t.plan.plan_id, t.plan.seqs[i], t.out.seqs[i]);
         }
     }
 
@@ -756,7 +739,7 @@ struct rt_engine {
         rt::digest_check_ns() = 0;
         try {
             if (t.status != RT_OK) rt::fail(t.status, t.failure);
-            executor->execute(t.plan, pages, snapshots, embeds, t.out);
+            executor->execute(t.plan, pages, snapshots, t.out);
             if (t.out.seqs.size() != t.plan.seqs.size())
                 rt::fail(RT_INTERNAL, Diag("executor returned the wrong number of sequences")
                                           .kv("got", t.out.seqs.size())
@@ -807,10 +790,12 @@ struct rt_engine {
         // Record the digest of every slot this step opened, in both modes,
         // so a later deterministic read checks the bytes that were written.
         // With content checking off this computes nothing (the pools mark
-        // the digests absent).
+        // the digests absent). A step opens only slots it pinned, and the
+        // pins are still held: no other thread touches those records, so the
+        // hashing runs without the mutex, and the unpin publishes the result.
         try {
-            pages.commit_open_digests();
-            snapshots.commit_open_digests();
+            pages.commit_open_digests(t.pinned_pages);
+            snapshots.commit_open_digests(t.pinned_snaps);
             // Packet RES: under the mutex, since it writes slots this step does not pin.
             std::lock_guard<std::mutex> lk(mu);
             snapshots.settle_unpinned();
@@ -1405,6 +1390,19 @@ int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err
     });
 }
 
+int32_t rt_engine_idle(const rt_engine* engine, rt_error* err) {
+    static const char kSite[] = "rt_engine_idle";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        for (const auto& kv : engine->tickets)
+            if (!kv.second.done) rt::fail(RT_NOT_READY, Diag("a step has not completed").kv("ticket", kv.first));
+        if (engine->cstats.pending != 0)
+            rt::fail(RT_NOT_READY, Diag("a completion callback has not returned").kv("pending", engine->cstats.pending));
+        if (!engine->executor->idle()) rt::fail(RT_NOT_READY, Diag("a step enqueued ahead is still running"));
+    });
+}
+
 int32_t rt_engine_set_capture(rt_engine* engine, uint32_t on, rt_error* err) {
     static const char kSite[] = "rt_engine_set_capture";
     if (!engine) return null_arg(err, kSite, "engine");
@@ -1659,13 +1657,11 @@ int32_t rt_testing_corrupt_byte(rt_engine* engine, uint32_t what, uint32_t index
 }
 #endif
 
-static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_plan* plan,
-                           const rt_embed_ref* embeds, uint32_t embed_count, uint64_t* ticket,
-                           rt_error* err) {
+int32_t rt_submit(rt_engine* engine, const rt_step_plan* plan, uint64_t* ticket, rt_error* err) {
+    static const char site[] = "rt_submit";
     if (!engine) return null_arg(err, site, "engine");
     if (!plan) return null_arg(err, site, "plan");
     if (!ticket) return null_arg(err, site, "ticket");
-    if (embed_count > 0 && !embeds) return null_arg(err, site, "embeds");
     const uint64_t entered_ns = engine->now_ns();
     return guarded(err, site, [&] {
         Ticket t;
@@ -1686,13 +1682,6 @@ static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_pl
             if (s.snapshot_out.generation != 0) t.pinned_snaps.push_back(s.snapshot_out);
         }
         sort_unique(t.pinned_snaps);
-        if (embed_count > 0) {
-            t.pinned_embeds.assign(embeds, embeds + embed_count);
-        }
-        for (const rt_embed_span& sp : t.plan.embed_spans) {
-            t.pinned_embeds.push_back(sp.embed);
-        }
-        sort_unique(t.pinned_embeds);
 
         std::unique_lock<std::mutex> lk(engine->mu);
         if (engine->shutting_down)
@@ -1716,20 +1705,6 @@ static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_pl
         }
         for (const rt_page_ref& p : t.pinned_pages) engine->pages.check(p);
         for (const rt_snapshot_ref& s : t.pinned_snaps) engine->snapshots.check(s);
-        for (const rt_embed_ref& e : t.pinned_embeds) engine->embeds.check(e);
-        for (size_t i = 0; i < t.plan.embed_spans.size(); ++i) {
-            const rt_embed_span& sp = t.plan.embed_spans[i];
-            const uint32_t active = engine->embeds.active_rows(sp.embed);
-            if (uint64_t(sp.embed_row) + sp.rows > active) {
-                rt::fail(RT_INVALID_ARGUMENT,
-                         Diag("plan.embed_spans[" + std::to_string(i) +
-                              "]: [embed_row, +rows) exceeds the rows written to the embed slot")
-                             .kv("embed_row", sp.embed_row)
-                             .kv("rows", sp.rows)
-                             .kv("active_rows", active)
-                             .kv("embed_index", sp.embed.index));
-            }
-        }
 
         const uint64_t id = engine->next_ticket;
         auto it = engine->tickets.emplace(id, std::move(t)).first;
@@ -1743,16 +1718,8 @@ static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_pl
                 throw;
             }
             try {
-                engine->embeds.pin(tk.pinned_embeds);
-            } catch (...) {
-                engine->snapshots.unpin(tk.pinned_snaps);
-                engine->pages.unpin(tk.pinned_pages);
-                throw;
-            }
-            try {
                 engine->queue.push_back(id);
             } catch (...) {
-                engine->embeds.unpin(tk.pinned_embeds);
                 engine->snapshots.unpin(tk.pinned_snaps);
                 engine->pages.unpin(tk.pinned_pages);
                 throw;
@@ -1773,16 +1740,6 @@ static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_pl
         engine->cv.notify_one();
         *ticket = id;
     });
-}
-
-int32_t rt_submit(rt_engine* engine, const rt_step_plan* plan, uint64_t* ticket, rt_error* err) {
-    return submit_impl("rt_submit", engine, plan, nullptr, 0, ticket, err);
-}
-
-int32_t rt_submit_with_embeds(rt_engine* engine, const rt_step_plan* plan,
-                              const rt_embed_ref* embeds, uint32_t embed_count,
-                              uint64_t* ticket, rt_error* err) {
-    return submit_impl("rt_submit_with_embeds", engine, plan, embeds, embed_count, ticket, err);
 }
 
 static int32_t collect_impl(const char* site, rt_engine* engine, uint64_t ticket, rt_step_result* out,
@@ -1923,7 +1880,7 @@ int32_t rt_page_alloc(rt_engine* engine, uint32_t count, rt_page_ref* out, rt_er
 namespace {
 
 // The one place the engine tells its executor that a pool is about to change. Every caller has already run the
-// call's refusals (PagePool::check_free and its like), so the executor's wait and its dropped step are paid only by
+// call's refusals (PagePool::check_free and its like), so the step held ahead is given up only by
 // a call that goes on to change the pool. The count exists in test builds only and is what the tests read.
 void pools_will_change(rt_engine* engine) {
 #ifdef RT_TESTING
@@ -1942,7 +1899,7 @@ int32_t rt_page_free(rt_engine* engine, const rt_page_ref* pages, uint32_t count
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         // Refusals first: a call that is refused (stale ref, pinned page, duplicate) must not make the executor
-        // wait for its GPU work and discard the step it holds ahead (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
+        // discard the step it holds ahead (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
         engine->pages.check_free(pages, count);
         pools_will_change(engine);
         engine->pages.free(pages, count);
@@ -1967,6 +1924,7 @@ int32_t rt_page_spill(rt_engine* engine, rt_page_ref page, rt_host_ref* out, rt_
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         *out = engine->pages.spill(page);
+        pools_will_change(engine);
     });
 }
 
@@ -2018,6 +1976,7 @@ int32_t rt_kv_slot_get(const rt_engine* engine, uint32_t index, rt_kv_slot_desc*
             rt::fail(RT_INVALID_ARGUMENT, Diag("index: KV slot out of range")
                                               .kv("got", index)
                                               .kv("slot_count", engine->layout.slots.size()));
+        std::lock_guard<std::mutex> lk(engine->mu);  // `math` can be set by another caller
         if (engine->math == RT_MATH_FIXED)
             rt::fail(RT_UNSUPPORTED, "rt_kv_slot_get: the engine was created with RT_MATH_FIXED; its K/V rows are "
                                      "fixed-point words and base_float names no element of them");
@@ -2148,73 +2107,6 @@ int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const voi
         engine->snapshots.check_write_raw(in, bytes);
         pools_will_change(engine);
         engine->snapshots.write_raw(snap, in, bytes);
-    });
-}
-
-int32_t rt_embed_pool_init(rt_engine* engine, uint32_t slot_count, uint32_t max_rows, rt_error* err) {
-    static const char kSite[] = "rt_embed_pool_init";
-    if (!engine) return null_arg(err, kSite, "engine");
-    return guarded(err, kSite, [&] {
-        std::lock_guard<std::mutex> lk(engine->mu);
-        engine->embeds.reset(slot_count, max_rows, engine->model.desc.hidden_size);
-    });
-}
-
-int32_t rt_embed_alloc(rt_engine* engine, uint32_t count, rt_embed_ref* out, rt_error* err) {
-    static const char kSite[] = "rt_embed_alloc";
-    if (!engine) return null_arg(err, kSite, "engine");
-    if (count == 0) { rt::clear_error(err); return RT_OK; }
-    if (!out) return null_arg(err, kSite, "out");
-    return guarded(err, kSite, [&] {
-        std::lock_guard<std::mutex> lk(engine->mu);
-        const std::vector<rt_embed_ref> refs = engine->embeds.alloc(count);
-        std::copy(refs.begin(), refs.end(), out);
-    });
-}
-
-int32_t rt_embed_free(rt_engine* engine, const rt_embed_ref* embeds, uint32_t count, rt_error* err) {
-    static const char kSite[] = "rt_embed_free";
-    if (!engine) return null_arg(err, kSite, "engine");
-    if (count == 0) { rt::clear_error(err); return RT_OK; }
-    if (!embeds) return null_arg(err, kSite, "embeds");
-    return guarded(err, kSite, [&] {
-        std::lock_guard<std::mutex> lk(engine->mu);
-        engine->embeds.free(embeds, count);
-    });
-}
-
-int32_t rt_embed_write(rt_engine* engine, rt_embed_ref embed, uint32_t rows, const float* in,
-                       uint64_t floats, rt_error* err) {
-    static const char kSite[] = "rt_embed_write";
-    if (!engine) return null_arg(err, kSite, "engine");
-    if (!in) return null_arg(err, kSite, "in");
-    return guarded(err, kSite, [&] {
-        std::lock_guard<std::mutex> lk(engine->mu);
-        engine->embeds.write(embed, rows, in, floats);
-    });
-}
-
-int32_t rt_embed_read(rt_engine* engine, rt_embed_ref embed, uint32_t rows, float* out,
-                      uint64_t floats, rt_error* err) {
-    static const char kSite[] = "rt_embed_read";
-    if (!engine) return null_arg(err, kSite, "engine");
-    if (!out) return null_arg(err, kSite, "out");
-    return guarded(err, kSite, [&] {
-        std::lock_guard<std::mutex> lk(engine->mu);
-        engine->embeds.read(embed, rows, out, floats);
-    });
-}
-
-int32_t rt_embed_stats_get(const rt_engine* engine, uint32_t* slot_count, uint32_t* max_rows,
-                           uint32_t* free_count, uint32_t* pinned_count, rt_error* err) {
-    static const char kSite[] = "rt_embed_stats_get";
-    if (!engine) return null_arg(err, kSite, "engine");
-    return guarded(err, kSite, [&] {
-        std::lock_guard<std::mutex> lk(engine->mu);
-        if (slot_count) *slot_count = engine->embeds.slot_count();
-        if (max_rows) *max_rows = engine->embeds.max_rows();
-        if (free_count) *free_count = engine->embeds.free_count();
-        if (pinned_count) *pinned_count = engine->embeds.pinned_count();
     });
 }
 

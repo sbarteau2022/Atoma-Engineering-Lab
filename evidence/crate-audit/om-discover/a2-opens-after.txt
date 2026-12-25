@@ -1,0 +1,5 @@
+      1 q8/config.json"
+      2 q8/model.safetensors"
+      1 q8/model.safetensors.index.json"
+      1 q8/tokenizer.json"
+      1 q8/tokenizer_config.json"

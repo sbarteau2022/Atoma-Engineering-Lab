@@ -9,7 +9,7 @@
 
 use super::common::*;
 use super::dispatch::{
-    code, decomposition, dispatch, repo, s, shell, shown, two_packets_v2, write, RoutedPeer, ALPHA,
+    code, decomposition, dispatch, repo, s, shell, shown, two_packets, write, RoutedPeer, ALPHA,
     A_SCRIPT, BRAVO, B_SCRIPT, SLICES,
 };
 use super::handbacks::{finish, Work};
@@ -160,7 +160,7 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         (ALPHA, replies("packet-a", A_SCRIPT, &after_a)),
         (BRAVO, replies("packet-b", &opens, &after_b)),
     ]);
-    let tpl = two_packets_v2(dir.path(), "run.template", &peer.base(), &[]);
+    let tpl = two_packets(dir.path(), "run.template", &peer.base(), &[]);
     let gov = |r: &Path| -> Vec<String> {
         vec![
             "--prereg".into(),

@@ -1,0 +1,53 @@
+crates/om-engine-sys/src/abi.rs:660:5: replace verify_layout -> Result<(), OmError> with Ok(())
+crates/om-engine-sys/src/engine.rs:1105:13: replace sys::<impl Drop for Lease>::drop with ()
+crates/om-engine-sys/src/engine.rs:1128:9: replace sys::lease_read -> i32 with -1
+crates/om-engine-sys/src/engine.rs:1128:9: replace sys::lease_read -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1128:9: replace sys::lease_read -> i32 with 1
+crates/om-engine-sys/src/engine.rs:1141:19: replace == with != in sys::lease_read
+crates/om-engine-sys/src/engine.rs:1183:9: replace sys::create_mlx -> Option<Handle> with None
+crates/om-engine-sys/src/engine.rs:122:44: replace | with ^ in PageId::packed
+crates/om-engine-sys/src/engine.rs:1411:9: replace sys::state_get -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1459:9: replace sys::end_sequence -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1473:9: replace sys::overlap_get -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1478:9: replace sys::rows_get -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1493:9: replace sys::step_program_get -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1514:9: replace sys::math_get -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1525:9: replace sys::gdn_verify_get -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1532:9: replace sys::rows_joined_get -> i32 with 0
+crates/om-engine-sys/src/engine.rs:1975:55: replace > with < in Engine::memory
+crates/om-engine-sys/src/engine.rs:1975:55: replace > with == in Engine::memory
+crates/om-engine-sys/src/engine.rs:1975:55: replace > with >= in Engine::memory
+crates/om-engine-sys/src/engine.rs:2181:45: replace || with && in Engine::run
+crates/om-engine-sys/src/engine.rs:223:9: replace AttnRead::name -> &'static str with ""
+crates/om-engine-sys/src/engine.rs:223:9: replace AttnRead::name -> &'static str with "xyzzy"
+crates/om-engine-sys/src/engine.rs:2257:42: replace + with * in Engine::run_tapped
+crates/om-engine-sys/src/engine.rs:2257:42: replace + with - in Engine::run_tapped
+crates/om-engine-sys/src/engine.rs:371:9: replace StateLease::parts -> Result<Vec<&[u8]>, OmError> with Ok(vec![Vec::leak(Vec::new())])
+crates/om-engine-sys/src/engine.rs:371:9: replace StateLease::parts -> Result<Vec<&[u8]>, OmError> with Ok(vec![Vec::leak(vec![0])])
+crates/om-engine-sys/src/engine.rs:371:9: replace StateLease::parts -> Result<Vec<&[u8]>, OmError> with Ok(vec![Vec::leak(vec![1])])
+crates/om-engine-sys/src/engine.rs:371:9: replace StateLease::parts -> Result<Vec<&[u8]>, OmError> with Ok(vec![])
+crates/om-engine-sys/src/engine.rs:373:19: replace != with == in StateLease::parts
+crates/om-engine-sys/src/engine.rs:377:16: replace != with == in StateLease::parts
+crates/om-engine-sys/src/file_cache.rs:19:5: replace uncached -> io::Result<()> with Ok(())
+crates/om-engine-sys/src/sha256.rs:15:5: replace sha256_parts -> Option<[u8; 32]> with None
+crates/om-engine-sys/src/sha256.rs:42:9: replace common_crypto::sha256_parts -> [u8; 32] with [0; 32]
+crates/om-engine-sys/src/sha256.rs:42:9: replace common_crypto::sha256_parts -> [u8; 32] with [1; 32]
+crates/om-engine-sys/src/sha256.rs:48:49: replace == with != in common_crypto::sha256_parts
+crates/om-engine-sys/src/sha256.rs:50:44: replace << with >> in common_crypto::sha256_parts
+crates/om-engine-sys/src/sha256.rs:51:24: replace &= with |= in common_crypto::sha256_parts
+crates/om-engine-sys/src/sha256.rs:51:95: replace == with != in common_crypto::sha256_parts
+crates/om-engine-sys/src/sha256.rs:54:16: replace & with ^ in common_crypto::sha256_parts
+crates/om-engine-sys/src/sha256.rs:54:16: replace & with | in common_crypto::sha256_parts
+crates/om-engine-sys/src/sha256.rs:54:61: replace == with != in common_crypto::sha256_parts
+crates/om-engine-sys/src/sha256_lanes.rs:18:5: replace lanes -> Option<usize> with None
+crates/om-engine-sys/src/sha256_lanes.rs:18:5: replace lanes -> Option<usize> with Some(0)
+crates/om-engine-sys/src/sha256_lanes.rs:18:5: replace lanes -> Option<usize> with Some(1)
+crates/om-engine-sys/src/sha256_lanes.rs:70:9: replace x86::has_avx512 -> bool with false
+crates/om-engine-sys/src/sha256_lanes.rs:70:9: replace x86::has_avx512 -> bool with true
+crates/om-engine-sys/src/sha256_lanes.rs:71:13: replace && with || in x86::has_avx512
+crates/om-engine-sys/src/sha256_lanes.rs:72:13: replace && with || in x86::has_avx512
+crates/om-engine-sys/src/weights.rs:502:9: replace RawWeights::shard_count -> usize with 1
+crates/om-engine-sys/src/weights.rs:77:9: replace Activation::name -> &'static str with ""
+crates/om-engine-sys/src/weights.rs:77:9: replace Activation::name -> &'static str with "xyzzy"
+crates/om-engine-sys/src/weights.rs:95:9: replace ConvLayout::name -> &'static str with ""
+crates/om-engine-sys/src/weights.rs:95:9: replace ConvLayout::name -> &'static str with "xyzzy"

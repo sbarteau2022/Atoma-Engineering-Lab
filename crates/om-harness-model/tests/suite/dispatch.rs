@@ -174,7 +174,7 @@ pub(super) fn template_with(
     tasks: &[(&str, &str)],
     more: &[&str],
 ) -> PathBuf {
-    let mut text = format!("om-loop dispatch template v1\nwall-seconds {wall}\n");
+    let mut text = format!("om-loop dispatch template v2\nwall-seconds {wall}\n");
     let fixed = [
         "--endpoint",
         endpoint,
@@ -1604,30 +1604,35 @@ fn a_template_that_gives_the_executor_label_is_refused_before_any_copy() {
     assert!(!out.exists());
 }
 
-/// HARDEN-1 finding H-7 (2026-12-24): a template's version is the jail of
-/// its children. The same template under each header: a version 1 dispatch,
-/// registered before the second jail, starts its children with the option
-/// for the jail of 2026-12-23 and records it among their arguments; a
-/// version 2 dispatch runs them in the second jail with the internet open.
-/// The approach digests of the two differ, and both records verify.
+/// HARDEN-1 finding H-7 (2026-12-24): a dispatch's children run in the jail
+/// with the internet open, or closed when the template says so, and the
+/// approach digests of the two templates differ. A template of version 1,
+/// whose children ran in the jail of 2026-12-23, is refused by name before
+/// anything is written: that jail is gone (2026-12-25).
 #[test]
-fn a_template_s_version_is_the_jail_its_children_run_in() {
-    let dir = TempDir::new("dispatch-jail-version");
+fn the_children_run_in_the_jail_the_template_picks_and_a_version_1_template_is_refused() {
+    let dir = TempDir::new("dispatch-jail");
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
     let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
     let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
-    let one = template(
-        dir.path(),
-        "one.template",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
+    let of = |file: &str, more: &[&str]| two_packets(dir.path(), file, &peer.base(), more);
+    let open = of("open.template", &[]);
+    let closed = of("closed.template", &["--offline-shell"]);
+
+    let old = dir.path().join("old.template");
+    let text = std::fs::read_to_string(&open).unwrap();
+    std::fs::write(&old, text.replacen("template v2\n", "template v1\n", 1)).unwrap();
+    let out = dir.path().join("old");
+    let o = dispatch(&root, &decomp, &old, &out, &["--parallel", "1"]);
+    assert_eq!(code(&o), 1, "{}", shown(&o));
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        said.contains("the template is of version 1") && said.contains("that jail is gone"),
+        "{said}"
     );
-    let text = std::fs::read_to_string(&one).unwrap();
-    let two = dir.path().join("two.template");
-    std::fs::write(&two, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
+    assert!(!out.exists());
 
     // The plan's lines `slice NAME RESOLVED TASK APPROACH run`.
     let approaches = |rec: &str| -> Vec<String> {
@@ -1637,38 +1642,34 @@ fn a_template_s_version_is_the_jail_its_children_run_in() {
             .collect()
     };
     let mut seen = Vec::new();
-    let second = format!(
-        "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){}",
-        closes_word(om_harness::jail::Network::Internet)
-    );
-    for (tpl, name, given, confinement) in [
+    for (tpl, name, network, shown_as) in [
         (
-            &one,
-            "v1",
-            true,
-            "os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23)",
+            &open,
+            "open",
+            om_harness::jail::Network::Internet,
+            "internet (--offline-shell closes it)",
         ),
-        (&two, "v2", false, second.as_str()),
+        (
+            &closed,
+            "closed",
+            om_harness::jail::Network::Closed,
+            "closed (--offline-shell)",
+        ),
     ] {
         let out = dir.path().join(name);
         let o = dispatch(&root, &decomp, tpl, &out, &["--parallel", "1"]);
         assert_eq!(code(&o), 0, "{name}: {}", shown(&o));
-        let rec = record(&out);
-        assert_eq!(
-            rec.matches("arg --jail-v1-shell\n").count(),
-            if given { 2 } else { 0 },
-            "{name}: {rec}"
+        let line = format!(
+            "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network={shown_as}{} process-tree=ended-with-each-call\n",
+            closes_word(network)
         );
         for slice in ["packet-a", "packet-b"] {
             let run = out.join("slices").join(slice).join("run");
             let text = std::fs::read_to_string(run.join("run.txt")).unwrap();
-            let line = format!(
-                "shell-confinement: plan-arguments=unconfined {confinement} process-tree=ended-with-each-call\n"
-            );
             assert!(text.contains(&line), "{name} {slice}: wants {line}\n{text}");
         }
         verify(&out).unwrap_or_else(|e| panic!("{name}: {e}"));
-        seen.push(approaches(&rec));
+        seen.push(approaches(&record(&out)));
         // Review finding HC-2: the dispatch's folder holds each slice's
         // task, the template and the merged result, and no other account
         // can enter it.
@@ -1683,7 +1684,7 @@ fn a_template_s_version_is_the_jail_its_children_run_in() {
     let (target, link) = (dir.path().join("target"), dir.path().join("link"));
     std::fs::create_dir(&target).unwrap();
     std::os::unix::fs::symlink(&target, &link).unwrap();
-    let o = dispatch(&root, &decomp, &two, &link, &["--parallel", "1"]);
+    let o = dispatch(&root, &decomp, &open, &link, &["--parallel", "1"]);
     assert_eq!(code(&o), 1, "{}", shown(&o));
     assert!(
         String::from_utf8_lossy(&o.stderr).contains("the name is a link"),
@@ -1695,30 +1696,8 @@ fn a_template_s_version_is_the_jail_its_children_run_in() {
     assert_eq!(seen[1].len(), 2, "{seen:?}");
     assert!(
         seen[0].iter().all(|a| !seen[1].contains(a)),
-        "the two versions share an approach digest: {seen:?}"
+        "the two templates share an approach digest: {seen:?}"
     );
-
-    // A version 1 template may not pick a jail: it has the one it was
-    // registered with.
-    let picks = dir.path().join("picks.template");
-    std::fs::write(
-        &picks,
-        text.replacen(
-            "arg --tokens-unlimited\n",
-            "arg --tokens-unlimited\narg --offline-shell\n",
-            1,
-        ),
-    )
-    .unwrap();
-    let out = dir.path().join("picks");
-    let o = dispatch(&root, &decomp, &picks, &out, &[]);
-    assert_eq!(code(&o), 1, "{}", shown(&o));
-    let e = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        e.contains("--offline-shell") && e.contains("om-loop dispatch template v2"),
-        "{e}"
-    );
-    assert!(!out.exists());
 }
 
 fn mode_of(dir: &Path) -> u32 {
@@ -1731,7 +1710,7 @@ fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
     text.lines().filter(|l| l.starts_with(prefix)).collect()
 }
 
-const FOLDER_OPENED: &str = "opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.";
+const FOLDER_OPENED: &str = "a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// Second review, findings HV2-4 and HV2-5. A dispatch closes its folder
 /// when it begins, and a child's command can open it while the children
@@ -1756,17 +1735,7 @@ fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
     let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
     let b = [edits(&opens), edits(B_SCRIPT)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
-    let one = template(
-        dir.path(),
-        "one.template",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
-    );
-    // Version 2: the children run in the second jail, the default.
-    let tpl = dir.path().join("two.template");
-    let text = std::fs::read_to_string(&one).unwrap();
-    std::fs::write(&tpl, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
+    let tpl = two_packets(dir.path(), "opens.template", &peer.base(), &[]);
 
     for (out, wanted) in [(opened.clone(), 1), (dir.path().join("control"), 0)] {
         let name = out.file_name().unwrap().to_string_lossy().into_owned();
@@ -1802,17 +1771,12 @@ fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
     }
 }
 
-const FOLDER_CLOSED_BEFORE_A_CHILD: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.";
+const FOLDER_CLOSED_BEFORE_A_CHILD: &str = "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.";
 
-/// A template of version 2 (the children in the second jail, the default)
-/// for the two packets, whose children also take `more`.
-pub(super) fn two_packets_v2(dir: &Path, file: &str, endpoint: &str, more: &[&str]) -> PathBuf {
+/// A template for the two packets, whose children also take `more`.
+pub(super) fn two_packets(dir: &Path, file: &str, endpoint: &str, more: &[&str]) -> PathBuf {
     let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
-    let one = template_with(dir, "one.template", endpoint, 120, &tasks, more);
-    let tpl = dir.join(file);
-    let text = std::fs::read_to_string(&one).unwrap();
-    std::fs::write(&tpl, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
-    tpl
+    template_with(dir, file, endpoint, 120, &tasks, more)
 }
 
 /// Review of the second round's fixes, finding H4-1, on a real dispatch
@@ -1842,7 +1806,7 @@ fn a_child_that_opens_the_dispatch_s_folder_to_every_account_does_not_fail_the_n
     let a = [edits(&opens), edits(A_SCRIPT)].concat();
     let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
-    let tpl = two_packets_v2(dir.path(), "two.template", &peer.base(), &[]);
+    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &[]);
 
     let o = dispatch(&root, &decomp, &tpl, &opened, &["--parallel", "1"]);
     let txt = std::fs::read_to_string(opened.join("dispatch.txt")).unwrap();
@@ -1909,7 +1873,7 @@ fn a_dispatch_whose_folder_s_name_is_lost_keeps_its_record_and_says_what_was_los
     let out = above.join("out");
     let last = format!("chmod 777 {} && {B_SCRIPT}", s(&above));
     let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&last))]);
-    let tpl = two_packets_v2(dir.path(), "two.template", &peer.base(), &[]);
+    let tpl = two_packets(dir.path(), "two.template", &peer.base(), &[]);
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
     says_the_dispatch_s_name_is_lost(&above, &out, &o);
     verify(&out).unwrap();
@@ -1920,7 +1884,7 @@ fn a_dispatch_whose_folder_s_name_is_lost_keeps_its_record_and_says_what_was_los
     let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&swap(&out, &away)))]);
     let grant = ["--shell-write", s(&above)];
     set_mode(&above, 0o700);
-    let tpl = two_packets_v2(dir.path(), "moved.template", &peer.base(), &grant);
+    let tpl = two_packets(dir.path(), "moved.template", &peer.base(), &grant);
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
     let txt = says_the_dispatch_was_moved(&out, &away, &o);
     assert!(txt.contains("\nslice packet-a: ok "), "{txt}");
@@ -2012,7 +1976,7 @@ fn a_dispatch_whose_summary_cannot_be_written_still_says_what_its_end_check_foun
         s(&out)
     );
     let peer = RoutedPeer::start(&[(ALPHA, edits(A_SCRIPT)), (BRAVO, edits(&last))]);
-    let tpl = two_packets_v2(
+    let tpl = two_packets(
         dir.path(),
         "two.template",
         &peer.base(),
@@ -2104,18 +2068,12 @@ fn a_dispatch_says_once_who_can_read_the_token_its_children_hold() {
     let a = [edits(A_SCRIPT), edits(A_SCRIPT)].concat();
     let b = [edits(B_SCRIPT), edits(B_SCRIPT)].concat();
     let peer = RoutedPeer::start(&[(ALPHA, a), (BRAVO, b)]);
-    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
-    let v2 = |file: &str, more: &[&str]| {
-        let path = template_with(dir.path(), file, &peer.base(), 120, &tasks, more);
-        let text = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, text.replacen("template v1\n", "template v2\n", 1)).unwrap();
-        path
-    };
-    let unjailed = v2(
+    let of = |file: &str, more: &[&str]| two_packets(dir.path(), file, &peer.base(), more);
+    let unjailed = of(
         "unjailed.template",
         &["--api-key-env", "OM_T_KEY", "--unjailed-shell"],
     );
-    let jailed = v2("jailed.template", &["--api-key-env", "OM_T_KEY"]);
+    let jailed = of("jailed.template", &["--api-key-env", "OM_T_KEY"]);
     for (tpl, name, warned) in [(&unjailed, "unjailed", true), (&jailed, "jailed", false)] {
         let out = dir.path().join(name);
         let o = Command::new(recorder_path())

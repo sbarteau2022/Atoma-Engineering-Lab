@@ -1,0 +1,26 @@
+SHADOW rounds=50 calls=101317 refused_as_predicted=20182 steps=8085 sequence_steps=13357 bytes_compared=73225984 disagreements=0
+  (histories imported)   107
+  (overlap steps dropped) 2383
+  (overlap steps used)   1133
+  capture_read           8523
+  capture_release        4776
+  collect                18797
+  completion_set         11
+  end_sequence           2043
+  page_alloc             3170
+  page_copy              807
+  page_free              1701
+  page_read_raw          3094
+  page_restore           521
+  page_spill             842
+  page_write_raw         3100
+  set_capture            21
+  set_content_check      5
+  set_overlap            50
+  set_state_residency    50
+  snapshot_alloc         16282
+  snapshot_free          14804
+  snapshot_read_raw      1755
+  snapshot_write_raw     9746
+  submit                 9303
+  submit, malformed      1916

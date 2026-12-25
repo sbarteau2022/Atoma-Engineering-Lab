@@ -619,11 +619,6 @@ fn what_would_let_a_child_out_of_its_contract_is_refused_before_it_starts() {
         ),
         (&["--unjailed-shell"][..], &governed[..], "runs in the jail"),
         (
-            &["--jail-v1-shell"][..],
-            &governed[..],
-            "runs in the second jail",
-        ),
-        (
             &["--shell-write", s(&out)][..],
             &governed[..],
             "reaches the workspace or OUT",

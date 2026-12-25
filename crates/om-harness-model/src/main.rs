@@ -28,11 +28,9 @@
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
-//!                [--turns FILE] [--text-yields] [--legacy-history]
-//!                [--no-builtin-tools [--pre-wall-read-plan]]
+//!                [--turns FILE] [--text-yields] [--no-builtin-tools]
 //!                [--code [--code-max-seams N]]
-//!                [--summary-grace-seconds N] [--pre-live-plan] [--pre-typed-calls]
-//!                [--pre-pipefail-shell]
+//!                [--summary-grace-seconds N]
 //!                [--library URL --library-collection NAME [--key-env NAME]
 //!                 [--ca FILE] [--library-hits N] [--library-bytes N]
 //!                 [--library-timeout-ms N]]
@@ -99,10 +97,10 @@
 //!
 //! # Plan options (packet HW-1)
 //!
-//! With none of them the plan, the run and every file are what they were
-//! before these options existed (`tests/suite/hw1_options.rs` holds a run
-//! of the build before them, `evidence/harness/hw1/defaults-2b606f5/`, and
-//! compares).
+//! With none of them the plan has none of their policies. A run of the
+//! build before them (`evidence/harness/hw1/defaults-2b606f5/`) replays, and
+//! `tests/suite/hw1_options.rs` holds what today's plan and requests added
+//! since.
 //!
 //! - `--archive-trigger-permille N --archive-keep-turns K` (both, or
 //!   neither): the context archive of packet PH-1. The plan carries an
@@ -255,8 +253,7 @@
 //!   reached whole, after the system message and before the report, in path
 //!   order. The plan offers `graph_walk` (`node`, `link`): the proven links
 //!   of one type out of and into one node.
-//! - `--code` (packet CODE-4; needs `--workspace`, and not
-//!   `--legacy-history`): before the run the command builds the code graph of
+//! - `--code` (packet CODE-4; needs `--workspace`): before the run the command builds the code graph of
 //!   the workspace as it stands (`om-code`'s index and link over every path
 //!   listed under the run's exclusions, read through the workspace port; no
 //!   compiler). The plan is version 10: it names the graph's digest and offers
@@ -274,8 +271,7 @@
 //!   report's share it must stay under the trigger. Files past it are cut
 //!   and named.
 //! - `--symbol-pins` (packet CODE-PIN; needs `--code` and `--graph-depth`,
-//!   and so `--workspace` and `--reset-trigger-permille`; not beside
-//!   `--pre-live-plan`): the plan is version 15, and a reset hands in each
+//!   and so `--workspace` and `--reset-trigger-permille`): the plan is version 15, and a reset hands in each
 //!   file its walk reached by the symbols the record proves the run read in
 //!   that file version (each span checked against the file's bytes, a symbol
 //!   inside another shown by the outer one), as one message: a header naming
@@ -331,11 +327,9 @@
 //!   a readback after a reset is due (`--reset-trigger-permille`: it is idle
 //!   and gets the idle notice, as before), or the summary reply after the
 //!   wall (the run closes `TimeBudget`). The plan is version 12: version
-//!   11's policy (or 9's, or 10's, under `--pre-live-plan` and `--code`)
-//!   with an explicit turn end. It offers no `yield_turn`, and its system
+//!   11's policy with an explicit turn end. It offers no `yield_turn`, and its system
 //!   message has one sentence more, which says that a reply with no tool
-//!   call hands the turn back. `finish` still ends the whole run. Refused
-//!   beside `--legacy-history` (version 12 keeps the prefix-stable history).
+//!   call hands the turn back. `finish` still ends the whole run.
 //! - `--turns-tool NAME` (needs `--mcp-server`; refused beside `--turns`,
 //!   beside an `--mcp-tool` of the same name and beside
 //!   `--archive-trigger-permille`): the user turns after the task come from
@@ -390,10 +384,8 @@
 //!   plan check refuses a turn the session can never reach). Refused naming
 //!   the option: no `=`, an empty NAME, an N that is not a number or is
 //!   under 2, NAME given twice, NAME also given as `--mcp-tool` or as the
-//!   `--turns-tool`, no turn source, and beside `--legacy-history` or
-//!   `--pre-live-plan` (each asks for an older plan; a tool from a later
-//!   turn is of version 14, whose history is prefix-stable). Each is
-//!   refused before anything is written.
+//!   `--turns-tool`, and no turn source. Each is refused before anything is
+//!   written.
 //!
 //! # A session with only the task's tools (packet HAR-SUITE-TOOLS)
 //!
@@ -408,8 +400,7 @@
 //!   tool another option adds (`--memory`, `--reset-trigger-permille`,
 //!   `--workspace`, `--graph-depth`, `--code`, `--library`) is still
 //!   offered: the flag removes the built-in pair, nothing else. The plan is
-//!   version 18 (`TurnPolicy::no_finish` and `LivePolicy::read_before_end`),
-//!   or version 17 under `--pre-wall-read-plan`.
+//!   version 18 (`TurnPolicy::no_finish` and `LivePolicy::read_before_end`).
 //!   - **How the run ends.** When the turn source ends (`TurnsDone`), at
 //!     the wall, at a budget (turns, tool calls, tokens), at the context
 //!     stop, at the idle limit or on a cancel. The model cannot end it: a
@@ -434,14 +425,12 @@
 //!     `--turns-tool`); with no `--mcp-tool` (the first request would offer
 //!     no tool); beside `--verifier` and `--stall-limit` (each judges a
 //!     `finish`); beside `--executor-label` (it names the shell executor);
-//!     beside `--build-tool shell`; beside `--legacy-history` and
-//!     `--pre-live-plan` (each asks for an older plan). `--hooks`,
-//!     `--judge` and the other options need neither tool and are taken; a
+//!     beside `--build-tool shell`. `--hooks`, `--judge` and the other options need neither tool and are taken; a
 //!     judged receipt of such a run never says `complete`, because the run
 //!     never closes `Finished`.
 //!   - `run.txt` says so on a `builtin_tools:` line.
 //!   - **A model failure at the wall (packet HAR-WALL-END).** Not opt-in
-//!     under this flag: the plan is version 18, and the loop reads the run
+//!     under this flag (a policy since version 18): the loop reads the run
 //!     control once more after a failed model attempt that no retry follows
 //!     (the attempts are spent, or the failure is not retryable). A cancel
 //!     read there closes the run `Cancelled`; a spent wall read there
@@ -452,12 +441,6 @@
 //!     fell on an earlier attempt and `ModelFailed(TimedOut)` with no
 //!     summary when it fell on the last. `run.txt` says so on a
 //!     `model_end:` line.
-//! - `--pre-wall-read-plan` (needs `--no-builtin-tools`): the plan of
-//!   before that reading (version 17), byte for byte, and the run of
-//!   before: a failed last attempt closes the run `ModelFailed` whatever
-//!   the wall. `run.txt` then holds no `model_end:` line. Without
-//!   `--no-builtin-tools` it is refused: every other plan this command
-//!   builds is already of a version before 18.
 //!
 //!   No request before user turn N carries the tool in its `tools`; a call
 //!   of it there is refused (`not_yet_offered`, naming N) with the result
@@ -490,14 +473,12 @@
 //! tool chain every request is the request before it with messages added at
 //! its end; nothing earlier is rewritten, and no user message is added:
 //!
-//! - A call whose arguments are not one strict JSON object is refused as
-//!   before, and stays a native call in the history with its arguments
-//!   replaced by `{}`; its tool result states the arguments' length,
-//!   whether they were UTF-8, their SHA-256 and at most their first 512
-//!   bytes, quoted, then the refusal. Every later request is then one that
-//!   any chat backend reads, this repository's own `om-server` included,
-//!   which refuses a history whose earlier call has arguments that are not
-//!   a JSON object.
+//! - A call that does not pass its type is on no later request (`# Typed
+//!   calls` below), so every request is one that any chat backend reads,
+//!   this repository's own `om-server` included, which refuses a history
+//!   whose earlier call has arguments that are not a JSON object. (Under a
+//!   plan before version 20 such a call stayed, its arguments replaced by
+//!   `{}` and its result quoting them.)
 //! - A notice (time warning, time up, scheduled, repeat, truncated) that
 //!   follows a reply whose tool results no request has carried yet rides at
 //!   the end of that reply's last tool result as one framed line, instead of
@@ -511,16 +492,10 @@
 //! A run with no malformed call and no notice sends the same requests as
 //! before, byte for byte.
 //!
-//! - `--legacy-history`: the plan of before (version 1 to 8, byte for
-//!   byte), whose history is the one of plans 1 to 8: a malformed call
-//!   stays native with its arguments as the endpoint sent them, its refusal
-//!   alone is its tool result, and every notice is a user message.
-//!
 //! # The live policy (packet HAR-LIVE)
 //!
-//! Not opt-in either: every plan this command builds without
-//! `--legacy-history` or `--pre-live-plan` is version 11
-//! (`RunPolicy::live`). It is the default because runs against live
+//! Not opt-in either: every plan this command builds has the policy of
+//! version 11 (`RunPolicy::live`). It is the default because runs against live
 //! providers showed that the plan of before cannot be relied on there: a
 //! provider that returns `reasoning_content` refuses, with HTTP 400, every
 //! later request whose assistant message leaves it out, so the run dies on
@@ -563,24 +538,17 @@
 //! - `--summary-grace-seconds N`: the limit of the summary call, default 30
 //!   (the summary is at most 512 tokens: 30 seconds is 512 tokens at 20
 //!   tokens a second with 4 seconds for the prompt). 1 to 86400.
-//! - `--pre-pipefail-shell`: the `shell` tool of before 2026-12-22,
-//!   `/bin/sh -c`, byte for byte, for a run that must repeat an older plan. A
-//!   check piped into another command then reads as a pass whatever it did.
-//!   The options below that ask for an older plan do not imply it; an older
-//!   plan's exact bytes need both. Refused beside `--no-builtin-tools`.
-//! - `--pre-live-plan`: the plan of before this policy (version 9, or 10
-//!   with `--code`), byte for byte, and the run of before: the reasoning
-//!   text ignored, the summary request without tools, the summary call and
-//!   every retry wait not bound by the wall, and the repeat notice the fixed
-//!   instruction, given again at every third repeat.
 //!
 //! # Typed calls and work plans (packet KIT-3)
 //!
-//! Every plan this command builds without an option that asks for an older
-//! one is version 20: a call that does not pass its type is not run and not
-//! kept ([`om_harness_model::call_command`] states the rule).
-//! `--pre-typed-calls` asks for the plan of before, byte for byte.
-//! `--work-plans` offers the tool `work` in the place of `shell`
+//! Every plan this command builds is version 20, with `--seal` 21 and with
+//! `--governed` 22, and in all three a call that does not pass its type is
+//! not run and not kept ([`om_harness_model::call_command`] states the
+//! rule). A version named beside an option above is the first that had the
+//! option's policy, not the number a plan of today carries. A run recorded
+//! under an older version still replays;
+//! no option of this command makes a new one (2026-12-25: the options that
+//! did, for experiments that are done, are gone). `--work-plans` offers the tool `work` in the place of `shell`
 //! ([`om_harness_model::work_tool`]).
 //!
 //! # Manifests and slices (packet CTX-3)
@@ -800,17 +768,12 @@ struct Args {
     /// `--no-builtin-tools` (packet HAR-SUITE-TOOLS): the plan declares
     /// neither `finish` nor `shell`.
     no_builtin_tools: bool,
-    /// `--pre-pipefail-shell`: the `shell` tool of before, `/bin/sh -c`.
-    pre_pipefail_shell: bool,
-    /// `--unjailed-shell` (finding F-C1): the shell runs unconfined, with the
-    /// system message and tool description of before.
+    /// `--unjailed-shell` (finding F-C1): the shell runs unconfined, with a
+    /// system message and tool description that name no jail.
     unjailed_shell: bool,
-    /// `--unsupervised-shell` (finding H-04): a call ends only the shell's
-    /// own process, as before; what it started may outlive the call.
-    unsupervised_shell: bool,
-    /// The jail of the run's commands (HARDEN-1 finding H-7): the second
-    /// jail with the internet open, unless `--offline-shell` or
-    /// `--jail-v1-shell`. Not read under `--unjailed-shell`.
+    /// The jail of the run's commands (HARDEN-1 finding H-7): the internet
+    /// open unless `--offline-shell`, no GPU unless `--shell-gpu`. Not read
+    /// under `--unjailed-shell`.
     shell_jail: shell::JailChoice,
     /// `--shell-read PATH`: read, list and execute under PATH in the jail.
     shell_read: Vec<PathBuf>,
@@ -819,23 +782,10 @@ struct Args {
     /// `--shell-env VAR`: the variables of this process the run's commands
     /// also have, with their values ([`shell::passed`]).
     shell_env: Vec<(Vec<u8>, Vec<u8>)>,
-    /// Packet HAR-WALL-END: the plan's live policy reads the run control
-    /// before a model failure closes the run (plan version 18). True under
-    /// `--no-builtin-tools` without `--pre-wall-read-plan`.
-    read_before_end: bool,
-    /// Packet KIT-3: a call that does not pass its type is no call (plan
-    /// version 20), unless `--pre-typed-calls` or another option for an
-    /// older plan asks for the plan of before.
-    typed_calls: bool,
-    /// `--legacy-history` (packets HAR-ARGS and HAR-NOTICE): the plan of
-    /// before, with no prefix-stable policy.
-    legacy_history: bool,
     /// `--code` with its seam bound (packet CODE-4).
     code: Option<u32>,
-    /// Packet HAR-LIVE: the summary call's limit in milliseconds, for a
-    /// plan with the live policy; `None` under `--legacy-history` or
-    /// `--pre-live-plan`.
-    live_grace_millis: Option<u64>,
+    /// Packet HAR-LIVE: the summary call's limit in milliseconds.
+    live_grace_millis: u64,
     /// `--library URL` and its options (packet LIB-PORT).
     library: Option<LibraryArgs>,
     /// `--coord-agent NAME --coord-spool DIR` and the other `--coord-*`
@@ -1102,11 +1052,10 @@ fn close_directories_in(out: &Path) -> Result<(), String> {
 /// MCP server, not a shell run with `--unjailed-shell`. That is not a
 /// boundary against root. When the run is root's, whatever it starts that
 /// keeps root's capabilities reads the token whatever this process sets: the
-/// shell, a work plan's steps and a kit's tools under `--jail-v1-shell`
-/// (that jail limits files only) or `--unjailed-shell`, the gate's command
-/// and the MCP server, which have no jail. The second jail drops every
-/// capability, and its commands are refused (measured 2026-12-24, kernel
-/// 6.18). Empty when the run names no credential.
+/// shell under `--unjailed-shell`, the gate's command and the MCP server,
+/// which have no jail. The jail drops every capability, and its commands
+/// are refused (measured 2026-12-24, kernel 6.18). Empty when the run names
+/// no credential.
 ///
 /// Second review, findings HV2-2 and HV2-7. The words are
 /// [`record_lines::Reach::line`], which the dispatcher, the arms runner and
@@ -1128,8 +1077,6 @@ fn credential_lines(args: &Args) -> (String, bool) {
         hidden: record_lines::is_hidden(),
         shell: !args.no_executor && !args.no_builtin_tools && !args.work_plans,
         unjailed: args.unjailed_shell,
-        first_jail: args.shell_jail == shell::JailChoice::First,
-        plans: args.work_plans || args.kit.is_some(),
         gate: args.gate.is_some(),
         mcp: args.mcp.is_some(),
     }
@@ -1200,7 +1147,8 @@ fn digest_hex(name: &str, text: &str) -> Result<Digest32, String> {
 fn usage(why: &str) -> ExitCode {
     eprintln!("om-loop: {why}");
     eprintln!(
-        "usage: om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
+        "usage (a plan version named beside an option is the first that had it): \
+         om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] [--shell-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
@@ -1212,27 +1160,23 @@ fn usage(why: &str) -> ExitCode {
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
-         [--turns FILE] [--text-yields] [--no-builtin-tools [--pre-wall-read-plan]] [--legacy-history] [--summary-grace-seconds N] [--pre-live-plan] [--pre-pipefail-shell] [--unjailed-shell | --shell-read PATH --shell-write PATH] [--offline-shell | --jail-v1-shell] [--shell-env VAR...] [--unsupervised-shell] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
+         [--turns FILE] [--text-yields] [--no-builtin-tools] [--summary-grace-seconds N] [--unjailed-shell | [--shell-read PATH...] [--shell-write PATH...] [--offline-shell] [--shell-gpu]] [--shell-env VAR...] [--work-plans] [--kit KIT] [--work-seconds N] [--rerun-checks] \
          [--library URL --library-collection NAME [--key-env NAME] [--ca FILE] [--library-hits N] \
          [--library-bytes N] [--library-timeout-ms N]] \
          [--coord-agent NAME --coord-spool DIR --coord-wait-ms N [--coord-on-silence own|close] \
          [--coord-max-redesigns N] [--coord-same-approach N] [--coord-nudges]] TASKFILE\n\
          \n\
-         The plan is version 11 (the live policy) unless --legacy-history or --pre-live-plan is given. It is the \
-         default because a provider that returns reasoning_content refuses every later request that leaves it out, \
+         The plan has the live policy (of version 11) because a provider that returns reasoning_content refuses every later request that leaves it out, \
          the summary request of before dropped the tool list (and with it the prompt's prefix), and the wall of \
          before did not bound the run. Under it a reply's reasoning_content is sent back on its assistant message, \
          the summary request offers the same tools, the repeat notice states a fact once for each distinct call, and \
          the longest run is wall + 1 s + min(model-call limit, summary grace), plus the loop's own work and the \
          ports that take no limit from the wall (verifier, memory, workspace, code).\n  \
          --summary-grace-seconds N  the limit of the summary call after the wall (default 30, 1 to 86400)\n  \
-         --pre-live-plan            the plan of before (version 9, or 10 with --code), byte for byte but for the shell tool\n  \
-         --pre-pipefail-shell       the shell tool of before, /bin/sh -c: a check piped into another command reads as a pass\n  \
-         --unjailed-shell           the shell of before 2026-12-23: not confined to the run's workspace, with the system message and description of before\n  \
+         --unjailed-shell           the shell runs with no jail: not confined to the run's workspace, with a system message and description that name none (for a machine where the jail cannot be made)\n  \
          --offline-shell            the shell, a work plan's steps and a kit's tools have no network at all (the command of --gate and the MCP server keep theirs); without it they have the internet, and not this machine's own services that listen on a named socket\n  \
+         --shell-gpu                the shell, a work plan's steps and a kit's tools may use this machine's NVIDIA GPUs; without it they cannot start CUDA\n  \
          --shell-env VAR            the run's commands also get om-loop's own variable VAR (repeatable; they have PATH and TMPDIR); run.txt holds the name and not the value, but what a command prints is recorded. On a machine behind a proxy: --shell-env https_proxy\n  \
-         --jail-v1-shell            the jail of 2026-12-23, with the plan and the executor identity of then: the network open, every device of /dev, and the capabilities of the user who started the run (for an experiment registered under it)\n  \
-         --unsupervised-shell       a shell call ends only the shell's own process, as before 2026-12-23: what the script started may outlive the call\n  \
          --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
          --shell-write PATH         the jailed shell may also change files under PATH (absolute; repeatable)\n  \
          --kit KIT                  offer the agent's own skills and tools (om-loop kit), run in the jail, and a draft of them it may change for review (refused beside --unjailed-shell)\n  \
@@ -1241,7 +1185,6 @@ fn usage(why: &str) -> ExitCode {
          --rerun-checks             run a plan's check each time; without it a check that ran before on the same files is answered with that result, labelled (needs --work-plans or --kit)\n  \
          --text-yields              a reply with no tool call hands the turn back (plan version 12; needs --turns or --turns-tool)\n  \
          --no-builtin-tools         the plan offers neither finish nor shell, only the tools other options name; the run ends when the turn source does, and the run control is read before a model failure closes it, so the wall reached on the last model attempt closes the run at the wall with its summary (plan version 18; needs --text-yields and an --mcp-tool)\n  \
-         --pre-wall-read-plan       the --no-builtin-tools plan of before that reading (version 17), byte for byte: a failed last model attempt closes the run model_failed whatever the wall (needs --no-builtin-tools)\n  \
          --turns-tool NAME          the user turns come from the MCP server's tool NAME, never offered to the model\n  \
          --mcp-arg VALUE            an argument of the MCP server's command line, in order\n  \
          --mcp-env KEY=VALUE        a variable of the MCP server's environment (otherwise only PATH); VALUE is recorded in run.txt, so not for a secret\n  \
@@ -1298,21 +1241,15 @@ fn parse_args() -> Result<Args, String> {
     let mut later: Vec<(String, u32)> = Vec::new();
     let mut text_yields = false;
     let mut no_builtin_tools = false;
-    let mut pre_wall_read_plan = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
     let mut seal = false;
     let mut governed = false;
     let mut enrol_mind: Option<PathBuf> = None;
-    let mut legacy_history = false;
-    let mut pre_live_plan = false;
-    let mut pre_typed_calls = false;
-    let mut pre_pipefail_shell = false;
     let mut unjailed_shell = false;
-    let (mut offline_shell, mut jail_v1_shell) = (false, false);
+    let (mut offline_shell, mut shell_gpu) = (false, false);
     let mut shell_env: Vec<String> = Vec::new();
-    let mut unsupervised_shell = false;
     let mut shell_read: Vec<PathBuf> = Vec::new();
     let mut shell_write: Vec<PathBuf> = Vec::new();
     let mut summary_grace_seconds: Option<u64> = None;
@@ -1467,7 +1404,6 @@ fn parse_args() -> Result<Args, String> {
             }
             "--text-yields" => text_yields = true,
             "--no-builtin-tools" => no_builtin_tools = true,
-            "--pre-wall-read-plan" => pre_wall_read_plan = true,
             "--judge" => {
                 let judge = Judge::parse(&value("--judge")?)?;
                 if judges.contains(&judge) {
@@ -1495,15 +1431,10 @@ fn parse_args() -> Result<Args, String> {
                     return Err("--enrol-mind is given twice".to_string());
                 }
             }
-            "--legacy-history" => legacy_history = true,
-            "--pre-live-plan" => pre_live_plan = true,
-            "--pre-typed-calls" => pre_typed_calls = true,
-            "--pre-pipefail-shell" => pre_pipefail_shell = true,
             "--unjailed-shell" => unjailed_shell = true,
-            "--unsupervised-shell" => unsupervised_shell = true,
             "--offline-shell" => offline_shell = true,
             "--shell-env" => shell_env.push(value("--shell-env")?),
-            "--jail-v1-shell" => jail_v1_shell = true,
+            "--shell-gpu" => shell_gpu = true,
             "--shell-read" => shell_read.push(PathBuf::from(value("--shell-read")?)),
             "--shell-write" => shell_write.push(PathBuf::from(value("--shell-write")?)),
             "--summary-grace-seconds" => {
@@ -1838,12 +1769,6 @@ fn parse_args() -> Result<Args, String> {
                 "--code needs --workspace: the code graph is of the workspace's files".to_string(),
             )
         }
-        (true, _) if legacy_history => {
-            return Err(
-                "--code and --legacy-history: the symbol tools are of plan version 10, which keeps the prefix-stable history"
-                    .to_string(),
-            )
-        }
         (true, max) => Some(max.unwrap_or(DEFAULT_CODE_MAX_SEAMS)),
     };
     // Packet CODE-PIN: symbol pins are a rule of the reset's handing under
@@ -1860,14 +1785,8 @@ fn parse_args() -> Result<Args, String> {
                 "--symbol-pins needs --code: without the code graph no symbol was read".to_string(),
             );
         }
-        if pre_live_plan {
-            return Err(
-                "--symbol-pins and --pre-live-plan: symbol pins are of plan version 15, which --pre-live-plan does not build"
-                    .to_string(),
-            );
-        }
     }
-    let live_grace_millis = live_grace(legacy_history, pre_live_plan, summary_grace_seconds)?;
+    let live_grace_millis = live_grace(summary_grace_seconds)?;
     // Sorted: the plan names its build tools in ascending order.
     build_tools.sort();
     let turn_flag = match (&turns, mcp.as_ref().and_then(|m| m.turns_tool.as_ref())) {
@@ -1880,9 +1799,6 @@ fn parse_args() -> Result<Args, String> {
             "{flag} and --archive-trigger-permille: a session's earlier turns would be archived out of the history; give one (--reset-trigger-permille keeps them)"
         ));
     }
-    // Packet HAR-WALL-END: the reading before a model failure closes the
-    // run is of plan version 18, which only `--no-builtin-tools` builds.
-    let read_before_end = read_before_end(no_builtin_tools, pre_wall_read_plan)?;
     // Packet HAR-SUITE-TOOLS: held to every option that needs `finish` or
     // the shell, here, before anything is written.
     if no_builtin_tools {
@@ -1893,19 +1809,15 @@ fn parse_args() -> Result<Args, String> {
             stall_limit: stall_limit.is_some(),
             executor_label: executor_label.is_some(),
             build_shell: build_tools.iter().any(|n| n == "shell"),
-            legacy_history,
-            pre_live_plan,
-            pre_pipefail_shell,
             shell_jail_flags: unjailed_shell
-                || unsupervised_shell
                 || offline_shell
-                || jail_v1_shell
+                || shell_gpu
                 || !shell_env.is_empty()
                 || !shell_read.is_empty()
                 || !shell_write.is_empty(),
         })?;
     }
-    let shell_jail = shell_jail_of(unjailed_shell, offline_shell, jail_v1_shell)?;
+    let shell_jail = shell_jail_of(unjailed_shell, offline_shell, shell_gpu)?;
     // The variables that hold a key: the model's, the library's and the
     // MCP server's. A command is given none of them, nor another variable
     // with the same value. A proxy's address handed to the server is not
@@ -1953,50 +1865,26 @@ fn parse_args() -> Result<Args, String> {
                 .to_string(),
         );
     }
-    if later_given && legacy_history {
-        return Err(
-            "--mcp-tool-from-turn and --legacy-history: a tool offered from a later user turn is of plan version 14, which keeps the prefix-stable history"
-                .to_string(),
-        );
-    }
-    if later_given && pre_live_plan {
-        return Err(
-            "--mcp-tool-from-turn and --pre-live-plan: a tool offered from a later user turn is of plan version 14, which --pre-live-plan does not build"
-                .to_string(),
-        );
-    }
-    if text_yields && legacy_history {
-        return Err(
-            "--text-yields and --legacy-history: text yields are of plan version 12, which keeps the prefix-stable history"
-                .to_string(),
-        );
-    }
     if campaign.is_some() && judges.is_empty() {
         return Err(
             "--campaign names the campaign of the judged receipt; give a --judge".to_string(),
         );
     }
-    let library = library_args(
-        LibraryFlags {
-            url: library_url,
-            collection: library_collection,
-            key_env: library_key_env,
-            ca: library_ca,
-            hits: library_hits,
-            bytes: library_bytes,
-            timeout: library_timeout,
-        },
-        legacy_history,
-        pre_live_plan,
-    )?;
+    let library = library_args(LibraryFlags {
+        url: library_url,
+        collection: library_collection,
+        key_env: library_key_env,
+        ca: library_ca,
+        hits: library_hits,
+        bytes: library_bytes,
+        timeout: library_timeout,
+    })?;
     // Packet COORD-3: the coordination options are held to their rules
     // here, before anything is written.
     let coord = coord_run::resolve(
         coord_flags,
         coord_run::RunFacts {
             stall_limit: stall_limit.is_some(),
-            legacy_history,
-            pre_live_plan,
             build_tools: &build_tools,
         },
     )?;
@@ -2011,19 +1899,14 @@ fn parse_args() -> Result<Args, String> {
         }
         om_harness::check_label(label.as_bytes()).map_err(|e| format!("--executor-label: {e}"))?;
     }
-    // Each option for an older plan asks for a plan before this one.
-    let typed_calls = !(pre_typed_calls || legacy_history || pre_live_plan || pre_wall_read_plan);
     work_refusal(&WorkFlags {
         kit: kit.is_some(),
         work_plans,
         work_seconds: work_seconds.is_some(),
         rerun_checks,
-        typed_calls,
         no_executor,
         no_builtin_tools,
         unjailed_shell,
-        unsupervised_shell,
-        pre_pipefail_shell,
     })?;
     let kit = match kit {
         None => None,
@@ -2075,38 +1958,17 @@ fn parse_args() -> Result<Args, String> {
         slice,
         turns,
         text_yields,
-        typed_calls,
         no_builtin_tools,
-        pre_pipefail_shell,
         unjailed_shell,
-        unsupervised_shell,
         shell_jail,
         shell_read,
         shell_write,
         shell_env,
-        read_before_end,
-        legacy_history,
         code,
         live_grace_millis,
         library,
         coord,
     })
-}
-
-/// Packet HAR-WALL-END: whether the plan's live policy reads the run
-/// control before a model failure closes the run. It does for every plan
-/// under `--no-builtin-tools` (version 18) unless `--pre-wall-read-plan`
-/// asks for the plan of before (version 17). `--pre-wall-read-plan`
-/// without `--no-builtin-tools` is refused by both names: no other plan
-/// this command builds has the reading, so the flag would ask for nothing.
-fn read_before_end(no_builtin_tools: bool, pre_wall_read_plan: bool) -> Result<bool, String> {
-    if pre_wall_read_plan && !no_builtin_tools {
-        return Err(
-            "--pre-wall-read-plan needs --no-builtin-tools: the reading before a model failure closes the run is of plan version 18, which only --no-builtin-tools builds; every other plan is already of a version before it"
-                .to_string(),
-        );
-    }
-    Ok(no_builtin_tools && !pre_wall_read_plan)
 }
 
 /// What `--work-plans` and `--kit` are held against (packets KIT-1 and
@@ -2116,34 +1978,26 @@ struct WorkFlags {
     work_plans: bool,
     work_seconds: bool,
     rerun_checks: bool,
-    typed_calls: bool,
     no_executor: bool,
     no_builtin_tools: bool,
     unjailed_shell: bool,
-    unsupervised_shell: bool,
-    pre_pipefail_shell: bool,
 }
 
-/// HARDEN-1 finding H-7: the jail the options choose. The two options pick
-/// a jail, so each is refused beside `--unjailed-shell`, which runs without
-/// one, and beside the other, whose jail has another network.
-fn shell_jail_of(unjailed: bool, offline: bool, first: bool) -> Result<shell::JailChoice, String> {
-    for (given, flag) in [(offline, "--offline-shell"), (first, "--jail-v1-shell")] {
+/// HARDEN-1 finding H-7: the jail the options shape. Each option is refused
+/// beside `--unjailed-shell`, which runs without one.
+fn shell_jail_of(unjailed: bool, offline: bool, gpu: bool) -> Result<shell::JailChoice, String> {
+    for (given, flag) in [(offline, "--offline-shell"), (gpu, "--shell-gpu")] {
         if given && unjailed {
             return Err(format!(
-                "--unjailed-shell and {flag}: the option picks the shell's jail, and --unjailed-shell runs without one"
+                "--unjailed-shell and {flag}: the option shapes the shell's jail, and --unjailed-shell runs without one"
             ));
         }
     }
-    match (offline, first) {
-        (true, true) => Err(
-            "--offline-shell and --jail-v1-shell: the jail of 2026-12-23 cannot close its network; give one of them"
-                .to_string(),
-        ),
-        (true, false) => Ok(shell::JailChoice::Offline),
-        (false, true) => Ok(shell::JailChoice::First),
-        (false, false) => Ok(shell::JailChoice::Internet),
-    }
+    let network = match offline {
+        true => om_harness::jail::Network::Closed,
+        false => om_harness::jail::Network::Internet,
+    };
+    Ok(shell::JailChoice { network, gpu })
 }
 
 /// A work plan runs typed, in the jail, with its processes ended; whatever
@@ -2162,21 +2016,20 @@ fn work_refusal(f: &WorkFlags) -> Result<(), String> {
         ));
     }
     let both = [
-        (!f.typed_calls, "an option for an older plan (--pre-typed-calls, --legacy-history, --pre-live-plan or --pre-wall-read-plan)", "a work plan is a typed call"),
-        (f.no_executor, "--no-executor", "the plans would have nothing to run them"),
-        (f.no_builtin_tools, "--no-builtin-tools", "the tools an agent wrote and the plans it writes need a run that ends with finish"),
-        (f.unjailed_shell, "--unjailed-shell", "what an agent wrote runs only in the jail"),
-    ];
-    let shell = [
         (
-            f.unsupervised_shell,
-            "--unsupervised-shell",
-            "the option is about the shell, whose place work takes",
+            f.no_executor,
+            "--no-executor",
+            "the plans would have nothing to run them",
         ),
         (
-            f.pre_pipefail_shell,
-            "--pre-pipefail-shell",
-            "the option is about the shell, whose place work takes",
+            f.no_builtin_tools,
+            "--no-builtin-tools",
+            "the tools an agent wrote and the plans it writes need a run that ends with finish",
+        ),
+        (
+            f.unjailed_shell,
+            "--unjailed-shell",
+            "what an agent wrote runs only in the jail",
         ),
     ];
     let with = |flag: &str, given: bool, all: &[(bool, &str, &str)]| {
@@ -2186,8 +2039,7 @@ fn work_refusal(f: &WorkFlags) -> Result<(), String> {
         })
     };
     with("--kit", f.kit, &both)?;
-    with("--work-plans", f.work_plans, &both)?;
-    with("--work-plans", f.work_plans, &shell)
+    with("--work-plans", f.work_plans, &both)
 }
 
 /// What `--no-builtin-tools` is held against (packet HAR-SUITE-TOOLS).
@@ -2200,29 +2052,14 @@ struct NoBuiltinFlags {
     executor_label: bool,
     /// `--build-tool shell`.
     build_shell: bool,
-    legacy_history: bool,
-    pre_live_plan: bool,
-    pre_pipefail_shell: bool,
-    /// `--unjailed-shell`, `--unsupervised-shell`, `--offline-shell`,
-    /// `--jail-v1-shell`, `--shell-env`, `--shell-read` or `--shell-write`.
+    /// `--unjailed-shell`, `--offline-shell`, `--shell-gpu`, `--shell-env`,
+    /// `--shell-read` or `--shell-write`.
     shell_jail_flags: bool,
 }
 
 /// Packet HAR-SUITE-TOOLS: `--no-builtin-tools` beside what it cannot stand
-/// with, each refused by both names. The older plans come first: either
-/// asks for bytes that always hold `finish` and `shell`, whatever else was
-/// given.
+/// with, each refused by both names.
 fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
-    for (old, flag) in [
-        (f.legacy_history, "--legacy-history"),
-        (f.pre_live_plan, "--pre-live-plan"),
-    ] {
-        if old {
-            return Err(format!(
-                "--no-builtin-tools and {flag}: a plan with no finish tool is of plan version 17, which {flag} does not build"
-            ));
-        }
-    }
     if !f.text_yields {
         return Err(
             "--no-builtin-tools needs --text-yields (and so --turns FILE or --turns-tool NAME): with no finish tool the session ends when the turn source does, and a reply with no tool call is what hands a turn back to it"
@@ -2241,15 +2078,9 @@ fn no_builtin_tools_refusal(f: &NoBuiltinFlags) -> Result<(), String> {
                 .to_string(),
         );
     }
-    if f.pre_pipefail_shell {
-        return Err(
-            "--no-builtin-tools and --pre-pipefail-shell: the option picks the shell tool, and the plan would offer none"
-                .to_string(),
-        );
-    }
     if f.shell_jail_flags {
         return Err(
-            "--no-builtin-tools and --unjailed-shell/--unsupervised-shell/--offline-shell/--jail-v1-shell/--shell-env/--shell-read/--shell-write: the options are about the shell, and the plan would offer none"
+            "--no-builtin-tools and --unjailed-shell/--offline-shell/--shell-gpu/--shell-env/--shell-read/--shell-write: the options are about the shell, and the plan would offer none"
                 .to_string(),
         );
     }
@@ -2291,11 +2122,7 @@ struct LibraryFlags {
 /// bounds are the plan's ranges. The URL's own rule (TLS for every host
 /// that is not loopback) is the endpoint's, checked when the run opens the
 /// library, before anything is written.
-fn library_args(
-    f: LibraryFlags,
-    legacy_history: bool,
-    pre_live_plan: bool,
-) -> Result<Option<LibraryArgs>, String> {
+fn library_args(f: LibraryFlags) -> Result<Option<LibraryArgs>, String> {
     let Some(url) = f.url else {
         let without = [
             (f.collection.is_some(), "--library-collection"),
@@ -2318,16 +2145,6 @@ fn library_args(
                 .to_string(),
         );
     };
-    for (old, flag) in [
-        (legacy_history, "--legacy-history"),
-        (pre_live_plan, "--pre-live-plan"),
-    ] {
-        if old {
-            return Err(format!(
-                "--library and {flag}: the library tool is of plan version 16, which {flag} does not build"
-            ));
-        }
-    }
     let max_hits = f.hits.unwrap_or(DEFAULT_LIBRARY_HITS);
     if !(1..=MAX_LIBRARY_HITS).contains(&max_hits) {
         return Err(format!(
@@ -2358,33 +2175,15 @@ fn library_args(
 }
 
 /// Packet HAR-LIVE: the summary grace of the plan's live policy in
-/// milliseconds, or `None` for a plan without one (`--legacy-history`, whose
-/// history is not prefix-stable, or `--pre-live-plan`).
-fn live_grace(
-    legacy_history: bool,
-    pre_live_plan: bool,
-    seconds: Option<u64>,
-) -> Result<Option<u64>, String> {
-    let old = match (legacy_history, pre_live_plan) {
-        (true, _) => Some("--legacy-history"),
-        (false, true) => Some("--pre-live-plan"),
-        (false, false) => None,
-    };
-    match (old, seconds) {
-        (Some(flag), Some(_)) => Err(format!(
-            "--summary-grace-seconds and {flag}: the summary grace is of plan version 11, which {flag} does not build"
-        )),
-        (Some(_), None) => Ok(None),
-        (None, seconds) => {
-            let seconds = seconds.unwrap_or(DEFAULT_SUMMARY_GRACE_SECONDS);
-            if !(1..=86_400).contains(&seconds) {
-                return Err(format!(
-                    "--summary-grace-seconds is outside 1 to 86400 (given {seconds})"
-                ));
-            }
-            Ok(Some(seconds * 1000))
-        }
+/// milliseconds.
+fn live_grace(seconds: Option<u64>) -> Result<u64, String> {
+    let seconds = seconds.unwrap_or(DEFAULT_SUMMARY_GRACE_SECONDS);
+    if !(1..=86_400).contains(&seconds) {
+        return Err(format!(
+            "--summary-grace-seconds is outside 1 to 86400 (given {seconds})"
+        ));
     }
+    Ok(seconds * 1000)
 }
 
 /// Packet HAR-LIVE: the lines `run.txt` states about the wall, for a plan
@@ -2524,22 +2323,14 @@ fn plan_for(
         },
         target: ToolTarget::Finish,
     };
-    let (shell_description, shell_program, shell_args) = if args.pre_pipefail_shell {
-        (
-            shell::OLD_DESCRIPTION,
-            shell::OLD_PROGRAM,
-            &shell::OLD_FIXED_ARGS[..],
-        )
-    } else {
-        (shell::DESCRIPTION, shell::PROGRAM, &shell::FIXED_ARGS[..])
-    };
     // Finding F-C1: a jailed shell's description says where it can write.
     let shell_description = if args.unjailed_shell {
-        shell_description.to_string()
+        shell::DESCRIPTION.to_string()
     } else {
         // Finding H-7: and what network it has.
         format!(
-            "{shell_description}{}{}",
+            "{}{}{}",
+            shell::DESCRIPTION,
             shell::JAIL_NOTE,
             args.shell_jail.note()
         )
@@ -2558,8 +2349,11 @@ fn plan_for(
             }],
         },
         target: ToolTarget::Process(ProcessTool {
-            program: shell_program.as_bytes().to_vec(),
-            fixed_args: shell_args.iter().map(|a| a.as_bytes().to_vec()).collect(),
+            program: shell::PROGRAM.as_bytes().to_vec(),
+            fixed_args: shell::FIXED_ARGS
+                .iter()
+                .map(|a| a.as_bytes().to_vec())
+                .collect(),
             confinement: Confinement::Unconfined,
             max_calls: args.max_tool_calls,
             wall_millis: (args.shell_seconds * 1000).min(wall),
@@ -2836,7 +2630,7 @@ fn plan_for(
         tools.push(decl);
     }
     let policy = RunPolicy {
-        typed_calls: args.typed_calls,
+        typed_calls: true,
         sealed: args.seal,
         governed: args.governed,
         library,
@@ -2851,14 +2645,14 @@ fn plan_for(
         graph: args.graph,
         slice,
         turns,
-        prefix_stable: !args.legacy_history,
+        prefix_stable: true,
         code,
-        live: args
-            .live_grace_millis
-            .map(|summary_grace_millis| LivePolicy {
-                summary_grace_millis,
-                read_before_end: args.read_before_end,
-            }),
+        live: Some(LivePolicy {
+            summary_grace_millis: args.live_grace_millis,
+            // Packet HAR-WALL-END: only a plan with no `finish` reads the run
+            // control before a model failure closes the run (version 18).
+            read_before_end: args.no_builtin_tools,
+        }),
         // Packet COORD-3: `--coord-agent` gives the run a spool bus and a
         // coordinated plan; without it the plan is the one of before.
         coord: args.coord.as_ref().map(|c| c.policy.clone()),
@@ -2886,12 +2680,11 @@ fn plan_for(
     }
     // Packet KIT-3: the type of a work plan, its gates and the kit are told
     // here and not in the tools' descriptions, which are bounded.
-    let told = args.work_plans.then(|| match args.shell_jail.note() {
-        // Finding H-7: under work plans no shell description says what
-        // network there is, so it is the last of the rules, on a line of
-        // its own.
-        "" => work_tool::system(),
-        note => format!("{}\n{}", work_tool::system().trim_end(), note.trim_start()),
+    // Finding H-7: under work plans no shell description says what network
+    // there is, so it is the last of the rules, on a line of its own.
+    let told = args.work_plans.then(|| {
+        let note = args.shell_jail.note();
+        format!("{}\n{}", work_tool::system().trim_end(), note.trim_start())
     });
     let kit = args.kit.as_ref().map(|k| k.system(args.work_plans));
     for part in told.into_iter().chain(kit) {
@@ -3134,23 +2927,15 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
 ///   C102 a) is `Unconfined`: the plan filters no argument of the script.
 ///   This is a statement about the plan only; it says nothing about the
 ///   operating system.
-/// - **The executor's operating-system layer** is a Landlock jail by default
+/// - **The executor's operating-system layer** is the machine's own jail
 ///   (`om_harness_model::shell`, `om-jail`): the script can change files only
-///   in `DIR/work` and `DIR/shell-tmp`, read the system directories, and
-///   nothing else. `--unjailed-shell` runs it with no jail, as before
-///   2026-12-23. Each command's process tree (the group it leads and every
-///   descendant seen) is ended and checked gone when its call ends
-///   (`om_jail::tree`, finding H-04); `--unsupervised-shell` ends only the
-///   shell's own process, as before. The executor's identity binds both
-///   choices (schemes `om-harness-process-executor-jail-v1` and `-tree-v1`).
-///
-/// From 2026-12-24 (HARDEN-1 finding H-7) that jail is om-jail's second:
-/// of the network the internet only (none under `--offline-shell`), no
-/// device node, only the named devices, no capability (scheme
-/// `om-harness-process-executor-jail-v2`).
-/// `--jail-v1-shell` is the jail of 2026-12-23, which limits files only.
-/// Neither limits signals to the user's other processes (`om-jail` says
-/// what is not governed).
+///   in `DIR/work` and `DIR/shell-tmp`, read the system directories, use the
+///   named devices and, of the network, the internet only (none under
+///   `--offline-shell`; the GPUs too under `--shell-gpu`). `--unjailed-shell`
+///   runs it with no jail. Each command's process tree (the group it leads
+///   and every descendant seen) is ended and checked gone when its call ends
+///   (`om_jail::tree`, finding H-04). The executor's identity binds both
+///   (schemes `om-harness-process-executor-jail-v2` and `-tree-v1`).
 fn executor_lines(args: &Args) -> String {
     // Under `--work-plans` there is no shell executor to label: the runner's
     // identity never holds the scratch directory's path.
@@ -3164,16 +2949,11 @@ fn executor_lines(args: &Args) -> String {
     };
     if !args.no_executor && !args.no_builtin_tools && !args.work_plans {
         out.push_str(&format!(
-            "shell-confinement: plan-arguments=unconfined os={} process-tree={}\n",
+            "shell-confinement: plan-arguments=unconfined os={} process-tree=ended-with-each-call\n",
             if args.unjailed_shell {
                 "none (--unjailed-shell)".to_string()
             } else {
                 args.shell_jail.recorded()
-            },
-            if args.unsupervised_shell {
-                "unsupervised (--unsupervised-shell)"
-            } else {
-                "ended-with-each-call"
             },
         ));
     }
@@ -3320,14 +3100,14 @@ fn builtin_lines(args: &Args, plan: &LoopPlan, engine: &Engine) -> String {
 }
 
 /// Packet HAR-WALL-END: the `run.txt` line of a run whose plan reads the
-/// run control before a model failure closes the run (plan version 18),
+/// run control before a model failure closes the run (since plan version 18),
 /// read from the plan. Empty for every other plan, so such a run's
 /// `run.txt` is the build before's.
 fn model_end_lines(plan: &LoopPlan) -> String {
     if !plan.parts().policy.live.is_some_and(|l| l.read_before_end) {
         return String::new();
     }
-    "model_end: the run control is read before a model failure closes the run (plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed (--pre-wall-read-plan gives the plan of before, version 17)\n"
+    "model_end: the run control is read before a model failure closes the run (since plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed\n"
         .to_string()
 }
 
@@ -3478,12 +3258,11 @@ fn commands_jail(
     tmp: Option<PathBuf>,
     choice: shell::JailChoice,
 ) -> Result<om_harness::Jail, String> {
-    let jail = om_harness::Jail::new(read, write)?;
-    let jail = match tmp {
-        Some(tmp) => jail.with_tmp(tmp)?,
-        None => jail,
-    };
-    choice.apply(jail)
+    let jail = choice.jail(read, write)?;
+    match tmp {
+        Some(tmp) => jail.with_tmp(tmp),
+        None => Ok(jail),
+    }
 }
 
 /// Where `path` leads: the part of it that stands, with its links followed,
@@ -3664,24 +3443,22 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     let mut config = HttpConfig::new(&args.endpoint, &args.model);
     config.bearer = bearer;
     config.context_window = args.context_window;
-    // Packet HAR-LIVE: the reply's reasoning text is read exactly when the
-    // plan sends it back.
-    config.reasoning = args.live_grace_millis.is_some();
-    config.typed_calls = args.typed_calls;
+    // Packet HAR-LIVE: the reply's reasoning text is read, since the plan
+    // sends it back.
+    config.reasoning = true;
+    config.typed_calls = true;
     // The endpoint's own rules, the token that is not sent in the clear to
     // another machine among them, with no connection made.
     config.checked_base().map_err(|e| e.to_string())?;
-    if !args.no_builtin_tools && !args.pre_pipefail_shell {
+    if !args.no_builtin_tools {
         shell::check()?;
     }
-    // Finding F-C1: refuse a machine without Landlock before anything is
-    // written, naming the flag that runs unconfined. Finding H-7: and a
-    // machine that cannot hold what the chosen jail closes, naming the
-    // option that runs without. The jail is built as the shell's is, from
+    // Findings F-C1 and H-7: refuse a machine where the chosen jail cannot be
+    // made before anything is written, naming the flag that runs without
+    // one. The jail is built as the shell's is, from
     // the operator's own paths, so one of them that the jail refuses (a
     // path that would open the devices) is refused here.
     if !args.no_builtin_tools && !args.no_executor && !args.unjailed_shell {
-        om_harness::jail::abi()?;
         // A path under the run's folder that does not stand yet is left to
         // the shell's own jail: the run is about to make the folder. Both
         // are compared as where they lead (`led`), not as they were written.
@@ -3866,7 +3643,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             }
             let jail = commands_jail(read, write, Some(shell_tmp), args.shell_jail)?;
             println!(
-                "shell jail: landlock abi={} handled={:#x} read={} write={} tmp=shell-tmp os={}",
+                "shell jail: abi={} handled={:#x} read={} write={} tmp=shell-tmp os={}",
                 jail.abi(),
                 jail.handled(),
                 args.shell_read.len(),
@@ -3876,11 +3653,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             executor.jailed(jail).map_err(|e| e.to_string())?
         };
         // Finding H-04: each call's process tree ends with the call.
-        let executor = if args.unsupervised_shell {
-            executor
-        } else {
-            executor.supervised().map_err(|e| e.to_string())?
-        };
+        let executor = executor.supervised().map_err(|e| e.to_string())?;
         let engine = Engine::with_executor(executor);
         match mcp_executor {
             Some(tools) => engine.attach(tools).map_err(|e| e.to_string())?,

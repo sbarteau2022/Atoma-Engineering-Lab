@@ -14,7 +14,7 @@
 //! # The wire
 //!
 //! ```text
-//! HTTP request -> (transducer, text routes) -> EngineHandle::try_submit
+//! HTTP request -> (transducer, text routes) -> EngineHandle::try_submit_body
 //!   -> bounded seam channel -> bridge task -> om_drive::ServiceHandle::submit
 //!   -> om_drive::TokenStream -> follower task -> Event::Token ... Done | failure
 //!   -> HTTP response (collected ids, or a server-sent-event stream)
@@ -170,6 +170,9 @@ pub struct BackendConfig {
     /// ([`om_drive::activation::logged_entries`]), the depth served, the
     /// draft lane and the position bound.
     pub planned: Vec<ActivationEntry>,
+    /// The memory plan the working memory is reported beside (packet AIN-8).
+    /// `None` for an engine that no such plan sizes: the reference executor.
+    pub memory: Option<om_drive::PlannedMemory>,
 }
 
 /// The entries of the attached part that every engine has: which engine, the
@@ -248,6 +251,7 @@ impl Backend {
             mut planned,
             restore_points,
             checkpoint_every,
+            memory,
         } = cfg;
         // Read and refused, if it must be, before anything is started.
         let width_file = match width_costs {
@@ -388,6 +392,7 @@ impl Backend {
             SpawnOptions {
                 restore: restore_points,
                 journal: Some((run_dir.to_path_buf(), checkpoint_every)),
+                memory,
             },
         )?;
         info.liveness = Liveness::watching(service.handle());
@@ -398,6 +403,7 @@ impl Backend {
         let edge = EdgeWriter::create(run_dir, record.record)?;
         info.record = Some(record.record);
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
+        let engine = engine.with_memory(service.handle().memory());
         let (stop, stopped) = oneshot::channel();
         let bridge = tokio::spawn(bridge(
             submissions,
@@ -666,7 +672,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
     let Submission {
         request,
         events,
-        body,
+        asked,
         ticket,
         id,
     } = sub;
@@ -718,7 +724,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
     // (dropping its stream cancels it): a reply the record cannot place is
     // not served.
     let appended = match b.edge.lock() {
-        Ok(mut w) => w.append(id, stream.ticket(), body, &prompt),
+        Ok(mut w) => w.append(id, stream.ticket(), asked, &prompt),
         Err(_) => Err(OmError::Refused(
             "server.edge_log: the edge log's lock was poisoned by a panic".to_string(),
         )),
@@ -728,8 +734,11 @@ async fn submit_one(b: &Bridge, sub: Submission) {
         tell(&events, Event::EngineFault(e.to_string()), &b.faults).await;
         return;
     }
-    // Set once, here; the edge reads it only after the first event.
+    // Set once, here; the edge reads it only after the first event, which is
+    // the next line. The channel is new and holds at least one, so it is not
+    // full; a client that has left is the follower's to settle.
     let _ = ticket.set(stream.ticket());
+    let _ = events.try_send(Event::Admitted);
     tokio::spawn(follow(
         b.handle.clone(),
         stream,
@@ -1063,7 +1072,7 @@ mod tests {
         // Another account's directory: as root one is made; an ordinary
         // user has the root directory's parent of everything, `/`, which
         // holds something and is refused for that first, so there the
-        // owner's rule is shown by om-jail's own tests.
+        // owner's rule is shown by om-private's own tests.
         if om_private::user() == Some(0) {
             let theirs = base.join("theirs");
             std::fs::create_dir(&theirs).unwrap();

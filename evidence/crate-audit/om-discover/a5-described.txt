@@ -1,0 +1,61 @@
+Cactus-Compute__needle3	"needle"	discover.architectures: not a causal language model (an encoder or an embedding head) (architectures=["NeedleForToolCalling"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+HuggingFaceTB__SmolLM2-135M-Instruct	DESCRIBED	layers 30 of 30, hidden 576 of 576, vocabulary 49152 of 49152, heads Some((Known(9), 3)) of 9/3
+HuggingFaceTB__SmolLM2-135M	DESCRIBED	layers 30 of 30, hidden 576 of 576, vocabulary 49152 of 49152, heads Some((Known(9), 3)) of 9/3
+Qwen__Qwen2.5-0.5B-Instruct	DESCRIBED	layers 24 of 24, hidden 896 of 896, vocabulary 151936 of 151936, heads Some((Known(14), 2)) of 14/2
+Qwen__Qwen2.5-0.5B	DESCRIBED	layers 24 of 24, hidden 896 of 896, vocabulary 151936 of 151936, heads Some((Known(14), 2)) of 14/2
+Qwen__Qwen2.5-1.5B-Instruct	DESCRIBED	layers 28 of 28, hidden 1536 of 1536, vocabulary 151936 of 151936, heads Some((Known(12), 2)) of 12/2
+Qwen__Qwen2.5-3B-Instruct	DESCRIBED	layers 36 of 36, hidden 2048 of 2048, vocabulary 151936 of 151936, heads Some((Known(16), 2)) of 16/2
+Qwen__Qwen2.5-7B-Instruct-AWQ	"qwen2"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="awq")
+Qwen__Qwen2.5-7B-Instruct	DESCRIBED	layers 28 of 28, hidden 3584 of 3584, vocabulary 152064 of 152064, heads Some((Known(28), 4)) of 28/4
+Qwen__Qwen2.5-Coder-14B-Instruct	DESCRIBED	layers 48 of 48, hidden 5120 of 5120, vocabulary 152064 of 152064, heads Some((Known(40), 8)) of 40/8
+Qwen__Qwen3-0.6B	DESCRIBED	layers 28 of 28, hidden 1024 of 1024, vocabulary 151936 of 151936, heads Some((Known(16), 8)) of 16/8
+Qwen__Qwen3-1.7B-Base	DESCRIBED	layers 28 of 28, hidden 2048 of 2048, vocabulary 151936 of 151936, heads Some((Known(16), 8)) of 16/8
+Qwen__Qwen3-1.7B	DESCRIBED	layers 28 of 28, hidden 2048 of 2048, vocabulary 151936 of 151936, heads Some((Known(16), 8)) of 16/8
+Qwen__Qwen3-14B-AWQ	"qwen3"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="awq")
+Qwen__Qwen3-14B-FP8	"qwen3"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="fp8")
+Qwen__Qwen3-14B	DESCRIBED	layers 40 of 40, hidden 5120 of 5120, vocabulary 151936 of 151936, heads Some((Known(40), 8)) of 40/8
+Qwen__Qwen3-30B-A3B-Instruct-2507-FP8	"qwen3_moe"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="fp8")
+Qwen__Qwen3-30B-A3B	DESCRIBED	layers 48 of 48, hidden 2048 of 2048, vocabulary 151936 of 151936, heads Some((Known(32), 4)) of 32/4
+Qwen__Qwen3-32B	DESCRIBED	layers 64 of 64, hidden 5120 of 5120, vocabulary 151936 of 151936, heads Some((Known(64), 8)) of 64/8
+Qwen__Qwen3-4B-Base	DESCRIBED	layers 36 of 36, hidden 2560 of 2560, vocabulary 151936 of 151936, heads Some((Known(32), 8)) of 32/8
+Qwen__Qwen3-4B-Instruct-2507-FP8	"qwen3"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="fp8")
+Qwen__Qwen3-4B-Instruct-2507	DESCRIBED	layers 36 of 36, hidden 2560 of 2560, vocabulary 151936 of 151936, heads Some((Known(32), 8)) of 32/8
+Qwen__Qwen3-4B	DESCRIBED	layers 36 of 36, hidden 2560 of 2560, vocabulary 151936 of 151936, heads Some((Known(32), 8)) of 32/8
+Qwen__Qwen3-8B-Base	DESCRIBED	layers 36 of 36, hidden 4096 of 4096, vocabulary 151936 of 151936, heads Some((Known(32), 8)) of 32/8
+Qwen__Qwen3-8B	DESCRIBED	layers 36 of 36, hidden 4096 of 4096, vocabulary 151936 of 151936, heads Some((Known(32), 8)) of 32/8
+Qwen__Qwen3-Coder-30B-A3B-Instruct-FP8	"qwen3_moe"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="fp8")
+Qwen__Qwen3-Coder-30B-A3B-Instruct	DESCRIBED	layers 48 of 48, hidden 2048 of 2048, vocabulary 151936 of 151936, heads Some((Known(32), 4)) of 32/4
+TinyLlama__TinyLlama-1.1B-Chat-v1.0	DESCRIBED	layers 22 of 22, hidden 2048 of 2048, vocabulary 32000 of 32000, heads Some((Known(32), 4)) of 32/4
+bigscience__bloomz-560m	"bloom"	discover.num_hidden_layers: required, and the configuration does not state it (looked_in=text_config,root)
+deepseek-ai__DeepSeek-R1-Distill-Qwen-32B	DESCRIBED	layers 64 of 64, hidden 5120 of 5120, vocabulary 152064 of 152064, heads Some((Known(40), 8)) of 40/8
+deepseek-ai__DeepSeek-R1	"deepseek_v3"	discover.rope_scaling.type: a rotary variant this build cannot represent (type="yarn", known=default|mrope|proportional, layer=0)
+deepseek-ai__DeepSeek-V3.2	"deepseek_v32"	discover.rope_scaling.type: a rotary variant this build cannot represent (type="yarn", known=default|mrope|proportional, layer=0)
+deepseek-ai__DeepSeek-V3	"deepseek_v3"	discover.rope_scaling.type: a rotary variant this build cannot represent (type="yarn", known=default|mrope|proportional, layer=0)
+distilbert__distilgpt2	"gpt2"	discover.architectures: not a causal language model (an encoder or an embedding head) (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+dphn__dolphin-2.9.1-yi-1.5-34b	DESCRIBED	layers 60 of 60, hidden 7168 of 7168, vocabulary 64000 of 64000, heads Some((Known(56), 8)) of 56/8
+erwanf__gpt2-mini	"gpt2"	discover.architectures: not a causal language model (an encoder or an embedding head) (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+facebook__opt-125m	"opt"	discover.position: an attention layer has no stated rotary field, so its position scheme is not known (layer=0, layer_type=full_attention, looked_for=rope_parameters|rope_scaling|rope_theta|partial_rotary_factor)
+hugging-quants__gemma-2-9b-it-AWQ-INT4	"gemma2"	discover.sliding_window: a window is stated without an explicit per-layer pattern, so which layers slide is unknown (sliding_window=4096, looked_for=layer_types)
+kindlingai__glm-5.3-exlr8-k2-k3-k4	DESCRIBED	layers 78 of 78, hidden 6144 of 6144, vocabulary 154880 of 154880, heads Some((Known(64), 64)) of 64/64
+mistralai__Mistral-7B-Instruct-v0.2	DESCRIBED	layers 32 of 32, hidden 4096 of 4096, vocabulary 32000 of 32000, heads Some((Known(32), 8)) of 32/8
+nvidia__Gemma-4-26B-A4B-NVFP4	"gemma4"	discover.attention_k_eq_v: keys reused as values are not representable (attention_k_eq_v=true)
+nvidia__Qwen3.6-35B-A3B-NVFP4	"qwen3_5_moe"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="modelopt")
+openai-community__gpt2-large	"gpt2"	discover.architectures: not a causal language model (an encoder or an embedding head) (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+openai-community__gpt2	"gpt2"	discover.architectures: not a causal language model (an encoder or an embedding head) (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+openai__gpt-oss-120b	"gpt_oss"	discover.rope_scaling.rope_type: a rotary variant this build cannot represent (rope_type="yarn", known=default|mrope|proportional, layer=0)
+openai__gpt-oss-20b	"gpt_oss"	discover.rope_scaling.rope_type: a rotary variant this build cannot represent (rope_type="yarn", known=default|mrope|proportional, layer=0)
+openbmb__MiniCPM5-2B	DESCRIBED	layers 42 of 42, hidden 2048 of 2048, vocabulary 130560 of 130560, heads Some((Known(16), 2)) of 16/2
+ornith-ai__Ornith-1.0-35B	DESCRIBED	layers 40 of 40, hidden 2048 of 2048, vocabulary 248320 of 248320, heads Some((Known(16), 2)) of 16/2
+ornith-ai__Ornith-1.0-9B	DESCRIBED	layers 32 of 32, hidden 4096 of 4096, vocabulary 248320 of 248320, heads Some((Known(16), 4)) of 16/4
+ornith-ai__Ornith-1.5-35B-A3B-NVFP4	"qwen3_5_moe"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="modelopt")
+ornith-ai__Ornith-1.5-9B-NVFP4	"qwen3_5"	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="modelopt")
+prism-ml__Bonsai-27B-mlx-1bit	DESCRIBED	layers 64 of 64, hidden 5120 of 5120, vocabulary 248320 of 248320, heads Some((Known(24), 4)) of 24/4
+prism-ml__Ternary-Bonsai-27B-mlx-2bit	DESCRIBED	layers 64 of 64, hidden 5120 of 5120, vocabulary 248320 of 248320, heads Some((Known(24), 4)) of 24/4
+sshleifer__tiny-gpt2	"gpt2"	discover.architectures: not a causal language model (an encoder or an embedding head) (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+trl-internal-testing__tiny-Qwen2ForCausalLM-2.5	DESCRIBED	layers 2 of 2, hidden 8 of 8, vocabulary 152064 of 152064, heads Some((Known(4), 2)) of 4/2
+trl-internal-testing__tiny-Qwen3ForCausalLM	DESCRIBED	layers 2 of 2, hidden 8 of 8, vocabulary 151936 of 151936, heads Some((Known(4), 2)) of 4/2
+trl-internal-testing__tiny-Qwen3MoeForCausalLM	DESCRIBED	layers 2 of 2, hidden 8 of 8, vocabulary 151936 of 151936, heads Some((Known(4), 2)) of 4/2
+unsloth__Qwen3-1.7B-GGUF	DESCRIBED	layers 28 of 28, hidden 2048 of 2048, vocabulary 151936 of 151936, heads Some((Known(16), 8)) of 16/8
+unsloth__Qwen3-4B-GGUF	DESCRIBED	layers 36 of 36, hidden 2560 of 2560, vocabulary 151936 of 151936, heads Some((Known(32), 8)) of 32/8
+zai-org__GLM-5.2	DESCRIBED	layers 78 of 78, hidden 6144 of 6144, vocabulary 154880 of 154880, heads Some((Known(64), 64)) of 64/64
+described 36 of 60

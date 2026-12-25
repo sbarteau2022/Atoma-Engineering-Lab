@@ -305,7 +305,6 @@ fn the_harness_runs_through_the_server_and_again_from_the_servers_record() {
 /// third exchange beside the run's two.
 #[test]
 fn a_command_of_the_run_cannot_spend_the_relays_key() {
-    const TOKEN: &str = "run-token-0123456789abcdefghijklmnop";
     let body = r#"{"messages":[{"role":"user","content":"spend"}]}"#;
     let script = format!(
         "exec 3<>/dev/tcp/127.0.0.1/$OM_T_PORT && printf 'POST /v1/chat/completions HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nContent-Type: application/json\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n%s' '{body}' >&3 && head -n 1 <&3 > answer",
@@ -319,8 +318,16 @@ fn a_command_of_the_run_cannot_spend_the_relays_key() {
     let task = dir.path().join("task.txt");
     std::fs::write(&task, b"Ask.").unwrap();
     let log = dir.path().join("auth.log");
-    let token = ["--auth-token-env", "OM_T_TOKEN", "--auth-log"];
-    let token = [&token[..], &[log.to_str().unwrap()]].concat();
+    // The token as a person makes one: the relay is given its digest, the
+    // harness the token.
+    let (who, held) = (dir.path().join("who"), dir.path().join("run-token"));
+    let (who, held) = (who.to_str().unwrap(), held.to_str().unwrap());
+    let run = ["--role", "operator", "--name", "run", "--new-token", held];
+    let (issued, _, err) = om_server(&[&["auth-issue", who], &run[..]].concat());
+    assert!(issued, "{err}");
+    let held = std::fs::read_to_string(held).unwrap();
+    let held = held.trim_end();
+    let token = ["--principals", who, "--auth-log", log.to_str().unwrap()];
     for (name, asks, replies, answer, exchanges) in [
         ("token", &token[..], 1, "HTTP/1.1 401 ", 2),
         (
@@ -339,8 +346,7 @@ fn a_command_of_the_run_cannot_spend_the_relays_key() {
         args.extend(["--context-window", "8192", "--api-key-env", "OM_T_UPSTREAM"]);
         args.extend(["--run-dir", record.to_str().unwrap()]);
         args.extend(asks);
-        let env = [("OM_T_UPSTREAM", "upstream-key"), ("OM_T_TOKEN", TOKEN)];
-        let relay = Relay::start_env(&args, &env);
+        let relay = Relay::start_env(&args, &[("OM_T_UPSTREAM", "upstream-key")]);
         let run = dir.path().join(format!("{name}-run"));
         let result = Command::new(recorder_path())
             .args(["--endpoint", &relay.base(), "--model", "peer-model"])
@@ -348,7 +354,7 @@ fn a_command_of_the_run_cannot_spend_the_relays_key() {
             .args(["--shell-env", "OM_T_PORT", "--out"])
             .arg(&run)
             .arg(&task)
-            .env("OM_T_TOKEN", TOKEN)
+            .env("OM_T_TOKEN", held)
             .env("OM_T_PORT", relay.addr.rsplit(':').next().unwrap())
             .output()
             .unwrap();

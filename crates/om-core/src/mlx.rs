@@ -16,7 +16,9 @@
 //!
 //! Nothing here reads a file: `om-discover` reads the folder and the caller
 //! hands over what it read (`Checkpoint::description`,
-//! `Checkpoint::weights_digest`, `discover_weights`).
+//! `Checkpoint::weights_digest`, `Checkpoint::weights`). What it can check is
+//! that the files are still the ones that were read: their size, times and
+//! place on the disk, once the engine has read them itself.
 //!
 //! Proven by a ledger row or not at all: `om-server` serves an engine built
 //! here only for a checkpoint with a passing PR-MLX-3 row (R-030; the list is
@@ -26,10 +28,11 @@ use crate::ir::Geometry;
 use crate::Identity;
 use om_engine_ir::model::ModelDescription;
 use om_engine_sys::engine::{Engine, MlxSettings, PoolConfig};
-use om_engine_sys::weights::{WeightConventions, WeightsDesc};
+use om_engine_sys::weights::{FileSeen, WeightConventions, WeightsDesc};
 use om_ir::digest::hex;
 use om_ir::{HoleId, OmError};
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("core.mlx: {what} ({detail})"))
@@ -40,6 +43,9 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 pub struct MlxCheckpoint<'a> {
     /// The folder the shards of `weights` are in.
     pub dir: &'a Path,
+    /// The files as they were when `description` and `weights` were read
+    /// (`Checkpoint::files`).
+    pub files: &'a [FileSeen],
     pub description: &'a ModelDescription,
     pub weights: &'a WeightsDesc,
     /// The weight conventions discovery stated (packet MC-1), kept apart
@@ -129,6 +135,13 @@ pub fn mlx_engine(
             format!("convention={field}, handed={handed}, stated={stated}"),
         ));
     }
+    let seen: HashSet<&PathBuf> = checkpoint.files.iter().map(|f| &f.path).collect();
+    if let Some(path) = checkpoint.weights.shards.iter().find(|p| !seen.contains(p)) {
+        return Err(refuse(
+            "a weight file is to be loaded and `files` does not say how it was when it was read",
+            format!("path={}", path.display()),
+        ));
+    }
     let engine = Engine::mlx(
         checkpoint.description,
         checkpoint.weights,
@@ -137,6 +150,12 @@ pub fn mlx_engine(
         parts.weights.0,
         pool,
     )?;
+    // The engine has opened and loaded the weight files by now, so a file that
+    // is still the one discovery read is the one the engine read, but for the
+    // writes `FileSeen` cannot see.
+    for file in checkpoint.files {
+        file.check_unchanged()?;
+    }
     if let Some(pinned) = checkpoint.kernel_answer {
         let found = engine.kernel_answer()?;
         if found != pinned {

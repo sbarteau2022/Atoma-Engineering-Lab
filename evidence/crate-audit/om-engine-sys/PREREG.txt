@@ -1,0 +1,52 @@
+om-engine-sys: the four predictions of the crate audit, with what would drop each one.
+Written 2026-12-24, before any of the checks below was built or run. Audit section: the crate SITREP, crate 3.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+S1  A checker that shadows every cache page finds faults our tests miss.                      (stated at 70%)
+    Idea from arXiv 2611.06138.
+    Build: one C++ program over the plain C ABI. It drives the engine with random calls: page and snapshot alloc,
+    free, copy, spill, restore, raw reads and writes; prompt chunks, decode, drafts where the executor takes them,
+    relayed tokens; forks that share pages; up to three steps in flight; and wrong calls (stale and doubled refs,
+    pinned pages, malformed plans). A second copy of the bookkeeping, written from rt_abi.h and not from the pool's
+    source, predicts the status of every call and the counts of rt_engine_stats. Every byte of a page or snapshot is
+    predicted too: freshly allocated pages are filled with a known pattern, and each written row must equal the row
+    a second engine computes for the same tokens alone, one token at a time.
+    Size: 1,000,000 calls on the reference executor over the four models of rt_step_driver.h, under ASan and UBSan;
+    100,000 on the MLX executor's CPU backend with the small checkpoint of test_mlx_step_program.
+    The checker must first prove it can see: at least six faults planted by hand in a copy of the engine, each one
+    caught within the same number of calls. A planted fault it misses is reported as such.
+    Holds if it finds at least one fault in the engine or one place where the engine and rt_abi.h disagree, other
+    than the data race already found (ESY-1). Dropped if it finds nothing.
+    A mismatch that turns out to be the checker's own error does not count, and is listed.
+
+S2  Random timed traffic, judged by exact replay, finds faults that pass between requests.   (stated at 65%)
+    Idea from arXiv 2605.11202.
+    Build: a client that sends om-server (reference engine) random requests at random times: prompts that share
+    prefixes, lengths of 1 to 60 tokens, streamed and not, clients that hang up part way, more requests than the
+    server holds. Each answered request is then sent again alone to a fresh server; the token ids and the finish
+    reason must be equal, and a stream cut short must be a prefix of the lone answer. Prefix reuse off, pages and
+    dag, pipeline depth 1 and 2, restarted every few hundred requests.
+    Size: 20,000 requests (in place of "a night of runs"; the reference engine answers one in about a millisecond).
+    Holds if one request's answer depends on another request. A refusal, hang or crash is recorded as a finding but
+    does not make the prediction hold. Dropped if every answer is equal.
+
+S3  Changing engine code without loading the weights again speeds up self-improvement.       (stated at 50%)
+    Idea from arXiv 2612.05815.
+    Measure, Qwen3.5-0.8B 8-bit, MLX CPU backend in the cloud, five times each after one unmeasured run, medians:
+    (a) build after a one-line change in rt_mlx_model_executor.cpp, (b) process start to ready, (c) ready to the
+    first token of a 16-token prompt. A swap in place still pays (a); it saves at most (b).
+    Dropped if (b) is under 5 s. The file cache is warm, as it is after an edit; a cold read is reported beside it.
+
+S4  The processor, not the GPU, limits the next speed-up.                                    (stated at 55%)
+    Idea from arXiv 2603.22774.
+    Measure on one Kaggle T4, the same checkpoint, om-server --step-profile, 128 new tokens, at 1 and 4 streams,
+    overlap off and on. Waiting is the time in which the GPU has no work from us: gap_ms (between two executor
+    calls) + build_ms + encode_ms, over the wall time of the step, median over the decode steps of three rounds.
+    Dropped if it is under 2% at both 1 and 4 streams with overlap as shipped (on).
+    With overlap on the GPU works during part of that time, so the same share there is an upper bound; the overlap
+    off figure and the change in step time between off and on are reported beside it.
+    Cost: about 0.5 GPU hours, run in the cloud on the CPU backend first. The same session also looks for the
+    operation behind the 8-row slowdown of crate 2's check E3: each layer kind's matrix product timed at 1 to 9
+    rows. That part has no prediction to hold or drop.
+
+Not measured anywhere here: Metal.

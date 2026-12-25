@@ -1,0 +1,84 @@
+seal-r22: the run seal, one record that joins a harness run to the engine
+records that served it. R22 card.
+
+Date: 2026-12-24. Branch: claude/project-thread-0r1na3.
+Author: the thread "Build the five signature designs", which also built the
+packet. This card was written after the build, not before it, so its
+predictions concern runs not yet made. Under R15 the author does not certify
+this; it waits for the nightly review.
+
+Asked by the owner, 2026-12-24: build the five designs of the audit "Atoma
+architecture audit and five signature implementations", with "security and
+compliance as first principles" (11:47Z).
+
+Labels: READ = read in this repository (crates/om-seal, om-
+server/src/edge_log.rs, ONE_MIND 8.4.49). CITED = read outside it on
+2026-12-24, entry in FRONTIER.md C-HAR.2 unless another is named; what was
+read of each source is in its read_by line. INFERRED = reasoning from the
+two. MEASURED = run for this card or the packet.
+
+
+1. WHAT WE HAVE (READ)
+
+  Every model attempt of a sealed run keeps the server's record id and
+  ticket. om-seal joins each admitted call by four facts, refuses each by
+  name when it fails, and signs only a body it rebuilt from both sides.
+  The admission frame is synced before the request's first token.
+
+
+2. THE FRONTIER (CITED)
+
+  who                    does                          what they learned
+  AEX (35)               signs one API exchange,       a cut stream and a whole
+                         prefix or complete            answer must not look alike
+  attestation receipts   signed receipts, optional     no format shows an omission
+  (36), sections 2, 12   chain                         from inside itself
+  No Decision Without a  record before answering,      a chain that lost its end
+  Record (37)            503 if it cannot              still verifies; 7 decisions
+                                                       lost in the async control
+  adaptive crash (38)    protected memory with         a cut tail plus a crash looks
+                         evolving keys                 like a crash
+
+  What differs here (INFERRED): AEX and the receipts stop at the API. The
+  seal reaches the scheduler's admitted prompt and the core receipt of the
+  request. None of this is a new primitive and we should not say it is.
+
+
+3. A HOLE THE READING FOUND, AND ITS FIX
+
+  READ: nothing in the server's record bound edge.log's head. The seal binds
+  it, but only from the moment of sealing. Before that, a closed run whose
+  admission log lost its newest frames opened clean, and the loss showed only
+  if a call of this run was among them.
+  Fixed with this card: the input log's head is in the manifest and it names
+  every admitted request, so ServerRun::open requires one whole frame per
+  admitted request on a closed run. om-seal verify prints unclaimed=N, the
+  admitted requests no call of the run names.
+  MEASURED: seal_e2e.rs cuts the log at a frame's edge (the shorter chain
+  verifies on its own, the run is refused) and inside a frame. This is the
+  positive control paper 37 asks for. The system gate still passes.
+
+
+4. SECURITY: WHAT A SEAL DOES NOT SHOW
+
+  - An unclosed run: a cut tail and a crash look alike (38). Closing that
+    needs a protected key or a witness outside the machine. Not built.
+  - The holder of the key can sign two stories, or withhold one (36, 12.3).
+    Two verifiers comparing digests, or an outside log, is the remedy. Not
+    built; it needs the owner's choice of where a digest may be published.
+  - Someone who rewrites every log of a closed run and its manifest before
+    sealing is not caught by any of these checks.
+  - It does not prove which weights ran beyond the identity the server wrote.
+
+
+5. PREDICTIONS
+
+  S1  On a server with two clients, verify of one client's run prints
+      unclaimed equal to the other's admitted requests. False if it differs.
+  S2  Removing any one frame, not only the last, from a closed run's
+      edge.log, with the chain recomputed after it, is refused at open.
+      False if one such run opens.
+  S3  The sync per admission costs under 5% of time to first token on the
+      Kaggle T4 at one request at a time. Not measured. The author expects
+      the share to grow with load; paper 37 saw about 45% of server time,
+      in another kind of server.
