@@ -31,3 +31,22 @@ D4  K = 3 already loses under 5 %. 55 %.
 D5  States at the exact prompt end alone lose over 20 %. 55 %.
 Kill line: D1 false: distances that double are not the rule; the arm with the least loss is taken, or the packet stops if none is under 5 %.
 What it cannot show: branching workloads (the corpus is mostly one line of turns), other harnesses, time.
+
+SECOND HALF, written after the first was read and before anything below was run (2026-12-25).
+What the first half left out. Each session was its own line, so a head that sessions share (the system prompt and the tools) did not count.
+With only the last two boundaries kept, a new session finds the pages of that head and no state to go with them.
+The rule to test, with no number fitted to the corpus: a request leaves a state at the last two page boundaries of its prompt, and one more at
+the end of the pages it found cached when no state stood there. That end is where two prompts were seen to depart (Marconi's
+branch point, found by the lookup itself instead of by a trial insertion). At most three states a prompt.
+Measured with the same corpus, all sessions in the corpus' order in one store without limit; ceiling: a state at every page of all of them.
+E1  The last two alone lose over 5 % of that ceiling. 60 %.
+E2  With the branch state the loss is under 5 % on both splits. 75 %.
+E3  With the branch state the loss is at least a third less than without. 60 %.
+Kill line: E2 false: the scheduler gets no such rule until a better one is found.
+Then in the scheduler: the rule is an option of the run's configuration, absent in older records, which replay as before. States made only
+where they are kept; the reply keeps its own last two, which the corpus cannot judge.
+F1  Tokens are the same with the rule and without, at pipeline depth 1 and 2, with and without restore points. 90 %.
+F2  With as many state slots as the MLX server has for 4 sequences, several sessions in turn reuse more tokens than with a state at every page,
+    since one long prompt no longer pushes out the states of the others. 80 %.
+F3  With restore points the bytes written fall at least five times on prompts of 20 pages and more. 80 %.
+Kill line: F1 false after the faults found are fixed, or F2 false.
