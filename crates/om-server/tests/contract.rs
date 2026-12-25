@@ -11,11 +11,11 @@ mod common;
 
 use bytes::Bytes;
 use common::serve::start;
-use common::{send, Answer, Dir, BOTH};
+use common::{one_principal, send, Answer, Dir, BOTH};
 use http_body_util::Full;
 use hyper::{Method, Request};
 use om_ir::OmError;
-use om_server::auth::{CredentialDigest, EdgePolicy, Gate};
+use om_server::auth::Gate;
 use om_server::{EngineHandle, GenerateRequest, ServerConfig};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -51,9 +51,9 @@ fn code(a: &Answer) -> String {
 
 /// A server whose gate wants [`TOKEN`]; its log is in `dir`.
 fn gated(dir: &Dir) -> ServerConfig {
-    let policy = EdgePolicy::token(CredentialDigest::of(TOKEN.as_bytes()));
+    let who = one_principal(TOKEN);
     ServerConfig {
-        auth: Some(Arc::new(Gate::open(policy, &dir.file("auth.log")).unwrap())),
+        auth: Some(Arc::new(Gate::open(&who, &dir.file("auth.log")).unwrap())),
         ..ServerConfig::default()
     }
 }

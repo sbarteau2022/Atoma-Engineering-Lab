@@ -9,6 +9,7 @@ members = [
     "crates/om-coord",
     "crates/om-jail",
     "crates/om-private",
+    "crates/om-gate",
     "crates/om-core",
     "crates/om-sched",
     "crates/om-json",
