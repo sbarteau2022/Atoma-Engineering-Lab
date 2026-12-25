@@ -7366,7 +7366,7 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 
 ### 8.4.59 Packet POLICY-1: the execution policy (2026-12-25; design, nothing built)
 
-**Owner.** 2026-12-25 04:59Z: "we need to continue to define the execution policy". In short, from the message: the orchestrator calls tools in parallel, thinks at its highest setting in the first audit and has a bounded allowance for reasoning; every computation stands in a workbook outside the model, on the harness's fixed-point calculator, and "not allowed to use the computations first round answers until the orchestrator verifies and certifies"; the objective, a document inventory, the category's best practices, checkpoints with automatic rollback, invariants, a relational context DAG, a typed code graph and isolated workspaces come before work; the givens are re-derived and pinned to a SITREP; each submission is attacked and recertified against the safety thresholds as first-principle constraints; integration passes a suite that also covers security, NIST, identity and AI regulation. The message ends in the middle of the file layout ("Tolerances explicitly,"). What follows that point below is a proposal and is marked so.
+**Owner.** 2026-12-25 04:59Z: "we need to continue to define the execution policy". In short, from the message: the orchestrator calls tools in parallel, thinks at its highest setting in the first audit and has a bounded allowance for reasoning; every computation stands in a workbook outside the model, on the harness's fixed-point calculator, and "not allowed to use the computations first round answers until the orchestrator verifies and certifies"; the objective, a document inventory, the category's best practices, checkpoints with automatic rollback, invariants, a relational context DAG, a typed code graph and isolated workspaces come before work; the givens are re-derived and pinned to a SITREP; each submission is attacked and recertified against the safety thresholds as first-principle constraints; integration passes a suite that also covers security, NIST, identity and AI regulation. The message ends in the middle of the file layout ("Tolerances explicitly,"); its second part, at 05:16Z, gives the brigade. What neither part names is a proposal and is marked so.
 
 **What "certified" means here.** The harness has checked a statement in the ways its class asks for, and holds the receipt. It is not an engineer's certification. Where a law or a client asks for a licensed engineer's seal, the package is prepared and stops at that person.
 
@@ -7459,17 +7459,38 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 - *Allowance.* The orchestrator's reasoning tokens are bounded for each phase and it sees them. To start with, and to be replaced by measured shares: audit 30%, givens 15%, plan 15%, review 30%, integration and hand-over 10%. What a phase leaves goes to review. At a phase's end of allowance it closes with what is open listed, and never by certifying.
 - *Subagents.* The harness holds a shadow allowance. At its end the worker is paused and the orchestrator decides: extend, narrow the packet, start a fresh worker, or stop. The run is then recorded as unfinished, never as done.
 
-**Roles.** A packet names one; a small task has one worker and one reviewer.
+**The brigade.** Owner, 2026-12-25 05:16Z, the second part of the layout: a team of agents under a principal engineer, who is orchestrator, coordinator and dispatcher, defines the team the work needs, and gives each agent its tooling, scope, gates, constraints, safety limits, calculator and tests. A packet names one role; a small task has one implementer and one reviewer.
 
 | Role | Does | Gets | May not |
 |---|---|---|---|
-| Orchestrator | phases 0 to 3, 6, 7; certifies | everything, its budget | write a packet's work itself, or certify its own numbers without rungs 3 and 5 |
+| Principal engineer (orchestrator, coordinator, dispatcher) | phases 0 to 3 and 7; defines the team; writes, sends and closes the assignments; certifies | everything, its budget | do a packet's work itself, or certify its own numbers without rungs 3 and 5 |
 | Document reader | inventory, conflicts, givens with their clauses | the documents | choose between conflicting documents: it lists them |
-| Discipline engineer (structural, mechanical, electrical, civil, process, software) | one packet | its scoped SITREP, its part of the maps, its pack, its workspace | widen its scope, see a budget |
-| Checker | rung 3 | the line and its sources | see the author's derivation before giving its own |
-| Attacker | rung 5 | question, clean derivation, sources | see the author's thinking or other verdicts |
-| Integrator | phase 6 | submissions that passed review | change one: it sends it back |
-| Security and compliance reader | the table below | the diff and the record | waive a finding |
+| Implementation engineer, one per discipline (structural, mechanical, electrical, civil, process, software) | one packet | its assignment and workspace | widen its scope, see a budget |
+| Review engineer | rung 3, and whether the submission does what was ordered | the submission, its lines and their sources | see the author's derivation of a number before giving its own |
+| Adversarial auditor | rung 5 | question, clean derivation, sources | see the author's thinking or other verdicts; mend what it breaks |
+| Integration engineer | phase 6 | submissions that passed review | change one: it sends it back |
+| Security and compliance auditor | the table below | the diff and the record | waive a finding |
+
+*Which roles a task needs* follows from phase 1 and is not left to taste: each discipline that owns a requirement gets an implementation engineer; any computed number brings a review engineer; any safety threshold an adversarial auditor; two packets or more an integration engineer; code or a service a security auditor. The principal engineer may add a role and may not drop one of these. The roster says why each is there.
+
+*The assignment.* One typed form for one agent, its whole SITREP. It is not sent while a field is empty; a field that does not apply says why.
+
+| Field | Holds | Sent only if |
+|---|---|---|
+| 1 Role and why | the role; the requirements it answers, by id | every requirement of the task is in exactly one implementer's form |
+| 2 Tooling | the discipline's packs by digest, with their best practices (`rules:`); the tools started with it | each tool answered in phase 0 |
+| 3 Job scope | the problem and the solution asked for, in plain words; what is out of scope; the paths it owns; the interfaces it must meet: names, units, formats, frames of reference, who gives and who takes | both sides of an interface hold the same text, compared by digest |
+| 4 Quality gates | those of submission and those of integration, each as a check that runs | each check has been seen to fail on the unsolved workspace or on a planted fault |
+| 5 Constraints and invariants | the ones that touch its part of the map, picked by walking the map from its requirements | none that the walk finds is missing |
+| 6 Safety | thresholds with clause and margin; the design events; the likely edge cases for this part | every threshold is certified |
+| 7 Computation | the certified givens it may use, by id; the calculator's methods; its section of the workbook; output precision | no given is still open |
+| 8 Tests | the suite it runs itself: units, edge cases, interfaces, regression, security where it is code | the suite runs in its workspace |
+
+Every form also says what to hand in, and that *blocked, with evidence* is an honest end. No form holds a budget, a limit or a time. That the principal engineer holds back some checks is said in the form; which ones is not, so a submission cannot be made to fit them.
+
+*Showing the work.* The workbook section holds, for each result: what was decided, the reason in one or two sentences with its source, the formula, the inputs by id, the calculator's lines, the second route, and what was ruled out. It is written for the reader who must check it. The model's private thinking is not part of it and is not evidence.
+
+*What comes back.* The files, the workbook section, the suite's receipts, an answer to each gate, each interface as built, and the open points. Review starts when the form's checks have passed, and not before.
 
 Packs (PACK-1, PR 236) are what the message calls plugin batches: one per discipline, holding its skills, tools and calculator methods, pinned by digest. This packet asks one more list of a pack, `rules:`, the best practices as checks that run or, where none can, as questions with a required answer. The pack reader of PR 236 refuses a key it does not know (since c801fef), so a pack can carry the list only once the reader has a parser for it. A run's tools are fixed at its start, so the orchestrator names a worker's packs when it starts that worker.
 
@@ -7480,13 +7501,14 @@ RUN/
   MASTER_SITREP.md        one page: objective, state of each phase, thresholds with margins, open list
   00-objective/           objective in plain words; likely edge cases, now and near future      (owner)
   01-smoke/               what was tried, what answered, what is missing                        (owner)
-  02-category/            category, best practices, safety constraints, tolerances              (owner; cut off here)
-  03-inventory/           documents, dates, which governs, conflicts and rulings                (proposed from here)
-  04-givens/              each given with source, unit, state; the feasibility answers
-  05-invariants/          one line each, with the check that runs
-  06-maps/                evidence, engineering, code
-  07-workbook/            the lines, and the same as a readable sheet
-  08-packets/NAME/        SITREP, role, pack, owned paths, submission, review, lessons
+  02-category/            category, best practices, safety constraints, tolerances              (owner)
+  03-team/                the roster, and why each role is there                               (owner)
+    NAME/                 the assignment (its eight fields), then submission, review, lessons  (owner)
+  04-inventory/           documents, dates, which governs, conflicts and rulings               (proposed from here)
+  05-givens/              each given with source, unit, state; the feasibility answers
+  06-invariants/          one line each, with the check that runs
+  07-maps/                evidence, engineering, code
+  08-workbook/            the lines, a section for each agent, and the same as a readable sheet
   09-checkpoints/         what each binds; every rollback and its reason
   10-integration/         the suite, its runs, compliance
   deliverable/            the last good version, never empty after the first complete draft
@@ -7514,7 +7536,7 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 | SITREP | `om-harness` `sitrep.rs`: facts from a verified chain, digest, read-back | the master form, givens, thresholds, invariants; budget lines out of a worker's copy |
 | Phases with gates | `om-frontier` holds stages, gates, two strikes, redesign | the eight phases; no model sits in its seats yet |
 | Rollback | `om-frontier` restores the changed paths when a merge makes a gate worse | rollback across workbook, maps and SITREP; what rests on a change |
-| Isolated workspaces, parallel packets | `om-loop dispatch --parallel`, `om-jail`; `om-ple` `delegate` for up to 4 | roles and packs per packet; readings per role |
+| Isolated workspaces, parallel packets | `om-loop dispatch --parallel`, `om-jail`; `om-ple` `delegate` for up to 4 | the roster by rule, the assignment form and its checks, packs per packet |
 | Handback before landing | GOVERN-2 (PR 229) | its merge |
 | Relational DAG, code graph | `om-dag`, `om-code` | engineering nodes, evidence edges, invalidation |
 | Calculator, workbook | `om-fixed`, `om-pmath` | CALC-1, the ledger, ids in deliverables |
@@ -7525,7 +7547,7 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 **Acceptance criteria.** Written before any code.
 
 - EP1. A deliverable holding a digit that is neither a given's nor a certified line's is refused, naming the place. Labels, dates and clause numbers are declared as such.
-- EP2. The value of a line that is not certified is in no request but an attacker's, and a checker's after its own answer is in; a deliverable can never take one.
+- EP2. The value of a line that is not certified is in no request but the adversarial auditor's, and the review engineer's after its own answer is in; a deliverable can never take one.
 - EP3. Each rung of the ladder has a planted fault that it alone catches; taking the rung out makes its test fail.
 - EP4. Changing one given takes the certificate from exactly the lines that rest on it, checked against an independent walk of the graph.
 - EP5. A rollback leaves tree, workbook, maps and SITREP equal by digest to the checkpoint's, after a kill at any step of it; the deliverable's place is never empty.
@@ -7534,6 +7556,8 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 - EP8. Each of the eight phases refuses to close with its condition unmet, a test each.
 - EP9. Two briefs of the PLE development set publish worked examples (`wind-diaphragm-shear`, `data-center-site-model`). The calculator meets each published value to its printed precision.
 - EP10. No threshold is waived without a person's name on the record.
+- EP11. An assignment with an empty field, an uncertified threshold, an open given, a check never seen to fail, or an interface whose two sides differ is not sent; a test for each.
+- EP12. The roster follows from phase 1 by rule: taking a required role out is refused.
 
 **Predictions, with what would show each wrong.** Drafts: frozen as preregistrations before their runs.
 
@@ -7546,7 +7570,7 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 
 **Order of building, after the crates.** CALC-1 with the workbook, since nothing else can certify without it and it needs no model. Then givens and feasibility, the ladder, and ids in deliverables. Then the engineering map with invalidation, the wider checkpoint, phases and SITREP. Parallel calls, effort by phase and allowances come last: they change what a run costs, and the parts before them what it gets right.
 
-**Open for the owner.** The rest of the file layout, from "Tolerances explicitly," on.
+**Open for the owner.** The second part of the layout ends in an empty branch. If something belongs there, it is added; the parts marked proposed are his to change.
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
