@@ -76,6 +76,8 @@ om-server = { path = "../om-server" }
 om-seal = { path = "../om-seal" }
 # Packet EDGE-3: the app edge's events of the coordinated run the tests make.
 om-ares = { path = "../om-ares" }
+# Packet REPORT: the report of the runs and dispatches the tests make.
+om-report = { path = "../om-report" }
 om-discover = { path = "../om-discover" }
 om-transduce = { path = "../om-transduce" }
 # Packet SYS: the system gate verifies the killed and the closed server runs

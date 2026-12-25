@@ -32,10 +32,10 @@ interior src/a.rs
 new src/a/
 ";
 
-const TASK: &str =
+pub(super) const TASK: &str =
     "MARKER-ALPHA: raise a() to ten, add the extra module and send the clean manifest.";
 
-fn clean_manifest() -> String {
+pub(super) fn clean_manifest() -> String {
     std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/harness/ph2/cases/clean.json"),
     )
@@ -46,7 +46,7 @@ fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }
 
-fn attempt(id: &str, answers: u32, summary: &str) -> String {
+pub(super) fn attempt(id: &str, answers: u32, summary: &str) -> String {
     call(
         id,
         "finish",
@@ -327,7 +327,7 @@ fn the_coordination_options_are_refused_by_name_before_anything_is_written() {
 
 /// A coordinator policy file with the given grace, repeat count and
 /// children's settings.
-fn policy_file(
+pub(super) fn policy_file(
     dir: &Path,
     repeat_count: u32,
     wait_ms: u64,

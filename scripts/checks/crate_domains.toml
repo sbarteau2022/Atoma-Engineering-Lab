@@ -27,4 +27,4 @@ crossings = [
 [tools]
 about = "Checks and measurements; nothing shipped depends on them"
 may_use = ["base", "engine", "harness"]
-crates = ["om-bench", "om-freeze", "om-reuse", "om-seal"]
+crates = ["om-bench", "om-freeze", "om-report", "om-reuse", "om-seal"]

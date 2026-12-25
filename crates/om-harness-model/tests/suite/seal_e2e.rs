@@ -21,7 +21,12 @@ use std::sync::Arc;
 
 /// Serves the reference executor on 127.0.0.1 until `om-loop` ends, then
 /// drains and closes the run record. Returns `om-loop`'s output.
-fn sealed_run(model_dir: &Path, run_dir: &Path, out: &Path, task: &Path) -> std::process::Output {
+pub(super) fn sealed_run(
+    model_dir: &Path,
+    run_dir: &Path,
+    out: &Path,
+    task: &Path,
+) -> std::process::Output {
     write_model(model_dir);
     let (identity, spec) = attach(
         om_discover::discover(model_dir).unwrap(),

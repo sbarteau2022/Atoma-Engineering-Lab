@@ -3718,6 +3718,7 @@ dependencies = [
  "om-prereg",
  "om-private",
  "om-regulator",
+ "om-report",
  "om-seal",
  "om-server",
  "om-telemetry",
@@ -3834,6 +3835,23 @@ dependencies = [
  "om-ir",
  "om-regulator",
  "om-torus",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "om-report"
+version = "0.1.0"
+dependencies = [
+ "om-ares",
+ "om-coord",
+ "om-harness",
+ "om-harness-model",
+ "om-ir",
+ "om-json",
+ "om-private",
+ "om-seal",
+ "om-telemetry",
+ "om-times",
  "sha2 0.10.9",
 ]
 

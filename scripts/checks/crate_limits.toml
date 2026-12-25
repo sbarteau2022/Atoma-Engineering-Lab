@@ -2,6 +2,12 @@
 # Raise a limit or add a dependent only in the change that needs it, and say why there. A type that one crate reads
 # belongs in that crate, not in a base crate.
 
+# Packet REPORT (ONE_MIND.md §8.4.65), 2026-12-25: first entry at 3 dependents: the edge that shows a coordinated run, the
+# harness that makes one and the report that reads its chain. 7793 lines.
+[om-coord]
+src_lines = 8000
+dependents = ["om-ares", "om-harness-model", "om-report"]
+
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
 # nothing shipped depends on it).
 [om-core]
@@ -36,7 +42,8 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # them (Result 9). The room left is about what it was before the cut.
 [om-harness]
 src_lines = 53450
-dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
+# + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
+dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
 # + om-ares, packet EDGE-3, 2026-12-25: the app edge shows a run from its own loop log, read by the crate that writes it.
 # src_lines 53150 -> 53350, packet GOV-5, 2026-12-24: the nudge point (LoopPoint::Nudge) and the coordinator chain's Governed entry (tag 0x08).
@@ -52,7 +59,8 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # 30 with om-times (packet TAP, 2026-12-25): its digests and refusals are om-ir's. Its users were dependents already.
 [om-ir]
 src_lines = 1900
-dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-times", "om-torus", "om-transduce"]
+# + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
+dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-report", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-times", "om-torus", "om-transduce"]
 
 # Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: the one gate in front of a listener, with the host and origin rule. In
 # the list with one dependent, because every edge is meant to use it: the next is om-ares (EDGE-2). 4306 lines, of
@@ -82,7 +90,8 @@ dependents = ["om-ares", "om-harness", "om-harness-model"]
 
 [om-json]
 src_lines = 900
-dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+# + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
+dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report"]
 # + om-ares, packet EDGE-6, 2026-12-24: the app edge reads request bodies and writes its views through the
 # strict reader and writer, as every other edge crate does (ONE_MIND.md §3.4.2.1).
 
@@ -98,7 +107,8 @@ src_lines = 1450
 # + om-ares (the run's events log) and om-mind (its folder and exports), PR 233, 2026-12-24: the rule of §3.9 that such
 # a folder or log goes through this crate.
 # + om-times, packet TAP, 2026-12-25: a times log is made for this account alone.
-dependents = ["om-ares", "om-gate", "om-harness-model", "om-mind", "om-server", "om-times"]
+# + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
+dependents = ["om-ares", "om-gate", "om-harness-model", "om-mind", "om-report", "om-server", "om-times"]
 
 [om-regulator]
 src_lines = 14600
@@ -142,7 +152,8 @@ dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
 src_lines = 3600
-dependents = ["om-harness-model", "om-hosted", "om-reuse"]
+# + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
+dependents = ["om-harness-model", "om-hosted", "om-report", "om-reuse"]
 
 # + om-harness-model, packet CIRC-5, 2026-12-24: a dev-dependency only, for the first circuit's end-to-end test
 # (the read rule and store parameters lane R serves run B with).
@@ -157,7 +168,8 @@ src_lines = 1800
 dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 
 # Packet TAP (ONE_MIND.md §8.4.64), 2026-12-25: first entry at 3 dependents: the two that write a times log and the seal
-# that binds both. The end-of-run compiler will be the next. 810 lines, a third of them unit tests.
+# that binds both. 810 lines, a third of them unit tests.
 [om-times]
 src_lines = 950
-dependents = ["om-drive", "om-harness-model", "om-seal"]
+# + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
+dependents = ["om-drive", "om-harness-model", "om-report", "om-seal"]
