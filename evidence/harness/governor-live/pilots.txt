@@ -1,0 +1,49 @@
+Three live pilots of draft PR-GOV-2 (packet GOV-ACT, ONE_MIND.md §8.4.57). EXPLORATORY: five sessions an arm, no verdict.
+2026-12-25, cloud container, Linux x86_64, 4 cores. Model Beam-1.0-501B-A23B at api.reflection.ai through `om-server relay`.
+Tasks: corpus c3's five excluded pilot functions, never the block's 56. K never resets (trigger 800 permille), A resets at 401.
+Command of each: scripts/bench/gov2_record.sh pilot OUT URL MODEL WORKSPACE 2, with the loop as it stood at that hour:
+  pilot-1  the reset of plan version 24 as first pushed (only the budget hidden).
+  pilot-2  lean report, `none` accepted, the next reset at twice what the last one left. Stopped by its author after 4 of 10
+           sessions, when s002 was found reading the same files again until its 160 turns were spent (s005, s007 cut off).
+  pilot-3  also: the worker's own answers and what to call first in the report, the next reset at twice what the last one DROPPED.
+pilot-N.tar.xz holds the sessions without their work folders; `gov2_read.py DIR` over an unpacked one prints its block below.
+Pilot 3 ran beside builds and tests on the same machine, so its seconds say nothing.
+
+== pilot-1
+pilot: 5 tasks, 0 lost a session, 0 not priced
+arm K: sessions 5 accepted 4 resetting 0 resets 0 turns 179 repeated reads 0 calls outside the loop 0 new 145691 cached 3328640 seconds 1037 report bytes none
+arm A: sessions 5 accepted 1 resetting 5 resets 110 turns 550 repeated reads 174 calls outside the loop 0 new 2276055 cached 6949120 seconds 1071 report bytes 25585 mean 26206 longest
+triggers chosen: 401
+P1 falsified: cost for each accepted session, A over K, 24.8328 [4.3334, inf]
+   at a cached price of 1000 permille 10.6210
+   at a cached price of 250 permille 16.4170
+   over the 1 tasks accepted in every session 0.8872
+P2 falsified: share accepted, A minus K, -0.6000 [-1.0000, -0.2000] one-sided ends
+P3 holds: 0 faults
+a pilot has no verdict (the block's rule would say FAIL)
+
+== pilot-2
+pilot: 5 tasks, 3 lost a session, 0 not priced
+arm K: sessions 2 accepted 2 resetting 0 resets 0 turns 67 repeated reads 1 calls outside the loop 0 new 56399 cached 1246400 seconds 200 report bytes none
+arm A: sessions 2 accepted 1 resetting 2 resets 20 turns 225 repeated reads 84 calls outside the loop 0 new 423282 cached 2261440 seconds 454 report bytes 12726 mean 18150 longest
+triggers chosen: 401
+P1 falsified: cost for each accepted session, A over K, 7.1744 [2.3339, inf]
+   at a cached price of 1000 permille 4.1215
+   at a cached price of 250 permille 5.3731
+   over the 1 tasks accepted in every session 2.3339
+P2 falsified: share accepted, A minus K, -0.5000 [-1.0000, +0.0000] one-sided ends
+P3 holds: 0 faults
+a pilot has no verdict (the block's rule would say FAIL)
+
+== pilot-3
+pilot: 5 tasks, 0 lost a session, 0 not priced
+arm K: sessions 5 accepted 5 resetting 0 resets 0 turns 196 repeated reads 0 calls outside the loop 0 new 148301 cached 3644928 seconds 704 report bytes none
+arm A: sessions 5 accepted 5 resetting 5 resets 6 turns 325 repeated reads 5 calls outside the loop 0 new 327512 cached 6172096 seconds 1412 report bytes 14901 mean 25071 longest
+triggers chosen: 401
+P1 falsified: cost for each accepted session, A over K, 1.8423 [1.5200, 2.1983]
+   at a cached price of 1000 permille 1.7135
+   at a cached price of 250 permille 1.7654
+   over the 5 tasks accepted in every session 1.8423
+P2 holds: share accepted, A minus K, +0.0000 [+0.0000, +0.0000] one-sided ends
+P3 holds: 0 faults
+a pilot has no verdict (the block's rule would say FAIL)

@@ -4451,7 +4451,7 @@ Status: **DRAFT 2026-12-24**, written by the thread that built packet GOV (§8.4
 <!-- PREREG:PR-GOV-2:BEGIN -->
 ### PR-GOV-2 — Does a governor that picks the reset trigger from past runs cut the cost of accepted work without losing any?
 
-Status: **DRAFT 2026-12-25, revised the same day after a read by another thread** (the one that built packet GOV and wrote PR-GOV-1). Written by the thread that built packet GOV-ACT (§8.4.57). Not frozen. It is frozen only by someone other than its author (the nightly review, or Stewart), through `om-freeze` in `preregistrations.freeze`, and no model call of this run is made before that freeze (DOC-5).
+Status: **DRAFT 2026-12-25, ON HOLD by its author since the third pilot of the same day.** With the price the governor has now, P1 would very likely be falsified: A cost 1.84 times K's in the pilot, dearer on all five tasks. 448 sessions to confirm that would teach nothing. To be frozen only after the governor's price holds the turns a reset adds (§8.4.57), and then with a new past-runs file, digest and trigger below. Revised after a read by another thread (the one that built packet GOV and wrote PR-GOV-1). Written by the thread that built packet GOV-ACT (§8.4.57). Not frozen. It is frozen only by someone other than its author (the nightly review, or Stewart), through `om-freeze` in `preregistrations.freeze`, and no model call of this run is made before that freeze (DOC-5).
 
 **What the arms compare.** Resetting early with never resetting. K's trigger takes 72,089 tokens in context and the most any of c3's 69 accepted runs held is 52,424, so K is not expected to reset. A's past-runs file gives one trigger for the whole block, 401 permille by the paper scoring, printed before the first session. A trigger written by hand at the same place would do the same, so this block does not test whether learning beats a constant; on paper it only equals the best one (§8.4.57).
 
@@ -4483,7 +4483,7 @@ Status: **DRAFT 2026-12-25, revised the same day after a read by another thread*
 
 **Done since the draft.** The task list and running order, the recorder, the reader and its tests, the lean reset, the pilots, and the check that the upstream reports cached tokens (it does, in every reply of the pilots).
 
-**Owed before the freeze.** Only the freeze itself, by someone other than the author.
+**Owed before the freeze.** The corrected price and a pilot of it; then the freeze itself, by someone other than the author.
 <!-- PREREG:PR-GOV-2:END -->
 
 <!-- PREREG:PR-CIRC-1:BEGIN -->
@@ -8381,7 +8381,7 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 | 50 permille | 701; 0; 1,000 | 749; 1; 1,011 | 828; 3; 1,114 |
 | 16 permille | 509; 0; 966 | 573; 1; 1,049 | 672; 5; 1,157 |
 
-*This is the price of the lean reset, whose bar doubles.* Before it, with a reset at any turn past the trigger, the cells read 780, 870, 970; 515, 665, 796; 292, 427, 607. **Neither table is a saving anyone has.** The paper takes a run's turns as given, and the first live pilot, whose paper price was 796, cost many times more than never resetting. The table's use is to rank the triggers.
+*This is the price of the lean reset, whose bar doubles.* Before it, with a reset at any turn past the trigger, the cells read 780, 870, 970; 515, 665, 796; 292, 427, 607. **Neither table is a saving anyone has.** The paper takes a run's turns as given, and live they are not (next table).
 
 *Corrected the same day after the review of PR 218.* The paper price made two turns pass between resets where the loop needs one, and the separate script had copied the rule, so both agreed on a wrong number. No cell moved by more than 1.4 points.
 
@@ -8389,9 +8389,19 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 
 Separate code (`scripts/verify/governor_acting_rules.py`) gives the same nine lines. It also says: four past runs do nearly as well as 34 (at most 1.5 points behind). The trigger is within 9.0 points of each run's own best trigger in hindsight. Two rules asked at every turn, which reset without the doubled bar, look cheaper on paper in most cells: rent-or-buy by up to 23.3 points and level at 100 permille with a cached price of a tenth, turn by turn by up to 20.7 points and dearer in four cells. They were not built: they are the unbounded resetting that failed live, and the paper cannot see why.
 
+**Results live (`evidence/harness/governor-live/pilots.txt`; exploratory, five sessions an arm).** Three pilots of PR-GOV-2 with Beam-1.0-501B on c3's five excluded functions: K never resets, A resets at the governor's 401 permille with a report budget of 50. Cached tokens at a tenth.
+
+| Pilot | Reset | Accepted K / A | Turns K / A | Resets in A | Cost for each accepted session, A over K |
+|---|---|---|---|---|---|
+| 1 | as before, budget hidden | 4 of 5 / 1 of 5 | 179 / 550 | 110 | 24.8 |
+| 2, stopped | lean, bar at twice what a reset left | 2 of 2 / 1 of 2 | 67 / 225 | 20 | 7.2 |
+| 3 | lean, bar at twice what a reset dropped | 5 of 5 / 5 of 5 | 196 / 325 | 6 | 1.84 [1.52, 2.20] |
+
+*What this says.* The lean reset made resetting safe on these tasks: no accepted work was lost, no run looped, and every choice was on the record (P3's three checks hold in all three pilots). It did not make resetting early pay: all five tasks cost more in A, where the paper had promised 17% less. The reason is in the turns. A worker whose context was dropped takes 66% more of them, because it looks at the work again; the extra ones fall in the step in which the reset came. The paper price has no term for that. **So the claim of a saving is withdrawn, and the governor's present price picks a trigger that costs money on this kind of work.** What is owed is a price learned from runs that really did reset: the turns a reset adds, measured, beside the tokens it drops. With these five pairs in it the answer would be not to reset while the window has room.
+
 **Tests.** om-regulator: Acting decides a trigger and runs what it proposed, and refuses the other three loop points. om-harness: the same acting plan does not reset under a governor that keeps the plan's trigger and resets at turn 3 under one that lowers it; both replay; a value above the plan's, one that is no option, another default, another point, another turn, and the same entry under a version 22 plan are refused; every option leaves room for a graph policy's files; the run's facts hold the trigger that ran; version 23 needs a governor, a reset policy and the digest of its past runs. om-harness-model: the price by hand arithmetic, with pinned files, with resets on neighbouring turns and past 64 bits; a real recorded session read back turn by turn, and left out without its acceptance or with a failed check; what a run used again, on a run whose every result is known; `om-loop --governor-acts` end to end against the protocol peer; an edited past-runs file, a chain that names another choice or default, a flipped byte of the regulator log, a log minted with zero weights and one minted in shadow refused; a worker that writes to the past-runs file fails its run; a stored run with an edited file is neither enrolled nor learned from; a past-runs file is never written through a link; 3 past runs, no reset policy, or `--governed` beside it refused.
 
-**What is not known.** Whether an earlier reset changes how many turns a run takes or how good its result is. The replay takes a past run's turns as given, counts as used again only what the run read again, and prices by a model of the cache. No live run has been made. PR-GOV-2 (§6) is the draft that asks; it needs a freeze by someone other than its author. Not wired: `dispatch` children and `om-loop arms` cannot govern this way yet, which PR-GOV-2 does not need.
+**What is not known.** Whether early resets pay on work longer than these tasks, whose context peaks at 20% to 36% of the window, or for a model that loses track in a long context; and how good the accepted work is beyond its four checks. PR-GOV-2 (§6) is the draft that asks; its author holds it until the price is corrected. Not wired: `dispatch` children and `om-loop arms` cannot govern this way yet, which PR-GOV-2 does not need.
 
 ### 8.4.58 Packet JAIL-2: one jail for every machine, and the retired code gone (2026-12-25)
 
