@@ -126,6 +126,26 @@ Two faults older than this packet, found by it and fixed:
     to 649,320 (+17.6 %) with room for every file. Without a budget it is as before, so that older records replay.
 The files are counted by their length; a disk gives whole blocks. The next measurement of free space corrects for it.
 
+PACKET MEM-4, FIRST HALF: WHICH STATES TO KEEP (PREREG-MEM-4.txt; om-reuse mem4; mem4-states.txt; corpus c1, 24 sessions, 349
+prompts of 12,688 tokens on average; counted, no model run)
+                          dev, 10 sessions                       held, 14 sessions
+  a state at every page   1,596,288 tokens reused, 494 states    1,882,624 tokens reused, 548 states
+  lost with K =           2       3       8                      2       3       8
+  doubling                2.54 %  2.54 %  2.48 %                 4.22 %  4.22 %  2.46 %
+  even spacing            4.57 %  3.64 %  1.28 %                 4.80 %  3.08 %  1.04 %
+  the newest boundaries   2.54 %  2.54 %  2.54 %                 4.22 %  4.22 %  4.22 %
+  the exact prompt end    100 %   100 %   100 %                  100 %   100 %   100 %
+D1  HOLDS.  2.48 % and 2.46 % with 8 states.
+D2  HOLDS.  136 of 146 and 168 of 179 prompts depart within 64 tokens of the end of the one before; the median is 3 tokens.
+D3  WRONG.  Even spacing loses less than doubling with 8 states, on both splits, and with 3 on one.
+D4  HOLDS.  2.54 % and 4.22 % with 3 states. 2 do the same.
+D5  HOLDS, by far: a state at the exact prompt end was never of use, 0 of 325 times. The template opens the turn with a few tokens that
+            are gone or changed once the turn is history, so each next prompt departs just before that state.
+What it says. Two states, at the last page boundary and one page before it, keep 95.8 to 97.5 % of what 500 states keep. More states only
+buy the 21 prompts in 325 whose history was rewritten far back. The doubling rule stands against its kill line, but nothing here
+prefers it: two states are as good as eight of them, and even spacing is better than both at eight.
+Not shown: branching workloads, another template, another harness, the replies' own ids (not in the corpus), and time.
+
 WHAT WAS DECIDED
 M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states and rebuild (MEM-4).
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
