@@ -14,6 +14,7 @@
 use super::common::*;
 use super::reference_model::{template, vocabulary, write_model};
 use om_seal::{build, steps, verify, LoopRun, Requirement, Seal, ServerRun};
+use om_server::backend::PrefixChoice;
 use om_server::reference::{attach, start as start_reference, ReferenceConfig};
 use om_server::{serve, ServerConfig, TextEdge};
 use std::path::Path;
@@ -26,6 +27,7 @@ pub(super) fn sealed_run(
     run_dir: &Path,
     out: &Path,
     task: &Path,
+    prefix: PrefixChoice,
 ) -> std::process::Output {
     write_model(model_dir);
     let (identity, spec) = attach(
@@ -37,7 +39,11 @@ pub(super) fn sealed_run(
     let rt = tokio::runtime::Runtime::new().unwrap();
     let (backend, engine) = {
         let _guard = rt.enter();
-        start_reference(identity, spec, ReferenceConfig::default(), run_dir).unwrap()
+        let cfg = ReferenceConfig {
+            prefix,
+            ..ReferenceConfig::default()
+        };
+        start_reference(identity, spec, cfg, run_dir).unwrap()
     };
     let text = Arc::new(TextEdge::new(
         om_transduce::compile(&vocabulary()).unwrap(),
@@ -98,7 +104,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
     let out = dir.path().join("loop");
     let task = dir.path().join("task.txt");
     std::fs::write(&task, "Say ab.").unwrap();
-    let o = sealed_run(&model, &run_dir, &out, &task);
+    let o = sealed_run(&model, &run_dir, &out, &task, PrefixChoice::Pages);
     let say = format!(
         "{}\n{}",
         String::from_utf8_lossy(&o.stdout),
@@ -328,4 +334,85 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
     std::fs::write(&edge, &log).unwrap();
     let e = refused(ServerRun::open(&run_dir).map(|_| ()));
     assert!(e.contains("frame=1"), "{e}");
+}
+
+/// B17: a server under the typed-DAG prefix index (`--prefix dag`) takes the
+/// harness's requests as `SubmitTyped`, with spans. Each joins its admission
+/// frame like a plain submit, so the run seals and verifies; its spans are
+/// bound through the input log's head in the manifest, so a span changed and
+/// the log chained again over it is refused.
+#[test]
+fn a_sealed_dag_run_verifies_and_a_changed_span_is_refused() {
+    use om_sched::log::{sha256, Body, InputBody};
+    use om_sched::InputEvent;
+    let dir = TempDir::new("seal-dag");
+    let model = dir.path().join("model");
+    std::fs::create_dir_all(&model).unwrap();
+    let run_dir = dir.path().join("server-run");
+    let out = dir.path().join("loop");
+    let task = dir.path().join("task.txt");
+    std::fs::write(&task, "Say ab.").unwrap();
+    let o = sealed_run(&model, &run_dir, &out, &task, PrefixChoice::Dag);
+    let say = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let run = LoopRun::open(&out).unwrap();
+    let servers = vec![ServerRun::open(&run_dir).unwrap()];
+    let body = build(&run, &servers).unwrap();
+    let served = body.calls.iter().filter(|c| c.at.is_some()).count();
+    assert!(served > 0, "no call reached the driver: {body:?}\n{say}");
+    let bytes = Seal {
+        body,
+        auth: Vec::new(),
+    }
+    .encode();
+    let v = verify(&bytes, &run, &servers, Requirement::Unsigned).unwrap();
+    assert_eq!((v.served, v.closed, v.unclaimed), (served, served, 0));
+
+    // The input log, frame by frame (om-sched log.rs): a header, then per
+    // receipt `len:u32 body digest:[u8;32]`, the digest SHA-256 of the body.
+    let path = run_dir.join(om_drive::run::FILE_INPUTS);
+    let whole = std::fs::read(&path).unwrap();
+    let header = om_sched::InputLog::encode_header();
+    let mut bodies = Vec::new();
+    let mut at = header.len();
+    while at < whole.len() {
+        let len = u32::from_le_bytes(whole[at..at + 4].try_into().unwrap()) as usize;
+        bodies.push(InputBody::decode(&whole[at + 4..at + 4 + len], at + 4).unwrap());
+        at += 4 + len + 32;
+    }
+    let typed = bodies
+        .iter()
+        .filter(|b| matches!(b.event, InputEvent::SubmitTyped { .. }))
+        .count();
+    assert_eq!(typed, served, "every served call went in typed: {say}");
+    // One span moved by a token, every receipt after it linked again.
+    let i = bodies
+        .iter()
+        .position(|b| matches!(&b.event, InputEvent::SubmitTyped { spans, .. } if spans.len() > 1))
+        .expect("a typed submit with more than one span");
+    if let InputEvent::SubmitTyped { spans, .. } = &mut bodies[i].event {
+        spans[0].end -= 1;
+        spans[1].start -= 1;
+    }
+    let mut edited = header;
+    let mut prev = om_ir::digest::Digest32::ZERO;
+    for b in &mut bodies {
+        b.prev = prev;
+        let enc = b.encode();
+        prev = sha256(&enc);
+        edited.extend_from_slice(&(enc.len() as u32).to_le_bytes());
+        edited.extend_from_slice(&enc);
+        edited.extend_from_slice(&prev.0);
+    }
+    std::fs::write(&path, &edited).unwrap();
+    let e = refused(ServerRun::open(&run_dir).map(|_| ()));
+    assert!(
+        e.contains("log=input") && e.contains("not the head the caller holds"),
+        "{e}"
+    );
+    std::fs::write(&path, &whole).unwrap();
+    ServerRun::open(&run_dir).expect("the log as written opens again");
 }

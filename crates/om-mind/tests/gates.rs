@@ -506,3 +506,38 @@ fn circ_export_writes_the_served_text_atoms_and_drops_a_withdrawn_run() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// B24: an atom minted again at a new address has the same id (the address is
+/// not part of it), and the store replaces the row. The served view must hold
+/// the same copy the store does, before and after a reopen.
+#[test]
+fn a_re_minted_atom_is_served_at_its_new_address_without_a_reopen() {
+    let dir = scratch("b24");
+    let cfg = MindConfig {
+        dir: dir.clone(),
+        home: None,
+    };
+    let at = |phase: u32| MintAtom {
+        class: AtomClass::Text,
+        payload: b"moved".to_vec(),
+        address: Address {
+            phase: [phase, 0],
+            ..Address::UNPLACED
+        },
+    };
+    let (id, digest) = {
+        let (mut m, _) = Mind::open(&cfg).unwrap();
+        let first = m.mint(d(1), d(2), &[at(1)], false).unwrap();
+        let again = m.mint(d(1), d(2), &[at(2)], false).unwrap();
+        assert_eq!(first, again, "the address is not part of the id");
+        let a = m.view().atom(&again[0]).unwrap();
+        assert_eq!(a.address.phase, [2, 0], "the view serves the old copy");
+        (again[0], m.view().digest())
+    };
+    let (m, rep) = Mind::open(&cfg).unwrap();
+    assert!(rep.refused.is_empty(), "{:?}", rep.refused);
+    assert_eq!(rep.atoms, 1);
+    assert_eq!(m.view().atom(&id).unwrap().address.phase, [2, 0]);
+    assert_eq!(m.view().digest(), digest);
+    let _ = std::fs::remove_dir_all(&dir);
+}

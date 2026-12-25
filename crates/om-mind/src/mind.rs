@@ -159,8 +159,18 @@ impl Mind {
         self.local.calls()
     }
 
+    /// The view with `extra` in it. A record replaces the copy with its table
+    /// and id, as the store's insert or replace does: an atom minted again at
+    /// a new address keeps its id.
     fn rebuild(&mut self, extra: Vec<Record>) {
-        let mut all = self.view.records();
+        let replaced: std::collections::BTreeSet<(Table, [u8; 32])> =
+            extra.iter().map(|r| (r.table(), r.id().0)).collect();
+        let mut all: Vec<Record> = self
+            .view
+            .records()
+            .into_iter()
+            .filter(|r| !replaced.contains(&(r.table(), r.id().0)))
+            .collect();
         all.extend(extra);
         self.view = MindView::build(all);
     }
