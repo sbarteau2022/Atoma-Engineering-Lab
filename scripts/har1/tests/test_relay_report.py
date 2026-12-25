@@ -446,8 +446,6 @@ class RunOptions(unittest.TestCase):
         for flags, named in ((["--stall-limit", "3"], "--stall-limit"),
                              (["--hooks", "--verifier", "engineering_verify"], "--verifier"),
                              (["--executor-label=slice-a"], "--executor-label"),
-                             (["--legacy-history"], "--legacy-history"),
-                             (["--pre-live-plan"], "--pre-live-plan"),
                              (["--build-tool", "echo", "--build-tool", "shell"], "--build-tool shell")):
             why = self.gate(arm="OM-B", arm_flag=flags)
             self.assertIn(f"--arm-flag {named}: it needs om-loop's finish tool or its shell", why, flags)

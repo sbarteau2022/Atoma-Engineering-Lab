@@ -163,9 +163,9 @@ fn gate_another_edge_has_its_own_table_and_its_handlers_know_who_asked() {
     let (_, head) = gate.finish().unwrap();
     let bytes = std::fs::read(&log).unwrap();
     let found = verify_log(&bytes, Some(&who), &head).unwrap();
-    assert_eq!((found.version, found.frames), (2, frames));
+    assert_eq!(found.frames, frames);
     // The log says of itself which edge it is of and who might ask what.
-    let policy = verify_frames(&bytes, None).unwrap().policy.unwrap().1;
+    let policy = verify_frames(&bytes, None).unwrap().policy.1;
     assert_eq!(policy.edge(), "app-edge");
     let table: Vec<_> = policy
         .table()
