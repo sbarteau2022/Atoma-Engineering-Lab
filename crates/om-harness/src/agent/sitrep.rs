@@ -1126,7 +1126,8 @@ fn open_folder(folder: &Path) -> Result<(LoopLog, LoopPlan, DirStore), OmError> 
 
 /// The facts of a run folder (`loop.log` and `loop.head`, or
 /// `loop.partial.log` and `loop.partial.head`; `plan.bin`; `store/`). Writes
-/// nothing. No path enters the facts.
+/// nothing. No path enters the facts. The record is read, not replayed: see
+/// [`facts`] for what that leaves open.
 pub fn facts_from_folder(folder: &Path) -> Result<SitrepFacts, OmError> {
     let (log, plan, store) = open_folder(folder)?;
     facts(&log, &plan, &store)
@@ -2286,6 +2287,12 @@ fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<
 /// run of the loop or [`LoopLog::read_verified`]), so its chain is checked;
 /// `plan` must be the plan its `Open` entry names; `store` must hold every
 /// reply, summary, finding and span the chain names.
+///
+/// This reads a record; it does not replay it. The loop is not run again, so
+/// nothing here shows that the loop would have written these entries: a
+/// record whose chain holds and whose entries [`crate::replay_loop`] refuses
+/// (one edited and chained anew, for one) can still give facts. Who needs to
+/// know that the record is a run of the loop replays it first.
 pub fn facts<S: DeliverableStore + ?Sized>(
     log: &LoopLog,
     plan: &LoopPlan,

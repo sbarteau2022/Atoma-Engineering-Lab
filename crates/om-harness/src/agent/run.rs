@@ -675,7 +675,6 @@ pub fn approach_digest(
     sha256(&bytes)
 }
 
-/// The text of a string argument the schema check has passed, or `None`.
 /// The record of a refused call, and of what the model was told of it.
 fn refusal(native: &NativeCall, reason: CallRefusal, text: &str) -> CallRecord {
     CallRecord {
@@ -687,6 +686,7 @@ fn refusal(native: &NativeCall, reason: CallRefusal, text: &str) -> CallRecord {
     }
 }
 
+/// The text of a string argument the schema check has passed, or `None`.
 fn text_arg<'v>(values: &'v [(Vec<u8>, ArgValue)], name: &[u8]) -> Option<&'v [u8]> {
     values.iter().find_map(|(n, v)| match v {
         ArgValue::Str(s) if n.as_slice() == name => Some(s.as_slice()),

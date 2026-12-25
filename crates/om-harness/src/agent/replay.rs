@@ -75,10 +75,10 @@ use om_ir::OmError;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-/// What the model port is asked in replay.
 /// What a Sealed entry recorded: the request id, and the record and ticket.
 type SealedReading = (Option<u64>, Option<(Digest32, u64)>);
 
+/// What the model port is asked in replay.
 struct RecordedModel {
     identity: Digest32,
     window: u32,
