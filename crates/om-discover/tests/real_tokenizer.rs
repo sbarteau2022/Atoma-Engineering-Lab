@@ -213,3 +213,31 @@ fn a_config_that_disagrees_with_the_tokenizer_file_is_refused() {
         )
     );
 }
+
+/// DIS-5 for the second JSON file of the vocabulary: the later value of a repeated key would
+/// otherwise replace the earlier one without a word.
+#[test]
+#[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
+fn a_repeated_key_in_either_file_is_refused_by_name() {
+    let (_, cfg) = files();
+    let tok = std::fs::read_to_string(dir().join("tokenizer.json")).unwrap();
+    let twice = |text: &str, key: &str| text.replacen('{', &format!("{{\"{key}\": null, "), 1);
+    for (tok, cfg, field, key) in [
+        (
+            tok.clone(),
+            twice(&cfg, "eos_token"),
+            "tokenizer_config",
+            "eos_token",
+        ),
+        (twice(&tok, "model"), cfg.clone(), "tokenizer", "model"),
+    ] {
+        let Err(OmError::Refused(why)) = vocabulary_from_json(&tok, &cfg) else {
+            panic!("{field}: a repeated {key} was accepted");
+        };
+        assert!(
+            why.starts_with(&format!("discover.{field}"))
+                && why.contains(&format!("the key \"{key}\" occurs twice")),
+            "{why}"
+        );
+    }
+}

@@ -1,0 +1,68 @@
+om-discover: predictions, written before they were measured.
+Written 2026-12-25 on 5cd993e5 (the head of PR 248).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does: it is the one place where a checkpoint's files (config.json, safetensors headers, tokenizer,
+chat template) become typed facts. Everything after it trusts them.
+
+Already seen while reading, and so not predictions (probe on Qwen3.5-0.8B 8-bit, 1,001,176,958 bytes, 4 CPUs, release
+build): discover 3.9 ms, discover_weights 4.6 ms, discover_towers 3.2 ms, vocabulary 1,214 ms, weights digest 1,138 ms;
+from_config_json accepts an edited rms_norm_eps and takes the last of two equal keys; a 40 MB header takes 770 MB;
+a config.json that never ends is read until memory runs out.
+
+LIST A. What this repository should do next. Each is checked before any fix is built.
+
+A1  The proof does not cover the configuration.
+    PROVEN is looked up by the digest of the weight files only. The engine takes its rotary base, norm epsilon, layer
+    kinds and head counts from config.json, which no digest in the lookup covers.
+    Check: every numeric, boolean and layer-kind field of the 8-bit checkpoint's text_config, edited one at a time, taken
+    through discover, the weights digest and checkpoint_facts.
+    Predicted: at least 4 edits that change what the engine computes come out with the same proven row R-030.
+    Wrong if fewer than 2.
+
+A2  One start reads the same files several times, and nothing compares the readings.
+    Check: count the opens of config.json and model.safetensors in one attach; swap config.json between two of them.
+    Predicted: config.json opened at least 3 times, the weight file at least 4 times before the engine opens it, and the
+    swap goes unnoticed. Wrong if one reading serves all, or the swap is refused.
+
+A3  The vocabulary costs as much as hashing a gigabyte, and most of that is avoidable.
+    Predicted: the same digest in at most 500 ms where it takes 1,214 ms now, without unsafe code or a new dependency.
+    Dropped if the best attempt stays over 700 ms.
+
+A4  Hashing the weights by parts, in parallel, is worth a new digest scheme.
+    Predicted: a two-level digest (one SHA-256 a tensor, then one over names and digests) takes at most a third of the
+    time on 4 CPUs. Dropped under 2.5 times. The scheme now in use keeps its name and its rows either way.
+
+A5  Real models are refused more often than described.
+    Check: config.json of the 60 most downloaded text-generation repositories on Hugging Face that serve one without
+    sign-in, fetched on one day, list and digests kept.
+    Predicted: fewer than half are described, none of the described ones states a wrong head count, layer count, hidden
+    size or vocabulary size against its own file, and every refusal names a field.
+    Wrong if half or more are described, or one description is wrong.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+    The field-wide forecast is F1 to F5 of the project's frontier report (2026-12-24). These sharpen its F5 for one
+    question: how does an engine know what a file it was handed computes?
+
+B1  The checkpoint carries its own program.                                                  (45%, by end of 2028)
+    Pattern: a hand-kept table becomes something derived. Inference code is now generated from the training forward pass
+    (2612.18018) and from a typed language for architectures (2608.19889). The step not taken: the publisher ships that
+    form beside the weights and engines load an unseen architecture from it, with no Python run and no family table.
+    Wrong if no two public engines load the same published, non-executable architecture description by 31 Dec 2028.
+
+B2  What is signed becomes what is run.                                                      (55%, by end of 2028)
+    Pattern: integrity moves from the file to the claim. Weights are signed, but templates and configuration change the
+    output without touching them (2608.15913), and the quantized file run is not the one signed (2610.19498).
+    The step not taken: one manifest over weights, configuration, tokenizer, template and quantization recipe, checked
+    by the engine itself.
+    Wrong if no major engine (vLLM, SGLang, llama.cpp, MLX, TensorRT-LLM) can refuse a model over a mismatch in
+    any of the last four by 31 Dec 2028.
+
+B3  A checkpoint ships its own exam.                                                         (40%, by end of 2028)
+    Pattern: a cheap check unlocks automation. A small set of inputs the model barely decides catches bad conversions
+    that accuracy misses (2611.29661). The step not taken: publishers ship such probes with expected outputs, and an
+    engine runs them at first load.
+    Wrong if none of the ten most downloaded open-weight families on 31 Dec 2028 ships probe inputs with expected logits
+    or tokens that a public engine checks at load.
+
+The papers above were read as abstracts only. Not measured anywhere here: Metal, CUDA.

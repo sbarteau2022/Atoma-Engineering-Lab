@@ -1790,6 +1790,7 @@ mod tests {
         let spec = |attn_read, test_arm| EngineSpec {
             executor: Executor::Mlx(Box::new(MlxSource {
                 dir: std::path::PathBuf::from("/checkpoint"),
+                files: vec![],
                 weights: WeightsDesc {
                     naming: TensorNaming::SafetensorsV1,
                     shards: vec![std::path::PathBuf::from("/checkpoint/a.safetensors")],
