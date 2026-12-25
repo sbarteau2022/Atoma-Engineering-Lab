@@ -12,7 +12,10 @@ CHAIN of those five functions one after the other, c3's four steps for each, in 
 the five sessions of an arm leave each function out once. K as above against E, the same with the
 trigger of EARLY and no governor: these are the past runs a governor of long work learns from.
 
-Usage: gov2_prepare.py REPO OUT_DIR [--pilot|--long]
+The turn-start pilot (--turns): the long pilot's sessions, K against T, which resets at K's trigger inside
+a step and at the lower TURN where a step starts, so an early reset interrupts no work. Two repeats.
+
+Usage: gov2_prepare.py REPO OUT_DIR [--pilot|--long|--turns]
 """
 import hashlib
 import importlib.util
@@ -32,6 +35,9 @@ FLAGS = {"K": K_FLAGS, "A": K_FLAGS + " --governor-acts /c3s/past-runs.txt"}
 EARLY = 534
 CHAIN = 4
 FLAGS["E"] = f"--reset-trigger-permille {EARLY} --reset-budget-permille 50"
+# 19,660 tokens in context. Read off the long pilot's five K sessions on paper: ONE_MIND.md 8.4.57.
+TURN = 400
+FLAGS["T"] = f"{K_FLAGS} --turn-start-reset-permille {TURN}"
 WORDS = {4: ("sixteen", "four")}
 
 
@@ -102,7 +108,8 @@ def write_chain(repo, gen, d, items):
 
 def main():
     args = sys.argv[1:]
-    kind = {(): "block", ("--pilot",): "pilot", ("--long",): "long"}.get(tuple(args[2:]))
+    kind = {(): "block", ("--pilot",): "pilot", ("--long",): "long",
+            ("--turns",): "turns"}.get(tuple(args[2:]))
     if len(args) < 2 or kind is None:
         sys.exit(__doc__.splitlines()[-1])
     repo, out = args[:2]
@@ -114,13 +121,15 @@ def main():
     items, pairs = block(repo) if kind == "block" else pilot(repo, gen)
     if kind == "long":
         pairs = [(1, t, order.replace("A", "E")) for _, t, order in pairs]
+    if kind == "turns":
+        pairs = [(n, t, (order if n == 1 else order[::-1]).replace("A", "T")) for n in (1, 2) for _, t, order in pairs]
     listing, plan, n = [f"# pr-gov-2: family {kind}, pin {gen.PIN}\n"], [f"om-gov2-plan 1 {kind}\n"], 0
     for repeat, task, order in pairs:
         for arm in order:
             n += 1
             name = f"s{n:03d}"
             d = os.path.join(out, "sessions", name)
-            if kind == "long":
+            if kind in ("long", "turns"):
                 focus = write_chain(repo, gen, d, [items[(task + k) % len(items) + 1] for k in range(CHAIN)])
             else:
                 focus, _ = gen.write_session(repo, d, "split", items[task])

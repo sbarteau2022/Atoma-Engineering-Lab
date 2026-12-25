@@ -1,0 +1,27 @@
+LIVE-STEP: results (criteria and addenda in PREREG.txt)
+Provenance: written in this repository, 2026-12-25, from the RESULT.txt, reports and records of the runs.
+
+Model nvidia/nemotron-3.5-lightning-30b-a3b at integrate.api.nvidia.com, through `om-server relay`.
+Runs 2 and 3 with om-loop and om-report of commit 0dc894e6; run 4 with the change that adds
+`om-loop dispatch --from`. The runs' folders are not kept in the repository. Run 1 is void, and so is
+part T of run 2 (PREREG.txt).
+
+run part              started  model calls  timed  time in the calls  end
+2   S one agent       19:21Z   12           12     185.7 s            Finished, 8 tests pass
+2   F from S, turn 6  19:24Z   20 (15 new)  20     242.8 s            Finished, 8 tests pass
+3   T agent table     19:28Z   14           14     115.6 s            Finished
+3   T agent wrap      19:28Z   11           11     151.7 s            Finished; merged, 8 tests pass
+4   T from wrap, turn 5: table back to its turn 12, wrap at 5; the coordinator keeps 15 of 50 entries;
+    both Finished; merged, 8 tests pass
+
+H1 yes. H2 yes (every call timed; the report's bytes twice the same for S, F and T). H3 yes: 12, 14 and
+11 turns opened with their files, each with its request as sent. H4 yes: run=40d6085f..., turn 6,
+entry 36; its turns 1 to 5 show no request because S sent them, which `om-loop step` says. H5 yes for
+runs 2, 3 and 4 (run 2's was checked by hand after its script had ended at T).
+H6 yes. H7 yes.
+
+What the runs showed that no test had: in run 3 the coordinator nudged `table` for a repeated call. So
+putting `wrap` back to its turn 5 unsent that nudge, and `table` had to go back with it.
+
+One fault found: a dispatched agent that refuses its options was recorded with the last line of the usage
+text as its cause. Mended in the same change: the cause is the refusal.

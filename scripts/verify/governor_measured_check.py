@@ -3,7 +3,7 @@
 
 Provenance: written in this repository for packet GOV-ACT (ONE_MIND.md §8.4.57), 2026-12-25.
 
-Reads the past-runs file (version 2) and check.txt of scripts/bench/governor_measured.sh.
+Reads the past-runs file (version 3) and check.txt of scripts/bench/governor_measured.sh.
 1. Prices every trigger again with its own code and refuses unless each cost and choice of check.txt comes out the same.
 2. Leaves one task out at a time: the governor learns from the other four pairs, and the held-out pair says what its
    choice and the paper's would have cost there. The file's runs are pairs of one task, one kept and one early.
@@ -17,8 +17,8 @@ WINDOW, OUTPUT, REPORT, PARTS = 131072, 32768, 131072 * 50 // 1000, 1_000_000
 
 def read(path):
     lines = open(path, encoding="ascii").read().splitlines()
-    if lines[0] != "om-past-runs 2":
-        sys.exit("governor_measured_check: not a version 2 file")
+    if lines[0] != "om-past-runs 3":
+        sys.exit("governor_measured_check: not a version 3 file")
     runs = []
     for line in lines[2:]:
         f = line.split()
@@ -55,6 +55,13 @@ def as_run(turns, price):
     return total
 
 
+def near(triggers, ran):
+    """The option a lower trigger that was run stands for: the nearest (the first of equals) within half
+    the step down to it, or None."""
+    i = min(range(1, len(triggers)), key=lambda i: abs(triggers[i] - ran))
+    return triggers[i] if abs(triggers[i] - ran) * 2 <= triggers[i - 1] - triggers[i] else None
+
+
 def prices(runs, triggers, price):
     kept = [r for r in runs if r[0] is None or r[0] >= triggers[0]]
     early = [r for r in runs if r not in kept]
@@ -77,6 +84,10 @@ def prices(runs, triggers, price):
         more = min(n - base, span) if off < 0 else n - base
         charge = abs(off * more) // span * (1 if off * more >= 0 else -1)
         out.append(max(0, own + c - plan + charge) // 1000)
+    # A trigger no accepted run had is a guess: never cheaper than the best one that was run.
+    ran = {triggers[0]} | {near(triggers, r[0]) for r in early if r[1]}
+    best = min(p for t, p in zip(triggers, out) if t in ran)
+    out = [p if t in ran else max(p, best + 1) for t, p in zip(triggers, out)]
     return out, [mean(t)[0] // 1000 for t in triggers]
 
 
@@ -92,22 +103,25 @@ def main():
         chosen = rows[mine.index(min(mine))][0]
         if f"chosen_permille={chosen}\n" not in block:
             sys.exit(f"governor_measured_check: at {price} permille this script chooses {chosen}")
-        kept_cheaper, spent = 0, [0, 0]
+        keeps, spent, passed = 0, [0, 0], [0, 0]
         for i in range(0, len(runs), 2):
             pair = {r[0] >= triggers[0]: r for r in runs[i : i + 2]}
             if len(pair) != 2:
                 sys.exit(f"governor_measured_check: runs {i} and {i + 1} are not one of each kind")
-            learned, on_paper = prices(runs[:i] + runs[i + 2 :], triggers, price)
-            a, b = triggers[learned.index(min(learned))], triggers[on_paper.index(min(on_paper))]
-            longest = max(p + c for p, c, _ in pair[True][2]) + OUTPUT
-            if a <= longest or b > longest:
-                sys.exit(f"governor_measured_check: pair {i // 2} was not measured at the two choices ({a}, {b})")
-            k, e = (as_run(pair[x][2], price) for x in (True, False))
-            kept_cheaper, spent = kept_cheaper + (k < e), [spent[0] + k, spent[1] + e]
+            learned, _ = prices(runs[:i] + runs[i + 2 :], triggers, price)
+            pick = triggers[learned.index(min(learned))]
+            keep = pick == triggers[0]
+            if not keep and pick != near(triggers, pair[False][0]):
+                sys.exit(f"governor_measured_check: pair {i // 2} was not run at the choice {pick}")
+            keeps += keep
+            for j, side in enumerate((keep, not keep)):
+                spent[j] += as_run(pair[side][2], price)
+                passed[j] += pair[side][1]
+        n = len(runs) // 2
         print(
-            f"cached at {price} permille: same as om-loop, chooses {chosen}. One task left out at a time: it never resets the held-out "
-            f"task early, cheaper than the early reset that was run there on {kept_cheaper} of {len(runs) // 2}, at "
-            f"{spent[0] * 1000 // spent[1]} permille of its cost"
+            f"cached at {price} permille: same as om-loop, chooses {chosen}. One task left out at a time: it keeps the plan's "
+            f"trigger for {keeps} of {n}. The held-out runs under its choices cost {spent[0] * 1000 // spent[1]} permille of the "
+            f"others in all, and {passed[0]} were accepted against {passed[1]}"
         )
 
 

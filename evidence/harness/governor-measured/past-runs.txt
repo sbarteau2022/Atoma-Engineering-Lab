@@ -1,4 +1,4 @@
-om-past-runs 2
+om-past-runs 3
 cached_price_permille 100
 run b7ad25290f299b3e9ece88bcd75c5088818e0331a6349d0bf6fa72ee53dfd90d 39 trigger 104857 accepted
 1387 57 0
