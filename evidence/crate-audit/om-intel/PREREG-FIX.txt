@@ -69,6 +69,15 @@ AIN-9  The plan's weights are every tensor in the files, also the towers the exe
        Must show: 799,885,504 for that checkpoint, within 4,096 bytes of what the engine holds after opening
        (799,886,088); a checkpoint without towers is unchanged; 19 sequences where AIN-1 alone gives 18.
 
+Added 2026-12-25 during the building of AIN-1, before AIN-10 was built:
+
+AIN-10 The plan counts a reuse checkpoint for every sequence of a recurrent model also when prefix reuse is off and the
+       server opens no such row: six states a sequence, where the run holds five. So the served default counts 11
+       sequences on main, not the 12 of 3.4.4 (which holds with --overlap off).
+       Fix: no reuse, no checkpoint counted. The pools opened, and any plan with reuse on, do not change.
+       Must show: with AIN-1 and AIN-9 and the served defaults, 19 sequences of 8,192 tokens on the 8 GB M1's working set
+       for the 8-bit checkpoint; states planned = states the server opens plus those outside the pool.
+
 Kept on purpose, with the reason:
 - The kernel half of the calibration store (records per operation, `in_motion`). It is SV-8, asked for by the owner:
   choose kernels by measured cost. It waits for two kernels that may both serve one operation. If none exists by
