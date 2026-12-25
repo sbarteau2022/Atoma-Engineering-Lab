@@ -437,6 +437,36 @@ fn a_read_sees_nothing_of_another_solution() {
     );
 }
 
+/// Of the call it is in, a read sees its own solution's outputs and no other
+/// solution's, even one already finished: when that one finished is timing.
+#[test]
+fn a_read_sees_its_own_outputs_and_no_other_solutions() {
+    let mut b = Bench::new("work-read-outputs");
+    let (passed, report) = b.call(plan(
+        "parallel",
+        &[],
+        vec![
+            vec![read("echo theirs")],
+            vec![
+                read("sleep 1.5; echo mine"),
+                read(
+                    "cat ../plan/1/0.0.out && exit 3
+                     cat ../plan/1/1.0.out",
+                ),
+            ],
+        ],
+    ));
+    assert!(passed, "{report}");
+    let last = report
+        .split("== solutions[1].steps[1] read: passed ==\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(
+        last.ends_with("\nmine\n") && !last.contains("theirs"),
+        "{report}"
+    );
+}
+
 /// A solution whose read fails has its folder removed while the reads of
 /// the others are being granted the outputs: a folder gone between the
 /// listing and its kind is not there, and fails no call.
