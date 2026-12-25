@@ -49,7 +49,10 @@ fn point_name(p: DecisionPoint) -> &'static str {
         DecisionPoint::StepBudget => "take",
         DecisionPoint::PageResidency => "pages",
         DecisionPoint::Speculation => "speculation",
-        DecisionPoint::ContextReset | DecisionPoint::RecallCount | DecisionPoint::Nudge => {
+        DecisionPoint::ContextReset
+        | DecisionPoint::RecallCount
+        | DecisionPoint::Nudge
+        | DecisionPoint::ResetTrigger => {
             unreachable!("the engine decides no agent-loop point (packet GOV)")
         }
     }
@@ -62,7 +65,10 @@ fn action_name(a: &PlanAction) -> String {
         PlanAction::Pages { spill, .. } => format!("spill {spill}"),
         PlanAction::Speculate { draft_len, lanes } => format!("draft {draft_len} lanes {lanes}"),
         PlanAction::Evict { rule, count } => format!("evict {count} by {rule:?}"),
-        PlanAction::Reset { .. } | PlanAction::Recall { .. } | PlanAction::Nudge { .. } => {
+        PlanAction::Reset { .. }
+        | PlanAction::Recall { .. }
+        | PlanAction::Nudge { .. }
+        | PlanAction::Trigger { .. } => {
             unreachable!("the engine decides no agent-loop action (packet GOV)")
         }
     }

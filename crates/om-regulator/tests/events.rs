@@ -1175,17 +1175,18 @@ fn every_decide_receipt_replays_to_the_same_verdict() {
 /// regulator through the log's bytes, and are refused in Acting.
 #[test]
 fn the_loop_points_decide_in_shadow_replay_and_are_never_acted_on() {
-    const LOOP: [DecisionPoint; 3] = [
+    const LOOP: [DecisionPoint; 4] = [
         DecisionPoint::ContextReset,
         DecisionPoint::RecallCount,
         DecisionPoint::Nudge,
+        DecisionPoint::ResetTrigger,
     ];
     let mut reg = Regulator::new(policy(Mode::Shadow, ThrottleRule::StrainedBand));
     let mut log = RegulatorLog::new(*reg.policy());
     let mut rng = Rng(0x5EED_0B00);
     let mut moved = 0;
     for i in 0..300 {
-        let point = LOOP[i % 3];
+        let point = LOOP[i % 4];
         let d = decision(&mut rng, point);
         let out = reg.decide(Subject::Engine, &d).unwrap();
         assert_eq!(out.verdict.chosen(), d.default_index(), "{point:?}");
@@ -1204,6 +1205,13 @@ fn the_loop_points_decide_in_shadow_replay_and_are_never_acted_on() {
     let mut acting = Regulator::new(policy(Mode::Acting, ThrottleRule::StrainedBand));
     for point in LOOP {
         let d = decision(&mut rng, point);
+        // Packet GOV-ACT: the reset trigger is the one loop action taken in
+        // Acting, and what runs is what was proposed.
+        if point == DecisionPoint::ResetTrigger {
+            let out = acting.decide(Subject::Engine, &d).unwrap();
+            assert_eq!(Some(out.verdict.chosen()), out.verdict.proposed());
+            continue;
+        }
         let e = msg(acting.decide(Subject::Engine, &d));
         assert!(
             e.contains("agent-loop action") && e.contains("rule=Q12"),

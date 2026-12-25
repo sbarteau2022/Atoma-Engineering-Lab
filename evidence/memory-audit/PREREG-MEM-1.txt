@@ -1,0 +1,28 @@
+Packet MEM-1: a folder of restore points belongs to one run. Written before the change (2026-12-25).
+Provenance: written in this repository, from the memory audit of the same day (PREREG.txt, prediction M7).
+
+What is there (read, main 2ec4ae23). `om-server --restore-points DIR` writes one file for each evicted checkpoint and
+page. ONE_MIND 3.4.5.6 says "earlier runs' files kept until deleted by hand". The scheduler's lists of what is on disk
+(`spilled`, `spilled_pages`, om-sched machine.rs) start empty at every start and are filled only by this run's own
+confirmed spills, so a file of an earlier run is never asked for. It is still read whole and hashed at every start,
+and never deleted. The file also names no model, no math and no engine, so it could not be reused safely as it stands.
+
+Nearest neighbours. The journal of om-drive is removed when its run closes. om-harness's trace file and om-ares's event
+log take a file lock against a second writer. FrontierReplay (arXiv 2611.26020) drops a checkpoint once nothing can
+resume from it.
+
+Change. Opening the store takes a lock on the folder, then removes this store's own files of an earlier run (names of 64
+lower-case hex digits ending .snap, .page, .snap.tmp or .page.tmp) and their index rows, and counts files and bytes
+removed. Nothing else in the folder is touched. A second opener is refused by name.
+
+Predictions.
+P1  Start with 32 checkpoints of 20,201,472 bytes in the folder: at least 20 times faster than before. 90%.
+P2  After a restart the folder holds 0 bytes of the earlier run. 97%.
+P3  Tokens, prefix hits and replay of every existing test of the store unchanged; only the tests that state the old
+    rule (rebuild from the files) are replaced. 90%.
+Kill line: the packet is dropped if any test shows a file of an earlier run being restored on main, or if P1 is under 3
+times.
+
+Not in this packet. A byte budget inside one run: it needs a scheduler decision (what is dropped must be in the record
+for replay), which is packet MEM-2 of the storage contract. Reuse across restarts: packet MEM-4, which needs an identity
+in the file first.

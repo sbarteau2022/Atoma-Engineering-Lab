@@ -945,6 +945,11 @@ fn action_bytes(action: PlanAction) -> Vec<u8> {
             b
         }
         PlanAction::Nudge { nudge } => vec![0x08, 0x01 + u8::from(nudge)],
+        PlanAction::Trigger { permille } => {
+            let mut b = vec![0x09];
+            b.extend_from_slice(&permille.to_le_bytes());
+            b
+        }
     }
 }
 
