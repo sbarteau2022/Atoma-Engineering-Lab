@@ -1,0 +1,46 @@
+Night review 2026-12-25 (02:17 Central run), PR 230 tool-call plan, execution policy, first engineering workflow (claude/project-thread-ksurcu)
+
+Main: c85986acbebdec8fd7f0e391401b10d9c25982ca518b8c3e4349038182d8d341 (the branch already held it; merge reported "Already up to date")
+No Rust code changes in the PR, so no cargo test is in scope.
+
+Checks at 9736daaae5f2a276b75404525d120165e5cf48cb3968a73f42adfb25fbd2ff0a:
+- python3 -I -B crates/om-ple/bench/tests/test_bench.py: Ran 46 tests, OK (before and after the night's fixes)
+- scripts/ci/tests/test_scope.py, test_tested.py, test_step_times.py, test_root_tests.py: OK (gate.yml edited)
+- gate.yml parses (yaml.safe_load)
+- evidence/harness/tool-contract/hosted/flat.py --self-test: exit 0
+- om-freeze verify (25 entries ok), check holes, boundary, prov syn, claims, wiring, intake parity: ok
+- om-freeze check doc: FAILS (finding F3)
+- check_readme.py: README OK; fold_log.py --check-pr origin/main: ok; gen_index.py --check: ok
+- Not re-counted tonight: the fourth hosted round's tallies (RESULTS.txt 62-63) from replies-4.txt.
+
+Scoped CI run: none. GitHub refuses every job of this private repo since
+2026-12-25 02:57Z (billing).
+
+Mutants (crates/om-ple/bench/calc.py, one at a time, whole test_bench.py):
+- C1 bare number accepted without a source: caught (test_refusals)
+- C2 recheck by the same formula accepted: caught (test_a_recheck_must_be_another_route_and_agree)
+- C3 recheck that uses its own line accepted: caught (same test)
+- C5 workbook changed by hand accepted: caught (test_a_book_changed_by_hand_is_refused)
+- C6 given without a source accepted: caught (test_refusals)
+- C4 'within' without 'because' accepted: SURVIVED -> F2, now caught (test_a_recheck_must_be_another_route_and_agree)
+- C7 broken power of a negative number not refused: SURVIVED -> F2, now caught (test_refusals)
+
+Findings:
+- F1 .github/workflows/gate.yml: the new step was inserted mid-job (after
+  'PR-AI-1 runner and reader tests'); the file's own rule puts a new check
+  at the end of the gate job, at the comment that marks the place. Moved.
+- F2 crates/om-ple/bench/tests/test_bench.py: two refusals of calc.py had no
+  test (C4, C7). Tests added in test_refusals and
+  test_a_recheck_must_be_another_route_and_agree.
+- F3 (OPEN, blocks merge) crates/om-ple/kit/skills/*/SKILL.md: om-freeze check
+  doc refuses all nine files ("stray plan-like markdown (G-DOC-1 allows only
+  ONE_MIND.md, README.md, FRONTIER.md)"); the gate job runs this check, so
+  the PR cannot go green as it is. The kit format (KIT-1, kit.rs) requires
+  SKILL.md, so the fix is a choice for the author or the owner: keep the kit
+  outside crates/ where G-DOC-1 does not scan, or change G-DOC-1 for kit
+  skills. The night run does not loosen a gate and did not move the files.
+
+Not merged: F3 (a gate fails), and no GitHub check can run (billing).
+Metal: not measured on Metal (no Metal code in the diff).
+
+HELD: PR 230 at 9736daaae5f2a276b75404525d120165e5cf48cb3968a73f42adfb25fbd2ff0a (om-freeze check doc fails on the nine SKILL.md files, F3)
