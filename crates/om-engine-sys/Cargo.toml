@@ -32,7 +32,12 @@ om-ir = { path = "../om-ir" }
 om-engine-ir = { path = "../om-engine-ir" }
 
 [build-dependencies]
-cc = "1"
+# `parallel` is asked for here so that every command that builds this crate builds it on the same `cc`. aws-lc-sys
+# (om-seal's signatures, the TLS client) asks for it too: a command whose packages leave it out built this script again
+# without it, and with it the whole C++ engine (a test of om-harness-model builds om-server in the middle of its suite:
+# 25 s, now 2 s; ONE_MIND.md §3.3.1, Result 12). A change of this list makes the Cargo.lock files stale that reach this
+# crate from outside the workspace (`git grep -l om-engine-sys -- '*/Cargo.lock'`).
+cc = { version = "1", features = ["parallel"] }
 # The digest of each compiled file (`ENGINE_BUILD`).
 sha2 = "0.10.9"
 
