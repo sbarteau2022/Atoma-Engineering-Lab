@@ -382,7 +382,6 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
                 spill_snapshots: false,
                 prefix_index: om_sched::PrefixIndex::Pages,
                 checkpoint_stride: None,
-                few_checkpoints: false,
             },
             regulator: om_drive::regulator_policy(
                 Mode::Shadow,

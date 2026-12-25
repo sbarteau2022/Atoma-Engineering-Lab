@@ -1468,7 +1468,6 @@ pub fn plan_sourced(
         prefix_index,
         // The scheduler refuses a recurrent model with no stride, and reads it
         // only where the prefix cache is on. Off, the whole context is stated.
-        few_checkpoints: false,
         checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
     };
     Ok(Planned {

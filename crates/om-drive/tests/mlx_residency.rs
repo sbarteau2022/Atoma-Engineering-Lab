@@ -167,7 +167,6 @@ fn sched(
         persist: false,
         prefix_index: om_sched::PrefixIndex::Pages,
         checkpoint_stride: Some(3),
-        few_checkpoints: false,
     }
 }
 

@@ -64,13 +64,6 @@ pub struct SchedulerConfig {
     /// open refuses with "checkpoint stride is absent". A model with no
     /// recurrent layer leaves this `None`.
     pub checkpoint_stride: Option<u32>,
-    /// Packet MEM-4 (ONE_MIND.md §3.5.6). Of the checkpoints a request makes
-    /// it leaves the last in the prompt's head (the leading spans of system
-    /// and tools, known only to the typed index), the last two of the prompt
-    /// and the last two of the reply; the others give their slot back as the
-    /// next is made. Off is every run before the packet, byte for byte.
-    /// Needs a recurrent model with the prefix cache on and `persist` off.
-    pub few_checkpoints: bool,
     /// How a request finds its cached prefix. Packet DAG-2, ONE_MIND.md
     /// §3.5.2 and §8.4.13.
     pub prefix_index: PrefixIndex,

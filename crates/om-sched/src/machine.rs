@@ -251,9 +251,6 @@ struct Seq {
     snap: Option<SnapRef>,
     /// Snapshot slots this sequence owns (2 for recurrent models).
     own_snaps: Vec<SnapRef>,
-    /// Packet MEM-4: the checkpoints this sequence made and answers for, in
-    /// the order made: block, tokens before it, and the tick of the making.
-    made: Vec<(BlockHash, u32, u64)>,
     generated: u32,
     prefix_hit: u32,
     steps: u32,
@@ -667,17 +664,6 @@ fn validate_open(
             }
             Some(_) => {}
         }
-    }
-    if cfg.few_checkpoints && !(cfg.has_recurrent && cfg.prefix_cache && !cfg.persist) {
-        return Err(Refusal::new(
-            RefusalKind::ConfigFewCheckpoints,
-            0,
-            [
-                u64::from(cfg.has_recurrent),
-                u64::from(cfg.prefix_cache),
-                u64::from(cfg.persist),
-            ],
-        ));
     }
     Ok(())
 }
@@ -1922,50 +1908,6 @@ impl SchedulerCore {
         &self.calibration
     }
 
-    /// Packet MEM-4. Gives back the slots of the checkpoints `running[idx]`
-    /// made and need not leave: all but the last in the head, the last two
-    /// of the prompt and the last two of the reply. One another request
-    /// resumed from is no longer this one's to drop; one still read by a step
-    /// is asked about again when the next is made. Nothing is written to disk
-    /// for them.
-    fn thin_checkpoints(&mut self, idx: usize) {
-        let id = self.running[idx].req.id;
-        let head = self.typed.as_ref().map_or(0, |t| t.head_end(id));
-        let prompt = self.orig_prompt_len.get(&id).copied().unwrap_or(0) as u32;
-        // Checkpoints seen from the newest back: of the reply, prompt, head.
-        let mut seen = [0u32; 3];
-        let mut kept = Vec::new();
-        let mut evicted = Vec::new();
-        let made = std::mem::take(&mut self.running[idx].made);
-        for (h, at, tick) in made.into_iter().rev() {
-            let (part, most) = if at > prompt {
-                (0, 2)
-            } else if at > head {
-                (1, 2)
-            } else {
-                (2, 1)
-            };
-            seen[part] += 1;
-            let Some(c) = self.snap_cache.get(&h).filter(|c| c.last_access == tick) else {
-                continue;
-            };
-            if seen[part] <= most || c.users != 0 {
-                kept.push((h, at, tick));
-                continue;
-            }
-            self.free_snaps.insert(skey(c.snap));
-            self.snap_cache.remove(&h);
-            self.stats.evicted_snapshots += 1;
-            evicted.push(h);
-        }
-        kept.reverse();
-        self.running[idx].made = kept;
-        if !evicted.is_empty() {
-            self.pending
-                .push(Decision::SnapshotsEvicted { need: 0, evicted });
-        }
-    }
-
     /// Evicts unused cached snapshots (oldest first, ties by hash), never
     /// `keep`. Source `evict_snapshots`, 956-969.
     fn evict_snapshots(&mut self, need: usize, keep: Option<&BlockHash>) -> Result<(), Refusal> {
@@ -2375,7 +2317,6 @@ impl SchedulerCore {
             draft_chain: Vec::new(),
             snap,
             own_snaps,
-            made: Vec::new(),
             generated: 0,
             prefix_hit: hit_tokens,
             steps: 0,
@@ -3701,11 +3642,6 @@ impl SchedulerCore {
                         self.io
                             .push(IoAction::PersistSnapshot { hash: h, snap: cur });
                     }
-                    if self.cfg.few_checkpoints {
-                        let computed = self.running[idx].computed;
-                        self.running[idx].made.push((h, computed, self.tick));
-                        self.thin_checkpoints(idx);
-                    }
                 }
                 // Packet SV-2, ONE_MIND.md §8.4.9. LMCache unfull chunk: if the
                 // prompt length is not a multiple of the stride, also keep a
@@ -3716,11 +3652,8 @@ impl SchedulerCore {
                 let page_tokens = self.cfg.page_tokens;
                 let chunk = stride.saturating_mul(page_tokens);
                 let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0) as u32;
-                // Packet MEM-4: of 325 recorded prompts none came back to it.
-                let unfull = self.cfg.has_recurrent
-                    && !self.cfg.few_checkpoints
-                    && chunk > 0
-                    && !prompt_len.is_multiple_of(chunk);
+                let unfull =
+                    self.cfg.has_recurrent && chunk > 0 && !prompt_len.is_multiple_of(chunk);
                 if unfull && self.running[idx].computed == prompt_len && !self.free_snaps.is_empty()
                 {
                     let page_i = (prompt_len as usize).saturating_sub(1) / page_tokens as usize;

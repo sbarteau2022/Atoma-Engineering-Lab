@@ -100,7 +100,7 @@ impl O {
 }
 #[test]
 fn fuzz() {
-    fuzz_run(false, false, false);
+    fuzz_run(false, false);
 }
 
 /// Stage OFF revision 3 (page runs): the same workloads on the recurrent
@@ -109,7 +109,7 @@ fn fuzz() {
 /// what this request's own prompt would have written, like any other reuse.
 #[test]
 fn fuzz_with_page_runs_on_disk() {
-    fuzz_run(true, false, false);
+    fuzz_run(true, false);
 }
 
 /// Packet MEM-2: the same with a disk budget that changes at random. The
@@ -117,18 +117,10 @@ fn fuzz_with_page_runs_on_disk() {
 /// that is there, and no reuse reads bytes that were dropped.
 #[test]
 fn fuzz_with_a_disk_budget_that_moves() {
-    fuzz_run(true, true, false);
+    fuzz_run(true, true);
 }
 
-/// Packet MEM-4, `few_checkpoints`: a request gives checkpoints back while it
-/// and others run, and no reuse reads one that was given back.
-#[test]
-fn fuzz_with_few_checkpoints() {
-    fuzz_run(false, false, true);
-    fuzz_run(true, true, true);
-}
-
-fn fuzz_run(spill: bool, budget: bool, few: bool) {
+fn fuzz_run(spill: bool, budget: bool) {
     /// What a page and a checkpoint weigh in the budget.
     const PAGE: u64 = 3;
     const SNAP: u64 = 10;
@@ -147,7 +139,7 @@ fn fuzz_run(spill: bool, budget: bool, few: bool) {
     let (mut page_spills, mut page_restores, mut snap_restores) = (0u64, 0u64, 0u64);
     for seed in 0..seeds {
         let mut r = Rng(seed);
-        let rec = r.n(2) == 1 || spill || few;
+        let rec = r.n(2) == 1 || spill;
         let mr = 2 + r.n(3) as u32;
         let chunk = [4, 6, 8, 12][r.n(4) as usize];
         let eff = if rec { 4 } else { chunk };
@@ -165,7 +157,6 @@ fn fuzz_run(spill: bool, budget: bool, few: bool) {
             token_budget: eff + mr - 1 + r.n(u64::from(eff * mr)) as u32,
             checkpoint_stride: stride,
             spill_snapshots: spill,
-            few_checkpoints: few,
             ..cfg(rec, true)
         };
         let c = SchedulerConfig {
@@ -441,7 +432,7 @@ fn fuzz_run(spill: bool, budget: bool, few: bool) {
     }
     assert_eq!(bad, 0);
     assert_eq!(stalls, 0, "a session was not idle after 5000 steps");
-    if !pages_index && !spill && !few {
+    if !pages_index && !spill {
         assert!(
             from_sibling > 0,
             "fuzz: no block was taken from a sibling's listing (seeds={seeds})"

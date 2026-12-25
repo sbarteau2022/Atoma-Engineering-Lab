@@ -133,14 +133,6 @@ impl TypedIndex {
 
     /// Drops a finished or cancelled request's path. The block lists stay:
     /// they name cached pages and go when those pages go.
-    /// Where the head of the request's prompt ends: its leading spans of
-    /// system and tools, which other prompts share.
-    pub(super) fn head_end(&self, id: u64) -> u32 {
-        let of = |s: &&Span| matches!(s.kind, SpanKind::System | SpanKind::ToolSchema);
-        let spans = self.reqs.get(&id).map_or(&[][..], |r| &r.spans);
-        spans.iter().take_while(of).last().map_or(0, |s| s.end)
-    }
-
     pub(super) fn remove(&mut self, id: u64) {
         self.reqs.remove(&id);
     }

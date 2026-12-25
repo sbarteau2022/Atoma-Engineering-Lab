@@ -245,7 +245,6 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         persist: false,
         spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
-        few_checkpoints: false,
         checkpoint_stride: if has_recurrent {
             cfg.checkpoint_stride
         } else {
