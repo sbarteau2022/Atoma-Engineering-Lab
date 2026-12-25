@@ -1223,7 +1223,7 @@ fn usage(why: &str) -> ExitCode {
          --shell-gpu                the shell, a work plan's steps and a kit's tools may use this machine's NVIDIA GPUs; without it they cannot start CUDA\n  \
          --shell-env VAR            the run's commands also get om-loop's own variable VAR (repeatable; they have PATH and TMPDIR); run.txt holds the name and not the value, but what a command prints is recorded. On a machine behind a proxy: --shell-env https_proxy\n  \
          --shell-read PATH          the jailed shell may also read, list and execute under PATH (absolute; repeatable)\n  \
-         --shell-write PATH         the jailed shell may also change files under PATH (absolute; repeatable)\n  \
+         --shell-write PATH         the jailed shell may also change files under PATH (absolute; repeatable); on a Mac not a project's .git and editor settings there, unless PATH names them\n  \
          --kit KIT                  offer the agent's own skills and tools (om-loop kit), run in the jail, and a draft of them it may change for review (refused beside --unjailed-shell)\n  \
          --work-plans               offer the tool work, whose calls are typed plans with a gate for each step, in the place of the shell (needs typed calls and the run's own workspace, OUT/work)\n  \
          --work-seconds N           one call of work or of a kit tool ends within N seconds (default 300, at most the run's wall)\n  \
@@ -3197,6 +3197,7 @@ fn grant_lines(args: &Args) -> String {
         shown(&args.shell_read),
         shown(&args.shell_write)
     ));
+    out.push_str(&shell::control_line(&args.shell_write));
     out
 }
 
@@ -3711,11 +3712,11 @@ fn run_in(
     }
     let (held, kept) = run_folder(&args.out)?;
     let out = held.dir().to_path_buf();
-    if let Some(said) = grant_lines(&args)
-        .lines()
-        .find(|l| l.starts_with("shell-network: "))
-    {
-        eprintln!("om-loop: {said}");
+    let told = ["shell-network: ", "control-files: "];
+    for said in grant_lines(&args).lines() {
+        if told.iter().any(|line| said.starts_with(line)) {
+            eprintln!("om-loop: {said}");
+        }
     }
     let end = end.insert(record_lines::FolderEnd {
         out: held,
