@@ -1427,6 +1427,7 @@ impl ForwardLog {
         self.len() == 0
     }
 
+    /// The records held: those the log gave away are not among them.
     pub fn records(&self) -> Vec<ForwardRecord> {
         self.links.iter().map(|l| l.record.clone()).collect()
     }
@@ -1475,7 +1476,10 @@ impl ForwardLog {
         }
     }
 
+    /// The file. Panics on a log that gave records away: its file would lack
+    /// its beginning.
     pub fn encode(&self) -> Vec<u8> {
+        assert_eq!(self.taken, 0, "the log gave records away");
         let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (FIXED_BODY_LEN + 32));
         out.extend_from_slice(&self.encode_header());
         self.put_frames(&mut out);
@@ -1634,6 +1638,16 @@ mod tests {
         let filled: Vec<u8> = (0..bytes.len()).map(|i| (i % 251) as u8).collect();
         engine.write_page(page, &filled).unwrap();
         page
+    }
+
+    /// Packet MEM-5: without its first records a log is no file.
+    #[test]
+    #[should_panic(expected = "the log gave records away")]
+    fn a_forward_log_that_gave_records_away_is_no_file() {
+        let mut log = ForwardLog::new(Mode::Shadow);
+        assert_eq!(log.encode(), log.encode_header());
+        log.taken = 1;
+        log.encode();
     }
 
     #[test]

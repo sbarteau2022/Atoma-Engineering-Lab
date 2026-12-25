@@ -91,8 +91,10 @@ fn status_bytes(field: &str) -> u64 {
 /// journaled run of `STEPS` steps (default 100,000) holds in memory as it
 /// goes, what a step takes, and what closing adds and takes. `ACTING=1` runs
 /// the acting regulator with the draft lane and the width controller, four
-/// requests at a time. Point `TMPDIR` at a memory file system to leave the
-/// disk's sync out.
+/// requests queued at a time, of which the pool holds one. `TIGHT=1` makes
+/// requests contend: up to four run on 20 pages of 4 tokens, so most are
+/// preempted, and a submit over the queue's four is refused. Point
+/// `CARGO_TARGET_DIR` at a memory file system to leave the disk's sync out.
 #[test]
 #[ignore = "a measurement: run by hand with --release --nocapture"]
 fn record_leaves_memory() {
@@ -101,9 +103,10 @@ fn record_leaves_memory() {
     let dir = Dir::new("record-memory");
     let run = dir.file("run");
     let acting = std::env::var_os("ACTING").is_some();
-    let rows = if acting { 4 } else { 1 };
+    let tight = std::env::var_os("TIGHT").is_some();
+    let rows = if acting || tight { 4 } else { 1 };
     let shape = Shape {
-        pages: 48,
+        pages: if tight { 20 } else { 48 },
         max_running: rows,
         max_seqs_per_step: rows,
         token_budget: 64,
@@ -111,7 +114,9 @@ fn record_leaves_memory() {
         max_waiting: 4,
         prefix_cache: false,
     };
-    let cfg = if acting {
+    let cfg = if tight {
+        config(&f, shape, Mode::Shadow, SchedPolicy::FcfsReuse, 1)
+    } else if acting {
         config(&f, shape, Mode::Acting, SchedPolicy::FcfsLaneWidth, 1)
     } else {
         drive_config_serial(&f, shape, Mode::Shadow)
@@ -124,13 +129,21 @@ fn record_leaves_memory() {
     let mut id = 0;
     let start = std::time::Instant::now();
     while at < marks.len() {
-        for _ in 0..rows {
-            id += 1;
-            d.submit(request(id, prompt(id as u32 % 200, 128), 32))
-                .unwrap();
+        if tight {
+            for _ in 0..7 {
+                id += 1;
+                let _ = d.submit(request(id, prompt(id as u32 % 200, 8), 24));
+            }
+        } else {
+            for _ in 0..rows {
+                id += 1;
+                d.submit(request(id, prompt(id as u32 % 200, 128), 32))
+                    .unwrap();
+            }
         }
         d.run_until_idle().unwrap();
-        assert_eq!(d.take_ended().len(), rows as usize);
+        let ended = d.take_ended().len();
+        assert!(ended == rows as usize || tight && ended > 0);
         d.take_produced();
         let done = d.stats().steps;
         if done >= marks[at] {
@@ -147,6 +160,8 @@ fn record_leaves_memory() {
             at += 1;
         }
     }
+    let (s, r) = (d.core().stats(), d.stats().refused);
+    println!("{} preemptions, {r} submits refused", s.preemptions);
     d.shutdown(om_drive::ShutdownMode::Drain).unwrap();
     // The peak starts again from what is resident now (proc(5), clear_refs).
     std::fs::write("/proc/self/clear_refs", "5").unwrap();

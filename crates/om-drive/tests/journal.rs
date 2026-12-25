@@ -567,6 +567,41 @@ fn a_process_killed_mid_run_leaves_a_record_that_verifies_up_to_its_last_checkpo
     );
 }
 
+/// Packet MEM-5, from its independent review: refused submits and cancels are
+/// entries of the record too, and no step need follow them. They leave memory
+/// for the journal by their size, and the run closes and verifies.
+#[test]
+fn refused_requests_leave_memory_though_no_step_runs() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-idle");
+    let run = dir.file("run");
+    let mut d = journaled(&f, 1, &run, 0);
+    let file = run.join(FILE_CHECKPOINTS);
+    let opened = fs::metadata(&file).unwrap().len();
+    // Longer than the pool: 40,000 ids, 160 KB an entry.
+    for id in 1..=7 {
+        let e = d.submit(request(id, vec![1; 40_000], 4)).unwrap_err();
+        assert!(matches!(e, om_drive::DriveError::Refused(_)), "{e}");
+    }
+    // No step ran, so the core log is whole; asking waits for the writer.
+    let settle = |d: &Driver| assert!(d.core_log().is_ok());
+    let read = || read_checkpoints(&run).unwrap().starts.len();
+    settle(&d);
+    assert_eq!(read(), 2, "one at the start, one for the first megabyte");
+    assert!(fs::metadata(&file).unwrap().len() > opened + (1 << 20));
+    assert!(d.input_log().is_err(), "the entries left");
+    for _ in 0..2 * (1 << 20) / 512 {
+        d.cancel(99).unwrap_err();
+    }
+    settle(&d);
+    assert_eq!(read(), 4);
+    d.submit(request(8, prompt(3, 9), 4)).unwrap();
+    d.run_until_idle().unwrap();
+    d.shutdown(ShutdownMode::Drain).unwrap();
+    let rec = d.finish(&run).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
+}
+
 /// Packet MEM-5. After a checkpoint the logs hold nothing of what it took, so
 /// asking the driver for one is refused by name, not answered with a part.
 #[test]
