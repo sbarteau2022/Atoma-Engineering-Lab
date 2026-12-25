@@ -801,8 +801,8 @@ impl LoopRun {
             )
         })?;
         let log = LoopLog::read_verified(&dir.join("loop.log"), head)?;
-        let mut store = DirStore::open(dir.join("store"))?;
-        let again = replay_loop(&plan, &log, &mut store)?;
+        let store = DirStore::open_recorded(dir.join("store"))?;
+        let again = replay_loop(&plan, &log, &store)?;
         if again.log.head() != head {
             return Err(refuse(
                 "replaying the harness run gives another chain",

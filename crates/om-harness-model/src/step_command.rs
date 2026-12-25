@@ -23,7 +23,7 @@ use crate::wire::{render_request, Asked};
 use om_harness::ir::harness_loop::{
     CallArgs, EntryKind, LoopPlan, Message, ModelReply, ModelRequest, TurnBody,
 };
-use om_harness::store::{DeliverableStore, DirStore, ReplayStore};
+use om_harness::store::{DeliverableStore, DirStore};
 use om_harness::{
     may_start_from, replay_loop, run_facts, sha256, start_of_turn, LoopLog, Origin, TurnStart,
 };
@@ -67,7 +67,7 @@ impl Past {
             return Err(format!("{} has no store", dir.display()));
         }
         let store = DirStore::open(dir.join("store")).map_err(words)?;
-        replay_loop(&plan, &log, &mut ReplayStore::over(&store)).map_err(words)?;
+        replay_loop(&plan, &log, &store).map_err(words)?;
         let steps = Steps::read(&dir, sha256(&plan.encode()))?;
         let facts = run_facts(&dir).map_err(words)?;
         let said = facts.iter().find_map(|l| l.strip_prefix("steps_head: "));

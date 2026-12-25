@@ -672,6 +672,9 @@ mod tests {
                 );
             }
         }
+        // One of the two names is enough to know the family.
+        assert!(!weights_defaults(None, Some("qwen3_next")).norm_topk_prob);
+        assert!(!weights_defaults(Some("qwen3_next"), None).norm_topk_prob);
     }
 
     #[test]

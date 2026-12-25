@@ -497,30 +497,6 @@ impl WorkPlan {
         Ok(plan)
     }
 
-    /// The plan as the argument values it is read from.
-    pub fn to_args(&self) -> Vec<(Vec<u8>, ArgValue)> {
-        let order = match self.order {
-            Order::OneAtATime => "one_at_a_time",
-            Order::Parallel => "parallel",
-        };
-        vec![
-            (b"order".to_vec(), arg(order)),
-            (b"scope".to_vec(), args(&self.scope)),
-            (
-                b"solutions".to_vec(),
-                ArgValue::List(
-                    self.solutions
-                        .iter()
-                        .map(|s| {
-                            let steps = s.steps.iter().map(Step::to_arg).collect();
-                            ArgValue::Map(vec![(b"steps".to_vec(), ArgValue::List(steps))])
-                        })
-                        .collect(),
-                ),
-            ),
-        ]
-    }
-
     /// The plan's class, if every rule of the type that its shape cannot
     /// carry holds.
     pub fn check(&self) -> Result<Class, Misfit> {
@@ -951,24 +927,6 @@ impl Step {
         Ok(step)
     }
 
-    fn to_arg(&self) -> ArgValue {
-        let mut m = vec![(b"kind".to_vec(), arg(self.kind()))];
-        match self {
-            Step::Read { run } | Step::Change { run } => m.push((b"run".to_vec(), arg(run))),
-            Step::Edit { path, find, put } => {
-                m.push((b"path".to_vec(), arg(path)));
-                m.push((b"find".to_vec(), arg(find)));
-                m.push((b"put".to_vec(), arg(put)));
-            }
-            Step::Check { run, expect } => {
-                m.push((b"run".to_vec(), arg(run)));
-                m.push((b"expect".to_vec(), args(expect)));
-            }
-        }
-        m.sort_by(|a, b| a.0.cmp(&b.0));
-        ArgValue::Map(m)
-    }
-
     fn check(&self, path: &str) -> Result<(), Misfit> {
         let sized = |name: &str, s: &str| {
             if s.len() > MAX_TEXT {
@@ -1053,14 +1011,6 @@ impl Step {
     }
 }
 
-fn arg(s: &str) -> ArgValue {
-    ArgValue::Str(s.as_bytes().to_vec())
-}
-
-fn args(list: &[String]) -> ArgValue {
-    ArgValue::List(list.iter().map(|s| arg(s)).collect())
-}
-
 fn param(name: &str, ty: ParamType, description: &str, required: bool) -> ParamDecl {
     ParamDecl {
         name: name.as_bytes().to_vec(),
@@ -1141,7 +1091,7 @@ fn count(r: &mut Reader<'_>, field: &str, max: usize) -> Result<usize, OmError> 
 
 fn read_text(r: &mut Reader<'_>, field: &'static str, max: usize) -> Result<String, OmError> {
     let at = r.at();
-    let bytes = r.bytes(field, max, None)?;
+    let bytes = r.bytes(field, max)?;
     String::from_utf8(bytes)
         .map_err(|e| r.refuse_at(at, &format!("a {field} field is not UTF-8"), e.utf8_error()))
 }
@@ -1232,6 +1182,60 @@ mod tests {
                 of(vec![edit("src/a.rs", "1", "2"), ok()]),
                 of(vec![change("sed -i s/1/2/ src/a.rs"), ok()]),
             ],
+        }
+    }
+
+    fn arg(s: &str) -> ArgValue {
+        ArgValue::Str(s.as_bytes().to_vec())
+    }
+
+    fn args(list: &[String]) -> ArgValue {
+        ArgValue::List(list.iter().map(|s| arg(s)).collect())
+    }
+
+    impl WorkPlan {
+        /// The plan as the argument values it is read from.
+        fn to_args(&self) -> Vec<(Vec<u8>, ArgValue)> {
+            let order = match self.order {
+                Order::OneAtATime => "one_at_a_time",
+                Order::Parallel => "parallel",
+            };
+            vec![
+                (b"order".to_vec(), arg(order)),
+                (b"scope".to_vec(), args(&self.scope)),
+                (
+                    b"solutions".to_vec(),
+                    ArgValue::List(
+                        self.solutions
+                            .iter()
+                            .map(|s| {
+                                let steps = s.steps.iter().map(Step::to_arg).collect();
+                                ArgValue::Map(vec![(b"steps".to_vec(), ArgValue::List(steps))])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ]
+        }
+    }
+
+    impl Step {
+        fn to_arg(&self) -> ArgValue {
+            let mut m = vec![(b"kind".to_vec(), arg(self.kind()))];
+            match self {
+                Step::Read { run } | Step::Change { run } => m.push((b"run".to_vec(), arg(run))),
+                Step::Edit { path, find, put } => {
+                    m.push((b"path".to_vec(), arg(path)));
+                    m.push((b"find".to_vec(), arg(find)));
+                    m.push((b"put".to_vec(), arg(put)));
+                }
+                Step::Check { run, expect } => {
+                    m.push((b"run".to_vec(), arg(run)));
+                    m.push((b"expect".to_vec(), args(expect)));
+                }
+            }
+            m.sort_by(|a, b| a.0.cmp(&b.0));
+            ArgValue::Map(m)
         }
     }
 

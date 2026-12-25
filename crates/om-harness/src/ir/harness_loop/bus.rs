@@ -1465,8 +1465,9 @@ pub const MAX_GRACE_TURNS: u32 = 1024;
 /// and `margin_permille` beside it as the record of how it was computed.
 /// The spends themselves are not in the policy: they are the history of
 /// other runs, which the policy's digest should not have to carry, and the
-/// monitor needs only the number. [`SpendEnvelope::from_spends`] is the one
-/// way this build computes one; a policy decoded from bytes is taken as it
+/// monitor needs only the number. [`SpendEnvelope::from_spends`] is what
+/// the number means, and no shipped program calls it yet (every policy one
+/// writes has no envelope); a policy decoded from bytes is taken as it
 /// was written (nothing here can re-check `tokens` without the spends).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpendEnvelope {

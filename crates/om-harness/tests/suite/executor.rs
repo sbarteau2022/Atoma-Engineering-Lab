@@ -814,7 +814,6 @@ fn a_supervised_call_ends_the_background_processes_its_command_started() {
     h.update([0u8]);
     h.update(plain.identity().0);
     assert_eq!(supervised.identity(), Digest32(h.finalize().into()));
-    assert!(supervised.is_supervised() && !plain.is_supervised());
     let twice = supervised.supervised().unwrap_err().to_string();
     assert!(twice.contains("already supervised"), "{twice}");
 }

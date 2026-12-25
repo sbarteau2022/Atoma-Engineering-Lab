@@ -1,0 +1,57 @@
+om-harness: the fixes, what each must show, and what would drop it.
+Written 2026-12-25, before any of them was built. Provenance: written in this repository (ONE_MIND 3.3.2).
+Baseline at b7cde5a3: 663 tests pass in 23 s; crates/om-harness holds 53,334 of the 53,350 lines it may.
+
+HAR-1 (high)  An edited count makes the checker take 152 bytes a unit: 1.5 GB at 10 million, about 650 GB at the largest (arithmetic) (A1).
+       Fix: the number of definitions a code graph may report for one name in one file gets a stated largest value. The
+       loop refuses a port that reports more, the decoder refuses a record that says more, and replay does not build the
+       records one by one if it can avoid it.
+       Must show: the edit of A1 refused at 10 million and at the largest 32-bit value, peak under 50 MB; every recorded
+       run of the tests still replays. Dropped if a real graph reaches the limit.
+
+HAR-2 (high)  Replay stores what it rebuilds, so a store with bytes missing passes and is whole afterwards (A3: 3,442 of
+       5,840 deletions unnoticed, 2,563 of them restored).
+       Fix: replay_loop reads the run's store and never writes to it (`ReplayStore`, which the coordinator's replay already
+       uses). Bytes the run must have stored and did not are an error naming the digest and the entry.
+       Must show: every one of the 2,563 deletions noticed; the store byte for byte as before after each replay; every
+       run that verified before still verifies. What stays unnoticed is listed by kind (bytes no check reads).
+       Dropped if a run made by a shipped program does not hold its own bytes.
+
+HAR-3 (medium)  Two writers of the same bytes in one process collide (A5: 1,375 of 2,000 puts refused).
+       Fix: the unfinished file has a name no other writer has and is made anew, never opened through a link; it is removed
+       when the write fails. The folder is made for its owner alone, and so are its files. Reads and the log readers
+       refuse anything but a regular file and anything over the largest output, before reading.
+       Must show: 0 of 2,000 refused, no left-over part; a pipe, a folder and a link in the part's place refused or passed
+       by at once; one writer alone no slower than 1.1 times.
+
+HAR-4 (medium)  The output limit bounds what is kept, not what is held (A6: at most 1.3 MB seen, by speed alone).
+       Fix: a bounded queue. Must show: with the draining side held still, the writer stops at the bound; the same ends
+       and bytes on every executor test; throughput of a command that writes 256 MB within 5%.
+
+HAR-5 (medium)  A 243 KB engineering manifest holds a tool for 2.6 to 3.0 s (A7).
+       Fix: each connection is looked up once. The sums are added in the same order, so every digit is the same.
+       Must show: the same manifest under 100 ms; 20,000 generated manifests with the same report as before.
+
+HAR-6 (medium)  The packet-plan engine runs in no shipped program. ONE_MIND 8.7's wiring ledger left two ways open: route it
+       through om-loop, or retire it with a line in section 11. The agent loop and the typed work plans do its work since,
+       and Stewart asked for superseded code to go (2026-12-25). It also holds a second copy of the capability gate.
+       Fix: retired: `Engine::run`, `resume`, the top-level receipt, judge and replay, and the plan, packet and receipt
+       types only they use. `Engine` stays as what holds the executors. The checks its tests make of the executors, the
+       tool transport and the capability gate are moved to the agent loop's port, not dropped. G-HAR-1 and G-HAR-2 are
+       restated on the agent loop, with the tests that hold them named.
+       Must show: no check of a kept function lost (each removed test listed with where its check now lives, or that its
+       subject is gone); no recorded run, digest or encoding of a kept type changed; 4,000 lines or more fewer.
+       Dropped if a shipped program can reach it, or if a check has no new home.
+       Kept on purpose: the trace recorder and its three detectors. No shipped program attaches a trace, but the
+       preregistered comparison PR-DB-1 names them; they go if that block is withdrawn.
+
+HAR-7 (low)  Public functions only tests call go, or move to the tests (A8). An executor with an all-zero identity is
+       refused by one way in and accepted by the other. om-frontier runs its gate commands without the supervisor that
+       ends a command's children: it gets it. Texts in lib.rs, Cargo.toml, run.rs and agent/replay.rs that describe an
+       earlier state are corrected. `facts` says plainly that it reads a record and does not replay it.
+       Text search in the graph is linear in the text.
+
+HAR-8 (waits)  A long run stores the square of its length (A4: 234 MB for 2,000 short turns, 995 times the last request).
+       The time is not a cost beside a model's (2.7 s of harness time for 2,000 turns). Storing a request as what it adds
+       to the one before changes the record's rule, so it needs a new plan version and a reader for both. Taken up when a
+       recorded run passes 1 GB, or with the next plan version, whichever is first.

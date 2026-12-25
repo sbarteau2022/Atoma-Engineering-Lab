@@ -66,6 +66,9 @@ mind = ["om-mind/surreal"]
 mind-ws = ["om-mind/surreal-ws"]
 
 [dev-dependencies]
+# Only builds of this crate's tests get `test-seam`: the code graph held in
+# memory (`agent::code::MemoryCode`).
+om-harness = { path = "../om-harness", features = ["test-seam"] }
 sha2 = "0.10.9"
 # Only to check the hand-written request writer and reply reader against an
 # independent implementation in tests.

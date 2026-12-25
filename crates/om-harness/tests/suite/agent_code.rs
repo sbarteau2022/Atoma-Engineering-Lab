@@ -22,7 +22,8 @@ use om_harness::agent::slice::{dispatch_check_code, Decomposition};
 use om_harness::ir::harness_loop::{
     ArchivePolicy, CallRefusal, CodeFault, CodePolicy, Disposition, EntryKind, Exclusion,
     FinishVerifier, LoopOutcome, LoopPlan, LoopPlanParts, Message, NativeCall, ParamDecl,
-    ParamType, PathFault, SliceRef, ToolDecl, ToolOffer, ToolTarget, MAX_SYMBOL_READ_BYTES,
+    ParamType, PathFault, SliceRef, ToolDecl, ToolOffer, ToolTarget, MAX_SYMBOL_DEFINITIONS,
+    MAX_SYMBOL_READ_BYTES,
 };
 use om_harness::{
     replay_loop, run_loop_ports, sha256, EnginePort, LoopAbort, LoopLog, LoopPorts, LoopRun,
@@ -579,6 +580,117 @@ fn a_seam_list_over_the_bound_stops_the_run() {
     assert!(e.contains("listed=7, max=3"), "{e}");
 }
 
+// ------------------------------------------------- the count of definitions
+
+/// The graph `0` with another count of definitions for every name, as a
+/// graph that counts wrongly would answer: hand-built, no file holds them.
+struct Counting<'a>(&'a MemoryCode, u32);
+
+impl CodePort for Counting<'_> {
+    fn graph_digest(&self) -> Digest32 {
+        self.0.graph_digest()
+    }
+    fn c_family(&self) -> bool {
+        self.0.c_family()
+    }
+    fn file(&self, path: &[u8]) -> Result<FileFact, CodeRefusal> {
+        self.0.file(path)
+    }
+    fn symbols_of(&self, path: &[u8]) -> Result<Vec<SymbolFact>, CodeRefusal> {
+        self.0.symbols_of(path)
+    }
+    fn first_symbol(
+        &self,
+        path: &[u8],
+        name: &[u8],
+    ) -> Result<(Option<SymbolFact>, u32), CodeRefusal> {
+        Ok((self.0.first_symbol(path, name)?.0, self.1))
+    }
+    fn seams(&self, changed: &[(Vec<u8>, Vec<u8>)]) -> Result<Vec<CodeSeam>, CodeRefusal> {
+        self.0.seams(changed)
+    }
+    fn outside_digest(&self, path: &[u8], cuts: &[(u32, u32)]) -> Result<Digest32, CodeRefusal> {
+        self.0.outside_digest(path, cuts)
+    }
+    fn bytes(&self, path: &[u8]) -> Result<Vec<u8>, CodeRefusal> {
+        self.0.bytes(path)
+    }
+}
+
+/// HAR-1: a count of definitions no readable file can hold is refused from
+/// the port and from the record, and the largest one allowed is replayed
+/// from the count alone.
+#[test]
+fn a_count_of_definitions_past_the_limit_is_refused_live_and_in_a_record() {
+    let mut t = tree(&BASE);
+    let plan = plan(with_code(t.code.graph_digest(), 3));
+    let model = || {
+        HandBuilt::replies(vec![
+            calling(vec![sym("s1", "src/kind.rs", "Kind")]),
+            calling(vec![finish("f1", "done")]),
+        ])
+    };
+    // The port: one more than the limit stops the run, the limit does not.
+    let mut rig = Rig::new("har1-count");
+    let over = Counting(&t.code, MAX_SYMBOL_DEFINITIONS + 1);
+    let abort = try_run(&mut rig, &plan, &mut model(), &mut t.files, Some(&over))
+        .expect_err("the run went on with a count over the limit");
+    let e = abort.error.to_string();
+    assert!(
+        e.contains("counted more definitions of a symbol than a readable file can hold"),
+        "{e}"
+    );
+    assert!(e.contains("definitions=4194305, max=4194304"), "{e}");
+    let at = Counting(&t.code, MAX_SYMBOL_DEFINITIONS);
+    let run = try_run(&mut rig, &plan, &mut model(), &mut t.files, Some(&at)).unwrap();
+    let ambiguous = |definitions| CodeFault::Ambiguous { definitions };
+    assert_eq!(code_faults(&run), [ambiguous(MAX_SYMBOL_DEFINITIONS)]);
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
+    assert_eq!(again.log.encode(), run.log.encode());
+
+    // The record: the same run with its count edited and the chain made
+    // anew. Below the limit replay finds the edit; above it no log is read.
+    let two = Counting(&t.code, 2);
+    let run = try_run(&mut rig, &plan, &mut model(), &mut t.files, Some(&two)).unwrap();
+    assert_eq!(code_faults(&run), [ambiguous(2)]);
+    let edited = |count: u32| {
+        let mut kinds = kinds_of(&run.log);
+        let mut found = 0;
+        for kind in &mut kinds {
+            let EntryKind::Turn(turn) = kind else {
+                continue;
+            };
+            for call in &mut turn.calls {
+                if let Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::Ambiguous { definitions },
+                    ..
+                }) = &mut call.disposition
+                {
+                    *definitions = count;
+                    found += 1;
+                }
+            }
+        }
+        assert_eq!(found, 1);
+        rechain(&run.log, &kinds)
+    };
+    let (bytes, head) = edited(MAX_SYMBOL_DEFINITIONS);
+    let log = LoopLog::decode_verified(&bytes, head).unwrap();
+    let e = replay_loop(&plan, &log, &rig.store).unwrap_err();
+    assert!(e.to_string().contains("harness.loop.replay: "), "{e}");
+    for count in [MAX_SYMBOL_DEFINITIONS + 1, 10_000_000, u32::MAX] {
+        let (bytes, head) = edited(count);
+        let e = LoopLog::decode_verified(&bytes, head)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("names more definitions than a readable file can hold")
+                && e.contains(&format!("definitions={count}, max=4194304")),
+            "{e}"
+        );
+    }
+}
+
 // ------------------------------------------------------------- hostile inputs
 
 #[test]
@@ -716,7 +828,7 @@ fn hostile_symbol_calls_are_refused_naming_the_hole() {
         ]
     );
     // The record replays with neither port, and the facts hold.
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
     facts(&run.log, &plan, &rig.store).unwrap();
 }
@@ -793,7 +905,7 @@ fn a_sliced_run_reads_only_its_interior_and_boundary_symbols() {
     // An out-of-slice symbol is refused before the graph or the workspace
     // is asked: the workspace saw the four reads and the file read only.
     assert_eq!(t.files.asked.len(), 5);
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
     facts(&run.log, &plan, &rig.store).unwrap();
 }
@@ -820,20 +932,21 @@ fn full_run(tag: &str) -> (Rig, LoopPlan, LoopRun) {
 
 #[test]
 fn a_code_run_is_byte_equal_twice_and_replays_with_no_port() {
-    let (mut rig, plan, run) = full_run("code4-twice-a");
+    let (rig, plan, run) = full_run("code4-twice-a");
     let (_, plan_b, run_b) = full_run("code4-twice-b");
     assert_eq!(plan.encode(), plan_b.encode());
     assert_eq!(run.log.encode(), run_b.log.encode());
     assert_eq!(run.log.head(), run_b.log.head());
     // Replay holds no code graph and no workspace: the record answers.
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
+    misses_every_file(&rig, &plan, &run);
     let f = facts(&run.log, &plan, &rig.store).unwrap();
     assert_eq!(f.head, run.log.head());
     // The log read back from its bytes replays too.
     let read_back = LoopLog::decode_verified(&run.log.encode(), run.log.head()).unwrap();
     assert_eq!(
-        replay_loop(&plan, &read_back, &mut rig.store)
+        replay_loop(&plan, &read_back, &rig.store)
             .unwrap()
             .log
             .head(),

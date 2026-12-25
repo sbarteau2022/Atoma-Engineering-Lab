@@ -614,8 +614,8 @@ fn replayed(run_dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), Refusal> {
     if !at.is_dir() {
         return Err(format!("the run has no store (dir={})", at.display()).into());
     }
-    let mut store = DirStore::open(at).map_err(|e| e.to_string())?;
-    let again = replay_loop(&plan, &log, &mut store).map_err(|e| e.to_string())?;
+    let store = DirStore::open(at).map_err(|e| e.to_string())?;
+    let again = replay_loop(&plan, &log, &store).map_err(|e| e.to_string())?;
     if again.log.head() != head {
         return Err(format!(
             "the run replays to another chain (recorded={head}, replayed={})",

@@ -31,7 +31,7 @@ use crate::ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, Too
 use crate::ir::harness_loop::{
     EntryKind, Exclusion, InputPoint, LibraryAnswer, LoopPlan, ModelReply, ModelRequest, TurnSource,
 };
-use crate::store::{DeliverableStore, ReplayStore};
+use crate::store::DeliverableStore;
 use om_ir::OmError;
 use std::path::Path;
 
@@ -351,6 +351,14 @@ impl CodePort for ThenCode<'_> {
         self.port().symbol(path, name)
     }
 
+    fn first_symbol(
+        &self,
+        path: &[u8],
+        name: &[u8],
+    ) -> Result<(Option<SymbolFact>, u32), CodeRefusal> {
+        self.port().first_symbol(path, name)
+    }
+
     fn seams(&self, targets: &[(Vec<u8>, Vec<u8>)]) -> Result<Vec<CodeSeam>, CodeRefusal> {
         self.port().seams(targets)
     }
@@ -427,7 +435,7 @@ where
     may_start_from(plan).map_err(unopened)?;
     let start = start_of_turn(log, turn).map_err(unopened)?;
     // The whole of it holds, so what is given back below is what happened.
-    replay_loop(plan, log, &mut ReplayStore::over(kept)).map_err(unopened)?;
+    replay_loop(plan, log, kept).map_err(unopened)?;
     let shared = &log.entries()[..start.entry];
     let was = recorded(plan, shared, kept).map_err(unopened)?;
     let (asked, live) = (

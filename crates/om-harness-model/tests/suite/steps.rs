@@ -323,11 +323,15 @@ fn the_files_at_the_end_are_kept_when_a_command_closed_the_folder() {
 #[test]
 fn a_workspace_with_a_code_graph_goes_on_from_a_turn() {
     let read = |id: &str| call(id, "file_read", json!({"path": "k/src/lib.rs"}));
+    // Read before the turn the second run starts from: that run has it from
+    // the record.
+    let asked = json!({"path": "k/src/lib.rs", "name": "first"});
+    let symbol = call("s1", "symbol_read", asked);
     let edit = "echo 'pub fn later() {}' >> k/src/lib.rs";
     let runs = Runs::new(
         "steps-graph",
         &[
-            vec![shell("c1", edit), read("r1"), "finish-call".into()],
+            vec![symbol, shell("c1", edit), read("r1"), "finish-call".into()],
             vec![read("r2"), "finish-call".into()],
         ],
     );
@@ -365,8 +369,10 @@ fn a_workspace_with_a_code_graph_goes_on_from_a_turn() {
     write(&work, "k/src/lib.rs", "pub fn first() {}\n");
     let (done, a) = go("a", &[]);
     ok(&done);
-    let (done, b) = go("b", &["--from", s(&a), "--from-turn", "2"]);
+    let (done, b) = go("b", &["--from", s(&a), "--from-turn", "3"]);
     ok(&done);
+    let opened = ok_stdout(&step(&b, &["1"]));
+    assert!(opened.contains("call 1: symbol_read"), "{opened}");
     let graph = |run: &Path| {
         let facts = text(&run.join("run.txt"));
         let line = facts.lines().find(|l| l.starts_with("code_graph:"));
@@ -374,7 +380,7 @@ fn a_workspace_with_a_code_graph_goes_on_from_a_turn() {
     };
     assert_eq!(graph(&a), graph(&b));
     let to = runs.at("b2");
-    let said = ok_stdout(&step(&b, &["2", "--out", s(&to)]));
+    let said = ok_stdout(&step(&b, &["3", "--out", s(&to)]));
     assert!(said.contains("call 1: file_read file_read"), "{said}");
     let shown = text(&to.join("call.1.shown.txt"));
     assert!(shown.contains("pub fn later()"), "{shown}");

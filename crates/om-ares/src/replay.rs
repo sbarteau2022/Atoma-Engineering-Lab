@@ -16,9 +16,8 @@
 //!
 //! The run's verdict is `fail` when a leg failed, else `not_run` when one was
 //! not run, else `pass`: a run is not said to have passed by what nobody
-//! looked at. Nothing is written: the store is read through
-//! [`ReplayStore`], which refuses bytes it does not hold. No model, tool or
-//! command runs; what they answered is read from the store.
+//! looked at. Nothing is written: both replays read the store, and refuse a
+//! run whose store lacks bytes they rebuild. No model, tool or command runs; what they answered is read from the store.
 //!
 //! Provenance: written in this repository (packet EDGE-5, 2026-12-25). No
 //! source file is carried.
@@ -29,7 +28,7 @@ use om_coord::{read_tap_chain, replay_coordinator, CoordLog};
 use om_harness::agent::LoopLog;
 use om_harness::ir::harness_loop::bus::{CoordKind, CoordinatorPolicy};
 use om_harness::ir::harness_loop::LoopPlan;
-use om_harness::{replay_loop, DeliverableStore, DirStore, ReplayStore};
+use om_harness::{replay_loop, DeliverableStore, DirStore};
 use om_ir::digest::Digest32;
 
 use crate::acts::{plain_folder, Added};
@@ -93,8 +92,7 @@ fn one_loop(run: &Path, head: Digest32) -> Result<(), String> {
     })?;
     let plan = LoopPlan::decode(&plan).map_err(|e| e.to_string())?;
     let store = store(&run.join("store"))?;
-    let again =
-        replay_loop(&plan, &log, &mut ReplayStore::over(&store)).map_err(|e| e.to_string())?;
+    let again = replay_loop(&plan, &log, &store).map_err(|e| e.to_string())?;
     if again.log.head() != head {
         return Err(at(
             "the machine made another log",

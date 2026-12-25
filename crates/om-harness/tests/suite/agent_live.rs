@@ -381,6 +381,7 @@ fn f_l1_reasoning_is_sent_back_verbatim_on_its_message_in_every_later_request() 
         .unwrap();
     assert_eq!(ModelReply::decode(&stored).unwrap().reasoning, None);
     replays(&mut rig, &pl, &run);
+    misses_every_file(&rig, &pl, &run);
 
     // The same replies under the plan of before: nothing of it is kept or
     // sent, and the chain is the chain of the replies without it.
@@ -541,6 +542,7 @@ fn f_l2_the_summary_request_keeps_the_tools_and_runs_no_call_of_its_reply() {
         Some((SummaryLabel::TimeSummary, b"partial".to_vec()))
     );
     replays(&mut rig, &pl, &run);
+    misses_every_file(&rig, &pl, &run);
 
     // The plan of before sends the summary request with no tools.
     let (_, mut model, mut clock) = cases().remove(0);
@@ -790,6 +792,7 @@ fn f_l7_a_repeated_call_gets_one_notice_of_fact_and_nothing_is_refused() {
         assert_eq!(last_tool_text(later), result);
     }
     replays(&mut rig, &pl, &run);
+    misses_every_file(&rig, &pl, &run);
 
     // The plan of before warns with the plan's text, and again at the sixth.
     let (_, mut model, mut clock) = cases().remove(1);

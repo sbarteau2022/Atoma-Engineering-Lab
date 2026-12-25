@@ -363,7 +363,7 @@ fn h_sl_5_a_run_under_slice_reads_only_its_slice() {
     );
     let head = hex_unchecked(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head);
     let dispositions: Vec<Disposition> = log
         .entries()

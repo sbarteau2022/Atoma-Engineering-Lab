@@ -198,7 +198,7 @@ fn forged(rig: &mut Rig, plan: &LoopPlan, log: &LoopLog, kinds: &[EntryKind]) ->
     if let Err(e) = facts(&log, plan, &rig.store) {
         said.push(e.to_string());
     }
-    if let Err(e) = replay_loop(plan, &log, &mut rig.store) {
+    if let Err(e) = replay_loop(plan, &log, &rig.store) {
         said.push(e.to_string());
     }
     said

@@ -32,9 +32,8 @@
 //! a `Close` is a run that was cut off; it is a log, not a refusal, and
 //! [`LoopLog::closed`] says it has no outcome.
 //!
-//! What this detects and what it does not is what `receipt.rs` says of the
-//! plan chain: an edit, a truncation or a reordering relative to a head the
-//! caller holds, and nothing more.
+//! What this detects: an edit, a truncation or a reordering relative to a
+//! head the caller holds, and nothing more. There is no secret key.
 
 use crate::digest::{frame_bytes, sha256};
 use crate::ir::harness_loop::{
@@ -42,7 +41,7 @@ use crate::ir::harness_loop::{
 };
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use std::fs::{self, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 
@@ -543,8 +542,11 @@ impl LoopLog {
     }
 
     /// Reads a log file and verifies it with [`LoopLog::decode_verified`].
+    /// Anything but a regular file is refused unread, and so is a file longer
+    /// than the largest output an executor may keep
+    /// ([`crate::MAX_OUTPUT_LIMIT`]).
     pub fn read_verified(path: &Path, expected_head: Digest32) -> Result<LoopLog, OmError> {
-        let bytes = fs::read(path).map_err(|e| {
+        let bytes = crate::files::read(path).map_err(|e| {
             refuse(
                 "cannot read the log file",
                 format!("path={}, error=\"{e}\"", path.display()),

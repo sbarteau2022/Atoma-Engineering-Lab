@@ -239,6 +239,7 @@ fn h_args_a_mixed_reply_keeps_every_call_native_and_paired() {
     assert_eq!(d[3], Disposition::Refused(CallRefusal::UnknownTool));
     assert_eq!(run.tool_calls, 2);
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 /// Arguments that are not UTF-8, that are long, or that imitate the
@@ -435,11 +436,11 @@ fn h_args_an_old_plan_keeps_the_raw_arguments_and_records_are_bound_to_their_pla
     replays(&mut rig, &old_plan, &old);
 
     let held_plan = plan(stable_parts());
-    let e = replay_loop(&held_plan, &old.log, &mut rig.store).unwrap_err();
+    let e = replay_loop(&held_plan, &old.log, &rig.store).unwrap_err();
     assert!(e.to_string().contains("the log is of another plan"), "{e}");
     let mut model = HandBuilt::replies(script());
     let new = rig.run(&held_plan, &mut model, &mut Clock::ticking(10));
-    let e = replay_loop(&old_plan, &new.log, &mut rig.store).unwrap_err();
+    let e = replay_loop(&old_plan, &new.log, &rig.store).unwrap_err();
     assert!(e.to_string().contains("the log is of another plan"), "{e}");
     same_decisions(&new, &old);
 }
