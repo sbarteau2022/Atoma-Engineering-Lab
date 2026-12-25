@@ -1877,11 +1877,31 @@ These are observations about the literature. They are inputs to the novelty deci
 9. Model shape has moved under the kernels. In current small hybrids the paged full-attention kernel serves a sixth to a quarter of the layers (32, 36). Windowed and recurrent layers are the common case.
 10. Headline numbers need their baselines read. Three sources here quote a large factor against a weak baseline or a theoretical estimate (09, 29, 32), and several contain internal inconsistencies, noted in their `conflicts` lines.
 
+```text
+id            LIT-A-ATTN-47
+aspect        A-ATTN, D-ARCH
+title         PolySketchFormer: Fast Transformers via Sketching Polynomial Kernels
+authors       Praneeth Kacham, Vahab Mirrokni, Peilin Zhong
+venue         ICML 2024, PMLR 235:22748-22770; arXiv 2310.01655v3
+date          2023-10-02 first posted; v3 of 2024-03-17
+links         https://arxiv.org/abs/2310.01655 ; https://proceedings.mlr.press/v235/kacham24a.html ; https://github.com/google-research/google-research/tree/master/polysketchformer
+evidence      peer-reviewed paper with public code
+claims        Softmax is replaced by a normalised polynomial of the query-key inner product, of even degree p, over the whole head. On GPT-2-small style models trained on PG-19 and Wiki-40B at contexts up to 32k, polynomial attention of degree 4 or more is reported comparable in quality to softmax. Linear time comes from sketches of the polynomial kernel with approximation guarantees, and a block-based method applies the causal mask without forming the attention matrix. Reported training speed against FlashAttention at 32k context: 2x (proceedings abstract).
+value_to_us   Nearest neighbour of §3.7.11. Its kernel keeps the cross-terms between dimensions (a power of the summed inner product), which is what our sum over phase pairs lacks (B3). It reaches linear time by a randomised sketch, so it is approximate; the block-product kernel keeps exact features, a non-negative score and a fixed-point state, and pays (2n+1)^b for it. It also says the quality question was answered for a trained model with a whole-head polynomial, not with a per-pair sum.
+disposition   cite as EXTERNAL evidence that a polynomial score over the whole head can carry a language model; do not re-measure. Not adopted: the sketch (randomised, no pointwise non-negativity shown here). To read before PR-BLOCK-1 is frozen: its section on non-negative sketches and its degree ablation table.
+repro         code public; not reproduced by us
+conflicts     the Google Research page states 2.5 to 4x where the proceedings abstract states 2x for the same comparison
+read_by       Claude cloud session for Stewart, 2026-12-23. Read: the arXiv abstract page (v3), the PMLR page and search-engine excerpts of sections 1 and 2.1. The body and its tables were not read in full.
+```
+
+(This entry was LIT-A-ATTN-38 on its branch until 2026-12-25, when main gave that id to another paper. The reviews of packet BLOCK-1 cite the old one.)
+
 ### A-ATTN.5 Gaps, and sources found but not read
 
 - Not read, fetch failed: "Thin Keys, Full Values: Reducing KV Cache via Low-Dimensional Attention Selection" (arXiv 2603.04427).
 - Not read, cited by a source above: the vLLM unified Triton attention kernel paper (arXiv 2511.11581) that vllm-metal ports; "SPIN: Shadow Predictive Indexer for Sparse Attention" (arXiv 2610.09025; only its blog was read); the DeepSeek-V4 technical report; the hybrid KV cache manager paper cited by vLLM (arXiv 2503.18292).
 - Found by search, not read: "Vegas: Self-Speculative Decoding with Verification-Guided Sparse Attention" (arXiv 2602.07223) and "Accelerate Speculative Decoding with Sparse Computation in Verification" (arXiv 2512.21911), both for A-SPEC; "Adaptive Memory Decay for Log-Linear Attention" (arXiv 2605.06946); "Bilateral Log-Linear Attention" (arXiv 2611.18974); "KV Cache Optimization Strategies for Scalable and Efficient LLM Inference" (Yichun Xu, Navjot K. Khaira, Tejinder Singh; arXiv 2603.20397v1), a survey read only for its taxonomy.
+- Found by search 2026-12-23, not read, for §3.7.11: "Attention Mechanisms Through the Lens of Numerical Methods: Approximation Methods and Alternative Formulations" (arXiv 2604.01757), a survey whose section 5.1.2 restates 37; random-feature attention (Performer) and tensor sketches of product kernels were not audited for packet BLOCK-1.
 - No source found: a published prefill attention kernel for Apple GPUs with measurements against MLX's (only an unreviewed package, 37); any paper that requires bitwise equality between a paged kernel and a reference, as the engine's S1 gate does (the closest are 21 at full coverage, within one bf16 ulp, and 05, within FP16 tolerance); Mamba2 decode kernels on Metal; multi-sequence varlen decode that is bitwise equal to per-sequence results.
 - Full-text reading still owed before any decision rests on them: 08 (kernel and calibration details), 13 (appendix with hardware and limits), 33 (appendix), and every block whose `date` is marked unknown.
 
