@@ -1878,7 +1878,7 @@ These are observations about the literature. They are inputs to the novelty deci
 10. Headline numbers need their baselines read. Three sources here quote a large factor against a weak baseline or a theoretical estimate (09, 29, 32), and several contain internal inconsistencies, noted in their `conflicts` lines.
 
 ```text
-id            LIT-A-ATTN-38
+id            LIT-A-ATTN-47
 aspect        A-ATTN, D-ARCH
 title         PolySketchFormer: Fast Transformers via Sketching Polynomial Kernels
 authors       Praneeth Kacham, Vahab Mirrokni, Peilin Zhong
@@ -1893,6 +1893,8 @@ repro         code public; not reproduced by us
 conflicts     the Google Research page states 2.5 to 4x where the proceedings abstract states 2x for the same comparison
 read_by       Claude cloud session for Stewart, 2026-12-23. Read: the arXiv abstract page (v3), the PMLR page and search-engine excerpts of sections 1 and 2.1. The body and its tables were not read in full.
 ```
+
+(This entry was LIT-A-ATTN-38 on its branch until 2026-12-25, when main gave that id to another paper. The reviews of packet BLOCK-1 cite the old one.)
 
 ### A-ATTN.5 Gaps, and sources found but not read
 
