@@ -811,7 +811,7 @@ mod kernels {
 
     /// Plain data for the log's rules: which variant is bound where claims
     /// nothing about a machine.
-    fn binding() -> KernelBinding {
+    pub(super) fn binding() -> KernelBinding {
         KernelBinding::new(vec![(
             band(1, 3),
             vec![
@@ -1007,5 +1007,11 @@ fn a_log_that_gives_its_frames_away_writes_the_same_file() {
     assert_eq!((l.entry_count(), l.head()), (6, whole.head()));
     let e = refused(l.encode());
     assert!(e.contains("not whole") && e.contains("taken=6"), "{e}");
+    // It began, though it holds nothing.
+    let e = refused(l.bind_kernels(kernels::binding()));
+    assert!(
+        e.contains("after the log began") && e.contains("entries=6"),
+        "{e}"
+    );
     assert!(whole.whole().is_ok());
 }

@@ -258,6 +258,13 @@ class Scope(Scratch):
         self.assertEqual((json.loads(out["touched"]), crates, out["full"]), (["om-core"], ["om-bench", "om-core", "om-server"], "false"))
         self.assertEqual(self.scope("bindings/Plan.ts", "bindings/Unread.ts")[1]["full"], "true")
 
+    def test_a_pages_source_touches_the_crate_that_works_the_page(self):
+        self.put("crates/om-core/src/lib.rs", 'const T: &str = "../../apps/ares/";\n')
+        self.commit()
+        crates, out = self.scope("apps/ares/src/run.ts")
+        self.assertEqual((json.loads(out["touched"]), crates, out["full"]), (["om-core"], ["om-bench", "om-core", "om-server"], "false"))
+        self.assertEqual(self.scope("apps/other/main.ts")[1]["full"], "true")
+
     LOCK = """version = 4
 
 [[package]]

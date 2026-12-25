@@ -3518,12 +3518,18 @@ dependencies = [
 name = "om-ares"
 version = "0.1.0"
 dependencies = [
+ "hyper",
+ "hyper-util",
  "om-coord",
+ "om-edge",
+ "om-gate",
  "om-harness",
  "om-ir",
+ "om-jail",
  "om-json",
  "om-private",
  "sha2 0.10.9",
+ "tokio",
  "ts-rs",
 ]
 
@@ -3622,10 +3628,21 @@ dependencies = [
  "om-ir",
  "om-regulator",
  "om-sched",
+ "om-times",
  "om-torus",
  "rusqlite",
  "rustix 1.1.6",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "om-edge"
+version = "0.1.0"
+dependencies = [
+ "hyper",
+ "hyper-util",
+ "om-gate",
+ "tokio",
 ]
 
 [[package]]
@@ -3723,9 +3740,11 @@ dependencies = [
  "om-prereg",
  "om-private",
  "om-regulator",
+ "om-report",
  "om-seal",
  "om-server",
  "om-telemetry",
+ "om-times",
  "om-torus",
  "om-transduce",
  "serde_json",
@@ -3843,6 +3862,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-report"
+version = "0.1.0"
+dependencies = [
+ "om-ares",
+ "om-coord",
+ "om-harness",
+ "om-harness-model",
+ "om-ir",
+ "om-json",
+ "om-private",
+ "om-seal",
+ "om-telemetry",
+ "om-times",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-reuse"
 version = "0.1.0"
 dependencies = [
@@ -3877,6 +3913,7 @@ dependencies = [
  "om-ir",
  "om-sched",
  "om-server",
+ "om-times",
  "sha2 0.10.9",
 ]
 
@@ -3891,6 +3928,7 @@ dependencies = [
  "om-core",
  "om-discover",
  "om-drive",
+ "om-edge",
  "om-engine-ir",
  "om-engine-sys",
  "om-fixed",
@@ -3917,6 +3955,15 @@ dependencies = [
  "om-harness",
  "om-ir",
  "rusqlite",
+]
+
+[[package]]
+name = "om-times"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "om-private",
+ "sha2 0.10.9",
 ]
 
 [[package]]

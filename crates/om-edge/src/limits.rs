@@ -3,7 +3,8 @@
 //!
 //! Provenance: written in this repository (2026-12-24, packet XPORT-1, card
 //! `evidence/review/xport-r22.txt` on the branch of packet XPORT-0). No code
-//! from other repositories.
+//! from other repositories. Moved here from `om-server` on 2026-12-25 (packet
+//! EDGE-2), where the text below says "this server".
 //!
 //! Before this record the edge stated three of its HTTP/2 limits and left the
 //! rest to the defaults of `hyper` and `h2`. A default is a limit nobody here
@@ -130,7 +131,7 @@ limits! {
 }
 
 /// Bytes one permit of the body budget stands for.
-pub(crate) const BODY_UNIT: u64 = 4096;
+pub const BODY_UNIT: u64 = 4096;
 
 /// Why a record is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,7 +259,7 @@ impl EdgeLimits {
     }
 
     /// Sets every option of both protocol builders that bounds a resource.
-    pub(crate) fn apply(&self, builder: &mut Builder<TokioExecutor>) {
+    pub fn apply(&self, builder: &mut Builder<TokioExecutor>) {
         builder
             .http1()
             .timer(TokioTimer::new())
@@ -281,11 +282,9 @@ impl EdgeLimits {
             .keep_alive_timeout(self.h2_keep_alive_timeout);
     }
 
-    /// The record as `GET /v1/engine` shows it.
-    pub(crate) fn json(&self) -> impl Iterator<Item = (String, serde_json::Value)> + '_ {
-        LimitField::ALL
-            .iter()
-            .map(|&f| (f.name().to_string(), self.get(f).into()))
+    /// Every field by the name it is reported under, with its number.
+    pub fn shown(&self) -> impl Iterator<Item = (&'static str, u64)> + '_ {
+        LimitField::ALL.iter().map(|&f| (f.name(), self.get(f)))
     }
 }
 

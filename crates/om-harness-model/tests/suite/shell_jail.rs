@@ -305,23 +305,50 @@ fn a_shell_write_grant_reaches_its_path_and_no_other() {
     );
     let peer = Peer::start(&[&script, "finish-call"]);
     let out = dir.path().join("run");
-    ok(&record(
-        &peer,
-        &out,
-        &task_file(&dir),
-        &[
-            "--context-window",
-            "8192",
-            "--tokens-unlimited",
-            "--shell-write",
-            shared.to_str().unwrap(),
-        ],
-    ));
+    let shared_name = shared.to_str().unwrap();
+    let flags = ["--context-window", "8192", "--tokens-unlimited"];
+    let granted = [&flags[..], &["--shell-write", shared_name]].concat();
+    let run = record(&peer, &out, &task_file(&dir), &granted);
+    ok(&run);
     assert_eq!(
         std::fs::read_to_string(shared.join("granted")).unwrap(),
         "g\n"
     );
     assert!(!out.join("escaped").exists());
+
+    // The person is told at the start, and the record says, whether this
+    // system's jail keeps what git, an editor and an agent obey in there.
+    let line = |said: &str| -> Vec<String> {
+        let lines = said.lines().filter(|l| l.contains("control-files: "));
+        lines
+            .map(|l| l.trim_start_matches("om-loop: ").to_string())
+            .collect()
+    };
+    let written = line(&std::fs::read_to_string(out.join("run.txt")).unwrap());
+    let [says] = &written[..] else {
+        panic!("{written:?}")
+    };
+    let kept = if cfg!(target_os = "macos") {
+        "kept"
+    } else {
+        "open"
+    };
+    assert!(
+        says.starts_with(&format!("control-files: {kept} (")),
+        "{says}"
+    );
+    for name in om_harness::jail::CONTROL_NAMES {
+        assert!(says.contains(name), "{name}: {says}");
+    }
+    assert_eq!(line(&String::from_utf8_lossy(&run.stderr)), written);
+    // Where such a folder is only read there is nothing to say.
+    let alone = dir.path().join("alone");
+    let peer = Peer::start(&["finish-call"]);
+    let read = [&flags[..], &["--shell-read", shared_name]].concat();
+    let run = record(&peer, &alone, &task_file(&dir), &read);
+    ok(&run);
+    let text = std::fs::read_to_string(alone.join("run.txt")).unwrap();
+    assert!(!(text + &String::from_utf8_lossy(&run.stderr)).contains("control-files"));
 }
 
 #[test]

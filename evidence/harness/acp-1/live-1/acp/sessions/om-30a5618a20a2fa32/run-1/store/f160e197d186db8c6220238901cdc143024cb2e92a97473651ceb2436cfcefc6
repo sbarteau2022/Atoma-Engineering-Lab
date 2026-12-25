@@ -1,0 +1,8 @@
+--- numbers.txt ---
+1
+2
+4
+5
+--- run ---
+FAIL: expected 2.33, got 3.00
+exit=1

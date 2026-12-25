@@ -430,6 +430,8 @@ mod tests {
         // recorded twice.
         let _ = st.answer(&[seen(next, 10), seen(next, 11)]).unwrap();
         assert_eq!(st.controller.ledger().len(), 2);
+        // Packet MEM-5: counted, and none kept.
+        assert!(st.controller.ledger().receipts().is_empty());
     }
 
     /// A refusal of the controller is not swallowed: the width point answers

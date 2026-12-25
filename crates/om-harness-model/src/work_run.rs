@@ -182,7 +182,12 @@ fn identity(on: &WorkConfig) -> Result<Digest32, String> {
     }
     put(if on.kit { b"kit" } else { b"no kit" });
     put(if on.recall { b"recall" } else { b"rerun" });
-    let jail = on.jail.jail(Vec::new(), Vec::new())?;
+    // What a `change` may write in: with a kit, a draft of it as well.
+    let mut write = on.write.clone();
+    if on.kit {
+        write.push(on.out.join("kit"));
+    }
+    let jail = on.jail.jail(Vec::new(), write)?;
     for n in [jail.handled(), MAX_COPY, MAX_OUTPUT, MAX_REPORT as u64] {
         put(&n.to_le_bytes());
     }

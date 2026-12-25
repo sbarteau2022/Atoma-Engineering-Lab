@@ -533,3 +533,47 @@ fn a_full_disk_stops_a_run_without_a_budget_and_not_one_with() {
     );
     assert_eq!(run(true), (6000, None));
 }
+
+/// Packet MEM-2 with MEM-5: a journaled run that spills all the time holds no
+/// more memory at its end than after a tenth of it, its folder being bounded.
+/// `cargo test --release -p om-drive --test restore_points -- --ignored
+/// --nocapture a_run_that_spills`.
+#[test]
+#[ignore = "a measurement, about a minute"]
+fn a_run_that_spills_holds_its_memory() {
+    let resident = || {
+        let pages = std::fs::read_to_string("/proc/self/statm").unwrap();
+        pages.split(' ').nth(1).unwrap().parse::<f64>().unwrap() * 4096.0 / 1e6
+    };
+    let f = Fixture::new(true);
+    let dir = Dir::new("restore-memory");
+    let cfg = pressure_cfg(&f, 1, true, Pressure::Pages);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    d.attach_journal(&dir.file("run"), 1).unwrap();
+    d.attach_restore_points(&dir.file("points")).unwrap();
+    d.set_disk_room(Box::new(|_| Ok(1 << 20)));
+    let (mut first, mut id) = (0.0, 0u64);
+    for mark in [4_000, 10_000, 20_000, 40_000] {
+        while d.stats().steps < mark {
+            id += 1;
+            let p: Vec<u32> = (0..17u64)
+                .map(|i| 1 + ((id * 31 + i * i * (id % 13 + 1) + id / 7) % 200) as u32)
+                .collect();
+            d.submit(request(id, p, 6)).unwrap();
+            d.run_until_idle().unwrap();
+            d.take_ended();
+            d.take_produced();
+        }
+        let now = resident();
+        if first == 0.0 {
+            first = now;
+        }
+        let store = d.restore_stats().unwrap();
+        println!(
+            "{mark} steps, {id} requests: resident {now:.2} MB, {:+.2}% on the first mark, folder at most {} bytes, {} files dropped",
+            (now / first - 1.0) * 100.0,
+            store.peak_bytes,
+            store.dropped
+        );
+    }
+}

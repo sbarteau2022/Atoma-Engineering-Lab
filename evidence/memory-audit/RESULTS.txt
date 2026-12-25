@@ -58,29 +58,48 @@ P3  HOLDS.  The six tests of tests/restore_points.rs pass unchanged; two unit te
             was shortened.
 
 PACKET MEM-5 (PREREG-MEM-5.txt; tests/record_growth.rs record_leaves_memory; reference engine, a checkpoint every step,
-the journal in a memory file system; before is main 843b105b with the same test)
+the journal on this machine's disk; before is main 843b105b with the same test)
                                                      before                after
   held after  10,032 steps                         84.71 MB              9.02 MB
   held after 100,023 steps (3,031 requests)       757.70 MB              9.03 MB
   growth from the first to the last             +794.5 %               +0.14 %
   acting regulator, draft lane, width control,
-  4 at a time, 10,032 to 100,056 steps               -                +0.27 %
+  4 queued, 10,032 to 100,056 steps                  -                +0.63 %  (3,785 preemptions; after the review)
+  contention: 20 pages, up to 4 running, 7 sent
+  at a time, 10,010 to 100,030 steps                 -                +1.08 %  (5,716 preemptions, 8,574 refused;
+                                                                               9.22 MB; after the review)
   close: added to the peak, time             +504.18 MB, 1.27 s     +0.18 MB, 0.87 s     (record 304.3 MB)
   a step, CPU time, 20 pairs of 4,000 steps    543.0 us median       525.9 us median      paired median -1.75 %
-R1  HOLDS.  0.14 % and 0.27 % against the 5 % line.
+R1  HOLDS after a correction.  0.14 %, 0.63 % and 1.08 % against the 5 % line. As first built it did NOT hold under contention:
+            the review measured up to +11.9 % (finding 1 below), a shape this packet's own test did not have.
 R2  HOLDS.  verify_run accepts the closed runs, and the frames given away piece by piece are the file of a log that kept them, byte
             for byte, in each of the log types tested alone (input, decision, core, regulator).
 R3  HOLDS.  0.18 MB against 8 MB; 0.69 times the time.
-R4  HOLDS.  Two stores. The closed request ids in CoreLog, by reading: now ranges, so ids that count up are one range whatever
-            their number. The width controller's receipts, by the measurement: +67.8 % from 4,092 to 40,128 steps under the
+R4  HOLDS.  Two stores. The closed request ids in CoreLog, by reading: now ranges of whole groups of 64 ids, and one word for
+            a group with a gap. Growth is small, not zero: refused ids leave gaps, 16 bytes and a map entry for 64 ids. The width controller's receipts, by the measurement: +67.8 % from 4,092 to 40,128 steps under the
             acting regulator with everything else done; dropped now after each step, since a replay writes them again.
 R5  HOLDS, as far as this machine shows: the quartiles of the pairs are -5.4 % and +4.3 %, so a cost under 2 % is not excluded by one
             pair, only by the median of 20.
 Not covered: a run without a journal keeps its record in memory until it closes, as before. om-server always has a journal when it
 has a run directory. A disk that cannot keep up holds the driver at the writer's queue (4 checkpoints); it does not grow.
 The measurement is of the driver, not of the HTTP edge in front of it.
+With restore points on (--restore-points) memory still grows: +90 % from 4,008 to 40,008 steps (13.93 to 26.47 MB, the
+review's measurement), from the store's own list of its files. Closed by packet MEM-2, below.
 Found beside it: a test of tests/journal.rs copied the open journal while the writer was still appending (red on main,
 run 51827914564, 1,342 bytes of a record half written). It now waits for the writer.
+What the independent review of MEM-5 found (not to be certified as first written; no wrong or lost record found):
+ 1  The ranges of closed ids split at every gap, and a refused request is a gap: +11.9 %, +10.8 % and +3.9 % in three shapes
+    under preemption and refusal. Fixed (above), and the test has the shape now (TIGHT=1).
+ 2  Only a step started a checkpoint, so refused requests and cancels on a driver with nothing to run stayed in memory.
+    Fixed: a checkpoint is also taken when about 1 MB has gathered; a test refuses seven prompts of 40,000 ids.
+ 3  "4 at a time" ran one: a request needs 40 of the 48 pages. Corrected in the text; TIGHT=1 runs up to four.
+ 4  The journal was said to be in a memory file system and was on the disk. Corrected.
+ 5  The forward log gave a partial file without a word once entries had left. It refuses now, like the other four.
+ 6  Of 34 faults planted by hand 12 went unnoticed. Five now fail a test: a partial file of the input, decision or regulator
+    log, a kernel binding after the entries left, and width receipts kept. Not covered by a test: a closed log not synced
+    before the journal goes, the writer's counts moved on before a write that fails, and four checks inside the
+    close that repeat what the digests already hold.
+Older than this packet and left: a torn manifest.bin makes both verifiers refuse the run; on a full disk fault.txt is empty.
 
 PACKET MEM-2 (PREREG-MEM-2.txt; mem2-b3.txt; reference engine and the scheduler alone, made workloads from fixed seeds)
 B1  HOLDS.  Tokens equal without a budget, with room for all and with the budget cut in the middle of a run, at pipeline depth 1 and
@@ -96,6 +115,9 @@ B4  HOLDS.  The random test found a fault in the first version (the file of a pa
 B5  HOLDS.  A 2 MB file system, tests/restore_points.rs a_full_disk_stops_a_run_without_a_budget_and_not_one_with: without a
             measured budget the run stops after 51 requests ("database or disk is full"); with it all 6,000 are
             served, 55,728 files dropped, 358,400 bytes at the most.
+Memory (tests/restore_points.rs a_run_that_spills_holds_its_memory; a folder of at most 1 MB, a journal, release build): 12.31 MB after
+            4,000 steps, 12.52 MB after 40,000 (+1.70 %), 36,200 files dropped. MEM-5's review had measured +90 % over the same
+            steps without a budget, on its own workload. The scheduler keeps an entry for each file, so memory follows the budget.
 Two faults older than this packet, found by it and fixed:
  1  A request running alone was ended for want of pages while 18 idle pages stood there: each idle block had a cached child, so none was
     a leaf. Now, as a last resort, such blocks go too, deepest first. Only runs that ended a request before change.

@@ -121,7 +121,10 @@ fn a_journaled_run_that_closes_verifies_and_its_last_checkpoint_is_its_manifest(
             n.sort();
             n
         };
-        assert_eq!(names(&run), names(&plain));
+        let mut with_times = names(&plain);
+        with_times.push(om_times::FILE_TIMES.into());
+        with_times.sort();
+        assert_eq!(names(&run), with_times);
         // A closed run is verified with its digest, not as unclosed.
         let e = verify_unclosed(&run, &f.spec, None).unwrap_err();
         assert!(e.to_string().contains("the run closed"), "{e}");
@@ -564,6 +567,41 @@ fn a_process_killed_mid_run_leaves_a_record_that_verifies_up_to_its_last_checkpo
     );
 }
 
+/// Packet MEM-5, from its independent review: refused submits and cancels are
+/// entries of the record too, and no step need follow them. They leave memory
+/// for the journal by their size, and the run closes and verifies.
+#[test]
+fn refused_requests_leave_memory_though_no_step_runs() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-idle");
+    let run = dir.file("run");
+    let mut d = journaled(&f, 1, &run, 0);
+    let file = run.join(FILE_CHECKPOINTS);
+    let opened = fs::metadata(&file).unwrap().len();
+    // Longer than the pool: 40,000 ids, 160 KB an entry.
+    for id in 1..=7 {
+        let e = d.submit(request(id, vec![1; 40_000], 4)).unwrap_err();
+        assert!(matches!(e, om_drive::DriveError::Refused(_)), "{e}");
+    }
+    // No step ran, so the core log is whole; asking waits for the writer.
+    let settle = |d: &Driver| assert!(d.core_log().is_ok());
+    let read = || read_checkpoints(&run).unwrap().starts.len();
+    settle(&d);
+    assert_eq!(read(), 2, "one at the start, one for the first megabyte");
+    assert!(fs::metadata(&file).unwrap().len() > opened + (1 << 20));
+    assert!(d.input_log().is_err(), "the entries left");
+    for _ in 0..2 * (1 << 20) / 512 {
+        d.cancel(99).unwrap_err();
+    }
+    settle(&d);
+    assert_eq!(read(), 4);
+    d.submit(request(8, prompt(3, 9), 4)).unwrap();
+    d.run_until_idle().unwrap();
+    d.shutdown(ShutdownMode::Drain).unwrap();
+    let rec = d.finish(&run).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
+}
+
 /// Packet MEM-5. After a checkpoint the logs hold nothing of what it took, so
 /// asking the driver for one is refused by name, not answered with a part.
 #[test]
@@ -659,4 +697,90 @@ fn put(path: &Path, at: usize, byte: u8) {
     let mut f = fs::OpenOptions::new().write(true).open(path).unwrap();
     f.seek(SeekFrom::Start(at as u64)).unwrap();
     f.write_all(&[byte]).unwrap();
+}
+
+/// Packet TAP. The times log has every admission, every step and every end of
+/// the run it stands beside, once, and the run verifies without it.
+#[test]
+fn a_journaled_run_is_timed_beside_its_record() {
+    use om_times::{Side, What};
+    use std::collections::BTreeMap;
+    for depth in [1, 2] {
+        let f = Fixture::new(false);
+        let dir = Dir::new("tap-run");
+        let run = dir.file("run");
+        let mut d = journaled(&f, depth, &run, 8);
+        let mut plans = Vec::new();
+        while !d.core().is_idle() {
+            plans.extend(d.step().unwrap().plan_id);
+        }
+        d.shutdown(ShutdownMode::Drain).unwrap();
+        let mut produced: BTreeMap<u64, u32> = BTreeMap::new();
+        for (r, _) in d.take_produced() {
+            *produced.entry(r).or_default() += 1;
+        }
+        let rec = d.finish(&run).unwrap();
+
+        let t = om_times::read(&run).unwrap().unwrap();
+        assert!(t.closed && t.torn == 0);
+        assert_eq!((t.side, t.beside), (Side::Server, f.identity.digest()));
+        let (mut admitted, mut ended, mut steps) = (Vec::new(), Vec::new(), Vec::new());
+        let mut got: BTreeMap<u64, u32> = BTreeMap::new();
+        let mut first: BTreeMap<u64, u64> = BTreeMap::new();
+        for frame in &t.frames {
+            match &frame.what {
+                What::Admitted { ticket } => {
+                    first.insert(*ticket, frame.at);
+                    admitted.push(*ticket);
+                }
+                What::Step {
+                    plan,
+                    status,
+                    engine,
+                    tokens,
+                } => {
+                    steps.push(*plan);
+                    let e = engine.unwrap();
+                    assert_eq!(*status, 0);
+                    assert!(e.submit <= e.start && e.start <= e.exec_end && e.exec_end <= e.done);
+                    for (ticket, n) in tokens {
+                        assert!(frame.at >= first[ticket] && !ended.contains(ticket));
+                        *got.entry(*ticket).or_default() += n;
+                    }
+                }
+                What::Ended { ticket } => ended.push(*ticket),
+                What::Closed => {}
+                What::Call(_) => panic!("a server writes no call"),
+            }
+        }
+        assert!(steps.len() > 8);
+        assert_eq!(steps, plans);
+        assert_eq!(got, produced);
+        assert_eq!(admitted.len(), 8);
+        ended.sort_unstable();
+        admitted.sort_unstable();
+        assert_eq!(ended, admitted);
+
+        fs::remove_file(run.join(om_times::FILE_TIMES)).unwrap();
+        verify_run(&run, rec.digest, &f.spec, None).unwrap();
+    }
+}
+
+/// Packet TAP. A run that can no longer be timed stops at its next step and
+/// says why; its record up to there still verifies.
+#[test]
+fn a_run_that_cannot_be_timed_stops_by_name() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("tap-broken");
+    let run = dir.file("run");
+    let mut d = journaled(&f, 1, &run, 3);
+    d.step().unwrap();
+    d.break_times().unwrap();
+    let e = d.step().unwrap_err().to_string();
+    assert!(e.contains("times: the log is closed"), "{e}");
+    assert_eq!(e.matches("times:").count(), 1, "{e}");
+    assert!(d.step().is_err());
+    assert_eq!(d.take_ended().len(), 3);
+    let u = verify_unclosed(&run, &f.spec, None).unwrap();
+    assert!(u.fault.unwrap().contains("times: the log is closed"));
 }

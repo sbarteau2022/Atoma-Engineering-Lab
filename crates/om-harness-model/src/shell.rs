@@ -26,15 +26,17 @@
 //! machine where the jail cannot be made is refused at start.
 //!
 //! `--shell-read PATH` and `--shell-write PATH` (each repeatable, absolute)
-//! grant more, e.g. a toolchain. `--offline-shell` closes the network too.
-//! `--shell-gpu` adds this machine's NVIDIA GPUs, by name ([`JailChoice`]);
-//! without it a command cannot start CUDA. `--unjailed-shell` runs with no
-//! jail, with a system message and description that name none; it is refused
-//! beside the options that shape a jail, and all of them are refused beside
-//! `--no-builtin-tools`. The jail covers these commands and no other part
-//! of a run: the gate's command and the MCP server have none, and the
-//! model's requests go to its endpoint. The start line and `run.txt` name
-//! the option.
+//! grant more, e.g. a toolchain. What a granted folder holds that other
+//! programs run or obey, a project's `.git` first, a Mac's jail keeps
+//! read-only and Landlock cannot ([`control_line`]). `--offline-shell`
+//! closes the network too. `--shell-gpu` adds this machine's NVIDIA GPUs,
+//! by name ([`JailChoice`]); without it a command cannot start CUDA.
+//! `--unjailed-shell` runs with no jail, with a system message and
+//! description that name none; it is refused beside the options that shape
+//! a jail, and all of them are refused beside `--no-builtin-tools`. The
+//! jail covers these commands and no other part of a run: the gate's
+//! command and the MCP server have none, and the model's requests go to its
+//! endpoint. The start line and `run.txt` name the option.
 //!
 //! The internet is open unless the option is given. It was first built the
 //! other way round, closed unless an option opened it; the owner decided on
@@ -61,7 +63,7 @@
 //! file is carried.
 
 use om_harness::ir::harness_loop::ProcessTool;
-use om_harness::jail::Network;
+use om_harness::jail::{Network, CONTROL_NAMES, KEEPS_CONTROL_FILES};
 use om_harness::Jail;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
@@ -108,10 +110,15 @@ pub struct JailChoice {
 
 impl JailChoice {
     /// The jail of this choice, which grants `read` and `write` beyond the
-    /// workspace. Refuses, naming the option to give, a machine that cannot
-    /// hold it.
+    /// workspace. On a system whose jail can, the control files of what
+    /// `write` names are kept ([`control_line`]). Refuses, naming the option
+    /// to give, a machine that cannot hold it.
     pub fn jail(self, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Result<Jail, String> {
-        let jail = Jail::new(read, write, self.network)?;
+        let keep = KEEPS_CONTROL_FILES && !write.is_empty();
+        let mut jail = Jail::new(read, write, self.network)?;
+        if keep {
+            jail = jail.keep_control_files(false)?;
+        }
         match self.gpu {
             true => jail.with_gpu(),
             false => Ok(jail),
@@ -161,6 +168,45 @@ impl JailChoice {
                 format!("{shown} closes={}{gpu}", jail.closes().join(","))
             }
         }
+    }
+}
+
+/// The line for the start and for `run.txt` of a run whose commands may
+/// write in folders the run did not make: whether the jail keeps the files
+/// there that other programs run or obey ([`CONTROL_NAMES`]). Empty without
+/// such a folder.
+pub fn control_line(write: &[PathBuf]) -> String {
+    let names = CONTROL_NAMES.join(", ");
+    match (write.is_empty(), KEEPS_CONTROL_FILES) {
+        (true, _) => String::new(),
+        (false, true) => format!(
+            "control-files: kept (in what --shell-write names a command reads {names} and changes none, unless the option names it itself)\n"
+        ),
+        (false, false) => format!(
+            "control-files: open (this system's jail cannot hold back {names} in what --shell-write names; look at them before git, an editor or an agent outside the jail does)\n"
+        ),
+    }
+}
+
+/// The line for `run.txt` of a run with `--work-dir` (packet ACP-1):
+/// whether the jail keeps the control files of that folder ([`CONTROL_NAMES`])
+/// from the run's commands. Where it cannot, `om-loop acp` names a change to
+/// them after each prompt. `jailed` is false when the commands have no jail
+/// (`--unjailed-shell`): then nothing is kept, whatever the system can do.
+pub fn work_control_line(jailed: bool) -> String {
+    let names = CONTROL_NAMES.join(", ");
+    if !jailed {
+        return format!(
+            "work-control-files: none (no jail: the commands can change {names} in --work-dir like any file)\n"
+        );
+    }
+    match KEEPS_CONTROL_FILES {
+        true => format!(
+            "work-control-files: kept (in --work-dir a command reads {names} and changes none)\n"
+        ),
+        false => format!(
+            "work-control-files: open (this system's jail cannot hold back {names} in --work-dir; om-loop acp names a change to them after each prompt)\n"
+        ),
     }
 }
 

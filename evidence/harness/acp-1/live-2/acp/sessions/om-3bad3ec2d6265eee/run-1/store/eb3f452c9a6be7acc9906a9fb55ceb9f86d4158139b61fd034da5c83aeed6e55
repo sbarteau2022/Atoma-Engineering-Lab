@@ -1,0 +1,14 @@
+`./check.sh` fails when run with `sh`.
+
+**What happens:**
+- `check.sh` runs `sh stats.sh numbers.txt` and expects the output to be exactly `2.33`.
+- `stats.sh` computes the mean of `numbers.txt` (1, 2, 4 → mean = 7/3 ≈ 2.333…) using `awk`, but prints it with `printf "%d\n", s / n`.
+- The `%d` format truncates to an integer, so the script outputs `2` instead of `2.33`.
+
+**Result:**
+```
+FAIL: expected 2.33, got 2
+```
+(exit code 1)
+
+**Why:** The `printf "%d"` in `stats.sh` discards the fractional part of the mean. To produce `2.33`, the format would need to be something like `%.2f` (and rounding would need to give 2.33). I have not changed any file, as requested.

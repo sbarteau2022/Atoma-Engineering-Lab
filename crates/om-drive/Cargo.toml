@@ -22,6 +22,7 @@ mlx = ["om-core/mlx"]
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-times = { path = "../om-times" }
 om-engine-ir = { path = "../om-engine-ir" }
 om-engine-sys = { path = "../om-engine-sys" }
 om-core = { path = "../om-core" }

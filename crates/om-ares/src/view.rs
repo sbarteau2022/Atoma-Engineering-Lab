@@ -429,8 +429,10 @@ macro_rules! record {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RunSummary {
     pub id: RunId,
-    /// The plan's digest in the plan library.
-    pub plan: Digest,
+    /// The digest of the plan its record names; `null` until it has closed.
+    pub plan: Option<Digest>,
+    /// For a run started here, the plan's digest in the plan library.
+    pub library: Option<Digest>,
     /// The name of the principal that started it (the token file's name).
     pub started_by: String,
     /// The `edge.log` place of the start act.
@@ -441,6 +443,7 @@ pub struct RunSummary {
 record!(RunSummary {
     id,
     plan,
+    library,
     started_by,
     started_seq,
     state
@@ -526,8 +529,12 @@ impl View for RunState {
 pub enum StopBy {
     Coordinator,
     Seat,
+    /// The edge that started it was stopped.
+    Edge,
+    /// The wall its plan gives.
+    Wall,
 }
-words!(StopBy { Coordinator => "coordinator", Seat => "seat" });
+words!(StopBy { Coordinator => "coordinator", Seat => "seat", Edge => "edge", Wall => "wall" });
 
 /// One agent of a run: the head of its chain and how many entries it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -544,6 +551,46 @@ record!(AgentStatus {
     entries
 });
 
+/// A proposal that waits for a person's `answer`, which names it. The texts are the agent's own words, for a person to read; they
+/// prove nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OpenProposal {
+    pub agent: String,
+    /// The coordinator's entry that took it in: its receipt.
+    pub entry: Digest,
+    pub proposal: Digest,
+    pub why: String,
+    pub approach: String,
+    /// What it asks the coordinator, when it asks something.
+    pub ask: Option<String>,
+}
+record!(OpenProposal {
+    agent,
+    entry,
+    proposal,
+    why,
+    approach,
+    ask
+});
+
+/// A nudge an agent was sent: what a person's `order` names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SentNudge {
+    pub agent: String,
+    /// The coordinator's entry that sent it: its receipt.
+    pub entry: Digest,
+    pub nudge: Digest,
+    pub text: String,
+}
+record!(SentNudge {
+    agent,
+    entry,
+    nudge,
+    text
+});
+
 /// One run's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -555,12 +602,18 @@ pub struct RunStatus {
     pub events_head: u64,
     /// Whether the run's coordinator reads a seat queue.
     pub seat: bool,
+    /// Both only while a person can act on the run, oldest first; of the
+    /// nudges the newest [`MAX_NUDGES`](crate::seat::MAX_NUDGES).
+    pub proposals: Vec<OpenProposal>,
+    pub nudges: Vec<SentNudge>,
 }
 record!(RunStatus {
     summary,
     agents,
     events_head,
-    seat
+    seat,
+    proposals,
+    nudges
 });
 
 /// A page of runs in start order; `next` is the id to ask after, or `null`
@@ -1063,11 +1116,14 @@ record!(ReceiptView {
 pub enum LegVerdict {
     Pass,
     Fail,
+    /// Not checked here, so neither.
+    NotRun,
 }
-words!(LegVerdict { Pass => "pass", Fail => "fail" });
+words!(LegVerdict { Pass => "pass", Fail => "fail", NotRun => "not_run" });
 
 /// One leg of a replay (`replay_loop`, `dispatch verify`, `om-seal verify`)
-/// and the first fault it named.
+/// and the first fault it named, or
+/// why it was not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReplayLeg {
@@ -1081,15 +1137,24 @@ record!(ReplayLeg {
     first_fault
 });
 
-/// A closed run replayed from its files.
+/// A closed run replayed from its files. `verdict` is `fail` when a leg
+/// failed, else `not_run` when one was not run, else `pass`; `edge_seq` is the
+/// replay's entry in `edge.log`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReplayVerdict {
     pub run: RunId,
     pub legs: Vec<ReplayLeg>,
     pub verdict: LegVerdict,
+    #[cfg_attr(test, ts(type = "string"))]
+    pub edge_seq: u64,
 }
-record!(ReplayVerdict { run, legs, verdict });
+record!(ReplayVerdict {
+    run,
+    legs,
+    verdict,
+    edge_seq
+});
 
 /// The facts sheet (R-4): its digest, the commit it was generated from, and
 /// its text.
@@ -1142,23 +1207,41 @@ record!(Limits {
     task_bytes
 });
 
-/// `GET /v1/edge`: the route table (API9), the limits, the edge's version.
+/// A plan of the plan library: what `StartRun.plan` may be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PlanRow {
+    pub name: String,
+    pub digest: Digest,
+    /// A run of it has a seat, and `StartRun.seat` must say so.
+    pub seat: bool,
+}
+record!(PlanRow { name, digest, seat });
+
+/// `GET /v1/edge`: the route table (API9), the limits, the plans a run can be
+/// started of (none when the edge starts no runs), the edge's version and its page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EdgeInfo {
     pub version: String,
     pub routes: Vec<RouteRow>,
     pub limits: Limits,
+    pub plans: Vec<PlanRow>,
+    /// The page the edge serves: the digest of its manifest.
+    pub app: Option<Digest>,
 }
 record!(EdgeInfo {
     version,
     routes,
-    limits
+    limits,
+    plans,
+    app
 });
 
 /// Every refusal: the status, one stable word per cause, the hole's name
 /// when the cause is one, and words for the developer that never echo a
-/// token, a path outside the run root or a request byte.
+/// token, a path outside the run root or a request byte (a
+/// 421 names the host that is not served).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EdgeError {

@@ -1251,6 +1251,9 @@ fn a_log_that_gives_its_frames_away_writes_the_same_file() {
         assert!(log.take_frames().is_empty());
         assert_eq!(file, run.log.encode());
         assert_eq!((log.len(), log.head()), (all.len(), run.log.head()));
+        assert!(!log.is_empty(), "it began, though it holds nothing");
+        let part = std::panic::AssertUnwindSafe(|| log.encode());
+        assert!(std::panic::catch_unwind(part).is_err(), "a part as a file");
     }
     assert!(run.log.whole().is_ok());
 }
