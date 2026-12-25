@@ -1536,6 +1536,8 @@ RT_TEST(a_refused_pool_call_does_not_tell_the_executor_the_pools_changed) {
     CHECK(rt_page_write_raw(e, pages[0], raw.data(), raw.size() - 2, &err) == RT_INVALID_ARGUMENT);
     CHECK(rt_snapshot_write_raw(e, stale_snap, sraw.data(), sraw.size(), &err) == RT_STALE_REF);
     CHECK(rt_snapshot_write_raw(e, snap, sraw.data(), sraw.size() + 4, &err) == RT_INVALID_ARGUMENT);
+    rt_host_ref host{};
+    CHECK(rt_page_spill(e, stale, &host, &err) == RT_STALE_REF);
     CHECK(rt_testing_pool_changes(e) == before);
     if (rt_testing_pool_changes(e) != before) {
         std::fprintf(stderr, "  refused calls moved the count by %llu\n",
@@ -1549,10 +1551,12 @@ RT_TEST(a_refused_pool_call_does_not_tell_the_executor_the_pools_changed) {
     CHECK(rt_testing_pool_changes(e) == before + 2);
     CHECK(rt_snapshot_write_raw(e, snap, sraw.data(), sraw.size(), &err) == RT_OK);
     CHECK(rt_testing_pool_changes(e) == before + 3);
-    CHECK(rt_page_free(e, pages.data(), 3, &err) == RT_OK);
+    CHECK(rt_page_spill(e, pages[2], &host, &err) == RT_OK);
     CHECK(rt_testing_pool_changes(e) == before + 4);
-    CHECK(rt_snapshot_free(e, &snap, 1, &err) == RT_OK);
+    CHECK(rt_page_free(e, pages.data(), 2, &err) == RT_OK);
     CHECK(rt_testing_pool_changes(e) == before + 5);
+    CHECK(rt_snapshot_free(e, &snap, 1, &err) == RT_OK);
+    CHECK(rt_testing_pool_changes(e) == before + 6);
     CHECK(rt_testing_pool_changes(nullptr) == 0);
     rt_engine_destroy(e);
 #endif
