@@ -14,7 +14,10 @@
 
 #![cfg(target_os = "linux")]
 
-use om_jail::{Jail, Network, DEVICES_CLOSED, DEVICES_CLOSED_BUT_GPU};
+use om_jail::{
+    Jail, Network, DEVICES_CLOSED, DEVICES_CLOSED_BUT_GPU, NETWORK_CLOSED_BUT_GPU,
+    OTHER_SOCKETS_CLOSED_BUT_GPU,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -107,6 +110,11 @@ fn a_command_starts_cuda_only_when_the_gpu_was_asked_for() {
         let jail = plain(network).with_gpu().unwrap();
         println!("{network:?} grants {:?}", jail.gpu());
         assert_eq!(jail.closes()[0], DEVICES_CLOSED_BUT_GPU);
+        let sockets = match network {
+            Network::Internet => OTHER_SOCKETS_CLOSED_BUT_GPU,
+            Network::Closed => NETWORK_CLOSED_BUT_GPU,
+        };
+        assert_eq!(jail.closes().last(), Some(&sockets));
         let (code, out, err) = run(Some(&jail), &work, start);
         println!("{network:?} with the option: {code} {out} {err}");
         assert_eq!((code, &out), (0, &expected), "{network:?}: {err}");

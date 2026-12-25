@@ -102,8 +102,8 @@ pub enum Network {
 /// binds them ([`Jail::closes`]). A rule that changes takes a new name:
 /// the closed network is `-v2` since its filter also refuses datagram
 /// socket pairs (`-v1` lived in one commit of the packet's pull request and
-/// no run was recorded under it). Each network has one name, so a record
-/// always says which it was.
+/// no run was recorded under it). Each network has one name, and one more
+/// for a jail with the GPU, so a record always says which it was.
 pub const DEVICES_CLOSED: &str = "om-jail-devices-closed-v1";
 /// In the place of [`DEVICES_CLOSED`] where the GPU was asked for.
 pub const DEVICES_CLOSED_BUT_GPU: &str = "om-jail-devices-closed-but-nvidia-v1";
@@ -117,6 +117,12 @@ pub const SCOPED: &str = "om-jail-signals-and-abstract-sockets-scoped-v1";
 pub const NETWORK_CLOSED: &str = "om-jail-network-closed-v2";
 /// [`Network::Internet`]: every family but IPv4, IPv6 and the routing socket.
 pub const OTHER_SOCKETS_CLOSED: &str = "om-jail-other-than-internet-sockets-closed-v1";
+/// In the place of the two names above where the GPU was asked for on Linux:
+/// CUDA makes a sequenced-packet Unix socket when it starts, so that one
+/// type is open too, and with the network closed it can connect to nobody.
+pub const NETWORK_CLOSED_BUT_GPU: &str = "om-jail-network-closed-but-cuda-sockets-v1";
+pub const OTHER_SOCKETS_CLOSED_BUT_GPU: &str =
+    "om-jail-other-than-internet-and-cuda-sockets-closed-v1";
 /// On macOS: the profile, and what it says of each network.
 pub const SEATBELT: &str = "om-jail-seatbelt-v1";
 pub const SEATBELT_OFFLINE: &str = "om-jail-seatbelt-no-network-v1";

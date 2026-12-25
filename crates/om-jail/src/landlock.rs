@@ -78,11 +78,13 @@
 //!   - with [`Network::Closed`] ([`NETWORK_CLOSED`]) every family fails with
 //!     EACCES.
 //!
+//!   A jail with the GPU opens one Unix type more (below).
+//!
 //! With the internet open one more file may be read: the one `/etc/resolv.conf`
 //! leads to, where that is outside the system directories (on a system whose
 //! resolver writes it under `/run`), since without it no name resolves.
 //!
-//! In both filters a call made through another architecture's table ends
+//! In every filter a call made through another architecture's table ends
 //! the process, and a number outside the table (x32) fails with ENOSYS.
 //!
 //!
@@ -135,8 +137,25 @@
 //! a GPU, MIG, which are therefore not offered). What that opens is the
 //! driver: a large body of kernel code a command can then call into, and
 //! whatever the driver lets one process of a user see of another's use of
-//! the same GPU. The name [`DEVICES_CLOSED_BUT_GPU`] stands in the place of
-//! [`DEVICES_CLOSED`], so a record says it.
+//! the same GPU.
+//!
+//! CUDA does not start without a Unix socket of the sequenced-packet type
+//! (traced on a Kaggle T4, 2026-12-25: with every Unix socket refused
+//! `cuInit` gives error 304). It makes one to ask for NVIDIA's sharing
+//! daemon at `/tmp/nvidia-mps/control` and one to listen under an abstract
+//! name of its own. So this jail makes that one type. The services a jail
+//! keeps a command from (a container engine, a session's bus, an ssh agent)
+//! listen on stream sockets, and the kernel refuses to connect one type to
+//! the other. With the internet open a command could still connect to a
+//! service of this machine that listens on a sequenced-packet socket with a
+//! name; on a system run by systemd those are the control socket of udev
+//! and the one core dumps are sent to, both of which only root may open.
+//! With the network closed `connect(2)` fails with ENOENT, what a machine
+//! without the sharing daemon answers, so the socket reaches nobody.
+//!
+//! The names [`DEVICES_CLOSED_BUT_GPU`] and [`OTHER_SOCKETS_CLOSED_BUT_GPU`]
+//! or [`NETWORK_CLOSED_BUT_GPU`] stand in the place of the ones without, so
+//! a record says it.
 //!
 //! Provenance: written in this repository (2026-12-23; what it closes beyond
 //! paths 2026-12-24; the GPU option 2026-12-25). No source file is carried.
@@ -261,12 +280,12 @@ fn resolver_file(at: &Path) -> Option<PathBuf> {
 
 /// What a [`Ruleset`] holds here: the Landlock ruleset, shared with every
 /// command made from it so that it is open when the command restricts
-/// itself, and the network, which picks the call filter. The descriptor is
-/// close-on-exec, so no command holds it once it runs.
+/// itself, and the call filter. The descriptor is close-on-exec, so no
+/// command holds it once it runs.
 #[derive(Debug)]
 pub struct Held {
     fd: Arc<OwnedFd>,
-    network: Network,
+    filter: &'static [libc::sock_filter],
 }
 
 /// The Landlock version of the running kernel, once this machine is found
@@ -306,9 +325,11 @@ pub fn closes(jail: &Jail) -> Vec<&'static str> {
     if jail.scoped() != 0 {
         names.push(SCOPED);
     }
-    names.push(match jail.network {
-        Network::Internet => OTHER_SOCKETS_CLOSED,
-        Network::Closed => NETWORK_CLOSED,
+    names.push(match (jail.network, jail.gpu.is_empty()) {
+        (Network::Internet, true) => OTHER_SOCKETS_CLOSED,
+        (Network::Closed, true) => NETWORK_CLOSED,
+        (Network::Internet, false) => OTHER_SOCKETS_CLOSED_BUT_GPU,
+        (Network::Closed, false) => NETWORK_CLOSED_BUT_GPU,
     });
     names
 }
@@ -331,7 +352,7 @@ pub fn hold(jail: &Jail, working_dir: &Path) -> Result<Held, String> {
     build(jail.handled(), jail.scoped(), &jail.rules(working_dir))
         .map(|fd| Held {
             fd: Arc::new(fd),
-            network: jail.network,
+            filter: filter_for(jail.network, !jail.gpu.is_empty()),
         })
         .map_err(|why| refuse("the jail's ruleset cannot be built", why))
 }
@@ -344,11 +365,11 @@ pub fn hold(jail: &Jail, working_dir: &Path) -> Result<Held, String> {
 pub fn command(held: &Held, program: &OsStr) -> Command {
     use std::os::unix::process::CommandExt;
     let mut command = Command::new(program);
-    let (fd, network) = (Arc::clone(&held.fd), held.network);
+    let (fd, filter) = (Arc::clone(&held.fd), held.filter);
     // SAFETY: the closure makes system calls only and allocates nothing,
     // as a child between fork and exec must.
     unsafe {
-        command.pre_exec(move || restrict_self(fd.as_raw_fd(), network));
+        command.pre_exec(move || restrict_self(fd.as_raw_fd(), filter));
     }
     command
 }
@@ -592,7 +613,7 @@ fn close_inherited_at_exec() -> std::io::Result<()> {
 /// allocation. The order matters: the bounding set can be emptied only
 /// while CAP_SETPCAP is still held, and the filter goes in last so that
 /// no step before it is filtered.
-fn restrict_self(ruleset: RawFd, network: Network) -> std::io::Result<()> {
+fn restrict_self(ruleset: RawFd, filter: &'static [libc::sock_filter]) -> std::io::Result<()> {
     // SAFETY: prctl with these arguments only sets a flag on the caller.
     if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
         return Err(std::io::Error::last_os_error());
@@ -603,10 +624,7 @@ fn restrict_self(ruleset: RawFd, network: Network) -> std::io::Result<()> {
     }
     close_inherited_at_exec()?;
     drop_capabilities()?;
-    install(match network {
-        Network::Internet => &INTERNET_NETWORK,
-        Network::Closed => &CLOSED_NETWORK,
-    })
+    install(filter)
 }
 
 fn is_char_device(path: &Path) -> bool {
@@ -907,7 +925,7 @@ const fn call(nr: libc::c_long, jt: u8, jf: u8) -> libc::sock_filter {
     jump(JEQ, nr as u32, jt, jf)
 }
 
-/// What both filters start with, instructions 0 to 12. A call of
+/// What every filter starts with, instructions 0 to 12. A call of
 /// another architecture's table ends the process: its numbers mean other
 /// calls, so no rule on numbers holds for it. A number outside the
 /// native table fails as an unknown call. `clone3` fails as an unknown
@@ -938,7 +956,7 @@ const HEAD: [libc::sock_filter; 13] = [
     errno(libc::EPERM),
 ];
 
-/// What both filters end with, six instructions: `unshare` and `clone`
+/// What every filter ends with, six instructions: `unshare` and `clone`
 /// fail with EPERM when their flags ask for a new user namespace, and
 /// everything that reached here is allowed. It comes last because it
 /// replaces the number in the accumulator with the flags.
@@ -991,7 +1009,28 @@ const PAIRS: [libc::sock_filter; 10] = [
     errno(libc::EACCES),
 ];
 
-const fn joined<const N: usize>(parts: [&[libc::sock_filter]; 4]) -> [libc::sock_filter; N] {
+/// What a jail with the GPU puts after the head, eight instructions: a
+/// sequenced-packet socket of the Unix family is allowed, which CUDA makes
+/// twice when it starts (once to ask for NVIDIA's sharing daemon, once to
+/// listen under a name of its own), and everything else goes on to what the
+/// network says, with the call's number loaded again.
+const CUDA_SOCKET: [libc::sock_filter; 8] = [
+    call(libc::SYS_socket, 0, 6),
+    stmt(LOAD, ARG0),
+    jump(JEQ, libc::AF_UNIX as u32, 0, 4),
+    stmt(LOAD, ARG1),
+    stmt(AND, SOCK_TYPE_MASK),
+    jump(JEQ, libc::SOCK_SEQPACKET as u32, 0, 1),
+    stmt(RET, ALLOW),
+    stmt(LOAD, NR),
+];
+
+/// What a closed network adds for a jail with the GPU, two instructions:
+/// the socket CUDA makes connects to nobody. The error is the one a machine
+/// without NVIDIA's sharing daemon gives, so CUDA goes on without it.
+const NO_CONNECTION: [libc::sock_filter; 2] = [call(libc::SYS_connect, 0, 1), errno(libc::ENOENT)];
+
+const fn joined<const N: usize>(parts: &[&[libc::sock_filter]]) -> [libc::sock_filter; N] {
     let mut all = [stmt(RET, KILL_PROCESS); N];
     let (mut at, mut part) = (0, 0);
     while part < parts.len() {
@@ -1009,9 +1048,30 @@ const fn joined<const N: usize>(parts: [&[libc::sock_filter]; 4]) -> [libc::sock
 
 /// The filter with the internet open.
 static INTERNET_NETWORK: [libc::sock_filter; 36] =
-    joined([&HEAD, &INTERNET_SOCKETS, &PAIRS, &TAIL]);
+    joined(&[&HEAD, &INTERNET_SOCKETS, &PAIRS, &TAIL]);
 /// The filter with the network closed.
-static CLOSED_NETWORK: [libc::sock_filter; 31] = joined([&HEAD, &NO_SOCKET, &PAIRS, &TAIL]);
+static CLOSED_NETWORK: [libc::sock_filter; 31] = joined(&[&HEAD, &NO_SOCKET, &PAIRS, &TAIL]);
+/// The two for a jail with the GPU.
+static INTERNET_AND_CUDA: [libc::sock_filter; 44] =
+    joined(&[&HEAD, &CUDA_SOCKET, &INTERNET_SOCKETS, &PAIRS, &TAIL]);
+static CLOSED_BUT_CUDA: [libc::sock_filter; 41] = joined(&[
+    &HEAD,
+    &CUDA_SOCKET,
+    &NO_CONNECTION,
+    &NO_SOCKET,
+    &PAIRS,
+    &TAIL,
+]);
+
+/// The call filter of a jail with this network, with the GPU or without.
+fn filter_for(network: Network, gpu: bool) -> &'static [libc::sock_filter] {
+    match (network, gpu) {
+        (Network::Internet, false) => &INTERNET_NETWORK,
+        (Network::Closed, false) => &CLOSED_NETWORK,
+        (Network::Internet, true) => &INTERNET_AND_CUDA,
+        (Network::Closed, true) => &CLOSED_BUT_CUDA,
+    }
+}
 
 /// Whether this machine can hold the jail's filter: its
 /// architecture and the two actions it uses.
@@ -1124,7 +1184,7 @@ mod tests {
         assert_eq!(bounding_set_is_empty(), bounding == 0);
     }
 
-    /// Every branch of both filters, the ones this kernel cannot show
+    /// Every branch of the four filters, the ones this kernel cannot show
     /// too: it is built without x32, so a number past the table fails
     /// there with or without a filter (`tests/closes.rs` runs the rest
     /// against the kernel).
@@ -1159,10 +1219,14 @@ mod tests {
         // neither asks for a user namespace.
         let (thread, fork) = (0x003d_0f00u32, 0x0120_0011u32);
         let (cloexec, nonblock) = (0x8_0000u32, 0x800u32);
-        for (name, filter, closed) in [
-            ("internet", &INTERNET_NETWORK[..], false),
-            ("closed", &CLOSED_NETWORK[..], true),
+        let connect = nr(libc::SYS_connect);
+        for (name, network, gpu) in [
+            ("internet", Network::Internet, false),
+            ("closed", Network::Closed, false),
+            ("internet and the GPU", Network::Internet, true),
+            ("closed but the GPU", Network::Closed, true),
         ] {
+            let (filter, closed) = (filter_for(network, gpu), network == Network::Closed);
             let ask = |n: u32, [a, b]: [u32; 2]| answer(filter, native, n, [a, b, u32::MAX]);
             // Both networks: user namespaces, clone3, setns and the
             // keyrings.
@@ -1233,12 +1297,23 @@ mod tests {
             // `socket`, every family there is and some that name none:
             // the internet makes IPv4 (2) and IPv6 (10) of any type and
             // protocol, and netlink (16) for the routing protocol (0)
-            // only; the closed network makes none.
+            // only; the closed network makes none; and with the GPU both
+            // make sequenced packets in the Unix family.
             for family in (0..64).chain([256 + 2, u32::MAX]) {
-                for kind in [stream, datagram, 3, stream | cloexec, u32::MAX] {
+                for kind in [
+                    stream,
+                    datagram,
+                    3,
+                    packets,
+                    packets | cloexec,
+                    packets | nonblock,
+                    stream | cloexec,
+                    u32::MAX,
+                ] {
                     for protocol in [0, 4, 6, 15, u32::MAX] {
-                        let made =
-                            !closed && (matches!(family, 2 | 10) || (family, protocol) == (16, 0));
+                        let made = !closed
+                            && (matches!(family, 2 | 10) || (family, protocol) == (16, 0))
+                            || gpu && family == unix && kind & 0xf == packets;
                         assert_eq!(
                             answer(filter, native, socket, [family, kind, protocol]),
                             if made { ALLOW } else { refused(libc::EACCES) },
@@ -1275,18 +1350,24 @@ mod tests {
             let named = [
                 socket, uring, pair, unshare, clone, clone3, keys[0], keys[1], keys[2], setns,
             ];
-            for n in (0..4096).filter(|n| !named.contains(n)) {
+            let to_nobody = closed && gpu;
+            for n in (0..4096).filter(|n| !named.contains(n) && !(to_nobody && *n == connect)) {
                 for args in [[0, 0], [CLONE_NEWUSER, datagram], [u32::MAX; 2]] {
                     assert_eq!(ask(n, args), ALLOW, "{name} {n}");
                 }
             }
-            for n in [
-                libc::SYS_connect,
-                libc::SYS_io_uring_enter,
-                libc::SYS_pidfd_open,
-            ] {
+            for n in [libc::SYS_io_uring_enter, libc::SYS_pidfd_open] {
                 assert_eq!(ask(nr(n), [CLONE_NEWUSER, datagram]), ALLOW, "{name} {n}");
             }
+            assert_eq!(
+                ask(connect, [3, 0]),
+                if to_nobody {
+                    refused(libc::ENOENT)
+                } else {
+                    ALLOW
+                },
+                "{name}"
+            );
         }
     }
 
@@ -1294,8 +1375,13 @@ mod tests {
     /// path runs off its end, for any accumulator: the shape the kernel
     /// checks before it takes a filter.
     #[test]
-    fn every_jump_of_both_filters_lands_inside_and_every_path_returns() {
-        for filter in [&INTERNET_NETWORK[..], &CLOSED_NETWORK[..]] {
+    fn every_jump_of_the_filters_lands_inside_and_every_path_returns() {
+        for filter in [
+            &INTERNET_NETWORK[..],
+            &CLOSED_NETWORK,
+            &INTERNET_AND_CUDA,
+            &CLOSED_BUT_CUDA,
+        ] {
             let last = filter.len() - 1;
             assert_eq!((filter[last].code, filter[last].k), (RET, ALLOW));
             for (at, i) in filter.iter().enumerate() {
@@ -1394,5 +1480,105 @@ mod tests {
         ] {
             assert!(!is_gpu(name), "{name}");
         }
+    }
+
+    /// What the GPU option opens beside the device files, run against this
+    /// kernel: the jail is made with `/dev/null` in the place of a GPU's
+    /// file, since no such machine is needed to show the sockets. `tests/gpu.rs`
+    /// starts CUDA itself where there is one.
+    #[test]
+    fn a_jail_with_the_gpu_makes_cudas_socket_and_reaches_no_stream_service() {
+        const ASK: &str = r#"
+import errno, os, socket, sys
+def say(what, f):
+    try:
+        f(); print(what, "ok")
+    except OSError as e:
+        print(what, errno.errorcode[e.errno])
+U, P, S, D = socket.AF_UNIX, socket.SOCK_SEQPACKET, socket.SOCK_STREAM, socket.SOCK_DGRAM
+say("packets", lambda: socket.socket(U, P).close())
+say("stream", lambda: socket.socket(U, S).close())
+say("datagram", lambda: socket.socket(U, D).close())
+if "with-gpu" in sys.argv:
+    def own():
+        s = socket.socket(U, P); s.bind("\0om-jail-test-%d" % os.getpid()); s.listen(1)
+    say("own name", own)
+    say("a stream service", lambda: socket.socket(U, P).connect(sys.argv[1]))
+    say("a packet service", lambda: socket.socket(U, P).connect(sys.argv[2]))
+    say("nobody", lambda: socket.socket(U, P).connect("/tmp/om-jail-nobody"))
+"#;
+        let root = std::env::temp_dir().join(format!("om-jail-cuda-{}", std::process::id()));
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("ask.py"), ASK).unwrap();
+        // Two services outside the jail, one of each type, each with a name.
+        const HOST: &str = r#"
+import os, socket, sys
+held = []
+for kind, at in ((socket.SOCK_STREAM, sys.argv[1]), (socket.SOCK_SEQPACKET, sys.argv[2])):
+    s = socket.socket(socket.AF_UNIX, kind); s.bind(at); s.listen(8); held.append(s)
+print("up", flush=True)
+sys.stdin.read()
+"#;
+        let (stream, packets) = (root.join("stream"), root.join("packets"));
+        let mut host = Command::new("python3")
+            .args(["-c", HOST])
+            .args([&stream, &packets])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut up = [0u8; 3];
+        std::io::Read::read_exact(host.stdout.as_mut().unwrap(), &mut up).unwrap();
+        for (network, gpu, want) in [
+            (
+                Network::Internet,
+                false,
+                "packets EACCES\nstream EACCES\ndatagram EACCES\n",
+            ),
+            (
+                Network::Closed,
+                false,
+                "packets EACCES\nstream EACCES\ndatagram EACCES\n",
+            ),
+            (
+                Network::Internet,
+                true,
+                "packets ok\nstream EACCES\ndatagram EACCES\nown name ok\n\
+                 a stream service EPROTOTYPE\na packet service ok\nnobody ENOENT\n",
+            ),
+            (
+                Network::Closed,
+                true,
+                "packets ok\nstream EACCES\ndatagram EACCES\nown name ok\n\
+                 a stream service ENOENT\na packet service ENOENT\nnobody ENOENT\n",
+            ),
+        ] {
+            let mut jail = Jail::new(Vec::new(), Vec::new(), network).unwrap();
+            if gpu {
+                jail.gpu = vec![PathBuf::from("/dev/null")];
+            }
+            let mut command = jail.ruleset(&work).unwrap().command("python3");
+            command.arg("ask.py").args([&stream, &packets]);
+            if gpu {
+                command.arg("with-gpu");
+            }
+            let out = command.current_dir(&work).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout).into_owned();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(said, want, "{network:?} gpu={gpu}: {err}");
+            let names = jail.closes();
+            assert_eq!(names.contains(&DEVICES_CLOSED_BUT_GPU), gpu);
+            let sockets = match (network, gpu) {
+                (Network::Internet, false) => OTHER_SOCKETS_CLOSED,
+                (Network::Closed, false) => NETWORK_CLOSED,
+                (Network::Internet, true) => OTHER_SOCKETS_CLOSED_BUT_GPU,
+                (Network::Closed, true) => NETWORK_CLOSED_BUT_GPU,
+            };
+            assert_eq!(names.last(), Some(&sockets));
+        }
+        drop(host.stdin.take());
+        host.wait().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

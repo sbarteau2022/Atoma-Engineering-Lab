@@ -854,9 +854,9 @@ print("request_key", call(None, request_key, b"user", b"om-jail-test-absent", No
 /// threads and forks fall back to `clone` and still run), joining a
 /// namespace (`setns`, EPERM; second review, JC-5) and the three keyring
 /// calls (EPERM). The control has no jail, and the kernel gives its own
-/// answers. Two of them are the same on every machine and are held:
-/// `setns` on no descriptor is EBADF (9), and `clone3` with no arguments is
-/// never an unknown call. The others are the machine's to give: they are
+/// answers. Two of them are the same wherever no container filters calls
+/// already, and are held there: `setns` on no descriptor is EBADF (9), and
+/// `clone3` with no arguments is never an unknown call. The others are the machine's to give: they are
 /// shown, and where the machine itself refuses one the test says that the
 /// control did not show the difference.
 #[test]
@@ -876,11 +876,21 @@ fn no_user_namespace_and_no_keyring_and_threads_still_start() {
     let (code, control) = open(&root, "python3 ns.py");
     assert_eq!(code, 0, "{control}");
     assert!(control.contains("thread ran\nfork ran\n"), "{control}");
-    // Nothing filters the control: `clone3` with no arguments is refused
-    // by the kernel for its arguments (EINVAL 22, EFAULT 14), never as an
-    // unknown call, and `setns` gets as far as looking at its descriptor.
-    assert!(!control.contains("clone3 38\n"), "{control}");
-    assert!(control.contains("setns 9\n"), "{control}");
+    // Nothing of ours filters the control: `clone3` with no arguments is
+    // refused by the kernel for its arguments (EINVAL 22, EFAULT 14), never
+    // as an unknown call, and `setns` gets as far as looking at its
+    // descriptor. A container's own filter answers both before the kernel
+    // does (a Kaggle T4, 2026-12-25), so there the control shows neither.
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    if status.lines().any(|l| l == "Seccomp:\t2") {
+        eprintln!(
+            "NOT CHECKED (machine): this process runs under a call filter of its container, so \
+             the control does not show clone3 and setns answered by the kernel. It said:\n{control}"
+        );
+    } else {
+        assert!(!control.contains("clone3 38\n"), "{control}");
+        assert!(control.contains("setns 9\n"), "{control}");
+    }
     for (line, door) in [
         ("unshare-user ok", "a user namespace by unshare"),
         ("clone-user ok", "a user namespace by clone"),
