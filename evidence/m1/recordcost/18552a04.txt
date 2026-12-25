@@ -1,0 +1,13 @@
+RECORD-COST-M1 — om-core state_digest_rate, three runs
+commit: 18552a0441ad9737c1edabf088b34f181fbc40eb8a2ed7694a17330f2e87d7a5
+command: cargo test -p om-core --release --test state_digest_rate -- --ignored --nocapture
+date: 2026-12-22 (Mac, local 11:17)
+cpu: Apple M1
+at start: load averages 1.99 2.84 3.55; swap total=2048.00M used=928.25M free=1119.75M (encrypted)
+rustc: rustc 1.100.1 (20ddd0171 2026-11-25)
+
+run 1: RECORD_COST snapshot_bytes=20971520 copy_fresh_ms=0.974 copy_reused_ms=0.676 digest_ms=8.706 digest_gb_s=2.41 per_step_4_streams: copy_ms=3.90 digest_ms=34.82
+run 2: RECORD_COST snapshot_bytes=20971520 copy_fresh_ms=0.885 copy_reused_ms=0.622 digest_ms=8.557 digest_gb_s=2.45 per_step_4_streams: copy_ms=3.54 digest_ms=34.23
+run 3: RECORD_COST snapshot_bytes=20971520 copy_fresh_ms=0.902 copy_reused_ms=0.664 digest_ms=8.706 digest_gb_s=2.41 per_step_4_streams: copy_ms=3.61 digest_ms=34.82
+
+All three: test result ok, 1 passed. Untimed packet; no other test or suite run.

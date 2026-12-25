@@ -45,8 +45,8 @@ impl RefusalRate {
 ///
 /// ```compile_fail,E0451
 /// use om_gate::{Recorded, Route, Verdict, Who};
-/// fn forged<C: Route>(real: Recorded<C>) -> Recorded<C> {
-///     Recorded { decision: real.decision(), verdict: Verdict::Admit(Who::Anonymous), who: None, edge: Default::default() }
+/// fn forged<C: Route>(decision: (u64, om_ir::digest::Digest32)) -> Recorded<C> {
+///     Recorded { decision, verdict: Verdict::Admit(Who::Anonymous), who: None, edge: Default::default() }
 /// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]

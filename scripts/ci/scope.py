@@ -13,6 +13,7 @@ Prints the scope and, when GITHUB_OUTPUT is set, writes it there:
   native    true when the C++ runtime (native/) or the parity runner changed
   native_suites  true when something the C++ engine's own suites read changed (NATIVE_INPUTS below)
   mlx_packages, mlx_features  the scoped crates that have an `mlx` feature, as `-p` arguments and a feature list
+  parity    true when the parity runner, or a crate it is built from, changed
   spec_s1_mutants  true when a file the mutants of the SPEC-S1 reader are made from changed (MUTANT_INPUTS below)
   jobs      JSON list of the jobs of gate.yml that run (JOBS below); each job's `if` looks itself up here
   whole     JSON list of the jobs whose own steps changed: their steps run whatever the crates in scope
@@ -95,7 +96,10 @@ JOBS = {
     "gate": lambda s: True,
     "native": lambda s: s["native_suites"],
     "memory": lambda s: s["crates"] & {"om-memory"} or s["touched"] & {"om-harness-model"},
-    "system": lambda s: s["touched"] & {"om-server", "om-harness-model", "om-seal", "om-sched", "om-drive"},
+    # Leg 1 of the system gate, a test of om-server, is the one test here of a release build, which is what ships. The
+    # other legs are tests of om-harness-model that the gate job runs too. So a change of om-harness-model or om-seal
+    # alone does not bring this job: om-server is built from neither (ONE_MIND §3.3.1, Result 13).
+    "system": lambda s: s["touched"] & {"om-server", "om-sched", "om-drive"},
     "mind": lambda s: s["crates"] & {"om-mind", "om-hosted"} or s["touched"] & {"om-harness-model"},
     "code-c-family": lambda s: s["crates"] & {"om-code"} or s["touched"] & {"om-harness-model"},
     "mlx-cpu": lambda s: s["native"] or s["crates"] & set(MLX),
@@ -108,6 +112,14 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
 
 
+def named(manifest):
+    """The packages a manifest names as dependencies of any kind, each under its own name."""
+    for table in (manifest, *manifest.get("target", {}).values()):
+        for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for key, spec in table.get(kind, {}).items():
+                yield spec.get("package", key) if isinstance(spec, dict) else key
+
+
 def workspace(root):
     """{crate: (its directory, the workspace crates it names as dependencies of any kind)}"""
     manifests = {}
@@ -116,16 +128,7 @@ def workspace(root):
         manifests[data["package"]["name"]] = (f"crates/{path.parent.name}/", data)
     if not manifests:
         sys.exit("scope.py: no crate under crates/")
-    out = {}
-    for name, (where, data) in manifests.items():
-        tables = [data, *data.get("target", {}).values()]
-        deps = set()
-        for table in tables:
-            for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
-                for key, spec in table.get(kind, {}).items():
-                    deps.add(spec.get("package", key) if isinstance(spec, dict) else key)
-        out[name] = (where, deps & manifests.keys())
-    return out
+    return {name: (where, set(named(data)) & manifests.keys()) for name, (where, data) in manifests.items()}
 
 
 def grep_lines(text):
@@ -164,9 +167,9 @@ def grep_readers(lines, listed, crates):
     return found
 
 
-def readers(root, crates, path):
-    """Crates whose files name this path outside a line comment (a test that reads it): the path itself, or a
-    directory above it where the string ends or goes on with a placeholder, with or without its first component."""
+def names_of(path):
+    """What a file under crates/ would hold to read this path: the path itself, or a directory above it where the string
+    ends or goes on with a placeholder, with or without its first component."""
     parts = path.split("/")
     names = [path]
     if parts[0] in ("crates", "evidence") and len(parts) > 2:
@@ -177,14 +180,24 @@ def readers(root, crates, path):
         if parts[0] == "evidence" and n > 2:
             folder = "/".join(parts[1:n])
             names += [f'"{folder}"', f'"{folder}/{{', f'"{folder}/"']
+    return names
+
+
+def readers(root, crates, paths):
+    """Crates whose files name one of these paths outside a line comment (a test that reads it). One search for all the
+    paths: a search each took 0.14 s a path (evidence/ci/tests-once-2026-12-25.txt)."""
+    names = "\n".join(sorted({name for path in paths for name in names_of(path)}))
+    if not names:
+        return set()
 
     def grep(*flags):
         # -z: a NUL ends each path, so a path or a line may hold any other byte. Bytes that are not UTF-8 are kept
         # as Python keeps them in a file name, so two paths that differ stay two and match the map's folders.
         # --no-color, --no-column: a color.grep, color.ui or grep.column setting in any git config would change
-        # what is printed around a path.
-        r = subprocess.run(["git", "-C", str(root), "grep", "--no-color", "--no-column", "-zF", *flags,
-                            *(a for n in names for a in ("-e", n)), "--", "crates"], capture_output=True)
+        # what is printed around a path. -f -: one name a line; a path that holds a line feed is two names, as it is
+        # to -e, which can only select more.
+        r = subprocess.run(["git", "-C", str(root), "grep", "--no-color", "--no-column", "-zF", *flags, "-f", "-", "--",
+                            "crates"], input=names.encode(errors="surrogateescape"), capture_output=True)
         if r.returncode not in (0, 1):
             sys.exit(f"scope.py: git grep failed: {r.stderr.decode(errors='replace')}")
         return r.stdout.decode(errors="surrogateescape")
@@ -445,9 +458,21 @@ def caches_to_renew(root, base):
     return {job for job in cached if key(old, job) != key(new, job)}
 
 
+def parity_crates(root, crates):
+    """The workspace crates the parity runner (a workspace of its own, with a crate below it) is built from."""
+    todo = [name for path in (root / PARITY).glob("**/Cargo.toml") for name in named(tomllib.loads(path.read_text()))]
+    found = set()
+    while todo:
+        name = todo.pop()
+        if name in crates and name not in found:
+            found.add(name)
+            todo.extend(crates[name][1])
+    return found
+
+
 def scope(root, changed, base=None):
     crates = workspace(root)
-    touched, read, patched, native, suites, lock, manifest, why = set(), set(), set(), False, False, False, False, None
+    touched, read, patched, native, suites, lock, manifest, why = set(), [], set(), False, False, False, False, None
     mutants = any(path in MUTANT_INPUTS for path in changed)
     scripts, edited = [], {}
     for path in changed:
@@ -456,32 +481,32 @@ def scope(root, changed, base=None):
         suites |= path == MLX_PIN[0] and (base is None or pinned(root, base) != pinned(root, "HEAD"))
         if owner:
             touched.add(owner)
-            read |= readers(root, crates, path)
+            read.append(path)
         elif path.startswith("native/"):
             touched.add(ENGINE)
-            read |= readers(root, crates, path)
+            read.append(path)
             native = True
         elif path == "Cargo.lock":
             lock = True
         elif path == "Cargo.toml":
             manifest = True
-            read |= readers(root, crates, path)
+            read.append(path)
         elif path == WORKFLOW or path.startswith("scripts/ci/"):
             scripts += [path] if path != WORKFLOW else []
-            read |= readers(root, crates, path)
+            read.append(path)
             edited = None
         elif path.startswith("third_party/") and path.count("/") > 1:
             package = package_of(root, path)
             patched |= {package}
             why = why or (path if package is None else None)
         elif path.startswith(("bindings/", "apps/")):
-            users = readers(root, crates, path)
+            users = readers(root, crates, [path])
             touched |= users
             why = why or (None if users else path)
         elif DOCS.match(path):
             native |= path.startswith(PARITY)
             if not LIVING.match(path):
-                read |= readers(root, crates, path)
+                read.append(path)
         else:  # another workflow, a deleted crate, anything new
             why = why or path
     if manifest and not why:
@@ -503,7 +528,7 @@ def scope(root, changed, base=None):
     if why:
         return everything(root) | {"why": why}
     dependents = {c for c, (_, deps) in crates.items() if deps & touched}
-    found = {"crates": touched | read | dependents, "touched": touched, "native": native, "native_suites": suites}
+    found = {"crates": touched | readers(root, crates, read) | dependents, "touched": touched, "native": native, "native_suites": suites}
     jobs = [job for job, runs in JOBS.items() if runs(found) or job in edited]
     whole = edited.keys() - {"gate"}
     tests, steps = gate_parts(root, edited["gate"]) if "gate" in edited else (False, False)
@@ -514,14 +539,15 @@ def scope(root, changed, base=None):
     about = f"{len(changed)} files" + (f"; changed jobs: {', '.join(sorted(edited))}" if edited else "")
     return {"crates": sorted(found["crates"]), "touched": sorted(touched), "packages": sorted(tested), "native": native,
             "native_suites": suites, "mlx": [c for c in MLX if c in mlx], "mutants": mutants, "jobs": jobs,
+            "parity": native or "mlx-cpu" in whole or bool(touched & parity_crates(root, crates)),
             "whole": sorted(whole), "full": False, "why": about}
 
 
 def everything(root):
     names = sorted(workspace(root))
     return {"crates": names, "touched": names, "packages": names, "native": True, "native_suites": True,
-            "mlx": [c for c in MLX if c in names], "mutants": True, "jobs": list(JOBS), "whole": [], "full": True,
-            "why": "asked"}
+            "mlx": [c for c in MLX if c in names], "mutants": True, "parity": True, "jobs": list(JOBS), "whole": [],
+            "full": True, "why": "asked"}
 
 
 def main():
@@ -551,6 +577,7 @@ def main():
         "native_suites": str(s["native_suites"]).lower(),
         "mlx_packages": " ".join(f"-p {c}" for c in s["mlx"]),
         "mlx_features": ",".join(f"{c}/mlx" for c in s["mlx"]),
+        "parity": str(s["parity"]).lower(),
         "spec_s1_mutants": str(s["mutants"]).lower(),
         "jobs": json.dumps(s["jobs"]),
         "whole": json.dumps(s["whole"]),

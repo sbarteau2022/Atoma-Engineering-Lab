@@ -1,0 +1,7 @@
+== 2026-12-22T04:26:58Z BEFORE
+vm.swapusage: total = 5120.00M  used = 4360.25M  free = 759.75M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mfix head 12c8372a1a8f1b2ec5b0bc12ee0f98cd7bf8a78c2541e228c3074c587af44eb8
+== cmd: native/rt/tools/run_rows_probe.sh ~/wdo-mtest/ts1e-12c8372/rows-probe/20261222T042658Z

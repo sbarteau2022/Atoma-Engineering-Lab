@@ -1,0 +1,2 @@
+8bit prof: ~/dev/targets/gpubusy/release/om-server --listen 127.0.0.1:4879 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir /tmp/gpubusy-8bit-prof --step-profile
+8bit plain: ~/dev/targets/gpubusy/release/om-server --listen 127.0.0.1:4879 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir /tmp/gpubusy-8bit-plain 
