@@ -1,0 +1,33 @@
+Packet MEM-4, first half: which recurrent states a sequence keeps. Written before the simulator and before any measurement (2026-12-25).
+Provenance: written in this repository, from the memory audit of the same day (PREREG.txt, §3.5.6 level 1) and FRONTIER A-PREFIX.4.
+
+Why this comes before MEM-3 (coded pages on disk). The contract put MEM-3 first. Arithmetic on numbers already measured says that is the
+wrong order: a state is 20,201,472 bytes and a page of 64 tokens 786,432, and a restore point with a state at each page is 96.3 % state.
+Coding its page 1.403 times smaller makes the pair 1.011 times smaller, and coding both 1.17. Keeping 8 states of 128 makes the same
+8,192 tokens 10.2 times smaller (2,686 MB to 262 MB). With few states the pages are 38 % of what is left, and only then is MEM-3 worth its code.
+Both statements are for Qwen3.5-0.8B 8-bit; a model without recurrent layers has no states, and spills nothing today.
+
+Nearest neighbours (FRONTIER A-PREFIX.4). Marconi keeps states at branch points and at the end. Sparse Prefix Caching solves the placement for a
+known distribution of reuse depths. HiState picks an interval by segment and reports placement worth 9 to 10 %, eviction 37 %.
+FrontierReplay writes exact states after an uncut prefill. Where the wins came from: a state is worth something only where a later prompt
+departs from the earlier one. What none states is a bound per sequence that holds for any depth of departure: distances that double
+lose at most half of the distance back, with a number of states that grows as the logarithm.
+
+The rule. A sequence keeps at most K states: at its last page boundary (d = 0) and nearest to 64, 128, 256 ... tokens before it. When it grows, the
+new boundaries join and whatever is nearest to no distance goes. A state on a span that was reused, not computed, exists only if it was
+kept before: the simulator must not invent it.
+
+Data. corpus c1: 24 recorded agent sessions, 349 requests, the ids our server would prefill (crates/om-reuse/src/corpus.rs). It was read
+before for page eviction (PR-MEM-1), never for states. Nothing is tuned; both splits are reported. Pages are kept without limit here:
+this asks about states only. Hit = the deepest state at or before the end of the common prefix.
+Arms: a state at every page (the ceiling); doubling; even spacing with the same K; the K newest boundaries; prompt ends only. K = 1 to 8.
+
+Predictions.
+D1  Doubling with K = 8 loses under 5 % of the ceiling's hit tokens. 85 %.
+D2  Prompts depart from the one before within 64 tokens of its end in over half of the requests (the template closes the turn
+    differently when it becomes history). 75 %.
+D3  Even spacing with K = 8 loses more than doubling. 80 %.
+D4  K = 3 already loses under 5 %. 55 %.
+D5  States at the exact prompt end alone lose over 20 %. 55 %.
+Kill line: D1 false: distances that double are not the rule; the arm with the least loss is taken, or the packet stops if none is under 5 %.
+What it cannot show: branching workloads (the corpus is mostly one line of turns), other harnesses, time.
