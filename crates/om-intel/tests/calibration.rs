@@ -20,8 +20,8 @@ use om_engine_ir::substrate::{
 };
 use om_intel::kernels::{digest_of, Cost, Entry, Registry, VARIANTS};
 use om_intel::{
-    CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineDigest, KernelClass, StoreKey,
-    SubstrateClass, WeightsDigest, WidthRecord, ENGINE_DIGEST_MISMATCH, MODEL_MISMATCH,
+    CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineDigest, KernelClass, Storage,
+    StoreKey, SubstrateClass, WeightsDigest, WidthRecord, ENGINE_DIGEST_MISMATCH, MODEL_MISMATCH,
     REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
 };
 use om_regulator::selection::MAX_COST;
@@ -379,7 +379,8 @@ fn the_registry_digest_covers_every_field_selection_reads() {
         context: _,
         weights: _,
         form: _,
-        elements: _,
+        element: _,
+        stores: _,
         row_invariance: _,
         certified: _,
         costs: _,
@@ -409,7 +410,10 @@ fn the_registry_digest_covers_every_field_selection_reads() {
     fn context(min: u32, max: u32) -> Change {
         change(move |e| e.context = ContextSpan { min, max })
     }
-    let pairs: [(&str, Change, Change); 30] = [
+    fn stores(kv: Option<Dtype>, state: Option<Dtype>) -> Change {
+        change(move |e| e.stores = Storage { kv, state })
+    }
+    let pairs: [(&str, Change, Change); 33] = [
         // One family on both sides, so that only the variant differs.
         (
             "variant",
@@ -533,9 +537,24 @@ fn the_registry_digest_covers_every_field_selection_reads() {
             change(|e| e.form = None),
         ),
         (
-            "elements",
-            change(|e| e.elements = &[Dtype::Bf16]),
-            change(|e| e.elements = &[Dtype::F32]),
+            "element",
+            change(|e| e.element = Dtype::Bf16),
+            change(|e| e.element = Dtype::F32),
+        ),
+        (
+            "page store",
+            stores(Some(Dtype::Bf16), None),
+            stores(Some(Dtype::F32), None),
+        ),
+        (
+            "state store",
+            stores(None, Some(Dtype::Bf16)),
+            stores(None, Some(Dtype::F32)),
+        ),
+        (
+            "which store",
+            stores(Some(Dtype::Bf16), None),
+            stores(None, Some(Dtype::Bf16)),
         ),
         (
             "row invariance",

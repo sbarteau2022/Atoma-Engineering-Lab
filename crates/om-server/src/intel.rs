@@ -27,7 +27,7 @@ use om_intel::verify_cost::{self, m1_verify_cost, CostRefusal, DraftArm};
 use om_intel::{
     cert_key, choice_values, network_rows, resolve, select_kernels, thread_plan, Evidence,
     KernelClass, KernelSetId, Operator, Purpose, RuleId, Style, SubstrateClass, Value,
-    ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
+    PREFILL_CHUNK, REGISTRY,
 };
 use om_ir::digest::hex;
 use om_ir::{HoleId, OmError};
@@ -115,7 +115,7 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
             set.id.name(),
             set.class.name(),
             set.backend.name(),
-            set.storage.name(),
+            set.storage,
         );
     }
     let networked = matches!(accelerator, AcceleratorAnswer::Device(a) if VARIANTS.iter().any(
@@ -137,7 +137,7 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
         )
     };
 
-    let t = thread_plan(substrate, ENGINE_COMPLETION);
+    let t = thread_plan(substrate);
     let _ = writeln!(out, "\nthreads");
     let _ = writeln!(
         out,
@@ -733,7 +733,7 @@ pub(crate) fn write_served(
                     SubstrateClass::of(machine.substrate),
                     Style::of(facts),
                     &kernels,
-                    &thread_plan(machine.substrate, ENGINE_COMPLETION),
+                    &thread_plan(machine.substrate),
                 ),
                 &kernels.bindings,
             );
@@ -982,14 +982,6 @@ fn bands_of(phase: Phase, context_tokens: u32) -> Vec<Band> {
     )
 }
 
-fn phase_name(phase: Phase) -> &'static str {
-    match phase {
-        Phase::PrefillChunk => "prefill",
-        Phase::Decode => "decode",
-        Phase::Verify => "verify",
-    }
-}
-
 /// The coverage section of the model report (K-R7): for each operation the
 /// model needs, with the weight format it reads, and for each phase, how
 /// many of the phase's bands at the stated context have a variant, which
@@ -1058,7 +1050,7 @@ fn write_operation_coverage(
             let _ = write!(
                 out,
                 "      {}: {covered} of {} bands",
-                phase_name(*phase),
+                phase.name(),
                 bands.len()
             );
             if !names.is_empty() {
@@ -1297,7 +1289,7 @@ pub fn kernel_sets_json(
                 "name": set.id.name(),
                 "class": set.class.name(),
                 "backend": set.backend.name(),
-                "storage": set.storage.name(),
+                "storage": set.storage.to_string(),
                 "usable": usable,
                 "detail": detail,
             })

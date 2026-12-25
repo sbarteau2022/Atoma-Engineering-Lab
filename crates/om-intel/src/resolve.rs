@@ -3,8 +3,8 @@
 //! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
 //! ONE_MIND.md §3.4.4). No source file is carried.
 
-use crate::kernels::{bands_within, bind_bands, needs, Machine, Registry};
-use crate::registry::{certify_bound, KernelClass, KernelSetId, SubstrateClass, REGISTRY};
+use crate::kernels::{bands_within, bind_bands, bound_storage, needs, Machine, Registry};
+use crate::registry::{certify_bound, KernelClass, KernelSetId, Storage, SubstrateClass, REGISTRY};
 use crate::rule::{Evidence, RuleId};
 use om_engine_ir::ids::Phase;
 use om_engine_ir::kernel::{Band, ContextSpan, RowSpan};
@@ -155,8 +155,8 @@ pub fn served_bands(prefill_rows: u32) -> Vec<Band> {
 pub struct KernelPlan {
     pub set: KernelSetId,
     pub class: KernelClass,
-    /// The widest element type the kernels store rows, pages or state in.
-    pub storage: Dtype,
+    /// The element types the kernels keep K/V pages and recurrent state in.
+    pub storage: Storage,
     /// The §9 ledger rows that certify the kernels on this machine.
     pub receipts: Vec<&'static str>,
     /// One binding per layer kind the model uses, in `LayerKind::ALL` order.
@@ -234,15 +234,7 @@ fn served(
         Some(_) => refused(e.hole(), &e),
     })?;
     let receipts = certify_bound(machine.substrate, arch, &bound)?.receipts;
-    let storage = bound
-        .iter()
-        .flat_map(|(_, chosen)| chosen)
-        .flat_map(|(_, entry)| entry.elements)
-        .copied()
-        .max_by_key(|d| d.bytes())
-        .ok_or_else(|| {
-            OmError::Refused("intel.kernels: the bound entries state no element type".into())
-        })?;
+    let storage = bound_storage(model, &bound)?;
     Ok(KernelPlan {
         set: KernelSetId::MlxNetwork,
         class: KernelClass::Throughput,
@@ -252,44 +244,24 @@ fn served(
     })
 }
 
-/// Which engine thread calls the completion callback (`rt_abi.h`,
-/// `RT_COMPLETION_*`). It decides how many threads the engine runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Completion {
-    /// The execution thread calls back between two steps. One engine thread.
-    Inline,
-    /// A second engine thread calls back, so no callback delays a step.
-    Detached,
-}
-
-impl Completion {
-    pub fn engine_threads(self) -> u32 {
-        match self {
-            Completion::Inline => 1,
-            Completion::Detached => 2,
-        }
-    }
-}
-
-/// The mode an engine is in when nothing sets one: the ABI v3 behaviour.
-/// No rule selects `Detached` yet; that rule waits on the step timeline read
-/// in both modes on the target machine (ONE_MIND §3.4.1 S1).
-pub const ENGINE_COMPLETION: Completion = Completion::Inline;
+/// Threads the engine shell runs: its execution thread, which also calls the
+/// completion callback (`RT_COMPLETION_INLINE`, the engine's default). No
+/// rule sets the engine's detached mode, which would add a second.
+const ENGINE_THREADS: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadPlan {
     /// Worker threads of the HTTP edge runtime.
     pub edge_threads: u32,
-    /// Threads the engine shell runs: its execution thread, and a completion
-    /// thread when the completion mode is detached (§3.4.3).
+    /// Threads the engine shell runs (§3.4.3).
     pub engine_threads: u32,
     /// The planner runs on its own thread (§3.4.1 S3).
     pub planner_threads: u32,
 }
 
 /// Rule AI-T1.
-pub fn thread_plan(substrate: &Substrate, completion: Completion) -> ThreadPlan {
-    let engine_threads = completion.engine_threads();
+pub fn thread_plan(substrate: &Substrate) -> ThreadPlan {
+    let engine_threads = ENGINE_THREADS;
     let planner_threads = 1;
     ThreadPlan {
         edge_threads: substrate
@@ -301,11 +273,11 @@ pub fn thread_plan(substrate: &Substrate, completion: Completion) -> ThreadPlan 
     }
 }
 
-/// Rule AI-M1.
-pub fn page_bytes(model: &ModelFacts, storage: Dtype) -> u64 {
+/// Rule AI-M1. `kv` is the element type of the pages.
+pub fn page_bytes(model: &ModelFacts, kv: Dtype) -> u64 {
     (PAGE_TOKENS as u64)
         .saturating_mul(model.kv_elems_per_token())
-        .saturating_mul(storage.bytes())
+        .saturating_mul(kv.bytes())
 }
 
 fn pages_for(context_tokens: u32) -> u64 {
@@ -379,6 +351,14 @@ fn refuse(text: String) -> OmError {
     OmError::Refused(text)
 }
 
+fn unstored(what: &str, field: &str) -> OmError {
+    refuse(format!(
+        "intel.memory: {}: the model keeps {what} and the kernels state no element type for it \
+         ({field}=none)",
+        RuleId::K3
+    ))
+}
+
 /// The bytes a device kernel set's plan divides, and where they came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceBudget {
@@ -410,12 +390,12 @@ pub fn device_budget(
 }
 
 /// Rules AI-M1 to AI-M4, AI-P1 to AI-P5, AI-Q1 to AI-Q3 and AI-V1.
-/// `storage` is the element type of the chosen kernel set (AI-K3). `model` is
+/// `storage` is the two element types of the chosen kernels (AI-K3). `model` is
 /// validated here: its fields are public, and the bound on its element counts
 /// is what keeps the byte counts below from wrapping.
 pub fn size_memory(
     model: &ModelFacts,
-    storage: Dtype,
+    storage: Storage,
     op: &Operator,
 ) -> Result<MemoryPlan, OmError> {
     model.validate()?;
@@ -456,10 +436,18 @@ pub fn size_memory(
     }
     let usable = budget - fixed;
 
-    let page_bytes = page_bytes(model, storage);
-    let snapshot_bytes = model
-        .state_elems_per_sequence()
-        .saturating_mul(storage.bytes());
+    let page_bytes = match storage.kv {
+        Some(kv) => page_bytes(model, kv),
+        None if model.kv_elems_per_token() == 0 => 0,
+        None => return Err(unstored("K/V pages", "storage.kv")),
+    };
+    let snapshot_bytes = match storage.state {
+        Some(state) => model
+            .state_elems_per_sequence()
+            .saturating_mul(state.bytes()),
+        None if model.state_elems_per_sequence() == 0 => 0,
+        None => return Err(unstored("recurrent state", "storage.state")),
+    };
     // Packet SV-2, ONE_MIND.md §8.4.9. After the holes, so a missing budget
     // is still that hole. A recurrent model with no stride refuses by name.
     let (in_flight, stride, reuse) = if model.has_recurrent() {
@@ -564,10 +552,10 @@ pub fn size_memory(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Note {
     /// K/V and state are stored in a different element type from the model's.
-    StorageDiffers { model: Dtype, stored: Dtype },
+    StorageDiffers { model: Dtype, stored: Storage },
     /// The checkpoint's configuration states no element type, so the kernel
     /// set's storage type could not be compared with it.
-    ModelDtypeUnstated { stored: Dtype },
+    ModelDtypeUnstated { stored: Storage },
     /// One page holds every attention layer's slot, so sliding layers keep
     /// K/V for every token. Past the window it is never read again.
     SlidingKvRetained {
@@ -579,9 +567,6 @@ pub enum Note {
         /// The same as a share of the sequence's K/V, in thousandths.
         dead_per_mille: u32,
     },
-    /// A recurrent model with only the two snapshots a step needs: a cached
-    /// prefix can be resumed only by the sequence that holds its state.
-    NoRestorePoints,
     /// AI-M0 takes the whole device budget: open question Q10 has no ruling.
     NoBudgetMargin,
     /// The device reports no largest buffer, so AI-M0's buffer clause was not
@@ -594,15 +579,13 @@ impl fmt::Display for Note {
         match self {
             Note::StorageDiffers { model, stored } => write!(
                 f,
-                "storage differs from the model: the model is {} and this kernel set stores {}",
-                model.name(),
-                stored.name()
+                "storage differs from the model: the model is {} and this kernel set stores {stored}",
+                model.name()
             ),
             Note::ModelDtypeUnstated { stored } => write!(
                 f,
-                "the model states no element type: this kernel set stores {} and that could \
-                 not be compared with the checkpoint",
-                stored.name()
+                "the model states no element type: this kernel set stores {stored} and that \
+                 could not be compared with the checkpoint"
             ),
             Note::SlidingKvRetained {
                 layers,
@@ -616,10 +599,6 @@ impl fmt::Display for Note {
                 dead_per_mille / 10,
                 dead_per_mille % 10
             ),
-            Note::NoRestorePoints => f.write_str(
-                "no restore points: snapshots cover running sequences only, so a cached prefix \
-                 of this recurrent model can be resumed only by the sequence that holds its state",
-            ),
             Note::NoBudgetMargin => f.write_str(
                 "no margin below the device budget and no free-memory bound are applied (open \
                  question Q10)",
@@ -632,22 +611,31 @@ impl fmt::Display for Note {
     }
 }
 
-fn notes(model: &ModelFacts, storage: Dtype, op: &Operator) -> Vec<Note> {
+fn notes(model: &ModelFacts, storage: Storage, op: &Operator) -> Vec<Note> {
     let mut out = Vec::new();
     match model.dtype {
-        Some(stated) if stated != storage => out.push(Note::StorageDiffers {
-            model: stated,
-            stored: storage,
-        }),
+        Some(stated)
+            if [storage.kv, storage.state]
+                .iter()
+                .flatten()
+                .any(|t| *t != stated) =>
+        {
+            out.push(Note::StorageDiffers {
+                model: stated,
+                stored: storage,
+            })
+        }
         Some(_) => {}
         None => out.push(Note::ModelDtypeUnstated { stored: storage }),
     }
     let mut layers = 0u32;
     let mut dead = 0u64;
+    // No store of pages, no page kept past a window.
+    let kv_bytes = storage.kv.map_or(0, Dtype::bytes);
     for l in &model.layers {
         if l.kind == LayerKind::SlidingAttention && op.context_tokens > l.window {
             let past = (op.context_tokens - l.window) as u64;
-            let bytes = past * l.kv_elems_per_token() * storage.bytes();
+            let bytes = past * l.kv_elems_per_token() * kv_bytes;
             if bytes > 0 {
                 layers += 1;
                 dead += bytes;
@@ -655,7 +643,7 @@ fn notes(model: &ModelFacts, storage: Dtype, op: &Operator) -> Vec<Note> {
         }
     }
     if dead > 0 {
-        let total = op.context_tokens as u64 * model.kv_elems_per_token() * storage.bytes();
+        let total = op.context_tokens as u64 * model.kv_elems_per_token() * kv_bytes;
         out.push(Note::SlidingKvRetained {
             layers,
             dead_bytes_per_sequence: dead,
@@ -859,6 +847,7 @@ pub fn choice_values(
 ) -> Vec<Value> {
     use Evidence::{Derived, Designed, Probed};
     use ValueKind::{Count, Name, Text};
+    let stored = |t: Option<Dtype>| Name(t.map_or("none", Dtype::name));
     vec![
         v(
             "substrate_class",
@@ -881,7 +870,13 @@ pub fn choice_values(
         ),
         v(
             "kv_storage",
-            Name(kernels.storage.name()),
+            stored(kernels.storage.kv),
+            RuleId::K3,
+            Derived,
+        ),
+        v(
+            "state_storage",
+            stored(kernels.storage.state),
             RuleId::K3,
             Derived,
         ),
@@ -913,7 +908,7 @@ pub fn resolve(
     Ok(Activation {
         class: SubstrateClass::of(substrate),
         style: Style::of(model),
-        threads: thread_plan(substrate, ENGINE_COMPLETION),
+        threads: thread_plan(substrate),
         notes: notes(model, kernels.storage, op),
         kernels,
         memory,

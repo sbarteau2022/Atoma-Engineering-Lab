@@ -82,10 +82,10 @@ use om_engine_ir::model::{Dtype, ModelFacts};
 use om_engine_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
 use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, TestArm};
 use om_engine_sys::weights::{NormOffsets, WeightConventions, WeightsDesc};
-use om_intel::kernels::{bind_bands, needs, BoundBands, Machine, Registry};
+use om_intel::kernels::{bind_bands, bound_storage, needs, BoundBands, Machine, Registry};
 use om_intel::{
     certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
-    DeviceBudget, Evidence, Note, Operator, Purpose, RuleId,
+    DeviceBudget, Evidence, Note, Operator, Purpose, RuleId, Storage,
 };
 use om_ir::digest::Digest32;
 use om_ir::digest::{hex, unhex};
@@ -251,8 +251,7 @@ pub struct MlxFacts {
     pub page_tokens: Sourced<u32>,
     /// The element type of the K/V pages.
     pub kv_dtype: Sourced<Dtype>,
-    /// The element type recurrent state is kept in. Memory is sized as if the
-    /// pages were this wide too, which overstates them.
+    /// The element type recurrent state is kept in.
     pub state_dtype: Sourced<Dtype>,
     /// Tensor-name prefixes of towers the executor does not run.
     pub ignored_prefixes: Sourced<Vec<String>>,
@@ -401,6 +400,16 @@ pub fn read_facts(towers: &Towers, proof: &Proven) -> Result<MlxFacts, OmError> 
             },
         },
     })
+}
+
+impl MlxFacts {
+    /// The element types of the two pools, as the memory plan takes them.
+    pub fn storage(&self) -> Storage {
+        Storage {
+            kv: Some(self.kv_dtype.value),
+            state: Some(self.state_dtype.value),
+        }
+    }
 }
 
 /// What the MLX backend is started with. The defaults are chosen, not tuned.
@@ -760,7 +769,8 @@ impl ServedKernels {
 /// has no single fit in; refuses, in the words of `om-server intel`, a device
 /// whose arch no certifying row was read on ([`certify_bound`], AI-S2, asked
 /// of the arch probe's answer `arch`); refuses a model whose decode passes
-/// would need two attention reads; and refuses a selection the executor would not run
+/// would need two attention reads; refuses a model whose stated element type
+/// the bound kernels do not store (AI-K3, [`bound_storage`]); and refuses a selection the executor would not run
 /// ([`executor_runs`]), naming the band, the operation and both variants.
 pub fn served_kernels(
     machine: &Machine<'_>,
@@ -788,6 +798,7 @@ pub fn served_kernels(
         ))
     })?;
     let certified = certify_bound(machine.substrate, arch, &bound)?;
+    executor_stores(bound_storage(facts, &bound)?)?;
     // The read is one setting of the executor: the decode attention chosen
     // decides it.
     let attn_read = match bound
@@ -809,6 +820,26 @@ pub fn served_kernels(
         )
     })?;
     agree(&bound, device, attn_read, certified)
+}
+
+/// Refuses kernels registered as keeping a pool in another element type than
+/// the executor's ([`EXECUTOR_POOLS`]): the plan would size a pool that is
+/// not the one allocated.
+fn executor_stores(bound: Storage) -> Result<(), OmError> {
+    for (pool, registered, executor) in [
+        ("K/V pages", bound.kv, EXECUTOR_POOLS.pages),
+        ("recurrent state", bound.state, EXECUTOR_POOLS.state),
+    ] {
+        if let Some(registered) = registered.filter(|t| *t != executor) {
+            return Err(OmError::Refused(format!(
+                "server.mlx: the registry's kernels store the {pool} in another element type \
+                 than the executor (registry={}, executor={}, {EXECUTOR_POOLS_SITE})",
+                registered.name(),
+                executor.name()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The kernels `bound` names, once each is what the executor runs under
@@ -1151,7 +1182,7 @@ pub fn plan_sourced(
     let budget = device_budget(working_set_bytes, cfg.device_budget_bytes)?;
     let memory = size_memory(
         model,
-        facts.state_dtype.value,
+        facts.storage(),
         &Operator {
             purpose: Purpose::Serve,
             context_tokens: reserved_tokens,
@@ -1182,15 +1213,10 @@ pub fn plan_sourced(
     } else {
         0
     };
-    // AI-M0's buffer clause. What one sequence puts in each pool, at the
-    // element types the executor allocates, and the sequences one buffer of
-    // the device then holds.
-    let page_sequence_bytes = per_sequence_bytes(
-        reserved_tokens,
-        om_intel::page_bytes(model, facts.kv_dtype.value),
-        0,
-        0,
-    );
+    // AI-M0's buffer clause. What one sequence puts in each pool, by the
+    // plan's own page and snapshot, and the sequences one buffer of the device
+    // then holds.
+    let page_sequence_bytes = per_sequence_bytes(reserved_tokens, memory.page_bytes, 0, 0);
     let state_sequence_bytes =
         u64::from(per_sequence_snapshots).saturating_mul(memory.snapshot_bytes);
     let tightest = max_buffer_bytes.and_then(|limit| {
@@ -2638,14 +2664,22 @@ mod tests {
     /// included. The repository holds no configuration of the proven
     /// checkpoints, so the models are the real extracts of `om-discover`.
     /// That plan counted no state outside the pool, so none is made here.
+    ///
+    /// Main sized the pages in the state's type. Sized so again the plan is
+    /// main's to the letter; in the pages' own type (AIN-1) every plan main
+    /// made with a width it chose freely or was told is still main's, and only
+    /// widths the memory held down, and refusals, move.
     #[test]
     fn each_proven_row_plans_as_main_did() {
         let want: Vec<&str> = include_str!("../testdata/mlx-plan-0b7998f.txt")
             .lines()
             .filter(|l| !l.starts_with('#'))
             .collect();
-        for p in PROVEN {
-            let facts = read_facts(&proven_towers(), p).unwrap();
+        for (p, as_main) in PROVEN.iter().flat_map(|p| [(p, true), (p, false)]) {
+            let mut facts = read_facts(&proven_towers(), p).unwrap();
+            if as_main {
+                facts.kv_dtype.value = facts.state_dtype.value;
+            }
             let mut got = Vec::new();
             for (name, json) in [
                 (
@@ -2683,22 +2717,31 @@ mod tests {
                                     assert!(!s.spill_snapshots);
                                     format!("{s:?}").replace(", spill_snapshots: false", "")
                                 });
-                                got.push(format!(
+                                let line = format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",
                                     match r {
                                         Ok(s) => s,
                                         Err(e) => format!("ERR {e}"),
                                     }
-                                ));
+                                );
+                                got.push((mr, line));
                             }
                         }
                     }
                 }
             }
             assert_eq!(got.len(), want.len(), "{}", p.name);
-            for (g, w) in got.iter().zip(&want) {
-                assert_eq!(g, w, "{}", p.name);
+            let mut kept = 0;
+            for ((stated, g), w) in got.iter().zip(&want) {
+                let held_down = stated.is_none()
+                    && !w.contains(&format!("max_running: {DEFAULT_MAX_RUNNING},"));
+                if as_main || !(w.contains("=> ERR") || held_down) {
+                    assert_eq!(g, w, "{}", p.name);
+                    kept += 1;
+                }
             }
+            // Of the 122 plans main made, the memory held 2 down.
+            assert_eq!(kept, if as_main { want.len() } else { 120 }, "{}", p.name);
         }
     }
 
@@ -2919,15 +2962,88 @@ mod tests {
     }
 
     /// Tensor bytes of the two proven checkpoints' weight files, 4-bit and
-    /// 8-bit (`evidence/weights/m1/*-stdout-facts-20261213.txt`).
+    /// 8-bit, the vision tower with them (`evidence/weights/m1/*-stdout-facts-20261213.txt`).
     const BASELINE_WEIGHTS: [u64; 2] = [625_124_032, 1_001_071_296];
+
+    /// The bytes of the 8-bit one the executor reads: 201,185,792 are the
+    /// tower's (`evidence/crate-audit/om-intel/PREREG-FIX.txt`, AIN-9).
+    const BASELINE_READ_8BIT: u64 = 799_885_504;
+
+    /// AIN-1 and AIN-9, how many sequences of 8,192 tokens fit the M1: with
+    /// pages and weights sized as before 12, with the pages in their own type
+    /// 18, with the tower left out 19. That count has no overlapped step, so
+    /// five states a sequence; as served (six) it is 16 and 17.
+    #[test]
+    fn the_m1_fits_the_sequences_its_page_type_and_read_weights_allow() {
+        let fits = |facts: &MlxFacts, weights, overlap| {
+            let cfg = MlxConfig {
+                overlap,
+                ..MlxConfig::default()
+            };
+            let p = plan_sourced(&baseline(), facts, weights, Some(&m1_metal()), &cfg).unwrap();
+            // What the server chooses, and the shape of a step, do not move.
+            assert_eq!(p.sched.max_running, DEFAULT_MAX_RUNNING);
+            assert_eq!((p.sched.page_tokens, p.sched.prefill_chunk), (64, 64));
+            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (512, 8));
+            let source = p.max_running.source.to_string();
+            let (_, n) = source.split_once("(fits=").unwrap();
+            n.trim_end_matches(')').parse::<u64>().unwrap()
+        };
+        let mut wide = mlx();
+        wide.kv_dtype.value = wide.state_dtype.value;
+        let whole = BASELINE_WEIGHTS[1];
+        assert_eq!(fits(&wide, whole, false), 12);
+        assert_eq!(fits(&mlx(), whole, false), 18);
+        assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, false), 19);
+        assert_eq!(fits(&wide, whole, true), 11);
+        assert_eq!(fits(&mlx(), whole, true), 16);
+        assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, true), 17);
+    }
+
+    /// AIN-4: the server's own binding refuses a stated element type the bound
+    /// kernels do not store, in the words `intel` refuses it in, and a
+    /// registry whose stores are not the executor's.
+    #[test]
+    fn a_type_the_bound_kernels_do_not_store_is_refused_at_the_servers_binding() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let arch = arch_of(&machine);
+        let mut model = dense_4bit();
+        assert_eq!(model.dtype, Some(Dtype::Bf16));
+        assert!(served_kernels(&machine, &arch, &model, page()).is_ok());
+        model.dtype = Some(Dtype::F16);
+        let server = served_kernels(&machine, &arch, &model, page())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            server.starts_with("intel.kernels: AI-K3: the model states f16 (dtype)"),
+            "{server}"
+        );
+        let intel = om_intel::select_kernels(&machine, &arch, &model, Purpose::Serve);
+        assert_eq!(server, intel.unwrap_err().to_string());
+        executor_stores(mlx().storage()).unwrap();
+        let e = executor_stores(Storage {
+            state: Some(Dtype::Bf16),
+            ..mlx().storage()
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("store the recurrent state in another element type")
+                && e.contains("registry=bf16, executor=f32"),
+            "{e}"
+        );
+    }
 
     /// H-INT-2: on the M1 of R-006 both baseline checkpoints are planned as
     /// they were when the server passed the working set with no rule: width 4,
     /// 512 pages, 8 snapshots. Neither pool is near the largest buffer.
     #[test]
     fn the_m1_plans_the_baseline_as_before_with_the_budget_rule_named() {
-        for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([12, 11]) {
+        for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([18, 16]) {
             let cfg = MlxConfig::default();
             let p = plan_sourced(&baseline(), &mlx(), weights, Some(&m1_metal()), &cfg).unwrap();
             let before = sched_on(&baseline(), &mlx(), weights, Some(5_726_633_984), &cfg);
@@ -3101,8 +3217,8 @@ mod tests {
                 &cfg,
             )
         };
-        // Room for two sequences of 322,535,424 bytes after weights and reserve.
-        let two = 625_124_032 + (1 << 30) + 2 * 322_535_424;
+        // Room for two sequences of 221,872,128 bytes after weights and reserve.
+        let two = 625_124_032 + (1 << 30) + 2 * 221_872_128;
         let p = plan_with(Some(two)).unwrap();
         assert_eq!((p.sched.max_running, p.budget.bytes), (2, two));
         let budget = &p.lines()[1];
