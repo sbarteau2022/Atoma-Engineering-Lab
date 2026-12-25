@@ -1,0 +1,40 @@
+//! R15 second read of WHY-1: how many places has a contract that touches a type which implements a workspace trait,
+//! and one that touches a method of such an impl? How many are whole files that name neither the type nor the trait?
+use om_code::contract::{issue, Ask};
+use om_code::port::LinkedCode;
+use om_harness::agent::code::*;
+use std::collections::*;
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let paths: BTreeSet<String> = std::fs::read_to_string(&a[2]).unwrap().lines().map(str::to_string).collect();
+    let code = LinkedCode::build(&paths, b"x", &mut |p| std::fs::read(format!("{}/{p}", a[1])).map_err(|e| e.to_string())).unwrap();
+    let text: BTreeMap<String, String> = code.paths().map(|p| (String::from_utf8_lossy(p).into_owned(), String::from_utf8_lossy(&code.bytes(p).unwrap()).into_owned())).collect();
+    let mut impls: BTreeSet<(String, String, String, String)> = BTreeSet::new(); // path, type, trait, method symbol
+    for path in text.keys().filter(|p| p.starts_with("crates/") && p.contains("/src/")) {
+        for s in code.symbols_of(path.as_bytes()).unwrap_or_default() {
+            let name = String::from_utf8_lossy(&s.name).into_owned();
+            let Some(rest) = name.strip_prefix("<impl ") else { continue };
+            let Some((tr, ty)) = rest.split_once(" for ") else { continue };
+            let Some((ty, m)) = ty.split_once(">::") else { continue };
+            if m.contains(':') { continue }
+            let tr = tr.split('<').next().unwrap().rsplit("::").next().unwrap().to_string();
+            if !text.values().any(|t| t.contains(&format!("pub trait {tr}"))) { continue }
+            impls.insert((path.clone(), ty.split('<').next().unwrap().to_string(), tr, name.clone()));
+        }
+    }
+    let size = |path: &str, sym: &str, words: &[&str]| {
+        let ask = Ask { packet: "p".into(), base: "b".into(), touched: vec![(path.into(), sym.into())], ..Ask::default() };
+        issue(&code, &ask).ok().map(|c| {
+            let bare = c.places.iter().filter(|p| p.within == "-" && p.sites.is_empty() && !words.iter().any(|w| text[&p.path].contains(w))).count();
+            (c.places.len(), bare)
+        })
+    };
+    let show = |what: &str, mut v: Vec<(usize, usize, String)>| {
+        v.sort(); let n = v.len(); let at = |q: usize| v[(n - 1) * q / 100].0;
+        println!("{what}: {n}; places at 50/75/90/100 percent {} {} {} {}; over 100 places: {}", at(50), at(75), at(90), at(100), v.iter().filter(|x| x.0 > 100).count());
+        for x in v.iter().rev().take(8) { println!("   {} places, {} of them whole files naming neither: {}", x.0, x.1, x.2); }
+    };
+    show("methods", impls.iter().filter_map(|(p, ty, tr, m)| size(p, m, &[ty, tr]).map(|(a, b)| (a, b, format!("{p}#{m}")))).collect());
+    let types: BTreeSet<(String, String)> = impls.iter().map(|i| (i.0.clone(), i.1.clone())).collect();
+    show("types", types.iter().filter_map(|(p, ty)| { let tr: Vec<&str> = impls.iter().filter(|i| i.0 == *p && i.1 == *ty).map(|i| i.2.as_str()).chain([ty.as_str()]).collect(); size(p, ty, &tr).map(|(a, b)| (a, b, format!("{p}#{ty}"))) }).collect());
+}

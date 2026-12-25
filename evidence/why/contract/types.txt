@@ -1,0 +1,45 @@
+How many places does a contract have that touches a type, or a method, a trait asks for?
+(packet WHY-1, after the second review, S2) Run 2026-12-24, cloud CPU, types.rs.txt beside this
+file (the reviewer's program), on the tree of commit 4016653f, the tree that review read.
+
+                                    methods (291)          types (59)
+                                    median  90%  most      median  75%  90%  most  over 100
+  version 2: the chain starts from
+    every link into the trait's file    14   58   164          99  129  179   304        24
+  version 3: it starts from the trait
+    and goes on by symbols              13   47   164          55   88  172   304        12
+  version 3 with no chain from traits    5   40   164          31   75  172   304        12
+(Version 2's row is the reviewer's, second review, S2.)
+
+So the trait rule no longer makes a contract of over 100 places. The twelve that are left are as
+large without it: they come from the older half of the rule, the chain of files that starts at
+the changed file. LinkedCode has 77 places (version 1: 39, version 2: 225), HttpModelPort 40
+(32, 91), ShelfLibrary 304 as before.
+
+What it costs in callers, by the program traits.rs.txt: 30 of 291 methods lose a file that names
+a word like the trait and calls a method of that name, 44 lines at five places, each read by
+hand by the author, and none is a use:
+  18  sitrep.rs:2449        `co.outbox_due.take()`, which is Option's
+  14  regulator.rs:3272     `self.take(1, field)`, a byte reader's
+  10  regulator.rs:4273-4   `p.draft()`, `p.width()` of ForwardPolicy; that file has a struct
+                            named Policy and never names the trait
+   2  dispatch.rs:1265      `body.encode()`, of the loop's own entry body
+
+methods: 291; places at 50/75/90/100 percent 13 20 47 164; over 100 places: 3
+   164 places, 149 of them whole files naming neither: crates/om-harness/src/agent/replay.rs#<im...
+   163 places, 149 of them whole files naming neither: crates/om-harness/src/agent/code.rs#<impl...
+   140 places, 111 of them whole files naming neither: crates/om-harness/src/store.rs#<impl Deli...
+   94 places, 65 of them whole files naming neither: crates/om-harness/src/tool.rs#<impl Executo...
+   92 places, 65 of them whole files naming neither: crates/om-harness/src/executor.rs#<impl Exe...
+   69 places, 55 of them whole files naming neither: crates/om-harness/src/agent/replay.rs#<impl...
+   69 places, 36 of them whole files naming neither: crates/om-sched/src/policy.rs#<impl Policy ...
+   69 places, 36 of them whole files naming neither: crates/om-sched/src/policy.rs#<impl Policy ...
+types: 59; places at 50/75/90/100 percent 55 88 172 304; over 100 places: 12
+   304 places, 286 of them whole files naming neither: crates/om-harness/src/agent/library.rs#Sh...
+   244 places, 123 of them whole files naming neither: crates/om-harness/src/store.rs#DirStore
+   216 places, 190 of them whole files naming neither: crates/om-harness/src/agent/code.rs#Memor...
+   198 places, 178 of them whole files naming neither: crates/om-harness/src/agent/replay.rs#Rec...
+   186 places, 101 of them whole files naming neither: crates/om-harness/src/executor.rs#Process...
+   177 places, 46 of them whole files naming neither: crates/om-sched/src/policy.rs#FcfsLazyLru
+   172 places, 107 of them whole files naming neither: crates/om-harness/src/tool.rs#ToolExecutor
+   152 places, 140 of them whole files naming neither: crates/om-harness/src/agent/replay.rs#Rec...

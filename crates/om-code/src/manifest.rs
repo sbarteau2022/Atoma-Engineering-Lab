@@ -380,7 +380,7 @@ impl Workspace {
     pub fn package_of(&self, path: &str) -> Option<&Package> {
         self.packages
             .iter()
-            .filter(|p| path.starts_with(&format!("{}/", p.dir)))
+            .filter(|p| p.dir.is_empty() || path.starts_with(&format!("{}/", p.dir)))
             .max_by_key(|p| p.dir.len())
     }
 
@@ -475,16 +475,21 @@ pub fn read_workspace(
         what: "the root manifest is not in the list".to_string(),
     })?;
     let tables = read_toml(root_file, root_text)?;
-    let ws = tables
-        .iter()
-        .find(|t| t.header == "workspace" && !t.array)
+    let table = |name: &str| tables.iter().find(|t| t.header == name && !t.array);
+    // A package at the root is a member of its workspace, listed or not, and
+    // without a [workspace] table it is the whole of one (packet GOVERN-2).
+    let package_at_root = table("package").is_some();
+    let ws = table("workspace")
+        .or(table("package"))
         .ok_or_else(|| ManifestError {
             file: root_file.to_string(),
             line: 0,
-            what: "no [workspace] table".to_string(),
+            what: "no [workspace] table and no [package] table".to_string(),
         })?;
+    let none = Vec::new();
     let members = match ws.get("members") {
         Some(Value::Array(items)) => items,
+        None if package_at_root => &none,
         _ => {
             return Err(ManifestError {
                 file: root_file.to_string(),
@@ -494,6 +499,9 @@ pub fn read_workspace(
         }
     };
     let mut dirs = Vec::new();
+    if package_at_root {
+        dirs.push(String::new());
+    }
     for m in members {
         match m {
             Value::Str(s) if !s.contains('*') && !s.contains('?') => {
@@ -502,7 +510,10 @@ pub fn read_workspace(
                     line: ws.line,
                     what: format!("the member {s} climbs above the root"),
                 })?;
-                dirs.push(d);
+                // `.` is the package at the root, which is in already.
+                if !(d.is_empty() && package_at_root) {
+                    dirs.push(d);
+                }
             }
             other => {
                 return Err(ManifestError {

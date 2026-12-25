@@ -1,0 +1,34 @@
+lookups 576 candidate rows 62153 sessions 69
+
+A. independence: first files of sessions
+sessions with a first file 55 distinct first files 55 most common [('crates/om-harness-model/src/campaign.rs', 1), ('crates/om-harness-model/src/http.rs', 1), ('crates/om-code/src/render.rs', 1), ('crates/om-telemetry/src/project.rs', 1), ('crates/om-memory/src/entry.rs', 1), ('crates/om-regulator/src/select.rs', 1)]
+
+B. section 5 with the packet's own target (read in the SAME step)
+phase, given the relation, ANY later read (as filed)       OR  1.33 [0.95, 2.11] n=20 not told apart from 1
+phase, given the relation, SAME step                       OR 10.59 [3.10, 32638800874479.71] n=21 TELLS
+phase, given which relation (4 cells), SAME step           OR 10.79 [2.96, 18668174151296.45] n=13 TELLS
+relation, given the phase, SAME step                       OR 644.73 [222.03, 192862606878129.91] n=52 TELLS
+
+C. phase, same step, by step place, no relation
+step 0: phase -> same step                                 OR  0.23 [0.00, 1.11] n=21 not told apart from 1
+step 1: phase -> same step                                 OR 22.07 [5.60, 53728750092316.89] n=32 TELLS
+step 2: phase -> same step                                 OR  7.72 [2.94, 34.53] n=32 TELLS
+step 3: phase -> same step                                 no ratio (sessions that can tell: 2; key&read 0, key only 45, read only 4, neither 386)
+
+D. is a 'read' counted once? rows with ynow by step, and distinct (session, file)
+step 0: rows 5 distinct 1 dependency 1 caller 1
+step 1: rows 148 distinct 45 dependency 6 caller 41
+step 2: rows 116 distinct 53 dependency 46 caller 4
+step 3: rows 4 distinct 4 dependency 2 caller 4
+
+E. the file IN HAND (latest read) in place of the session's first file
+step 0: rows 5 dependency of file in hand 100.0% caller of file in hand 100.0%   (first file: 100.0% 100.0%)
+step 1: rows 148 dependency of file in hand 23.0% caller of file in hand 87.2%   (first file: 21.6% 89.9%)
+step 2: rows 116 dependency of file in hand 59.5% caller of file in hand 11.2%   (first file: 84.5% 7.8%)
+step 3: rows 4 dependency of file in hand 0.0% caller of file in hand 75.0%   (first file: 50.0% 100.0%)
+same file in hand and first file, share of lookups 0.6528599605522682
+
+F. cluster the bootstrap by first file, phase same step
+clusters 51 OR 7.036327856411115 [ 3.51678087 20.10195769]
+
+G. positives never candidates: how many same-step reads are of files no earlier session read cannot be told from rows.tsv

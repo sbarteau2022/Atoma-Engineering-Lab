@@ -56,9 +56,11 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # 28 with om-ares (packet EDGE-3, 2026-12-25): it reads the harness's logs, whose digests are om-ir's, and names them.
 # 29 with om-gate (packet GATE, 2026-12-25): its log's digests and its refusals are om-ir's. om-server, which held that
 # code, was a dependent already, so an om-ir edit runs no test it did not run before.
+# 30 with om-contract, the subagent's contract (packet WHY-1): it was a module of om-harness on its branch, and an
+# om-ir edit reached it through that crate.
 [om-ir]
 src_lines = 1900
-dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
+dependents = ["om-ares", "om-code", "om-contract", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
 
 # Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: the one gate in front of a listener, with the host and origin rule. In
 # the list with one dependent, because every edge is meant to use it: the next is om-ares (EDGE-2). 4306 lines, of
