@@ -2,21 +2,33 @@
 //! ONE_MIND.md §8.4.57), and what a reset trigger would have cost there.
 //!
 //! ```text
-//! om-loop past-runs --out FILE [--cached-price-permille N]
+//! om-loop past-runs --out FILE [--paper] [--cached-price-permille N]
 //!                   --run DIR [--accept FILE] [--run DIR [--accept FILE]]...
 //! om-loop past-runs --check FILE --window N --trigger-permille N
 //!                   --budget-permille N --max-output-tokens N
 //!                   [--file-budget-permille N] [--cached-price-permille N]
 //! ```
 //!
-//! `--check` says what the governor would have done over the file itself:
-//! run by run in the file's order, the trigger is chosen from the runs before
-//! it and its cost there is set against the plan's own trigger's.
+//! There are two rules, and the file's first line names its own. The *paper*
+//! rule (version 1, `--paper`) takes a run's turns as given. Live they are
+//! not: a worker takes more turns after its context was dropped, and the
+//! trigger that rule chose cost more than never resetting
+//! (evidence/harness/governor-live). Runs made under it still replay; no new
+//! run is governed by it. The *measured* rule (version 2) puts the paper
+//! price right by what runs that did reset early really cost
+//! ([`PastRuns::prices`]).
 //!
-//! A run is read as `om-loop mind enrol` reads it: its chain is verified and
-//! replayed, and only a run that ended in an accepted `finish` its verifier
-//! (or an outside acceptance record) passed is taken. The rest are counted
-//! and left out, so a run that was cheap because it failed teaches nothing.
+//! `--check` of a paper file says what the governor would have done over the
+//! file itself: run by run in the file's order, the trigger is chosen from the
+//! runs before it and its cost there is set against the plan's own trigger's.
+//! Of a measured file it says what was measured, each trigger's price and the
+//! choice.
+//!
+//! A run's chain is verified and replayed. The measured rule takes a run that
+//! was accepted and one that failed (its acceptance record says so, or the
+//! loop ended it before an accepted finish): what a failed run spent is part
+//! of the price of an accepted one. The paper rule takes accepted runs only.
+//! A run nobody judged is counted and left out.
 //! A run its own governor acted on is read only if that choice is the one its
 //! past runs give ([`crate::regulate::verify_acting`]).
 //! That the runs are of the model and the kind of task about to run is the
@@ -28,7 +40,7 @@
 //! tool result counts when a later call names a file the result's call named,
 //! at the harness's bytes per token and at most the plan's clip.
 //!
-//! [`PastRuns::price`] is the learning rule. For one trigger it runs every
+//! [`PastRuns::price`] is the paper rule. For one trigger it runs every
 //! past run again on paper, with its own turns and its own growth, resetting
 //! where the trigger says, and returns the mean input cost of a run: tokens
 //! the endpoint has to read anew at full price, tokens still in its prefix
@@ -42,11 +54,12 @@
 //! Provenance: written in this repository (2026-12-25, packet GOV-ACT). No
 //! source file is carried.
 
-use crate::enrol::{accepted, Refusal};
-use om_harness::agent::{trigger_steps, LoopOption};
+use crate::enrol::{judged, Judged};
+use om_harness::agent::{trigger_options, trigger_steps, LoopOption};
 use om_harness::ir::harness::{Digest32, Ended};
 use om_harness::ir::harness_loop::{
-    ArgValue, CallArgs, Disposition, EntryKind, LoopPlan, ModelReply, REPORT_BYTES_PER_TOKEN,
+    ArgValue, CallArgs, Disposition, EntryKind, LoopPlan, LoopPoint, ModelReply,
+    REPORT_BYTES_PER_TOKEN,
 };
 use om_harness::{sha256, DeliverableStore, LoopLog};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,14 +68,16 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-loop past-runs --out FILE [--cached-price-permille N] --run DIR [--accept FILE] [--run DIR ...]\n       om-loop past-runs --check FILE --window N --trigger-permille N --budget-permille N --max-output-tokens N [--file-budget-permille N] [--cached-price-permille N]";
-const MAGIC: &str = "om-past-runs 1";
+const USAGE: &str = "usage: om-loop past-runs --out FILE [--paper] [--cached-price-permille N] --run DIR [--accept FILE] [--run DIR ...]\n       om-loop past-runs --check FILE --window N --trigger-permille N --budget-permille N --max-output-tokens N [--file-budget-permille N] [--cached-price-permille N]";
+const PAPER: &str = "om-past-runs 1";
+const MEASURED: &str = "om-past-runs 2";
 
 /// The most bytes of a past-runs file that are read. The 69 runs of corpus c3
 /// take 36 KiB.
 pub const MAX_PAST_RUNS_BYTES: u64 = 16 << 20;
 
-/// Fewest past runs a governor may act on. On the 69 accepted sessions of
+/// Fewest past runs a governor may act on: of the measured rule, at the plan's
+/// trigger or above it, and as many below it. On the 69 accepted sessions of
 /// corpus c3 a trigger learned from 4 runs cost held-out runs at most 1.7
 /// points more than one learned from 34 (evidence/harness/governor-acting,
 /// rules.txt).
@@ -81,16 +96,29 @@ pub struct PastTurn {
     pub again: u32,
 }
 
-/// One accepted past run, named by its chain's head.
+/// One past run, named by its chain's head.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PastRun {
     pub head: Digest32,
+    /// The tokens in context, with the output allowance, past which the run
+    /// reset; `None` without a reset policy, and always in a paper file.
+    pub trigger: Option<u64>,
+    /// It was accepted; always so in a paper file.
+    pub accepted: bool,
     pub turns: Vec<PastTurn>,
+}
+
+/// How the prices are made from the past runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    Paper,
+    Measured,
 }
 
 /// The past runs a governor prices its options from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PastRuns {
+    pub rule: Rule,
     pub cached_price_permille: u16,
     pub runs: Vec<PastRun>,
 }
@@ -131,9 +159,31 @@ impl PastRun {
     /// In 128 bits, which counts of 32 bits and one `u64` budget a turn
     /// cannot overflow.
     fn cost(&self, trigger: u64, cached_price: u16, reset: ResetCost) -> u128 {
+        self.on_paper(trigger, cached_price, reset).0
+    }
+
+    /// The run's input cost as it was, in thousandths of a token, by the
+    /// cache the paper assumes: a request finds the one before it cached, and
+    /// after a reset (the one time a request is shorter than the last) only
+    /// what the first request held.
+    fn cost_as_run(&self, cached_price: u16) -> u128 {
+        let (price, mut before, mut total) = (u128::from(cached_price), 0u128, 0u128);
+        let first = self.turns.first().map_or(0, |t| u128::from(t.prompt));
+        for turn in &self.turns {
+            let prompt = u128::from(turn.prompt);
+            let hit = if prompt < before { first } else { before }.min(prompt);
+            total += price * hit + 1000 * (prompt - hit);
+            before = prompt;
+        }
+        total
+    }
+
+    /// [`PastRun::cost`], and how often the run would have reset.
+    fn on_paper(&self, trigger: u64, cached_price: u16, reset: ResetCost) -> (u128, u128) {
         let Some(first) = self.turns.first() else {
-            return 0;
+            return (0, 0);
         };
+        let mut resets = 0;
         let price = u128::from(cached_price);
         let base = u128::from(first.prompt);
         let filled = u128::from(reset.report) + u128::from(reset.files);
@@ -154,6 +204,7 @@ impl PastRun {
                     total += price * base + 1000 * filled;
                     cached = base + filled;
                     dropped = used;
+                    resets += 1;
                     context = cached + u128::from(turn.again).min(context.saturating_sub(base));
                 }
             }
@@ -162,11 +213,124 @@ impl PastRun {
             cached = context;
             before = Some(turn);
         }
-        total
+        (total, resets)
     }
 }
 
+/// What the runs of a measured file say against a plan's own trigger.
+struct Measured<'a> {
+    /// Runs at the plan's trigger or above it: their turns are what the task
+    /// takes without an early reset. The paper replays them.
+    kept: Vec<&'a PastRun>,
+    /// Runs under a lower trigger, whether or not one reached it.
+    early: Vec<&'a PastRun>,
+    /// Of `early`: what an accepted run cost, in thousandths of a token, what
+    /// the paper says it should have, and the paper's resets of a run, each
+    /// as a mean over the runs' own triggers.
+    cost: u128,
+    paper: u128,
+    resets: u128,
+}
+
+/// Resets are counted in millionths, so that a mean of a few runs holds.
+const RESET_PARTS: u128 = 1_000_000;
+
+fn passed(runs: &[&PastRun]) -> u128 {
+    runs.iter().filter(|r| r.accepted).count() as u128
+}
+
 impl PastRuns {
+    /// The price of each option in tokens; the first is the plan's trigger.
+    ///
+    /// By the measured rule: what an accepted run costs, the failed ones'
+    /// spending included. The paper prices each trigger over the runs that
+    /// did not reset early. Runs that did say how far that is off, and the
+    /// difference is charged to every trigger in proportion to the resets the
+    /// paper gives it: none to one that never resets, all of it to the trigger
+    /// that was measured, whose price is then exactly what it was measured to
+    /// cost. (A few real runs that put a cheap simulation right:
+    /// prediction-powered inference as in arXiv:2510.04354; ours is the
+    /// unpaired form without its interval.) A difference in favour of resetting
+    /// is not extended past the resets it was measured at. Refuses fewer than
+    /// [`MIN_RUNS`] runs on either side, and a side with none accepted.
+    pub fn prices(&self, options: &[LoopOption], reset: ResetCost) -> Result<Vec<u64>, String> {
+        if self.rule == Rule::Paper {
+            return options
+                .iter()
+                .map(|o| self.price(o.tokens, reset))
+                .collect();
+        }
+        let plans = options.first().ok_or("past runs: no trigger to price")?;
+        let m = self.measured(plans.tokens, reset)?;
+        options
+            .iter()
+            .map(|o| {
+                let (paper, resets) = self.paper_mean(&m.kept, o.tokens, reset);
+                let price = if m.cost >= m.paper {
+                    paper + (m.cost - m.paper) * resets / m.resets
+                } else {
+                    let share = resets.min(m.resets);
+                    paper.saturating_sub((m.paper - m.cost) * share / m.resets)
+                };
+                u64::try_from(price / 1000).map_err(|_| {
+                    format!("past runs: a price is past 64 bits (trigger={})", o.tokens)
+                })
+            })
+            .collect()
+    }
+
+    /// Per accepted run of `kept`: the paper's cost under `trigger`, and its
+    /// resets in [`RESET_PARTS`].
+    fn paper_mean(&self, kept: &[&PastRun], trigger: u64, reset: ResetCost) -> (u128, u128) {
+        let (cost, resets) = kept
+            .iter()
+            .map(|r| r.on_paper(trigger, self.cached_price_permille, reset))
+            .fold((0, 0), |(c, n), (cost, resets)| (c + cost, n + resets));
+        let of = passed(kept).max(1);
+        (cost / of, resets * RESET_PARTS / of)
+    }
+
+    fn measured(&self, plans: u64, reset: ResetCost) -> Result<Measured<'_>, String> {
+        let (early, kept): (Vec<_>, Vec<_>) = self
+            .runs
+            .iter()
+            .partition(|r| r.trigger.is_some_and(|t| t < plans));
+        for (what, runs) in [
+            ("at the plan's trigger or without resets", &kept),
+            ("under a lower trigger", &early),
+        ] {
+            if runs.len() < MIN_RUNS || passed(runs) == 0 {
+                return Err(format!(
+                    "past runs: too few past runs to act on {what}: record some with om-loop --reset-trigger-permille and read them with om-loop past-runs (runs={}, accepted={}, needed={MIN_RUNS})",
+                    runs.len(),
+                    passed(runs)
+                ));
+            }
+        }
+        let cost: u128 = early
+            .iter()
+            .map(|r| r.cost_as_run(self.cached_price_permille))
+            .sum();
+        let (paper, resets) = early
+            .iter()
+            .filter_map(|r| r.trigger)
+            .map(|t| self.paper_mean(&kept, t, reset))
+            .fold((0, 0), |(c, n), (cost, resets)| (c + cost, n + resets));
+        let of = early.len() as u128;
+        if resets / of == 0 {
+            return Err(format!(
+                "past runs: the lower triggers are too near the plan's to measure a reset (runs={of})"
+            ));
+        }
+        Ok(Measured {
+            cost: cost / passed(&early),
+            paper: paper / of,
+            resets: resets / of,
+            kept,
+            early,
+        })
+    }
+
     /// The mean input cost of a past run under `trigger` tokens, in tokens.
     /// Refuses one that no count of 64 bits holds.
     pub fn price(&self, trigger: u64, reset: ResetCost) -> Result<u64, String> {
@@ -181,19 +345,31 @@ impl PastRuns {
         })
     }
 
-    /// The digest of [`PastRuns::encode`]'s text, which a version 23 plan
+    /// The digest of [`PastRuns::encode`]'s text, which an acting plan
     /// names.
     pub fn digest(&self) -> Digest32 {
         sha256(self.encode().as_bytes())
     }
 
     pub fn encode(&self) -> String {
+        let magic = match self.rule {
+            Rule::Paper => PAPER,
+            Rule::Measured => MEASURED,
+        };
         let mut t = format!(
-            "{MAGIC}\ncached_price_permille {}\n",
+            "{magic}\ncached_price_permille {}\n",
             self.cached_price_permille
         );
         for r in &self.runs {
-            let _ = writeln!(t, "run {} {}", r.head, r.turns.len());
+            let _ = write!(t, "run {} {}", r.head, r.turns.len());
+            if self.rule == Rule::Measured {
+                let end = if r.accepted { "accepted" } else { "failed" };
+                let _ = match r.trigger {
+                    Some(at) => write!(t, " trigger {at} {end}"),
+                    None => write!(t, " trigger none {end}"),
+                };
+            }
+            t.push('\n');
             for u in &r.turns {
                 let _ = writeln!(t, "{} {} {}", u.prompt, u.completion, u.again);
             }
@@ -206,9 +382,11 @@ impl PastRuns {
     pub fn decode(text: &str) -> Result<PastRuns, String> {
         let mut lines = text.lines().enumerate().map(|(i, l)| (i + 1, l));
         let bad = |n: usize, what: &str| format!("past runs: {what} (line={n})");
-        if lines.next().map(|(_, l)| l) != Some(MAGIC) {
-            return Err(bad(1, "not a past-runs file of version 1"));
-        }
+        let rule = match lines.next().map(|(_, l)| l) {
+            Some(PAPER) => Rule::Paper,
+            Some(MEASURED) => Rule::Measured,
+            _ => return Err(bad(1, "not a past-runs file of version 1 or 2")),
+        };
         let price = lines
             .next()
             .and_then(|(_, l)| l.strip_prefix("cached_price_permille "))
@@ -228,6 +406,22 @@ impl PastRuns {
                 .and_then(|c| c.parse().ok())
                 .filter(|c| *c > 0)
                 .ok_or_else(|| bad(n, "a run has no turns"))?;
+            let (trigger, accepted) = match (rule, f.next(), f.next(), f.next()) {
+                (Rule::Paper, None, None, None) => (None, true),
+                (
+                    Rule::Measured,
+                    Some("trigger"),
+                    Some(at),
+                    Some(end @ ("accepted" | "failed")),
+                ) => {
+                    let at = match at {
+                        "none" => None,
+                        at => Some(at.parse().map_err(|_| bad(n, "a trigger is a count"))?),
+                    };
+                    (at, end == "accepted")
+                }
+                _ => return Err(bad(n, "a run line is not of the file's version")),
+            };
             if !heads.insert(head) {
                 return Err(bad(n, "a run is given twice"));
             }
@@ -244,9 +438,15 @@ impl PastRuns {
                     again,
                 });
             }
-            runs.push(PastRun { head, turns });
+            runs.push(PastRun {
+                head,
+                trigger,
+                accepted,
+                turns,
+            });
         }
         let me = PastRuns {
+            rule,
             cached_price_permille: price,
             runs,
         };
@@ -381,33 +581,74 @@ fn turns_of<S: DeliverableStore>(
     Ok(turns)
 }
 
-/// Reads one run folder; `Ok(None)` for a run that was not accepted, which
-/// is also what an acceptance record that holds a failed check says.
-pub fn past_run(run_dir: &Path, accept: Option<&[u8]>) -> Result<Option<PastRun>, String> {
-    if accept.is_some_and(|r| r.split(|b| *b == b'\n').any(|l| l.starts_with(b"FAIL "))) {
+/// The tokens past which a run reset: its governor's choice, else its plan's.
+fn trigger_of(plan: &LoopPlan, log: &LoopLog) -> Result<Option<u64>, String> {
+    let (mut window, mut ran) = (0, None);
+    for entry in log.entries() {
+        match &entry.body().kind {
+            EntryKind::Open { window: w, .. } => window = *w,
+            EntryKind::Governed {
+                point: LoopPoint::Trigger,
+                proposed,
+                ..
+            } => ran = Some(*proposed),
+            _ => {}
+        }
+    }
+    let options = trigger_options(plan, window);
+    let Some(plans) = options.first() else {
         return Ok(None);
-    }
-    let (plan, log, store) = match accepted(run_dir, accept) {
-        Ok(run) => run,
-        Err(Refusal::NotKnowledge(_)) => return Ok(None),
-        Err(Refusal::Fault(why)) => return Err(why),
     };
-    let turns = turns_of(&plan, &log, &store)?;
-    if turns.is_empty() {
-        return Err("an accepted run holds no reply".to_string());
+    let ran = ran.unwrap_or(plans.value);
+    let at = options.iter().find(|o| o.value == ran);
+    let at = at.ok_or("the run's trigger is no option of its plan")?;
+    Ok(Some(at.tokens))
+}
+
+/// Reads one run folder for a file of `rule`. `Ok(None)` for a run the rule
+/// leaves out: one nobody judged, and by the paper rule one that failed.
+/// The measured rule refuses a run that reset in the way of before plan
+/// version 24: what that cost says nothing of a lean reset.
+pub fn past_run(
+    run_dir: &Path,
+    accept: Option<&[u8]>,
+    rule: Rule,
+) -> Result<Option<PastRun>, String> {
+    let (plan, log, store, verdict) = judged(run_dir, accept)?;
+    let accepted = match (rule, verdict) {
+        (_, Judged::Accepted) => true,
+        (Rule::Measured, Judged::Failed) => false,
+        _ => return Ok(None),
+    };
+    let trigger = match rule {
+        Rule::Paper => None,
+        Rule::Measured => trigger_of(&plan, &log)?,
+    };
+    if trigger.is_some() && !plan.parts().policy.lean_reset {
+        let mut entries = log.entries().iter();
+        if entries.any(|e| matches!(e.body().kind, EntryKind::Reset(_))) {
+            return Err("the run reset in the way of before plan version 24".to_string());
+        }
     }
-    Ok(Some(PastRun {
-        head: log.head(),
-        turns,
-    }))
+    let turns = turns_of(&plan, &log, &store)?;
+    match (turns.is_empty(), accepted) {
+        (true, true) => Err("an accepted run holds no reply".to_string()),
+        // It ended before the model answered once: it spent nothing here.
+        (true, false) => Ok(None),
+        _ => Ok(Some(PastRun {
+            head: log.head(),
+            trigger,
+            accepted,
+            turns,
+        })),
+    }
 }
 
 /// The trigger of least price, the first of equals: what om-regulator's
 /// acting decision takes, for [`check`].
 fn choose(past: &PastRuns, reset: ResetCost, options: &[LoopOption]) -> Result<LoopOption, String> {
     let mut best: Option<(u64, LoopOption)> = None;
-    for o in options {
-        let cost = past.price(o.tokens, reset)?;
+    for (o, cost) in options.iter().zip(past.prices(options, reset)?) {
         if best.is_none_or(|(c, _)| cost < c) {
             best = Some((cost, *o));
         }
@@ -469,9 +710,42 @@ fn check(rest: &[String]) -> Result<Vec<String>, String> {
     };
     let price = past.cached_price_permille;
     let mut lines = Vec::new();
+    if past.rule == Rule::Measured {
+        let m = past.measured(plans.tokens, reset)?;
+        for (what, runs) in [("kept", &m.kept), ("early", &m.early)] {
+            let turns: usize = runs.iter().map(|r| r.turns.len()).sum();
+            lines.push(format!(
+                "{what}: runs={} accepted={} turns={turns}",
+                runs.len(),
+                passed(runs)
+            ));
+        }
+        lines.push(format!(
+            "an accepted early run: cost={} on_paper={} resets_on_paper_millionths={}",
+            m.cost / 1000,
+            m.paper / 1000,
+            m.resets
+        ));
+        for (o, cost) in options.iter().zip(past.prices(&options, reset)?) {
+            let (paper, _) = past.paper_mean(&m.kept, o.tokens, reset);
+            lines.push(format!(
+                "trigger_permille={} tokens={} cost={cost} on_paper={}",
+                o.value,
+                o.tokens,
+                paper / 1000
+            ));
+        }
+        let chosen = choose(&past, reset, &options)?;
+        lines.push(format!(
+            "check: cached_price_permille={price} report={} files={} chosen_permille={}",
+            reset.report, reset.files, chosen.value
+        ));
+        return Ok(lines);
+    }
     let (mut acted, mut kept, mut dearer, mut worst) = (0u128, 0u128, 0usize, 0u128);
     for i in MIN_RUNS..past.runs.len() {
         let before = PastRuns {
+            rule: Rule::Paper,
             cached_price_permille: past.cached_price_permille,
             runs: past.runs[..i].to_vec(),
         };
@@ -514,8 +788,13 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
     let mut out: Option<PathBuf> = None;
     let mut price = DEFAULT_CACHED_PRICE_PERMILLE;
     let mut asked: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    let mut rule = Rule::Measured;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
+        if flag == "--paper" {
+            rule = Rule::Paper;
+            continue;
+        }
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
             "--out" => out = Some(value.into()),
@@ -542,7 +821,7 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
     // caller's.
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = std::sync::atomic::AtomicUsize::new(0);
-    /// What one run gave: itself, nothing (not accepted), or why it failed.
+    /// What one run gave: itself, nothing (left out), or why it was refused.
     type Read = Result<Option<PastRun>, String>;
     let read = std::sync::Mutex::new(vec![None::<Read>; asked.len()]);
     std::thread::scope(|s| {
@@ -556,7 +835,7 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
                     .as_ref()
                     .map(|p| std::fs::read(p).map_err(|e| format!("{e} (file={})", p.display())))
                     .transpose()
-                    .and_then(|record| past_run(dir, record.as_deref()))
+                    .and_then(|record| past_run(dir, record.as_deref(), rule))
                     .map_err(|e| format!("{e} (run={})", dir.display()));
                 if let Ok(mut slots) = read.lock() {
                     slots[i] = Some(got);
@@ -573,6 +852,7 @@ fn run(rest: &[String]) -> Result<Vec<String>, String> {
         }
     }
     let past = PastRuns {
+        rule,
         cached_price_permille: price,
         runs,
     };

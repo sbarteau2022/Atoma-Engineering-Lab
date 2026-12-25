@@ -20,7 +20,7 @@ for run in $(find "$work" -type d -path '*/s[0-9][0-9][0-9]/run' | sort); do
     args+=(--run "$run")
     [ ! -f "${run%/run}/verify.txt" ] || args+=(--accept "${run%/run}/verify.txt")
 done
-"$loop" past-runs --out "$out/past-runs.txt" "${args[@]}" | tee "$out/check.txt"
+"$loop" past-runs --paper --out "$out/past-runs.txt" "${args[@]}" | tee "$out/check.txt"
 for budget in 100 50 16; do
     for price in 1000 250 100; do
         "$loop" past-runs --check "$out/past-runs.txt" --window 131072 --trigger-permille 800 \

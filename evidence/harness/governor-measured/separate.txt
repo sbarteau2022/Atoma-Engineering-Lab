@@ -1,0 +1,3 @@
+cached at 1000 permille: same as om-loop, chooses 800. One task left out at a time: it never resets the held-out task early, cheaper than the early reset that was run there on 5 of 5, at 583 permille of its cost
+cached at 250 permille: same as om-loop, chooses 800. One task left out at a time: it never resets the held-out task early, cheaper than the early reset that was run there on 5 of 5, at 574 permille of its cost
+cached at 100 permille: same as om-loop, chooses 800. One task left out at a time: it never resets the held-out task early, cheaper than the early reset that was run there on 5 of 5, at 562 permille of its cost

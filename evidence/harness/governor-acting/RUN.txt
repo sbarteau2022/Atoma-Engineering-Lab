@@ -13,3 +13,5 @@ rules.txt      scripts/verify/governor_acting_rules.py: the same nine lines from
 Scored again the same day for the lean reset of loop plan version 24: a reset waits until the context holds twice what the last one
 dropped. past-runs.txt is unchanged, byte for byte; check.txt and rules.txt are new. The two rules asked at every turn have no such bar.
 Tokens used again are a lower bound: a file read before and read again. What a run remembered without reading again is not in them.
+
+Since the measured rule (2026-12-25) `om-loop past-runs` writes version 2 unless asked for --paper; governor_acting.sh asks for it.
