@@ -1,19 +1,16 @@
-//! Raw mirror of the model and weights descriptors of `native/rt/rt_abi.h`
-//! (ABI v3).
+//! Raw mirror of `native/rt/rt_abi.h` (ABI v4), as far as this crate calls it.
 //!
 //! Provenance: rebuilt from `src/rt/abi.rs` in
 //! `sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`; intake record
-//! IR-A-ADAPT-01 (ONE_MIND.md §4.6). The source file mirrors the whole
-//! header. This slice carries what model discovery builds: the layer, model,
-//! TPPE, injection, quantization and weights descriptors and their constants.
-//! The pool, step and result types are here too, for the engine binding
-//! (`crate::engine`; packet P2-37).
+//! IR-A-ADAPT-01 (ONE_MIND.md §4.6). It carries the layer, model,
+//! TPPE, injection, quantization and weights descriptors and their constants,
+//! and the pool, step, result and probe types of the calls bound in
+//! `crate::engine` and the crate root.
 //!
-//! The source pinned each struct's size at compile time and nothing else, so
-//! two equally sized fields written in the wrong order would have passed.
-//! Here the sizes are pinned the same way and [`verify_layout`] also compares
-//! every field offset with the offsets the C++ compiler gives the header
-//! itself (`native/abi_layout.cpp`).
+//! The sizes are pinned at compile time, [`verify_layout`] compares every
+//! field offset with what the C++ compiler gives the header
+//! (`native/abi_layout.cpp`), and `tests/abi_header.rs` compares constants,
+//! field types and call signatures with the header's text.
 //!
 //! Only `#[repr(C)]` types and constants live here. [`crate::raw`] and
 //! [`crate::weights`] build them from the typed forms.
@@ -23,7 +20,6 @@ use om_ir::OmError;
 use std::ffi::c_char;
 use std::mem::{offset_of, size_of};
 
-/// 4 since packet FX-5a: `rt_mlx_settings` gained `math` and `reserved`.
 pub const RT_ABI_VERSION: u32 = 4;
 
 pub const RT_LAYER_FULL_ATTENTION: u32 = 1;
@@ -111,6 +107,25 @@ pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;
 pub const RT_MLX_MOE_GENERAL: u32 = 2;
 pub const RT_MLX_ARM_NONE: u32 = 0;
 pub const RT_MLX_ARM_VERIFY: u32 = 4;
+
+pub const RT_OS_UNKNOWN: u32 = 0;
+pub const RT_OS_LINUX: u32 = 1;
+pub const RT_OS_MACOS: u32 = 2;
+pub const RT_ARCH_UNKNOWN: u32 = 0;
+pub const RT_ARCH_X86_64: u32 = 1;
+pub const RT_ARCH_ARM64: u32 = 2;
+pub const RT_SUBSTRATE_KNOWN_CORES: u32 = 1;
+pub const RT_SUBSTRATE_KNOWN_PERF_CORES: u32 = 2;
+pub const RT_SUBSTRATE_KNOWN_MEMORY: u32 = 4;
+pub const RT_SUBSTRATE_KNOWN_CPU_NAME: u32 = 8;
+pub const RT_ACCEL_NONE: u32 = 0;
+pub const RT_ACCEL_METAL: u32 = 1;
+pub const RT_ACCEL_MLX_CPU: u32 = 2;
+pub const RT_ACCEL_CUDA: u32 = 3;
+pub const RT_ACCEL_KNOWN_NAME: u32 = 1;
+pub const RT_ACCEL_KNOWN_WORKING_SET: u32 = 2;
+pub const RT_ACCEL_KNOWN_MAX_BUFFER: u32 = 4;
+pub const RT_ACCEL_ARCH_KNOWN_ID: u32 = 1;
 
 /// Weight conventions (`rt_weight_conventions`, packet MC-1).
 pub const RT_ACT_SILU: u32 = 1;
@@ -226,8 +241,8 @@ pub struct rt_weights_desc {
     pub tie_embeddings: u32,
 }
 
-/// `rt_weight_conventions`: facts of a family's reference code the executor
-/// used to hold as literals (additive to ABI v3; packet MC-1).
+/// `rt_weight_conventions`: facts of a family's reference code that its
+/// configuration does not carry (packet MC-1).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct rt_weight_conventions {
@@ -240,7 +255,7 @@ pub struct rt_weight_conventions {
     pub norm_offset: [f32; RT_NORM_ROLE_COUNT],
 }
 
-/// `rt_mlx_settings`: the MLX executor's switches (ABI v4: `math` and `reserved` added).
+/// `rt_mlx_settings`: the MLX executor's switches.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rt_mlx_settings {
@@ -250,7 +265,7 @@ pub struct rt_mlx_settings {
     pub profile: u32,
     pub ignored_prefix_count: u32,
     pub test_arm: u32,
-    /// `RT_MATH_*`, the math the engine is created with (ABI v4).
+    /// `RT_MATH_*`, the math the engine is created with.
     pub math: u32,
     /// Must be 0.
     pub reserved: u32,
@@ -431,9 +446,8 @@ pub struct rt_step_result {
     pub receipt_sha256: [u8; 32],
 }
 
-/// `rt_accel_arch` (packet SV-1, 2026-12-15): the accelerator's
-/// architecture string, GPU families and compile probes. An addition beside
-/// `rt_accel`; `RT_ABI_VERSION` is unchanged.
+/// `rt_accel_arch` (packet SV-1): the accelerator's architecture string, GPU
+/// families and compile probes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rt_accel_arch {
@@ -447,10 +461,7 @@ pub struct rt_accel_arch {
     pub note: [c_char; 128],
 }
 
-/// `rt_substrate` (packet P2-15): the host the engine runs on. Its offsets
-/// are compared with the header's by `verify_layout` since the outside audit
-/// of 2026-12-19 (ONE_MIND.md 8.4.21); before that this mirror lived in
-/// `lib.rs` with its size pinned and its offsets unchecked.
+/// `rt_substrate` (packet P2-15): the host the engine runs on.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rt_substrate {
@@ -467,7 +478,6 @@ pub struct rt_substrate {
 }
 
 /// `rt_accel` (packet P2-15): the accelerator the engine could run on.
-/// Offsets checked by `verify_layout`, as `rt_substrate`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rt_accel {
@@ -666,13 +676,11 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 258, "228 fields and 30 struct sizes");
+        assert_eq!(header.len(), 258, "232 fields and 26 struct sizes");
     }
 
-    /// Outside audit 2026-12-19 (ONE_MIND.md 8.4.21): `rt_substrate` and
-    /// `rt_accel` had a pinned size and no offset check, so two fields of
-    /// one width could trade places unseen. Each is now in the list, and a
-    /// swap inside either is named.
+    /// Two fields of one width that trade places inside a hardware record are
+    /// named (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
     #[test]
     fn a_moved_field_of_the_hardware_records_is_named() {
         let at = |name: &str| LAYOUT.iter().position(|(n, _)| *n == name).unwrap();

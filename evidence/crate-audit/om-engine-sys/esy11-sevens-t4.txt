@@ -1,0 +1,65 @@
+SEVENS mlx 0.32.5 Device(gpu, 0)
+SEVENS head 1 rows: whole 4.934 ms, sevens 2.822 ms, equal to each row alone: whole True, sevens True
+SEVENS head 1 positions: whole 2.790 ms, sevens 2.859 ms, equal to each row alone: whole True, sevens True
+SEVENS head 4 rows: whole 11.140 ms, sevens 11.150 ms, equal to each row alone: whole True, sevens True
+SEVENS head 4 positions: whole 11.176 ms, sevens 11.163 ms, equal to each row alone: whole True, sevens True
+SEVENS head 7 rows: whole 19.725 ms, sevens 19.771 ms, equal to each row alone: whole True, sevens True
+SEVENS head 7 positions: whole 19.668 ms, sevens 19.706 ms, equal to each row alone: whole True, sevens True
+SEVENS head 8 rows: whole 171.003 ms, sevens 23.074 ms, equal to each row alone: whole False, sevens True
+SEVENS head 8 positions: whole 22.417 ms, sevens 23.071 ms, equal to each row alone: whole False, sevens True
+SEVENS head 16 rows: whole 344.530 ms, sevens 47.090 ms, equal to each row alone: whole False, sevens True
+SEVENS head 16 positions: whole 23.170 ms, sevens 47.211 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 1 rows: whole 0.181 ms, sevens 0.194 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp up 1 positions: whole 0.181 ms, sevens 0.195 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp up 4 rows: whole 0.270 ms, sevens 0.292 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp up 4 positions: whole 0.248 ms, sevens 0.268 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp up 7 rows: whole 0.304 ms, sevens 0.307 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp up 7 positions: whole 0.292 ms, sevens 0.311 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp up 8 rows: whole 2.850 ms, sevens 0.427 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 8 positions: whole 0.812 ms, sevens 0.419 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 16 rows: whole 5.265 ms, sevens 0.686 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 16 positions: whole 0.822 ms, sevens 0.662 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 32 rows: whole 10.069 ms, sevens 1.232 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 32 positions: whole 2.904 ms, sevens 2.506 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 64 rows: whole 19.541 ms, sevens 2.326 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 64 positions: whole 5.470 ms, sevens 4.853 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 256 rows: whole 77.580 ms, sevens 8.750 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 256 positions: whole 5.922 ms, sevens 8.885 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 512 rows: whole 156.664 ms, sevens 17.595 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp up 512 positions: whole 9.788 ms, sevens 17.585 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 1 rows: whole 0.154 ms, sevens 0.168 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp down 1 positions: whole 0.152 ms, sevens 0.160 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp down 4 rows: whole 0.231 ms, sevens 0.245 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp down 4 positions: whole 0.223 ms, sevens 0.234 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp down 7 rows: whole 0.309 ms, sevens 0.325 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp down 7 positions: whole 0.305 ms, sevens 0.324 ms, equal to each row alone: whole True, sevens True
+SEVENS mlp down 8 rows: whole 3.181 ms, sevens 0.418 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 8 positions: whole 2.341 ms, sevens 0.416 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 16 rows: whole 6.422 ms, sevens 0.639 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 16 positions: whole 2.304 ms, sevens 0.626 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 32 rows: whole 11.072 ms, sevens 1.153 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 32 positions: whole 4.137 ms, sevens 1.064 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 64 rows: whole 20.119 ms, sevens 2.160 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 64 positions: whole 7.422 ms, sevens 2.097 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 256 rows: whole 78.517 ms, sevens 8.650 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 256 positions: whole 7.460 ms, sevens 8.717 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 512 rows: whole 157.683 ms, sevens 17.163 ms, equal to each row alone: whole False, sevens True
+SEVENS mlp down 512 positions: whole 11.202 ms, sevens 17.163 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 1 rows: whole 0.179 ms, sevens 0.188 ms, equal to each row alone: whole True, sevens True
+SEVENS qkv 1 positions: whole 0.172 ms, sevens 0.191 ms, equal to each row alone: whole True, sevens True
+SEVENS qkv 4 rows: whole 0.358 ms, sevens 0.368 ms, equal to each row alone: whole True, sevens True
+SEVENS qkv 4 positions: whole 0.345 ms, sevens 0.364 ms, equal to each row alone: whole True, sevens True
+SEVENS qkv 7 rows: whole 0.526 ms, sevens 0.569 ms, equal to each row alone: whole True, sevens True
+SEVENS qkv 7 positions: whole 0.575 ms, sevens 0.601 ms, equal to each row alone: whole True, sevens True
+SEVENS qkv 8 rows: whole 4.918 ms, sevens 0.632 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 8 positions: whole 0.948 ms, sevens 0.658 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 16 rows: whole 9.215 ms, sevens 1.100 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 16 positions: whole 1.068 ms, sevens 1.150 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 32 rows: whole 18.036 ms, sevens 2.109 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 32 positions: whole 1.947 ms, sevens 2.349 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 64 rows: whole 35.683 ms, sevens 5.002 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 64 positions: whole 3.017 ms, sevens 5.138 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 256 rows: whole 141.340 ms, sevens 19.872 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 256 positions: whole 9.387 ms, sevens 19.818 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 512 rows: whole 285.591 ms, sevens 40.269 ms, equal to each row alone: whole False, sevens True
+SEVENS qkv 512 positions: whole 16.847 ms, sevens 40.469 ms, equal to each row alone: whole False, sevens True

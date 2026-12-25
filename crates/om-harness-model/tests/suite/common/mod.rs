@@ -4,7 +4,7 @@
 //! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
 //! recorder").
 
-use om_harness::ir::harness_loop::{EntryKind, LoopPlan, TurnBody};
+use om_harness::ir::harness_loop::{EntryKind, LoopPlan, ToolDecl, ToolTarget, TurnBody};
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_model::{HttpConfig, HttpModelPort};
 use om_ir::digest::Digest32;
@@ -327,18 +327,17 @@ pub fn dead_base() -> String {
     format!("http://{addr}")
 }
 
-/// The ` closes=NAME,...` word `run.txt` carries after the second jail's
-/// words: the names of what that jail closes on this machine, asked of the
+/// The ` closes=NAME,...` word `run.txt` carries after the jail's words:
+/// the names of what the jail closes on this machine, asked of the
 /// jail itself and not copied from the program under test. The list is
 /// shorter on a kernel that cannot scope signals and abstract sockets.
 pub fn closes_word(network: om_harness::jail::Network) -> String {
-    let jail = om_harness::Jail::new(Vec::new(), Vec::new())
-        .and_then(|jail| jail.second(network))
-        .expect("this machine cannot hold the second jail");
+    let jail = om_harness::Jail::new(Vec::new(), Vec::new(), network)
+        .expect("this machine cannot hold the jail");
     let names = jail.closes();
     assert!(
         names.len() >= 5,
-        "the second jail closes fewer things than it names: {names:?}"
+        "the jail closes fewer things than it names: {names:?}"
     );
     format!(" closes={}", names.join(","))
 }
@@ -427,6 +426,40 @@ pub fn turns(log: &LoopLog) -> Vec<TurnBody> {
             _ => None,
         })
         .collect()
+}
+
+/// The `shell` tool of the plans of before 2026-12-22, from the plan of a
+/// run recorded then (`evidence/harness/hw1/defaults-2b606f5`).
+pub fn shell_of_before() -> ToolDecl {
+    let plan = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../evidence/harness/hw1/defaults-2b606f5/plan.bin");
+    let plan = LoopPlan::decode(&std::fs::read(plan).unwrap()).unwrap();
+    plan.tool(b"shell").unwrap().1.clone()
+}
+
+/// What `om-loop` built for the same options before 2026-12-22: `plan` with
+/// the shell of then and the calls not typed (packet KIT-3), which is a plan
+/// of version 11 to 16. `om-loop` has no option for it any more; a recorded
+/// plan of it still replays, and the digests of then pin that nothing else
+/// in the plan changed.
+pub fn as_built_before_typed_calls(plan: &LoopPlan) -> LoopPlan {
+    let was = shell_of_before();
+    let ToolTarget::Process(was_run) = &was.target else {
+        panic!("the shell of before is not a process tool");
+    };
+    let mut parts = plan.parts().clone();
+    parts.policy.typed_calls = false;
+    for tool in &mut parts.tools {
+        if tool.offer.name == b"shell" {
+            tool.offer.description = was.offer.description.clone();
+            let ToolTarget::Process(run) = &mut tool.target else {
+                panic!("the shell is not a process tool");
+            };
+            run.program = was_run.program.clone();
+            run.fixed_args = was_run.fixed_args.clone();
+        }
+    }
+    LoopPlan::new(parts).unwrap()
 }
 
 /// The plan and the verified log of a run folder, replayed from its store.

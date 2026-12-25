@@ -1,0 +1,114 @@
+om-intel: the fixes, what each must show, and what would drop it.
+Written 2026-12-25, before any of them was built. Findings: the crate SITREP, crate 4.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+Baseline at 1ed7c1be: 119 tests pass; cargo-mutants 27.1.0 finds 645 changes, 524 caught, 78 do not build, 43 pass
+unnoticed (23 of them in kernels.rs, 9 in resolve.rs, 5 each in calibration.rs and verify_cost.rs,
+1 in speculation.rs; the list is mutants-before.txt).
+
+AIN-1  One element type sizes both the K/V pages and the recurrent state.
+       The executor stores K/V in bfloat16 and state in float32. The server passes the state's type, so pages are
+       planned at twice their size: 100,663,296 bytes too many for each sequence of 8,192 tokens, 12 sequences where
+       18 fit in the figures of ONE_MIND 3.4.4. KernelPlan.storage has the same fault: the widest type of any bound
+       kernel stands for both.
+       Fix: the two types are two named fields from the kernel table to the plan; no function takes one for both.
+       Must show: for Qwen3.5-0.8B at 8,192 tokens, page_bytes and snapshot_bytes equal what the MLX engine itself
+       reports (786,432 bytes for 64 tokens of pages, 20,201,472 a snapshot, read from Engine::caps in the trial load
+       of PREREG.txt); the fits counts of 3.4.4 come out as 18; the oracle's plans (both float32) do not change.
+       Dropped if any served default changes the tokens of a reply. (Widths a run may choose do change.)
+
+AIN-2  verify_cost.rs carries one machine's old timings into every binary.
+       601 lines and four embedded evidence files; no decision reads it; its cells describe a kernel replaced on
+       2026-12-21, on a chip we no longer test on. Remove it and the part of `om-server intel --model` that prints
+       it. The evidence files, R-042 and the frozen texts that cite it stay as they are.
+       Must show: no other user (compiler), lines and binary size before and after.
+
+AIN-3  The rule table in ONE_MIND 3.4.4 and the code have come apart, and the gate said to hold them (G-AI-2) was
+       never built. AI-X1 and AI-X2 are missing from the table; AI-T1, AI-M4, AI-P3 and AI-P4 say something else.
+       Fix: a check that compares ids and statements both ways, in the gate job through an existing test program;
+       the table corrected to what the code does. RuleId's hand-kept ALL becomes `listed!`.
+       Must show: the check fails on the document as it stands today, and on a row removed, added or changed.
+
+AIN-4  Things that can never happen: Note::NoRestorePoints is never made, Completion::Detached never chosen by a rule,
+       Entry.elements is written but never compared with the model's stated K/V type, phase_name exists twice.
+       Fix: remove the first and the second (the engine's own mode stays); a serving bind refuses, by name, a model
+       whose K/V or state type no bound kernel stores; one phase name.
+       Must show: a test that asks for a float16 K/V store is refused where today it is bound.
+
+AIN-5  Nothing notices when a row of the kernel table says something else about what was proven: 19 changes to it
+       pass every test (the "delete field" lines of mutants-before.txt). A certificate must not widen by accident.
+       Fix: tests that state the claims as rules over the table (a decode row of several rows must prove row
+       invariance, and so on), and the exact coverage of each certified entry where no rule can say it.
+       Must show: at most 3 of the 43 unnoticed changes left, each with its reason.
+
+AIN-6  The width-cost file is read whole whatever its size (om-server width_store.rs). The strict reader refuses bad
+       bytes only after they are all in memory.
+       Fix: the store states its own largest size and the reader stops one byte past it.
+       Must show: a file one byte too long is refused by name without being read to its end.
+
+AIN-7  calibration.rs says a changed MLX library under unchanged headers is not told apart. It is, since crate 3
+       (ENGINE_BUILD digests the library). Correct the text. Same for the test helper that names MlxSwiglu where the
+       executor runs the pinned one, if it proves to be so.
+
+AIN-8  The working reserve is a typed 1 GiB. What is done depends on A1 and A2 of PREREG.txt and is added here before it
+       is built.
+
+Added 2026-12-25 after A1 and A2, before AIN-8 or AIN-9 was built:
+
+AIN-8  Three points (the trial load 1,64,8 and the two of A1) fit this line exactly, as three points and three terms must:
+       need beside pools and counted states = 38.7 MB + 43.5 MB for each sequence + 8,434 bytes for each token held by
+       all sequences together (MB = 10^6). At 18 sequences of 8,192 tokens it says 2.1 GB, twice the 1 GiB set aside, so a
+       wide run the plan allows could run out. A line through three points is no evidence. Two loads it has not seen:
+         8 sequences of 512 tokens, 2 new: 421 MB predicted. 2 sequences of 1,024, 2 new: 143 MB predicted.
+       Holds if both are within 10%. Then the reserve is planned as a fixed part and a part for each sequence, and a
+       stated reserve is refused where it is below what the line asks. If it is dropped, the fixed number stays the
+       operator's statement, and the text says what was measured. Whatever comes out holds for the CPU backend only.
+
+       Amended 2026-12-25 while the load of 8 sequences was still running, unread: the line is this machine's, and the
+       server serves on Metal alone, so its three numbers must not size a plan there. Whether it holds or not, what is
+       built is the measurement itself: a running server states the working memory it has really needed (peak active
+       bytes + kept buffers, less weights, pools and the states the plan counts) beside the reserve it planned with, and
+       says so by name, once, when the need passes the reserve.
+       Must show: the figures of loads (a) and (b) recomputed by the server's own function from the recorded counters
+       (221 and 143 MiB); a need one byte above the reserve is reported, one at it is not; no reply changes.
+       Dropped if reading the counters costs more than 1% of a step.
+
+AIN-9  The plan's weights are every tensor in the files, also the towers the executor leaves unread (201,185,792 of
+       1,001,071,296 bytes for Qwen3.5-0.8B).
+       Fix: count the tensors the executor reads, by the same prefixes the start already names as ignored.
+       Must show: 799,885,504 for that checkpoint, within 4,096 bytes of what the engine holds after opening
+       (799,886,088); a checkpoint without towers is unchanged; 19 sequences where AIN-1 alone gives 18.
+
+Added 2026-12-25 during the building of AIN-1, before AIN-10 was built:
+
+AIN-10 The plan counts a reuse checkpoint for every sequence of a recurrent model also when prefix reuse is off and the
+       server opens no such row: six states a sequence, where the run holds five. So the served default counts 11
+       sequences on main, not the 12 of 3.4.4 (which holds with --overlap off).
+       Fix: no reuse, no checkpoint counted. The pools opened, and any plan with reuse on, do not change.
+       Must show: with AIN-1 and AIN-9 and the served defaults, 19 sequences of 8,192 tokens on the 8 GB M1's working set
+       for the 8-bit checkpoint; states planned = states the server opens plus those outside the pool.
+
+Added 2026-12-25 after the independent review (REVIEW.txt, verdict: not yet), before any of it was built:
+
+AIN-11 With --math fixed the engine keeps 1,579,008 bytes a page of 64 tokens and 39,077,208 a state; the plan says
+       786,432 and 20,201,472, about half. The oversizing AIN-1 took away had hidden it.
+       Fix, two layers: the plan sizes both pools by the math it is asked for; and the server compares what the opened
+       engine says a page and a state cost with what was planned, and refuses to serve, naming both, when they differ.
+       Must show: the engine's own figures in both maths, from a real open on the CPU backend; --max-running 21 at 8,192
+       tokens with --math fixed refused as main refused it; a planted wrong size is refused at open.
+
+AIN-8 again: the need counted buffers MLX keeps for reuse and gives back when short. On Metal those grow towards the working
+       set (8.4.22), so the message would cry wolf there. The need is now the active peak alone; what is kept is shown beside
+       it. The recorded loads then need 189 and 111 MiB.
+       Must show: those two; a run whose kept buffers alone pass the reserve says nothing.
+
+The wiring faults of finding 4, the reshaped tables of finding 6 and the Mamba2 claim of finding 7 must each fail a test.
+
+Kept on purpose, with the reason:
+- The kernel half of the calibration store (records per operation, `in_motion`). It is SV-8, asked for by the owner:
+  choose kernels by measured cost. It waits for two kernels that may both serve one operation. If none exists by
+  the audit's end (crate 32), it is put to the owner again.
+- Two certification keys. AI-S1 (system and processor) is the oracle's, AI-S2 (chip) the server's; only AI-S2 opens
+  serving.
+- size_memory validates the model again although `resolve` did: it is public, and the bound is what keeps its products
+  from wrapping. The cost is one pass over the layers at start.
+- One crate. 29 merges touched its source and most touched several files; no split leaves fewer rebuilds.

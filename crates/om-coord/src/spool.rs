@@ -35,8 +35,8 @@
 //! `.tmp-` names, take files in sequence order from the next they have not
 //! taken, and refuse, naming the file: a name of any other form, a
 //! sequence number of 0, two files of one place, a gap (a file whose place
-//! is past the next while the next is missing), and bytes whose SHA-256 is
-//! not the name's.
+//! is past the next while the next is missing, in a second listing too: see
+//! [`Queue::read_listed`]), and bytes whose SHA-256 is not the name's.
 //!
 //! An agent's spool must be empty when its endpoint opens: files already
 //! there belong to another run. The coordinator's side creates the agents'
@@ -119,6 +119,9 @@ struct Queue {
     dir: PathBuf,
     next: u64,
 }
+
+/// The files of a queue by place, each with the digest its name holds.
+type Listed = BTreeMap<u64, (Digest32, PathBuf)>;
 
 impl Queue {
     /// Creates the directory if missing; it must hold no file.
@@ -287,6 +290,11 @@ impl Queue {
 
     /// Every whole file from the next place on, in order, each checked.
     fn read_new(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        self.read_listed(Queue::list)
+    }
+
+    /// The files from the next place on, by place, as one listing gives them.
+    fn list(&self) -> Result<Listed, OmError> {
         let listing = match fs::read_dir(&self.dir) {
             Ok(l) => l,
             Err(e) => {
@@ -296,7 +304,7 @@ impl Queue {
                 ))
             }
         };
-        let mut found: BTreeMap<u64, (Digest32, PathBuf)> = BTreeMap::new();
+        let mut found = Listed::new();
         for entry in listing {
             let entry = entry.map_err(|e| {
                 refuse(
@@ -329,6 +337,26 @@ impl Queue {
                     "two spool files hold one place in their queue",
                     format!("files={} and {}", other.display(), path.display()),
                 ));
+            }
+        }
+        Ok(found)
+    }
+
+    /// A listing is not one moment. A long folder is read in several parts,
+    /// and a file named meanwhile is in it or not (POSIX, `readdir`): place
+    /// `n` may be missing where `n + 1`, named after it, is there. A name is
+    /// never taken back, so a listing that begins now has every place before
+    /// the last one seen. A place missing there too is a gap, and what the
+    /// second listing has past that last one is left for the next reading.
+    fn read_listed(
+        &mut self,
+        mut list: impl FnMut(&Queue) -> Result<Listed, OmError>,
+    ) -> Result<Vec<Vec<u8>>, OmError> {
+        let mut found = list(self)?;
+        if let Some((&last, _)) = found.last_key_value() {
+            if found.len() as u64 != last - self.next + 1 {
+                found = list(self)?;
+                found.retain(|seq, _| *seq <= last);
             }
         }
         let mut out = Vec::with_capacity(found.len());
@@ -876,6 +904,78 @@ mod tests {
         assert_eq!(a.wait(10_000).unwrap(), vec![b"late".to_vec()]);
         assert!(t.elapsed() < Duration::from_millis(5_000));
         writer.join().unwrap();
+    }
+
+    /// The file of a place may be missing from a listing it was named during.
+    #[test]
+    fn a_file_that_one_listing_missed_is_no_gap() {
+        let root = dir("listing");
+        let mut w = Queue::open_empty(root.0.clone(), "test").unwrap();
+        for n in 1..=5 {
+            w.write(&[n]).unwrap();
+        }
+        let mut r = Queue::reader(root.0.clone());
+        // Reads by listings that lack the places named, in turn, and says how
+        // many were asked for.
+        let mut read = |lacks: &[&[u64]]| {
+            let mut asked = 0;
+            let got = r.read_listed(|q| {
+                let mut l = q.list()?;
+                l.retain(|seq, _| !lacks[asked].contains(seq));
+                asked += 1;
+                Ok(l)
+            });
+            (got.map_err(|e| e.to_string()), asked)
+        };
+        // Place 1 is missed, then place 4, which is past what was seen first.
+        assert_eq!(
+            read(&[&[1, 3, 4, 5], &[4]]),
+            (Ok(vec![vec![1], vec![2]]), 2)
+        );
+        // The end alone is missing: that is no gap, and it comes next time.
+        assert_eq!(read(&[&[5]]), (Ok(vec![vec![3], vec![4]]), 1));
+        assert_eq!(read(&[&[]]), (Ok(vec![vec![5]]), 1));
+        assert_eq!(read(&[&[]]), (Ok(vec![]), 1));
+        w.write(&[6]).unwrap();
+        w.write(&[7]).unwrap();
+        // Missing twice, it is one.
+        let (e, asked) = read(&[&[6], &[6]]);
+        assert!(e.unwrap_err().contains("has a gap") && asked == 2);
+    }
+
+    /// The same with nothing put in the way: an agent that writes bursts while
+    /// the coordinator looks as often as a dispatch does. Before a missed file
+    /// was looked for again, this failed within 5 s (ONE_MIND §8.4.34).
+    #[test]
+    #[ignore = "a trial of 40 s; run it by name after a change of the reader"]
+    fn a_long_queue_is_read_while_its_writer_writes() {
+        let root = dir("bursts");
+        let agent = b"a".to_vec();
+        let mut c = SpoolCoordinator::open(&root.0, std::slice::from_ref(&agent)).unwrap();
+        let mut end = SpoolEndpoint::open(&root.0, &agent).unwrap();
+        for _ in 0..1000 {
+            end.send(b"before").unwrap();
+        }
+        let stop = Instant::now() + Duration::from_secs(40);
+        let (mut read, mut sent) = (0, 1000);
+        std::thread::scope(|s| {
+            let writer = s.spawn(|| {
+                while Instant::now() < stop {
+                    for _ in 0..4 {
+                        end.send(b"burst").unwrap();
+                        sent += 1;
+                    }
+                    std::thread::sleep(Duration::from_millis(37));
+                }
+            });
+            while !writer.is_finished() {
+                std::thread::sleep(Duration::from_millis(10));
+                read += c.take_up(&agent).unwrap().len();
+            }
+        });
+        read += c.take_up(&agent).unwrap().len();
+        assert_eq!(read, sent);
+        println!("{read} messages, each read once");
     }
 
     #[test]

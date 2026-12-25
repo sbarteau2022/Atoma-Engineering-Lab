@@ -1,0 +1,7 @@
+round 0 (not counted): build 100.3 s, start to ready 23.52 s, first token 19.86 s
+round 1: build 94.9 s, start to ready 29.35 s, first token 20.37 s
+round 2: build 97.6 s, start to ready 28.39 s, first token 14.26 s
+round 3: build 97.7 s, start to ready 28.69 s, first token 15.22 s
+round 4: build 103.7 s, start to ready 28.40 s, first token 17.50 s
+round 5: build 105.2 s, start to ready 30.93 s, first token 17.29 s
+RESTART medians of 5: build 97.7 s, start to ready 28.69 s, first token 17.29 s

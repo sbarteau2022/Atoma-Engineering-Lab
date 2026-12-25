@@ -620,17 +620,6 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
             ][..],
             "om-loop: --code-max-seams needs --code",
         ),
-        (
-            &[
-                "--workspace",
-                s(&root),
-                "--workspace-commit",
-                COMMIT,
-                "--code",
-                "--legacy-history",
-            ][..],
-            "om-loop: --code and --legacy-history",
-        ),
     ] {
         let usage = dir.path().join("usage");
         let e = refused(&run(flags, &usage), 2);

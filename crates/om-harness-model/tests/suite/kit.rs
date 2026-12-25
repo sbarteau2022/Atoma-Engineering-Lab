@@ -155,12 +155,6 @@ fn with_greet() -> Vec<String> {
 /// The trial's workspace: a task set of one task whose gate passes when the
 /// file `greeted` says hello to the world, and a template on `peer`.
 fn trial_inputs(dir: &Path, peer: &RoutedPeer) -> (PathBuf, PathBuf) {
-    trial_inputs_of(dir, peer, 1)
-}
-
-/// The same with a template of `version`: 1 keeps the jail of 2026-12-23
-/// for the trial's runs, 2 runs them in the second jail.
-fn trial_inputs_of(dir: &Path, peer: &RoutedPeer, version: u8) -> (PathBuf, PathBuf) {
     let d = dir.join("trial-inputs");
     std::fs::create_dir_all(d.join("ws/greet")).unwrap();
     std::fs::write(d.join("ws/greet/README.md"), "a workspace to greet in\n").unwrap();
@@ -174,7 +168,7 @@ fn trial_inputs_of(dir: &Path, peer: &RoutedPeer, version: u8) -> (PathBuf, Path
         task.len()
     );
     std::fs::write(d.join("set.txt"), set).unwrap();
-    let mut t = format!("om-loop dispatch template v{version}\nwall-seconds 120\n");
+    let mut t = "om-loop dispatch template v2\nwall-seconds 120\n".to_string();
     for a in [
         "--endpoint",
         &peer.base(),
@@ -220,13 +214,13 @@ fn trial(
 /// A worthy trial of `p`: the baseline never greets, the candidate calls
 /// `greet` and passes. Returns the receipt, copied beside the reviews.
 ///
-/// Second review, findings HV2-4, HV2-5 and HV2-8. The trial of version 2
+/// Second review, findings HV2-4, HV2-5 and HV2-8. The trial with `eventful`
 /// is also the one where things happen to the folder and a credential is
 /// named: the baseline run's command opens the trial's folder by its path
 /// (no jail governs a mode), and the template names a key. The folder ends
 /// closed and the receipt says it stood open; the trial warns once that
 /// the gate's command can read the key, and the receipt carries the line
-/// the runs' own records carry. The trial of version 1 is the control: its
+/// the runs' own records carry. The trial without it is the control: its
 /// receipt has neither line. In both, no run records that its folder stood
 /// open before it began: the trial makes each closed.
 ///
@@ -241,10 +235,9 @@ fn trial(
 /// says in its own record that its folder stood under a directory every
 /// account could write when it ended, and the trial's look at that run's
 /// folder says the same: both are true of that moment.
-fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, version: u8) -> PathBuf {
+fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let out = dir.join(name);
-    let eventful = version == 2;
     let mut lines = match eventful {
         true => no_greet_running(&format!("chmod 777 {}", out.display())),
         false => no_greet(),
@@ -258,7 +251,7 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, version: u8) -> PathB
     }
     lines.extend(with_greet());
     let peer = RoutedPeer::start(&[(GREET, lines)]);
-    let (tpl, set) = trial_inputs_of(dir, &peer, version);
+    let (tpl, set) = trial_inputs(dir, &peer);
     if eventful {
         let mut text = std::fs::read_to_string(&tpl).unwrap();
         text.push_str("arg --api-key-env\narg OM_T_KEY\n");
@@ -308,8 +301,8 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, version: u8) -> PathB
         assert_eq!(
             folder[1..],
             [
-                "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.",
-                "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile."
+                "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.",
+                "run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them."
             ],
             "{receipt}"
         );
@@ -360,33 +353,24 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, version: u8) -> PathB
              run records that its folder stood open",
         );
     }
-    // HARDEN-1 finding H-7: a template of version 1 keeps the jail of
-    // 2026-12-23 for the runs of both arms; one of version 2 runs them in
-    // the second jail with the internet open.
-    let wants = match version {
-        1 => "os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23) ".to_string(),
-        _ => format!(
-            "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
-            closes_word(om_harness::jail::Network::Internet)
-        ),
-    };
+    // HARDEN-1 finding H-7: the runs of both arms are in the jail with the
+    // internet open.
+    let wants = format!(
+        "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it){} ",
+        closes_word(om_harness::jail::Network::Internet)
+    );
     for arm in ["baseline", "candidate"] {
         let run_txt = std::fs::read_to_string(out.join(arm).join("t1-1/run.txt")).unwrap();
         assert!(run_txt.contains(&wants), "{arm}: wants {wants}\n{run_txt}");
     }
     // Review finding JW-5: and that is the jail the kit's tool ran in. The
     // candidate called `greet`, whose check printed the state of its own
-    // process, kept in the plan's record: the call filter and, in the second
-    // jail, no capability. The line above is printed from the run's options;
-    // this is what the step itself saw.
+    // process, kept in the plan's record: the call filter and no capability.
+    // The line above is printed from the run's options; this is what the step
+    // itself saw.
     let state = jail_state(&out.join("candidate/t1-1/plan"));
-    match version {
-        1 => assert!(state.contains("Seccomp:\t0\n"), "{state}"),
-        _ => {
-            assert!(state.contains("Seccomp:\t2\n"), "{state}");
-            assert!(state.contains("CapEff:\t0000000000000000\n"), "{state}");
-        }
-    }
+    assert!(state.contains("Seccomp:\t2\n"), "{state}");
+    assert!(state.contains("CapEff:\t0000000000000000\n"), "{state}");
     let receipt = dir.join(format!("{name}.txt"));
     std::fs::copy(out.join("trial.txt"), &receipt).unwrap();
     receipt
@@ -574,7 +558,7 @@ fn an_agent_writes_its_own_tool_and_it_lands_only_on_an_independent_accept() {
 
     // The worthy trial: the candidate calls greet and passes the gate the
     // baseline fails.
-    let receipt = worthy_trial(dir.path(), &k, &p, "trial-worthy", 1);
+    let receipt = worthy_trial(dir.path(), &k, &p, "trial-worthy", false);
     let text = std::fs::read_to_string(&receipt).unwrap();
     assert!(
         text.contains("arm baseline runs=1 passed=0")
@@ -723,9 +707,7 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
         "proposal: ",
     );
     std::fs::write(dir.path().join("evidence.txt"), "ran greet\n").unwrap();
-    // This trial's template is of version 2: its runs, and the kit's tool
-    // in them, are in the second jail.
-    worthy_trial(dir.path(), &k, &p, "trial-1", 2);
+    worthy_trial(dir.path(), &k, &p, "trial-1", true);
     let f = review_citing(dir.path(), "accept.txt", &p, "trial-1.txt");
     ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
     // A later trial that is not worthy holds the apply, though the accept
@@ -747,7 +729,7 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
     assert!(e.contains("did not show it worthy"), "{e}");
     // A worthy trial after it: the accept was written before it, so it is
     // reviewed again.
-    worthy_trial(dir.path(), &k, &p, "trial-3", 1);
+    worthy_trial(dir.path(), &k, &p, "trial-3", false);
     let e = refused(&kit(&["apply", k.to_str().unwrap(), &p]), 1);
     assert!(e.contains("written before its latest trial"), "{e}");
     let f = review_citing(dir.path(), "accept-3.txt", &p, "trial-3.txt");
@@ -801,7 +783,7 @@ fn a_trial_whose_receipt_cannot_be_written_still_says_what_its_end_check_found()
     ));
     lines.extend(with_greet());
     let peer = RoutedPeer::start(&[(GREET, lines)]);
-    let (tpl, set) = trial_inputs_of(dir.path(), &peer, 2);
+    let (tpl, set) = trial_inputs(dir.path(), &peer);
     let mut text = std::fs::read_to_string(&tpl).unwrap();
     text.push_str(&format!("arg --shell-write\narg {}\n", out.display()));
     std::fs::write(&tpl, text).unwrap();
@@ -809,7 +791,7 @@ fn a_trial_whose_receipt_cannot_be_written_still_says_what_its_end_check_found()
     assert_eq!(code(&o), 1, "{}", shown(&o));
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     let said = err.lines().position(|l| {
-        l == "om-loop kit trial: run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile."
+        l == "om-loop kit trial: run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them."
     });
     let error = format!(
         "om-loop kit trial: cannot rename onto {}: ",

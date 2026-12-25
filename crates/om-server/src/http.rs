@@ -9,7 +9,7 @@
 //! | Method and path | What it does |
 //! |---|---|
 //! | `GET /healthz` | 200 `ok`; 503 once the engine behind the server has ended |
-//! | `GET /v1/engine` | whether an engine is linked, and the limits this server applies |
+//! | `GET /v1/engine` | whether an engine is linked, the limits this server applies, and the working memory the engine needed beside its reserve |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
 //! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see [`crate::reply`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
 //! | `GET /v1/models` | the one model served by name, or an empty list when the server has no tokenizer loaded |
@@ -124,9 +124,10 @@ use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::{GracefulShutdown, Watcher};
+use om_drive::MemoryWatch;
 use om_engine_ir::substrate::Substrate;
 use om_gate::origin::{judge, Field, HostPolicy, Refusal, Seen};
-use om_gate::{Checked, DenyCause, Shown};
+use om_gate::{Checked, DenyCause, Role, Shown};
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
 use serde::Deserialize;
@@ -610,7 +611,9 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
             _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/engine" => match *method {
-            Method::GET | Method::HEAD => engine_info(state),
+            Method::GET | Method::HEAD => {
+                engine_info(state, may_read_memory(req.principal().map(|p| p.role())))
+            }
             _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/generate" => match *method {
@@ -665,7 +668,58 @@ fn engine_stopped(state: &State) -> Option<String> {
         .and_then(|b| b.liveness.stopped_why())
 }
 
-fn engine_info(state: &State) -> Response<Body> {
+/// Whether a caller may read what the engine needed (packet AIN-8): the
+/// figure grows with the sequences and the tokens served together, so it
+/// tells one principal of another's work. An owner may; a server with no
+/// principals tells nobody apart and keeps it from nobody.
+fn may_read_memory(role: Option<Role>) -> bool {
+    matches!(role, None | Some(Role::Owner))
+}
+
+/// `engine.working_memory` of `GET /v1/engine`. Null where no plan is
+/// followed, as on the reference executor, which does not allocate through
+/// MLX.
+fn memory_json(watch: Option<&MemoryWatch>, may_read: bool) -> serde_json::Value {
+    let Some(watch) = watch else {
+        return serde_json::Value::Null;
+    };
+    if !may_read {
+        return serde_json::json!({
+            "withheld": "it tells of every principal's requests; an owner may read it",
+        });
+    }
+    let r = watch.report();
+    let p = r.planned;
+    let mut shown = serde_json::json!({
+        "reserve_bytes": p.working_reserve_bytes,
+        "weights_bytes": p.weights_bytes,
+        "page_pool_bytes": p.page_pool_bytes,
+        "snapshot_store_bytes": p.snapshot_store_bytes,
+        "states_outside_pool_bytes": p.states_outside_pool_bytes,
+    });
+    match r.seen {
+        Err(why) => shown["unread"] = why.into(),
+        Ok(seen) => {
+            let need = p.need(seen.peak_active_bytes);
+            // Out of JSON's integers only past 2^63: then its digits.
+            shown["needed_bytes"] = serde_json::Number::from_i128(need)
+                .map_or_else(|| need.to_string().into(), serde_json::Value::Number);
+            shown["reserve_passed"] = p.passes_reserve(need).into();
+            shown["peak_active_bytes"] = seen.peak_active_bytes.into();
+            shown["kept_bytes"] = seen.kept_bytes.into();
+            shown["measured"] = MEMORY_MEASURED.into();
+        }
+    }
+    shown
+}
+
+/// What `needed_bytes` is, beside it in the answer.
+const MEMORY_MEASURED: &str =
+    "the whole process's peak of active bytes, less the four planned parts; \
+     below zero while those were not all in use. kept_bytes is beside it and not in it: the most \
+     freed buffers seen held for reuse, read after each step";
+
+fn engine_info(state: &State, may_read_memory: bool) -> Response<Body> {
     let c = &state.cfg;
     let mut info = serde_json::json!({
             "linked": state.engine.is_linked(),
@@ -701,6 +755,7 @@ fn engine_info(state: &State) -> Response<Body> {
     }
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
+        info["engine"]["working_memory"] = memory_json(state.engine.memory(), may_read_memory);
     }
     if let Some(relay) = &c.relay {
         info["relay"] = crate::relay::info_json(relay);
@@ -1569,9 +1624,47 @@ mod tests {
                 ..ServerConfig::default()
             },
         );
-        let body = engine_info(&state).into_body().collect().await;
+        let body = engine_info(&state, true).into_body().collect().await;
         let info: serde_json::Value = serde_json::from_slice(&body.unwrap().to_bytes()).unwrap();
         assert_eq!(info["kernel_sets"], listed);
+    }
+
+    /// Packet AIN-8: the need of the recorded load (b) beside its reserve, an
+    /// engine that cannot be read, and none followed.
+    #[test]
+    fn the_working_memory_is_shown_beside_the_reserve_it_was_planned_with() {
+        let planned = om_drive::PlannedMemory {
+            weights_bytes: 799_886_088,
+            page_pool_bytes: 126 * 786_432,
+            snapshot_store_bytes: 2 * 20_201_472,
+            states_outside_pool_bytes: 3 * 20_201_472,
+            working_reserve_bytes: 116_601_440,
+        };
+        let read = |peak| {
+            let watch = MemoryWatch::new(planned);
+            watch.note(Ok(om_engine_sys::engine::MemoryStats {
+                active_bytes: 999_966_009,
+                cache_bytes: 33_553_779,
+                peak_active_bytes: peak,
+                cache_limit_bytes: None,
+            }));
+            memory_json(Some(&watch), true)
+        };
+        let at = read(1_116_585_320);
+        assert_eq!(at["needed_bytes"], 116_601_440);
+        assert_eq!(at["reserve_bytes"], 116_601_440);
+        assert_eq!(at["reserve_passed"], false, "a need at the reserve");
+        assert_eq!(at["peak_active_bytes"], 1_116_585_320);
+        assert_eq!(at["kept_bytes"], 33_553_779);
+        assert_eq!(read(1_116_585_321)["reserve_passed"], true);
+        assert_eq!(read(0)["needed_bytes"], 116_601_440_i64 - 1_116_585_320);
+
+        let watch = MemoryWatch::new(planned);
+        watch.note(Err(OmError::Refused("engine.memory: (UNSUPPORTED)".into())));
+        let unread = memory_json(Some(&watch), true);
+        assert!(unread["unread"].as_str().unwrap().contains("UNSUPPORTED"));
+        assert!(unread.get("needed_bytes").is_none());
+        assert!(memory_json(None, true).is_null());
     }
 
     #[test]

@@ -42,8 +42,7 @@
 //!
 //! Bit `n - 1` of a mask is the class with tag `n`. The first frame's `prev`
 //! is SHA-256 of everything before it, so the head of a log covers the policy
-//! the log ran under. Version 1 (one credential, no names, a first `prev` of
-//! zero) is read by [`verify`] and written by nothing.
+//! the log ran under.
 //!
 //! A decision holds no time, no address and no byte of the request; a token
 //! is held and written only as [`CredentialDigest`].
