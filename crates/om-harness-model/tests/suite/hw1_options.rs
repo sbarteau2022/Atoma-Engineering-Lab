@@ -10,7 +10,9 @@
 
 use super::common::*;
 use om_harness::ir::harness::{Digest32, Dispatch, Ended};
-use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolDecl, ToolTarget};
+use om_harness::ir::harness_loop::{
+    Disposition, EntryKind, InputPoint, LoopPlan, ToolDecl, ToolTarget,
+};
 use om_harness::{Executor, ModelPort, ProcessConfig, ProcessExecutor};
 use om_harness_mcp::{file_sha256, verify_manifest_json};
 use om_harness_model::{HttpConfig, HttpModelPort};
@@ -140,7 +142,24 @@ fn the_run_of_the_build_before_replays_and_today_s_differs_in_what_was_added_sin
         }
         assert_eq!(now, read(&before), "{name}");
     }
-    assert_eq!(log_now.entries().len(), log_before.entries().len());
+    // The readings after each model attempt and tool are the hooks every run
+    // takes since the tap became the default (packet TAP-ON); the rest of
+    // the chain has as many entries as the run before.
+    let unhooked = log_now
+        .entries()
+        .iter()
+        .filter(|e| {
+            !matches!(
+                &e.body().kind,
+                EntryKind::Input {
+                    point: InputPoint::AfterModel(_) | InputPoint::AfterTool(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert!(log_now.entries().len() > unhooked);
+    assert_eq!(unhooked, log_before.entries().len());
 
     // Both layers of the shell's confinement are on the record (findings
     // H-04 and H-05, 2026-12-23), which the build before did not state.

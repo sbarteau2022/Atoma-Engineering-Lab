@@ -570,11 +570,16 @@ fn a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall() {
     assert!(text.contains("where I got to"), "{text}");
     assert_eq!(
         inputs(out),
+        // Every run reads the run control after each model attempt since the
+        // tap became the default (packet TAP-ON).
         vec![
             InputPoint::TurnStart,
+            InputPoint::AfterModel(1),
             InputPoint::TurnStart,
+            InputPoint::AfterModel(1),
             InputPoint::BeforeEnd(1),
             InputPoint::TurnStart,
+            InputPoint::AfterModel(1),
         ]
     );
     let (_, log) = read_run(out);
