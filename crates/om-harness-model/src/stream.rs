@@ -22,8 +22,10 @@
 //! # Its end
 //!
 //! A stream is whole when a chunk gave the finish reason and `[DONE]` came,
-//! however cleanly its connection closed; one that stops sooner is a lost
-//! connection, which the loop may try again.
+//! however cleanly its connection closed. One that ends before `[DONE]` is a
+//! lost connection, which the loop may try again, if it carried a choice or
+//! nothing at all. One with `[DONE]` and no finish reason, or with bytes but
+//! no choice, is malformed.
 //!
 //! # A piece
 //!

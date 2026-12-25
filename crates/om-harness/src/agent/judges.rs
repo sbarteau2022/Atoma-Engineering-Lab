@@ -187,7 +187,8 @@ pub struct Process {
 }
 
 /// One campaign receipt. `Option::None` on a field is a missing key.
-/// `provider_cost: None` is JSON null (the key is present).
+/// `provider_cost` is a [`NullOr`]: `NullOr::Null` is JSON null (the key is
+/// present).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CampaignReceipt {
     pub schema_version: Option<u64>,
