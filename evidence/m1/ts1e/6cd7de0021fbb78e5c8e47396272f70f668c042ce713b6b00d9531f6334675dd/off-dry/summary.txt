@@ -1,0 +1,9 @@
+H-OFF-0 HOLDS: every read arm-R round restored exactly the evicted, spilled checkpoint for B, its record replays, and B's tokens equal the no-reuse run's
+VOID rounds: 12
+Label: F_NOCACHE read, fsync (no F_FULLFSYNC: no durability claim)
+8bit P=128: dry; restored depth None; arm R read False; arm C read False
+8bit P=512: dry; restored depth None; arm R read False; arm C read False
+8bit P=1024: dry; restored depth None; arm R read False; arm C read False
+4bit P=128: dry; restored depth None; arm R read False; arm C read False
+4bit P=512: dry; restored depth None; arm R read False; arm C read False
+4bit P=1024: dry; restored depth None; arm R read False; arm C read False

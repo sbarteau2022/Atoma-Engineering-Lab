@@ -1,0 +1,62 @@
+== 2026-12-22T04:17:57Z BEFORE
+vm.swapusage: total = 5120.00M  used = 4368.25M  free = 751.75M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mfix head 12c8372a1a8f1b2ec5b0bc12ee0f98cd7bf8a78c2541e228c3074c587af44eb8
+== cmd: native/rt/tests/run_tests.sh test_fx test_fx_gdn
+=== test_fx
+PASS the_128_bit_basics_equal_the_compilers
+PASS shifts_round_to_nearest_with_ties_to_even
+PASS isqrt_and_the_integer_reciprocal_sqrt_meet_their_definitions
+  exp2 table digest 41e514ce82667e12
+PASS the_exp2_table_is_the_committed_one
+  exp2 worst relative error 3.454e-17 (bound 2^-53 = 1.110e-16)
+PASS exp2_is_within_its_bound_of_the_exact_value
+PASS bf16_vectors_convert_exactly_and_requantize_with_one_rounding
+PASS no_float_type_appears_in_the_shared_text
+  digest 47a3fa4732b984dc
+PASS the_digest_of_the_fixed_cases
+8 tests, 0 failures
+=== test_fx_gdn
+PASS the_float32_and_bf16_parts_are_exact
+  396031 cases equal the exact reference (251872 with a truncated term, 126305 far spreads; 3889 outside it)
+PASS the_two_term_sum_is_one_rounding_of_the_exact_sum
+  exp worst relative error 8.07e-11 (bound 2^-33 = 1.16e-10)
+PASS exp_and_the_load_time_A_are_within_2_to_the_minus_33
+  log2(1 + p) worst |error| 2.85e-14 (bound 2^-44 = 5.68e-14)
+PASS log2_of_1_plus_p_is_within_2_to_the_minus_44
+  decay: worst |ln g error| / bound 0.691; worst |ln g error| for g > e^-50: 4.77e-09
+PASS the_decay_is_within_its_stated_bound
+  conv+silu: worst error beyond half a step 2.02e-11 of |C| (bound 2^-34 + 2^-61 = 5.82e-11); worst 173924864.000 steps
+PASS the_conv_and_silu_are_within_half_a_step_and_the_sigmoid_error
+  q: worst error beyond its two half steps 0 relative; k beyond half a step 4.1e-10 (bound 2^-29)
+PASS q_and_k_are_their_l2_norms_with_q_scaled_by_dk_to_the_minus_half
+  head: worst error / bound: delta 0.999969, state word 0.997885, readout 0.942054; state top above 61: 0 heads
+PASS the_head_step_delta_state_and_readout_are_within_their_bounds
+  gated output: worst error / bound 0.996
+PASS the_gated_output_is_within_its_bound
+  H-FX-3 (Hk 1, Hv 2, Dk 128, Dv 128, K 4; A_log, dt_bias: 2.199/-5.252 0.05399/-6.125)
+  relative Frobenius error of the state: pos 64 3.82e-09, 256 4.34e-09, 1024 4.41e-09, 4096 4.33e-09
+  window means: [1,64] 3.82e-09, (64,256] 4.13e-09, (256,1024] 4.28e-09, (1024,4096] 4.3e-09
+  worst 4.82e-09 at position 1419; non-decreasing steps 1948 of 4095; monotone: no
+  output: worst relative error 3.29e-08; prediction (< 1e-4, not monotone): holds
+  fitted log-log slope 0.0081 (positions 64..4096); extrapolated error at 32768: 4.39e-09
+PASS h_fx_3_state_drift_to_4096_tokens
+PASS the_same_bits_in_any_row_order_and_chunking
+PASS bad_inputs_poison_what_a_nan_would
+PASS the_refusals_are_named
+PASS no_float_type_appears_in_the_shared_text
+  digest 6014a4c9f40b6bd5
+PASS the_digest_of_the_fixed_cases
+15 tests, 0 failures
+
+=== summary: 2 passed, 0 failed
+  PASS test_fx
+  PASS test_fx_gdn
+== exit 0
+== 2026-12-22T04:26:58Z AFTER
+vm.swapusage: total = 5120.00M  used = 4360.25M  free = 759.75M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

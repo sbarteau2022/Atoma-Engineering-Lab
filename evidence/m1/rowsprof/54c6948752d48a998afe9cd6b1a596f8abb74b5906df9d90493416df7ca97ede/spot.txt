@@ -1,0 +1,6 @@
+8bit width 1: 1 of 1 requests equal (text and usage) profiled vs unprofiled; statuses [200]
+8bit width 2: 2 of 2 requests equal (text and usage) profiled vs unprofiled; statuses [200, 200]
+8bit width 4: 4 of 4 requests equal (text and usage) profiled vs unprofiled; statuses [200, 200, 200, 200]
+4bit width 1: 1 of 1 requests equal (text and usage) profiled vs unprofiled; statuses [200]
+4bit width 2: 2 of 2 requests equal (text and usage) profiled vs unprofiled; statuses [200, 200]
+4bit width 4: 4 of 4 requests equal (text and usage) profiled vs unprofiled; statuses [200, 200, 200, 200]
