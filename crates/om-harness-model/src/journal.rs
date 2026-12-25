@@ -324,12 +324,16 @@ pub fn stopped(log: &LoopLog) -> Stopped {
     }
 }
 
+/// The first line of a recovered run's `run.txt`, by which `step`, `--from`
+/// and `dispatch --from` know it and refuse it by name.
+pub const RECOVERED_OUTCOME: &str =
+    "outcome: none (the process died before the run ended; recovered from loop.journal)";
+
 /// The lines `run.txt` and the command print for a recovered run.
 pub fn recovered_lines(r: &Recovered, s: &Stopped) -> String {
     let mut t = String::new();
-    t.push_str(
-        "outcome: none (the process died before the run ended; recovered from loop.journal)\n",
-    );
+    t.push_str(RECOVERED_OUTCOME);
+    t.push('\n');
     t.push_str(&format!(
         "turns_with_a_receipt: {}\n",
         s.turns_with_a_receipt

@@ -134,6 +134,22 @@ fn a_run_killed_during_a_call_is_recovered_with_that_call_in_flight() {
             ..
         }
     ));
+    // A recovered run has no closed record: it is not opened at a turn,
+    // and the refusal names why (step and --from both open it so).
+    let step = Command::new(recorder_path())
+        .args(["step"])
+        .arg(&out)
+        .arg("1")
+        .output()
+        .unwrap();
+    assert!(!step.status.success());
+    let why = String::from_utf8_lossy(&step.stderr);
+    assert!(
+        why.contains(
+            "was recovered after its process died (om-loop recover) and has no closed record"
+        ),
+        "{why}"
+    );
     // The journal itself is left as it was found, and a second recover is
     // refused: the folder now holds run.txt.
     assert_eq!(std::fs::read(out.join("loop.journal")).unwrap(), journal);

@@ -11,21 +11,24 @@
 //! the turn is asked or done a second time.
 //!
 //! What a port holds outside the chain (files, for one) is for the caller to
-//! put back first. A plan that names a memory, a bus, a turn port or a
-//! regulator is refused: what those held at the turn is not in the record.
+//! put back first. A plan that names a memory, a turn port or a regulator is
+//! refused: what those held at the turn is not in the record. The bus of a
+//! coordinated plan is live from the turn on, so its coordinator must stand
+//! where it stood then (packet TEAM-STEP, ONE_MIND.md §8.4.66.1).
 
 use super::code::{CodePort, CodeRefusal, CodeSeam, FileFact, SymbolFact};
-use super::log::LoopLog;
+use super::log::{LoopLog, LoopReceipt};
 use super::ports::{
-    Dispatched, JournalPort, LibraryError, LibraryPort, LoopPorts, ModelError, ModelPort, Reading,
-    RunControl, ToolPort, VerifierPort, VerifyAnswer,
+    BusPort, Dispatched, JournalPort, LibraryError, LibraryPort, LoopPorts, ModelError, ModelPort,
+    Reading, RunControl, ToolPort, VerifierPort, VerifyAnswer,
 };
 use super::replay::{
-    recorded, refuse_replay, replay_loop, RecordedCode, RecordedControl, RecordedLibrary,
-    RecordedModel, RecordedTools, RecordedVerifier, RecordedWorkspace,
+    recorded, refuse_replay, replay_loop, RecordedBus, RecordedCode, RecordedControl,
+    RecordedLibrary, RecordedModel, RecordedTools, RecordedVerifier, RecordedWorkspace,
 };
 use super::run::{run_loop_ports, LoopAbort, LoopRun};
 use super::workspace::{Listing, WorkspaceFault, WorkspacePort};
+use crate::digest::sha256;
 use crate::executor::CallLimits;
 use crate::ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
 use crate::ir::harness_loop::{
@@ -33,6 +36,7 @@ use crate::ir::harness_loop::{
 };
 use crate::store::DeliverableStore;
 use om_ir::OmError;
+use std::collections::VecDeque;
 use std::path::Path;
 
 /// Where a turn begins in a run's chain.
@@ -382,6 +386,58 @@ impl CodePort for ThenCode<'_> {
     }
 }
 
+/// The bus gives back what was taken in before the turn. What the run sent
+/// and tapped then is on the live one already, so it is held to the record
+/// and not handed over again.
+struct ThenBus<'a> {
+    was: RecordedBus,
+    now: &'a mut dyn BusPort,
+    shared: &'a [LoopReceipt],
+    sent: VecDeque<Digest32>,
+}
+
+impl BusPort for ThenBus<'_> {
+    fn identity(&self) -> Digest32 {
+        self.now.identity()
+    }
+
+    fn send(&mut self, message: &[u8]) -> Result<(), OmError> {
+        match self.sent.pop_front() {
+            None => self.now.send(message),
+            Some(was) if was == sha256(message) => Ok(()),
+            Some(was) => Err(refuse_replay(
+                "a message is not the one the run sent there",
+                format!("recorded={was}, made={}", sha256(message)),
+            )),
+        }
+    }
+
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        match self.was.batches.is_empty() {
+            true => self.now.poll(),
+            false => self.was.poll(),
+        }
+    }
+
+    fn wait(&mut self, millis: u64) -> Result<Vec<Vec<u8>>, OmError> {
+        match self.was.batches.is_empty() {
+            true => self.now.wait(millis),
+            false => self.was.wait(millis),
+        }
+    }
+
+    fn sealed(&mut self, entry: &LoopReceipt) -> Result<(), OmError> {
+        match self.shared.get(entry.body().seq as usize) {
+            None => self.now.sealed(entry),
+            Some(was) if was.digest() == entry.digest() => Ok(()),
+            Some(was) => Err(refuse_replay(
+                "an entry is not the one the run had there",
+                format!("recorded={}, made={}", was.digest(), entry.digest()),
+            )),
+        }
+    }
+}
+
 /// The parts of a plan whose state at a turn no record holds.
 fn unkept(plan: &LoopPlan) -> Option<&'static str> {
     let policy = &plan.parts().policy;
@@ -391,10 +447,6 @@ fn unkept(plan: &LoopPlan) -> Option<&'static str> {
     );
     [
         (policy.memory.is_some(), "a memory"),
-        (
-            policy.coord.is_some(),
-            "a coordinator, which answers one run",
-        ),
         (from_port, "a turn port"),
         (policy.governed, "a regulator"),
     ]
@@ -500,6 +552,20 @@ where
         _ => return Err(lacks("code")),
     };
     let mut journal = ports.journal.map(Forward);
+    let sent = |e: &LoopReceipt| match &e.body().kind {
+        EntryKind::Outbox { message, .. } => Some(*message),
+        _ => None,
+    };
+    let mut bus = match (plan.parts().policy.coord.is_some(), ports.bus) {
+        (true, Some(now)) => Some(ThenBus {
+            was: was.bus,
+            now,
+            shared,
+            sent: shared.iter().filter_map(sent).collect(),
+        }),
+        (false, None) => None,
+        _ => return Err(lacks("bus")),
+    };
     let ports = LoopPorts {
         verifier: verifier.as_mut().map(|v| v as &mut dyn VerifierPort),
         workspace: workspace.as_mut().map(|w| w as &mut dyn WorkspacePort),
@@ -508,6 +574,7 @@ where
         // Packet LOOP-WAL: the entries made again from the old run go to
         // the journal too, so it starts at entry 0 like any run's.
         journal: journal.as_mut().map(|j| j as &mut dyn JournalPort),
+        bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
         ..LoopPorts::default()
     };
     let run = run_loop_ports(plan, &mut model, &mut tools, &mut control, store, ports)?;

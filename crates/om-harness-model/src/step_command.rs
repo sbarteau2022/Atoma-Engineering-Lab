@@ -17,9 +17,11 @@
 //! request is given only when it is, byte for byte, what the chain's request
 //! makes. What cannot be had is said with the reason. RUN is only read.
 
+use crate::coord_run::CoordRun;
 use crate::port::run_lane;
 use crate::steps::{Step, Steps, FOLDERS};
 use crate::wire::{render_request, Asked};
+use om_coord::SpoolEndpoint;
 use om_harness::ir::harness_loop::{
     CallArgs, EntryKind, LoopPlan, Message, ModelReply, ModelRequest, TurnBody,
 };
@@ -57,6 +59,18 @@ impl Past {
             let path = dir.join(name);
             fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
         };
+        // Packet LOOP-WAL: a run `om-loop recover` closed has a partial log
+        // and no closed record; it is refused by name, not by a missing file.
+        let recovered = !dir.join("loop.head").exists()
+            && dir.join("loop.partial.head").exists()
+            && fs::read_to_string(dir.join("run.txt"))
+                .is_ok_and(|t| t.lines().next() == Some(crate::journal::RECOVERED_OUTCOME));
+        if recovered {
+            return Err(format!(
+                "{} was recovered after its process died (om-loop recover) and has no closed record, so it is not opened at a turn",
+                dir.display()
+            ));
+        }
         let head = read("loop.head").map_err(|e| {
             format!("{e} (a run that ended in an error has none, and is not opened at a turn)")
         })?;
@@ -474,6 +488,24 @@ impl From {
             start,
         };
         Ok(From { past, origin })
+    }
+
+    /// The bus of a run that has a coordinator: its queues must hold what the
+    /// run had made and been given by that turn (packet TEAM-STEP).
+    pub fn bus(&self, coord: Option<&CoordRun>) -> Result<Option<SpoolEndpoint>, String> {
+        let shared = &self.past.log.entries()[..self.origin.start.entry];
+        match (self.past.plan.parts().policy.coord.is_some(), coord) {
+            (false, None) => Ok(None),
+            (true, Some(c)) => c.reopen(shared).map(Some),
+            (true, None) => Err(format!(
+                "--from {}: it had a coordinator, which must stand where it stood then: om-loop dispatch --from starts the team again",
+                self.past.dir.display()
+            )),
+            (false, Some(_)) => Err(format!(
+                "--from {}: it had no coordinator, and --coord-agent gives one",
+                self.past.dir.display()
+            )),
+        }
     }
 
     /// Puts the turn's files into `out`, the new run's folder, and the files

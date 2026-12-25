@@ -14,16 +14,20 @@
 //!                  [--parallel N] [--stop-on-failure]
 //! om-loop dispatch --retry-failed PREV --workspace DIR --out OUT [--template FILE]
 //!                  [--parallel N] [--stop-on-failure] [--repeat-same-plan]
+//! om-loop dispatch --from PREV --from-agent NAME --from-turn N --workspace DIR --out OUT
+//!                  [--parallel N] [--stop-on-failure]
 //! om-loop dispatch verify OUT
 //! ```
 //!
-//! Both dispatch forms take `--prereg ID --prereg-root DIR --author NAME`
+//! The first two forms take `--prereg ID --prereg-root DIR --author NAME`
 //! (packets GOVERN-1 and GOVERN-2: [`crate::govern`], [`crate::handback`]):
 //! the claim is recorded first, each child is given the contract of its slice
 //! and finishes with a handback, and a slice whose handback the dispatcher
 //! does not take fails at `handback`.
 //!
-//! Both dispatch forms take `--coord FILE` (packet COORD-3, below).
+//! They take `--coord FILE` too (packet COORD-3, below). The third starts a
+//! finished team run again from a turn of one of its agents (packet
+//! TEAM-STEP, `dispatch/again.rs`).
 //!
 //! Exit codes: 0, every slice finished and the merge was written; 3, the
 //! record was written and a slice failed or the merge was refused (retry
@@ -344,6 +348,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+mod again;
 pub mod plan;
 
 /// The first line of a run template.
@@ -1200,6 +1205,8 @@ struct PlanFacts<'a> {
     repeat: bool,
     /// Packet COORD-3: the digest of the coordinator policy file.
     coord: Option<Digest32>,
+    /// Packet TEAM-STEP: the digest of `from.txt`.
+    from: Option<Digest32>,
 }
 
 fn plan_body(p: &PlanFacts<'_>, slices: &[SliceRun]) -> String {
@@ -1237,6 +1244,9 @@ fn plan_body(p: &PlanFacts<'_>, slices: &[SliceRun]) -> String {
     // dispatch with no coordinator keeps its bytes.
     if let Some(c) = p.coord {
         out.push_str(&format!("coord {c}\n"));
+    }
+    if let Some(f) = p.from {
+        out.push_str(&format!("from {f}\n"));
     }
     out
 }
@@ -1356,14 +1366,27 @@ fn run_txt_line(dir: &Path, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// How the lines begin that a child says as it starts, whatever comes after:
+/// none of them is why it ended.
+pub const SAID_AT_START: [&str; 2] = ["shell-network: ", "control-files: "];
+
+/// Why a child that left no `run.txt` ended: its last line that names this
+/// program as the speaker (a refused option is said before the usage text),
+/// or its last line.
 fn last_line(path: &Path) -> String {
     fs::read_to_string(path)
         .ok()
         .and_then(|t| {
-            t.lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .map(str::to_string)
+            let mut lines = t.lines().rev().filter(|l| !l.trim().is_empty());
+            let last = lines.clone().next();
+            let cause = |l: &&str| {
+                l.strip_prefix("om-loop: ").is_some_and(|said| {
+                    !said.starts_with("warning: ")
+                        && !SAID_AT_START.iter().any(|s| said.starts_with(s))
+                })
+            };
+            let said = lines.find(cause);
+            said.or(last).map(str::to_string)
         })
         .unwrap_or_else(|| "the child wrote nothing on standard error".to_string())
 }
@@ -1449,8 +1472,13 @@ impl Judge<'_> {
                 content: read.map(|r| r.1),
             };
         let Some(0) = code else {
-            let cause = run_txt_line(&run, "error")
-                .unwrap_or_else(|| last_line(&self.out.join(&rel).join("child.stderr")));
+            // No exit code: it did not end by itself, and nothing it wrote
+            // says why.
+            let cause = match code {
+                None => "the child was ended by a signal".to_string(),
+                Some(_) => run_txt_line(&run, "error")
+                    .unwrap_or_else(|| last_line(&self.out.join(&rel).join("child.stderr"))),
+            };
             return fail("child-exit", cause, None);
         };
         let (head, content) = match child_head(&run) {
@@ -1610,12 +1638,16 @@ fn run_children(
                 // record that its folder had stood open.
                 folder.run(&dir.join("run"))?;
                 let work = dir.join("run").join("work");
-                s.copy = Some(copy_tree(
-                    &judge.out.join("base"),
-                    judge.base,
-                    &work,
-                    judge.scope,
-                )?);
+                // A child that goes on from a turn puts its files back
+                // itself, and began with the base (packet TEAM-STEP).
+                if s.copy.is_none() {
+                    s.copy = Some(copy_tree(
+                        &judge.out.join("base"),
+                        judge.base,
+                        &work,
+                        judge.scope,
+                    )?);
+                }
                 let stdout = fs::File::create(dir.join("child.stdout"))
                     .map_err(|e| format!("cannot create the child's stdout file: {e}"))?;
                 let stderr = fs::File::create(dir.join("child.stderr"))
@@ -1802,6 +1834,8 @@ struct Start {
     scope: Scope,
     /// From the earlier attempt: each slice's fate there, and its approach.
     earlier: Vec<(Vec<u8>, Fate, Digest32)>,
+    /// Packet TEAM-STEP: the finished team run it goes on from.
+    again: Option<again::Again>,
 }
 
 /// Review finding HC-2 (2026-12-24). A dispatch, an arms run and a kit trial
@@ -1930,6 +1964,9 @@ fn dispatch_in(
     }
     agree(&d, &template, req.coord.as_ref().map(|(_, dc)| dc))?;
     empty_out(&req.out)?;
+    if let Some(again) = &start.again {
+        again.outside(&req.out)?;
+    }
     // The live workspace must be the decomposition's base, and the check
     // must pass, before anything is copied.
     let base = start.scope.manifest(&req.workspace)?;
@@ -2153,6 +2190,9 @@ fn dispatch_in(
         .filter(|s| s.fate.is_none())
         .map(|s| s.name.clone())
         .collect();
+    if let Some(again) = &start.again {
+        again.lay(&out, &judge, &mut slices)?;
+    }
     // Second review, finding HV2-4: OUT was closed when the dispatch began,
     // and a child's command can open it meanwhile (`chmod 755` on its
     // path; a jail does not govern a mode). It is looked at again as soon
@@ -2183,13 +2223,24 @@ fn dispatch_in(
         }
         Some((bytes, dc)) => {
             let coord_err = |e: om_ir::OmError| format!("the coordinator: {e}");
-            let mut side = SpoolCoordinator::open(&side_of.join(DISPATCH_SPOOL), &agents)
-                .map_err(coord_err)?;
+            let store = DirStore::open(side_of.join(COORD_STORE)).map_err(coord_err)?;
+            // A coordinator that goes on, or the store of a new one.
+            let (stood, mut side) = match &start.again {
+                Some(again) => {
+                    let (c, side) = again
+                        .coordinator(&side_of, dc.coordinator, &agents, store)
+                        .map_err(coord_err)?;
+                    (Ok(c), side)
+                }
+                None => {
+                    let side = SpoolCoordinator::open(&side_of.join(DISPATCH_SPOOL), &agents);
+                    (Err(store), side.map_err(coord_err)?)
+                }
+            };
             // Packet EDGE-4: the seat queue, for a policy with the seat on.
             if dc.coordinator.seat {
                 side = side.with_seat().map_err(coord_err)?;
             }
-            let store = DirStore::open(side_of.join(COORD_STORE)).map_err(coord_err)?;
             // Packet GOV-5: the Shadow regulator of a governed coordinator,
             // its log beside the chain.
             let mut regulator = if dc.governed {
@@ -2201,7 +2252,8 @@ fn dispatch_in(
             // on; `dispatch recover-coord OUT` finishes a coordinator that
             // died.
             // Finding 1: the coordinator's own model answers, when the
-            // policy says so. Its port lives as long as the coordinator.
+            // policy says so. Its port lives as long as the coordinator. A
+            // run gone on from a turn has none (refused in again.rs).
             let mut answerer_port = match &dc.answerer_endpoint {
                 Some(a) => Some(a.connect()?),
                 None => None,
@@ -2210,14 +2262,17 @@ fn dispatch_in(
                 (Some(a), Some(p)) => Some(ModelAnswerer::new(p, a.sampling(), dc.wait_ms)),
                 _ => None,
             };
-            let mut coordinator = Coordinator::open_journaled(
-                dc.coordinator,
-                &agents,
-                store,
-                model,
-                &side_of.join(COORD_LOG),
-            )
-            .map_err(coord_err)?;
+            let mut coordinator = match stood {
+                Ok(coordinator) => coordinator,
+                Err(store) => Coordinator::open_journaled(
+                    dc.coordinator,
+                    &agents,
+                    store,
+                    model,
+                    &side_of.join(COORD_LOG),
+                )
+                .map_err(coord_err)?,
+            };
             if let Some(r) = regulator.as_mut() {
                 coordinator.govern(r).map_err(coord_err)?;
             }
@@ -2355,6 +2410,7 @@ fn dispatch_in(
         code: code.as_ref().map(|c| c.graph_digest()),
         repeat: req.repeat,
         coord: req.coord.as_ref().map(|(bytes, _)| sha256(bytes)),
+        from: start.again.as_ref().map(again::Again::digest),
     };
     let mut bodies = vec![plan_body(&facts, &slices)];
     bodies.extend(slices.iter().map(SliceRun::body));
@@ -2371,6 +2427,11 @@ fn dispatch_in(
         req.parallel,
         if req.stop_on_failure { "yes" } else { "no" }
     );
+    if let Some(again) = &start.again {
+        for line in again.summary().lines() {
+            summary.push_str(&format!("from {line}\n"));
+        }
+    }
     for s in &slices {
         let line = match &s.fate {
             Some(Fate::Ok { log_head, .. }) => format!("ok log_head={log_head}"),
@@ -2723,6 +2784,8 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
         return Err("the base copy is not the plan's base".to_string());
     }
     let code = tree_graph(&d, &base, Some(&dir.join("base")))?;
+    let names: Vec<&[u8]> = d.slices.iter().map(|s| s.name.as_slice()).collect();
+    again::check(dir, &bodies, &names)?;
     let previous = match plan.get("previous")? {
         "none" => None,
         p => {
@@ -3016,6 +3079,8 @@ fn usage(why: &str) -> ExitCode {
          --template FILE --out OUT [--parallel N] [--stop-on-failure] [--coord FILE [--past-runs FILE]]\n       \
          om-loop dispatch --retry-failed PREV --workspace DIR --out OUT [--template FILE] [--parallel N] \
          [--stop-on-failure] [--repeat-same-plan] [--coord FILE [--past-runs FILE]]\n       \
+         om-loop dispatch --from PREV --from-agent NAME --from-turn N --workspace DIR --out OUT \
+         [--parallel N] [--stop-on-failure]\n       \
          om-loop dispatch verify OUT\n       \
          om-loop dispatch recover-coord OUT"
     );
@@ -3104,6 +3169,7 @@ fn earlier(prev: &Path) -> Result<Start, String> {
         template_bytes: read(&prev.join("plan/template.txt"), "template")?,
         scope,
         earlier: fates,
+        again: None,
     })
 }
 
@@ -3284,6 +3350,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     let mut prereg_root: Option<PathBuf> = None;
     let mut author: Option<String> = None;
     let mut past_runs: Option<PathBuf> = None;
+    let (mut from, mut from_agent, mut from_turn) = (None::<PathBuf>, None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
@@ -3325,6 +3392,15 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
             "--prereg" => value(a).map(|v| prereg = Some(v)),
             "--prereg-root" => value(a).map(|v| prereg_root = Some(v.into())),
             "--author" => value(a).map(|v| author = Some(v)),
+            "--from" => value(a).map(|v| from = Some(v.into())),
+            "--from-agent" => value(a).map(|v| from_agent = Some(v)),
+            "--from-turn" => value(a).and_then(|v| match v.parse::<u32>() {
+                Ok(n) if n >= 1 => {
+                    from_turn = Some(n);
+                    Ok(())
+                }
+                _ => Err(format!("--from-turn needs a turn's number, got {v:?}")),
+            }),
             other => Err(format!("unknown argument {other:?}")),
         };
         if let Err(why) = step {
@@ -3334,8 +3410,36 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     let (Some(workspace), Some(out)) = (workspace, out) else {
         return usage("--workspace and --out are required");
     };
-    let start = match &retry {
-        None => {
+    let again = match (from, from_agent, from_turn) {
+        (None, None, None) => None,
+        (Some(prev), Some(agent), Some(turn)) => Some(again::Asked { prev, agent, turn }),
+        _ => return usage("--from, --from-agent and --from-turn come together"),
+    };
+    let mut policy = None;
+    let given = [
+        commit.is_some(),
+        decomposition.is_some(),
+        template.is_some(),
+        !declared.is_empty(),
+        no_defaults,
+        coord.is_some(),
+        retry.is_some(),
+        repeat,
+        prereg.is_some(),
+    ];
+    if again.is_some() && given.contains(&true) {
+        return usage("--from takes the plan, the settings and the coordinator of the run it goes on from; give only --workspace, --out, --parallel and --stop-on-failure");
+    }
+    let start = match (&retry, &again) {
+        (_, Some(asked)) => again::Again::open(asked).map(|(start, of)| {
+            policy = of;
+            // They are run as they stand, and PREV may be someone else's.
+            if let Ok(t) = parse_template(&start.template_bytes) {
+                eprintln!("om-loop dispatch: the settings of --from: {:?}", t.args);
+            }
+            start
+        }),
+        (None, None) => {
             if repeat {
                 return usage("--repeat-same-plan belongs to --retry-failed");
             }
@@ -3354,10 +3458,11 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
                     template_bytes: read(&template, "run template")?,
                     scope: Scope::new(commit, declared, no_defaults)?,
                     earlier: Vec::new(),
+                    again: None,
                 })
             })()
         }
-        Some(prev) => {
+        (Some(prev), None) => {
             if commit.is_some() || decomposition.is_some() || !declared.is_empty() || no_defaults {
                 return usage(
                     "--retry-failed takes the commit, the exclusions and the decomposition of the earlier attempt; give only --workspace, --out and optionally --template",
@@ -3384,7 +3489,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
         return usage("--past-runs belongs to --coord");
     }
     let coord = match coord {
-        None => None,
+        None => policy,
         Some(path) => match read(&path, "coordinator policy file")
             .and_then(|b| parse_dispatch_coord(&b).map(|dc| (b, dc)))
             .and_then(|(b, mut dc)| {
@@ -3706,6 +3811,22 @@ mod tests {
         bad.extend_from_slice(b"\xff\xfe\n");
         let e = parse_template(&bad).unwrap_err();
         assert!(e.contains("a task is not UTF-8"), "{e}");
+    }
+
+    /// What a child said as it started is not why it ended.
+    #[test]
+    fn the_last_line_is_no_line_of_the_start() {
+        let path = std::env::temp_dir().join(format!("om-last-line-{}", std::process::id()));
+        let start = SAID_AT_START
+            .map(|s| format!("om-loop: {s}open\n"))
+            .concat();
+        let last = |text: &str| {
+            fs::write(&path, format!("{start}{text}")).unwrap();
+            last_line(&path)
+        };
+        assert_eq!(last("thread 'main' panicked\nat a.rs:1\n"), "at a.rs:1");
+        assert_eq!(last("om-loop: no --out\nusage\n"), "om-loop: no --out");
+        fs::remove_file(&path).unwrap();
     }
 
     /// A template of version 1 is refused by name, whatever it holds: the

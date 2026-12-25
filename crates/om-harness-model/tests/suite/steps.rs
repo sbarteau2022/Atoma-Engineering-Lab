@@ -424,7 +424,7 @@ fn each_agent_of_a_team_opens_at_every_turn_and_goes_on_only_with_its_coordinato
         assert!(plan.parts().policy.coord.is_some());
         let steps = Steps::read(&run, sha(&plan.encode())).unwrap().unwrap();
         assert!(steps.ended);
-        // The coordinator answered one run, and its answers are its own.
+        // Its coordinator must stand where it stood then (team_steps.rs).
         let task = dir.path().join("task.txt");
         std::fs::write(&task, "x").unwrap();
         let out = dir.path().join(format!("{name}-on"));
@@ -444,7 +444,10 @@ fn each_agent_of_a_team_opens_at_every_turn_and_goes_on_only_with_its_coordinato
         ];
         let done = Command::new(recorder_path()).args(on).output().unwrap();
         let e = refused(&done, 1);
-        assert!(e.contains("a coordinator, which answers one run"), "{e}");
+        assert!(
+            e.contains("om-loop dispatch --from starts the team again"),
+            "{e}"
+        );
         assert!(!out.exists());
     }
 }

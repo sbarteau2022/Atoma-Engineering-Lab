@@ -48,15 +48,78 @@ pub(super) fn shell(id: &str, script: &str) -> String {
     call(id, "shell", json!({ "script": script }))
 }
 
-/// Two timed agents under a coordinator: `packet-a` is refused at the gate
-/// twice, told to redesign, and finishes; `packet-b` runs a command that
-/// fails and calls a tool that is not offered, then finishes.
-pub(super) fn coordinated(dir: &Path, more: &[&str]) -> PathBuf {
-    let paced = |ms: u32, lines: Vec<String>| {
-        let one = |(i, l): (usize, String)| streamed(ms, &l, 900 + 700 * i as u32);
-        lines.into_iter().enumerate().map(one).collect::<Vec<_>>()
+/// A dispatch of two timed agents, with the peer that answers it and any
+/// later one from the same place: which reply a request gets depends only on
+/// the last call it holds.
+pub(super) struct Team {
+    pub _peer: RoutedPeer,
+    pub root: PathBuf,
+    pub out: PathBuf,
+}
+
+/// `a` and `b` are the replies of `packet-a` and `packet-b`, no call id
+/// twice; without `policy`, the coordinator's file, the two share nothing.
+pub(super) fn team(
+    dir: &Path,
+    [a, b]: [Vec<String>; 2],
+    more: &[&str],
+    policy: Option<&Path>,
+) -> Team {
+    let mut routes: Vec<(String, Vec<String>)> = Vec::new();
+    for (task, ms, lines) in [(ALPHA, 4, a), (BRAVO, 6, b)] {
+        let mut last = task.to_string();
+        for (i, line) in lines.iter().enumerate() {
+            let id = line.split('\t').nth(1).unwrap();
+            let reply = streamed(ms, line, 900 + 700 * i as u32);
+            // The first route that fits is taken, so the latest call's
+            // stands first.
+            routes.insert(0, (last, vec![reply; 40]));
+            // A call of a tool that is not offered is answered in words,
+            // without its id.
+            last = match line.contains("MARKER-tool") {
+                true => "is not a tool you have".to_string(),
+                false => format!("\"{id}\""),
+            };
+        }
+    }
+    let routes: Vec<(&str, Vec<String>)> = routes
+        .iter()
+        .map(|(m, l)| (m.as_str(), l.clone()))
+        .collect();
+    let peer = RoutedPeer::start(&routes);
+    let root = repo(dir);
+    let decomp = decomposition(dir, &root, SLICES);
+    let stall = ["--verifier", "engineering_verify", "--stall-limit", "1"];
+    let stall = if policy.is_some() {
+        &stall[..]
+    } else {
+        &stall[..2]
     };
-    let a = vec![
+    let tpl = template_with(
+        dir,
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK), ("packet-b", TASK_B)],
+        &[stall, &["--tap"], more].concat(),
+    );
+    let out = dir.join("task");
+    let mut extra = vec!["--parallel", "2"];
+    if let Some(policy) = policy {
+        extra.extend(["--coord", s(policy)]);
+    }
+    let o = dispatch(&root, &decomp, &tpl, &out, &extra);
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    Team {
+        _peer: peer,
+        root,
+        out,
+    }
+}
+
+/// `packet-a` is refused at the gate twice, told to redesign, and finishes.
+pub(super) fn redesigned() -> Vec<String> {
+    vec![
         attempt("f0", 0, "{}"),
         shell("c1", "sleep 0.3; echo look"),
         attempt("f1", 1, "{}"),
@@ -68,45 +131,21 @@ pub(super) fn coordinated(dir: &Path, more: &[&str]) -> PathBuf {
         ),
         shell("c2", A_SCRIPT),
         attempt("f2", 2, &clean_manifest()),
-    ];
+    ]
+}
+
+/// Two timed agents under a coordinator: [`redesigned`], and `packet-b`,
+/// which runs a command that fails and calls a tool that is not offered,
+/// then finishes.
+pub(super) fn coordinated(dir: &Path, more: &[&str]) -> PathBuf {
     let b = vec![
-        shell("c1", "sleep 0.2; test -e src/none.rs"),
-        call("x1", "MARKER-tool", json!({})),
-        shell("c2", B_SCRIPT),
-        attempt("f0", 0, &clean_manifest()),
+        shell("bc1", "sleep 0.2; test -e src/none.rs"),
+        call("bx1", "MARKER-tool", json!({})),
+        shell("bc2", B_SCRIPT),
+        attempt("bf0", 0, &clean_manifest()),
     ];
-    let peer = RoutedPeer::start(&[(ALPHA, paced(4, a)), (BRAVO, paced(6, b))]);
-    let root = repo(dir);
-    let decomp = decomposition(dir, &root, SLICES);
-    let tpl = template_with(
-        dir,
-        "template.txt",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK), ("packet-b", TASK_B)],
-        &[
-            &[
-                "--verifier",
-                "engineering_verify",
-                "--stall-limit",
-                "1",
-                "--tap",
-            ],
-            more,
-        ]
-        .concat(),
-    );
     let policy = policy_file(dir, 16, 30_000, "close", "off");
-    let out = dir.join("task");
-    let o = dispatch(
-        &root,
-        &decomp,
-        &tpl,
-        &out,
-        &["--coord", s(&policy), "--parallel", "2"],
-    );
-    assert_eq!(code(&o), 0, "{}", shown(&o));
-    out
+    team(dir, [redesigned(), b], more, Some(&policy)).out
 }
 
 pub(super) fn copy_tree(from: &Path, to: &Path) {
