@@ -2450,12 +2450,12 @@ fn verify_attempt(dir: &Path, want: Option<u32>) -> Result<Verified, String> {
                 }
                 let child_plan = LoopPlan::decode(&plan_bytes)
                     .map_err(|e| at(format!("the child's plan does not decode: {e}")))?;
-                let mut store = DirStore::open(run.join("store"))
+                let store = DirStore::open(run.join("store"))
                     .map_err(|e| at(format!("cannot open the child's store: {e}")))?;
                 // `replay_loop` returns only a run whose log equals `log`
                 // (it refuses at the first difference), so its head is
                 // `head` and needs no second comparison.
-                replay_loop(&child_plan, &log, &mut store)
+                replay_loop(&child_plan, &log, &store)
                     .map_err(|e| at(format!("the child's run does not replay: {e}")))?;
                 if run_content(&log) != b.digest("run-content").map_err(at)? {
                     return Err(at(

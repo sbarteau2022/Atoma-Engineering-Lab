@@ -159,16 +159,45 @@ impl DeliverableStore for DirStore {
 /// and accepts a write only of bytes that store already holds under their
 /// digest. It writes nothing, so a replay cannot add to a run's store.
 ///
-/// Its refusal names the site `harness.coord`, not `harness.store`: it is
-/// the sentence of the coordinator's replay, where this store was written,
-/// and recorded refusals hold it byte for byte.
+/// Two replays read through it, each with its own sentence for bytes the
+/// store lacks. [`ReplayStore::over`] is the coordinator's: its refusal names
+/// the site `harness.coord`, not `harness.store`, since this store was
+/// written there and recorded refusals hold that sentence byte for byte. The
+/// loop's replay takes its own, whose refusal names `harness.loop.replay`.
 pub struct ReplayStore<'a, S: DeliverableStore + ?Sized> {
     inner: &'a S,
+    lacks: fn(&Digest32, usize) -> String,
+    missing: Option<(Digest32, usize)>,
 }
 
 impl<'a, S: DeliverableStore + ?Sized> ReplayStore<'a, S> {
     pub fn over(inner: &'a S) -> ReplayStore<'a, S> {
-        ReplayStore { inner }
+        ReplayStore {
+            inner,
+            // The sentence of the coordinator's replay, this store's first
+            // user, kept as it was when the store lived there.
+            lacks: |digest, len| {
+                format!("harness.coord: replay would store bytes the store does not hold (digest={digest}, len={len})")
+            },
+            missing: None,
+        }
+    }
+
+    /// The store of [`crate::replay_loop`].
+    pub(crate) fn for_loop(inner: &'a S) -> ReplayStore<'a, S> {
+        ReplayStore {
+            inner,
+            lacks: |digest, len| {
+                format!("harness.loop.replay: the store does not hold bytes the replay rebuilt (digest={digest}, len={len})")
+            },
+            missing: None,
+        }
+    }
+
+    /// The digest and the length of the first write that was refused because
+    /// the store does not hold its bytes.
+    pub(crate) fn missing(&self) -> Option<(Digest32, usize)> {
+        self.missing
     }
 }
 
@@ -179,12 +208,10 @@ impl<S: DeliverableStore + ?Sized> DeliverableStore for ReplayStore<'_, S> {
         let digest = sha256(bytes);
         match self.inner.get(&digest)? {
             Some(held) if held == bytes => Ok(digest),
-            // The sentence of the coordinator's replay, this store's first
-            // user, kept as it was when the store lived there.
-            _ => Err(OmError::Refused(format!(
-                "harness.coord: replay would store bytes the store does not hold (digest={digest}, len={})",
-                bytes.len()
-            ))),
+            _ => {
+                self.missing.get_or_insert((digest, bytes.len()));
+                Err(OmError::Refused((self.lacks)(&digest, bytes.len())))
+            }
         }
     }
 

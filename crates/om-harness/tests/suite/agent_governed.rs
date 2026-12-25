@@ -254,6 +254,7 @@ fn a_governed_run_sends_what_the_ungoverned_run_sends_and_records_each_verdict()
     // The governed run replays from its record alone (the verdicts are given
     // back from the log); the ungoverned plan refuses its chain.
     replays(&mut rig_g, &gov, &ran_g);
+    misses_every_file(&rig_g, &gov, &ran_g);
     // The audit refuses a Governed entry in the chain of an ungoverned plan,
     // and a reset point under a plan with no reset policy.
     let mut kinds = kinds_of(&ran.log);

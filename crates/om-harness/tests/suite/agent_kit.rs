@@ -32,7 +32,7 @@ use om_harness::{
     ModelError, ModelPort, Reading, RunControl, ToolPort,
 };
 use om_harness::{CallLimits, Executor};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 // ------------------------------------------------------- the hand-built model
 
@@ -441,10 +441,63 @@ impl Rig {
 }
 
 pub fn replays(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
-    let again = replay_loop(plan, &run.log, &mut rig.store)
+    let again = replay_loop(plan, &run.log, &rig.store)
         .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
     assert_eq!(again.log.encode(), run.log.encode());
     assert_eq!(again.log.head(), run.log.head());
+}
+
+/// The names and the bytes of the files in the rig's store.
+pub fn stored(rig: &Rig) -> BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(rig.dir.path().join("store-loop"))
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            (name, std::fs::read(entry.path()).unwrap())
+        })
+        .collect()
+}
+
+/// The kinds of bytes the loop stores and replay does not miss: none. The
+/// record also names digests of texts the loop never stores (a call's id,
+/// name and arguments, and what the model was shown), so a file that some
+/// other writer left under one of them is not missed either.
+pub const NOT_MISSED: [&str; 0] = [];
+
+/// HAR-2: each file of the store of a rig that made this one run is missed.
+pub fn misses_every_file(rig: &Rig, plan: &LoopPlan, run: &LoopRun) {
+    let passed: Vec<String> = unnoticed(rig, plan, run)
+        .iter()
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .collect();
+    assert_eq!(passed, NOT_MISSED);
+}
+
+/// Takes each stored file away in turn and replays the run: the bytes of
+/// the files replay did not miss. Every other one must be refused by its
+/// digest, and no replay may put a file back or change another.
+pub fn unnoticed(rig: &Rig, plan: &LoopPlan, run: &LoopRun) -> Vec<Vec<u8>> {
+    let all = stored(rig);
+    let mut passed = Vec::new();
+    for (name, bytes) in &all {
+        let path = rig.dir.path().join("store-loop").join(name);
+        std::fs::remove_file(&path).unwrap();
+        let answer = replay_loop(plan, &run.log, &rig.store);
+        let mut left = stored(rig);
+        assert!(!left.contains_key(name), "replay put {name} back");
+        std::fs::write(&path, bytes).unwrap();
+        left.insert(name.clone(), bytes.clone());
+        assert!(left == all, "replay changed the store without {name}");
+        match answer {
+            Ok(_) => passed.push(bytes.clone()),
+            Err(e) => {
+                let e = e.to_string();
+                assert!(e.contains(name) && e.contains("entry="), "{name}: {e}");
+            }
+        }
+    }
+    passed
 }
 
 // ------------------------------------------------------------- hand-built tools

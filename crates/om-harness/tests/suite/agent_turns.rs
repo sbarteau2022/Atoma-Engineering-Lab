@@ -226,7 +226,7 @@ fn refused_by_facts_and_replay(
         Ok(_) => panic!("the facts accepted a forged turn"),
         Err(e) => e.to_string(),
     };
-    let r = match replay_loop(plan, &forged, &mut rig.store) {
+    let r = match replay_loop(plan, &forged, &rig.store) {
         Ok(_) => panic!("replay accepted a forged turn"),
         Err(e) => e.to_string(),
     };

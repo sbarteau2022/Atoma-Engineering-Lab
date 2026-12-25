@@ -329,8 +329,8 @@ pub(crate) fn read_run(dir: &Path) -> Result<LoopLog, String> {
         .map_err(|e| format!("loop.log does not verify: {e}"))?;
     let plan = LoopPlan::decode(&fs::read(dir.join("plan.bin")).map_err(|e| e.to_string())?)
         .map_err(|e| format!("plan.bin does not decode: {e}"))?;
-    let mut store = DirStore::open(dir.join("store")).map_err(|e| e.to_string())?;
-    replay_loop(&plan, &log, &mut store).map_err(|e| format!("the run does not replay: {e}"))?;
+    let store = DirStore::open(dir.join("store")).map_err(|e| e.to_string())?;
+    replay_loop(&plan, &log, &store).map_err(|e| format!("the run does not replay: {e}"))?;
     Ok(log)
 }
 

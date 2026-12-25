@@ -203,7 +203,8 @@ fn under_a_prefix_stable_plan_the_pointer_stays_in_the_head_and_quotes_its_names
         }
         other => panic!("not the pointer: {other:?}"),
     }
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    misses_every_file(&rig, &plan, &run);
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
 }
 
@@ -211,7 +212,7 @@ fn under_a_prefix_stable_plan_the_pointer_stays_in_the_head_and_quotes_its_names
 fn an_archived_run_replays_to_the_same_chain_and_a_changed_span_is_refused() {
     let mut rig = Rig::new("archive-replay");
     let (plan, run, _m) = archived_run(&mut rig);
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.outcome, run.outcome);
     assert_eq!(again.log.head(), run.log.head());
 
@@ -228,7 +229,7 @@ fn an_archived_run_replays_to_the_same_chain_and_a_changed_span_is_refused() {
     let last = changed.len() - 1;
     changed[last] ^= 0x01;
     std::fs::write(&file, &changed).unwrap();
-    let e = replay_loop(&plan, &run.log, &mut rig.store).unwrap_err();
+    let e = replay_loop(&plan, &run.log, &rig.store).unwrap_err();
     assert!(e.to_string().contains(&span.to_string()), "{e}");
 }
 
@@ -282,7 +283,7 @@ fn an_archive_entry_changed_in_the_log_is_refused() {
         .iter()
         .position(|k| matches!(k, EntryKind::Archive { .. }))
         .expect("the run archived");
-    let mut forge = |edit: &dyn Fn(&mut EntryKind)| {
+    let forge = |edit: &dyn Fn(&mut EntryKind)| {
         let mut kinds = kinds.clone();
         edit(&mut kinds[at]);
         let (bytes, head) = rechain(kinds);
@@ -290,7 +291,7 @@ fn an_archive_entry_changed_in_the_log_is_refused() {
         // run's.
         assert!(LoopLog::decode_verified(&bytes, run.log.head()).is_err());
         let log = LoopLog::decode_verified(&bytes, head).unwrap();
-        replay_loop(&plan, &log, &mut rig.store)
+        replay_loop(&plan, &log, &rig.store)
             .unwrap_err()
             .to_string()
     };
@@ -324,7 +325,7 @@ fn an_archive_entry_changed_in_the_log_is_refused() {
     kinds_without.remove(at);
     let (bytes, head) = rechain(kinds_without);
     let log = LoopLog::decode_verified(&bytes, head).unwrap();
-    let e = replay_loop(&plan, &log, &mut rig.store)
+    let e = replay_loop(&plan, &log, &rig.store)
         .unwrap_err()
         .to_string();
     assert!(e.contains(&format!("entry={at},")), "{e}");
@@ -415,7 +416,7 @@ fn the_pinned_head_and_a_standing_rule_survive_five_archive_rounds() {
         "[assistant] \n[call id={} name=echo]",
         String::from_utf8_lossy(&calls[0].id)
     )));
-    replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    replay_loop(&plan, &run.log, &rig.store).unwrap();
 }
 
 #[test]
@@ -436,7 +437,7 @@ fn a_recall_of_an_archive_that_does_not_exist_is_refused_by_type() {
         m.shown("r0"),
         "refused: no such archived message in this run (archive=1, message=0, archives=0)"
     );
-    replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    replay_loop(&plan, &run.log, &rig.store).unwrap();
 }
 
 #[test]
@@ -512,8 +513,8 @@ fn paired_the_same_replies_stop_without_a_policy_and_finish_with_one() {
     for (qa, qb) in a.requests.iter().zip(&b.requests).take(4) {
         assert_eq!(qa.messages, qb.messages);
     }
-    replay_loop(&without, &run_a.log, &mut rig_a.store).unwrap();
-    replay_loop(&with, &run_b.log, &mut rig_b.store).unwrap();
+    replay_loop(&without, &run_a.log, &rig_a.store).unwrap();
+    replay_loop(&with, &run_b.log, &rig_b.store).unwrap();
     println!(
         "PAIRED without_policy outcome={:?} turns={} | with_policy outcome={:?} turns={} archives={}",
         run_a.outcome,

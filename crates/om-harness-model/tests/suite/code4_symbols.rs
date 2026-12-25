@@ -666,7 +666,7 @@ fn a_run_under_code_reads_a_symbol_walks_its_seams_and_replays() {
     let head = hex_unchecked(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
     // Replay asks no code port and no workspace: the store alone.
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head);
     let dispositions: Vec<Disposition> = log
         .entries()

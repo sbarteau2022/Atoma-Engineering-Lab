@@ -29,8 +29,8 @@
 //!   poll and each wait with the messages of the `Inbox` entries that
 //!   follow its reading, read from the store by digest: never from a bus.
 //!   The pause's reading is the `AwaitAnswer` entry. What the run sent is
-//!   taken and dropped: its bytes are rebuilt by the machine, stored, and
-//!   compared through the `Outbox` entries' digests.
+//!   taken and dropped: its bytes are rebuilt by the machine, must be in the
+//!   store, and are compared through the `Outbox` entries' digests.
 //!
 //! The machine mints a fresh log. Replay accepts only if that log is, entry by
 //! entry, the log it was given: every digest equal. Anything else is a refusal
@@ -70,7 +70,7 @@ use crate::ir::harness_loop::{
     LibraryFault, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply, PathFault, ResetMemory,
     TurnFrom, TurnSource, YieldNext,
 };
-use crate::store::DeliverableStore;
+use crate::store::{DeliverableStore, ReplayStore};
 use om_ir::OmError;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -599,12 +599,12 @@ fn load<S: DeliverableStore + ?Sized>(
     store: &S,
     digest: &Digest32,
     what: &str,
-    turn: u32,
+    (entry, turn): (usize, u32),
 ) -> Result<Vec<u8>, OmError> {
     store.get(digest)?.ok_or_else(|| {
         refuse_replay(
             "the store does not hold bytes the log names",
-            format!("what={what}, turn={turn}, digest={digest}"),
+            format!("what={what}, entry={entry}, turn={turn}, digest={digest}"),
         )
     })
 }
@@ -612,10 +612,21 @@ fn load<S: DeliverableStore + ?Sized>(
 /// Replays a finished loop log against its plan and its store. Returns the
 /// run the machine reproduces (whose log equals `log`), or refuses, naming
 /// the first difference.
+///
+/// The store is read and never written: bytes the machine rebuilds are
+/// compared with the ones the run stored under their digest. A run whose
+/// store lacks some is refused, naming the digest and the entry the machine
+/// was rebuilding, so a replay cannot repair the evidence it checks.
+///
+/// What it shows is that the loop made this record from what the record says
+/// it was given. Clock readings, the server's request ids, the replies and
+/// every answer of a port are taken as recorded. So a finish recorded as
+/// passed shows that the loop recorded a verifier's pass, not that the
+/// verifier gave it: replay asks no verifier.
 pub fn replay_loop<S: DeliverableStore + ?Sized>(
     plan: &crate::ir::harness_loop::LoopPlan,
     log: &LoopLog,
-    store: &mut S,
+    store: &S,
 ) -> Result<LoopRun, OmError> {
     let entries = log.entries();
     let Some(first) = entries.first() else {
@@ -759,7 +770,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                     answers.push_back(Err(*kind));
                 }
                 if let Some(record) = &turn.reply {
-                    let bytes = load(store, &record.digest, "reply", turn.turn)?;
+                    let bytes = load(store, &record.digest, "reply", (entry_index, turn.turn))?;
                     answers.push_back(Ok(ModelReply::decode(&bytes)?));
                 }
                 for call in &turn.calls {
@@ -782,7 +793,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                             output,
                             output_len,
                         } => {
-                            let bytes = load(store, output, "tool output", turn.turn)?;
+                            let bytes =
+                                load(store, output, "tool output", (entry_index, turn.turn))?;
                             if bytes.len() as u64 != *output_len {
                                 return Err(refuse_replay(
                                     "a stored output is not the length the log records",
@@ -837,7 +849,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                         | Disposition::Refused(CallRefusal::PathRefused(
                             PathFault::NotText { content } | PathFault::LineRange { content, .. },
                         )) => {
-                            let bytes = load(store, content, "file bytes", turn.turn)?;
+                            let bytes =
+                                load(store, content, "file bytes", (entry_index, turn.turn))?;
                             workspace_answers.push_back(Ok(bytes));
                         }
                         Disposition::Refused(CallRefusal::PathRefused(f)) if f.from_workspace() => {
@@ -876,11 +889,12 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                                 recorded_fact(*start, *end, *key, *surface, *body),
                                 1,
                             ));
-                            let bytes = load(store, file, "symbol file bytes", turn.turn)?;
+                            let bytes =
+                                load(store, file, "symbol file bytes", (entry_index, turn.turn))?;
                             workspace_answers.push_back(Ok(bytes));
                         }
                         Disposition::SeamWalked { list, seams, .. } => {
-                            let bytes = load(store, list, "seam list", turn.turn)?;
+                            let bytes = load(store, list, "seam list", (entry_index, turn.turn))?;
                             let decoded = decode_seams(&bytes).map_err(|e| {
                                 refuse_replay("a seam walk's stored list is not a seam list", e)
                             })?;
@@ -925,15 +939,19 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                                 }
                                 CodeFault::Stale { content, .. } => {
                                     code_answers.push_back(CodeAnswer::Symbol(unread(0, 1), 1));
-                                    let bytes =
-                                        load(store, content, "stale file bytes", turn.turn)?;
+                                    let bytes = load(
+                                        store,
+                                        content,
+                                        "stale file bytes",
+                                        (entry_index, turn.turn),
+                                    )?;
                                     workspace_answers.push_back(Ok(bytes));
                                 }
                                 CodeFault::File(f) => {
                                     code_answers.push_back(CodeAnswer::Symbol(unread(0, 1), 1));
                                     workspace_answers.push_back(match f {
                                         PathFault::NotText { content } => {
-                                            Ok(load(store, content, "file bytes", turn.turn)?)
+                                            Ok(load(store, content, "file bytes", (entry_index, turn.turn))?)
                                         }
                                         PathFault::Escapes => Err(WorkspaceFault::Escapes),
                                         PathFault::NotAFile => Err(WorkspaceFault::NotAFile),
@@ -972,7 +990,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                         },
                         Disposition::Memory { memory, answer, .. } => {
                             memory_identity.get_or_insert(*memory);
-                            let bytes = load(store, answer, "memory answer", turn.turn)?;
+                            let bytes =
+                                load(store, answer, "memory answer", (entry_index, turn.turn))?;
                             memory_answers.push_back(Ok(MemoryAnswer::decode(&bytes)?));
                         }
                         Disposition::MemoryFailed { memory, .. } => {
@@ -1002,12 +1021,14 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                         Disposition::Finished {
                             pass: Some(pass), ..
                         } if verified => {
-                            let bytes = load(store, pass, "verifier pass", turn.turn)?;
+                            let bytes =
+                                load(store, pass, "verifier pass", (entry_index, turn.turn))?;
                             verify_answers.push_back(VerifyAnswer::Pass(bytes));
                         }
                         Disposition::Finished { pass: Some(_), .. } => {}
                         Disposition::FinishRefused { findings } if verified => {
-                            let bytes = load(store, findings, "finish findings", turn.turn)?;
+                            let bytes =
+                                load(store, findings, "finish findings", (entry_index, turn.turn))?;
                             verify_answers.push_back(VerifyAnswer::Fail(bytes));
                         }
                         Disposition::FinishRefused { .. } => {}
@@ -1022,7 +1043,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                 ResetMemory::None => {}
                 ResetMemory::Committed { memory, answer } => {
                     memory_identity.get_or_insert(memory);
-                    let bytes = load(store, &answer, "reset memory answer", b.turn)?;
+                    let bytes = load(store, &answer, "reset memory answer", (entry_index, b.turn))?;
                     memory_answers.push_back(Ok(MemoryAnswer::decode(&bytes)?));
                 }
                 ResetMemory::Failed { memory } => {
@@ -1035,7 +1056,7 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             EntryKind::UserTurn(u) => {
                 if let TurnFrom::Port(id) = u.from {
                     turn_identity.get_or_insert(id);
-                    let text = load(store, &u.text, "user turn", u.after_turn)?;
+                    let text = load(store, &u.text, "user turn", (entry_index, u.after_turn))?;
                     turn_answers.push_back(Ok(TurnAnswer::Turn {
                         index: u.index,
                         text,
@@ -1153,15 +1174,20 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             .governed
             .then_some(&mut recorded_regulator as &mut dyn RegulatorPort),
     };
-    let run = run_loop_ports(
+    let mut held = ReplayStore::for_loop(store);
+    let ran = run_loop_ports(
         plan,
         &mut model_port,
         &mut tools,
         &mut control,
-        store,
+        &mut held,
         ports,
-    )
-    .map_err(|abort| abort.error)?;
+    );
+    let missing = held.missing();
+    let ran = match ran {
+        Err(abort) if missing.is_none() => return Err(abort.error),
+        ran => ran,
+    };
     if let Some(fault) = [
         &model_port.fault,
         &control.fault,
@@ -1189,7 +1215,34 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         return Err(refuse_replay(&fault, "the machine left the log"));
     }
 
+    if let Some((digest, len)) = missing {
+        // Another record rebuilds other bytes, which no store of the run
+        // holds: the first entry that differs says more than they do.
+        let rebuilt = match &ran {
+            Ok(run) => run.log.entries(),
+            Err(abort) => abort.log.entries(),
+        };
+        same_entries(entries, rebuilt)?;
+        return Err(refuse_replay(
+            "the store does not hold bytes the machine rebuilt: the run's store lacks them, or this entry is not what the run recorded",
+            format!("entry={}, digest={digest}, len={len}", rebuilt.len()),
+        ));
+    }
+    let run = ran.map_err(|abort| abort.error)?;
     let replayed = run.log.entries();
+    same_entries(entries, replayed)?;
+    if entries.len() != replayed.len() {
+        return Err(refuse_replay(
+            "the replayed log has another length",
+            format!("recorded={}, replayed={}", entries.len(), replayed.len()),
+        ));
+    }
+    Ok(run)
+}
+
+/// Compares the entries both lists hold, in order, and refuses the first
+/// that differs. The caller compares the lengths.
+fn same_entries(entries: &[LoopReceipt], replayed: &[LoopReceipt]) -> Result<(), OmError> {
     for (index, (recorded, again)) in entries.iter().zip(replayed).enumerate() {
         if let (EntryKind::Reset(was), EntryKind::Reset(is)) =
             (&recorded.body().kind, &again.body().kind)
@@ -1232,11 +1285,5 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             ));
         }
     }
-    if entries.len() != replayed.len() {
-        return Err(refuse_replay(
-            "the replayed log has another length",
-            format!("recorded={}, replayed={}", entries.len(), replayed.len()),
-        ));
-    }
-    Ok(run)
+    Ok(())
 }

@@ -581,8 +581,8 @@ pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolme
     if !at.is_dir() {
         return Err(format!("the run has no store (dir={})", at.display()).into());
     }
-    let mut store = DirStore::open(at).map_err(|e| e.to_string())?;
-    let again = replay_loop(&plan, &log, &mut store).map_err(|e| e.to_string())?;
+    let store = DirStore::open(at).map_err(|e| e.to_string())?;
+    let again = replay_loop(&plan, &log, &store).map_err(|e| e.to_string())?;
     if again.log.head() != head {
         return Err(format!(
             "the run replays to another chain (recorded={head}, replayed={})",

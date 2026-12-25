@@ -645,7 +645,7 @@ fn a_count_of_definitions_past_the_limit_is_refused_live_and_in_a_record() {
     let run = try_run(&mut rig, &plan, &mut model(), &mut t.files, Some(&at)).unwrap();
     let ambiguous = |definitions| CodeFault::Ambiguous { definitions };
     assert_eq!(code_faults(&run), [ambiguous(MAX_SYMBOL_DEFINITIONS)]);
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
 
     // The record: the same run with its count edited and the chain made
@@ -676,7 +676,7 @@ fn a_count_of_definitions_past_the_limit_is_refused_live_and_in_a_record() {
     };
     let (bytes, head) = edited(MAX_SYMBOL_DEFINITIONS);
     let log = LoopLog::decode_verified(&bytes, head).unwrap();
-    let e = replay_loop(&plan, &log, &mut rig.store).unwrap_err();
+    let e = replay_loop(&plan, &log, &rig.store).unwrap_err();
     assert!(e.to_string().contains("harness.loop.replay: "), "{e}");
     for count in [MAX_SYMBOL_DEFINITIONS + 1, 10_000_000, u32::MAX] {
         let (bytes, head) = edited(count);
@@ -828,7 +828,7 @@ fn hostile_symbol_calls_are_refused_naming_the_hole() {
         ]
     );
     // The record replays with neither port, and the facts hold.
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
     facts(&run.log, &plan, &rig.store).unwrap();
 }
@@ -905,7 +905,7 @@ fn a_sliced_run_reads_only_its_interior_and_boundary_symbols() {
     // An out-of-slice symbol is refused before the graph or the workspace
     // is asked: the workspace saw the four reads and the file read only.
     assert_eq!(t.files.asked.len(), 5);
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
     facts(&run.log, &plan, &rig.store).unwrap();
 }
@@ -932,20 +932,21 @@ fn full_run(tag: &str) -> (Rig, LoopPlan, LoopRun) {
 
 #[test]
 fn a_code_run_is_byte_equal_twice_and_replays_with_no_port() {
-    let (mut rig, plan, run) = full_run("code4-twice-a");
+    let (rig, plan, run) = full_run("code4-twice-a");
     let (_, plan_b, run_b) = full_run("code4-twice-b");
     assert_eq!(plan.encode(), plan_b.encode());
     assert_eq!(run.log.encode(), run_b.log.encode());
     assert_eq!(run.log.head(), run_b.log.head());
     // Replay holds no code graph and no workspace: the record answers.
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
+    misses_every_file(&rig, &plan, &run);
     let f = facts(&run.log, &plan, &rig.store).unwrap();
     assert_eq!(f.head, run.log.head());
     // The log read back from its bytes replays too.
     let read_back = LoopLog::decode_verified(&run.log.encode(), run.log.head()).unwrap();
     assert_eq!(
-        replay_loop(&plan, &read_back, &mut rig.store)
+        replay_loop(&plan, &read_back, &rig.store)
             .unwrap()
             .log
             .head(),
