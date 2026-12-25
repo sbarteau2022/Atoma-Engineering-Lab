@@ -8,11 +8,12 @@
 //! view [`ModelDescription::facts`] gives of a full description, which model
 //! discovery (`om-discover`) reads from a checkpoint. Position schemes and
 //! RoPE geometry are in the description and also here, as the facts an
-//! identity record states (`numerics`), though no selection rule reads them
-//! yet: [`ModelFacts`] is the one typed view both selection and the identity
-//! record are built from, so the record can be made from the view alone and
-//! a fact the view lacks is `Unknown` and not defaulted (hole
-//! `H-DISCOVER-01`).
+//! identity record states (`numerics`). Of them, selection reads only whether
+//! a layer states a scheme and whether it is rotary (`om_intel::kernels`);
+//! no rule reads the geometry yet. [`ModelFacts`] is the one typed view both
+//! selection and the identity record are built from, so the record can be
+//! made from the view alone and a fact the view lacks is `Unknown` and not
+//! defaulted (hole `H-DISCOVER-01`).
 
 use crate::fact::Fact;
 use om_ir::OmError;
@@ -75,7 +76,8 @@ impl FfnKind {
     }
 }
 
-/// Element type of K/V pages and recurrent state (`RT_DTYPE_*`).
+/// Element type of a tensor: K/V pages, recurrent state, stored weights
+/// (`RT_DTYPE_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Dtype {
     F32,
@@ -278,6 +280,9 @@ const MAX_ELEMS: u64 = 1 << 30;
 /// bounded the same by [`MAX_ELEMS`], which counts K and V.
 const MAX_QUERY_ELEMS: u64 = 1 << 29;
 
+/// What selection, sizing and the identity record read of a whole model; the
+/// view [`ModelDescription::facts`] gives. [`ModelFacts::validate`] states
+/// what is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelFacts {
     pub layers: Vec<LayerFacts>,

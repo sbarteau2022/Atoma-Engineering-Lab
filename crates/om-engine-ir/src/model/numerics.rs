@@ -32,7 +32,7 @@
 //! different decimals that round to the same `f32` give one record as well:
 //! the engine computes with the `f32`, and an identity says which numbers a
 //! page is valid for, not which text produced them. The rule is tested in
-//! `om-ir` on `f64` inputs and in `om-discover` on config text.
+//! this module on `f64` inputs and in `om-discover` on config text.
 
 use super::{FfnKind, RotaryPairs};
 use crate::fact::Fact;

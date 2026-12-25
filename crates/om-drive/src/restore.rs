@@ -412,7 +412,8 @@ impl RestoreStore {
         Ok(bytes)
     }
 
-    /// The index rows, for a readout: (block hash, sha256, bytes, restores).
+    /// The checkpoint rows of the index (`restore_points`; pages are not
+    /// listed), by block hash: (block hash, sha256, bytes, restores).
     pub fn rows(&self) -> Result<Vec<(String, String, u64, u64)>, OmError> {
         let mut q = self
             .db

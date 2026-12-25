@@ -18,6 +18,7 @@ pub struct OperationId(pub u16);
 /// A kernel variant of the registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VariantId(pub u16);
-/// The row band and context band chosen for a step (K-R3).
+/// The band of a step (K-R3): its phase, row band and context octave, with the
+/// version of the band layout ([`crate::kernel::Band::id`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BandId(pub u16);
