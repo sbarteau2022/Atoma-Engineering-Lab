@@ -531,6 +531,7 @@ Moving a record never changes its bytes: encodings, magic strings and recorded t
 | Independent review (R15) | `evidence/review/` | `<record>-R15.txt`; the reviewer never edits the reviewed text |
 | Measured evidence for a ledger row | `evidence/<topic>/<machine>/` | the ledger row names the path |
 | Code | `crates/<crate>/` or `native/rt/` | every file has a consumer and a Provenance line |
+| A skill a crate ships to its agents | `crates/<crate>/kit/skills/<name>/` | `SKILL.md` in the kit format, front matter naming the folder; general guidance only, checked by G-DOC-1 |
 | A published crate that must be patched to resolve the lockfile | `third_party/<crate>-<version>/` | the crate as published plus `PATCH.txt` naming the package's SHA-256, the exact diff, the reason and when to remove it; reached only through `[patch.crates-io]` in the workspace `Cargo.toml` |
 | Design, preregistration, results, lessons, tasks | this file only | no second plan, notes or status file anywhere |
 | A pull request's §11 row | `adjustment-log/` | `<date>-<topic>.row`, one line, the table row itself: three cells, the first a calendar date that starts the file name. `scripts/docs/fold_log.py` folds it into §11 in the gate and, after the merge, on main (`fold-log.yml`), and checks that the fold added exactly those rows; the gate refuses a pull request that adds a §11 line directly or changes the table's last line (a fold by hand of main's pending rows, deleting their files, is accepted). G-DOC-1 allows the directory; `fold_log.py` is what refuses anything in it but `.row` files. Not a second log: a row is a file only between merge and fold |
@@ -3080,7 +3081,7 @@ The regulator follows the same ladder: L1 is G-REG-1 to G-REG-4, L3 is PR-REG-2 
 
 | Gate | Passes when | Tier |
 |---|---|---|
-| G-DOC-1 | This file is the only plan-like markdown in the repo. Allowed besides it: `README.md`, per-crate one-paragraph READMEs, and `FRONTIER.md` (§4.7, literature summaries only; it holds no decisions, tasks or results) | T-M1 |
+| G-DOC-1 | This file is the only plan-like markdown in the repo. Allowed besides it: `README.md`, per-crate one-paragraph READMEs, and `FRONTIER.md` (§4.7, literature summaries only; it holds no decisions, tasks or results), and a skill a crate ships, only as `crates/<crate>/kit/skills/<name>/SKILL.md` with front matter that names its folder (the runtime reads it; no plan, task or result goes in it) | T-M1 |
 | G-INTAKE | Every file under `crates/` and `native/` with a provenance header names an intake record in §4.6 whose stages I1 to I8 are closed; nothing under `sandbox/` is referenced by the workspace build | T-M1 |
 | G-PARITY | Every closed I8 cell points to a parity receipt whose criterion was committed before the run | tier of the row |
 | G-DOC-2 | Every frozen preregistration block hashes to its recorded value | T-M1 |

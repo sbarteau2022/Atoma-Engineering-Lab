@@ -3,7 +3,9 @@
 //!
 //! G-DOC-1 (§5.1): ONE_MIND.md is the only plan-like markdown in the repo.
 //! The named exceptions are `README.md` (at the root and per crate), and
-//! `FRONTIER.md` (at the root, literature only; §4.7). The root holds only
+//! `FRONTIER.md` (at the root, literature only; §4.7), and a skill a crate
+//! ships in its kit ([`is_kit_skill`]): the runtime reads it, nobody plans
+//! in it. The root holds only
 //! the files listed in §3.3 plus the subdirectories it names.
 //!
 //! G-DOC-3 (§5.1, K-5): every row of the results ledger of §9 has
@@ -119,7 +121,7 @@ impl std::fmt::Display for Finding {
             Finding::StrayMarkdown { file } => {
                 write!(
                     f,
-                    "{}: stray plan-like markdown (G-DOC-1 allows only ONE_MIND.md, README.md, FRONTIER.md)",
+                    "{}: stray plan-like markdown (G-DOC-1 allows only ONE_MIND.md, README.md, FRONTIER.md and crates/CRATE/kit/skills/NAME/SKILL.md with front matter for NAME)",
                     file.display()
                 )
             }
@@ -202,6 +204,34 @@ fn key(f: &Finding) -> PathBuf {
     }
 }
 
+/// Whether `path` is a skill in the kit format of `om-loop --kit`:
+/// `<crate>/kit/skills/<name>/SKILL.md` exactly, opening with front matter
+/// that names its own folder and describes the skill. Any other place, name
+/// or opening is a stray document.
+fn is_kit_skill(crates_dir: &Path, path: &Path) -> Result<bool, String> {
+    let Ok(rel) = path.strip_prefix(crates_dir) else {
+        return Ok(false);
+    };
+    let parts: Vec<_> = rel.iter().filter_map(|p| p.to_str()).collect();
+    let [_, "kit", "skills", folder, "SKILL.md"] = parts[..] else {
+        return Ok(false);
+    };
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let Some((front, _)) = text
+        .strip_prefix("---\n")
+        .and_then(|t| t.split_once("\n---\n"))
+    else {
+        return Ok(false);
+    };
+    let value = |key: &str| {
+        front
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .map(str::trim)
+    };
+    Ok(value("name") == Some(folder) && value("description").is_some_and(|d| !d.is_empty()))
+}
+
 fn scan_crates_for_markdown(
     crates_dir: &Path,
     allowed_md: &[&str],
@@ -234,7 +264,7 @@ fn scan_crates_for_markdown(
             if !name.to_lowercase().ends_with(".md") {
                 continue;
             }
-            if !allowed_md.contains(&name) {
+            if !allowed_md.contains(&name) && !is_kit_skill(crates_dir, &path)? {
                 out.push(Finding::StrayMarkdown { file: path });
             }
         }

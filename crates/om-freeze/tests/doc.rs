@@ -151,6 +151,51 @@ fn a_stray_md_in_a_nested_crate_subdir_is_caught() {
     );
 }
 
+/// The layout findings for one planted file at `rel` holding `text`.
+fn layout_with(prefix: &str, rel: &str, text: &str) -> Vec<DocFinding> {
+    let scratch = Scratch::new(prefix);
+    populate_clean(scratch.root());
+    let file = scratch.root().join(rel);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, text).unwrap();
+    layout(scratch.root()).unwrap()
+}
+
+#[test]
+fn a_skill_in_a_crates_kit_is_allowed() {
+    let text = "---\nname: civil\ndescription: Practices.\n---\n# Civil\n";
+    let found = layout_with("skill", "crates/om-x/kit/skills/civil/SKILL.md", text);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_skill_out_of_place_or_not_named_for_its_folder_is_caught() {
+    let good = "---\nname: civil\ndescription: Practices.\n---\n# Civil\n";
+    for (rel, text) in [
+        ("crates/om-x/SKILL.md", good),
+        ("crates/om-x/skills/civil/SKILL.md", good),
+        ("crates/om-x/src/kit/skills/civil/SKILL.md", good),
+        ("crates/om-x/kit/skills/civil/more/SKILL.md", good),
+        ("crates/om-x/kit/skills/civil/PLAN.md", good),
+        ("crates/om-x/kit/skills/other/SKILL.md", good),
+        ("crates/om-x/kit/skills/civil/SKILL.md", "# Plan\n"),
+        (
+            "crates/om-x/kit/skills/civil/SKILL.md",
+            "---\nname: civil\n# Plan\n",
+        ),
+        (
+            "crates/om-x/kit/skills/civil/SKILL.md",
+            "---\nname: civil\n---\n# Plan\n",
+        ),
+    ] {
+        let found = layout_with("skill-stray", rel, text);
+        assert!(
+            matches!(&found[..], [DocFinding::StrayMarkdown { file }] if file.ends_with(rel)),
+            "{rel} {text:?}: {found:?}"
+        );
+    }
+}
+
 #[test]
 fn a_target_or_git_subdir_inside_a_crate_is_skipped() {
     let scratch = Scratch::new("skip-target");
