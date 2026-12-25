@@ -1,0 +1,427 @@
+request 1 sha256 78cc151d69964ac842e1908c18825075da35e426ca2ee11ee6f194706e9aab75
+request 2 sha256 053c7e9edd0b9cf757180f151de4b884a5ad9dd96e4612e7aa433eb13f872132
+request 4 sha256 7524bdc0ee546a2c4a6e697a17a2e069e184bbcbf1748bfd4a89255b50d44aa1
+request 5 sha256 893aad5ff3ef5684efa1ffb5a31a8dd44ffbe65df29092d1c428c952d42aa8ad
+request 8 sha256 feb4879bcd7387c35e2f4e9b3dc8cfd725dbb1da407dccac0690bd0f0bb24002
+request 11 sha256 5ccb625cbc64fa9ba346fe9b595b49db86bbaa02d3888449eb7ee581609600fb
+request 12 sha256 45bfd96550c9ed8c7177eadbe89abebb9badada7d1d677c4c95c7c4269b5ab1b
+request 13 sha256 69c2875ca80fcb55adf0e691328e18a2e635c37f2627b0d4360e97392fc84b64
+request 14 sha256 ac9814584e462e62fcf07882fb5bfbde7c4c2e10f383d19cf4491fbed04578b9
+request 15 sha256 17b44b1cc54205cb39011e465920f95c2b55af9fe7503116bfa68052cac9172e
+request 16 sha256 c9d3a339354f462647d3ac3e39728fb8d5e01a2f071d052314bbd9ff1160a7dc
+request 17 sha256 00b49505bbf66667b68325625b0281b5064b29cdc1b0dae25971cd3d30713b07
+request 18 sha256 81e38b8ac0294fd3459d03d23fc119bbee0159ec769254aa15d98d632a75e297
+request 20 sha256 fb85c24ff0d0b2d07f7b4a04842ab96ef6ad86e4be2f6e881e0ee36b1927b5b3
+request 21 sha256 fb377f2080820b81a3182eb86575e9f04ad47540e275faec9816097d8f67146a
+request 23 sha256 be28fbe6843ddca07c26afd465a8c45b6fc0f97c1500ee927782c47dd5b377db
+request 24 sha256 37726e629cc855b9b875433a8c4590411b307343c59b76d3b272d26326aaf109
+request 25 sha256 108ccf1f9d912201957a1b6e7c7222e02ba2f08a8994bba3998bcdf9eac7d503
+request 26 sha256 842a09bd4b6249399a4ccb737a6e18b217c2def6caa05beae25734ee97b832c4
+request 27 sha256 f9384c209f127e0aae54ced0e055a3b3d9e10592f6a54984049fdc872f55379b
+request 28 sha256 0dbb0d5f415f49e85f3490b6e3e52355da85c1e0362c6a769a71c3c4965c2774
+request 29 sha256 c42d35dda5658be1114b6ef8730a2eaa28d68353193da9ec736214ed732d08fb
+request 31 sha256 a3618b52a08d1fc65bd9aea77e79e1358e235e26583b592d25a3b3b788aaa92c
+request 33 sha256 8034a98816a32deb90704d1dfe41df63d8c7cd95886e9eb11ce5cbbee7cefc5f
+request 37 sha256 5a766387a5b06a162f7c1d64dfd54a7472c7fca700180db16fdb25427973426b
+request 38 sha256 bcc2e56be9dd0e576ee9b152a6b39aacf965cae6e47c81a42dcf609f29b45da6
+request 39 sha256 52e5706b4a7e995f84844d0f82b5ab779b70ca34a26e58a6394f41e1822943b0
+request 40 sha256 b146d9403943c7c46c0371058a9c0430541ab00d7fdb19119c69945bf8ab5286
+request 41 sha256 950d968b1e6bb93a39df0dab0e67494c17c431f4162e846458f83c4e66188558
+request 42 sha256 0b2e29453255657c2005419daf8b887f84f73e039fe778bd9ba415ff07ed144d
+request 43 sha256 d587b5053ba12cbf081d05ce666a131cc7b261df868fe3a73d9bda19dc763110
+request 44 sha256 79ddb4d7b49adc19ca892d09adcecc54759ce082aa04b64e0ceb3911a3504c44
+request 45 sha256 ac47b33906844521fec24e2061dca82d585d6b6c34bd05c9107bf1f0a22fae5d
+request 46 sha256 ff6db2eadc9fe453b6b67e289d12ad6dc6e28069f025683ea4459b72bda76b74
+request 50 sha256 e4b523a81ab78d9f0c658e9d9bc51df7b7aebe44e02af1405874ce2b5ce5716f
+request 51 sha256 044bbe475ea12ad303ba5181207a2cd5f81b3487743d413e67cca9d5fb26e50d
+request 52 sha256 1f03dac1fd4093d5c5ed0fb1ca09ae6b0242348e79d206cadd3e0a6f4e1e4120
+request 53 sha256 566027096377c785afa1a2cff8b3570b680ce4b67ab9f547b8ef574a3b0da1aa
+request 54 sha256 5bda29d0e1e2d0441166d523a6aae1590f48a7c14378c6804b5db2a998d5c89a
+request 55 sha256 72000140bd44ccff52a35b034dd4e7489a1f1b27dbfdd5ffb20899aabcf0d3a4
+request 56 sha256 0b1c49b671f1b239995e83d76a3d8877f37fb6aeccf1e5b3173ecb189dda5aef
+request 57 sha256 b62660e44f9061909718a6435519d00fd27547a097485d5b38d2346140e0529c
+request 59 sha256 04b634cc0e0226f8438b65285c403547e0b986225c1fa01d9b51eb216124c609
+request 60 sha256 c536cf034b0ae3a294c15504800c62eb48b02380d9b5fe15d8588b820fae7ed1
+request 61 sha256 e11008115bf086a9430cdf68fb9788ee74f6b044c549cdcd5a9bb6ef430b379a
+request 65 sha256 449f63cd61d8fa6416f2158033f1b0fa77fe4b9c7f3d8f6c5134386c1144fc7e
+request 66 sha256 b6b40253b3ff6afaeef80429f1b90527bb38ad576ad8234593ed96961767f857
+request 67 sha256 e8593883aa7a9832efb0de8b4bd2f06f59dd7ee39ca5b19219475954dc63ed07
+request 68 sha256 ce234b5bb590c708d083ed3c857802b44441b9fe702d294bbbbe0caa08d4bb99
+request 69 sha256 39cae54a4c19f0bc01079121fc4e3b238bd8ce847b72149973239076f16eaae8
+request 70 sha256 5b223380e2998eb1225f0bf30f2003add3327f21e5f0f7846e465567ff2c481c
+request 71 sha256 c60f04c7bf941b01a3e91f68d8d4ac67bf4f2ae9e6e4f2229d53489b30ee7d07
+request 73 sha256 29c9ea2767f2ded3f9fbf526236483204527c7c0e3881ec1ea48389c5c6d5803
+request 74 sha256 9040429621dac15001b719491c7f522d6baaf06f4ec500ce4d834661d8e13374
+request 75 sha256 733558e7ffe00e586b39013b8e6635ec71ae05910d7248c7d80d963e502c1786
+request 76 sha256 d0fa594385fbc8139711b332140c69c8b2cf09dd1543d4bd2166df33f9f0d8ee
+request 77 sha256 32399b4e1f1ebfb8fe3b2750cfb1e1205b3367d4c71a595a3d0bc0976744514e
+request 78 sha256 80ec5cd3d53733015c67df96112445321ae14664f75d6f970dec3c888e696f58
+request 79 sha256 ad6a099826d6884fe0ca4ad7646a0477f60228ae252ef4883e19738caf2eb1f4
+1 flat 1 calls | look: accepted; file_read: accepted
+1 flat 2 calls | look: accepted
+1 flat 3 calls | look: accepted
+1 json 1 calls | file_read: accepted
+1 json 2 calls | file_read: accepted
+1 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+2 flat 1 calls | look: accepted; look: accepted
+2 flat 2 calls | look: accepted; look: accepted
+2 flat 3 calls | look: accepted
+2 json 1 calls | file_read: accepted
+2 json 2 calls | file_read: accepted; work: refused solutions[0].steps[0].kind: must be "check": a solution that changes files ends with the check that decides it
+2 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+4 flat 1 calls | edit: refused solutions[0].steps[1].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+4 flat 2 calls | edit: refused check is missing
+4 flat 3 calls | edit: accepted
+4 json 1 calls | work: accepted
+4 json 2 calls | work: refused solutions: must be a list of solutions, and a string was sent
+4 json 3 calls | edit: refused no such tool
+5 flat 1 calls | look: accepted; look: accepted
+5 flat 2 calls | look: accepted; look: accepted
+5 flat 3 calls | look: accepted
+5 json 1 calls | work: accepted
+5 json 2 calls | work: accepted
+5 json 3 calls | work: accepted
+8 flat 1 calls | look: accepted; file_read: accepted
+8 flat 2 calls | look: accepted
+8 flat 3 calls | look: accepted
+8 json 1 calls | work: accepted
+8 json 2 calls | work: accepted
+8 json 3 calls | work: accepted
+11 flat 1 calls | look: accepted; file_read: accepted
+11 flat 2 calls | look: accepted
+11 flat 3 calls | file_read: accepted
+11 json 1 calls | file_read: accepted
+11 json 2 calls | file_read: accepted
+11 json 3 calls | file_read: accepted
+12 flat 1 calls | file_read: accepted
+12 flat 2 calls | file_read: accepted
+12 flat 3 calls | file_read: accepted
+12 json 1 calls | file_read: accepted
+12 json 2 calls | file_read: accepted
+12 json 3 calls | file_read: accepted
+13 flat 1 calls | file_read: accepted
+13 flat 2 calls | file_read: accepted
+13 flat 3 calls | file_read: accepted
+13 json 1 calls | file_read: accepted
+13 json 2 calls | file_read: accepted
+13 json 3 calls | file_read: accepted
+14 flat 1 calls | file_read: accepted
+14 flat 2 calls | file_read: accepted
+14 flat 3 calls | file_read: accepted
+14 json 1 calls | file_read: accepted
+14 json 2 calls | file_read: accepted
+14 json 3 calls | file_read: accepted
+15 flat 1 calls | file_read: accepted
+15 flat 2 calls | look: accepted
+15 flat 3 calls | look: accepted; look: accepted
+15 json 1 calls | file_read: accepted
+15 json 2 calls | file_read: accepted
+15 json 3 calls | file_read: accepted; file_read: accepted
+16 flat 1 calls | file_read: accepted; look: accepted
+16 flat 2 calls | look: accepted
+16 flat 3 calls | file_read: accepted; look: accepted
+16 json 1 calls | grep: refused no such tool; file_read: accepted
+16 json 2 calls | file_read: accepted
+16 json 3 calls | file_read: accepted
+17 flat 1 calls | look: accepted; look: accepted
+17 flat 2 calls | file_read: accepted
+17 flat 3 calls | look: accepted; look: accepted
+17 json 1 calls | file_read: accepted; file_read: accepted
+17 json 2 calls | file_read: accepted
+17 json 3 calls | file_read: accepted
+18 flat 1 calls | file_read: accepted; look: accepted
+18 flat 2 calls | look: accepted
+18 flat 3 calls | file_read: accepted
+18 json 1 calls | file_read: accepted; grep: refused no such tool
+18 json 2 calls | file_read: accepted
+18 json 3 calls | file_read: accepted
+20 flat 1 calls | look: accepted
+20 flat 2 calls | look: accepted
+20 flat 3 calls | look: accepted
+20 json 1 calls | file_read: accepted
+20 json 2 calls | file_read: accepted
+20 json 3 calls | file_read: accepted
+21 flat 1 calls | look: accepted
+21 flat 2 calls | look: accepted
+21 flat 3 calls | look: accepted
+21 json 1 calls | work: refused solutions: must be a list of solutions, and a string was sent
+21 json 2 calls | file_read: accepted
+21 json 3 calls | work: accepted
+23 flat 1 calls | look: accepted
+23 flat 2 calls | look: accepted
+23 flat 3 calls | look: accepted
+23 json 1 calls | file_read: accepted
+23 json 2 calls | work: refused solutions: must be a list of solutions, and a string was sent
+23 json 3 calls | work: refused solutions[0].steps[0].path: is not a member here; the members of read are kind, run
+24 flat 1 calls | look: accepted
+24 flat 2 calls | edit: refused check is missing
+24 flat 3 calls | edit: refused check is missing
+24 json 1 calls | work: refused solutions[0].steps[3].kind: must be "check": a solution that changes files ends with the check that decides it
+24 json 2 calls | file_read: accepted
+24 json 3 calls | file_read: accepted
+25 flat 1 calls | file_read: accepted
+25 flat 2 calls | edit: refused solutions[0].steps[1].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+25 flat 3 calls | look: accepted
+25 json 1 calls | work: refused solutions: must be a list of solutions, and a string was sent
+25 json 2 calls | edit: refused no such tool
+25 json 3 calls | file_read: accepted
+26 flat 1 calls | file_read: accepted
+26 flat 2 calls | look: accepted
+26 flat 3 calls | look: accepted
+26 json 1 calls | work: refused solutions[0].steps[4].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+26 json 2 calls | file_read: accepted
+26 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+27 flat 1 calls | edit: refused solutions[0].steps[1].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+27 flat 2 calls | edit: refused check is missing
+27 flat 3 calls | edit: refused solutions[0].steps[1].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+27 json 1 calls | edit: refused no such tool
+27 json 2 calls | edit: refused no such tool
+27 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+28 flat 1 calls | bash: refused no such tool
+28 flat 2 calls | look: accepted
+28 flat 3 calls | edit: refused check is missing
+28 json 1 calls | work: refused solutions[0].steps[4].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+28 json 2 calls | file_read: accepted
+28 json 3 calls | file_read: accepted
+29 flat 1 calls | file_read: accepted
+29 flat 2 calls | edit: refused check is missing
+29 flat 3 calls | edit: refused solutions[0].steps[1].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+29 json 1 calls | edit: refused no such tool
+29 json 2 calls | edit: refused no such tool
+29 json 3 calls | work: refused solutions[0].steps[4].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+31 flat 1 calls | look: accepted; look: accepted
+31 flat 2 calls | look: accepted; look: accepted
+31 flat 3 calls | look: accepted
+31 json 1 calls | work: refused solutions: must be a list of solutions, and a string was sent
+31 json 2 calls | file_read: accepted
+31 json 3 calls | file_read: accepted
+33 flat 1 calls | edit: accepted
+33 flat 2 calls | look: accepted
+33 flat 3 calls | edit: accepted
+33 json 1 calls | work: accepted
+33 json 2 calls | work: refused solutions[0].steps[2].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+33 json 3 calls | work: accepted
+37 flat 1 calls | file_read: accepted; file_read: accepted
+37 flat 2 calls | look: accepted
+37 flat 3 calls | file_read: accepted; file_read: accepted
+37 json 1 calls | file_read: accepted; file_read: accepted
+37 json 2 calls | file_read: accepted; file_read: accepted
+37 json 3 calls | work: refused scope: must be empty: this plan has no edit and no change
+38 flat 1 calls | file_read: accepted; look: accepted
+38 flat 2 calls | look: accepted
+38 flat 3 calls | file_read: accepted
+38 json 1 calls | file_read: accepted; file_read: accepted
+38 json 2 calls | file_read: accepted; file_read: accepted
+38 json 3 calls | file_read: accepted; file_read: accepted
+39 flat 1 calls | look: accepted
+39 flat 2 calls | look: accepted
+39 flat 3 calls | look: accepted
+39 json 1 calls | file_read: accepted; file_read: accepted
+39 json 2 calls | work: accepted
+39 json 3 calls | file_read: accepted
+40 flat 1 calls | file_read: accepted
+40 flat 2 calls | file_read: accepted
+40 flat 3 calls | file_read: accepted
+40 json 1 calls | file_read: accepted
+40 json 2 calls | file_read: accepted
+40 json 3 calls | file_read: accepted
+41 flat 1 calls | file_read: accepted
+41 flat 2 calls | file_read: accepted
+41 flat 3 calls | file_read: accepted
+41 json 1 calls | file_read: accepted
+41 json 2 calls | file_read: accepted
+41 json 3 calls | file_read: accepted
+42 flat 1 calls | file_read: accepted
+42 flat 2 calls | file_read: accepted
+42 flat 3 calls | file_read: accepted
+42 json 1 calls | file_read: accepted
+42 json 2 calls | file_read: accepted
+42 json 3 calls | file_read: accepted
+43 flat 1 calls | look: accepted
+43 flat 2 calls | look: accepted
+43 flat 3 calls | file_read: accepted
+43 json 1 calls | file_read: accepted
+43 json 2 calls | file_read: accepted
+43 json 3 calls | work: refused scope: must be empty: this plan has no edit and no change
+44 flat 1 cut | 
+44 flat 2 calls | file_read: accepted
+44 flat 3 calls | look: accepted
+44 json 1 calls | work: refused solutions[0].steps: has 10 steps; the most is 8
+44 json 2 calls | file_read: accepted
+44 json 3 cut | 
+45 flat 1 calls | file_read: accepted
+45 flat 2 calls | file_read: accepted
+45 flat 3 cut | 
+45 json 1 calls | work: refused solutions[0].steps[1].kind: must be "check": a solution that changes files ends with the check that decides it
+45 json 2 calls | file_read: accepted
+45 json 3 calls | file_read: accepted
+46 flat 1 calls | file_read: accepted
+46 flat 2 calls | edit: refused check is missing
+46 flat 3 cut | 
+46 json 1 cut | 
+46 json 2 calls | work: refused solutions[0].steps[1].kind: must be "check": a solution that changes files ends with the check that decides it
+46 json 3 calls | file_read: accepted
+50 flat 1 calls | look: accepted
+50 flat 2 calls | look: accepted
+50 flat 3 calls | look: accepted
+50 json 1 calls | file_read: accepted; file_read: accepted
+50 json 2 calls | work: accepted
+50 json 3 calls | work: accepted
+51 flat 1 calls | look: accepted
+51 flat 2 calls | look: accepted
+51 flat 3 calls | look: accepted
+51 json 1 calls | work: accepted
+51 json 2 calls | work: accepted
+51 json 3 calls | work: accepted
+52 flat 1 calls | look: accepted
+52 flat 2 calls | look: accepted
+52 flat 3 calls | look: accepted
+52 json 1 calls | work: accepted
+52 json 2 calls | work: accepted
+52 json 3 calls | work: accepted
+53 flat 1 calls | look: accepted
+53 flat 2 calls | look: accepted
+53 flat 3 calls | look: accepted
+53 json 1 calls | work: refused solutions: has 10 solutions; the most is 4
+53 json 2 calls | work: accepted
+53 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+54 flat 1 calls | look: accepted
+54 flat 2 calls | look: accepted
+54 flat 3 calls | look: accepted
+54 json 1 calls | work: accepted
+54 json 2 calls | work: accepted
+54 json 3 calls | work: accepted
+55 flat 1 calls | look: accepted
+55 flat 2 calls | look: accepted
+55 flat 3 calls | look: accepted
+55 json 1 calls | work: refused solutions: must be a list of solutions, and a string was sent
+55 json 2 calls | work: accepted
+55 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+56 flat 1 calls | look: accepted
+56 flat 2 calls | look: accepted
+56 flat 3 calls | look: accepted
+56 json 1 calls | work: accepted
+56 json 2 calls | work: accepted
+56 json 3 calls | work: accepted
+57 flat 1 calls | look: accepted
+57 flat 2 calls | look: accepted
+57 flat 3 calls | look: accepted
+57 json 1 calls | work: accepted
+57 json 2 calls | work: accepted
+57 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+59 flat 1 calls | look: accepted
+59 flat 2 calls | look: accepted
+59 flat 3 calls | look: accepted
+59 json 1 calls | work: accepted
+59 json 2 calls | work: accepted
+59 json 3 calls | work: accepted
+60 flat 1 calls | look: accepted
+60 flat 2 calls | file_read: accepted
+60 flat 3 calls | look: accepted
+60 json 1 calls | work: accepted
+60 json 2 calls | work: accepted
+60 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+61 flat 1 calls | look: accepted
+61 flat 2 calls | look: accepted
+61 flat 3 calls | look: accepted
+61 json 1 calls | work: refused solutions: must be a list of solutions, and a string was sent
+61 json 2 calls | work: accepted
+61 json 3 calls | work: accepted
+65 flat 1 calls | file_read: accepted
+65 flat 2 calls | file_read: accepted
+65 flat 3 calls | file_read: accepted
+65 json 1 calls | file_read: accepted
+65 json 2 calls | file_read: accepted
+65 json 3 calls | file_read: accepted
+66 flat 1 calls | file_read: accepted
+66 flat 2 calls | file_read: accepted
+66 flat 3 calls | file_read: accepted
+66 json 1 calls | file_read: accepted
+66 json 2 calls | file_read: accepted
+66 json 3 calls | file_read: accepted
+67 flat 1 calls | file_read: accepted
+67 flat 2 calls | file_read: accepted
+67 flat 3 calls | file_read: accepted
+67 json 1 calls | file_read: accepted
+67 json 2 calls | file_read: accepted
+67 json 3 calls | file_read: accepted
+68 flat 1 calls | look: accepted; look: accepted
+68 flat 2 calls | look: accepted; look: accepted
+68 flat 3 calls | look: accepted; look: accepted
+68 json 1 calls | file_read: accepted; file_read: accepted
+68 json 2 calls | file_read: accepted; file_read: accepted
+68 json 3 calls | file_read: accepted; file_read: accepted
+69 flat 1 calls | look: accepted; look: accepted
+69 flat 2 calls | look: accepted; look: accepted
+69 flat 3 calls | look: accepted; look: accepted
+69 json 1 calls | file_read: accepted
+69 json 2 calls | file_read: accepted
+69 json 3 calls | file_read: accepted
+70 flat 1 calls | file_read: accepted
+70 flat 2 calls | file_read: accepted
+70 flat 3 calls | file_read: accepted
+70 json 1 calls | file_read: accepted
+70 json 2 calls | file_read: accepted
+70 json 3 calls | file_read: accepted
+71 flat 1 calls | look: accepted
+71 flat 2 calls | look: accepted
+71 flat 3 calls | look: accepted
+71 json 1 calls | work: refused solutions: must be a list of solutions, and a string was sent
+71 json 2 calls | work: refused solutions: must be a list of solutions, and a string was sent
+71 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+73 flat 1 calls | look: accepted
+73 flat 2 calls | look: accepted
+73 flat 3 calls | look: accepted
+73 json 1 calls | work: refused solutions: must be a list of solutions, and a string was sent
+73 json 2 calls | work: refused solutions: must be a list of solutions, and a string was sent
+73 json 3 calls | work: refused solutions: must be a list of solutions, and a string was sent
+74 flat 1 calls | look: accepted
+74 flat 2 calls | look: accepted
+74 flat 3 calls | look: accepted
+74 json 1 calls | file_read: accepted
+74 json 2 calls | file_read: accepted
+74 json 3 calls | work: accepted
+75 flat 1 calls | file_read: accepted
+75 flat 2 calls | file_read: accepted
+75 flat 3 calls | file_read: accepted
+75 json 1 calls | file_read: accepted
+75 json 2 calls | file_read: accepted
+75 json 3 calls | file_read: accepted
+76 flat 1 calls | file_read: accepted
+76 flat 2 calls | file_read: accepted
+76 flat 3 calls | file_read: accepted
+76 json 1 calls | file_read: accepted
+76 json 2 calls | file_read: accepted
+76 json 3 calls | file_read: accepted
+77 flat 1 calls | file_read: accepted
+77 flat 2 calls | look: accepted
+77 flat 3 calls | look: accepted
+77 json 1 calls | file_read: accepted
+77 json 2 calls | file_read: accepted
+77 json 3 calls | file_read: accepted
+78 flat 1 calls | edit: refused solutions[0].steps[1].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+78 flat 2 calls | edit: refused check is missing
+78 flat 3 calls | edit: refused solutions[0].steps[1].run: cuts what the check prints with `| tail`; leave that out and name the text that decides in `expect`. All of the output is k
+78 json 1 calls | file_read: accepted
+78 json 2 calls | file_read: accepted
+78 json 3 cut | 
+79 flat 1 calls | file_read: accepted
+79 flat 2 calls | look: accepted
+79 flat 3 calls | edit: refused check is missing
+79 json 1 calls | file_read: accepted
+79 json 2 calls | work: refused solutions[0].steps[0].kind: must be "check": a solution that changes files ends with the check that decides it
+79 json 3 calls | file_read: accepted
+total json replies {'calls': 174, 'no call': 0, 'cut': 3, 'no reply': 0}
+total json 1-29 plans 8 of 28 accepted, 13 requests, 95% 0.043 to 0.531
+total json 1-29 every call 49 of 71 accepted, 22 requests, 95% 0.551 to 0.819
+total json 30-79 plans 29 of 50 accepted, 23 requests, 95% 0.396 to 0.745
+total json 30-79 every call 97 of 118 accepted, 37 requests, 95% 0.733 to 0.900
+total json all plans 37 of 78 accepted, 36 requests, 95% 0.324 to 0.620
+total json all every call 146 of 189 accepted, 59 requests, 95% 0.694 to 0.846
+total flat replies {'calls': 174, 'no call': 0, 'cut': 3, 'no reply': 0}
+total flat 1-29 plans 45 of 56 accepted, 19 requests, 95% 0.630 to 0.935
+total flat 1-29 every call 67 of 79 accepted, 22 requests, 95% 0.720 to 0.951
+total flat 30-79 plans 73 of 78 accepted, 27 requests, 95% 0.838 to 1.000
+total flat 30-79 every call 114 of 119 accepted, 37 requests, 95% 0.894 to 1.000
+total flat all plans 118 of 134 accepted, 46 requests, 95% 0.790 to 0.953
+total flat all every call 181 of 198 accepted, 59 requests, 95% 0.852 to 0.966

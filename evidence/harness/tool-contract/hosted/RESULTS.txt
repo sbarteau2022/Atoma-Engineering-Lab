@@ -53,3 +53,30 @@ build. 100 replies.
 13. Predictions. json 50 to 70% typed: just outside (71%). text at least 80%: wrong (59%). No arm with
     more than 2 cut: holds.
 14. The replies in full: tool-contract/replies-3.raw.jsonl.gz in the project's files.
+
+Fourth round (PREREG-4.txt), 2026-12-25, about 03:33Z to 03:44Z: flat.py EXCHANGES OM_LOOP replies-4.txt, the
+same build of om-loop. 59 distinct requests of the 79, three replies an arm each: 354 replies.
+
+15. Plans, accepted as first written. json counts 6 calls of a tool `edit` that it was not offered.
+              requests 1 to 29        30 to 79               all                 95% over requests
+    json       8 of 28 (29%)          29 of 50 (58%)          37 of 78 (47%)      32 to 62%
+    flat      45 of 56 (80%)          73 of 78 (94%)         118 of 134 (88%)     79 to 95%
+    Every tool counted: json 146 of 189 (77%), flat 181 of 198 (91%). Replies with no call: none in
+    either arm. Cut at 16,384: 3 of 177 in each.
+16. By the rule flat is below 95%, so this shape is dropped as it stands. It is far above json, and that
+    was not the question.
+17. Where it fails is one place. `look`: 115 of 115. `edit`: 3 of 19. `change` was never called. No flat
+    call was broken in its form; json had 21 of 72 calls of `work` with the list sent as a text.
+    The 16 refused edits: 9 leave out `check`, 7 cut the check's output with `| tail`. Read
+    one by one, all 9 are the first part of a change in several places, by the text of the edit and
+    the thinking before it, so there is nothing to check yet: the shape asked for the check too
+    early. One more flat call named a tool `bash`.
+18. Predictions. json 60 to 80%: wrong (47%). flat at least 95%: wrong (88%). None refused for its form:
+    holds. Refused for a cut check: 7 of 16, the other 9 not foreseen. No more replies without a call:
+    holds.
+19. What follows, not tested: the check is a call of its own, and edits wait in a draft that lands only
+    when a check passes. It was found on all 79 requests, so it needs requests from tasks not used here.
+20. Limits. 115 of 115 comes from 41 requests of four tasks, and all looks; it is not a 99%.
+    19 edits, from 10 requests, are few.
+21. The replies in full: tool-contract/replies-4.raw.jsonl.gz in the project's files, sha256
+    23c34c6b59b31339fb2fa2d9279fbf0b477720014bd3c0e193327aa6423e36b2
