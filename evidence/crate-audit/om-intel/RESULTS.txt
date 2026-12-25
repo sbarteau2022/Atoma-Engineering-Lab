@@ -11,7 +11,12 @@ A1  The hand-typed working reserve is wrong by at least a factor of two: HOLDS (
     much for a narrow run and may be too little for a wide one.
     Arithmetic only: 8 GB M1, sequences of 8,192 tokens: 12 planned today, 18 with the K/V pages sized right, 19 with the
     weights sized right as well, 22 with 453 MiB in place of 1 GiB. The last is not a safe figure: 453 MiB is what four
-    sequences took, not 22.
+    sequences took, not 22. (12 counts five recurrent states a sequence. The served defaults counted a sixth that the
+    run never holds, so main plans 11: AIN-10.)
+    How it grows, for AIN-8: a line through three loads, 38.6 MB + 43.5 MB a sequence + 8,436 bytes a token held, was
+    stated before two more loads were read. It is off by 9.4% for two sequences of 1,024 tokens and by 2.2% for eight of
+    512: HOLDS (limit 10%). By it, 18 sequences of 8,192 tokens need 2.1 GB on this backend, twice the reserve; the
+    server's default of at most 4 needs 0.49 GB. These numbers are the CPU backend's and size no plan on Metal.
 
 A2  The memory plan is within 10% of what the process holds: DROPPED (stated at 40%).
     Sized as it is today the plan is 3.9% above what is held with load (a) and 11.5% above with load (b). That is two

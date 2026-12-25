@@ -18,7 +18,7 @@ MIB = 1 << 20
 def memory():
     text = open(HERE + "a1-a2-memory.txt").read()
     language, whole = 799_885_504, 1_001_071_296  # tensor bytes of the checkpoint: without and with its vision tower
-    needs = []
+    needs, besides = [], {}
     for line in re.findall(r"^PLAN (\{.*\})$", text, re.M):
         run = json.loads(line)
         opened, end = ({k: int(v) for k, v in re.findall(r"(\w+): (\d+)", run[at])} for at in ("opened", "end"))
@@ -28,6 +28,9 @@ def memory():
         need = end["peak_active_bytes"] + end["cache_bytes"] - opened["active_bytes"]
         streams = int(run["load"].split(",")[0])
         beside = need - 3 * streams * run["snapshot_bytes"]  # the plan counts them itself (states_outside_pool)
+        besides[run["load"]] = beside
+        if run["load"] not in ("4,512,64", "1,8000,64"):
+            continue
         needs.append(need)
         held = run["rss_high"] - run["rss_before"]
         today = whole + 2 * pages + snapshots + need  # what is planned today: the vision tower, and K/V as float32
@@ -35,6 +38,14 @@ def memory():
         print(f"A1 load {run['load']}: need {need} bytes ({need / MIB:.0f} MiB), {beside / MIB:.0f} MiB of it not counted elsewhere")
         print(f"A2 load {run['load']}: held {held}; plan as sized today {today / held - 1:+.1%}, with true sizes {true / held - 1:+.1%}")
     assert len(needs) == 2
+    # AIN-8: a line through three loads, asked about two others.
+    token = (besides["1,8000,64"] - besides["1,64,8"]) / (8064 - 72)
+    each = (besides["4,512,64"] - besides["1,64,8"] - token * (4 * 576 - 72)) / 3
+    fixed = besides["1,64,8"] - each - 72 * token
+    print(f"AIN-8 line: {fixed / 1e6:.1f} MB + {each / 1e6:.1f} MB a sequence + {token:.0f} bytes a token")
+    for load, streams, tokens in (("2,1024,2", 2, 2 * 1026), ("8,512,2", 8, 8 * 514)):
+        said = fixed + streams * each + tokens * token
+        print(f"AIN-8 load {load}: {besides[load]} bytes, the line says {said:.0f}: off by {besides[load] / said - 1:+.1%}")
     for name, weights, page, reserve in (
         ("today", whole, 2, 1 << 30), ("pages right", whole, 1, 1 << 30), ("and weights right", language, 1, 1 << 30),
         ("and the measured need", language, 1, max(needs))):
