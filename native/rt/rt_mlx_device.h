@@ -1,7 +1,7 @@
 // Provenance: written in this repository (2026-12-22, packet PORT-0, thread "Make the engine testable without the
 // Mac"). No source counterpart.
 //
-// The one MLX device the executor, the page pool and the embed pool put their arrays on. Before PORT-0 each site
+// The one MLX device the executor and the page pool put their arrays on. Before PORT-0 each site
 // named mx::Device::gpu, which on macOS is Metal and on Linux is CUDA or nothing. The device is now fixed when the
 // engine is compiled, never guessed at run time:
 //   - macOS: Metal (the GPU device). The only device the M1 rows were taken on.

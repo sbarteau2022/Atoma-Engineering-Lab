@@ -241,6 +241,11 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         Requirement::Unsigned,
     ));
     assert!(e.contains("ends inside a field"), "{e}");
+    // A second spelling of the same head: a digest has one, in lowercase.
+    let head = std::fs::read_to_string(out.join("loop.head")).unwrap();
+    std::fs::write(out.join("loop.head"), head.to_ascii_uppercase()).unwrap();
+    let e = refused(LoopRun::open(&out).map(|_| ()));
+    assert!(e.contains("64 lowercase hex digits"), "{e}");
     // An admission log cut before anything sealed it: its chain still holds,
     // so only the input log can say a frame is gone. At a frame's edge, then
     // inside a frame.

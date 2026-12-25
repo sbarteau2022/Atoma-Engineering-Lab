@@ -214,7 +214,6 @@ struct Rig {
     std::unique_ptr<Executor> ex;
     std::unique_ptr<PagePool> pages;
     std::unique_ptr<SnapshotStore> snaps;
-    std::unique_ptr<EmbedPool> embeds;
     explicit Rig(bool tppe_arm) {
         layers = {arm_layer(tppe_arm, 4, 2, 16), rt_state_layer(64), arm_layer(tppe_arm, 4, 2, 16)};
         m.abi_version = RT_ABI_VERSION;
@@ -228,7 +227,6 @@ struct Rig {
         ex = make_reference_executor(m, 4);
         pages = std::make_unique<PagePool>(64, 0, ex->page_floats());
         snaps = std::make_unique<SnapshotStore>(16, ex->snapshot_floats());
-        embeds = std::make_unique<EmbedPool>(0, 0, m.hidden_size);
     }
     std::vector<std::vector<float>> run(const std::vector<Seq>& seqs) {
         OwnedPlan p;
@@ -254,7 +252,7 @@ struct Rig {
         PoolShape ps{4, 64, 16};
         validate_plan(p, model_shape(m), ps);
         ExecOutput o;
-        ex->execute(p, *pages, *snaps, *embeds, o);
+        ex->execute(p, *pages, *snaps, o);
         std::vector<std::vector<float>> logits;
         for (const SeqOutput& so : o.seqs) {
             if (so.status != RT_OK) fail(RT_INTERNAL, "H1 rig: sequence failed");

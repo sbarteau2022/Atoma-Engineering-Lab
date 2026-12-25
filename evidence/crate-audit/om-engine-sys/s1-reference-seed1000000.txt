@@ -1,0 +1,22 @@
+SHADOW rounds=246 calls=501022 refused_as_predicted=111016 steps=42760 sequence_steps=73393 bytes_compared=119687296 disagreements=0
+  (histories imported)   447
+  capture_read           39286
+  capture_release        23458
+  collect                101172
+  completion_set         49
+  end_sequence           11504
+  page_alloc             32058
+  page_copy              4151
+  page_free              9782
+  page_read_raw          39085
+  page_restore           3267
+  page_spill             4883
+  page_write_raw         35955
+  set_capture            102
+  set_content_check      93
+  snapshot_alloc         52428
+  snapshot_free          47850
+  snapshot_read_raw      6006
+  snapshot_write_raw     31675
+  submit                 48840
+  submit, malformed      9378
