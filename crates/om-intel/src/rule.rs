@@ -3,8 +3,8 @@
 //! table cell is the statement here with backticks added, and nothing else).
 //!
 //! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
-//! ONE_MIND.md §3.4.4). No source file is carried. Values labelled `Carried`
-//! are numbers taken from `sbarteau2022/Rust-TS-Tokio-Inference-Engine` at
+//! ONE_MIND.md §3.4.4). No source file is carried. Values labelled `inherited`
+//! ([`Evidence::Inherited`]) are numbers taken from `sbarteau2022/Rust-TS-Tokio-Inference-Engine` at
 //! `e2ef7dc524`, not code.
 
 use std::fmt;

@@ -45,25 +45,34 @@ macro_rules! holes {
 }
 
 holes! {
-    /// No execution engine is linked into the process.
+    /// No execution engine for what was asked: none is linked into the
+    /// process, or `--engine mlx` refuses the checkpoint or the build.
     Engine01: "H-ENGINE-01", "3.4";
-    /// Text in, text out: tokenizer and chat template at the server edge.
+    /// A tokenizer, chat template or request field outside what is built.
+    /// Text in and text out is built for one tokenizer and template shape
+    /// (Qwen3.5-0.8B).
     Tokenizer01: "H-TOKENIZER-01", "3.4.2";
-    /// Model facts read from a checkpoint directory (model discovery).
+    /// A model fact or weight byte count that the checkpoint did not give,
+    /// where a rule needs it (model discovery itself is built).
     Discover01: "H-DISCOVER-01", "3.4.4";
-    /// No throughput kernel set is registered for this build and machine.
+    /// No registered kernel fits what was asked on this build and machine.
     Kernel01: "H-KERNEL-01", "3.4.4";
-    /// The accelerator half of the hardware record (GPU device, memory budget).
+    /// The device half is unknown: no accelerator probe for this platform, or
+    /// no working set read and no device budget stated.
     Accel01: "H-ACCEL-01", "3.4.4";
-    /// Measured calibration at attach (working memory, step costs).
+    /// A measurement that is missing: working memory or a kernel's step cost.
     Calib01: "H-CALIB-01", "3.4.4";
-    /// No executor is attached to the harness engine, so no packet can run.
+    /// No executor is attached to the harness engine, so no call can be made.
+    /// Also the frontier loop's seats, which have no model behind them. No
+    /// code returns this id today.
     Harness01: "H-HARNESS-01", "3.6";
-    /// The drift estimator of Amendment A1.5 (the only widening of the
-    /// regulator's admissible set) has no formula in any available text.
+    /// The threshold of the drift estimator of Amendment A1.5 (the only
+    /// widening of the regulator's admissible set) is not measured, so the
+    /// estimator and the holding governor refuse.
     Regulator01: "H-REGULATOR-01", "3.6";
-    /// Surprise retired on a committed, checked outcome. The regulator does
-    /// not emit it, so the ledger has no gain from a source.
+    /// Surprise retired on a committed, checked outcome, the ledger's gain.
+    /// The feed from the regulator's receipts is built
+    /// (`om_drive::ledger::feed_log`); no code returns this id today.
     Ledger01: "H-LEDGER-01", "3.7.4";
     /// A recurrent kernel of MLX other than the one a parity row judged.
     KernelPin01: "H-KERNEL-PIN-01", "3.4";
@@ -75,7 +84,7 @@ impl fmt::Display for HoleId {
     }
 }
 
-/// The error type every crate returns.
+/// The error type shared by the crates of this workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OmError {
     /// Specified in ONE_MIND.md, not built. Fails loud at the call site.
