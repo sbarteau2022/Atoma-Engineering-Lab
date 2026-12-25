@@ -1,7 +1,7 @@
 # Atoma-Engineering-Lab
 
 <!-- block:intro -->
-One home for the unified Atoma system: an agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine (a sans-IO Rust scheduler and driver, C++ core with an MLX executor). The engine is built to be model-agnostic; today the served path admits only the two Qwen3.5-0.8B checkpoints (4-bit, 8-bit) that passed PR-MLX-3. The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake.
+One home for the unified Atoma system: an agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine (a sans-IO Rust scheduler, a Rust driver that runs it and writes the run's logs, a C++ core with an MLX executor). The engine is built to be model-agnostic; today the served path admits only the two Qwen3.5-0.8B checkpoints (4-bit, 8-bit) that passed PR-MLX-3. The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake.
 
 **The plan is one file: [ONE_MIND.md](ONE_MIND.md).** Design, rules, gates, preregistrations, packets, results ledger and lessons live there; if it is not there, it is not decided. [FRONTIER.md](FRONTIER.md) holds summaries of other people's published work only. ONE_MIND §8.8 is the inventory of every implementation, §8.9 the deletion register.
 

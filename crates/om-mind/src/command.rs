@@ -19,8 +19,8 @@
 //! receipt, unplaced (the origin of H³ at phase zero), and with
 //! `--trajectory` the trajectory through them in the order given; it prints
 //! each atom id. A minting run (T-7, the distillation protocol) can put
-//! atoms in the mind this way; `om-loop run --enrol-mind` also mints through
-//! [`run`] at a verified close.
+//! atoms in the mind this way; a plain `om-loop` run with `--enrol-mind DIR`
+//! also mints through [`run`] at a verified close.
 //! `export` (packet CIRC-2) writes every text atom the mind serves to a new
 //! or empty directory, one file per atom named by its id (`<id>.txt`, the payload's
 //! bytes, read back against their digest), and `atoms.txt`, one line per

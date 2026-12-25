@@ -743,7 +743,8 @@ fn write_and_mint(e: &Enrolment, out: &Path, mind: Option<PathBuf>) -> Result<Ve
     Ok(lines)
 }
 
-/// The enrolment at close (packet CIRC-1): `om-loop run --enrol-mind MIND`.
+/// The enrolment at close (packet CIRC-1): a plain `om-loop` run
+/// with `--enrol-mind MIND`.
 /// The run folder's chain is read back and replayed, and when the run ended
 /// in an accepted finish that its plan's verifier passed, its atoms are
 /// written to `RUN/enrol/` and minted in `MIND`, bound to the run's head and

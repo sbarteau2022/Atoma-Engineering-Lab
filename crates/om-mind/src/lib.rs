@@ -29,7 +29,7 @@
 //! lookup, R-050) is not in this crate, and no code reads the view to rank
 //! yet. It does not mint by itself: a caller does, through `Mind::mint`. The
 //! callers in this tree are `om-loop mind mint`, `om-loop mind enrol` and
-//! `om-loop run --enrol-mind` (at a verified close).
+//! a plain `om-loop` run with `--enrol-mind DIR` (at a verified close).
 //!
 //! The `surreal` feature. The engine sits behind it, off by default, as
 //! `om-memory` keeps Qdrant Edge behind `edge` (R-2): the default build holds
