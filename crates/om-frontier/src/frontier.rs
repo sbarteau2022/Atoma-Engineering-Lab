@@ -33,7 +33,8 @@
 //! - An attempt that fails its checks, or that the owner rejects, counts
 //!   against [`MAX_ATTEMPTS`]. The next attempt is shown the reason of a
 //!   failed answer, an invalid preregistration or a rejection; after the
-//!   other failed checks it is told only that the last attempt did not pass.
+//!   other failed checks it is told which check failed and by how much
+//!   (sources named, bytes written, the skill not loaded, a changed target).
 //! - BLOCKED is a typed answer (C87 a); a blocked stage, plan or order closes
 //!   the run `Blocked` with the decision needed.
 //! - The reviewer fails closed (C95 a): an error or no verdict is a
@@ -281,7 +282,48 @@ pub struct StageProgress {
     /// A passed attempt the owner has not answered: its number, document and
     /// typed preregistration.
     pub awaiting: Option<(u8, Digest32, Option<Digest32>)>,
-    pub feedback: Option<Digest32>,
+    /// Why the last attempt did not pass, for the next attempt.
+    pub feedback: Option<StageFeedback>,
+}
+
+/// Why a stage attempt did not pass. A reason someone wrote is a stored blob;
+/// a check the frontier made itself is worded from the check already in the
+/// log, so nothing new is stored and a run recorded earlier tells its next
+/// attempt the same words.
+#[derive(Clone, Debug)]
+pub enum StageFeedback {
+    /// The worker's report, the preregistration check's or the owner's reason.
+    Written(Digest32),
+    /// TooFewSources, TargetChanged, DocumentShort or SkillMissing.
+    Check(StageCheck),
+}
+
+impl StageFeedback {
+    fn text(&self, blobs: &Blobs) -> Result<Vec<u8>, OmError> {
+        let said = match self {
+            StageFeedback::Written(d) => return blobs.get(d),
+            StageFeedback::Check(StageCheck::TooFewSources(n)) => {
+                format!("the research named {n} distinct sources; it needs at least {MIN_SOURCES}")
+            }
+            StageFeedback::Check(StageCheck::TargetChanged) => "the attempt changed a file of the \
+                target; research and audit leave the target as it is (the change was put back)"
+                .to_string(),
+            StageFeedback::Check(StageCheck::DocumentShort(n)) => {
+                format!("the document is {n} bytes; it needs at least {MIN_DOCUMENT_BYTES}")
+            }
+            StageFeedback::Check(StageCheck::SkillMissing(name)) => format!(
+                "the attempt did not load the skill `{}` at its pinned digest",
+                String::from_utf8_lossy(name)
+            ),
+            StageFeedback::Check(c) => {
+                return Err(refuse(
+                    "a stage check with no feedback of its own",
+                    format!("{c:?}"),
+                ))
+            }
+        };
+        Ok(said.into_bytes())
+    }
 }
 
 fn add(u: &mut Usage, x: &Usage) {
@@ -379,11 +421,11 @@ impl Progress {
             StageCheck::Passed => s.awaiting = Some((attempt, document, typed)),
             StageCheck::AttemptFailed(r) | StageCheck::PreregInvalid(r) => {
                 s.failed += 1;
-                s.feedback = Some(*r);
+                s.feedback = Some(StageFeedback::Written(*r));
             }
             other => {
                 s.failed += 1;
-                s.feedback = Some(sha(format!("{other:?}").as_bytes()));
+                s.feedback = Some(StageFeedback::Check(other.clone()));
             }
         }
     }
@@ -398,7 +440,7 @@ impl Progress {
             }
             Approval::Rejected(r) => {
                 s.failed += 1;
-                s.feedback = Some(*r);
+                s.feedback = Some(StageFeedback::Written(*r));
             }
         }
     }
@@ -945,13 +987,9 @@ fn check_plan(orders: &[Order], prereg: &Prereg, failed: &[Digest32]) -> Result<
 
 type TargetTree = std::collections::BTreeMap<String, Vec<u8>>;
 
-fn stage_feedback(cx: &Ctx, p: &Progress, stage: Stage) -> Option<Vec<u8>> {
+fn stage_feedback(cx: &Ctx, p: &Progress, stage: Stage) -> Result<Option<Vec<u8>>, OmError> {
     let s = &p.stages[stage as usize];
-    s.feedback.as_ref().map(|d| {
-        cx.blobs
-            .get(d)
-            .unwrap_or_else(|_| b"the last attempt did not pass".to_vec())
-    })
+    s.feedback.as_ref().map(|f| f.text(&cx.blobs)).transpose()
 }
 
 fn approved_stage_documents(
@@ -1046,7 +1084,7 @@ fn stage_attempt(
     attempt: u8,
     ports: &mut dyn FrontierPorts,
 ) -> Result<(), OmError> {
-    let feedback = stage_feedback(cx, p, stage);
+    let feedback = stage_feedback(cx, p, stage)?;
     let approved = approved_stage_documents(cx, p, stage)?;
     let (before, snap) = read_target_and_snapshot(cx)?;
     let req = StageRequest {
