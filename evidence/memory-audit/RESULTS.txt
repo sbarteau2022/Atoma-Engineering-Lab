@@ -246,8 +246,28 @@ The help text of --checkpoint-stride is made from the last columns: 64 pages is 
 128 is best and 64 is 20 to 42 % behind.
 Read the figures as of a budget cut in pages and slots by hand (see MEM-4), on three sets of recorded sessions of one harness.
 
+PACKET MEM-3: PAGES CODED WITHOUT LOSS ON DISK (PREREG-MEM-3.txt; mem3-code.txt): MEASURED AND DROPPED
+N1  HOLDS.  1.395 times smaller on both texts, bases included, every byte back.
+N2  Not read by itself. From N1 and M2: 1.30 times, page and state together, one state for 64 pages.
+N3  WRONG, inside its kill line: a restore of a coded page takes 1.04 and 1.06 times a raw one (line 1.10), on a busy machine. The first arrangement
+    of the same bits took 1.7 to 2.0 times.
+N4  WRONG.  Writing takes 2.5 times as long, not 1.5. No work was put into the writer.
+N5  WRONG.  Prompt tokens resumed, sum of the four sets of recorded sessions, 4 GB for pages and states, a state every 64 pages:
+      no disk (MEM-6's rows)              9,572,352
+      a disk with room for all           32,944,128
+      a fifth of what that writes        32,940,032 raw    32,940,032 coded
+      a tenth                            32,776,192 raw    32,931,840 coded    +0.5 % (asked for: 10 %)
+      a twentieth                        31,977,472 raw    32,452,608 coded    +1.5 %
+N6  Not built.
+DECIDED: dropped, by the line written before. Fewer bytes on a disk that is not short resume nothing more. The code is out of the tree; a commit named in
+mem3-code.txt holds it.
+WHAT IT SHOWS INSTEAD. The restore folder itself is the gain: 3.4 times the tokens resumed, 80 % of all prompt tokens, and a twentieth of what it
+would write (0.2 to 1.3 GB a set) keeps 97 % of that. The folder is off unless --restore-points names one.
+Not shown: time (a restore of a page against computing its 64 tokens), a disk shared with much other work, many more sessions on one disk (there the
+budget is shorter and coding could come back, as a new packet), pages in main memory, another model.
+
 WHAT WAS DECIDED
-M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states was measured and dropped (MEM-4), rebuilding across a restart not begun.
+M1: a coded page was worth a packet, on disk first (MEM-3, measured and dropped). M2, M3: no coded state; fewer states was measured and dropped (MEM-4), rebuilding across a restart not begun.
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
 tokens promising pages by need is not worth its risk by the stated line; at 32,768 it is asked again with its own line.
 
