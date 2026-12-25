@@ -73,19 +73,21 @@ use om_core::ir::{
 };
 use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
-use om_drive::{EngineSpec, Executor, MlxSource};
+use om_discover::{
+    discover, discover_towers, discover_weights, template, vocabulary, Checkpoint, Towers,
+};
+use om_drive::{EngineSpec, Executor, MlxSource, PlannedMemory};
 use om_engine_ir::fact::Fact;
 use om_engine_ir::ids::{BandId, Phase};
 use om_engine_ir::kernel::{Band, KernelVariant, Operation};
-use om_engine_ir::model::{Dtype, ModelFacts};
+use om_engine_ir::model::{Dtype, LayerKind, ModelFacts};
 use om_engine_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
 use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, TestArm};
-use om_engine_sys::weights::{NormOffsets, WeightConventions, WeightsDesc};
-use om_intel::kernels::{bind_bands, needs, BoundBands, Machine, Registry};
+use om_engine_sys::weights::{GatedDeltaGeometry, NormOffsets, WeightConventions, WeightsDesc};
+use om_intel::kernels::{bind_bands, bound_storage, needs, BoundBands, Machine, Registry};
 use om_intel::{
     certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
-    DeviceBudget, Evidence, Note, Operator, Purpose, RuleId,
+    DeviceBudget, Evidence, Note, Operator, PoolLayout, PoolUnits, Purpose, RuleId, Storage,
 };
 use om_ir::digest::Digest32;
 use om_ir::digest::{hex, unhex};
@@ -180,7 +182,9 @@ struct Pools {
 /// What the MLX executor keeps in its pools, whatever the model: it refuses
 /// any other (`native/rt/rt_mlx_model_executor.cpp`, S4 and S14), and the
 /// engine reports its pools again at open, where `drive.open` refuses an
-/// identity that states other types (`om-drive/src/pipeline.rs`).
+/// identity that states other types (`om-drive/src/pipeline.rs`). Under
+/// `--math fixed` the arrays keep these types and hold other words, more of
+/// them: [`MlxFacts::layout`] sizes both.
 const EXECUTOR_POOLS: Pools = Pools {
     pages: Dtype::Bf16,
     state: Dtype::F32,
@@ -251,11 +255,14 @@ pub struct MlxFacts {
     pub page_tokens: Sourced<u32>,
     /// The element type of the K/V pages.
     pub kv_dtype: Sourced<Dtype>,
-    /// The element type recurrent state is kept in. Memory is sized as if the
-    /// pages were this wide too, which overstates them.
+    /// The element type recurrent state is kept in.
     pub state_dtype: Sourced<Dtype>,
     /// Tensor-name prefixes of towers the executor does not run.
     pub ignored_prefixes: Sourced<Vec<String>>,
+    /// The gated-delta layers' widths, from the weight headers. Fixed-point
+    /// math keeps exponents beside the state, one a head or a row, so its size
+    /// needs them. `None`: the checkpoint states none.
+    pub gated_delta: Option<GatedDeltaGeometry>,
 }
 
 impl MlxFacts {
@@ -400,6 +407,95 @@ pub fn read_facts(towers: &Towers, proof: &Proven) -> Result<MlxFacts, OmError> 
                 field,
             },
         },
+        gated_delta: None,
+    })
+}
+
+impl MlxFacts {
+    /// The element types of the two pools, as the memory plan takes them.
+    pub fn storage(&self) -> Storage {
+        Storage {
+            kv: Some(self.kv_dtype.value),
+            state: Some(self.state_dtype.value),
+        }
+    }
+
+    /// How the executor lays the two pools out under `math`. It chooses by
+    /// the one test `math == RT_MATH_FIXED` (`KvLayout::page_elements`): the
+    /// library, pinned and exact maths keep the same elements.
+    pub fn layout(&self, model: &ModelFacts, math: Math) -> Result<PoolLayout, OmError> {
+        match math {
+            Math::Library | Math::Pinned | Math::Exact => Ok(self.storage().into()),
+            Math::Fixed => fixed_units(model, self.gated_delta.as_ref()).map(PoolLayout::from),
+        }
+    }
+}
+
+/// The pools under `--math fixed` (packet FX-5a), the one statement of its
+/// layout on this side; `drive.open` holds the plan to what the engine reports.
+/// A number is an integer mantissa and each block of them has an int32
+/// exponent:
+///
+/// - a page, `native/rt/rt_internal.h` `KvLayout::fx_slot_words`: for each
+///   token, layer that owns pages and K/V head, a row of K and one of V, each
+///   `head_dim` int32 mantissas and one exponent;
+/// - a state, `native/rt/rt_mlx_model_executor.cpp` `fx_freeze`: for each
+///   gated-delta layer the int64 state `[Hv, Dv, Dk]` with an exponent a value
+///   head, and the int32 convolution history `[K-1, cd]` with one a row.
+fn fixed_units(
+    model: &ModelFacts,
+    widths: Option<&GatedDeltaGeometry>,
+) -> Result<PoolUnits, OmError> {
+    let (mut token_bytes, mut snapshot_bytes) = (0u64, 0u64);
+    for (i, layer) in model.layers.iter().enumerate() {
+        if layer.kv_elems_per_token() > 0 {
+            let row = 4 * (u64::from(layer.head_dim) + 1);
+            token_bytes =
+                token_bytes.saturating_add((2 * u64::from(layer.kv_heads)).saturating_mul(row));
+        }
+        if layer.state_elems == 0 {
+            continue;
+        }
+        let of = widths.filter(|_| layer.kind == LayerKind::GatedDelta);
+        let sized = of.map(|g| {
+            let [hk, hv, dk, dv] =
+                [g.key_heads, g.value_heads, g.key_dim, g.value_dim].map(u64::from);
+            let rows = u64::from(g.conv_kernel).saturating_sub(1);
+            let state = hv.saturating_mul(dv).saturating_mul(dk);
+            let width = (2 * hk)
+                .saturating_mul(dk)
+                .saturating_add(hv.saturating_mul(dv));
+            let history = rows.saturating_mul(width);
+            let bytes = [
+                state.saturating_mul(8),
+                hv * 4,
+                history.saturating_mul(4),
+                rows * 4,
+            ];
+            (
+                state.saturating_add(history),
+                bytes.into_iter().fold(0, u64::saturating_add),
+            )
+        });
+        match sized {
+            Some((elems, bytes)) if elems == layer.state_elems => {
+                snapshot_bytes = snapshot_bytes.saturating_add(bytes);
+            }
+            _ => {
+                return Err(OmError::Refused(format!(
+                    "server.mlx: --math fixed: the recurrent state of layer {i} cannot be sized: \
+                     its widths are not stated or do not give the elements the model states \
+                     (kind={}, state_elems={}, elems_of_the_widths={}, widths={widths:?})",
+                    layer.kind.name(),
+                    layer.state_elems,
+                    sized.map_or("none".to_owned(), |(n, _)| n.to_string()),
+                )))
+            }
+        }
+    }
+    Ok(PoolUnits {
+        page_bytes: token_bytes.saturating_mul(u64::from(om_intel::PAGE_TOKENS)),
+        snapshot_bytes,
     })
 }
 
@@ -409,8 +505,9 @@ pub struct MlxConfig {
     /// Most positions one request may take: its prompt plus its new tokens
     /// less the last. Every running sequence has this many reserved.
     pub context_tokens: u32,
-    /// Bytes kept free for activations and scratch. Nothing measures it yet
-    /// (hole `H-CALIB-01`), so this is the operator's statement.
+    /// Bytes kept free for activations and scratch. Nothing sizes it yet
+    /// (hole `H-CALIB-01`), so this is the operator's statement; what a run
+    /// really needs is reported beside it (packet AIN-8, [`om_drive::memory`]).
     pub working_reserve_bytes: u64,
     /// `None`: what the device budget holds, at most [`DEFAULT_MAX_RUNNING`].
     /// `Some`: the operator's `--max-running`.
@@ -760,7 +857,8 @@ impl ServedKernels {
 /// has no single fit in; refuses, in the words of `om-server intel`, a device
 /// whose arch no certifying row was read on ([`certify_bound`], AI-S2, asked
 /// of the arch probe's answer `arch`); refuses a model whose decode passes
-/// would need two attention reads; and refuses a selection the executor would not run
+/// would need two attention reads; refuses a model whose stated element type
+/// the bound kernels do not store (AI-K3, [`bound_storage`]); and refuses a selection the executor would not run
 /// ([`executor_runs`]), naming the band, the operation and both variants.
 pub fn served_kernels(
     machine: &Machine<'_>,
@@ -788,6 +886,7 @@ pub fn served_kernels(
         ))
     })?;
     let certified = certify_bound(machine.substrate, arch, &bound)?;
+    executor_stores(bound_storage(facts, &bound)?)?;
     // The read is one setting of the executor: the decode attention chosen
     // decides it.
     let attn_read = match bound
@@ -809,6 +908,26 @@ pub fn served_kernels(
         )
     })?;
     agree(&bound, device, attn_read, certified)
+}
+
+/// Refuses kernels registered as keeping a pool in another element type than
+/// the executor's ([`EXECUTOR_POOLS`]): the plan would size a pool that is
+/// not the one allocated.
+fn executor_stores(bound: Storage) -> Result<(), OmError> {
+    for (pool, registered, executor) in [
+        ("K/V pages", bound.kv, EXECUTOR_POOLS.pages),
+        ("recurrent state", bound.state, EXECUTOR_POOLS.state),
+    ] {
+        if let Some(registered) = registered.filter(|t| *t != executor) {
+            return Err(OmError::Refused(format!(
+                "server.mlx: the registry's kernels store the {pool} in another element type \
+                 than the executor (registry={}, executor={}, {EXECUTOR_POOLS_SITE})",
+                registered.name(),
+                executor.name()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The kernels `bound` names, once each is what the executor runs under
@@ -854,7 +973,8 @@ pub struct Attached {
     pub proof: &'static Proven,
     /// The checkpoint's row on the device this build runs on.
     pub device_proof: DeviceProof,
-    /// Bytes of the tensors in the weight files.
+    /// Bytes of the tensors the executor reads
+    /// ([`om_discover::Checkpoint::read_bytes`]).
     pub weights_bytes: u64,
     /// The kernels bound for every served band ([`served_kernels`]).
     pub kernels: ServedKernels,
@@ -877,16 +997,40 @@ pub fn settings(facts: &MlxFacts) -> MlxSettings {
     }
 }
 
-/// The row of the checkpoint under `weights_digest`, its weights descriptor
-/// and the facts it is attached with.
+/// What a checkpoint's own files and its row say of it.
+pub(crate) struct Read {
+    pub(crate) proof: &'static Proven,
+    pub(crate) weights: WeightsDesc,
+    pub(crate) facts: MlxFacts,
+    /// Bytes of the tensors the executor reads: the towers it is told to
+    /// leave unread are not in it.
+    pub(crate) weights_bytes: u64,
+}
+
+/// The row of the checkpoint under `weights_digest`, its weights descriptor,
+/// and the facts and weight bytes it is attached and planned with. Both the
+/// server's attach and `om-server intel` take them from here.
 pub(crate) fn checkpoint_facts(
-    dir: &Path,
+    checkpoint: &Checkpoint,
     weights_digest: &[u8; 32],
-) -> Result<(&'static Proven, WeightsDesc, MlxFacts), OmError> {
-    let proof = proven(weights_digest)?;
-    let weights = discover_weights(dir)?;
-    let facts = read_facts(&discover_towers(dir, &weights.prefix)?, proof)?;
-    Ok((proof, weights, facts))
+) -> Result<Read, OmError> {
+    read_checkpoint(checkpoint, proven(weights_digest)?)
+}
+
+/// [`checkpoint_facts`] of a checkpoint whose row is found.
+pub(crate) fn read_checkpoint(
+    checkpoint: &Checkpoint,
+    proof: &'static Proven,
+) -> Result<Read, OmError> {
+    let weights = discover_weights(&checkpoint.dir)?;
+    let mut facts = read_facts(&discover_towers(&checkpoint.dir, &weights.prefix)?, proof)?;
+    facts.gated_delta = weights.gated_delta;
+    Ok(Read {
+        proof,
+        weights_bytes: checkpoint.read_bytes(&facts.ignored_prefixes.value),
+        weights,
+        facts,
+    })
 }
 
 /// The row and known answer of `device`, and `facts` naming that row as the
@@ -911,7 +1055,12 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     check_build(LINKED_MLX_VERSION)?;
     let checkpoint = discover(dir)?;
     let weights_digest = checkpoint.weights_digest()?;
-    let (proof, weights, facts) = checkpoint_facts(dir, &weights_digest)?;
+    let Read {
+        proof,
+        weights,
+        facts,
+        weights_bytes,
+    } = checkpoint_facts(&checkpoint, &weights_digest)?;
     // The served kernels, chosen through the registry for this machine
     // (K-R3); the executor's attention read follows from the choice.
     let substrate = om_engine_sys::describe()?;
@@ -954,7 +1103,6 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         },
         adapter: AdapterDigest::NONE,
     })?;
-    let weights_bytes = checkpoint.tensor_bytes();
     Ok(Attached {
         identity,
         spec: EngineSpec {
@@ -1010,11 +1158,9 @@ pub struct Planned {
     pub sched: SchedulerConfig,
     pub max_running: Sourced<u32>,
     pub budget: DeviceBudget,
-    pub working_reserve_bytes: u64,
-    /// The page pool and the snapshot store as the executor allocates them,
-    /// one array each.
-    pub page_pool_bytes: u64,
-    pub snapshot_store_bytes: u64,
+    /// What the plan counts, part by part. The page pool and the snapshot
+    /// store are as the executor allocates them, one array each.
+    pub memory: PlannedMemory,
     /// The largest buffer the device reports.
     pub max_buffer_bytes: Option<u64>,
 }
@@ -1048,7 +1194,7 @@ impl Planned {
             line("device_budget_bytes", self.budget.bytes.to_string(), budget),
             line(
                 "working_reserve_bytes",
-                self.working_reserve_bytes.to_string(),
+                self.memory.working_reserve_bytes.to_string(),
                 plan("kept free for the forward pass, --working-reserve; unmeasured (H-CALIB-01)"),
             ),
             line(
@@ -1063,12 +1209,12 @@ impl Planned {
             ),
             line(
                 "page_pool_bytes",
-                self.page_pool_bytes.to_string(),
+                self.memory.page_pool_bytes.to_string(),
                 pool.clone(),
             ),
             line(
                 "snapshot_store_bytes",
-                self.snapshot_store_bytes.to_string(),
+                self.memory.snapshot_store_bytes.to_string(),
                 pool,
             ),
             line(
@@ -1145,13 +1291,13 @@ pub fn plan_sourced(
             (_, _, None) => None,
         };
     // `om-intel` counts in pages of its own size, so it is given whole pages of
-    // this one. A stride of the whole context asks for one checkpoint each.
+    // this one.
     let reserved_tokens = context_pages.saturating_mul(page_tokens);
     let intel_stride = |pages: u32| pages.saturating_mul(page_tokens) / om_intel::PAGE_TOKENS;
     let budget = device_budget(working_set_bytes, cfg.device_budget_bytes)?;
     let memory = size_memory(
         model,
-        facts.state_dtype.value,
+        facts.layout(model, cfg.math)?,
         &Operator {
             purpose: Purpose::Serve,
             context_tokens: reserved_tokens,
@@ -1159,38 +1305,24 @@ pub fn plan_sourced(
             working_reserve_bytes: Some(cfg.working_reserve_bytes),
             weights_bytes: Some(weights_bytes),
             max_running: cfg.max_running,
-            checkpoint_stride: has_recurrent
-                .then_some(intel_stride(reuse_stride.unwrap_or(context_pages))),
+            prefix_reuse: cfg.prefix != PrefixChoice::Off,
+            checkpoint_stride: reuse_stride.map(intel_stride),
             states_outside_pool: cfg.states_outside_pool(),
         },
     )?;
-    // Each sequence's in-flight pair, and under the DAG its reuse checkpoints
-    // as the memory plan counted them.
-    let per_sequence_snapshots = match reuse_stride {
-        Some(_) => {
-            u32::try_from(memory.in_flight_snapshots + memory.reuse_checkpoints).map_err(|_| {
-                OmError::Refused(format!(
-                    "server.mlx: snapshots per sequence are above 32 bits (reuse_checkpoints={})",
-                    memory.reuse_checkpoints
-                ))
-            })?
-        }
-        None => 2,
-    };
-    let per_sequence_snapshots = if has_recurrent {
-        per_sequence_snapshots
-    } else {
-        0
-    };
-    // AI-M0's buffer clause. What one sequence puts in each pool, at the
-    // element types the executor allocates, and the sequences one buffer of
-    // the device then holds.
-    let page_sequence_bytes = per_sequence_bytes(
-        reserved_tokens,
-        om_intel::page_bytes(model, facts.kv_dtype.value),
-        0,
-        0,
-    );
+    // Each sequence's rows of the snapshot pool, as the memory plan counted
+    // them: its in-flight pair, and under the DAG its reuse checkpoints.
+    let per_sequence_snapshots =
+        u32::try_from(memory.in_flight_snapshots + memory.reuse_checkpoints).map_err(|_| {
+            OmError::Refused(format!(
+                "server.mlx: snapshots per sequence are above 32 bits (reuse_checkpoints={})",
+                memory.reuse_checkpoints
+            ))
+        })?;
+    // AI-M0's buffer clause. What one sequence puts in each pool, by the
+    // plan's own page and snapshot, and the sequences one buffer of the device
+    // then holds.
+    let page_sequence_bytes = per_sequence_bytes(reserved_tokens, memory.page_bytes, 0, 0);
     let state_sequence_bytes =
         u64::from(per_sequence_snapshots).saturating_mul(memory.snapshot_bytes);
     let tightest = max_buffer_bytes.and_then(|limit| {
@@ -1285,15 +1417,23 @@ pub fn plan_sourced(
         persist: false,
         spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
+        // The scheduler refuses a recurrent model with no stride, and reads it
+        // only where the prefix cache is on. Off, the whole context is stated.
         checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
     };
     Ok(Planned {
         max_running: sourced_width,
         budget,
-        working_reserve_bytes: cfg.working_reserve_bytes,
-        // At most one buffer each where the device states one.
-        page_pool_bytes: u64::from(max_running).saturating_mul(page_sequence_bytes),
-        snapshot_store_bytes: u64::from(max_running).saturating_mul(state_sequence_bytes),
+        memory: PlannedMemory {
+            weights_bytes,
+            // At most one buffer each where the device states one.
+            page_pool_bytes: u64::from(max_running).saturating_mul(page_sequence_bytes),
+            snapshot_store_bytes: u64::from(max_running).saturating_mul(state_sequence_bytes),
+            states_outside_pool_bytes: (u64::from(max_running)
+                * u64::from(cfg.states_outside_pool()))
+            .saturating_mul(memory.snapshot_bytes),
+            working_reserve_bytes: cfg.working_reserve_bytes,
+        },
         max_buffer_bytes,
         sched,
     })
@@ -1481,6 +1621,26 @@ pub fn parse_math(v: &str) -> Result<Math, String> {
     }
 }
 
+/// What the backend is given of a plan: the scheduler's settings, and the
+/// memory the engine is held to when it opens and followed beside.
+fn backend_config(planned: Planned, cfg: &MlxConfig) -> BackendConfig {
+    BackendConfig {
+        memory: Some(planned.memory),
+        sched: planned.sched,
+        ingress: cfg.ingress,
+        queue: cfg.queue,
+        regulator: cfg.regulator,
+        max_positions: Some(cfg.context_tokens),
+        pipeline_depth: cfg.pipeline_depth,
+        sched_policy: cfg.sched_policy,
+        width_costs: cfg.width_costs.clone(),
+        attached: Vec::new(),
+        planned: Vec::new(),
+        restore_points: cfg.restore_points.clone(),
+        checkpoint_every: cfg.checkpoint_every,
+    }
+}
+
 /// Starts the MLX backend for an attached checkpoint ([`Backend::start`]).
 /// `device` is the accelerator record the plan is sized against.
 pub fn start(
@@ -1537,18 +1697,9 @@ pub fn start(
         chosen.push(fact);
     }
     let backend = BackendConfig {
-        sched: planned.sched,
-        ingress: cfg.ingress,
-        queue: cfg.queue,
-        regulator: cfg.regulator,
-        max_positions: Some(cfg.context_tokens),
-        pipeline_depth: cfg.pipeline_depth,
-        sched_policy: cfg.sched_policy,
-        width_costs: cfg.width_costs.clone(),
         attached: entries,
         planned: chosen,
-        restore_points: cfg.restore_points.clone(),
-        checkpoint_every: cfg.checkpoint_every,
+        ..backend_config(planned, cfg)
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),
@@ -2638,14 +2789,22 @@ mod tests {
     /// included. The repository holds no configuration of the proven
     /// checkpoints, so the models are the real extracts of `om-discover`.
     /// That plan counted no state outside the pool, so none is made here.
+    ///
+    /// Main sized the pages in the state's type. Sized so again the plan is
+    /// main's to the letter; in the pages' own type (AIN-1) every plan main
+    /// made with a width it chose freely or was told is still main's, and only
+    /// widths the memory held down, and refusals, move.
     #[test]
     fn each_proven_row_plans_as_main_did() {
         let want: Vec<&str> = include_str!("../testdata/mlx-plan-0b7998f.txt")
             .lines()
             .filter(|l| !l.starts_with('#'))
             .collect();
-        for p in PROVEN {
-            let facts = read_facts(&proven_towers(), p).unwrap();
+        for (p, as_main) in PROVEN.iter().flat_map(|p| [(p, true), (p, false)]) {
+            let mut facts = read_facts(&proven_towers(), p).unwrap();
+            if as_main {
+                facts.kv_dtype.value = facts.state_dtype.value;
+            }
             let mut got = Vec::new();
             for (name, json) in [
                 (
@@ -2683,22 +2842,31 @@ mod tests {
                                     assert!(!s.spill_snapshots);
                                     format!("{s:?}").replace(", spill_snapshots: false", "")
                                 });
-                                got.push(format!(
+                                let line = format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",
                                     match r {
                                         Ok(s) => s,
                                         Err(e) => format!("ERR {e}"),
                                     }
-                                ));
+                                );
+                                got.push((mr, line));
                             }
                         }
                     }
                 }
             }
             assert_eq!(got.len(), want.len(), "{}", p.name);
-            for (g, w) in got.iter().zip(&want) {
-                assert_eq!(g, w, "{}", p.name);
+            let mut kept = 0;
+            for ((stated, g), w) in got.iter().zip(&want) {
+                let held_down = stated.is_none()
+                    && !w.contains(&format!("max_running: {DEFAULT_MAX_RUNNING},"));
+                if as_main || !(w.contains("=> ERR") || held_down) {
+                    assert_eq!(g, w, "{}", p.name);
+                    kept += 1;
+                }
             }
+            // Of the 122 plans main made, the memory held 2 down.
+            assert_eq!(kept, if as_main { want.len() } else { 120 }, "{}", p.name);
         }
     }
 
@@ -2716,8 +2884,8 @@ mod tests {
                 overlap,
                 ..MlxConfig::default()
             };
-            // One sequence fits, so the refusal states the bytes it needs.
-            let e = sched_on(&model, &facts, 1 << 30, Some(2_500_000_000), &cfg)
+            // At most one sequence fits, so the refusal states the bytes it needs.
+            let e = sched_on(&model, &facts, 1 << 30, Some(2_450_000_000), &cfg)
                 .unwrap_err()
                 .to_string();
             let tail = e.split_once("per_sequence_bytes=").expect(&e).1;
@@ -2733,6 +2901,48 @@ mod tests {
             per_sequence(served.state_residency, served.overlap),
             pool_only + 3 * STATE
         );
+    }
+
+    /// AIN-10: the memory plan sizes a sequence for the states the server
+    /// holds for it and no others: its rows of the snapshot pool, and those
+    /// outside the pool.
+    #[test]
+    fn the_states_planned_are_the_rows_opened_and_those_outside_the_pool() {
+        const STATE: u64 = 65_863_680;
+        const PAGES: u64 = 2048 * 20_480;
+        for (prefix, stride, rows) in [
+            (PrefixChoice::Off, None, 2),
+            (PrefixChoice::Dag, Some(1), 2 + 32),
+            (PrefixChoice::Dag, Some(5), 2 + 7),
+            (PrefixChoice::Dag, Some(32), 2 + 1),
+        ] {
+            for (overlap, state_residency) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let cfg = MlxConfig {
+                    context_tokens: 2048,
+                    prefix,
+                    checkpoint_stride: stride,
+                    overlap,
+                    state_residency,
+                    ..MlxConfig::default()
+                };
+                let s = sched_on(&hybrid(), &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
+                assert_eq!(s.snapshot_count, rows * s.max_running, "{cfg:?}");
+                // No sequence fits this budget: the refusal states its bytes.
+                let e = sched_on(&hybrid(), &mlx(), 1 << 30, Some((2 << 30) + 1), &cfg)
+                    .unwrap_err()
+                    .to_string();
+                let tail = e.split_once("per_sequence_bytes=").expect(&e).1;
+                let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+                let states = u64::from(rows + cfg.states_outside_pool());
+                assert_eq!(
+                    digits.parse::<u64>().unwrap(),
+                    PAGES + states * STATE,
+                    "{cfg:?}"
+                );
+            }
+        }
     }
 
     /// Packet B1-FACTS. Each fact is reported with where it was read.
@@ -2919,15 +3129,269 @@ mod tests {
     }
 
     /// Tensor bytes of the two proven checkpoints' weight files, 4-bit and
-    /// 8-bit (`evidence/weights/m1/*-stdout-facts-20261213.txt`).
+    /// 8-bit, the vision tower with them (`evidence/weights/m1/*-stdout-facts-20261213.txt`).
     const BASELINE_WEIGHTS: [u64; 2] = [625_124_032, 1_001_071_296];
+
+    /// The bytes of the 8-bit one the executor reads: 201,185,792 are the
+    /// tower's (`evidence/crate-audit/om-intel/PREREG-FIX.txt`, AIN-9).
+    const BASELINE_READ_8BIT: u64 = 799_885_504;
+
+    /// AIN-1, AIN-9 and AIN-10, how many sequences of 8,192 tokens fit the M1
+    /// as served, five states a sequence: with pages and weights sized as
+    /// before 12, with the pages in their own type 18, with the tower left
+    /// out 19. Without the overlapped step a sequence has one state fewer.
+    #[test]
+    fn the_m1_fits_the_sequences_its_page_type_and_read_weights_allow() {
+        let fits = |facts: &MlxFacts, weights, overlap| {
+            let cfg = MlxConfig {
+                overlap,
+                ..MlxConfig::default()
+            };
+            let p = plan_sourced(&baseline(), facts, weights, Some(&m1_metal()), &cfg).unwrap();
+            // What the server chooses, and the shape of a step, do not move.
+            assert_eq!(p.sched.max_running, DEFAULT_MAX_RUNNING);
+            assert_eq!((p.sched.page_tokens, p.sched.prefill_chunk), (64, 64));
+            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (512, 8));
+            let source = p.max_running.source.to_string();
+            let (_, n) = source.split_once("(fits=").unwrap();
+            n.trim_end_matches(')').parse::<u64>().unwrap()
+        };
+        let mut wide = mlx();
+        wide.kv_dtype.value = wide.state_dtype.value;
+        let whole = BASELINE_WEIGHTS[1];
+        assert_eq!(fits(&wide, whole, true), 12);
+        assert_eq!(fits(&mlx(), whole, true), 18);
+        assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, true), 19);
+        assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, false), 21);
+    }
+
+    /// The baseline's gated-delta widths, as its `config.json` states them.
+    const WIDTHS: GatedDeltaGeometry = GatedDeltaGeometry {
+        key_heads: 16,
+        value_heads: 16,
+        key_dim: 128,
+        value_dim: 128,
+        conv_kernel: 4,
+    };
+
+    fn plan_in(math: Math, cfg: MlxConfig) -> Result<Planned, OmError> {
+        let facts = MlxFacts {
+            gated_delta: Some(WIDTHS),
+            ..mlx()
+        };
+        let cfg = MlxConfig {
+            math,
+            overlap: false,
+            ..cfg
+        };
+        plan_sourced(
+            &baseline(),
+            &facts,
+            BASELINE_READ_8BIT,
+            Some(&m1_metal()),
+            &cfg,
+        )
+    }
+
+    /// AIN-11: each math's plan is of the pools the engine allocates for it.
+    /// The bytes are the engine's own report on the 8-bit checkpoint
+    /// (`the_8bit_engine_reports_the_pools_of_each_math`, om-drive), and the
+    /// allocated totals are those of `REVIEW.txt`, finding 1.
+    #[test]
+    fn each_math_is_planned_with_the_pools_the_engine_allocates() {
+        let float = (786_432, 20_201_472);
+        for (math, (page, state)) in [
+            (Math::Library, float),
+            (Math::Pinned, float),
+            (Math::Exact, float),
+            (Math::Fixed, (1_579_008, 39_077_208)),
+        ] {
+            let p = plan_in(math, MlxConfig::default()).unwrap();
+            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (512, 8));
+            assert_eq!(p.memory.page_pool_bytes, 512 * page, "{math:?}");
+            assert_eq!(p.memory.snapshot_store_bytes, 8 * state, "{math:?}");
+        }
+        let p = plan_in(Math::Fixed, MlxConfig::default()).unwrap().memory;
+        assert_eq!(p.page_pool_bytes + p.snapshot_store_bytes, 1_121_069_760);
+    }
+
+    /// AIN-11: key and value heads are told apart, and a layer that reads
+    /// another's pages adds none. The widths are chosen all different, so no
+    /// two can be swapped; the bytes are worked out by hand from the layout.
+    #[test]
+    fn fixed_math_tells_the_head_counts_apart_and_leaves_out_shared_pages() {
+        let widths = GatedDeltaGeometry {
+            key_heads: 2,
+            value_heads: 4,
+            key_dim: 8,
+            value_dim: 16,
+            conv_kernel: 4,
+        };
+        let mut model = baseline();
+        let recurrent = |l: &&mut om_engine_ir::model::LayerFacts| l.kind == LayerKind::GatedDelta;
+        let layers = model.layers.iter_mut().filter(recurrent);
+        // [4, 16, 8] of state and 3 rows of 2 * 2 * 8 + 4 * 16 of history.
+        let layers = layers.map(|l| l.state_elems = 512 + 288).count() as u64;
+        let own = fixed_units(&model, Some(&widths)).unwrap();
+        assert_eq!(own.snapshot_bytes, layers * (512 * 8 + 16 + 288 * 4 + 12));
+
+        let attention = |l: &om_engine_ir::model::LayerFacts| l.kind.is_attention();
+        let first = model.layers.iter().position(attention).unwrap();
+        let last = model.layers.iter().rposition(attention).unwrap();
+        let owners = model.layers.iter().filter(|l| attention(l)).count() as u64;
+        model.layers[last].kv_source = Some(first as u32);
+        let shared = fixed_units(&model, Some(&widths)).unwrap();
+        assert_eq!(shared.page_bytes, own.page_bytes / owners * (owners - 1));
+        assert_eq!(shared.snapshot_bytes, own.snapshot_bytes);
+    }
+
+    /// AIN-11, the widths of the M1 under `--math fixed`: ten sequences of
+    /// 8,192 tokens and not the 21 the float pools would fit, and AI-M0's
+    /// buffer clause over the pages as they are allocated. (Before AIN-1 it
+    /// said twelve: the pages came out right by accident, the states half.)
+    #[test]
+    fn fixed_math_fits_the_sequences_its_own_pools_leave_room_for() {
+        let width = |n| MlxConfig {
+            max_running: Some(n),
+            ..MlxConfig::default()
+        };
+        assert!(plan_in(Math::Library, width(21)).is_ok());
+        assert!(plan_in(Math::Fixed, width(10)).is_ok());
+        for n in [11, 21] {
+            let e = plan_in(Math::Fixed, width(n)).unwrap_err().to_string();
+            assert!(e.contains(&format!("(asked={n}, fits=10,")), "{e}");
+        }
+        let context = |context_tokens| MlxConfig {
+            context_tokens,
+            ..MlxConfig::default()
+        };
+        let long = plan_in(Math::Fixed, context(65_536)).unwrap();
+        assert_eq!(long.sched.max_running, 2);
+        assert!(plan_in(Math::Fixed, context(98_304)).is_err());
+        // The clause itself: two sequences of 65,536 tokens are 2,048 pages.
+        let facts = MlxFacts {
+            gated_delta: Some(WIDTHS),
+            ..mlx()
+        };
+        let cfg = MlxConfig {
+            math: Math::Fixed,
+            overlap: false,
+            max_running: Some(2),
+            ..context(65_536)
+        };
+        let on = |buffer| {
+            let device = reports(1 << 40, Some(buffer));
+            plan_sourced(&baseline(), &facts, 1 << 30, Some(&device), &cfg)
+        };
+        assert!(on(2048 * 1_579_008).is_ok());
+        let e = on(2048 * 1_579_008 - 1).unwrap_err().to_string();
+        assert!(e.starts_with("server.mlx: AI-M0: the page pool"), "{e}");
+    }
+
+    /// Fixed-point math is sized from the layers' widths: without them, or
+    /// with widths that are not this model's, nothing is planned.
+    #[test]
+    fn fixed_math_is_not_planned_without_the_layers_own_widths() {
+        let cfg = MlxConfig {
+            math: Math::Fixed,
+            overlap: false,
+            ..MlxConfig::default()
+        };
+        let other = GatedDeltaGeometry {
+            conv_kernel: 5,
+            ..WIDTHS
+        };
+        for (gated_delta, elems) in [(None, "none"), (Some(other), "286720")] {
+            let facts = MlxFacts {
+                gated_delta,
+                ..mlx()
+            };
+            let e = plan_sourced(&baseline(), &facts, 1 << 30, Some(&m1_metal()), &cfg)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("--math fixed") && e.contains(&format!("elems_of_the_widths={elems},")),
+                "{e}"
+            );
+        }
+    }
+
+    /// The backend is handed the plan the scheduler's settings came from: the
+    /// engine is held to it at open, and the working memory shown beside it.
+    #[test]
+    fn the_backend_is_given_the_memory_plan() {
+        let planned = plan_in(Math::Fixed, MlxConfig::default()).unwrap();
+        let backend = backend_config(planned.clone(), &MlxConfig::default());
+        assert_eq!(backend.memory, Some(planned.memory));
+        assert_eq!(backend.sched, planned.sched);
+    }
+
+    /// On the 8-bit checkpoint itself: the facts attach and `intel` both take
+    /// give the weights without the tower and both layouts' pools.
+    #[test]
+    fn the_8bit_checkpoint_is_read_as_the_plan_needs_it() {
+        let Some(dir) = std::env::var_os("OM_MLX_MODEL_8BIT") else {
+            println!("not run: OM_MLX_MODEL_8BIT is unset");
+            return;
+        };
+        let checkpoint = discover(Path::new(&dir)).unwrap();
+        let model = checkpoint.description.facts();
+        let read = read_checkpoint(&checkpoint, &PROVEN[1]).unwrap();
+        assert_eq!(read.weights_bytes, BASELINE_READ_8BIT);
+        assert_eq!(read.facts.gated_delta, Some(WIDTHS));
+        assert_eq!(
+            read.facts.layout(&model, Math::Fixed).unwrap(),
+            PoolLayout::Units(PoolUnits {
+                page_bytes: 1_579_008 / 4,
+                snapshot_bytes: 39_077_208,
+            })
+        );
+    }
+
+    /// AIN-4: the server's own binding refuses a stated element type the bound
+    /// kernels do not store, in the words `intel` refuses it in, and a
+    /// registry whose stores are not the executor's.
+    #[test]
+    fn a_type_the_bound_kernels_do_not_store_is_refused_at_the_servers_binding() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let arch = arch_of(&machine);
+        let mut model = dense_4bit();
+        assert_eq!(model.dtype, Some(Dtype::Bf16));
+        assert!(served_kernels(&machine, &arch, &model, page()).is_ok());
+        model.dtype = Some(Dtype::F16);
+        let server = served_kernels(&machine, &arch, &model, page())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            server.starts_with("intel.kernels: AI-K3: the model states f16 (dtype)"),
+            "{server}"
+        );
+        let intel = om_intel::select_kernels(&machine, &arch, &model, Purpose::Serve);
+        assert_eq!(server, intel.unwrap_err().to_string());
+        executor_stores(mlx().storage()).unwrap();
+        let e = executor_stores(Storage {
+            state: Some(Dtype::Bf16),
+            ..mlx().storage()
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("store the recurrent state in another element type")
+                && e.contains("registry=bf16, executor=f32"),
+            "{e}"
+        );
+    }
 
     /// H-INT-2: on the M1 of R-006 both baseline checkpoints are planned as
     /// they were when the server passed the working set with no rule: width 4,
     /// 512 pages, 8 snapshots. Neither pool is near the largest buffer.
     #[test]
     fn the_m1_plans_the_baseline_as_before_with_the_budget_rule_named() {
-        for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([12, 11]) {
+        for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([19, 18]) {
             let cfg = MlxConfig::default();
             let p = plan_sourced(&baseline(), &mlx(), weights, Some(&m1_metal()), &cfg).unwrap();
             let before = sched_on(&baseline(), &mlx(), weights, Some(5_726_633_984), &cfg);
@@ -2948,9 +3412,14 @@ mod tests {
                 )
             );
             assert_eq!(
-                (p.page_pool_bytes, p.snapshot_store_bytes),
+                (p.memory.page_pool_bytes, p.memory.snapshot_store_bytes),
                 (512 * 786_432, 8 * 20_201_472)
             );
+            // The parts the working memory is reported beside (AIN-8): every
+            // admitted sequence's three states outside the pool with them.
+            assert_eq!(p.memory.weights_bytes, weights);
+            assert_eq!(p.memory.states_outside_pool_bytes, 4 * 3 * 20_201_472);
+            assert_eq!(p.memory.working_reserve_bytes, 1 << 30);
             let lines = p.lines();
             let line = |name: &str| {
                 let f = lines.iter().find(|f| f.name == name).unwrap();
@@ -2991,7 +3460,7 @@ mod tests {
         // Four sequences exactly: the clause changes nothing.
         let exact = plan_on(Some(4 * SEQUENCE), &cfg).unwrap();
         assert_eq!(
-            (exact.sched.max_running, exact.page_pool_bytes),
+            (exact.sched.max_running, exact.memory.page_pool_bytes),
             (4, 4 * SEQUENCE)
         );
         let why = exact.max_running.source.to_string();
@@ -3058,7 +3527,7 @@ mod tests {
         };
         let exact = plan_on(4 * SEQUENCE);
         assert_eq!(
-            (exact.sched.max_running, exact.page_pool_bytes),
+            (exact.sched.max_running, exact.memory.page_pool_bytes),
             (4, 4 * SEQUENCE)
         );
         assert_eq!(plan_on(4 * SEQUENCE - 1).sched.max_running, 3);
@@ -3079,7 +3548,7 @@ mod tests {
         let device = reports(1 << 40, Some(4 * SEQUENCE - 1));
         let p = plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), &cfg).unwrap();
         assert_eq!((p.sched.max_running, p.sched.snapshot_count), (3, 3 * 18));
-        assert_eq!(p.snapshot_store_bytes, 3 * SEQUENCE);
+        assert_eq!(p.memory.snapshot_store_bytes, 3 * SEQUENCE);
         let why = p.max_running.source.to_string();
         assert!(why.contains("the snapshot store is one array"), "{why}");
     }
@@ -3101,8 +3570,8 @@ mod tests {
                 &cfg,
             )
         };
-        // Room for two sequences of 322,535,424 bytes after weights and reserve.
-        let two = 625_124_032 + (1 << 30) + 2 * 322_535_424;
+        // Room for two sequences of 201,670,656 bytes after weights and reserve.
+        let two = 625_124_032 + (1 << 30) + 2 * 201_670_656;
         let p = plan_with(Some(two)).unwrap();
         assert_eq!((p.sched.max_running, p.budget.bytes), (2, two));
         let budget = &p.lines()[1];

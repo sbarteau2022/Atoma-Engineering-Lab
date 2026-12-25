@@ -121,7 +121,7 @@ pub struct DecisionBody {
 }
 
 impl DecisionBody {
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(MAX_DECISION_BYTES);
         out.extend(DECISION_MAGIC);
         out.extend(DECISION_VERSION.to_le_bytes());
@@ -150,17 +150,16 @@ impl DecisionBody {
         out
     }
 
-    /// Reads one decision of `version` (1 or 2) for an edge of `classes`
-    /// route classes. `base` is where `bytes` starts in its file.
+    /// Reads one decision for an edge of `classes` route classes. `base` is
+    /// where `bytes` starts in its file.
     pub(crate) fn decode_at(
         bytes: &[u8],
         base: usize,
-        version: u16,
         classes: usize,
     ) -> Result<DecisionBody, OmError> {
         let mut r = Reader::new(bytes, base);
         r.magic(DECISION_MAGIC, "decision")?;
-        r.version(&[version], "decision")?;
+        r.version(DECISION_VERSION, "decision")?;
         let seq = r.u64()?;
         let prev = r.digest()?;
         let policy = r.digest()?;
@@ -185,11 +184,7 @@ impl DecisionBody {
             2 => {
                 let tag = r.u8()?;
                 let cause = DenyCause::ALL.into_iter().find(|c| *c as u8 == tag);
-                match cause {
-                    // Version 1 has no roles, so it has no such cause.
-                    Some(c) if version > 1 || c != DenyCause::RoleMayNot => Verdict::Deny(c),
-                    _ => return Err(r.unknown_tag("cause")),
-                }
+                Verdict::Deny(cause.ok_or_else(|| r.unknown_tag("cause"))?)
             }
             _ => return Err(r.unknown_tag("verdict")),
         };

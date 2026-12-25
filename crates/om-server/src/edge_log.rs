@@ -20,7 +20,7 @@
 //! | File | Content |
 //! |---|---|
 //! | `record-id.bin` | the record's id: drawn once at start, so two runs never share one, even of the same plan on the same machine |
-//! | `edge.log` | one frame per request the driver admitted: the edge's number, the driver's ticket, the digest of the HTTP body and of the prompt's tokens, chained |
+//! | `edge.log` | one frame per request the driver admitted: the edge's number, the driver's ticket, the sign-in decision that let it in, the digest of the HTTP body and of the prompt's tokens, chained |
 //!
 //! Every reply of a request the driver admitted carries `x-om-record` (the
 //! id, hex) and `x-om-ticket` (the ticket), so the client can keep them.
@@ -36,13 +36,24 @@
 //! digest    = SHA-256( "om-server-record-id-digest-v1" 0x00 || every byte before it )
 //!
 //! edge_log  = header frame*
-//! header    = "om-server-edge-log" (18 bytes) version:u16 (=1) record:32
+//! header    = "om-server-edge-log" (18 bytes) version:u16 (=2) record:32
 //! frame     = seq:u64 (1, 2, ...) edge_id:u64 ticket:u64
+//!             gate:u8 (1 none, 2 decided) decision_seq:u64 decision:32
 //!             body:32 prompt:32 prompt_tokens:u32 prev:32 digest:32
 //! prompt    = SHA-256( every prompt token as u32 )
 //! prev      = the previous frame's digest; the record id for the first
-//! digest    = SHA-256( "om-server-edge-frame-v1" 0x00 || every frame byte before it )
+//! digest    = SHA-256( "om-server-edge-frame-v2" 0x00 || every frame byte before it )
 //! ```
+//!
+//! `decision_seq` and `decision` are the number and the digest of the frame
+//! that let the request in, in the log of the server's gate (`--auth-log`).
+//! That digest covers every decision before it, so whoever holds this log's
+//! head also holds the gate's log up to the last request served: a cut or a
+//! rewrite below that point no longer fits. A server without a gate writes
+//! gate 1 and zeros, and one log holds one of the two kinds only.
+//!
+//! Version 1 (before 2026-12-25) named no decision. It is refused by its
+//! number: no log of it was ever kept.
 //!
 //! The nonce is 32 bytes of the operating system's random source
 //! (`/dev/urandom`, which must open as a character device); a host without
@@ -57,7 +68,7 @@
 //! # What a reader concludes
 //!
 //! [`read_edge_log`] checks the header, the chain and the sequence numbers,
-//! and that no ticket and no edge number occurs twice. A frame cut short is
+//! and that no ticket, no edge number and no decision occurs twice. A frame cut short is
 //! the one a kill can leave (each frame is appended and synced before its
 //! client sees a token): it is dropped and counted in [`EdgeLog::torn`].
 //! Anything else wrong is refused with the frame's number.
@@ -72,14 +83,15 @@
 //!   bridge task, before the request's first token can reach its client. Not
 //!   measured.
 
+use crate::auth::RouteClass;
+use crate::engine::Asked;
+use om_gate::verify::visit_frames;
+use om_gate::{Principals, Role, Route, Verdict, Who};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
-// Both files are this account's own (0600), as the security packet asks of
-// a run directory's files.
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 /// The record id's file in a run directory.
@@ -95,12 +107,16 @@ const RECORD_ID_DIGEST_DOMAIN: &[u8] = b"om-server-record-id-digest-v1";
 pub const RECORD_ID_LEN: usize = 19 + 2 + 32 * 4;
 
 const EDGE_MAGIC: &[u8; 18] = b"om-server-edge-log";
-const EDGE_VERSION: u16 = 1;
-const EDGE_FRAME_DOMAIN: &[u8] = b"om-server-edge-frame-v1";
+const EDGE_VERSION: u16 = 2;
+const EDGE_FRAME_DOMAIN: &[u8] = b"om-server-edge-frame-v2";
+/// The gate tag, the decision's number and its digest.
+const GATED_LEN: usize = 1 + 8 + 32;
+/// Where they stand in a frame: after `seq`, `edge_id` and `ticket`.
+const GATED_AT: usize = 24;
 /// Bytes of the edge log's header.
 pub const EDGE_HEADER_LEN: usize = 18 + 2 + 32;
 /// Bytes of one frame.
-pub const EDGE_FRAME_LEN: usize = 8 * 3 + 32 * 2 + 4 + 32 * 2;
+pub const EDGE_FRAME_LEN: usize = 8 * 3 + GATED_LEN + 32 * 2 + 4 + 32 * 2;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("server.edge_log: {what} ({detail})"))
@@ -212,12 +228,7 @@ impl RecordId {
     /// Writes `record-id.bin` into `dir`, which must not hold one, and syncs it.
     pub fn write(&self, dir: &Path) -> Result<(), OmError> {
         let path = dir.join(FILE_RECORD_ID);
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| io(&path, "cannot create", &e))?;
+        let mut f = om_private::new_own(&path).map_err(|e| io(&path, "cannot create", &e))?;
         f.write_all(&self.encode())
             .and_then(|()| f.sync_all())
             .map_err(|e| io(&path, "cannot write", &e))
@@ -241,6 +252,16 @@ fn io(path: &Path, what: &str, e: &std::io::Error) -> OmError {
     )
 }
 
+/// What the server's gate had to do with a request it served.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gated {
+    /// The server had no gate.
+    NoGate,
+    /// The gate's log holds the decision that let the request in, as frame
+    /// `seq` with this digest.
+    Decided { seq: u64, digest: Digest32 },
+}
+
 /// One admitted request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EdgeFrame {
@@ -250,6 +271,8 @@ pub struct EdgeFrame {
     pub edge_id: u64,
     /// The driver's ticket: the request id of the run record.
     pub ticket: u64,
+    /// The sign-in decision that let it in.
+    pub gated: Gated,
     /// SHA-256 of the HTTP request body as received.
     pub body: Digest32,
     /// [`prompt_digest`] of the tokens submitted.
@@ -264,6 +287,13 @@ fn frame_bytes(f: &EdgeFrame) -> Vec<u8> {
     out.extend_from_slice(&f.seq.to_le_bytes());
     out.extend_from_slice(&f.edge_id.to_le_bytes());
     out.extend_from_slice(&f.ticket.to_le_bytes());
+    let (tag, seq, digest) = match f.gated {
+        Gated::NoGate => (1, 0, Digest32::ZERO),
+        Gated::Decided { seq, digest } => (2, seq, digest),
+    };
+    out.push(tag);
+    out.extend_from_slice(&u64::to_le_bytes(seq));
+    out.extend_from_slice(&digest.0);
     out.extend_from_slice(&f.body.0);
     out.extend_from_slice(&f.prompt.0);
     out.extend_from_slice(&f.prompt_tokens.to_le_bytes());
@@ -273,6 +303,18 @@ fn frame_bytes(f: &EdgeFrame) -> Vec<u8> {
 
 fn frame_digest(body: &[u8]) -> Digest32 {
     sha(&[EDGE_FRAME_DOMAIN, &[0], body])
+}
+
+/// Reads the [`GATED_LEN`] bytes of a frame.
+fn gated_of(b: &[u8]) -> Result<Gated, &'static str> {
+    let seq = u64::from_le_bytes(b[1..9].try_into().expect("8 bytes"));
+    let digest = Digest32(b[9..41].try_into().expect("32 bytes"));
+    match b[0] {
+        1 if seq == 0 && digest == Digest32::ZERO => Ok(Gated::NoGate),
+        1 => Err("an edge.log frame names a decision of a gate it says there was none of"),
+        2 => Ok(Gated::Decided { seq, digest }),
+        _ => Err("an edge.log frame has an unknown gate tag"),
+    }
 }
 
 /// The edge log as it is written: open, appended one frame per admission.
@@ -288,12 +330,7 @@ impl EdgeWriter {
     /// synced.
     pub fn create(dir: &Path, record: Digest32) -> Result<EdgeWriter, OmError> {
         let path = dir.join(FILE_EDGE_LOG);
-        let mut file = OpenOptions::new()
-            .append(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| io(&path, "cannot create", &e))?;
+        let mut file = om_private::new_own(&path).map_err(|e| io(&path, "cannot create", &e))?;
         let mut header = Vec::with_capacity(EDGE_HEADER_LEN);
         header.extend_from_slice(EDGE_MAGIC);
         header.extend_from_slice(&EDGE_VERSION.to_le_bytes());
@@ -315,15 +352,17 @@ impl EdgeWriter {
         &mut self,
         edge_id: u64,
         ticket: u64,
-        body: Digest32,
+        asked: Asked,
         prompt: &[u32],
     ) -> Result<EdgeFrame, OmError> {
+        let Asked { body, gated } = asked;
         let prompt_tokens = u32::try_from(prompt.len())
             .map_err(|_| refuse("a prompt has more than 2^32 tokens", prompt.len()))?;
         let mut f = EdgeFrame {
             seq: self.next_seq,
             edge_id,
             ticket,
+            gated,
             body,
             prompt: prompt_digest(prompt),
             prompt_tokens,
@@ -392,25 +431,37 @@ pub fn decode_edge_log(bytes: &[u8]) -> Result<EdgeLog, OmError> {
     let mut prev = record;
     let mut tickets = std::collections::BTreeSet::new();
     let mut edge_ids = std::collections::BTreeSet::new();
+    let mut decisions = std::collections::BTreeSet::new();
     for k in 0..whole {
         let b = &rest[k * EDGE_FRAME_LEN..(k + 1) * EDGE_FRAME_LEN];
+        let at = format!(
+            "frame={}, offset={}",
+            k + 1,
+            EDGE_HEADER_LEN + k * EDGE_FRAME_LEN
+        );
+        // Its digest first: a changed byte is named as that, whatever field
+        // it is in.
+        let (stated, named) = b.split_at(EDGE_FRAME_LEN - 32);
+        if frame_digest(stated).0 != *named {
+            return Err(refuse("an edge.log frame does not match its digest", at));
+        }
+        let after = GATED_AT + GATED_LEN;
+        let gated = gated_of(&b[GATED_AT..after]).map_err(|e| refuse(e, &at))?;
         let u64_at = |o: usize| u64::from_le_bytes(b[o..o + 8].try_into().expect("8 bytes"));
         let d_at = |o: usize| Digest32(b[o..o + 32].try_into().expect("32 bytes"));
         let f = EdgeFrame {
             seq: u64_at(0),
             edge_id: u64_at(8),
             ticket: u64_at(16),
-            body: d_at(24),
-            prompt: d_at(56),
-            prompt_tokens: u32::from_le_bytes(b[88..92].try_into().expect("4 bytes")),
-            prev: d_at(92),
-            digest: d_at(124),
+            gated,
+            body: d_at(after),
+            prompt: d_at(after + 32),
+            prompt_tokens: u32::from_le_bytes(
+                b[after + 64..after + 68].try_into().expect("4 bytes"),
+            ),
+            prev: d_at(after + 68),
+            digest: d_at(after + 100),
         };
-        let at = format!(
-            "frame={}, offset={}",
-            k + 1,
-            EDGE_HEADER_LEN + k * EDGE_FRAME_LEN
-        );
         if f.seq != k as u64 + 1 {
             return Err(refuse(
                 "edge.log frames are out of sequence",
@@ -419,9 +470,6 @@ pub fn decode_edge_log(bytes: &[u8]) -> Result<EdgeLog, OmError> {
         }
         if f.prev != prev {
             return Err(refuse("edge.log's chain is broken", at));
-        }
-        if frame_digest(&b[..EDGE_FRAME_LEN - 32]) != f.digest {
-            return Err(refuse("an edge.log frame does not match its digest", at));
         }
         if !tickets.insert(f.ticket) {
             return Err(refuse(
@@ -435,6 +483,21 @@ pub fn decode_edge_log(bytes: &[u8]) -> Result<EdgeLog, OmError> {
                 format!("{at}, edge_id={}", f.edge_id),
             ));
         }
+        if let Gated::Decided { seq, .. } = f.gated {
+            if !decisions.insert(seq) {
+                return Err(refuse(
+                    "edge.log names a sign-in decision twice",
+                    format!("{at}, decision={seq}"),
+                ));
+            }
+        }
+        let gate = |f: &EdgeFrame| matches!(f.gated, Gated::Decided { .. });
+        if frames.last().is_some_and(|before| gate(before) != gate(&f)) {
+            return Err(refuse(
+                "edge.log is of a server that had a gate and had none",
+                at,
+            ));
+        }
         prev = f.digest;
         frames.push(f);
     }
@@ -442,6 +505,93 @@ pub fn decode_edge_log(bytes: &[u8]) -> Result<EdgeLog, OmError> {
         record,
         frames,
         torn,
+    })
+}
+
+/// Whose requests a run served, by the decisions that let them in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Served {
+    /// The run record's id.
+    pub record: Digest32,
+    /// Each principal's role and name and how many of its requests were
+    /// served, by name. `None`: everyone, on a server that names nobody.
+    pub by: Vec<(Option<(Role, String)>, u64)>,
+}
+
+/// Holds an edge log to the log of the server's gate: every request served
+/// names a frame of `gate_log`, by number and digest, and that frame lets a
+/// caller of this server in to a route that generates. `gate_log` is checked
+/// whole ([`om_gate::verify::verify_frames`]) first.
+///
+/// A decision with no request behind it is no fault: the body can have been
+/// refused, or the client can have left.
+pub fn served_by(
+    edge: &EdgeLog,
+    gate_log: &[u8],
+    given: Option<&Principals>,
+) -> Result<Served, OmError> {
+    let mut named = std::collections::BTreeMap::new();
+    for f in &edge.frames {
+        let at = format!("frame={}, ticket={}", f.seq, f.ticket);
+        match f.gated {
+            Gated::Decided { seq, digest } => named.insert(seq, (digest, at)),
+            Gated::NoGate => {
+                return Err(refuse(
+                    "the run's server had no gate, so no sign-in log is of it",
+                    at,
+                ))
+            }
+        };
+    }
+    let mut found = Vec::new();
+    let log = visit_frames(gate_log, given, |d, digest| {
+        if let Some((want, at)) = named.remove(&d.seq) {
+            found.push((d.clone(), digest == want, at));
+        }
+    })?;
+    if let Some((seq, (_, at))) = named.pop_first() {
+        return Err(refuse(
+            "the sign-in log does not hold a decision that let a served request in: it was cut, \
+             it lost its end in a crash, or it is another server's",
+            format!("{at}, decision={seq}, decisions={}", log.frames),
+        ));
+    }
+    let mut by = std::collections::BTreeMap::new();
+    for (d, same, at) in found {
+        let at = format!("{at}, decision={}", d.seq);
+        if !same {
+            return Err(refuse(
+                "the sign-in log holds another decision under the number a served request names",
+                at,
+            ));
+        }
+        let of = Some(&log.policy.1).filter(|p| p.edge() == RouteClass::EDGE);
+        if of.and_then(|p| p.class(d.route)) != Some(RouteClass::Generate.word()) {
+            return Err(refuse(
+                "the decision a served request names is for no route that generates",
+                at,
+            ));
+        }
+        let who = match d.verdict {
+            Verdict::Admit(Who::Anonymous) => None,
+            Verdict::Admit(Who::Principal(c)) => {
+                let p = of.and_then(|p| p.principal(&c));
+                p.map(|p| (p.name().to_string(), p.role()))
+            }
+            Verdict::Deny(_) => {
+                return Err(refuse("the decision a served request names refused it", at))
+            }
+        };
+        let (_, count) = match who {
+            None => by.entry(None).or_insert((None, 0u64)),
+            Some((name, role)) => by.entry(Some(name)).or_insert((Some(role), 0)),
+        };
+        *count += 1;
+    }
+    let tally = |(name, (role, count))| (Option::zip(role, name), count);
+    Ok(Served {
+        record: edge.record,
+        by: by.into_iter().map(tally).collect(),
     })
 }
 
@@ -473,6 +623,79 @@ mod tests {
         RecordId::from_nonce(&[7; 32], Digest32([1; 32]), Digest32([2; 32]))
     }
 
+    fn decided(seq: u64) -> Gated {
+        let digest = Digest32([seq as u8 + 1; 32]);
+        Gated::Decided { seq, digest }
+    }
+
+    fn asked(decision: u64, body: &[u8]) -> Asked {
+        Asked {
+            body: body_digest(body),
+            gated: decided(decision),
+        }
+    }
+
+    /// The bytes of a log of these frames, chained and digested as a forger
+    /// with the format in hand would.
+    fn forged(all: &[Gated]) -> Vec<u8> {
+        let mut out = EDGE_MAGIC.to_vec();
+        out.extend(EDGE_VERSION.to_le_bytes());
+        out.extend(id().record.0);
+        let mut prev = id().record;
+        for (k, gated) in (1u64..).zip(all) {
+            let body = frame_bytes(&EdgeFrame {
+                seq: k,
+                edge_id: k,
+                ticket: k,
+                gated: *gated,
+                body: body_digest(b"x"),
+                prompt: prompt_digest(&[1]),
+                prompt_tokens: 1,
+                prev,
+                digest: Digest32::ZERO,
+            });
+            prev = frame_digest(&body);
+            out.extend(body);
+            out.extend(prev.0);
+        }
+        out
+    }
+
+    /// Every rule about the decision a frame names, on whole logs whose chain
+    /// and digests hold.
+    #[test]
+    fn a_frame_says_which_decision_let_it_in_or_that_there_was_no_gate() {
+        let said = |bytes: &[u8]| decode_edge_log(bytes).unwrap_err().to_string();
+        let two = decode_edge_log(&forged(&[decided(7), decided(3)])).unwrap();
+        assert_eq!(two.frames[1].gated, decided(3), "in any order");
+        for (all, words) in [
+            (&[decided(7), decided(7)][..], "a sign-in decision twice"),
+            (&[decided(7), Gated::NoGate], "had a gate and had none"),
+            (&[Gated::NoGate, decided(7)], "had a gate and had none"),
+        ] {
+            assert!(said(&forged(all)).contains(words), "{words}");
+        }
+        let mut first = forged(&[decided(7)]);
+        first[18] = 1;
+        assert!(said(&first).contains("unknown version"));
+        // A log with no gate that names one anyway, and a tag nobody writes.
+        let none = forged(&[Gated::NoGate]);
+        let at = EDGE_HEADER_LEN + GATED_AT;
+        for (offset, value, words) in [
+            (0, 3, "unknown gate tag"),
+            (0, 0, "unknown gate tag"),
+            (1, 1, "a decision of a gate it says there was none of"),
+            (40, 1, "a decision of a gate it says there was none of"),
+        ] {
+            let mut bad = none.clone();
+            bad[at + offset] = value;
+            let end = bad.len() - 32;
+            let d = frame_digest(&bad[EDGE_HEADER_LEN..end]);
+            bad[end..].copy_from_slice(&d.0);
+            assert!(said(&bad).contains(words), "{offset} {value}");
+        }
+    }
+
     #[test]
     fn a_record_id_round_trips_and_a_flipped_byte_is_refused() {
         let r = id();
@@ -502,8 +725,9 @@ mod tests {
         let r = id();
         r.write(&d.0).unwrap();
         let mut w = EdgeWriter::create(&d.0, r.record).unwrap();
-        let a = w.append(3, 1, body_digest(b"one"), &[1, 2, 3]).unwrap();
-        let b = w.append(5, 2, body_digest(b"two"), &[4]).unwrap();
+        let a = w.append(3, 1, asked(4, b"one"), &[1, 2, 3]).unwrap();
+        let b = w.append(5, 2, asked(9, b"two"), &[4]).unwrap();
+        assert_eq!(a.gated, decided(4));
         let log = read_edge_log(&d.0).unwrap();
         assert_eq!(log.record, r.record);
         assert_eq!(log.frames, vec![a, b]);
@@ -525,8 +749,8 @@ mod tests {
     fn every_edit_of_a_whole_frame_is_refused_by_name() {
         let d = tmp("edit");
         let mut w = EdgeWriter::create(&d.0, id().record).unwrap();
-        w.append(1, 1, body_digest(b"a"), &[1]).unwrap();
-        w.append(2, 2, body_digest(b"b"), &[2]).unwrap();
+        w.append(1, 1, asked(0, b"a"), &[1]).unwrap();
+        w.append(2, 2, asked(1, b"b"), &[2]).unwrap();
         let bytes = std::fs::read(d.0.join(FILE_EDGE_LOG)).unwrap();
         for k in EDGE_HEADER_LEN..bytes.len() {
             let mut bad = bytes.clone();

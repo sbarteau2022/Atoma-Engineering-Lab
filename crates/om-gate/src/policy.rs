@@ -164,27 +164,6 @@ impl Policy {
         }
     }
 
-    /// What the server decided under before packet GATE: one credential with
-    /// no name and no role, or none. The name and role here fill the fields and
-    /// say nothing. For [`crate::verify`] alone; nothing runs or writes it.
-    pub(crate) fn version_1(credential: Option<CredentialDigest>) -> Policy {
-        let classes = ["health", "describe", "generate", "unknown"];
-        let one = |credential| {
-            let p = Principal {
-                role: Role::Operator,
-                name: "operator".to_string(),
-                credential,
-            };
-            (Arc::new(p), RouteMask(0b1110))
-        };
-        Policy {
-            edge: "om-server".to_string(),
-            classes: classes.map(str::to_string).to_vec(),
-            public: RouteMask(if credential.is_some() { 1 } else { 0b1111 }),
-            principals: credential.map(one).into_iter().collect(),
-        }
-    }
-
     /// The rules every policy keeps, whoever made it.
     fn checked(self) -> Result<Policy, OmError> {
         let no = |why: &str| Err(refused(format_args!("no policy: {why}")));
@@ -230,6 +209,12 @@ impl Policy {
     /// The edge it was made for.
     pub fn edge(&self) -> &str {
         &self.edge
+    }
+
+    /// The word of the class with this tag ([`crate::DecisionBody::route`]).
+    pub fn class(&self, route: u8) -> Option<&str> {
+        let at = usize::from(route).checked_sub(1)?;
+        self.classes.get(at).map(String::as_str)
     }
 
     /// How many route classes the edge has: the greatest tag.
@@ -345,7 +330,7 @@ impl Policy {
         }
         let mut r = Reader::new(bytes, base);
         r.magic(POLICY_MAGIC, "policy")?;
-        r.version(&[POLICY_VERSION], "policy")?;
+        r.version(POLICY_VERSION, "policy")?;
         let edge = name(&mut r, "the edge")?;
         let count = r.u8()?;
         let classes = (0..count)

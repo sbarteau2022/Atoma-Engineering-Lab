@@ -63,6 +63,7 @@
 
 use crate::config::{DriveConfig, EngineSpec};
 use crate::driver::{DriveError, DriveStats, Driver, Outcome, ShutdownMode};
+use crate::memory::{MemoryWatch, PlannedMemory};
 use crate::policy::refuse;
 use crate::run::RunRecord;
 use om_core::Identity;
@@ -472,6 +473,7 @@ pub struct ServiceHandle {
     tx: SyncSender<Msg>,
     next: Arc<AtomicU64>,
     stopped: Stopped,
+    memory: Option<Arc<MemoryWatch>>,
 }
 
 /// Why the driver thread ended, once it has (packet WAL-1, audit B1 item 5):
@@ -514,6 +516,12 @@ impl ServiceHandle {
     /// fault that stopped it, `shut down`, or a panic.
     pub fn stopped_why(&self) -> Option<String> {
         self.stopped.get()
+    }
+
+    /// The run's working memory beside its plan (packet AIN-8), as the driver
+    /// thread last read it; `None` when the service was given no plan.
+    pub fn memory(&self) -> Option<Arc<MemoryWatch>> {
+        self.memory.clone()
     }
 
     fn request(&self, spec: SubmitSpec) -> (Request, Option<Vec<Span>>) {
@@ -692,6 +700,11 @@ pub struct SpawnOptions {
     /// written into as the run goes, and the steps between checkpoints. A
     /// shutdown that writes the run must then name this same directory.
     pub journal: Option<(PathBuf, u32)>,
+    /// The memory plan the run's working memory is set beside (packet AIN-8).
+    /// An engine whose pools are not the planned size is refused (AIN-11), and
+    /// the driver thread reads the engine's counters after each step, and
+    /// [`ServiceHandle::memory`] gives what they showed. `None` reads nothing.
+    pub memory: Option<PlannedMemory>,
 }
 
 /// A driver thread and its ingress.
@@ -729,7 +742,20 @@ fn answer(ack: Ack, r: Result<(), DriveError>) {
     ack.send(r);
 }
 
-fn run(mut driver: Driver, rx: Receiver<Msg>, stopped: &Stopped) -> Result<ShutdownEnd, OmError> {
+/// Three counters MLX keeps under its allocator's lock, and no call into the
+/// engine's own state: cheap enough for every step.
+fn read_memory(driver: &mut Driver, watch: Option<&MemoryWatch>) {
+    if let Some(watch) = watch {
+        watch.read(driver.engine_mut().memory());
+    }
+}
+
+fn run(
+    mut driver: Driver,
+    rx: Receiver<Msg>,
+    stopped: &Stopped,
+    memory: Option<&MemoryWatch>,
+) -> Result<ShutdownEnd, OmError> {
     let mut sinks: BTreeMap<u64, Sink> = BTreeMap::new();
     let mut shutdown: Option<(ShutdownMode, Option<PathBuf>)> = None;
     // The error that stopped the driver, kept (audit B1 item 2: it was
@@ -832,7 +858,11 @@ fn run(mut driver: Driver, rx: Receiver<Msg>, stopped: &Stopped) -> Result<Shutd
             }
         }
         if !driver.core().is_idle() {
-            if let Err(e) = driver.step() {
+            let stepped = driver.step();
+            // Before the step's fault is looked at: a run that ended for want
+            // of memory shows what it took.
+            read_memory(&mut driver, memory);
+            if let Err(e) = stepped {
                 fault = Some(e.to_string());
                 deliver(&mut driver, &mut sinks);
                 break 'serve;
@@ -861,6 +891,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>, stopped: &Stopped) -> Result<Shutd
     // Settle what is live, then write the run if a directory was given.
     let (mode, dir) = shutdown.unwrap_or((ShutdownMode::Cancel, None));
     let settled = driver.shutdown(mode);
+    read_memory(&mut driver, memory);
     deliver(&mut driver, &mut sinks);
     // Anything still in a sink was not ended by the driver: the sinks' drop
     // ends it with DriverStopped.
@@ -924,7 +955,7 @@ impl Service {
             ingress,
             SpawnOptions {
                 restore,
-                journal: None,
+                ..SpawnOptions::default()
             },
         )
     }
@@ -938,7 +969,13 @@ impl Service {
         ingress: usize,
         opts: SpawnOptions,
     ) -> Result<Service, OmError> {
-        let SpawnOptions { restore, journal } = opts;
+        let SpawnOptions {
+            restore,
+            journal,
+            memory,
+        } = opts;
+        let memory = memory.map(|planned| Arc::new(MemoryWatch::new(planned)));
+        let thread_memory = memory.clone();
         if ingress == 0 {
             return Err(refuse(
                 "drive.service",
@@ -955,12 +992,16 @@ impl Service {
             .spawn(move || {
                 let _end = EndGuard(thread_stopped.clone());
                 let opened = Driver::open(cfg, &spec, identity).and_then(|mut d| {
+                    if let Some(watch) = &thread_memory {
+                        watch.report().planned.check_pools(&d.engine_mut().caps())?;
+                    }
                     if let Some(dir) = &restore {
                         d.attach_restore_points(dir)?;
                     }
                     if let Some((dir, every)) = &journal {
                         d.attach_journal(dir, *every)?;
                     }
+                    read_memory(&mut d, thread_memory.as_deref());
                     Ok(d)
                 });
                 let driver = match opened {
@@ -973,7 +1014,7 @@ impl Service {
                         return Err(e);
                     }
                 };
-                let r = run(driver, rx, &thread_stopped);
+                let r = run(driver, rx, &thread_stopped, thread_memory.as_deref());
                 if let Err(e) = &r {
                     thread_stopped.set(e.to_string());
                 }
@@ -992,6 +1033,7 @@ impl Service {
                     tx,
                     next: Arc::new(AtomicU64::new(1)),
                     stopped,
+                    memory,
                 },
                 join: Some(join),
             }),
@@ -1096,6 +1138,7 @@ mod tests {
                 tx,
                 next: Arc::new(AtomicU64::new(1)),
                 stopped: Stopped::default(),
+                memory: None,
             },
             rx,
         )

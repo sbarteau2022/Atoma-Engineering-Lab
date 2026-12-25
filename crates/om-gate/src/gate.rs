@@ -46,21 +46,23 @@ impl RefusalRate {
 /// ```compile_fail,E0451
 /// use om_gate::{Recorded, Route, Verdict, Who};
 /// fn forged<C: Route>() -> Recorded<C> {
-///     Recorded { seq: 0, verdict: Verdict::Admit(Who::Anonymous), who: None, edge: Default::default() }
+///     Recorded { decision: Default::default(), verdict: Verdict::Admit(Who::Anonymous), who: None, edge: Default::default() }
 /// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recorded<C> {
-    seq: u64,
+    /// The number and the digest of its frame.
+    decision: (u64, Digest32),
     verdict: Verdict,
     who: Option<Arc<Principal>>,
     edge: PhantomData<C>,
 }
 
 impl<C: Route> Recorded<C> {
-    /// The number of its frame in the log.
-    pub fn seq(&self) -> u64 {
-        self.seq
+    /// The number and the digest of its frame in the log. The digest covers
+    /// every frame before it.
+    pub fn decision(&self) -> (u64, Digest32) {
+        self.decision
     }
 
     /// The request, if this verdict admits it. Refused, the request is
@@ -69,7 +71,7 @@ impl<C: Route> Recorded<C> {
         match self.verdict {
             Verdict::Admit(_) => Ok(Admitted {
                 request,
-                seq: Some(self.seq),
+                decision: Some(self.decision),
                 who: self.who,
                 edge: PhantomData,
             }),
@@ -85,13 +87,13 @@ impl<C: Route> Recorded<C> {
 /// ```compile_fail,E0451
 /// use om_gate::{Admitted, Route};
 /// fn forged<C: Route>() -> Admitted<C, ()> {
-///     Admitted { request: (), seq: Some(0), who: None, edge: Default::default() }
+///     Admitted { request: (), decision: None, who: None, edge: Default::default() }
 /// }
 /// ```
 #[derive(Debug)]
 pub struct Admitted<C, R> {
     request: R,
-    seq: Option<u64>,
+    decision: Option<(u64, Digest32)>,
     who: Option<Arc<Principal>>,
     edge: PhantomData<C>,
 }
@@ -102,15 +104,17 @@ impl<C: Route, R> Admitted<C, R> {
     pub fn ungated(request: R, _said: &C::NoGate) -> Admitted<C, R> {
         Admitted {
             request,
-            seq: None,
+            decision: None,
             who: None,
             edge: PhantomData,
         }
     }
 
-    /// The number of the frame that admitted it, if one was written.
-    pub fn seq(&self) -> Option<u64> {
-        self.seq
+    /// The number and the digest of the frame that admitted it. `None`: no
+    /// frame was written, because the edge has no gate or the request was a
+    /// public one past the rate.
+    pub fn decision(&self) -> Option<(u64, Digest32)> {
+        self.decision
     }
 
     /// Whose credential it carried. `None` on a public route, where nothing
@@ -161,7 +165,7 @@ impl<C: Route> Spared<C> {
         match self.refused {
             None => Ok(Admitted {
                 request,
-                seq: None,
+                decision: None,
                 who: None,
                 edge: PhantomData,
             }),
@@ -565,7 +569,7 @@ impl<C: Route> Gate<C> {
         log.frames = next;
         log.head = digest;
         Ok(Checked::Recorded(Recorded {
-            seq,
+            decision: (seq, digest),
             verdict,
             who,
             edge: PhantomData,

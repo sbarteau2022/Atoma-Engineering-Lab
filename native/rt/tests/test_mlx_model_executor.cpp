@@ -19,8 +19,10 @@
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <unordered_map>
 #include <vector>
@@ -115,6 +117,33 @@ std::string shard_with(const char* tensor) {
 }
 
 // ---- settings -------------------------------------------------------------------------------------------------
+
+// ESY-15: the library in the process is held to the digest the build states.
+RT_TEST(another_library_than_the_built_one_is_refused) {
+    const std::string dir = "/tmp/rt-library-" + std::to_string(getpid()), library = dir + "/libmlx.so", side = dir + "/side",
+                      shaders = dir + "/mlx.metallib", other = dir + "/other", gone = dir + "/mlx_cpu.libs/new";
+    const std::string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad ";  // FIPS 180-4, "abc"
+    CHECK(mkdir(dir.c_str(), 0700) == 0);
+    for (const std::string& f : {library, side, shaders, other}) std::ofstream(f) << "abc";
+    const std::string files = abc + "libmlx.so " + abc + "side ";  // as build.rs writes it
+    auto why = [&](const std::vector<std::string>& loaded, const std::string& stated) {
+        return rt::mlx_library_refusal(loaded, stated.c_str());
+    };
+    CHECK(why({library, side, other}, files).empty());
+    CHECK(why({library, shaders}, files).find("was not made with") != std::string::npos);
+    CHECK(why({library, shaders}, files + abc + "mlx.metallib ").empty());
+    CHECK(why({library, gone}, files).find("was not made with") != std::string::npos);
+    CHECK(why({other}, files).find("was not made with") != std::string::npos);
+    std::ofstream(side) << "abcd";
+    CHECK(why({library}, files).empty());  // not loaded
+    CHECK(why({library, side}, files).find("built_with=ba7816bf") != std::string::npos);
+    std::ofstream(library) << "abd";
+    CHECK(why({library}, files).find("built_with=ba7816bf") != std::string::npos);
+    std::remove(library.c_str());
+    CHECK(why({library}, files).find("cannot be read") != std::string::npos);
+    for (const std::string& f : {side, shaders, other}) std::remove(f.c_str());
+    rmdir(dir.c_str());
+}
 
 RT_TEST(settings_default_is_valid) {
     const rt_mlx_settings st = rt::default_mlx_settings();
@@ -231,6 +260,31 @@ RT_TEST(unimplemented_shapes_are_refused_by_name) {
             RT_UNSUPPORTED, "MoE feed-forward", "no parity run", "moe_experts=8");
 }
 
+// ESY-14: the sizes of a gated-delta layer, each geometry too large in one product. 2 * key_heads * key_dim has none: with
+// value_heads at least key_heads, value_heads * value_dim * key_dim is refused before it wraps.
+RT_TEST(a_gated_delta_state_of_more_than_64_bits_is_refused) {
+    struct Geometry { uint32_t key_heads, value_heads, key_dim, value_dim, kernel; const char* what; };
+    const Geometry all[] = {
+        {1, 1u << 31, 1u << 31, 1u << 31, 2, "gated-delta state"},           // value * key_dim
+        {1u << 30, 1u << 30, 1, 1u << 30, 1u << 31, "gated-delta state"},    // (kernel - 1) * width
+        {1, 1u << 30, 1u << 1, 1u << 31, 2, "gated-delta state"},            // the bytes
+    };
+    for (const Geometry& g : all)
+        REFUSES(([&g] {
+                    Model model = small_model();
+                    model.layers.push_back(state(64, RT_LAYER_GATED_DELTA));
+                    const rt_model_desc m = with_manifest(model);
+                    Weights w({"a.safetensors"});
+                    w.w.gd_key_heads = g.key_heads;
+                    w.w.gd_value_heads = g.value_heads;
+                    w.w.gd_key_dim = g.key_dim;
+                    w.w.gd_value_dim = g.value_dim;
+                    w.w.gd_conv_kernel = g.kernel;
+                    rt::validate_weights(m, w.w);
+                }),
+                RT_INVALID_ARGUMENT, g.what, "64 bits");
+}
+
 // ---- sequence steps no parity run covers: refused by name -----------------------------------------------------
 
 RT_TEST(unproven_steps_are_refused_by_name) {
@@ -244,12 +298,10 @@ RT_TEST(unproven_steps_are_refused_by_name) {
             rt::validate_mlx_step(s);
         };
     };
-    with([](rt_seq_plan&) {})();  // a greedy step with no drafts and no embed spans is accepted
+    with([](rt_seq_plan&) {})();  // a greedy step with no drafts is accepted
     with([](rt_seq_plan& s) { s.emit_logits = 1; })();
     REFUSES(with([](rt_seq_plan& s) { s.draft_count = 1; }), RT_UNSUPPORTED, "draft tokens", "no parity run",
             "seq_id=7", "draft_count=1");
-    REFUSES(with([](rt_seq_plan& s) { s.embed_count = 2; }), RT_UNSUPPORTED, "embed spans", "no parity run",
-            "seq_id=7", "embed_count=2");
     REFUSES(with([](rt_seq_plan& s) { s.sample.kind = RT_SAMPLE_SEEDED; }), RT_UNSUPPORTED, "only greedy",
             "no parity run", "seq_id=7", "kind=1");
 }
@@ -329,6 +381,22 @@ RT_TEST(construction_refusals) {
                 (void)rt::make_mlx_model_executor(m, w.w, w.cv, rt::default_mlx_settings(), 16);
             }),
             RT_INVALID_ARGUMENT, "conventions.ffn_activation", "got=7");
+
+    // Widths whose products pass an int are refused by name before any shard is read.
+    auto wide = [](bool gated, uint32_t q, uint32_t d) {
+        return [=] {
+            Model model = small_model();
+            model.layers = {with_half_split(attn(q, 2, d), false)};
+            const rt_model_desc m = with_manifest(model);
+            Weights w({"/nonexistent/x.safetensors"});
+            w.w.attn_output_gate = gated;
+            (void)rt::make_mlx_model_executor(m, w.w, w.cv, rt::default_mlx_settings(), 16);
+        };
+    };
+    REFUSES(wide(false, 1u << 26, 32), RT_INVALID_ARGUMENT, "query width of layer 0", "got=2147483648");
+    REFUSES(wide(true, 1u << 25, 32), RT_INVALID_ARGUMENT, "query width of layer 0", "got=2147483648");
+    // 2^32: an int product would come out 0.
+    REFUSES(wide(false, 1u << 27, 32), RT_INVALID_ARGUMENT, "query width of layer 0", "got=4294967296");
 
     // S5 at construction: PAGED_DECODE and a layer geometry the paged kernel does not have.
     REFUSES(([] {

@@ -51,8 +51,7 @@ use crate::work_recall::{Named, Ran, Results, NOT_RUN};
 use om_harness::ir::harness::{Budget, Command, Ended, ToolId};
 use om_harness::ir::work_plan::{decode_args, Class, KitTool, Order, Step, WorkPlan, DRAFT};
 use om_harness::{
-    sha256, CallLimits, Executor, Jail, ProcessConfig, ProcessExecutor, ToolTransport,
-    TransportReply,
+    sha256, CallLimits, Executor, ProcessConfig, ProcessExecutor, ToolTransport, TransportReply,
 };
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -130,9 +129,8 @@ impl WorkRunner {
         // Review finding JW-1: the operator's paths are held to the jail's
         // rules once, before anything is made, and not at the first step
         // that would have used them (a path that opens the machine's devices
-        // is refused by the second jail).
-        on.jail
-            .apply(Jail::new(on.read.clone(), on.write.clone())?)?;
+        // is refused).
+        on.jail.jail(on.read.clone(), on.write.clone())?;
         let work = on.out.join("work");
         if work.exists() && !tree::on_one_mount(&on.out, &work).map_err(|e| e.to_string())? {
             return Err(format!(
@@ -184,7 +182,7 @@ fn identity(on: &WorkConfig) -> Result<Digest32, String> {
     }
     put(if on.kit { b"kit" } else { b"no kit" });
     put(if on.recall { b"recall" } else { b"rerun" });
-    let jail = on.jail.apply(Jail::new(Vec::new(), Vec::new())?)?;
+    let jail = on.jail.jail(Vec::new(), Vec::new())?;
     for n in [jail.handled(), MAX_COPY, MAX_OUTPUT, MAX_REPORT as u64] {
         put(&n.to_le_bytes());
     }
@@ -192,12 +190,9 @@ fn identity(on: &WorkConfig) -> Result<Digest32, String> {
         put(&tool.name.0);
         put(&tool.schema.0);
     }
-    // What the second jail closes, by name. The first jail adds nothing, so
-    // a runner under it has the identity it had before 2026-12-24.
-    if !jail.closes().is_empty() {
-        put(b"jail closes");
-        jail.closes().iter().for_each(|name| put(name.as_bytes()));
-    }
+    // What the jail closes, by name.
+    put(b"jail closes");
+    jail.closes().iter().for_each(|name| put(name.as_bytes()));
     Ok(sha256(&h))
 }
 
@@ -1069,9 +1064,8 @@ impl Call<'_> {
             ));
         }
         let io = |e: OmError| Fault::Io(e.to_string());
-        let jail = Jail::new(read, write)
-            .and_then(|j| j.with_tmp(dir.join("tmp")))
-            .and_then(|j| self.on.jail.apply(j));
+        let jail = self.on.jail.jail(read, write);
+        let jail = jail.and_then(|j| j.with_tmp(dir.join("tmp")));
         let executor = ProcessExecutor::new(ProcessConfig {
             working_dir: dir.join("work"),
             env,

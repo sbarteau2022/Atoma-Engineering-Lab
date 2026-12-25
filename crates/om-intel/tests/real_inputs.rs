@@ -20,12 +20,23 @@ use om_engine_ir::substrate::{Arch, Substrate};
 use om_intel::kernels::Machine;
 use om_intel::{
     device_budget, fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels,
-    size_memory, thread_plan, Completion, DeviceBudget, Evidence, KernelClass, KernelSetId, Note,
-    Operator, Purpose, RuleId, Style, PAGE_TOKENS,
+    size_memory, thread_plan, DeviceBudget, Evidence, KernelClass, KernelSetId, Note, Operator,
+    Purpose, RuleId, Storage, Style, PAGE_TOKENS,
 };
 use om_ir::{HoleId, OmError};
 
 const GIB: u64 = 1 << 30;
+
+/// What the CPU reference keeps in its pools.
+const ORACLE: Storage = Storage {
+    kv: Some(Dtype::F32),
+    state: Some(Dtype::F32),
+};
+/// What the served MLX kernels keep in theirs.
+const SERVED: Storage = Storage {
+    kv: Some(Dtype::Bf16),
+    state: Some(Dtype::F32),
+};
 
 // ---------------------------------------------------------------- machines
 
@@ -53,6 +64,7 @@ fn verify(context_tokens: u32, budget: u64, reserve: u64) -> Operator {
         working_reserve_bytes: Some(reserve),
         weights_bytes: None,
         max_running: None,
+        prefix_reuse: true,
         checkpoint_stride: None,
         states_outside_pool: 0,
     }
@@ -160,7 +172,7 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
     assert_eq!(a.class.to_string(), "macos/arm64");
     assert_eq!(a.kernels.set, KernelSetId::ReferenceOracle);
     assert_eq!(a.kernels.class, KernelClass::Oracle);
-    assert_eq!(a.kernels.storage, Dtype::F32);
+    assert_eq!(a.kernels.storage, ORACLE);
     assert_eq!(a.kernels.receipts, ["R-003"]);
     assert_eq!(
         a.kernels.bindings,
@@ -210,7 +222,7 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
         a.notes,
         vec![Note::StorageDiffers {
             model: Dtype::Bf16,
-            stored: Dtype::F32
+            stored: ORACLE
         },]
     );
 
@@ -231,14 +243,14 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
             "{rule}: value present in the plan"
         );
     }
-    assert_eq!(values[13].to_string(), "page_count=8453 [AI-P2 derived]");
+    assert_eq!(values[14].to_string(), "page_count=8453 [AI-P2 derived]");
     assert!(
         values
             .iter()
             .any(|v| v.to_string() == "snapshot_bytes_per_stride=65863680 [AI-P3 derived]"),
         "snapshot memory per stride is in the plan"
     );
-    assert_eq!(values[6].to_string(), "page_tokens=16 [AI-P1 inherited]");
+    assert_eq!(values[7].to_string(), "page_tokens=16 [AI-P1 inherited]");
 
     assert_eq!(
         resolve(&m1(), &qwen36(), &op).unwrap(),
@@ -311,7 +323,7 @@ fn a_sliding_model_reports_the_kv_it_keeps_past_the_window() {
         vec![
             Note::StorageDiffers {
                 model: Dtype::Bf16,
-                stored: Dtype::F32
+                stored: ORACLE
             },
             // 20 page-owning sliding layers x 2 x 2 x 256 x 4 B x (32,768 - 512) tokens.
             Note::SlidingKvRetained {
@@ -332,6 +344,104 @@ fn a_sliding_model_reports_the_kv_it_keeps_past_the_window() {
         .notes
         .iter()
         .any(|n| matches!(n, Note::SlidingKvRetained { .. })));
+}
+
+/// Each limit is the last value that passes: the page table a plan may carry,
+/// the sequences that fit, and a reserve that is the logits buffer alone.
+#[test]
+fn a_plan_at_exactly_a_limit_is_taken_and_one_past_it_is_refused() {
+    let (m, model) = (cloud_x86(), gemma4_e4b());
+    // 2^22 pages of 16 tokens (`kMaxBlockTableLen`), in a budget for one such
+    // sequence.
+    let longest = 1u32 << 26;
+    let one = per_sequence_bytes(longest, 1_835_008, 0, 0);
+    let plan = resolve(&m, &model, &verify(longest, GIB + one, GIB)).unwrap();
+    assert_eq!(
+        (plan.memory.max_running, plan.memory.page_count),
+        (1, 1 << 22)
+    );
+    let text = refused(resolve(&m, &model, &verify(longest + 1, 2 * one, GIB)));
+    assert!(text.contains("pages=4194305, max_pages=4194304"), "{text}");
+
+    // Four sequences fit (the test above).
+    let mut op = verify(32_768, 16_868_585_472, GIB);
+    op.max_running = Some(4);
+    assert_eq!(resolve(&m, &model, &op).unwrap().memory.max_running, 4);
+    op.max_running = Some(5);
+    let text = refused(resolve(&m, &model, &op));
+    assert!(text.contains("asked=5, fits=4"), "{text}");
+
+    // Three rows of logits over 248,320 tokens, 4 bytes each.
+    let logits = 3 * 248_320 * 4;
+    let mut op = verify(32_768, 7 * GIB + logits, logits);
+    op.checkpoint_stride = Some(256);
+    let plan = resolve(&m1(), &qwen36(), &op).unwrap();
+    assert_eq!(plan.memory.logits_bytes, logits);
+}
+
+/// A pool the model has nothing for needs no stated type and takes no bytes.
+#[test]
+fn a_pool_the_model_does_not_keep_needs_no_stated_type() {
+    let mut recurrent = qwen36();
+    recurrent.layers.retain(|l| l.kind == LayerKind::GatedDelta);
+    let mut op = verify(8_192, 8 * GIB, GIB);
+    op.checkpoint_stride = Some(256);
+    let plan = size_memory(&recurrent, Storage { kv: None, ..ORACLE }, &op).unwrap();
+    assert_eq!((plan.page_bytes, plan.page_count), (0, 0));
+    assert!(plan.snapshot_bytes > 0);
+    let no_state = Storage {
+        state: None,
+        ..ORACLE
+    };
+    let plan = size_memory(&qwq_32b(), no_state, &verify(8_192, 8 * GIB, GIB)).unwrap();
+    assert_eq!((plan.snapshot_bytes, plan.snapshot_count), (0, 0));
+    assert!(plan.page_bytes > 0);
+}
+
+/// A model stated in the type the kernels store loses and gains nothing.
+#[test]
+fn a_model_stated_in_the_stored_type_gets_no_note_about_it() {
+    let mut model = qwq_32b();
+    for (dtype, notes) in [(Dtype::F32, 0), (Dtype::Bf16, 1)] {
+        model.dtype = Some(dtype);
+        let plan = resolve(&m1(), &model, &verify(1_024, 8 * GIB, GIB)).unwrap();
+        assert_eq!(plan.notes.len(), notes, "{:?}", plan.notes);
+    }
+}
+
+/// What the operator reads for each note names what the plan carries.
+#[test]
+fn every_note_says_what_it_is_about() {
+    for (note, says) in [
+        (
+            Note::StorageDiffers {
+                model: Dtype::Bf16,
+                stored: ORACLE,
+            },
+            "the model is bf16 and this kernel set stores f32",
+        ),
+        (
+            Note::ModelDtypeUnstated { stored: SERVED },
+            "states no element type: this kernel set stores kv:bf16 state:f32",
+        ),
+        (
+            Note::SlidingKvRetained {
+                layers: 20,
+                dead_bytes_per_sequence: 2_642_411_520,
+                dead_per_mille: 703,
+            },
+            "20 sliding layers hold 2642411520 bytes per sequence more than a window behind its \
+             head, which that sequence never reads again (70.3% of its K/V)",
+        ),
+        (Note::NoBudgetMargin, "no margin below the device budget"),
+        (
+            Note::BufferLimitUnreported,
+            "the device reports no largest buffer",
+        ),
+    ] {
+        let text = note.to_string();
+        assert!(text.contains(says), "{text}");
+    }
 }
 
 #[test]
@@ -358,6 +468,77 @@ fn a_mamba_hybrid_is_sized_from_its_state_and_its_few_attention_layers() {
     );
 }
 
+/// AIN-1: pages and state are sized each in its own element type. The model
+/// is Qwen3.5-0.8B as ledger row R-008 recorded it: 6 full-attention layers of
+/// 2 K/V heads of 256, 18 gated-delta layers of 5,050,368 state elements in
+/// all. The budget is the working set of the M1 (R-006).
+#[test]
+fn pages_and_state_are_sized_each_in_its_own_type() {
+    let mut model = qwen36();
+    let of = |kind| *model.layers.iter().find(|l| l.kind == kind).unwrap();
+    let mut attention = of(LayerKind::FullAttention);
+    (attention.kv_heads, attention.head_dim) = (2, 256);
+    let mut delta = of(LayerKind::GatedDelta);
+    delta.state_elems = 5_050_368 / 18;
+    model.layers = (0..24)
+        .map(|i| if i % 4 == 3 { attention } else { delta })
+        .collect();
+    let op = Operator {
+        purpose: Purpose::Serve,
+        context_tokens: 8192,
+        device_budget_bytes: Some(5_726_633_984),
+        working_reserve_bytes: Some(GIB),
+        weights_bytes: Some(1_001_071_296),
+        max_running: None,
+        // One checkpoint at the end of the context, the in-flight pair and
+        // two states kept as arrays: five states for each sequence.
+        prefix_reuse: true,
+        checkpoint_stride: Some(512),
+        states_outside_pool: 2,
+    };
+    let served = size_memory(&model, SERVED, &op).unwrap();
+    assert_eq!(served.page_bytes * u64::from(64 / PAGE_TOKENS), 786_432);
+    assert_eq!(served.snapshot_bytes, 20_201_472);
+    assert_eq!(served.max_running, 18);
+    // One type for both, as it was sized before.
+    let before = size_memory(&model, ORACLE, &op).unwrap();
+    assert_eq!(before.page_bytes, 2 * served.page_bytes);
+    assert_eq!(before.snapshot_bytes, served.snapshot_bytes);
+    assert_eq!(before.max_running, 12);
+    // The two fields are not one: swapped, both figures move.
+    let swapped = Storage {
+        kv: SERVED.state,
+        state: SERVED.kv,
+    };
+    let swapped = size_memory(&model, swapped, &op).unwrap();
+    assert_eq!(swapped.page_bytes, 2 * served.page_bytes);
+    assert_eq!(swapped.snapshot_bytes, served.snapshot_bytes / 2);
+    // A pool the model keeps and no kernel states a type for is refused.
+    for (storage, field) in [
+        (Storage { kv: None, ..SERVED }, "storage.kv=none"),
+        (
+            Storage {
+                state: None,
+                ..SERVED
+            },
+            "storage.state=none",
+        ),
+    ] {
+        let text = refused(size_memory(&model, storage, &op));
+        assert!(
+            text.starts_with("intel.memory: AI-K3: the model keeps") && text.contains(field),
+            "{text}"
+        );
+    }
+    // A model without the pool asks for no type.
+    let no_state = Storage {
+        state: None,
+        ..SERVED
+    };
+    let plan = size_memory(&qwq_32b(), no_state, &op).unwrap();
+    assert_eq!(plan.snapshot_bytes, 0);
+}
+
 // ------------------------------------------------- refusals and holes, loud
 
 #[test]
@@ -380,11 +561,12 @@ fn the_m1_cannot_hold_the_35b_checkpoint_and_says_so_with_the_numbers() {
         working_reserve_bytes: Some(GIB),
         weights_bytes: Some(QWEN36_WEIGHTS),
         max_running: None,
+        prefix_reuse: true,
         checkpoint_stride: None,
         states_outside_pool: 0,
     };
     assert_eq!(
-        refused(size_memory(&qwen36(), Dtype::Bf16, &op)),
+        refused(size_memory(&qwen36(), SERVED, &op)),
         "intel.memory: the model does not fit the device budget (device_budget_bytes=8589934592, \
          weights_bytes=20003810181, working_reserve_bytes=1073741824)"
     );
@@ -453,7 +635,7 @@ fn an_input_nobody_supplied_is_the_hole_that_would_supply_it() {
     let mut op = verify(32_768, 8 * GIB, GIB);
     op.purpose = Purpose::Serve;
     assert_eq!(
-        size_memory(&model, Dtype::Bf16, &op),
+        size_memory(&model, SERVED, &op),
         Err(OmError::hole(HoleId::Discover01)),
         "serving needs the checkpoint's resident bytes"
     );
@@ -469,14 +651,35 @@ fn facts_nobody_validated_are_refused_before_they_are_sized() {
         l.q_heads = Fact::Unknown;
         l.position = Fact::Unknown;
     }
-    let text = refused(size_memory(
-        &model,
-        Dtype::Bf16,
-        &verify(32_768, 8 * GIB, GIB),
-    ));
+    let text = refused(size_memory(&model, SERVED, &verify(32_768, 8 * GIB, GIB)));
     assert!(
         text.starts_with("model.layers: K/V elements per token are"),
         "{text}"
+    );
+}
+
+/// AIN-10: with prefix reuse off no reuse checkpoint is kept, so none is
+/// counted and no stride is asked for; one that is stated is refused.
+#[test]
+fn a_plan_without_prefix_reuse_counts_no_reuse_checkpoint() {
+    let mut op = verify(32_768, 8 * GIB, GIB);
+    op.checkpoint_stride = Some(256);
+    let with = size_memory(&qwen36(), ORACLE, &op).unwrap();
+    op.prefix_reuse = false;
+    assert_eq!(
+        refused(size_memory(&qwen36(), ORACLE, &op)),
+        "intel.memory: a checkpoint stride does nothing with prefix reuse off \
+         (prefix_reuse=false, checkpoint_stride=256)"
+    );
+    op.checkpoint_stride = None;
+    let m = size_memory(&qwen36(), ORACLE, &op).unwrap();
+    assert_eq!((m.in_flight_snapshots, m.reuse_checkpoints), (2, 0));
+    assert_eq!((m.checkpoint_stride, m.snapshot_bytes_per_stride), (0, 0));
+    assert_eq!(m.snapshot_count, 2 * m.max_running);
+    assert!(!m.prefix_cache && with.prefix_cache);
+    assert_eq!(
+        with.per_sequence_bytes - m.per_sequence_bytes,
+        with.reuse_checkpoints * m.snapshot_bytes
     );
 }
 
@@ -484,13 +687,13 @@ fn facts_nobody_validated_are_refused_before_they_are_sized() {
 fn a_recurrent_model_without_a_checkpoint_stride_is_refused_by_name() {
     let op = verify(32_768, 8 * GIB, GIB);
     assert_eq!(
-        refused(size_memory(&qwen36(), Dtype::F32, &op)),
+        refused(size_memory(&qwen36(), ORACLE, &op)),
         "checkpoint stride is absent"
     );
     let mut zero = op;
     zero.checkpoint_stride = Some(0);
     assert_eq!(
-        refused(size_memory(&qwen36(), Dtype::F32, &zero)),
+        refused(size_memory(&qwen36(), ORACLE, &zero)),
         "checkpoint stride is zero"
     );
     // 40 tokens, stride 2 pages (32 tokens): one stride boundary plus the prompt end.
@@ -561,28 +764,19 @@ fn a_substrate_class_with_no_parity_receipt_gets_no_kernel() {
 
 #[test]
 fn threads_follow_the_core_count_and_never_reach_zero() {
-    assert_eq!(thread_plan(&m1(), Completion::Inline).edge_threads, 6);
-    assert_eq!(
-        thread_plan(&cloud_x86(), Completion::Inline).edge_threads,
-        2
-    );
+    assert_eq!(thread_plan(&m1()).edge_threads, 6);
+    assert_eq!(thread_plan(&cloud_x86()).edge_threads, 2);
     // Not a measured machine: the floor of the rule needs two cores or fewer.
     let mut two = cloud_x86();
     two.logical_cores = 2;
-    assert_eq!(thread_plan(&two, Completion::Inline).edge_threads, 1);
+    assert_eq!(thread_plan(&two).edge_threads, 1);
 }
 
-/// A detached completion mode is a second engine thread (`rt_abi.h`,
-/// `RT_COMPLETION_DETACHED`), and the edge gives up one more core for it.
+/// The planned engine thread count is the inline mode's, which is the one the
+/// engine header states as mode 0.
 #[test]
-fn a_detached_completion_thread_is_counted() {
-    let inline = thread_plan(&m1(), Completion::Inline);
-    let detached = thread_plan(&m1(), Completion::Detached);
-    assert_eq!((inline.engine_threads, detached.engine_threads), (1, 2));
-    assert_eq!((inline.edge_threads, detached.edge_threads), (6, 5));
-    assert_eq!(om_intel::ENGINE_COMPLETION, Completion::Inline);
-    // The header states the same two modes, in the same order.
+fn the_plan_counts_one_engine_thread_for_the_engines_default_mode() {
+    assert_eq!(thread_plan(&m1()).engine_threads, 1);
     let header = include_str!("../../../native/rt/rt_abi.h");
     assert!(header.contains("#define RT_COMPLETION_INLINE 0u"));
-    assert!(header.contains("#define RT_COMPLETION_DETACHED 1u"));
 }

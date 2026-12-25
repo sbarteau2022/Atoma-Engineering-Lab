@@ -5,7 +5,7 @@
 //! and HARDEN-1; moved here from `om-server` by packet GATE).
 
 use super::*;
-use crate::decision::{DECISION_VERSION, MAX_DECISION_BYTES};
+use crate::decision::MAX_DECISION_BYTES;
 use crate::testing::{bearer, file_of, for_all, gated, one, people, Class, Dir, TOKEN, VIEWER};
 use crate::verify::verify_log;
 use crate::{decide, CredentialDigest, Role, Who};
@@ -104,6 +104,14 @@ fn auth_log_verifies_and_every_changed_byte_is_refused() {
     }
     let e = count(&bytes[..bytes.len() - 5], &head).unwrap_err();
     assert!(e.contains("frame 4: the input ends inside a field"), "{e}");
+    // A log of the version before this one is refused by its version, which is
+    // said beside the one that is read.
+    let at = LOG_MAGIC.len();
+    for old in [0, 1, 3] {
+        let e = at_byte(at, old);
+        let words = format!("unknown log version {old}, this build reads 2 (offset={at})");
+        assert!(e.contains(&words), "{e}");
+    }
     let e = at_byte(header.len(), 0);
     let start = format!(
         "frame 0: its digest is not its body's (offset={})",
@@ -148,7 +156,7 @@ fn auth_log_a_frame_rewritten_whole_breaks_the_chain() {
     assert_eq!(spans.len(), 3);
     let own = |b: &mut Vec<u8>, n: usize, route: Class| {
         let body = &b[spans[n].clone()];
-        let mut d = DecisionBody::decode_at(body, 0, DECISION_VERSION, 4).unwrap();
+        let mut d = DecisionBody::decode_at(body, 0, 4).unwrap();
         d.route = tag_of(route).unwrap();
         let body = d.encode();
         assert_eq!(body.len(), spans[n].len());
@@ -636,7 +644,7 @@ fn auth_a_flood_without_the_credential_is_counted_not_written() {
         };
         match gate.check(route, shown, t0).unwrap() {
             Checked::Recorded(r) => {
-                assert_eq!(r.seq(), written);
+                assert_eq!(r.decision().0, written);
                 written += 1;
             }
             Checked::Spared(s) => {
@@ -644,7 +652,7 @@ fn auth_a_flood_without_the_credential_is_counted_not_written() {
                 match s.pass(()) {
                     Ok(admitted) => {
                         assert_eq!(route, Class::Health);
-                        assert_eq!(admitted.seq(), None);
+                        assert_eq!(admitted.decision(), None);
                         spared.0 += 1;
                     }
                     Err(cause) => {
@@ -729,7 +737,7 @@ fn auth_a_flood_faster_than_the_clock_counts_is_written_at_the_rate() {
             let now = t0 + Duration::from_micros(n * step_us);
             match gate.check(Class::Generate, Shown::Absent, now).unwrap() {
                 Checked::Recorded(r) => {
-                    assert_eq!(r.seq(), written);
+                    assert_eq!(r.decision().0, written);
                     written += 1;
                 }
                 Checked::Spared(s) => assert!(s.pass(()).is_err()),
@@ -792,7 +800,7 @@ fn auth_an_open_gate_writes_every_decision_at_any_rate() {
     let now = std::time::Instant::now();
     for i in 0..1000u64 {
         let got = gate.check(Class::Generate, Shown::Absent, now).unwrap();
-        assert!(matches!(got, Checked::Recorded(r) if r.seq() == i));
+        assert!(matches!(got, Checked::Recorded(r) if r.decision().0 == i));
     }
     assert_eq!(gate.unrecorded(), 0);
 }
@@ -1012,7 +1020,7 @@ fn gate_an_admission_names_its_principal_and_a_role_that_may_not_is_a_frame() {
                 continue;
             }
             let admitted = passed.unwrap();
-            assert_eq!(admitted.seq(), Some(before));
+            assert_eq!(admitted.decision(), Some((before, gate.head().1)));
             let who = admitted.principal().unwrap();
             assert_eq!((who.role(), who.name()), (role, name));
             assert_eq!(who.credential(), CredentialDigest::of(token));
@@ -1024,7 +1032,7 @@ fn gate_an_admission_names_its_principal_and_a_role_that_may_not_is_a_frame() {
         // On a public route the credential is not read, so nobody is named.
         let (written, passed) = ask(Class::Health, Some(token));
         let admitted = passed.unwrap();
-        assert!(!written && admitted.principal().is_none() && admitted.seq().is_none());
+        assert!(!written && admitted.principal().is_none() && admitted.decision().is_none());
     }
     let (frames, head) = gate.head();
     assert_eq!((frames, gate.unrecorded()), (10, 3));

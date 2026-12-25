@@ -14,6 +14,8 @@
 /// Declares an enum and all that is known of each variant from one row, so a
 /// variant cannot be missing from `ALL` or have no name. The number is what a
 /// receipt, a digest or the probe holds; two rows with one do not compile.
+/// Exported for `om_intel::RuleId`.
+#[macro_export]
 macro_rules! listed {
     ($(#[$doc:meta])+ $name:ident {
         $($(#[$row:meta])* $variant:ident = $number:literal, $text:literal;)+
