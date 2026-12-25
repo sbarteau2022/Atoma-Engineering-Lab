@@ -3852,29 +3852,33 @@ Status: **DRAFT 2026-12-24**, written by the thread that built packet GOV (§8.4
 <!-- PREREG:PR-GOV-2:BEGIN -->
 ### PR-GOV-2 — Does a governor that picks the reset trigger from past runs cut the cost of accepted work without losing any?
 
-Status: **DRAFT 2026-12-25**, written by the thread that built packet GOV-ACT (§8.4.57). Not frozen. It is frozen only by someone other than its author (the nightly review, or Stewart), through `om-freeze` in `preregistrations.freeze`, and no model call of this run is made before that freeze (DOC-5).
+Status: **DRAFT 2026-12-25, revised the same day after a read by another thread** (the one that built packet GOV and wrote PR-GOV-1). Written by the thread that built packet GOV-ACT (§8.4.57). Not frozen. It is frozen only by someone other than its author (the nightly review, or Stewart), through `om-freeze` in `preregistrations.freeze`, and no model call of this run is made before that freeze (DOC-5).
 
-**Design.** Tasks: the 56 functions of corpus c3's split pool that c3 did not use (`scripts/bench/mem_corpus_c3_gen.py` finds 110 at the pin `9d176893`; c3 took 54), in c3's session form, with its model, limits and accepted checks: window 131,072, output cap 32,768. PR-LESSON-1 (draft) names the same functions; whichever is frozen first has them, and the other changes its list. Two arms, two repeats, 224 sessions, arms interleaved. **K**: `--reset-trigger-permille 800 --reset-budget-permille 50`. **A**: the same with `--governor-acts` and the past-runs file `evidence/harness/governor-acting/past-runs.txt` (SHA-256 `eb27f416eefe6a092ea7c5e0fea40754babfcf16c7a6e49b9c35bdec250f96a3`), cached price 100 permille, the same file for every run, so A has one trigger throughout; no run of this block is learned from. There is no coin at the decision: the pairing by task is what values the choice not taken. Input cost of a session: prompt tokens the relay's record does not report as cached, plus a tenth of those it does. The session's cost line uses only tasks whose two repeats were accepted in both arms, because a cheap failure is not a saving; the interval is a paired bootstrap over tasks, 10,000 draws, seed `0x5EED0C57`. The acceptance interval is the same bootstrap over all 56 tasks. If the upstream reports no cached tokens, the cost line is void and is not replaced by an estimate.
+**What the arms compare.** Resetting early with never resetting. K's trigger takes 72,089 tokens in context and the most any of c3's 69 accepted runs held is 52,424, so K is not expected to reset. A's past-runs file gives one trigger for the whole block, 401 permille by the paper scoring, printed before the first session. A trigger written by hand at the same place would do the same, so this block does not test whether learning beats a constant; on paper it only equals the best one (§8.4.57).
 
-**Predictions.**
+**Design.** Tasks: the 56 functions of corpus c3's split pool that c3 did not use (`scripts/bench/mem_corpus_c3_gen.py` finds 110 at the pin `9d176893`; c3 took 54), in c3's session form, with its model, limits and accepted checks: window 131,072, output cap 32,768. They are this block's; PR-LESSON-1 (draft) named the same functions and needs another list. Two arms, four repeats, 448 sessions. The two arms of a pair run one after the other, and which goes first is drawn by seed `0x5EED0C57`, balanced over the four repeats of a task, because the second can find the first's prefix in the upstream's cache. **K**: `--reset-trigger-permille 800 --reset-budget-permille 50`. **A**: the same with `--governor-acts` and the past-runs file `evidence/harness/governor-acting/past-runs.txt` (SHA-256 `eb27f416eefe6a092ea7c5e0fea40754babfcf16c7a6e49b9c35bdec250f96a3`), cached price 100 permille, the same file for every run; no run of this block is learned from. Input cost of a session: prompt tokens the relay's record does not report as cached, plus a tenth of those it does. If the upstream reports no cached tokens, P1 is void and is not replaced by an estimate. A session the endpoint broke (an upstream error or rate limit in its record) is not counted and is run again, at most twice; a task still broken then leaves both arms. More than 6 such tasks, or an upstream that names another model during the block: INCONCLUSIVE.
+
+**Validity.** At least half of A's sessions reset at least once, counted from their chains (on paper 61 of 69 would); fewer, and the verdict is INCONCLUSIVE whatever the lines say. K's resets are counted and printed.
+
+**Predictions.** Intervals are paired bootstraps over all tasks, 10,000 draws, the same seed.
 
 | Id | Prediction | Falsified if |
 |---|---|---|
-| P1 | A costs less on work both arms finished: the input cost ratio A over K is below 1 with the upper end of its 95% interval below 1. On paper it was 0.795. | The upper end of the interval is 1 or more. |
-| P2 | A loses no accepted work: the share of accepted sessions in A is not more than 10 points below K's, by the lower end of the one-sided 95% interval. | The lower end is below minus 10 points. |
-| P3 | Every choice is on the record and is the one the past runs give: each A run replays and `om-loop` verifies its regulator log against the past-runs file, and no request of an A run in the relay's record contains `govern`, `regulator`, `permille` or a receipt digest. | One A run is refused, or one request holds one of those strings outside text the worker itself read or wrote. |
+| P1 | A's accepted work costs less: the input cost of all of an arm's sessions, failed ones included, divided by its number of accepted sessions; the ratio A over K has its 95% upper end below 1. | The upper end is 1 or more. |
+| P2 | A loses no accepted work: the share accepted in A is not more than 10 points below K's, by the lower end of the one-sided 95% interval. | The one-sided 95% upper end of the difference is below 0, or the point estimate is minus 10 points or worse. Neither held nor falsified: P2 is open. |
+| P3 | Every choice is on the record and never reaches the worker: each A run replays and `om-loop` verifies its regulator log against the past-runs file; each A run's requests, rebuilt from its log under a plan whose fixed trigger is the chosen one, equal the relay's recorded bytes with citations blanked; no request holds a receipt digest of its regulator log. | One A run fails one of the three. |
 
-**Verdict.** PASS when no prediction is falsified. If P2 alone is falsified while the point estimate of the difference is above minus 5 points, the verdict is INCONCLUSIVE, not FAIL.
+**Verdict.** PASS when P1, P2 and P3 hold. FAIL when one is falsified. INCONCLUSIVE when only P2 is open.
 
-**What it can detect.** c3 accepted 69 of 96. With 112 independent sessions an arm at that rate, the one-sided interval reaches about 10 points below the estimate, so P2 holds about half the time when the arms are truly equal, more if the pairing helps. A pass is evidence of no large loss, not of equality.
+**What it can detect.** Simulated by the reader (56 tasks, c3's acceptance of 69 in 96): with equal arms and four repeats P2 holds 77 to 87% of the time; with two it was 54 to 72%, which is why there are four. An A that is truly 10 points worse passes about 5% of the time.
 
-**Reported, in no line.** Turns, resets and repeated reads per session; wall time; the quality readings of §8.4.54 that exist by then, each apart; the ratio at cached prices of 1000 and 250.
+**Reported, in no line.** The cost ratio over only the tasks whose sessions were all accepted in both arms, which leans towards A because a reset that led to a failure leaves it; the reports' real length; turns, resets and repeated reads per session; wall time; the quality readings of §8.4.54 that exist by then, each apart; the ratio at cached prices of 1000 and 250.
 
-**What a pass clears.** The acting governor on by default beside a reset policy for this model and this kind of work. It clears no other loop decision.
+**What a pass clears.** For this model and this kind of work: resetting at the trigger the governor finds instead of not resetting. It does not show that a learned trigger beats a fixed one, and it clears no other loop decision.
 
 **Seen before the freeze, disclosed.** All of c3, on which the rule was designed and scored. Nothing on the 56 functions.
 
-**Owed before the freeze.** The task list and its digest; a reader with tests at each threshold; a check that the upstream reports cached tokens; a pilot on c3's five excluded pilot functions, since c3's sessions ran without a reset policy.
+**Owed before the freeze.** The used-and-left lines taken out of the reset report for both arms: the owner's order of 2026-12-24 12:17Z (§8.4.54) hides them from a worker, and A, which resets more, would show them more. The rebuild check of P3 as a command. The task list and its digest; a reader with tests at each threshold; a check that the upstream reports cached tokens; a pilot on c3's five excluded pilot functions, since c3's sessions ran without a reset policy, which also gives the reports' real length: the paper saving is 20% at a report of 50 permille and 3% at 100.
 <!-- PREREG:PR-GOV-2:END -->
 
 <!-- PREREG:PR-CIRC-1:BEGIN -->
@@ -4554,7 +4558,7 @@ Status: **DRAFT 2026-12-24, revised the same day after the R22 card** (`evidence
 - **Reported, in no line.** How often `skill` was called in D and L; the rate among those sessions; each kind apart; tasks in the same file as a source against the rest.
 - **What a pass clears.** The path of §8.4.54 on by default for lessons that win their own trial. It says nothing of other kinds of failure, other models, or content crossing between clients.
 - **Seen before the freeze, disclosed.** `evidence/harness/lessons-first-look/`: all of c3 (the sources). Nothing on the 56 functions.
-- **Owed before the freeze.** The builds of §8.4.54; the task list and its digest; the lesson and its prompt; a reader with tests at each threshold; a pilot on c3's five excluded pilot functions showing that c3's session form runs with `--kit` (c3 predates kits).
+- **Owed before the freeze.** The builds of §8.4.54; another task list, since the 56 functions went to PR-GOV-2 on 2026-12-25, and its digest; the lesson and its prompt; a reader with tests at each threshold; a pilot on c3's five excluded pilot functions showing that c3's session form runs with `--kit` (c3 predates kits).
 <!-- PREREG:PR-LESSON-1:END -->
 <!-- PREREG:PR-LESSON-2:BEGIN -->
 ### PR-LESSON-2 — After a failed attempt, does the next one pass more often when it is given the harness's own report of the first, and more often still when the agent has said why and what it will change? (packet LESSON-1, §8.4.54; DRAFT, not run, not frozen)
@@ -7577,13 +7581,15 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 
 **Grounding (`FRONTIER.md` C-HAR.5).** Nearest neighbour: LazySweep (LIT-C-HAR-141) removes old results once the cached rent they paid reaches the price of removing them; it stays within 6.8% of the best schedule in hindsight and in live runs solved as many issues as its comparators to within 2 points. We carried that rule over to a full reset and scored it beside ours (below). Resetting early can help and can hurt: 142 saw a gain only when the trigger left room, 143 found fewer tokens to be neither faster nor cheaper by themselves, 144 found edits of a cached history costing more than they saved. So the cost here counts the cache, and quality needs a live test.
 
-**Results on paper (`evidence/harness/governor-acting`; exploratory).** 69 accepted sessions of corpus c3, 2,525 turns; from the fifth on, each run under the trigger learned from the runs before it, against the plan's trigger of 800 permille of 131,072 tokens. Input cost in thousandths of the plan's, runs that came out dearer, and the worst run:
+**Results on paper (`evidence/harness/governor-acting`; exploratory).** 69 accepted sessions of corpus c3, 2,525 turns; from the fifth on, each run under the trigger learned from the runs before it, against the plan's trigger of 800 permille of 131,072 tokens. **None of these runs ever resets at the plan's trigger** (it takes 72,089 tokens in context; the most any run held is 52,424), so the table compares resetting with never resetting. Input cost in thousandths of the plan's, runs that came out dearer, and the worst run:
 
 | Report budget | cached = new | cached at a quarter | cached at a tenth |
 |---|---|---|---|
 | 100 permille (the default) | 766; 2 of 65; 1,026 | 870; 11; 1,090 | 970; 12; 1,174 |
 | 50 permille | 511; 0; 946 | 664; 2; 1,057 | 795; 3; 1,266 |
 | 16 permille | 287; 0; 709 | 414; 0; 939 | 602; 5; 1,349 |
+
+*What the learning adds (corrected 2026-12-25 after the outside read of PR-GOV-2).* The governor settles on nearly one trigger per setting, so a constant would have saved as much had someone known it: the best single trigger in hindsight is at most 1.1 points better than what was learned. That trigger moves with the report budget and the cache price, from 267 to 471 permille over the nine settings, and one step too low can cost 15 points more. So what is shown on paper is that past runs find the setting without a person tuning it, not that the governor suits its choice to each run.
 
 Separate code (`scripts/verify/governor_acting_rules.py`) gives the same nine lines. It also says: four past runs do nearly as well as 34 (at most 1.1 points behind). The trigger is within 4.1 points of each run's own best trigger in hindsight. The adapted rent-or-buy rule is level with it, from 1.8 points better to 1.4 worse. A turn-by-turn rule over the mean number of turns left is worse in eight cells of nine, by up to 8.8 points. The trigger was kept over rent-or-buy because it is one decision a run, receipted once; the numbers do not separate the two.
 

@@ -5,6 +5,7 @@ Provenance: written in this repository for packet GOV-ACT (ONE_MIND.md §8.4.57)
 
 Reads the past-runs file and check.txt of scripts/bench/governor_acting.sh.
 1. Prices the runs again with its own code and refuses unless every line of check.txt comes out the same.
+   Then says what the governor chose, and what one trigger for every run would have cost had it been known.
 2. Over 200 seeded splits: the cost of held-out runs under a trigger learned from n runs. Over the first 20 also
    under two rules that were not built, asked at every turn: "turn by turn" resets if that is cheaper over the mean
    number of turns past runs had left; "rent or buy" resets once what the old context has cost since the last reset
@@ -89,6 +90,8 @@ def main():
     if len(lines) != 9:
         sys.exit(f"governor_acting_rules: 9 scored lines expected, {len(lines)} found")
     print(f"runs={len(runs)} turns={sum(map(len, runs))}")
+    largest, needs = max(p + c for r in runs for p, c, _ in r), WINDOW * TRIGGER // 1000 - OUTPUT
+    print(f"the plan's trigger resets past {needs} tokens in context; the most any run held: {largest}")
     for line in lines:
         v = {k: int(n) for k, n in re.findall(r"(\w+)=(\d+)", line)}
         price, report = v["cached_price_permille"], WINDOW * v["budget_permille"] // 1000
@@ -104,6 +107,17 @@ def main():
         if mine != theirs:
             sys.exit(f"governor_acting_rules: {line}: this script finds {mine}")
         print(f"same as om-loop: budget={v['budget_permille']} price={price} {mine}")
+        options, scored = steps(v["budget_permille"]), range(MIN_RUNS, len(runs))
+        chosen = [options[pick(table[:i], len(triggers))] for i in scored]
+        fixed = [sum(table[i][j] for i in scored) * 1000 // kept for j in range(len(options))]
+        j = fixed.index(min(fixed))
+        below = f"one step lower {fixed[j + 1]}" if j + 1 < len(fixed) else "it is the least option"
+        chose = " ".join(f"{o}x{chosen.count(o)}" for o in options if o in chosen)
+        print(f"  chosen: {chose}; best one trigger for all, known afterwards: {options[j]} at {fixed[j]}, {below}")
+        final = options[pick(table, len(triggers))]
+        t = WINDOW * final // 1000
+        resets = sum(any(p + c + OUTPUT > t for p, c, _ in r[:-1]) for r in runs)
+        print(f"  learned from all runs: {final}; {resets} of {len(runs)} runs would reset at it")
         rnd = random.Random(7)
         by_n = {n: [] for n in (1, 2, 4, 8, 16, 34)}
         never, rent, late, best = [], [], [], []

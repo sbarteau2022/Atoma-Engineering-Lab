@@ -7,6 +7,7 @@ Command: scripts/bench/governor_acting.sh OUT   (1 min 35 s with the release bui
 past-runs.txt  one accepted session after another, in recorded order: per turn the prompt, the reply, and the tokens read before that
                the run used again at that turn or later. 69 taken; 27 left out because their acceptance record does not say they passed.
 check.txt      om-loop past-runs --check: each run from the fifth on, under the trigger the rule picks from the runs before it.
-               cost_permille_of_plans: its input cost against the plan's trigger of 800 permille, in thousandths.
+               cost_permille_of_plans: its input cost against the plan's trigger of 800 permille, in thousandths. No recorded run is long enough to reset at that
+               trigger (rules.txt, line 2), so every line compares resetting with never resetting.
 rules.txt      scripts/verify/governor_acting_rules.py: the same nine lines from separate code, then other rules over seeded splits.
 Tokens used again are a lower bound: a file read before and read again. What a run remembered without reading again is not in them.
