@@ -181,7 +181,8 @@ fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
 }
 
 /// The editor's MCP servers are not attached, and the note says why without
-/// offering a flag the edge refuses.
+/// offering a flag the edge refuses; the model is told it works in the
+/// person's project.
 #[test]
 fn editor_mcp_servers_are_named_as_not_attached() {
     let dir = TempDir::new("acp-mcp");
@@ -206,6 +207,15 @@ fn editor_mcp_servers_are_named_as_not_attached() {
     assert!(said.contains("listed 1 MCP server(s)"), "{said}");
     assert!(said.contains("does not attach them"), "{said}");
     assert!(!said.contains("give them to om-loop"), "{said}");
+    // The model is told the folder is the person's project, not scratch.
+    let system = &messages(&peer.request_body(1))[0]["content"];
+    assert!(
+        system
+            .as_str()
+            .unwrap()
+            .starts_with(om_harness_model::shell::PROJECT_SYSTEM_OPENING),
+        "{system}"
+    );
 }
 
 /// Two prompts in one session are two user turns of one run: the shell

@@ -2882,9 +2882,10 @@ fn plan_for(
         b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec()
     };
     if !args.no_builtin_tools && !args.unjailed_shell {
-        let opening = match args.work_plans {
-            true => work_tool::SYSTEM_OPENING,
-            false => shell::JAILED_SYSTEM_OPENING,
+        let opening = match (args.work_plans, args.work_dir.is_some()) {
+            (true, _) => work_tool::SYSTEM_OPENING,
+            (false, true) => shell::PROJECT_SYSTEM_OPENING,
+            (false, false) => shell::JAILED_SYSTEM_OPENING,
         };
         system = format!(
             "{opening} Use the tools by making tool calls. When you are done, call finish on its own."
