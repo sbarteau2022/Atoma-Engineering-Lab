@@ -171,10 +171,6 @@ jobs:
       - name: PR-AI-1 runner and reader tests
         run: python3 -I -B scripts/bench/ai1_tests/test_ai1.py
 
-      # The workflow of an engineering task (ONE_MIND.md 8.4.60): readers, workbook, contract, gates.
-      - name: Engineering workflow tests
-        run: python3 -I -B crates/om-ple/bench/tests/test_bench.py
-
       # §11 rows of a pull request arrive as files under adjustment-log/, never as
       # lines in ONE_MIND.md (two pull requests appending to one table always
       # conflicted). The rows are folded here, in the runner only, so every check
@@ -401,6 +397,10 @@ jobs:
       # A new check goes here, below the tests of the crates and every step with a condition of the
       # scope's: then the pull request that adds it runs this job for its own crates, and not
       # everything.
+
+      # The workflow of an engineering task (ONE_MIND.md 8.4.60): readers, workbook, contract, gates.
+      - name: Engineering workflow tests
+        run: python3 -I -B crates/om-ple/bench/tests/test_bench.py
 
       - name: Size of the runner and the disk left on it
         if: always()

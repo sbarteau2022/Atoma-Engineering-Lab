@@ -151,12 +151,17 @@ class Calc(Folder):
         self.refuse(self.q, self.q, says="already")
         self.refuse(self.q, line("__import__('os')"), says="not arithmetic")
         self.refuse(self.q, line("q/0"), says="division by zero")
+        # A broken power of a negative number is refused by name, not left to
+        # decimal's own error (night review 2026-12-25: the rule had no test).
+        n, h = ({"given": g, "value": v, "source": "x"} for g, v in (("n", "-8"), ("h", "0.5")))
+        self.refuse(n, h, {"line": "r", "formula": "n**h"}, says="broken power of a negative")
 
     def test_a_recheck_must_be_another_route_and_agree(self):
         base = [self.q, self.a, {"line": "P", "formula": "q*a", "unit": "lb"}]
         self.refuse(*base, {"recheck": "P", "formula": "q * a"}, says="same formula")
         self.refuse(*base, {"recheck": "P", "formula": "P*1"}, says="uses P")
         self.refuse(*base, {"recheck": "P", "formula": "2*q*a"}, says="is 100 and its recheck 200")
+        self.refuse(*base, {"recheck": "P", "formula": "a*q/2 + q*a/2", "within": "0.01"}, says="needs a `because`")
         b = self.book(*base)
         self.assertEqual(b.open(), {"P": "no second route"})
         b.add({"recheck": "P", "formula": "a*q/2 + q*a/2"})
