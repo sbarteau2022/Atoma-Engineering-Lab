@@ -13,6 +13,7 @@
 //! are `om-harness`'s, and nothing in it is changed for this.
 
 pub mod delegate;
+pub mod deliverables;
 pub mod egress;
 pub mod mcp;
 pub mod model;
