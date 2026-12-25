@@ -412,10 +412,11 @@ pub const VARIANTS: &[Entry] = &[
         ..MLX
     },
     // The head of a prefill chunk of several rows: the executor takes the
-    // last row only (`rt_mlx_model_executor.cpp:1957`, then
-    // `linear(last, ...)` at `:1958`), one row, so MLX's vector kernel
-    // (K-LIN-2, K-LIN-5 §2). R-030 (whole prompts of 13 to 1,024 rows) and
-    // R-034 (pieces of 13 to 64 rows) ran it at their pins.
+    // last row only (`build_step` in `rt_mlx_model_executor.cpp`: `last`
+    // is the final norm's last row, then `linear(last, ...)`), one row, so
+    // MLX's vector kernel (K-LIN-2, K-LIN-5 §2). R-030 (whole prompts of
+    // 13 to 1,024 rows) and R-034 (pieces of 13 to 64 rows) ran it at their
+    // pins.
     Entry {
         variant: KernelVariant::MlxQmv,
         operations: &[Operation::Head],
@@ -427,7 +428,8 @@ pub const VARIANTS: &[Entry] = &[
         form: Some(DequantForm::Factored),
         row_invariance: RowInvariance::Proven {
             evidence: "the head reads one row of the pass, the last \
-                       (rt_mlx_model_executor.cpp:1378, :1384)",
+                       (rt_mlx_model_executor.cpp, build_step: `last` is the \
+                       final norm's last row, then `linear(last, ...)`)",
         },
         ..MLX
     },
