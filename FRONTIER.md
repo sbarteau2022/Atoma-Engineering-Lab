@@ -7864,7 +7864,7 @@ read_by       cloud session, 2026-12-24; ACP cancellation page in full; A2A sect
 
 | Field | Value |
 |---|---|
-| Asked by | owner, 2026-12-24 11:27Z: research "failure as training, allowing ai to fail forward, giving the ai access to its own telemetry logs and previous attempt SITREPS as a learning and forward iteration ( reflect and adapt protocol)", and not AI in general. The design is ONE_MIND.md §8.4.54; the card is `evidence/review/lessons-r22.txt`. |
+| Asked by | owner, 2026-12-24 11:27Z: research "failure as training, allowing ai to fail forward, giving the ai access to its own telemetry logs and previous attempt SITREPS as a learning and forward iteration ( reflect and adapt protocol)", and not AI in general. The design is ONE_MIND.md §8.4.68; the card is `evidence/review/lessons-r22.txt`. |
 | Searches | Firecrawl research index, 2026-12-24, nine queries of 15 to 20 results: verbal reflection on failed attempts; coding-agent memory from failed trajectories; agents reading their own traces and telemetry; negative results on reflection and memory; structured summary against raw trajectory for the next attempt; training on failed trajectories; failure attribution; handoff after a context reset; an agent querying its own history in a run. 139 distinct papers; titles and abstracts returned by the index, those near the question read. |
 | How read | 100 to 115: passages read verbatim through the index, chosen by question, not whole papers. 116 to 126: abstract only, marked so. |
 | Not read | C-HAR.3.4. |
@@ -8167,7 +8167,7 @@ Same Error, Different Recovery (arXiv:2611.11581), VRL-Bench (2609.12404), ICT (
 
 ### C-HAR.4 What a worker may see of its budget, and what "done" rests on (2026-12-24)
 
-For §8.4.54's shadow budget. Read through the research index; "passages" means the parts that bear on the question, not the whole paper. None reproduced here.
+For §8.4.68's shadow budget. Read through the research index; "passages" means the parts that bear on the question, not the whole paper. None reproduced here.
 
 | Id | Source | What it reports | Read |
 |---|---|---|---|
@@ -8197,7 +8197,7 @@ All six read as abstracts only.
 | LIT-C-HAR-139 | Ask Which, Not How Good: Sizing Benchmarks Scored by an LLM, arXiv:2609.27787 | A judge asked which of two is better, in both orders, is far steadier than one giving marks; the first shown wins 8.6 points more often. |
 | LIT-C-HAR-140 | Bias in the Loop: Auditing LLM-as-a-Judge for Software Engineering, arXiv:2604.16790 | Judges of code change their verdict with the prompt while the code stays the same. |
 
-**What §8.4.54 takes.** Separate readings (135, 136), need by undoing and not by size (136), the next task as the lasting test because static metrics miss it (137), which-of-two in both orders for the one judged reading, and that reading kept out of every verdict until checked against a person (139, 140).
+**What §8.4.68 takes.** Separate readings (135, 136), need by undoing and not by size (136), the next task as the lasting test because static metrics miss it (137), which-of-two in both orders for the one judged reading, and that reading kept out of every verdict until checked against a person (139, 140).
 
 ### C-HAR.5 When to reset a context, and what it costs (2026-12-25)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Provenance: written in this repository for packet LESSON-1 (ONE_MIND.md section 8.4.54), 2026-12-24.
+# Provenance: written in this repository for packet LESSON-1 (ONE_MIND.md section 8.4.68), 2026-12-24.
 # From an `om-loop arms results v1` file: how often another run of a task passes, given that one run of it failed
 # (every ordered pair of two different runs of the same task whose first failed, all arms pooled), and the share of
 # the tokens that went into runs that did not pass. The pairs are not independent and the arms' policies differ.

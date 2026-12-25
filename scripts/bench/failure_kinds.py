@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Provenance: written in this repository for packet LESSON-1 (ONE_MIND.md section 8.4.54), 2026-12-24.
+# Provenance: written in this repository for packet LESSON-1 (ONE_MIND.md section 8.4.68), 2026-12-24.
 # Counts, over the recorded sessions of corpus c3, two kinds of failure by the name the tool itself prints
 # (clippy::too_many_arguments, clippy::type_complexity): in which sessions the tool reported the kind, and in
 # which the final diff adds more `allow` attributes for it than it removes (the check was silenced, not answered).
