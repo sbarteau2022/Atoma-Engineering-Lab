@@ -30,7 +30,7 @@
 //! ([`crate::turns_file`]), no JSON:
 //!
 //! ```text
-//! template = "om-loop dispatch template v" ("1" | "2") LF setting* task+
+//! template = "om-loop dispatch template v" 2 LF setting* task+
 //! setting  = "wall-seconds " n LF        once: each child's wall, in seconds (1 ..= 86400)
 //!          | "arg " text LF               one argument of every child's command line, in order
 //! task     = "task " name " " len LF bytes LF

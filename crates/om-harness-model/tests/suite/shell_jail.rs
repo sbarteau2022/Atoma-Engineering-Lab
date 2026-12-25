@@ -380,6 +380,37 @@ fn the_jail_flags_are_refused_where_they_cannot_hold() {
     }
 }
 
+/// `--shell-gpu` from the command line to the jail: a machine without a GPU
+/// refuses the run before anything of it is written, and on one with a GPU
+/// the record names what was granted (or root is refused there by name).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_gpu_option_reaches_the_jail_or_the_run_is_refused() {
+    let dir = TempDir::new("jail-gpu");
+    let peer = Peer::start(&["finish-call"]);
+    let out = dir.path().join("run");
+    let flags = [
+        "--context-window",
+        "8192",
+        "--tokens-unlimited",
+        "--shell-gpu",
+    ];
+    let result = record(&peer, &out, &task_file(&dir), &flags);
+    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+    if result.status.success() {
+        let run = std::fs::read_to_string(out.join("run.txt")).unwrap();
+        assert!(run.contains(" gpu=/dev/nvidiactl,"), "{run}");
+        return;
+    }
+    let why = match Path::new("/dev/nvidiactl").exists() {
+        true => "is not mounted read-only",
+        false => "/dev/nvidiactl is not there",
+    };
+    assert!(stderr.contains("the GPU was asked for"), "{stderr}");
+    assert!(stderr.contains(why), "{stderr}");
+    assert!(!out.join("plan.bin").exists());
+}
+
 /// The recorder as `record` runs it, in an environment with `set` and with
 /// none of the variables that name a proxy unless `set` holds one, so the
 /// machine the test runs on does not decide what it shows.

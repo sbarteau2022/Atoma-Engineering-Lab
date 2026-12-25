@@ -413,6 +413,14 @@ mod tests {
             let with = JailChoice { network, gpu: true };
             assert!(with.shown().contains("devices=named,nvidia (--shell-gpu)"));
             assert_eq!(with.note(), format!("{note}{GPU_NOTE}"));
+            // The option reaches the jail: its files where this machine has a
+            // GPU, and a refusal that names the GPU where it has none.
+            let jail = |choice: JailChoice| choice.jail(Vec::new(), Vec::new());
+            assert!(jail(plain).unwrap().gpu().is_empty());
+            match jail(with) {
+                Ok(jail) => assert!(!jail.gpu().is_empty()),
+                Err(why) => assert!(why.contains("the GPU was asked for"), "{why}"),
+            }
         }
     }
 }
