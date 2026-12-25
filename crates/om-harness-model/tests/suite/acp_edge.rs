@@ -1061,3 +1061,112 @@ fn hooks_path_is_read_as_git_reads_it() {
         );
     }
 }
+
+// ---- Last look (same file, "Last look").
+
+/// Without a jail, `run.txt` never says a jail lets or keeps anything.
+#[test]
+fn the_record_without_a_jail_claims_no_jail() {
+    let dir = TempDir::new("acp-t1");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&["text\tone"]);
+    let mut editor = Editor::start(&peer, &sessions, &["--unjailed-shell"]);
+    editor
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
+    editor.until(0, None);
+    editor.send(json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd": project, "mcpServers": []}}));
+    let (new, _) = editor.until(1, None);
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut editor, 6, &session, "One.");
+    editor.until(6, None);
+    editor.close();
+    let run = std::fs::read_to_string(sessions.join(&session).join("run-1/run.txt")).unwrap();
+    let work: Vec<&str> = run.lines().filter(|l| l.starts_with("work-")).collect();
+    assert_eq!(work.len(), 2, "{run}");
+    for l in work {
+        assert!(
+            !l.contains("kept") && !l.contains("jail lets") && !l.contains("jail cannot"),
+            "{l}"
+        );
+    }
+    assert!(run.contains("work-control-files: none"), "{run}");
+}
+
+/// A commit inside a submodule, its name flat or with a slash, changes no
+/// control file; a hook of either is seen.
+#[test]
+fn a_commit_in_a_submodule_is_not_a_control_change() {
+    let dir = TempDir::new("acp-t2");
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let git = |at: &Path, args: &[&str]| {
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(at)
+            .args([
+                "-c",
+                "protocol.file.allow=always",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "{args:?} {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    for name in ["lib", "project"] {
+        std::fs::create_dir_all(base.join(name)).unwrap();
+        git(&base.join(name), &["init", "-q"]);
+        git(
+            &base.join(name),
+            &["commit", "-q", "--allow-empty", "-m", "a"],
+        );
+    }
+    let project = base.join("project");
+    for at in ["flat", "libs/deep"] {
+        git(
+            &project,
+            &[
+                "submodule",
+                "--quiet",
+                "add",
+                base.join("lib").to_str().unwrap(),
+                at,
+            ],
+        );
+    }
+    for at in ["flat", "libs/deep"] {
+        let before = om_harness_model::acp::control_files(&project);
+        std::fs::write(project.join(at).join("f"), at).unwrap();
+        git(&project.join(at), &["add", "f"]);
+        git(&project.join(at), &["commit", "-q", "-m", "b"]);
+        let after = om_harness_model::acp::control_files(&project);
+        let changed: Vec<_> = after
+            .iter()
+            .filter(|(k, v)| before.get(*k) != Some(v))
+            .map(|(k, _)| k)
+            .collect();
+        assert!(changed.is_empty(), "{at}: {changed:?}");
+        std::fs::write(
+            project
+                .join(".git/modules")
+                .join(at)
+                .join("hooks/pre-commit"),
+            "x",
+        )
+        .unwrap();
+        assert!(
+            om_harness_model::acp::control_files(&project)
+                .keys()
+                .any(|k| k.ends_with(&format!("{at}/hooks/pre-commit"))),
+            "{at}"
+        );
+    }
+}

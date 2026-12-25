@@ -3159,11 +3159,16 @@ fn executor_lines(args: &Args) -> String {
 fn grant_lines(args: &Args) -> String {
     let mut out = String::new();
     if let Some(dir) = &args.work_dir {
+        let jailed = !args.unjailed_shell && !args.no_executor && !args.no_builtin_tools;
+        let writes = match jailed {
+            true => "the folder the run's commands work in and the jail lets them write",
+            false => "the folder the run's commands work in; there is no jail (--unjailed-shell)",
+        };
         out.push_str(&format!(
-            "work-dir: {:?} (--work-dir: the folder the run's commands work in and the jail lets them write)\n",
+            "work-dir: {:?} (--work-dir: {writes})\n",
             dir.display().to_string()
         ));
-        out.push_str(&shell::work_control_line());
+        out.push_str(&shell::work_control_line(jailed));
     }
     if !args.shell_env.is_empty() {
         let names: Vec<_> = args

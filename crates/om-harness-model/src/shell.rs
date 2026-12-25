@@ -191,9 +191,15 @@ pub fn control_line(write: &[PathBuf]) -> String {
 /// The line for `run.txt` of a run with `--work-dir` (packet ACP-1):
 /// whether the jail keeps the control files of that folder ([`CONTROL_NAMES`])
 /// from the run's commands. Where it cannot, `om-loop acp` names a change to
-/// them after each prompt.
-pub fn work_control_line() -> String {
+/// them after each prompt. `jailed` is false when the commands have no jail
+/// (`--unjailed-shell`): then nothing is kept, whatever the system can do.
+pub fn work_control_line(jailed: bool) -> String {
     let names = CONTROL_NAMES.join(", ");
+    if !jailed {
+        return format!(
+            "work-control-files: none (no jail: the commands can change {names} in --work-dir like any file)\n"
+        );
+    }
     match KEEPS_CONTROL_FILES {
         true => format!(
             "work-control-files: kept (in --work-dir a command reads {names} and changes none)\n"

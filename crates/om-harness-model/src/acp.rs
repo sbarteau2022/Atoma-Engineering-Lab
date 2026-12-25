@@ -1866,11 +1866,34 @@ fn take_git_dir(root: &Path, git: &Path, depth: usize, found: &mut BTreeMap<Stri
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
             // A submodule's name may hold slashes: its git directory is
             // where `config` stands, one or more levels down.
-            if path.join("config").exists() {
-                take_git_dir(root, &path, depth - 1, found);
-            } else {
-                take_tree(root, &path, 3, found);
-            }
+            take_module(root, &path, depth - 1, 3, found);
+        }
+    }
+}
+
+/// A submodule's git directory under `modules/`, found where its `config`
+/// stands: a name with slashes puts it `levels` folders further down.
+fn take_module(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    levels: usize,
+    found: &mut BTreeMap<String, Digest32>,
+) {
+    if dir.join("config").is_file() {
+        take_git_dir(root, dir, depth, found);
+        return;
+    }
+    if levels == 0 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            take_module(root, &path, depth, levels - 1, found);
         }
     }
 }
