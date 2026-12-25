@@ -908,8 +908,10 @@ fn a_draft_stands_for_no_decode_step_before_the_pass_it_replaces() {
     // From 1024 tokens the steps end in the octave from 1025, which this set
     // serves; it has no decode variant for a step that ends at 1024 or before.
     let mut entries = stand_in(32);
-    let from = |min| ContextSpan { min, max: u32::MAX };
-    entries[DECODE].context = from(1025);
+    entries[DECODE].context = ContextSpan {
+        min: 1025,
+        max: u32::MAX,
+    };
     let (offered, withheld) = offered_drafts(&entries, &needs, &alone(1024), 1..=16);
     assert_eq!(offered, (0..=16).collect::<Vec<u8>>(), "{withheld:?}");
     // An empty context takes the largest draft too.
