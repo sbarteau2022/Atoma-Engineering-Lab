@@ -336,7 +336,20 @@ fn an_agent_stopped_before_its_first_new_entry_is_verified() {
             "{with}: {e}"
         );
     }
-    ok(&forged(&one, &was));
+    // The same of one that had gone on for a while: of every place in its
+    // chain only the true one passes.
+    let tap = "spool/packet-b/tap";
+    std::fs::remove_dir_all(one.join(tap)).unwrap();
+    copy_dir(&whole.join(tap), &one.join(tap));
+    let log = run_log(&whole, "packet-b");
+    assert!(log.entries().len() > n + 5);
+    let (start, _) = b.split_once(" entry=").unwrap();
+    let passes = |k: &usize| {
+        let line = format!("{start} entry={k} after={}", log.entries()[k - 1].digest());
+        code(&forged(&one, &was.replace(b, &line))) == 0
+    };
+    let passed: Vec<usize> = (1..=log.entries().len()).filter(passes).collect();
+    assert_eq!(passed, [n]);
 }
 
 /// Writes `from.txt` of the dispatch in `out`, with a record forged to name

@@ -18,7 +18,7 @@ use crate::step_command::{From, Past};
 use crate::tree::Tree;
 use om_coord::spool::lay;
 use om_coord::{line, reads_past, Place};
-use om_harness::{DeliverableStore, Origin, FILE_FROM};
+use om_harness::{DeliverableStore, LoopReceipt, Origin, FILE_FROM};
 use om_ir::OmError;
 
 const SCHEME: &str = "om-loop dispatch from v1";
@@ -343,13 +343,9 @@ fn laid(said: &str, turn: &str, tap: &LoopLog) -> Option<Place> {
         .ok()?;
     let before = tap.entries().get(..n)?;
     let after = before.last()?.digest();
-    let next = tap.entries().get(n).map(|e| &e.body().kind);
-    let of_turn = match next {
-        None => true,
-        Some(EntryKind::Input { turn: t, .. }) => t.to_string() == turn,
-        Some(_) => false,
-    };
-    (of_turn && said.ends_with(&format!(" entry={n} after={after}")))
+    let of_turn = |e: &LoopReceipt| matches!(&e.body().kind, EntryKind::Input { turn: t, .. } if t.to_string() == turn);
+    let begins = !before.iter().any(of_turn) && tap.entries().get(n).is_none_or(of_turn);
+    (begins && said.ends_with(&format!(" entry={n} after={after}")))
         .then(|| Place::before(0, before))
 }
 
