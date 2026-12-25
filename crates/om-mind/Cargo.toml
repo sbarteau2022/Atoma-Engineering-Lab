@@ -13,13 +13,14 @@ workspace = true
 # Off by default, as om-memory keeps Qdrant Edge behind `edge` (R22 card,
 # ruling R-2): the default workspace build and gate stay at their weight. With
 # it off `Mind::open` refuses and names it.
-surreal = ["dep:surrealdb", "dep:tokio", "surrealdb/kv-surrealkv"]
+surreal = ["dep:om-private", "dep:surrealdb", "dep:tokio", "surrealdb/kv-surrealkv"]
 # A home on a SurrealDB server over WebSocket (the canonical home of §3.5.1).
 # Without it a home must be another embedded store (`surrealkv://`).
 surreal-ws = ["surreal", "surrealdb/protocol-ws", "surrealdb/rustls"]
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-private = { path = "../om-private", optional = true }
 sha2 = "0.10.9"
 surrealdb = { version = "=4.1.2", default-features = false, optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
