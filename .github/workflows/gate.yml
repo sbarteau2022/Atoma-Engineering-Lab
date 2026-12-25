@@ -17,6 +17,12 @@ name: gate
 # have issues with the implementations integrating". A newer push to a pull
 # request stops the run it replaces; other runs are never stopped.
 #
+# A pull request's run repeats of a suite only what a feature may reach
+# (2026-12-25, ONE_MIND §3.3.1 Result 13): the gate job runs the suite, and a job
+# that builds the crate with a feature runs the tests again that are not known to
+# stay clear of the feature's code. The full runs repeat every suite in every job
+# (`WHOLE` in those steps).
+#
 # What a run costs (2026-12-24, ONE_MIND §3.3.1 Result 11). Which jobs run is
 # decided in one place, JOBS in scripts/ci/scope.py; a job's `if` looks its own
 # name up there. An edit of this file runs the jobs whose text it changes, and
@@ -56,6 +62,7 @@ jobs:
       native_suites: ${{ steps.scope.outputs.native_suites }}
       mlx_packages: ${{ steps.scope.outputs.mlx_packages }}
       mlx_features: ${{ steps.scope.outputs.mlx_features }}
+      parity: ${{ steps.scope.outputs.parity }}
       spec_s1_mutants: ${{ steps.scope.outputs.spec_s1_mutants }}
       jobs: ${{ steps.scope.outputs.jobs }}
       whole: ${{ steps.scope.outputs.whole }}
@@ -282,6 +289,9 @@ jobs:
           PACKAGES: ${{ needs.scope.outputs.packages }}
           # Stable rustdoc passes a compile_fail example on any error; this one checks the code it names.
           RUSTDOC: ${{ github.workspace }}/scripts/ci/rustdoc-codes
+          # Twice the runner's two processors: these tests wait for servers and child processes more than they compute.
+          # Set here and not on the job, where it would be part of the cache's key.
+          RUST_TEST_THREADS: "4"
         run: cargo test $PACKAGES
 
       # Packet HARDEN-1 (ONE_MIND.md 8.4.48), review gap G3. The step above runs as an ordinary user, where a case
@@ -465,13 +475,14 @@ jobs:
       # §3.3.1, Result 10). Debug assertions, overflow checks and the file and line of a panic
       # stay; a backtrace has names and no lines.
       CARGO_PROFILE_DEV_DEBUG: "0"
-      # om-harness-model always, om-memory when it is in scope, and always in one command: Cargo
-      # resolves features for the packages a command names, and om-memory alone resolves
-      # serde_json and four others differently, so in a command of its own it built Qdrant Edge
-      # a second time. om-harness-model alone resolves to the same set as the two together.
+      # om-harness-model always, om-memory when it is in scope or this job's text changed, and
+      # always in one command: Cargo resolves features for the packages a command names, and
+      # om-memory alone resolves serde_json and four others differently, so in a command of its own
+      # it built Qdrant Edge a second time. om-harness-model alone resolves to the same set as the
+      # two together.
       EDGE: >-
         -p om-harness-model --features om-harness-model/edge
-        ${{ contains(fromJSON(needs.scope.outputs.crates), 'om-memory') && '-p om-memory --features om-memory/edge' || '' }}
+        ${{ (contains(fromJSON(needs.scope.outputs.crates), 'om-memory') || contains(fromJSON(needs.scope.outputs.whole), 'memory')) && '-p om-memory --features om-memory/edge' || '' }}
     steps:
       # SHA-256 repository: see the first step of the job above.
       - name: Check out
@@ -497,16 +508,29 @@ jobs:
       - name: Clippy with the edge feature, warnings denied
         run: cargo clippy $EDGE --all-targets -- -D warnings
 
+      # The gate job runs om-harness-model's suite. What reaches the store is a run given `--memory`, so the files that
+      # give it are the ones run here: 3 of the suite's 271 tests reach it (Result 13, by making the store's open panic).
       - name: Test with the edge feature
-        run: cargo test $EDGE
+        env:
+          WHOLE: ${{ needs.scope.outputs.full == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'memory') }}
+        run: |
+          tests="$(grep -l '"--memory"' crates/om-harness-model/tests/suite/*.rs | sed 's|.*/\(.*\)\.rs|\1::|')"
+          test -n "$tests"
+          if [ "$WHOLE" = true ]; then cargo test $EDGE; exit; fi
+          cargo test $EDGE --test suite -- $tests
+          if [[ "$EDGE" = *"-p om-memory "* ]]; then
+            cargo test $EDGE --lib $(ls crates/om-memory/tests/*.rs | sed 's|.*/\(.*\)\.rs|--test \1|')
+          fi
 
       - name: Size of the runner and the disk left on it
         if: always()
         run: nproc && free -m && df -h / && du -sm target
 
   # Packet SYS (ONE_MIND.md §8.4.50, gate G-SYS-0, task SYS-6): the system gate. Every night, by
-  # hand, and on any change to a crate the gate enters through (the server, the harness, the seal)
-  # or to the scheduler and driver beneath them. scripts/ci/system_gate.sh prints a report leg by
+  # hand, and on a change to the server or to the scheduler and driver beneath it. A change to the
+  # harness or the seal alone does not bring it: its first leg is a test of the server, which is
+  # built from neither, and the gate job runs the others with om-harness-model's suite (JOBS in
+  # scripts/ci/scope.py). scripts/ci/system_gate.sh prints a report leg by
   # leg; the archived PR-HAR-1-API passes take hours on the CPU oracle and run only by hand
   # (`system_gate.sh --archived`).
   system:
@@ -707,15 +731,31 @@ jobs:
 
       - name: Test om-code with the c-family feature
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-code') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')
-        run: cargo test -p om-code --features c-family
+        env:
+          WHOLE: ${{ needs.scope.outputs.full == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family') }}
+        # h_parse, the suite's slowest file, reads the repository's Rust files with the Rust parser alone.
+        run: |
+          if [ "$WHOLE" = true ]; then skip=; else skip="-- --skip h_parse::"; fi
+          cargo test -p om-code --features c-family $skip
 
       # Packet CODE-4: `om-loop` passes the feature through to om-code, and
       # with it reads C-family files into the graph a run asks.
       - name: Clippy om-harness-model with the c-family feature, warnings denied
         run: cargo clippy -p om-harness-model --features c-family --all-targets -- -D warnings
 
+      # What reaches the C-family parser is `om-loop code`, or a run over a code graph, which states the digest that
+      # `om-loop code digest` printed; so the files that ask for either are the ones run here: 6 of the suite's 270 tests
+      # reach the parser (Result 13, by making it panic). The gate job runs the suite whenever this step runs shortened.
+      # om-code can be in scope alone, when a file changed that only its tests read, and then neither has a reason to.
       - name: Test om-harness-model with the c-family feature
-        run: cargo test -p om-harness-model --features c-family
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')
+        env:
+          WHOLE: ${{ needs.scope.outputs.full == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family') }}
+        run: |
+          tests="$(grep -lE '"(digest|seams)"' crates/om-harness-model/tests/suite/*.rs | sed 's|.*/\(.*\)\.rs|\1::|')"
+          test -n "$tests"
+          if [ "$WHOLE" = true ]; then cargo test -p om-harness-model --features c-family
+          else cargo test -p om-harness-model --features c-family --test suite -- $tests; fi
 
   # Packet PORT-0 (ONE_MIND.md §8.4.24): the MLX executor built on Linux over
   # MLX's CPU backend, from the mlx-cpu wheel of the version the PROVEN rows
@@ -767,9 +807,28 @@ jobs:
         env:
           PACKAGES: ${{ needs.scope.outputs.mlx_packages }}
           FEATURES: ${{ needs.scope.outputs.mlx_features }}
-        run: cargo test $PACKAGES --features "$FEATURES"
+          WHOLE: ${{ needs.scope.outputs.full == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'mlx-cpu') }}
+          RUST_TEST_THREADS: "4"
+          # The gate job runs these programs of om-server's, and the doc tests. The programs start no engine: what they
+          # reach of MLX is the device's description at the server's start, as transport, contract and binary do (Result 13).
+          NO_ENGINE: auth limits limits_attack relay streaming text_routes tls
+        run: |
+          for t in $NO_ENGINE; do test -f "crates/om-server/tests/$t.rs" || { echo "om-server has no test program $t: take it out of NO_ENGINE"; exit 1; }; done
+          if [ "$WHOLE" = true ]; then cargo test $PACKAGES --features "$FEATURES"; exit; fi
+          tests=
+          for p in $PACKAGES; do
+            if [ "$p" = -p ]; then continue; fi
+            for f in "crates/$p"/tests/*.rs; do
+              t="$(basename "$f" .rs)"
+              if [ "$p" = om-server ] && [[ " $NO_ENGINE " = *" $t "* ]]; then continue; fi
+              tests+=" --test $t"
+            done
+          done
+          cargo test $PACKAGES --features "$FEATURES" --lib --bins $tests
 
+      # A workspace of its own, over om-engine-sys and the crates under it.
       - name: Build the PR-MLX-3 parity runner on the CPU backend
+        if: needs.scope.outputs.parity == 'true'
         run: cargo build --release --locked --manifest-path sandbox/mlx-executor/parity/Cargo.toml
 
   # The Metal kernels, compiled (2026-12-23). Linux captures the exact text the runtime hands to Metal; a Mac compiles
