@@ -189,6 +189,15 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
   neither it nor a crate it is made from had changed. 26 of the 37 runs of the system gate followed a gate job that had run
   every leg.
 
+  A rule tried and left out: after a new push, not running a job (or a crate's tests) again whose inputs an earlier green run had
+  already tested. Inputs: the crate, everything it reaches in the workspace, and the files scope.py knows it reads. Jobs that
+  were still running or were stopped are counted here with the minutes they had used, so the sum is larger than above.
+
+     159   7.6%  main, after a merge (Result 11 and its fix in Result 12 took these away)
+     114   5.4%  pull requests, 21:09Z: main merged into ten open branches at once
+      76   3.6%  other pushes to a pull request
+     349 of 2096
+
 6. Mutants of the new checks
 
   Each was put in alone and scripts/ci/tests/test_scope.py run. All ten made it fail.
@@ -530,3 +539,70 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
                     pairs.append((T[k][1],T[i][1]))
         pairs=list(dict.fromkeys(pairs)); print(len(order),'runs',len(pairs),'pairs')
         with mp.Pool(2) as p: list(p.imap_unordered(one,pairs,chunksize=1))
+
+  save.py, the rule tried and left out. rows.json holds each crate's test time from the logs of Result 12.
+    import json,math,os,collections as C,sys
+    from datetime import datetime as D
+    sys.path.insert(0,'<repository>/scripts/ci'); sys.dont_write_bytecode=True
+    import scope as S
+    d=json.load(open('all.json')); T=json.load(open('trees.json')); R=d['runs']; P=lambda s:D.fromisoformat(s.replace('Z','+00:00'))
+    L=lambda a,b:(lambda f:json.load(open(f)) if os.path.exists(f) else None)(f'cache/{a[:12]}-{b[:12]}.json')
+    NAMES={'fmt / clippy / test / freeze':'gate','om-code with the c-family feature':'code-c-family','om-memory with the edge feature':'memory','system gate':'system','MLX executor on the CPU backend (PORT-0)':'mlx-cpu','native engine suites (portable)':'native','native engine suites (MLX CPU)':'native2','om-mind with the surreal feature':'mind',"Metal kernels compile (Apple's compiler)":'metal-compile','Metal kernel text (captured on Linux)':'metal-text'}
+    bins=json.load(open('<work>/rows.json'))[0]['bins']; W=C.Counter()
+    for k,v in bins.items(): W[k.split()[0]]+=sum(v)
+    def closure(s):
+        out=set(s['crates'])|set(s['touched']);
+        while True:
+            new={c for c,ds in s['deps'].items() if set(ds)&out}-out
+            if not new: return out
+            out|=new
+    def moved(a,b):
+        """what an earlier run's result no longer covers"""
+        s=L(a,b)
+        if s is None: return None
+        if s['full']: return set(s['crates']),set(S.JOBS)
+        c=closure(s); f={'crates':c,'touched':c,'native':s['native'],'native_suites':s['native_suites']}
+        return c,{j for j,r in S.JOBS.items() if j!='gate' and r(f)}|set(s['jobs'])-{'gate'}|set(s['whole'])|({'gatesteps'} if 'gate' in s['whole'] or len(s['packages'])>len(s['crates']) else set())
+    paid=saved=0; by=C.Counter(); rows=[]; bad=0
+    order=list(T)
+    for n,i in enumerate(order):
+        base,h=T[i]; s=L(base,h);
+        act={}
+        for j in d['jobs'][i]:
+            if j['conclusion']=='skipped' or not j['started_at'] or not j.get('steps'): continue
+            sec=(P(j['completed_at'] or '2026-12-25T03:05:00Z')-P(j['started_at'])).total_seconds()
+            if sec>0: act[NAMES.get(j['name'],j['name'])]=(sec,math.ceil(sec/60),j)
+        want=set(s['jobs']); got=set(act)-{'scope','native2'}
+        ok = got<=want
+        if not ok: bad+=1
+        prior=[k for k in order[:n] if L(T[k][1],h) and T[k][1]!=h or (T[k][1]==h)]
+        skipj,skipc={},set()
+        for k in reversed(prior):
+            if P(R[k]['updated_at'])>P(R[i]['created_at']) and not R[k]['conclusion']=='cancelled': pass
+            m=moved(T[k][1],h) if T[k][1]!=h else (set(),set())
+            if m is None: continue
+            for j in d['jobs'][k]:
+                name=NAMES.get(j['name']);
+                if j['conclusion']!='success' or not j['completed_at'] or P(j['completed_at'])>P(R[i]['created_at']): continue
+                if name=='gate':
+                    if 'gatesteps' not in m[1]: skipc|=set(L(*T[k])['packages'])-m[0]
+                elif name=='native2':
+                    if 'native' not in m[1]: skipj['native2']=k
+                elif name and name not in m[1]: skipj[name]=k
+        p=sum(a[1] for a in act.values()); sv=0; det=[]
+        for j,(sec,b,_) in act.items():
+            if j in skipj: sv+=b; by[j]+=b; det.append(j)
+            elif j=='gate':
+                t=next(((P(x['completed_at'])-P(x['started_at'])).total_seconds() for x in _['steps'] if x['name']=='Tests of the crates in scope' and x['completed_at'] and x['started_at'] and x['conclusion']!='skipped'),0)
+                pk=set(s['packages']); f=sum(W[c] for c in pk&skipc)/max(1e-9,sum(W[c] for c in pk))
+                q=b-math.ceil((sec-t*f)/60); sv+=q; by['gate tests']+=q
+                if q: det.append(f'gate -{q}')
+        paid+=p; saved+=sv; rows.append((R[i]['created_at'][5:16],i,R[i]['event'],R[i]['head_branch'],R[i]['conclusion'],p,sv,'' if ok else f'?{got-want}',' '.join(det)))
+    for r in rows:
+        if r[5]>3: print(*r)
+    print('paid',paid,'saved',saved,dict(by),'jobs not predicted in',bad)
+    kinds=C.Counter()
+    for t,i,ev,br,_,_,sv,*_ in rows:
+        kinds['main, after a merge (Result 11 and its fix in Result 12 took these away)' if ev=='push' else
+              'pull requests, 21:09Z: main merged into ten open branches at once' if t.startswith('12-24T21:09') else 'other pushes to a pull request']+=sv
+    for k,v in kinds.items(): print(f'{v:4}  {v/paid:5.1%}  {k}')
