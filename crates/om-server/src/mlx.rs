@@ -885,7 +885,8 @@ pub struct Attached {
     pub proof: &'static Proven,
     /// The checkpoint's row on the device this build runs on.
     pub device_proof: DeviceProof,
-    /// Bytes of the tensors in the weight files.
+    /// Bytes of the tensors the executor reads
+    /// ([`om_discover::Checkpoint::read_bytes`]).
     pub weights_bytes: u64,
     /// The kernels bound for every served band ([`served_kernels`]).
     pub kernels: ServedKernels,
@@ -985,7 +986,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         },
         adapter: AdapterDigest::NONE,
     })?;
-    let weights_bytes = checkpoint.tensor_bytes();
+    let weights_bytes = checkpoint.read_bytes(&facts.ignored_prefixes.value);
     Ok(Attached {
         identity,
         spec: EngineSpec {

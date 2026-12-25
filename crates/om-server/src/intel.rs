@@ -542,7 +542,8 @@ fn model_report_on(
     }
 
     let _ = writeln!(out, "\nweights descriptor, for the engine's loader");
-    match om_discover::discover_weights(&request.dir) {
+    let weights = om_discover::discover_weights(&request.dir);
+    match &weights {
         Err(_) if checkpoint.shards.is_empty() => {
             let _ = writeln!(out, "  none: there is no weight file to describe");
         }
@@ -579,6 +580,18 @@ fn model_report_on(
         );
         return Ok(out);
     };
+    // Serving holds the tensors the executor reads, which are all but the
+    // towers it is told to leave unread; verifying against the oracle loads
+    // none. A directory with no weight file states no size to hold.
+    let read = match purpose {
+        Purpose::Verify => None,
+        Purpose::Serve if checkpoint.shards.is_empty() => None,
+        Purpose::Serve => Some(
+            weights
+                .and_then(|w| om_discover::discover_towers(&request.dir, &w.prefix))
+                .map(|towers| checkpoint.read_bytes(&towers.prefixes)),
+        ),
+    };
     // The serving plan is the server's own (below); this statement is what
     // the oracle's plan reads and what both report as stated.
     let operator = Operator {
@@ -586,12 +599,7 @@ fn model_report_on(
         context_tokens,
         device_budget_bytes: request.device_budget_bytes,
         working_reserve_bytes: request.working_reserve_bytes,
-        // Serving holds the checkpoint; verifying against the oracle loads
-        // none. A directory with no weight file states no size to hold.
-        weights_bytes: match purpose {
-            Purpose::Serve if !checkpoint.shards.is_empty() => Some(checkpoint.tensor_bytes()),
-            Purpose::Serve | Purpose::Verify => None,
-        },
+        weights_bytes: read.as_ref().and_then(|r| r.as_ref().ok().copied()),
         max_running: request.max_running,
         checkpoint_stride: request.checkpoint_stride,
         // The oracle keeps no state outside the pool.
@@ -608,8 +616,9 @@ fn model_report_on(
         context_tokens,
         stated(operator.device_budget_bytes),
         stated(operator.working_reserve_bytes),
-        match (operator.weights_bytes, purpose) {
-            (Some(b), _) => format!("{b} (tensor bytes in the weight files)"),
+        match (&read, purpose) {
+            (Some(Ok(b)), _) => format!("{b} (tensor bytes the executor reads)"),
+            (Some(Err(e)), _) => format!("not known ({e})"),
             (None, Purpose::Verify) => "none (verifying loads no weights)".to_string(),
             (None, Purpose::Serve) => "not known (no weight file in the directory)".to_string(),
         },
@@ -638,7 +647,8 @@ fn model_report_on(
                     None => checkpoint.weights_digest()?,
                 };
                 let (proof, _, mlx_facts) = mlx::checkpoint_facts(&request.dir, &digest)?;
-                Ok((proof, mlx_facts, checkpoint.tensor_bytes()))
+                let read = checkpoint.read_bytes(&mlx_facts.ignored_prefixes.value);
+                Ok((proof, mlx_facts, read))
             };
             write_served(&mut out, &machine, arch, &facts, attach, &cfg);
         }
@@ -1721,6 +1731,46 @@ mod tests {
         let value = line.trim_start().trim_start_matches("weights_digest=");
         assert_eq!(value.split(' ').next().unwrap().len(), 64, "{line}");
         assert!(line.contains("om-weights-digest-v1"), "{line}");
+    }
+
+    /// AIN-9: the weights a serving plan holds leave out the tower the
+    /// configuration declares; with none declared nothing says a tensor
+    /// outside the text model may be left unread, and no figure is given.
+    #[test]
+    fn a_serving_report_counts_the_weights_the_executor_reads() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let dir = ConfigOnly::new("read-bytes");
+        // Tensors of the file format's layout; they are no model's weights.
+        let header = r#"{"language_model.model.embed_tokens.weight":{"dtype":"U32","shape":[2,8],"data_offsets":[0,64]},"language_model.model.embed_tokens.scales":{"dtype":"BF16","shape":[2,1],"data_offsets":[64,68]},"language_model.model.embed_tokens.biases":{"dtype":"BF16","shape":[2,1],"data_offsets":[68,72]},"language_model.model.layers.0.linear_attn.conv1d.weight":{"dtype":"BF16","shape":[2,4,1],"data_offsets":[72,88]},"language_model.model.layers.0.input_layernorm.weight":{"dtype":"BF16","shape":[4],"data_offsets":[88,96]},"vision_tower.patch_embed.weight":{"dtype":"BF16","shape":[16],"data_offsets":[96,128]}}"#;
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend_from_slice(header.as_bytes());
+        file.resize(file.len() + 128, 0);
+        std::fs::write(dir.0.join("model.safetensors"), file).unwrap();
+        let path = dir.0.join("config.json");
+        let mut config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        config["quantization"] = serde_json::json!({"group_size": 64, "bits": 4, "mode": "affine"});
+        let serve = ModelRequest {
+            purpose: Some(Purpose::Serve),
+            context_tokens: Some(8192),
+            ..dir.request()
+        };
+        let report = |config: &serde_json::Value| {
+            std::fs::write(&path, config.to_string()).unwrap();
+            model_report(&machine, &AcceleratorAnswer::NoDevice, &serve).unwrap()
+        };
+        let undeclared = report(&config);
+        assert!(
+            undeclared.contains(" weights_bytes=not known (discover.towers: "),
+            "{undeclared}"
+        );
+        config["vision_config"] = serde_json::json!({});
+        let text = report(&config);
+        assert!(text.contains("  tensor_bytes=128 (all files)\n"), "{text}");
+        assert!(
+            text.contains(" weights_bytes=96 (tensor bytes the executor reads)"),
+            "{text}"
+        );
     }
 
     #[test]
