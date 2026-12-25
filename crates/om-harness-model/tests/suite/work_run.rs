@@ -437,6 +437,28 @@ fn a_read_sees_nothing_of_another_solution() {
     );
 }
 
+/// A solution whose read fails has its folder removed while the reads of
+/// the others are being granted the outputs: a folder gone between the
+/// listing and its kind is not there, and fails no call.
+#[test]
+fn a_folder_removed_while_a_read_starts_fails_no_call() {
+    let mut b = Bench::new("work-read-race");
+    let busy = |k: usize| (0..8).map(|t| read(&format!("echo {k}.{t}"))).collect();
+    for _ in 0..30 {
+        let (_, report) = b.call(plan(
+            "parallel",
+            &[],
+            vec![vec![read("exit 1")], busy(1), busy(2), busy(3)],
+        ));
+        assert!(
+            report.contains(
+                "solutions[0]: did not pass: solutions[0].steps[0] read exited with code 1"
+            ),
+            "{report}"
+        );
+    }
+}
+
 /// A read cut by head exits 141 and passes, and the rules the model reads
 /// say so.
 #[test]

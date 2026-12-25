@@ -1268,26 +1268,34 @@ fn word(end: End) -> &'static str {
 /// folder (its plan, report, events and step outputs), and no folder in it,
 /// where the solutions' copies and temporary files are.
 fn outputs(plans: &Path) -> Result<Vec<PathBuf>, Fault> {
-    let list = |dir: &Path| {
-        fs::read_dir(dir)
-            .and_then(|it| {
-                it.map(|e| e.map(|e| e.path()))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|e| Fault::Io(format!("cannot list {}: {e}", dir.display())))
-    };
-    let kind = |p: &Path| {
-        fs::symlink_metadata(p)
-            .map(|m| m.file_type())
-            .map_err(|e| Fault::Io(format!("cannot read {}: {e}", p.display())))
-    };
     let mut out = Vec::new();
-    for call in list(plans)? {
-        if kind(&call)?.is_dir() {
-            for file in list(&call)? {
-                if kind(&file)?.is_file() {
+    for (call, kind) in entries(plans)? {
+        if kind.is_dir() {
+            for (file, kind) in entries(&call)? {
+                if kind.is_file() {
                     out.push(file);
                 }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The entries of `dir`, each with its kind as the listing gives it. Another
+/// solution of the call removes its folder at any moment
+/// ([`discard`]): an entry gone before its kind is read is not there, and
+/// leaves no fault. Any other error is one.
+fn entries(dir: &Path) -> Result<Vec<(PathBuf, fs::FileType)>, Fault> {
+    let fault = |e: std::io::Error| Fault::Io(format!("cannot list {}: {e}", dir.display()));
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).map_err(fault)? {
+        let entry = entry.map_err(fault)?;
+        match entry.file_type() {
+            Ok(kind) => out.push((entry.path(), kind)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let at = entry.path();
+                return Err(Fault::Io(format!("cannot read {}: {e}", at.display())));
             }
         }
     }
