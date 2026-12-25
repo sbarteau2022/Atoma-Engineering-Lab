@@ -404,14 +404,17 @@ def built_outside(root, rev):
             data = tomllib.loads(show(root, rev, path))
         except tomllib.TOMLDecodeError:
             return None
-        shared = data.pop("workspace", {})
+        shared, local = data.pop("workspace", {}), set()
         for table in [data, shared, *data.get("target", {}).values()]:
             for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
                 for key, spec in table.get(kind, {}).items():
-                    spec = {k: v for k, v in spec.items() if k != "path"} if isinstance(spec, dict) else spec
+                    if isinstance(spec, dict) and spec.get("path", "").startswith("../om-"):  # a crate of the workspace:
+                        local.add(f"dep:{key}")  # no cache holds it, only the features asked of it can reach outside
+                        spec = {k: v for k, v in spec.items() if k not in ("path", "optional")}
                     if spec:
                         found.add(text([key, spec]))
-        found |= {text([key, value]) for key, value in data.get("features", {}).items() if value}
+        asked = {key: [v for v in value if v not in local] for key, value in data.get("features", {}).items()}
+        found |= {text([key, value]) for key, value in asked.items() if value}
         found |= {text([key, data[key]]) for key in ("profile", "patch") if key in data}
     trees = git(root, "ls-tree", rev, "--", "third_party", ".cargo", "rust-toolchain", "rust-toolchain.toml")
     return found | {trees}

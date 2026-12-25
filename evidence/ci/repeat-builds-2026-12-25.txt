@@ -1,0 +1,335 @@
+What the gate job builds twice and tests slowly, for ONE_MIND §3.3.1, Result 12. Read and measured on 2026-12-25, 00:00Z to 01:30Z.
+
+GitHub's side: the 53 finished gate jobs of the workflow `gate` created from 2026-12-24T19:51Z, when the repository became
+private, to 2026-12-25T00:26Z (`gh api repos/<owner>/<repository>/actions/...`: each job's steps and its log). Their machine
+has 2 processors. This side: the container of the session, held to two processors (`taskset -c 0,1`), rustc and cargo 1.101.0
+as in the CI, the gate job's settings (CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0). Times are seconds of the clock.
+
+1. Where the gate job's time goes on GitHub
+
+  gate job: median 467 s of 53; its step `Tests of the crates in scope`: median 259 s.
+  All test programs of the 53 jobs together ran 9499 s. A program's time is the time between two lines of Cargo's: its own
+  `finished in` can stand after the next program's name, because the two are written to different streams.
+
+    seconds  share   runs  least median   most
+       2506  26.4%    38   49.0   64.4  100.0  om-harness-model tests/suite/main.rs
+       1399  14.7%    21   41.1   66.8   92.5  om-code tests/suite/main.rs
+        892   9.4%    24   24.9   37.2   51.1  om-drive tests/acting_cost.rs
+        432   4.5%    27    9.5   16.8   21.1  om-server tests/relay_load.rs
+        372   3.9%    24    9.5   14.3   23.5  om-drive tests/verify.rs
+        297   3.1%    24    7.7   11.8   18.4  om-drive src/lib.rs
+        271   2.8%     9   30.1   30.1   30.1  om-server tests/limits_attack.rs
+        238   2.5%    23   10.1   10.4   10.4  om-ple tests/serve.rs
+        232   2.4%    24    5.7    9.3   14.2  om-reuse src/main.rs
+        226   2.4%    24    6.5    9.9   13.1  om-drive tests/threaded.rs
+
+  om-harness-model tests/suite/main.rs, every run:
+    49.0 50.9 52.4 52.8 53.5 54.1 54.8 54.9 55.5 55.9 56.9 57.7 58.2 58.9 59.1 60.5 63.3 63.4 64.0 64.8 65.5
+    65.6 66.2 68.8 69.7 70.6 70.8 73.0 73.0 73.2 75.2 78.2 78.3 79.5 81.0 84.8 91.7 100.0
+
+  om-code tests/suite/main.rs, every run:
+    41.1 45.0 46.3 46.8 50.2 51.7 55.9 58.2 58.6 63.1 66.8 67.5 69.3 69.7 77.5 83.0 86.0 88.8 90.0 90.5 92.5
+
+  The step `Clippy and the relay tests with upstream-tls`: in 27 of the 53 jobs; least 29, median 42, most 57; 1146 s in all.
+
+2. The second build inside the harness suite
+
+  Tests of om-harness-model run `cargo build --package om-server --bin om-server` in the middle of the suite
+  (`build_target`, tests/suite/common/mod.rs) to start the real server. Units of that command which an earlier command had
+  built with other features (Cargo's own unit graph, units.py below):
+
+    before   15 of 110: cc, and what is built with it or on it: the build script of om-engine-sys, so the C++ engine, and
+             om-engine-sys, om-core, om-discover, om-drive and om-server; libsqlite3-sys, so SQLite, and rusqlite
+    after     0 of 111
+
+  In both cases the command also builds om-server's own program, which no earlier command had built.
+
+  Cause: aws-lc-sys, which the tests of om-harness-model reach through om-seal, asks `cc` for its feature `parallel`
+  (`cargo tree -p om-harness-model -e features -i cc`). The build of om-server alone has no aws-lc-sys, because its feature
+  upstream-tls is off by default. Another `cc` is another build script, and Cargo builds and runs it again.
+  That one command on two processors, everything else built: 25.3 s before, 2.2 s after.
+
+  Left alone: the build of the protocol peer in the same suite (other features of hyper-util, about 7 s) and of the MCP test
+  server (serde_json's float_roundtrip, about 3 s). The TypeScript step's build of om-loop now builds 10 units again, 6
+  before; the 4 are cc and libsqlite3-sys from crates.io, which the job's cache keeps.
+
+  The engine is the same: the three archives libom_*.a and the generated build record are identical byte for byte with and
+  without `parallel`. om-engine-sys itself builds in 9.9 s, 19.3 s before (four processors).
+
+3. Three rounds before and after, one after the other
+
+  Before each round every crate of the workspace is built anew and what comes from crates.io is kept, as a run that finds its
+  cache does. `build` is `cargo test --no-run -p om-code -p om-harness-model`; the suites are the two test programs run from
+  their crates' folders. "before" is main at 365bcd40, "after" is this change.
+
+    round  arm      build    om-harness-model suite              om-code suite
+    warm   before   71.1 s   59.9 s (270 passed, 0 failed, 3 ignored)   56.9 s (90 passed, 0 failed, 1 ignored)
+    warm   after   101.7 s   41.9 s (270 passed, 0 failed, 3 ignored)   44.9 s (90 passed, 0 failed, 1 ignored)
+    1      before   41.1 s   59.2 s (270 passed, 0 failed, 3 ignored)   54.0 s (90 passed, 0 failed, 1 ignored)
+    1      after    41.6 s   37.8 s (270 passed, 0 failed, 3 ignored)   38.0 s (90 passed, 0 failed, 1 ignored)
+    2      before   40.7 s   58.8 s (270 passed, 0 failed, 3 ignored)   55.9 s (90 passed, 0 failed, 1 ignored)
+    2      after    41.6 s   37.8 s (270 passed, 0 failed, 3 ignored)   39.4 s (90 passed, 0 failed, 1 ignored)
+    3      before   37.7 s   58.7 s (270 passed, 0 failed, 3 ignored)   54.9 s (90 passed, 0 failed, 1 ignored)
+    3      after    38.4 s   35.3 s (270 passed, 0 failed, 3 ignored)   35.4 s (90 passed, 0 failed, 1 ignored)
+
+  The round `warm` starts from nothing: it also compiles what comes from crates.io, once. There the change costs time, 71 s
+  before and 102 s after in this one reading, because two crates of the parser are optimised. A run pays that when it finds
+  no cache.
+
+4. The upstream-tls step replayed
+
+  scope.py on every merge of main up to 365bcd40 that touches a crate (replay.py below): 141, none failed, 16 of them full.
+  om-server is tested in 121 and touched in 75 (62 by a file of its own, 13 by a locked package it uses or by a full run).
+  With the new condition the step leaves 46 of the 121 runs, 42 s each at the median above.
+
+5. What was tried and left out
+
+  om-server through om-drive (the cut that stood in the table). The same merges, 140 with a crate that still exists, with
+  om-server depending on om-drive alone (opts.py below): 202 s of tests a merge today; om-server would leave 18 of the 120
+  merges that test it, 8.3 s a merge, 4%. What those 18 would no longer run is the server's end-to-end test over the changed
+  engine crate.
+  om-core and om-sched at opt-level 1: their rebuild 11.8 to 17.6 s; three programs of om-drive (acting_cost, verify,
+  threaded) 49.6 to 40.8 s. 3 s gained when all three run, 5.8 s lost when they do not.
+  om-code itself at opt-level 1: the rebuild 13 s longer, the suite 7 s shorter.
+  The C++ engine at -O2: about 10% on acting_cost, inside the spread of the readings.
+  One program for all test files of om-server: about 5 s of linking. The four programs that start a server, run side by
+  side in one program: about 19 s a run (limits_attack waits out a real deadline of 30 s). That is the next row of the table.
+
+6. First readings of Result 11's stop lines
+
+  The runs of the workflow since pull request 235 merged at 22:21Z (kill.py below). Minutes are billed minutes.
+
+    run          event         end        minutes  jobs  scope job
+    51677504639  main          success        13     2     34 s   tested before by 51675306536
+    51683559684  pull request  success        40     7     32 s
+    51687186167  main          success         1     1     34 s   tested before by 51683559684
+    51687464638  pull request  success        14     3     31 s
+    51687514424  pull request  success         6     2     24 s
+    51689239272  pull request  success         5     2     24 s
+    51689239689  pull request  success        22     3     33 s
+    51689240197  pull request  success         3     2     29 s
+    51689240445  pull request  success        21     3     36 s
+    51689241980  pull request  success        36     7     26 s
+    51689242956  pull request  success        22     3     26 s
+    51689243068  pull request  success        24     6     24 s
+    51689244426  pull request  success        14     3     24 s
+    51689389473  pull request  failure         1     1     18 s
+    51690183148  pull request  success        26     6     34 s
+    51690741473  pull request  cancelled      16     5     34 s
+    51691230157  main          success        25     6     25 s   tested before by 51690183148
+    51691501128  pull request  failure        28     6     34 s
+    51691535076  pull request  success         6     2     36 s
+    51692227614  pull request  failure         1     1     23 s
+    51692390865  pull request  success        23     6     31 s
+    51692576680  pull request  success        28     6     35 s
+
+  (1) Runs that edit gate.yml in one job: 51683559684, 40 minutes; pull request 235's own run, a full one, took 65. (3) No
+  scope job is over 60 s. (2) Three merges on main were tested before: 13 minutes (a new cache key), 1, and 25. The third
+  is a fault of the rule, not a use of it: pull request 233 made two crates of the workspace depend on a third, one of them
+  through a feature (`"dep:om-private"`), and built_outside() read the longer feature list as a change of what comes from
+  crates.io. scope.py of this change, on the same merge: no job. On the last 60 merges of main the rule asks for new caches
+  in 8, 9 before; the one that leaves is this one.
+
+7. The scripts
+
+  fetch.py
+    import json,subprocess,re,os
+    R='repos/<owner>/<repository>/actions'
+    def api(p):
+        return subprocess.run(['gh','api',p],capture_output=True,text=True)
+    runs=[]
+    for pg in (1,2):
+        d=json.loads(api(f'{R}/workflows/gate.yml/runs?per_page=50&page={pg}').stdout)['workflow_runs']; runs+=d
+    n=0
+    for r in runs:
+        if r['created_at']<'2026-12-24T19:51' or r['conclusion'] not in('success','failure'): continue
+        js=json.loads(api(f"{R}/runs/{r['id']}/jobs?per_page=50").stdout)['jobs']
+        for j in js:
+            if j['name'].startswith('fmt / clippy') and j['conclusion'] in('success','failure'):
+                f=f"<work>/{r['id']}.log"
+                if not os.path.exists(f): open(f,'w').write(api(f"{R}/jobs/{j['id']}/logs").stdout)
+                json.dump(j,open(f"<work>/{r['id']}.json",'w'))
+                print(r['id'],r['event'],r['head_branch'][:40],r['conclusion'],j['conclusion'],j['started_at'],j['completed_at'],os.path.getsize(f))
+
+  table.py
+    """Reads the jobs' logs. How long a test program ran is the time from the line in which Cargo names it to Cargo's next line or the
+    end of the step. Its own `finished in` is not used: Cargo's names and the programs' output are two streams, and in the log a name
+    can stand before the last lines of the program before it."""
+    import json,re,glob,os,statistics as st
+    from datetime import datetime as D
+    P=lambda s:D.fromisoformat(s[:26].rstrip('Z')+'+00:00'); W=os.path.dirname(os.path.abspath(__file__))
+    S=lambda a,b:(P(b)-P(a)).total_seconds()
+    def programs(log):
+        out,cur,since=[],None,None
+        for l in open(log,errors='replace'):
+            m=re.match(r'\ufeff?(\S+Z) (.*)',re.sub(r'\x1b\[[0-9;]*m','',l))
+            if not m: continue
+            t,x=m[1],m[2]
+            r=re.match(r'\s+Running (?:unittests )?(\S+) \(\S*?build/([\w-]+)/',x); d=re.match(r'\s+Doc-tests (\w+)',x)
+            if r or d or x.startswith('##[group]') or cur and re.match(r'\s+(Compiling|Checking|Finished) ',x):
+                if cur: out.append((cur,S(since,t)))
+                cur=f'{r[2]} {r[1]}' if r else d and d[1].replace('_','-')+' doc'; since=t
+        return out
+    if __name__=='__main__':
+        rows=[]
+        for f in sorted(glob.glob(W+'/5*.json')):
+            j=json.load(open(f)); bins={}
+            for n,s in programs(f[:-5]+'.log'): bins.setdefault(n,[]).append(round(s,2))
+            steps={s['name']:S(s['started_at'],s['completed_at']) for s in j['steps'] if s['started_at'] and s['completed_at'] and s['conclusion']!='skipped'}
+            rows.append({'run':os.path.basename(f)[:-5],'end':j['conclusion'],'job':S(j['started_at'],j['completed_at']),'test':steps.get('Tests of the crates in scope'),
+              'tls':steps.get('Clippy and the relay tests with upstream-tls, warnings denied'),'bins':bins})
+        json.dump(rows,open(W+'/rows.json','w'))
+
+  units.py
+    """Exact compile units of a list of cargo commands (unit graph): what each command after the first builds that an earlier one had built with other features."""
+    import re,json,subprocess,os,sys,collections
+    CMDS=json.load(open(sys.argv[1]))
+    env={**os.environ,'RUSTC_BOOTSTRAP':'1'}
+    seen={}; 
+    def key(us,i,memo):
+        if i in memo: return memo[i]
+        u=us[i]; memo[i]=('cycle',)
+        k=(re.sub(r'^.*/([^/#]+)#(?:[^@]*@)?.*$',r'\1',u['pkg_id']) if 'path+' in u['pkg_id'] else re.sub(r'^.*#','',u['pkg_id']),u['target']['name'],tuple(u['target']['kind']),u['mode'],tuple(u['features']),u['profile']['name'] if u['profile']['name'] in('release',) else 'dev',u['profile']['opt_level'],str(u['platform']),tuple(sorted(hash(key(us,d['index'],memo)) for d in u['dependencies'])))
+        memo[i]=k; return k
+    feat=collections.defaultdict(dict); done=set(); names=collections.defaultdict(set)
+    for c in CMDS:
+        o=subprocess.run(['cargo',*c.split(),'--offline','-Zunstable-options','--unit-graph'],capture_output=True,text=True,env=env)
+        if o.returncode: print('FAILED',c,o.stderr[-400:]); continue
+        us=json.loads(o.stdout)['units']; memo={}
+        new=[];again=[]
+        for i,u in enumerate(us):
+            k=key(us,i,memo)
+            if k in done: continue
+            base=(k[0],k[1],k[2],k[3])
+            (again if names[base] else new).append(base)
+        for u in us:
+            for x in [(u['target']['name'],tuple(u['target']['kind']),u['mode'])]:
+                f=tuple(u['features']); 
+                if f not in feat[x]: feat[x][f]=c
+        for i,u in enumerate(us):
+            k=memo[i]; done.add(k); names[(k[0],k[1],k[2],k[3])].add(k)
+        print(f'{len(us):4} units {len(new):4} new {len(again):4} built again | cargo {c[:110]}')
+        if again: print('      ', ' '.join(sorted({a[0].split('@')[0]+('!' if a[3]=='run-custom-build' else '') for a in again})))
+
+    print('packages asked for with more than one feature set:')
+    for x,d in sorted(feat.items(),key=str):
+        if len(d)>1:
+            al=set().union(*map(set,d)); co=set(al)
+            for f in d: co&=set(f)
+            print('  ',x[0],x[1][0],x[2],' / '.join(','.join(sorted(set(f)-co)) or '-' for f in d))
+
+  rounds.py
+    """Three interleaved rounds, two processors, GitHub's settings (no debug information, no incremental builds). Before each
+    round every crate of the workspace is built anew and what comes from crates.io is kept, as a run that finds its cache does."""
+    import json,os,re,resource,subprocess,sys,time,tomllib,glob
+    T={'before':'<work>/before','after':'<repository>'}
+    SEL=['-p','om-code','-p','om-harness-model']; SUITES=['om-harness-model','om-code']
+    def run(cmd,cwd,env):
+        r0=resource.getrusage(resource.RUSAGE_CHILDREN); t=time.time()
+        p=subprocess.run(['taskset','-c','0,1',*cmd],cwd=cwd,env=env,capture_output=True,text=True)
+        r1=resource.getrusage(resource.RUSAGE_CHILDREN)
+        return p,round(time.time()-t,1),round(r1.ru_utime+r1.ru_stime-r0.ru_utime-r0.ru_stime,1)
+    def env(a): return {**os.environ,'CARGO_PROFILE_DEV_DEBUG':'0','CARGO_INCREMENTAL':'0','CARGO_TARGET_DIR':f'<work>/arm-{a}'}
+    crates=[tomllib.load(open(p,'rb'))['package']['name'] for p in glob.glob(T['after']+'/crates/*/Cargo.toml')]
+    f=open('<work>/rounds.jsonl','a')
+    def one(a,label):
+        row={'arm':a,'round':label}
+        p,w,c=run(['cargo','test','--offline','--no-run',*SEL],T[a],env(a)); row['build']=[w,c]
+        if p.returncode: print(p.stderr[-600:]); sys.exit(1)
+        for s in SUITES:
+            p,w,c=run(['cargo','test','--offline',*SEL,'--test','suite'] if False else ['cargo','test','--offline','-p',s,'--test','suite'] if False else [bins(a)[s],'-q'],f'{T[a]}/crates/{s}',{**env(a),'CARGO':'cargo'})
+            m=re.findall(r'test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored',p.stdout); row[s]=[w,c,m[-1] if m else p.returncode]
+            if p.returncode: open(f'<work>/fail-{a}-{s}-{label}.txt','w').write(p.stdout[-6000:])
+        print(json.dumps(row),flush=True); f.write(json.dumps(row)+'\n'); f.flush()
+    def bins(a):
+        p=subprocess.run(['cargo','test','--offline','--no-run',*SEL],cwd=T[a],env=env(a),capture_output=True,text=True); o={}
+        for m in re.finditer(r'Executable tests/suite/main.rs \((\S+)\)',p.stderr): o[re.search(r'crates/([\w-]+)/',open(m[1]+'.d').read())[1]]=m[1]
+        return o
+    if sys.argv[1]=='warm':
+        for a in T: one(a,'warm')
+    else:
+        for r in range(int(sys.argv[1]),int(sys.argv[2])+1):
+            for a in T:
+                subprocess.run(['cargo','clean','--offline',*sum([['-p',c] for c in crates],[])],cwd=T[a],env=env(a),capture_output=True)
+                one(a,r)
+
+  replay.py
+    import json,subprocess,os,re
+    S='<work>/clone'; L='<repository>'
+    def g(*a,cwd=S): return subprocess.run(['git',*a],cwd=cwd,capture_output=True,text=True)
+    if not os.path.isdir(S): print(g('clone','-q','--shared',L,S,cwd='/tmp').stderr)
+    M=[l.split()[0] for l in g('rev-list','--first-parent','--merges','365bcd40').stdout.split()]
+    out=[]
+    for m in M:
+        fs=g('diff','--name-only',m+'^1',m).stdout.split('\n')
+        if not any(f.startswith('crates/') for f in fs): continue
+        if g('checkout','-q','-f',m).returncode: continue
+        env={k:v for k,v in os.environ.items() if k!='GITHUB_OUTPUT'}; o='<work>/go'; open(o,'w').close(); env['GITHUB_OUTPUT']=o
+        subprocess.run(['mkdir','-p',S+'/scripts/ci']); subprocess.run(['cp',L+'/scripts/ci/scope.py',S+'/scripts/ci/scope_new.py'])
+        p=subprocess.run(['python3','-I','-B','scripts/ci/scope_new.py','--base',m+'^1'],cwd=S,env=env,capture_output=True,text=True)
+        d=dict(l.split('=',1) for l in open(o).read().split('\n') if '=' in l)
+        if p.returncode or 'crates' not in d: out.append({'m':m,'err':p.stderr[-200:]}); continue
+        out.append({'m':m,'crates':json.loads(d['crates']),'touched':json.loads(d['touched']),'full':d.get('full'),'files':fs})
+        if len(out)%10==0: json.dump(out,open('<work>/replay.json','w'))
+    json.dump(out,open('<work>/replay.json','w')); print('done',len(out),sum('err' in x for x in out))
+
+  opts.py (t220.txt and t235.txt: seconds of tests for each crate, from the logs of runs 51662091640 and 51675306536)
+    import json,collections,re
+    M=json.load(open('<work>/merges.json')); deps=json.load(open('<work>/deps.json'))
+    t={}
+    for l in open('<work>/t220.txt'):
+        m=re.match(r'\s*([\d.]+)\s+\d+ (om-\S+)$',l)
+        if m: t[m[2]]=float(m[1])
+    for l in open('<work>/t235.txt'):
+        m=re.match(r'\s*([\d.]+)\s+\d+ (om-\S+)$',l)
+        if m: t.setdefault(m[2],float(m[1]))
+    rev=collections.defaultdict(set)
+    for a,s in deps.items():
+        for b in s: rev[b].add(a)
+    def scope(cr,rev): 
+        r=set(cr)
+        for c in cr: r|=rev.get(c,set())
+        return r
+    low={'om-core','om-discover','om-engine-ir','om-engine-sys','om-intel','om-regulator','om-sched','om-transduce'}
+    rows=[]
+    for h,fs in M:
+        cr={f.split('/')[1] for f in fs if f.startswith('crates/')}&set(deps)
+        if not cr: continue
+        rows.append((h,cr,fs))
+    n=len(rows); base=sum(sum(t[c] for c in scope(cr,rev)) for h,cr,fs in rows)
+    print('merges',n,'test seconds a merge',round(base/n,1))
+    freq=collections.Counter(c for h,cr,fs in rows for c in scope(cr,rev)); 
+    for c,k in freq.most_common(): print(f'{k:4} {t[c]:6.1f} {k*t[c]/n:6.1f} {c}')
+    revA={k:set(v) for k,v in rev.items()}
+    for c in low: revA[c].discard('om-server')
+    sav=[h for h,cr,fs in rows if 'om-server' in scope(cr,rev) and 'om-server' not in scope(cr,revA)]
+    print('A facade: om-server leaves',len(sav),'of',n,'merges; tests',round(len(sav)*t['om-server']/n,1),'s a merge')
+    c=[h for h,cr,fs in rows if 'om-server' in scope(cr,rev) and 'om-server' not in cr]
+    print('in scope through a dependency only',len(c), 'in scope', freq['om-server'])
+
+  caches.py (scope_old.py is scope.py at 365bcd40, scope_new.py this change's; both copied into the clone's scripts/ci)
+    import subprocess
+    g=lambda *a:subprocess.run(['git',*a],cwd='<work>/clone',capture_output=True,text=True).stdout
+    for m in g('rev-list','--first-parent','--merges','--max-count=60','365bcd40').split():
+        g('checkout','-q','-f',m); said=[]
+        for which in ('scope_old','scope_new'):
+            code=f"import sys,pathlib; sys.path.insert(0,'scripts/ci'); import {which} as s; r=pathlib.Path('.').resolve(); print(s.built_outside(r,'{m}^1')!=s.built_outside(r,'HEAD'))"
+            said.append(subprocess.run(['python3','-B','-c',code],cwd='<work>/clone',capture_output=True,text=True).stdout.strip())
+        print(m,*said)
+
+  kill.py
+    import json,subprocess,re,math
+    from datetime import datetime as D
+    P=lambda s:D.fromisoformat(s.replace('Z','+00:00'))
+    R='repos/<owner>/<repository>/actions'
+    def api(p): return subprocess.run(['gh','api',p],capture_output=True,text=True).stdout
+    runs=json.loads(api(f'{R}/workflows/gate.yml/runs?per_page=100'))['workflow_runs']
+    for r in reversed(runs):
+        if r['created_at']<'2026-12-24T22:21': continue
+        js=json.loads(api(f"{R}/runs/{r['id']}/jobs?per_page=50"))['jobs']
+        done=[j for j in js if j['conclusion'] in('success','failure') and j['completed_at']]
+        m=sum(max(1,math.ceil((P(j['completed_at'])-P(j['started_at'])).total_seconds()/60)) for j in done)
+        sc=next((j for j in js if j['name']=='scope'),None); log=api(f"{R}/jobs/{sc['id']}/logs") if sc else ''
+        pick=[re.sub(r'\x1b\[[0-9;]*m','',l).split('Z ',1)[-1][:150] for l in log.split('\n') if re.search(r'Z (whole|full|jobs|tested before|jobs changed|Jobs)',l) or 'tested before' in l]
+        s=(P(sc['completed_at'])-P(sc['started_at'])).total_seconds() if sc and sc['completed_at'] else None
+        print(r['id'],r['event'][:4],r['head_branch'][:34],r['conclusion'],'min',m,'jobs',len(done),'scope',s,'|',' ; '.join(dict.fromkeys(pick)))

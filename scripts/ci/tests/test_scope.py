@@ -759,6 +759,21 @@ class Workflow(Scratch):
             self.put(path, text)
             self.assertEqual(self.answer(tested=True)["jobs"], mind, path)
 
+    def test_a_tested_change_that_asks_for_a_crate_of_the_workspace_in_a_feature_leaves_the_caches(self):
+        # Pull request 233 did this, and main ran six jobs again for it (51691230157, 25 minutes).
+        def manifest(crate, feature):
+            return ('[package]\nname = "om-mind"\n[dependencies]\nsurrealdb = { version = "2", optional = true }\n'
+                    f'{crate}\n[features]\nsurreal = [{feature}]\n')
+        self.put("crates/om-mind/Cargo.toml", manifest("", '"dep:surrealdb"'))
+        self.commit()
+        core = 'om-core = { path = "../om-core", optional = true }'
+        for crate, feature, jobs in ((core, '"dep:om-core", "dep:surrealdb"', []),
+                                     (core, '"dep:om-core"', ["gate", "mind"]),
+                                     (core, '"dep:om-core", "dep:surrealdb", "om-core/tls"', ["gate", "mind"]),
+                                     (core.replace("optional = true", 'features = ["tls"]'), '"dep:surrealdb"', ["gate", "mind"])):
+            self.put("crates/om-mind/Cargo.toml", manifest(crate, feature))
+            self.assertEqual(self.answer(tested=True)["jobs"], jobs, (crate, feature))
+
     def test_a_tested_change_of_a_jobs_cache_key_runs_that_job(self):
         for old, new, jobs in (('      CARGO_PROFILE_DEV_DEBUG: "0"\n      # om-mind with', '      CARGO_PROFILE_DEV_DEBUG: "1"\n      # om-mind with', ["mind"]),
                                ("          key: geo-${{", "          key: g-${{", ["mind"]),
