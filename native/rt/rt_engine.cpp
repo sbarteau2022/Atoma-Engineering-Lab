@@ -19,7 +19,7 @@
 //    own).
 //    One read goes on after the unpin: a pass the MLX executor enqueued ahead
 //    reads the pages and snapshots of the step it follows. No pin protects
-//    it. Whoever changes a pool calls pools_will_change first, and the
+//    it. A call that changes or frees a slot calls pools_will_change, and the
 //    executor then lets no step take the pass, so what it read goes nowhere.
 //  - The completion callback is never invoked while the mutex is held, so a
 //    callback that (illegally) re-entered the engine, or a caller collecting

@@ -261,12 +261,12 @@ RT_TEST(unimplemented_shapes_are_refused_by_name) {
             RT_UNSUPPORTED, "MoE feed-forward", "no parity run", "moe_experts=8");
 }
 
-// ESY-14: the sizes of a gated-delta layer. Each geometry's bytes come to the 64 stated only when a sum or product wraps.
+// ESY-14: the sizes of a gated-delta layer, each geometry too large in one product.
 RT_TEST(a_gated_delta_state_of_more_than_64_bits_is_refused) {
     struct Geometry { uint32_t key_heads, value_heads, key_dim, value_dim, kernel; const char* what; };
     const Geometry all[] = {
         {1, 1u << 31, 1u << 31, 1u << 31, 2, "gated-delta state"},           // value * key_dim
-        {1u << 31, 1u << 31, 1u << 31, 1u << 31, 2, "gated-delta state"},    // 2 * key_heads * key_dim + value
+        {3u << 30, 1, 3u << 30, 1, 2, "gated-delta state"},                  // 2 * key_heads * key_dim
         {1u << 30, 1u << 30, 1, 1u << 30, 1u << 31, "gated-delta state"},    // (kernel - 1) * width
         {1, 1u << 30, 1u << 1, 1u << 31, 2, "gated-delta state"},            // the bytes
     };

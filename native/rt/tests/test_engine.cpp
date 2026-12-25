@@ -413,7 +413,7 @@ RT_TEST(a_page_of_more_than_64_bits_is_refused) {
     // 4096 of them: 2^62 floats, whose bytes do not fit. Then the oracle's own product, which wrapped to 506.
     m.layer_count = 4096;
     CHECK(rt_engine_create(&m, &p, nullptr, nullptr, &err) == nullptr);
-    CHECK(err.status == RT_INVALID_ARGUMENT && std::strstr(err.message, "64 bits") != nullptr);
+    CHECK(err.status == RT_INVALID_ARGUMENT && std::strstr(err.message, "K/V page: its bytes") != nullptr);
     m.layer_count = 1;
     layers.assign(1, rt_attn_layer(4278796624u, 267424789u, 3832176961u, 2));
     m.layers = layers.data();

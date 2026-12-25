@@ -635,6 +635,7 @@ RT_TEST(a_hung_engine_holds_up_no_other_engine) {
     auto other = std::make_unique<Driver>(o.model, kPageTokens, o.factory());
     rt_error err{};
     CHECK(rt_engine_set_overlap(hung.engine(), 1, &err) == RT_OK);
+    CHECK(rt_engine_set_cache_limit(other->engine(), 1u << 20, &err) == RT_OK);  // the last bound goes with its engine
     std::vector<Seq> s(1);
     s[0].id = 1;
     s[0].next = prompt(3, 5, kVocab);
