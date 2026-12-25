@@ -128,6 +128,30 @@ pub const SEATBELT: &str = "om-jail-seatbelt-v1";
 pub const SEATBELT_OFFLINE: &str = "om-jail-seatbelt-no-network-v1";
 pub const SEATBELT_INTERNET: &str = "om-jail-seatbelt-internet-v1";
 
+/// [`Jail::keep_control_files`]: in what the caller granted to write, and in
+/// that and the working directory.
+pub const CONTROL_FILES_KEPT_IN_GRANTS: &str = "om-jail-control-files-kept-in-grants-v1";
+pub const CONTROL_FILES_KEPT: &str = "om-jail-control-files-kept-v1";
+
+/// What a person's project holds that programs outside the jail run or obey
+/// unasked: git's own directory (its hooks, and programs its configuration
+/// names), and the settings of editors and agents. A command that may change
+/// one leaves there what runs later with all the person may do. Codex keeps
+/// `.git`, `.codex` and `.agents` read-only for the same reason
+/// (learn.chatgpt.com/docs/agent-approvals-security, read 2026-12-25). What a
+/// person starts by name (a Makefile, a build script) is not here.
+pub const CONTROL_NAMES: [&str; 7] = [
+    ".agents",
+    ".claude",
+    ".codex",
+    ".git",
+    ".mcp.json",
+    ".vscode",
+    ".zed",
+];
+/// Whether this system's jail can do [`Jail::keep_control_files`].
+pub const KEEPS_CONTROL_FILES: bool = cfg!(target_os = "macos");
+
 /// Where the machine's devices are, and the one directory under it that
 /// holds none: shared memory files.
 const DEVICE_DIR: &str = "/dev";
@@ -161,6 +185,9 @@ pub struct Jail {
     gpu: Vec<PathBuf>,
     abi: u32,
     network: Network,
+    /// Whether the control files are kept, and if so in the working
+    /// directory too.
+    kept: Option<bool>,
 }
 
 impl Jail {
@@ -200,7 +227,28 @@ impl Jail {
             gpu: Vec::new(),
             abi: os::ready()?,
             network,
+            kept: None,
         })
+    }
+
+    /// This jail with every path named one of [`CONTROL_NAMES`] read-only at
+    /// any depth of the [`Jail::write`] paths, and with `in_work` of the
+    /// working directory; the last call decides. A write path that is itself
+    /// so named stays open: who grants a project's `.git` means it. Not in
+    /// the temporary directory, where a command may clone what it wants to
+    /// read. So a folder that holds a repository can be moved there, changed
+    /// and moved back, or made there and moved in; the project's own `.git`
+    /// cannot. Refuses a system whose jail cannot do it
+    /// ([`KEEPS_CONTROL_FILES`]), and one where a trial shows it does not.
+    pub fn keep_control_files(mut self, in_work: bool) -> Result<Jail, String> {
+        os::keeps().map_err(|why| {
+            refuse(
+                "a project's control files cannot be kept from a command that writes beside them",
+                why,
+            )
+        })?;
+        self.kept = Some(in_work);
+        Ok(self)
     }
 
     /// This jail with `dir` as the command's temporary directory: granted in
@@ -250,7 +298,12 @@ impl Jail {
     /// The names of what this jail closes beyond its paths, in a fixed
     /// order. Never empty.
     pub fn closes(&self) -> Vec<&'static str> {
-        os::closes(self)
+        let mut names = os::closes(self);
+        names.extend(self.kept.map(|in_work| match in_work {
+            true => CONTROL_FILES_KEPT,
+            false => CONTROL_FILES_KEPT_IN_GRANTS,
+        }));
+        names
     }
 
     /// The command's temporary directory, given as `TMPDIR`.

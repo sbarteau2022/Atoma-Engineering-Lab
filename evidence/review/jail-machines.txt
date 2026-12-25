@@ -139,6 +139,11 @@ The shell's jail on the machines it is for (packet JAIL-2, ONE_MIND.md 8.4.58)
 3. macOS. NOT RUN YET: compiled and linted for aarch64-apple-darwin only.
    The profile's text is tested on Linux; whether the system takes it and
    what it holds is what tests/macos.rs asks on a Mac.
+   Added later the same day, and not run either: the rule for a project's
+   control files (keep_control_files; ONE_MIND.md 8.4.58, "Control files").
+   Its pattern is read by grep -E on Linux, a kin of the Mac's matcher and not
+   the same one. On the Mac: twelve attempts to change such a file, each with
+   its control without a jail; five pieces of ordinary work that must go on.
 
 4. What the jail costs: the example `cost` starts /bin/true 200 times with and
    without the jail (internet open), medians in microseconds.
@@ -162,6 +167,13 @@ The shell's jail on the machines it is for (packet JAIL-2, ONE_MIND.md 8.4.58)
    passed on; --shell-gpu read and dropped; a version 1 template taken.
    At first --shell-gpu could be lost without a test failing. Two tests came
    from that.
+   The rule for control files, later the same day: 12 more, all noticed. Seven
+   in its text (one case of letters only; only at the top; a name's beginning
+   enough; the name and not what lies in it; the folder itself movable; the
+   folder's own path counted; the folder granted whole), one in Linux's
+   refusal, four in what the run says. One of the four was missed at first
+   (the line said where nothing may be written); the test now has that case.
+   No fault was planted in macos.rs: only a Mac would show it.
 
 6. The read. Five readers who wrote none of this read the change on
    2026-12-25 (one of them another packet's listener) and three more checked
