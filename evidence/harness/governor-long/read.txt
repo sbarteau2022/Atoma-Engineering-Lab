@@ -1,0 +1,10 @@
+long: 5 tasks, 0 lost a session, 0 not priced
+arm K: sessions 5 accepted 4 (calling finish 3) resetting 4 resets 4 turns 636 repeated reads 0 calls outside the loop 0 new 496603 cached 24572864 seconds 2414 report bytes 25918 mean 26200 longest
+arm A: sessions 5 accepted 5 (calling finish 3) resetting 5 resets 7 turns 685 repeated reads 4 calls outside the loop 0 new 691363 cached 22840448 seconds 2998 report bytes 23288 mean 26195 longest
+triggers chosen: None
+P1 falsified: cost for each accepted session, A over K, 0.8058 [0.3714, 1.1249]
+   at a cached price of 1000 permille 0.7509
+   at a cached price of 250 permille 0.7713
+   over the 4 tasks accepted in every session 1.0435
+P2 holds: share accepted, A minus K, +0.2000 [+0.0000, +0.6000] one-sided ends
+arm A above is arm E: a fixed early trigger, no governor, no P3 and no verdict

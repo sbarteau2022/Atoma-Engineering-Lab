@@ -27,6 +27,8 @@
 //!   open journaled, recover, reconcile, delivery, the seat's acts and the
 //!   regulator of [`Coordinator::govern`]), the [`CoordinatorBus`] it talks
 //!   through (delivery by place), and [`replay_coordinator`].
+//! - [`line`](mod@line): where a finished team stands when one agent is put
+//!   back to a turn.
 //! - [`membus`]: [`MemBus`], the in-process bus: a [`MemEndpoint`] per
 //!   agent implements the loop's `BusPort`; the bus itself is the
 //!   coordinator's side.
@@ -49,6 +51,7 @@
 
 pub mod answer;
 pub mod coordinator;
+pub mod line;
 pub mod log;
 pub mod membus;
 pub mod monitor;
@@ -60,6 +63,7 @@ pub use coordinator::{
     replay_coordinator, tap_frame, BusPosition, Closed, Coordinator, CoordinatorBus, Delivery,
     DeliveryState, MessageState, Pumped, Reconciled, Recovery, Replayed,
 };
+pub use line::{line, reads_past, Line, Place};
 pub use log::{
     read_journal, CoordLog, CoordReceipt, Journal, JournalRead, COORD_LOG_MAGIC, COORD_LOG_VERSION,
 };

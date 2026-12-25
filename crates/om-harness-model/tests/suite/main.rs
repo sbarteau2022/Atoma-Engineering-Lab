@@ -60,6 +60,7 @@ mod steps;
 mod streamed;
 mod symbol_pins_options;
 mod system_gate;
+mod team_steps;
 mod text_yield;
 mod tree_turn;
 mod turn_options;

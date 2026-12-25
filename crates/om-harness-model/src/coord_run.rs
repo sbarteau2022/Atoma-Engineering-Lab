@@ -55,6 +55,7 @@ use om_harness::ir::harness_loop::{
     CoordPolicy, OnSilence, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget, MAX_REDESIGNS,
     MAX_STALL_LIMIT,
 };
+use om_harness::LoopReceipt;
 use std::path::{Path, PathBuf};
 
 /// The default `--coord-max-redesigns`.
@@ -268,6 +269,13 @@ impl CoordRun {
     pub fn endpoint(&self) -> Result<SpoolEndpoint, String> {
         om_private::keep(&self.spool).map_err(|why| format!("--coord-spool {why}"))?;
         SpoolEndpoint::open(&self.spool, &self.policy.agent)
+            .map_err(|e| format!("--coord-spool {}: {e}", self.spool.display()))
+    }
+
+    /// The endpoint of a run that goes on from a turn, whose chain before it
+    /// is `shared`.
+    pub fn reopen(&self, shared: &[LoopReceipt]) -> Result<SpoolEndpoint, String> {
+        SpoolEndpoint::reopen(&self.spool, &self.policy.agent, shared)
             .map_err(|e| format!("--coord-spool {}: {e}", self.spool.display()))
     }
 

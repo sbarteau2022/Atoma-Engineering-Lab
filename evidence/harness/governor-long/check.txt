@@ -1,0 +1,66 @@
+== a cached token at 1000 permille
+kept: runs=5 accepted=4 turns=636
+early: runs=5 accepted=5 turns=685
+an accepted kept run: cost=6267366 on_paper=6268802 resets_on_paper_millionths=1000000
+an accepted early run: cost=4706362 on_paper=4436706 resets_on_paper_millionths=1500000
+trigger_permille=800 tokens=104857 cost=6267366 on_paper=6268802
+trigger_permille=767 tokens=100532 cost=5874126 on_paper=5740016
+trigger_permille=734 tokens=96206 cost=5410824 on_paper=5276714
+trigger_permille=701 tokens=91881 cost=4911533 on_paper=4777423
+trigger_permille=667 tokens=87425 cost=4722623 on_paper=4588513
+trigger_permille=634 tokens=83099 cost=4706363 on_paper=4552362
+trigger_permille=601 tokens=78774 cost=4706363 on_paper=4561029
+trigger_permille=568 tokens=74448 cost=4706363 on_paper=4454152
+trigger_permille=534 tokens=69992 cost=4706362 on_paper=4436706
+trigger_permille=501 tokens=65667 cost=4706363 on_paper=4387008
+trigger_permille=468 tokens=61341 cost=4880870 on_paper=4340123
+trigger_permille=435 tokens=57016 cost=4918452 on_paper=4242159
+trigger_permille=401 tokens=52559 cost=4706363 on_paper=3890755
+trigger_permille=368 tokens=48234 cost=4955856 on_paper=4008471
+trigger_permille=335 tokens=43909 cost=5272439 on_paper=4053963
+trigger_permille=301 tokens=39452 cost=5649947 on_paper=4024834
+check: cached_price_permille=1000 report=6553 files=0 chosen_permille=534
+== a cached token at 250 permille
+kept: runs=5 accepted=4 turns=636
+early: runs=5 accepted=5 turns=685
+an accepted kept run: cost=1654005 on_paper=1654079 resets_on_paper_millionths=1000000
+an accepted early run: cost=1270252 on_paper=1198090 resets_on_paper_millionths=1500000
+trigger_permille=800 tokens=104857 cost=1654005 on_paper=1654079
+trigger_permille=767 tokens=100532 cost=1558277 on_paper=1522233
+trigger_permille=734 tokens=96206 cost=1443031 on_paper=1406987
+trigger_permille=701 tokens=91881 cost=1317696 on_paper=1281652
+trigger_permille=667 tokens=87425 cost=1270253 on_paper=1233708
+trigger_permille=634 tokens=83099 cost=1270253 on_paper=1225160
+trigger_permille=601 tokens=78774 cost=1270253 on_paper=1227804
+trigger_permille=568 tokens=74448 cost=1270253 on_paper=1200779
+trigger_permille=534 tokens=69992 cost=1270252 on_paper=1198090
+trigger_permille=501 tokens=65667 cost=1270253 on_paper=1184466
+trigger_permille=468 tokens=61341 cost=1319682 on_paper=1175283
+trigger_permille=435 tokens=57016 cost=1332496 on_paper=1151978
+trigger_permille=401 tokens=52559 cost=1282107 on_paper=1065472
+trigger_permille=368 tokens=48234 cost=1350347 on_paper=1097593
+trigger_permille=335 tokens=43909 cost=1434542 on_paper=1109551
+trigger_permille=301 tokens=39452 cost=1539072 on_paper=1105726
+check: cached_price_permille=250 report=6553 files=0 chosen_permille=534
+== a cached token at 100 permille
+kept: runs=5 accepted=4 turns=636
+early: runs=5 accepted=5 turns=685
+an accepted kept run: cost=731332 on_paper=731135 resets_on_paper_millionths=1000000
+an accepted early run: cost=583030 on_paper=550366 resets_on_paper_millionths=1500000
+trigger_permille=800 tokens=104857 cost=731332 on_paper=731135
+trigger_permille=767 tokens=100532 cost=695107 on_paper=678677
+trigger_permille=734 tokens=96206 cost=649472 on_paper=633042
+trigger_permille=701 tokens=91881 cost=598928 on_paper=582498
+trigger_permille=667 tokens=87425 cost=583031 on_paper=562747
+trigger_permille=634 tokens=83099 cost=583031 on_paper=559719
+trigger_permille=601 tokens=78774 cost=583031 on_paper=561159
+trigger_permille=568 tokens=74448 cost=583031 on_paper=550104
+trigger_permille=534 tokens=69992 cost=583030 on_paper=550366
+trigger_permille=501 tokens=65667 cost=583031 on_paper=543957
+trigger_permille=468 tokens=61341 cost=607444 on_paper=542315
+trigger_permille=435 tokens=57016 cost=615304 on_paper=533942
+trigger_permille=401 tokens=52559 cost=598010 on_paper=500415
+trigger_permille=368 tokens=48234 cost=629245 on_paper=515417
+trigger_permille=335 tokens=43909 cost=666962 on_paper=520669
+trigger_permille=301 tokens=39452 cost=716897 on_paper=521904
+check: cached_price_permille=100 report=6553 files=0 chosen_permille=534

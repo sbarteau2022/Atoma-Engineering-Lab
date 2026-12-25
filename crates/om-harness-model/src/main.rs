@@ -195,6 +195,12 @@
 //!   report's facts; and `report_recall` (`cut`), which reads a section the
 //!   report cut back from the stored facts, uncut. Refused beside
 //!   `--archive-trigger-permille`: one run replaces its history one way.
+//! - `--turn-start-reset-permille N` (below the trigger; needs `--turns`):
+//!   the trigger before the first request of a new user turn, where the
+//!   worker has just answered and a reset interrupts no work (plan version
+//!   25). It counts the output allowance, which alone may not reach it. When
+//!   its report does not fit, the run goes on without the reset. Not beside
+//!   `--governor-acts` or `--governed`.
 //! - `--reset-budget-permille N` (default 100, 1 ..< the trigger): the share
 //!   of the window the report may take, in tokens; the report's bytes are at
 //!   most 4 per token of it (`om_harness::ir::harness_loop::REPORT_BYTES_PER_TOKEN`).
@@ -802,6 +808,7 @@ struct Args {
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
     reset: Option<ResetPolicy>,
+    turn_start_reset: Option<u16>,
     /// The folder, the commit and the exclusions (packet CTX-3).
     workspace: Option<(PathBuf, Vec<u8>, Vec<Exclusion>)>,
     graph: Option<GraphPolicy>,
@@ -1221,7 +1228,7 @@ fn usage(why: &str) -> ExitCode {
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
          [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
-         [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
+         [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N] [--turn-start-reset-permille N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
          [--workspace-no-default-excludes] [--slice DECOMP --slice-name NAME] \
          [--graph-depth N [--graph-file-budget-permille N]] [--code [--code-max-seams N]] [--symbol-pins]] \
@@ -1342,6 +1349,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut recall_k: Option<u32> = None;
     let mut reset_trigger: Option<u16> = None;
     let mut reset_budget: Option<u16> = None;
+    let mut turn_start_reset: Option<u16> = None;
     let mut readback_limit: Option<u32> = None;
     let mut workspace_dir: Option<PathBuf> = None;
     let mut workspace_commit: Option<Vec<u8>> = None;
@@ -1572,6 +1580,12 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 reset_trigger = Some(num(
                     "--reset-trigger-permille",
                     value("--reset-trigger-permille")?,
+                )?)
+            }
+            "--turn-start-reset-permille" => {
+                turn_start_reset = Some(num(
+                    "--turn-start-reset-permille",
+                    value("--turn-start-reset-permille")?,
                 )?)
             }
             "--reset-budget-permille" => {
@@ -1882,6 +1896,12 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 .to_string(),
         );
     }
+    if turn_start_reset.is_some() && (reset.is_none() || governor_acts.is_some() || governed) {
+        return Err(
+            "--turn-start-reset-permille needs --reset-trigger-permille and stands without --governor-acts and --governed"
+                .to_string(),
+        );
+    }
     if workspace_dir.is_none() && (!excludes.is_empty() || no_default_excludes) {
         return Err(
             "--workspace-exclude, --workspace-exclude-name and --workspace-no-default-excludes need --workspace"
@@ -2155,6 +2175,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         seal,
         governed,
         governor_acts,
+        turn_start_reset,
         enrol_mind,
         build_tools,
         stall_limit,
@@ -2855,6 +2876,7 @@ fn plan_for(
         acting: args.governor_acts.as_ref().map(|past| past.digest()),
         // Owner's rule, 2026-12-24: the worker is not shown its budget.
         lean_reset: args.reset.is_some(),
+        turn_start_reset: args.turn_start_reset,
         library,
         hooks: args.hooks,
         phases,
@@ -3719,11 +3741,13 @@ fn run_in(
         Some((run, turn)) => {
             refuse_used(&args.out)?;
             let from = From::open(run, *turn)?;
+            let bus = from.bus(args.coord.as_ref())?;
             let first = from.lay_out(&args.out)?;
-            Some((from, first))
+            Some((from, (first, bus)))
         }
     };
     let (from, first) = from.unzip();
+    let (first, stood) = first.unzip();
     let mut workspace = match &args.workspace {
         None => None,
         Some((dir, _, _)) => {
@@ -3880,9 +3904,10 @@ fn run_in(
     };
     // Packet COORD-3: the spool endpoint, whose queues must be empty, before
     // the run's own files are written.
-    let mut bus = match &args.coord {
-        None => None,
-        Some(c) => Some(c.endpoint()?),
+    let mut bus = match (stood, &args.coord) {
+        (Some(bus), _) => bus,
+        (None, None) => None,
+        (None, Some(c)) => Some(c.endpoint()?),
     };
     // Review findings HC-3 and JW-2: said at the start as well as in
     // `run.txt`, while the operator can still stop the run.
@@ -3892,9 +3917,11 @@ fn run_in(
     }
     let (held, kept) = run_folder(&args.out)?;
     let out = held.dir().to_path_buf();
-    let told = ["shell-network: ", "control-files: "];
     for said in grant_lines(&args).lines() {
-        if told.iter().any(|line| said.starts_with(line)) {
+        if om_harness_model::dispatch::SAID_AT_START
+            .iter()
+            .any(|line| said.starts_with(line))
+        {
             eprintln!("om-loop: {said}");
         }
     }

@@ -102,6 +102,7 @@
 use super::coordinator::{
     tap_frame, CoordinatorBus, Delivery, LOOK_BYTES, LOOK_FRAMES, LOOK_MESSAGES,
 };
+use super::line::Place;
 use super::log::CoordLog;
 use super::seat::SEAT_ACT_MAGIC;
 use om_harness::agent::ports::BusPort;
@@ -643,6 +644,46 @@ struct TapWriter {
 }
 
 impl TapWriter {
+    fn new(dir: &Path) -> TapWriter {
+        TapWriter {
+            path: dir.join(TAP_LOG),
+            file: None,
+            next: 0,
+            broken: false,
+        }
+    }
+
+    /// Goes on after the entries `there`, which the tap was just read to hold
+    /// and to hold no byte more.
+    fn go_on(&mut self, there: &[LoopReceipt]) -> Result<(), OmError> {
+        let Some(len) = there
+            .iter()
+            .map(|e| tap_frame(e).len() as u64)
+            .reduce(|a, b| a + b)
+        else {
+            return Ok(());
+        };
+        let fault = |e: std::io::Error| {
+            refuse(
+                "cannot go on with an agent's tap",
+                format!("file={}, cause={e}", self.path.display()),
+            )
+        };
+        let read = open_to_read(&self.path, len)
+            .and_then(|f| f.metadata())
+            .map_err(fault)?;
+        let file = fs::OpenOptions::new()
+            .append(true)
+            .open(&self.path)
+            .map_err(fault)?;
+        let m = file.metadata().map_err(fault)?;
+        if (m.dev(), m.ino(), m.len()) != (read.dev(), read.ino(), len) {
+            return Err(fault(std::io::Error::other("it is not the file read")));
+        }
+        (self.file, self.next) = (Some(file), there.len() as u64);
+        Ok(())
+    }
+
     fn append(&mut self, frame: &[u8]) -> Result<(), OmError> {
         let at = format!("file={}, seq={}", self.path.display(), self.next);
         let fault = |what: &str, e: std::io::Error| refuse(what, format!("{at}, cause={e}"));
@@ -910,25 +951,100 @@ impl SpoolEndpoint {
         let dir = agent_dir(root, agent)?;
         let whose = format!("agent={}", name(agent));
         no_tap(&dir, &whose)?;
+        for q in ["up", "down"] {
+            Queue::open_empty(dir.join(q), MAX_MESSAGE_BYTES, &whose)?;
+        }
+        Ok(SpoolEndpoint::of(agent, &dir))
+    }
+
+    fn of(agent: &[u8], dir: &Path) -> SpoolEndpoint {
         let mut id = b"om-coord-spool-endpoint-v1\0".to_vec();
         id.extend_from_slice(agent);
-        Ok(SpoolEndpoint {
+        let queue = |of: &str| Queue::reader(dir.join(of), MAX_MESSAGE_BYTES);
+        SpoolEndpoint {
             agent: agent.to_vec(),
             identity: sha256(&id),
-            up: Queue::open_empty(dir.join("up"), MAX_MESSAGE_BYTES, &whose)?,
-            down: Queue::open_empty(dir.join("down"), MAX_MESSAGE_BYTES, &whose)?,
-            tap: TapWriter {
-                path: dir.join(TAP_LOG),
-                file: None,
-                next: 0,
-                broken: false,
-            },
-        })
+            up: queue("up"),
+            down: queue("down"),
+            tap: TapWriter::new(dir),
+        }
+    }
+
+    /// The endpoint of an agent that goes on from the start of a turn
+    /// (packet TEAM-STEP). `shared` is its chain before that turn, and the
+    /// queues must hold what a run has made and been given by then, laid
+    /// there by [`lay`] and the coordinator: the tap those entries, the up
+    /// queue the messages they name as sent, the down queue at least those
+    /// they name as taken in.
+    pub fn reopen(
+        root: &Path,
+        agent: &[u8],
+        shared: &[LoopReceipt],
+    ) -> Result<SpoolEndpoint, OmError> {
+        let dir = agent_dir(root, agent)?;
+        let place = Place::before(0, shared);
+        let tapped = match dir.is_dir() {
+            true => read_tap(root, agent)?.chain,
+            false => None,
+        };
+        if tapped.map(|t| t.head()) != shared.last().map(|e| e.digest()) {
+            return Err(refuse(
+                "the agent's tap does not hold its entries before the turn: a coordinated run \
+                 goes on only with its coordinator, by `om-loop dispatch --from`",
+                format!("agent={}, dir={}", name(agent), dir.display()),
+            ));
+        }
+        let queue = |of: &str, held: &[Digest32], whole: bool| {
+            let mut queue = Queue::reader(dir.join(of), MAX_MESSAGE_BYTES);
+            let there: Vec<Digest32> = queue.read_new()?.iter().map(|m| sha256(m)).collect();
+            if !there.starts_with(held) || (whole && there.len() != held.len()) {
+                return Err(refuse(
+                    "a spool queue does not hold the agent's messages before the turn",
+                    format!("agent={}, queue={of}", name(agent)),
+                ));
+            }
+            queue.next = held.len() as u64 + 1;
+            Ok(queue)
+        };
+        let mut end = SpoolEndpoint {
+            up: queue("up", &place.sent, true)?,
+            down: queue("down", &place.taken, false)?,
+            ..SpoolEndpoint::of(agent, &dir)
+        };
+        end.tap.go_on(shared)?;
+        Ok(end)
     }
 
     pub fn agent(&self) -> &[u8] {
         &self.agent
     }
+}
+
+/// Lays in the empty spool `to` what `agent` had tapped and sent at `place`,
+/// from the spool `from` of its finished run (packet TEAM-STEP). With no
+/// place its queues are made and stay empty.
+pub fn lay(from: &Path, to: &Path, agent: &[u8], place: Option<&Place>) -> Result<(), OmError> {
+    let (old, new) = (agent_dir(from, agent)?, agent_dir(to, agent)?);
+    let whose = format!("agent={}", name(agent));
+    no_tap(&new, &whose)?;
+    let mut up = Queue::open_empty(new.join("up"), MAX_MESSAGE_BYTES, &whose)?;
+    Queue::open_empty(new.join("down"), MAX_MESSAGE_BYTES, &whose)?;
+    let Some(place) = place else {
+        return Ok(());
+    };
+    let (sent, entries) = match place.turn {
+        None => (usize::MAX, u64::MAX),
+        Some(_) => (place.sent.len(), place.entries as u64),
+    };
+    for message in Queue::reader(old.join("up"), MAX_MESSAGE_BYTES).read_some(sent)? {
+        up.write(&message)?;
+    }
+    if entries == 0 {
+        return Ok(());
+    }
+    let (frames, _) = tap_frames(&old, entries)?;
+    let mut tap = TapWriter::new(&new);
+    frames.iter().try_for_each(|f| tap.append(f))
 }
 
 impl BusPort for SpoolEndpoint {
@@ -1256,6 +1372,23 @@ pub fn read_recorded_tap(root: &Path, agent: &[u8], log: &CoordLog) -> Result<Ta
     }
 }
 
+/// The first `most` frames of the tap in an agent's folder `dir`, and the
+/// bytes after them.
+fn tap_frames(dir: &Path, most: u64) -> Result<(Vec<Vec<u8>>, u64), OmError> {
+    let mut frames = Vec::new();
+    let rest = match Tap::find(dir)? {
+        Tap::Log(mut t) => t.read_on(|frame| {
+            frames.push(frame.to_vec());
+            (frames.len() as u64) < most
+        })?,
+        Tap::Folder(mut q) => {
+            frames = q.read_some(usize::try_from(most).unwrap_or(usize::MAX))?;
+            0
+        }
+    };
+    Ok((frames, rest))
+}
+
 /// The whole tap, or the first entries of it, as many as `read` says, the
 /// last of the digest it says.
 fn read_tap_to(
@@ -1271,24 +1404,8 @@ fn read_tap_to(
             format!("dir={}", dir.display()),
         ));
     }
-    let mut bytes = LOOP_LOG_MAGIC.to_vec();
-    bytes.extend_from_slice(&LOOP_LOG_VERSION.to_le_bytes());
-    let header = bytes.len();
-    let mut entries = 0;
-    let mut left_over = match Tap::find(&dir)? {
-        Tap::Log(mut t) => t.read_on(|frame| {
-            bytes.extend_from_slice(frame);
-            entries += 1;
-            entries < most
-        })?,
-        Tap::Folder(mut q) => {
-            for frame in q.read_some(usize::try_from(most).unwrap_or(usize::MAX))? {
-                bytes.extend_from_slice(&frame);
-                entries += 1;
-            }
-            0
-        }
-    };
+    let (frames, mut left_over) = tap_frames(&dir, most)?;
+    let entries = frames.len() as u64;
     if let Some((want, _)) = read {
         if entries < want {
             return Err(refuse(
@@ -1298,18 +1415,21 @@ fn read_tap_to(
         }
         left_over = 0;
     }
-    if bytes.len() == header {
+    let Some(last) = frames.last() else {
         return Ok(TapRead {
             chain: None,
             left_over,
         });
-    }
-    let Some(head) = bytes[header..].last_chunk::<32>().copied() else {
+    };
+    let Some(head) = last.last_chunk::<32>().copied() else {
         return Err(refuse(
             "a tap frame is shorter than its length and digest",
             format!("dir={}", dir.display()),
         ));
     };
+    let mut bytes = LOOP_LOG_MAGIC.to_vec();
+    bytes.extend_from_slice(&LOOP_LOG_VERSION.to_le_bytes());
+    frames.iter().for_each(|f| bytes.extend_from_slice(f));
     let head = read.map_or(Digest32(head), |(_, head)| head);
     let chain = LoopLog::decode_verified(&bytes, head).map_err(|e| {
         refuse(
