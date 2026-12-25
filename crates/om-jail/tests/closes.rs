@@ -209,6 +209,12 @@ fn the_names_of_what_a_jail_closes() {
     let closed = jail(Network::Closed);
     assert_eq!(closed.closes(), with(NETWORK_CLOSED));
     assert_eq!(closed.network(), Network::Closed);
+    // Landlock has no rule for the control files, and says so.
+    let refused = jail(Network::Closed).keep_control_files(true).unwrap_err();
+    assert!(
+        refused.contains("Landlock grants a folder whole"),
+        "{refused}"
+    );
     // No two names are the same, and each says which rule it is.
     let mut names = with(NETWORK_CLOSED);
     names.push(OTHER_SOCKETS_CLOSED);

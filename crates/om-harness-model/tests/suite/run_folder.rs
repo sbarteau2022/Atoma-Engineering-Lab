@@ -527,6 +527,8 @@ fn a_run_that_leaves_in_an_error_after_its_loop_closes_its_folder_and_leaves_a_r
         out.display().to_string()
     );
     assert!(lines.next().unwrap().starts_with(&grants), "{text}");
+    let next = lines.next().unwrap();
+    assert!(next.starts_with("control-files: "), "{text}");
     assert!(
         lines
             .next()
