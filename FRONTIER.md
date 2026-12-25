@@ -4985,7 +4985,7 @@ read_by       Claude cloud session, 2026-12-23; passages on the policies, traini
 id            LIT-A-SPEC-66
 title         Speculative Acceptance Does Not Decay with Position: A Full-Length Diagnostic on Long Chain-of-Thought with Independent Drafts (arXiv 2610.30644)
 authors       Meng
-date          2026-10
+date          2026-10-25
 claims        Target DeepSeek-R1-Distill-Qwen-7B, drafts of 1.5B (same and other family), 500 problems. After removing a greedy repetition artifact, acceptance does not fall with position within 0 to 8K tokens (greedy, argmax agreement 0.91 to 0.94) or 0 to 12K (sampling, 0.856 to 0.882); if anything it rises. Rejections concentrate on high-entropy "reflection" tokens. Fitting the draft to the target's trajectories (LoRA, three arms) does not raise mean accepted length (differences at most 0.02 tokens a round).
 value_to_us   Supports POSTULATE G as built: one acceptance level per stream with bursts of rejection, not a trend in position. So the leak, not a position term, is the right place for within-stream change, and the candidates of U3 vary the leak.
 disposition   supports the generative model of §3.6.2 (0)
@@ -7662,3 +7662,270 @@ read_by       cloud session, 2026-12-15, verbatim passages
 #### C-HAR.1.4 Found and not read (titles and abstracts only)
 
 Meta-Harness (arXiv:2603.28052), MESH-Harness (2610.05300), HarnessFlow (2611.06254), Harmony Harness (2610.15150), Mixture of Self-Improving Branches (2609.37834), Recursive Harness Self-Improvement (2607.15524), Multi-Task Self-Evolving Harnesses (2609.38372), Self-Evolving Coding Agents via Harness-Policy Optimization (2610.22791), Co-Harness (2607.22688), SIA (2605.27276), HarnessX (2606.14249), VeRO (2602.22480), ActiveSaddler (2610.00906), SBCO (2608.10157), SoL-Pi (2609.20519), Learning from Research (2609.40169), Self-Evolving Agent Harness (2610.18813), Hierarchical Self-Improvement (2608.08466), Recursive Harness survey (2607.13104), Agent System and Harness Design survey (2606.20683); compaction: CompactionRL (2607.05378), CompAct-Bench (2611.25673), Context Window Lifecycle (2606.11213), Addressable Recall Compaction (2607.25066), MemPrice (2610.24955), Slipstream (2605.08580), ACON (2510.00615), Lost in Context Compaction (2608.11242), Memex(RL) (2603.04257), Continuous Context Management (2609.35540), MEMENTO (2611.00244), Persistent Context Graphs (2609.40118), rate-distortion view of compaction (2607.08032); code-as-action: ProgAgent (2610.14774), HyperTool (2606.13663), CaveAgent (2601.01569), OpenAI4S (2609.15096), CodeDelegator (2601.14914); NOOA's own paper (2607.20709) and Harness^2's (2610.14224) were known from their repositories and not re-read here.
+
+### C-HAR.2 Receipts, replay, governed resets, learned drafts and run streams (deepdive of 2026-12-24)
+
+#### C-HAR.2.0 Search record
+
+| Field | Value |
+|---|---|
+| Asked by | ONE_MIND.md design task DOC-4: the literature under the five packets SEAL (§8.4.49), SYS (§8.4.50), GOV (§8.4.51), CIRC (§8.4.52) and EDGE (§3.4.2.1), one R22 card each in `evidence/review/` (`seal-r22.txt`, `system-gate-r22.txt`, `governor-r22.txt`, `circuit-r22.txt`, `edge-r22.txt`). |
+| Method | Web search by topic, then the arXiv PDFs and the projects' own pages fetched and converted to text. What was read of each is in its `read_by` line; most are abstracts, introductions and the sections named there, not whole papers. |
+| Already here | Chronicle (LIT-A-DET-24), SuffixDecoding (A-SPEC.2), datastore leaks through draft timing (A-SPEC.7). Not repeated. |
+| Reproduced by us | Nothing. |
+
+#### C-HAR.2.1 Summaries
+
+```text
+id            LIT-C-HAR-35
+aspect        C-HAR (packets SEAL, EDGE)
+title         AEX: Non-Intrusive Multi-Hop Attestation and Provenance for LLM APIs
+authors       Yongjie Guan
+venue         arXiv:2603.14283v1 [cs.CR]
+date          2026-03-15
+links         https://arxiv.org/abs/2603.14283
+evidence      preprint
+claims        A signed attestation that binds the request a client can see to a complete response or a committed stream, at the API boundary: explicit request-binding modes, receipts for declared transforms, checkpoint proofs for stream prefixes. Known mechanisms only (canonical JSON, hashing, signatures, hash chains); the author claims no new primitive. Stated non-goals: it does not prove the model's weights, the absence of hidden prompts, or factual correctness. Measurements are of a simulator on one host.
+value_to_us   The nearest published shape to the run seal, one level down: it attests one exchange of one provider; the seal joins every exchange of a run to the engine's own record. Its explicit prefix-versus-complete distinction is the one to keep when a stream is cut.
+disposition   idea only
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract, introduction, goals and limitations; not the protocol sections
+```
+
+```text
+id            LIT-C-HAR-36
+aspect        C-HAR (packets SEAL, EDGE)
+title         Internet-Draft draft-chueayen-attestation-receipts-05 (attestation receipts)
+authors       A. Chueayen (Aqta Technologies Limited)
+venue         IETF Internet-Draft, revision 05, informational; an individual draft, not a standard
+date          2026-10-25
+links         https://www.ietf.org/archive/id/draft-chueayen-attestation-receipts-05.txt
+evidence      draft specification
+claims        Signed receipts with an optional, issuer-filled chain field. Says plainly what a receipt does not show: detecting an omission needs evidence outside the format (section 2); a record does not prove time, execution or correctness (12.1); the key must be pinned out of band (12.2); an issuer can equivocate, omit, backdate, reorder or disclose selectively, and no mechanism in the document detects omission; an external witness or an append-only log helps with equivocation, reordering and selective disclosure (12.3).
+value_to_us   The clearest published list of what a signature over a chain leaves open. The seal's stated limits should be read against section 12.3.
+disposition   use section 12 as a checklist
+repro         not applicable
+conflicts     none found
+read_by       cloud session, 2026-12-24; sections 2 and 12, verbatim; the rest not read
+```
+
+```text
+id            LIT-C-HAR-37
+aspect        C-HAR (packets SEAL, EDGE)
+title         No Decision Without a Record: Fail-Closed Evidence Completeness and Its Cost in an Agent Policy Decision Point
+authors       Animesh Shaw
+venue         arXiv:2611.40782v1 [cs.CR]
+date          2026-11-30
+links         https://arxiv.org/abs/2611.40782
+evidence      preprint
+claims        A hash chain that lost its newest entries still verifies, so tamper evidence is not completeness. The system writes each decision to the chain before it answers and answers 503 when it cannot. 70 runs, 13 kinds of fault, 155,946 requests: no returned decision missing. A control with asynchronous commit lost 7 decisions clients had already been given, at least one in each of 5 runs, and every one of those chains still verified. The chain lists decisions, not executions: 287 requests were recorded and never answered. Completeness was judged by a record held by the client. The append is about 45% of server time at low load.
+value_to_us   Our admission log follows the same order (append and sync before the first token). What the paper adds is the test: compare the log with a record held elsewhere, and show that the comparison fires on a planted loss.
+disposition   adopt the method (client-side or cross-log completeness check with a positive control)
+repro         harness and data said to be released; not reproduced by us
+conflicts     one laptop, benign faults only, one author built both the system and its judge
+read_by       cloud session, 2026-12-24; abstract, sections 1 and 8, verbatim; results from the summary of findings
+```
+
+```text
+id            LIT-C-HAR-38
+aspect        C-HAR (packets SEAL, EDGE)
+title         Secure Logging with Security against Adaptive Crash Attack
+authors       Sepideh Avizheh, Reihaneh Safavi-Naini, Shuai Li
+venue         arXiv:1910.14169v1 [cs.CR]
+date          2019-10-30
+links         https://arxiv.org/abs/1910.14169
+evidence      preprint (short version published elsewhere, not checked)
+claims        An attacker who can edit the log and then crash the system leaves a state that looks like a normal crash. The authors argue that every earlier scheme, SLiC included, falls to an adversary who can see the log after each operation, and that a logger which cannot protect its key state cannot do better. Their scheme needs a small protected memory holding evolving keys.
+value_to_us   Bounds what a file-only log can claim: on a run that never closed, a cut tail and a crash cannot be told apart from the files alone.
+disposition   state the limit; no protected memory is built
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract, introduction and the adversary model; proofs not read
+```
+
+```text
+id            LIT-C-HAR-39
+aspect        C-HAR, A-DET (packet SYS)
+title         Deterministic Replay for AI Agent Systems (agrepl)
+authors       Rasheed Mudasiru
+venue         arXiv:2607.16200
+date          2026-07
+links         https://arxiv.org/abs/2607.16200
+evidence      preprint
+claims        An intercepting proxy records an agent's HTTP traffic and serves it back; a request is matched by SHA-256 of method, URL and body, and strict mode refuses an unmatched one. 250 replays all matched; the median step is 98.3% faster because no model runs. Limits named: file and database side effects are not captured, exact match breaks on a changed body, no gRPC or HTTP/2.
+value_to_us   Replays the traffic by leaving the model out. The system gate does the reverse for the engine: it runs the model step and forces the recorded token, so the engine's own path is what is tested.
+disposition   idea only
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract, method and limitations
+```
+
+```text
+id            LIT-C-HAR-40
+aspect        C-HAR (packet GOV)
+title         CompactionRL: Reinforcement Learning with Context Compaction for Long-Horizon Agents
+authors       Yujiang Li, Zhenyu Hou, Yi Jing, Jie Tang, Yuxiao Dong
+venue         arXiv:2607.05378v2 [cs.LG]
+date          v2 2026-10-01
+links         https://arxiv.org/abs/2607.05378
+evidence      preprint
+claims        Trains the task policy and the summary writer together across compactions. Against the same base model with compaction at inference only: GLM-4.5-Air reaches 66.4% on SWE-bench Verified and 26.2% on Terminal-Bench 2.0 (+6.6 and +4.9 points); GLM-4.7-Flash gains 5.5 and 6.7 points.
+value_to_us   Evidence that how a context is compacted changes task success, so a reset decision scored only by tokens misses part of its effect.
+disposition   cite; training is out of scope for the governor
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract and introduction
+```
+
+```text
+id            LIT-C-HAR-41
+aspect        C-HAR (packet GOV)
+title         Beyond Compaction: Structured Context Eviction for Long-Horizon Agents (CWL)
+authors       Andrew Semenov, Svyatoslav Dorofeev
+venue         arXiv:2606.11213v1 [cs.CL]
+date          2026-05-01
+links         https://arxiv.org/abs/2606.11213
+evidence      preprint
+claims        The agent marks typed, dependency-linked episodes as it works; a fixed policy with no model call evicts by that graph when the budget is passed. One session of 89 tasks ran over 80 million tokens. The authors report odd exploration in some sessions which they could not attribute to the scheme or rule out.
+value_to_us   A deterministic reset policy by structure, not by token count: the nearest neighbour of a governed reset point. It gives no per-decision record and no counterfactual.
+disposition   idea only
+repro         not reproduced by us
+conflicts     own caveat: behaviour changes not isolated
+read_by       cloud session, 2026-12-24; abstract, introduction and limitations
+```
+
+```text
+id            LIT-C-HAR-42
+aspect        C-HAR (packet GOV)
+title         Off-Policy Evaluation for Ranking Policies under Deterministic Logging Policies
+authors       Koichi Tanaka and others (Yuta Saito last)
+venue         arXiv:2603.21485v1 [cs.LG]; ICLR 2026
+date          2026-03-23
+links         https://arxiv.org/abs/2603.21485
+evidence      peer-reviewed
+claims        The usual estimators of a new policy's value from logged data need the logging policy to be random enough; when it is fully deterministic they are severely biased. The proposed estimator uses the randomness of user clicks instead.
+value_to_us   A shadow governor's log is exactly this case: the default always runs. There is no click to lean on.
+disposition   use as a limit
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract and introduction
+```
+
+```text
+id            LIT-C-HAR-43
+aspect        C-HAR (packet GOV)
+title         Off-policy evaluation beyond overlap: partial identification through smoothness
+authors       Samir Khan, Martin Saveski, Johan Ugander
+venue         arXiv:2305.11812v2 [stat.ME]
+date          v2 2024-03-08
+links         https://arxiv.org/abs/2305.11812
+evidence      preprint
+claims        Where the logged policy never takes the new policy's action, the value there is not identified; under a smoothness assumption it can be bounded above and below, and the bounds are computable in closed form.
+value_to_us   Without random choices or a second arm, a shadow log gives at best bounds, and only if smoothness is argued.
+disposition   use as a limit
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract and introduction
+```
+
+```text
+id            LIT-C-HAR-44
+aspect        A-SPEC, C-HAR (packet CIRC)
+title         Towards Efficient Agents: A Co-Design of Inference Architecture and System (AgentInfer, AgentSAM)
+authors       Weizhe Lin and others (Huawei)
+venue         arXiv:2512.18337v2 [cs.CL]
+date          v2 2026-02-24
+links         https://arxiv.org/abs/2512.18337
+evidence      preprint
+claims        Drafts from a suffix automaton over earlier sessions as well as the current one. In the ablation, drafting from the request's own context cuts end-to-end time by 16.3%, and adding other sessions by 21.2%, on BrowseComp-zh with the current question left out of the memory. The whole system claims 1.8 to 2.5 times.
+value_to_us   The nearest neighbour of the first circuit, and its size: other sessions add about 5 points over the session's own text. In the parts read, nothing says which sessions may enter the memory, and no draft is traced to its session.
+disposition   control to copy: leave the task's own run out of the store
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract, introduction and section 6.5
+```
+
+```text
+id            LIT-C-HAR-45
+aspect        A-SPEC (packet CIRC)
+title         TraceSpec: Understanding and Improving Speculative Decoding for LLM Agents
+authors       Jihao Zhao and others
+venue         arXiv:2610.41177v2 [cs.CL]
+date          v2 2026-11-06
+links         https://arxiv.org/abs/2610.41177
+evidence      preprint
+claims        Mean acceptance can rise with context length while falling for the same kind of decision in matched tasks, because the mix of steps changes. Acceptance and speed can also part: for one drafter on browsing tasks acceptance rises from 3.633 to 5.479 tokens per round while throughput falls from 82.73 to 22.54 tokens/s.
+value_to_us   A pooled acceptance count can hide the opposite trend; compare the same request across arms.
+disposition   adopt (paired comparison)
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract, section 3 passages and the corpus appendix
+```
+
+```text
+id            LIT-C-HAR-46
+aspect        C-HAR (packet CIRC)
+title         MemoryGraft: Persistent Compromise of LLM Agents via Poisoned Experience Retrieval
+authors       Saksham Sahai Srivastava, Haoyu He
+venue         arXiv:2512.16962v1 [cs.CR]
+date          2025-12-18
+links         https://arxiv.org/abs/2512.16962
+evidence      preprint
+claims        Files an agent reads while working can lead it to store malicious 'successful experiences'; later, similar tasks retrieve them and the agent copies the unsafe pattern, across sessions. Shown on MetaGPT's DataInterpreter with GPT-4o.
+value_to_us   The threat to any memory fed by past runs. A passed verifier says the task was done, not that the text is safe.
+disposition   threat model for the mind's enrolment
+repro         code public; not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract and introduction
+```
+
+```text
+id            LIT-C-HAR-47
+aspect        C-HAR (packet CIRC)
+title         MemAudit: Post-hoc Auditing of Poisoned Agent Memory via Causal Attribution and Structural Anomaly Detection
+authors       Zhewen Tan and others
+venue         arXiv:2605.23723v1 [cs.AI]
+date          2026-05-22
+links         https://arxiv.org/abs/2605.23723
+evidence      preprint
+claims        After a harmful output, replays with memories removed to score each memory's causal part, and looks for structural outliers. Attack success falls from 70% to 0% (question answering) and from 83.3% to 0% (RAP) against one attack; it weakens as poisoning becomes dense.
+value_to_us   Works backwards by experiment because the memory kept no origin. Our atoms carry the run that minted them, so the origin is a lookup; the causal question (did this atom matter) is still an experiment.
+disposition   idea only
+repro         not reproduced by us
+conflicts     none found
+read_by       cloud session, 2026-12-24; abstract and introduction
+```
+
+```text
+id            LIT-C-HAR-48
+aspect        C-HAR (packet EDGE)
+title         Agent protocols for watching and steering a run: Agent Client Protocol v2 (cancellation), A2A 1.0.0, LangGraph agent server
+authors       the projects' own documentation
+venue         agentclientprotocol.com; a2a-protocol.org; docs.langchain.com
+date          read 2026-12-24
+links         https://agentclientprotocol.com ; https://a2a-protocol.org/latest/specification/ ; https://docs.langchain.com/langsmith/agent-server-changelog
+evidence      specification and vendor documentation
+claims        ACP: on a cancelled session the agent must cancel each pending permission request, the client answers `cancelled`, and late answers should be ignored. A2A 1.0.0: `SubscribeToTask` reattaches to a task that is not terminal and first returns the task as it stands; a stream must close at a terminal state; `TASK_STATE_INPUT_REQUIRED` is an interrupted state, not a terminal one; a client that reconnects may miss status messages, which must not carry critical information. LangGraph: a run join takes `Last-Event-ID`, rejects a malformed one with 422, sends a `gap` event when events may be missing, and keeps a run's events for 2 minutes by default.
+value_to_us   All three resume a stream; none, in the parts read, makes the stream itself a checked record. The 2-minute window and the `gap` event are what a file-backed stream removes.
+disposition   align names with A2A 1.0.0
+repro         not applicable
+conflicts     none found
+read_by       cloud session, 2026-12-24; ACP cancellation page in full; A2A sections on streaming, task states and subscribe; the LangGraph changelog by keyword
+```
+
+#### C-HAR.2.2 What the summaries say when read together
+
+1. **A chain that verifies is not a complete chain.** The newest entries can go and what is left still holds (37, 38); no receipt format detects omission from inside itself (36). Completeness needs a second record.
+2. **A log of what a fixed default did cannot value what was not done.** With no randomness in the logging policy the usual estimators fail (42) and only bounds are left (43).
+3. **Drafting from other sessions helps a little more than drafting from one's own** (44), and a pooled acceptance count can point the wrong way (45).
+4. **Memory fed by past runs is an attack surface, and origin is usually missing** (46, 47).
+5. **Streams resume, but the stream is not the record** (48).
+
+#### C-HAR.2.3 Gaps
+
+| Item | Status |
+|---|---|
+| Crash recovery of an inference engine checked by replay | no paper found in this pass; absence of a find is not evidence that none exists |
+| Shadow-mode or off-policy evaluation of a context-reset controller | no paper found in this pass |
+| WAR (arXiv:2607.17299), suffix reuse across rollouts with a load-dependent switch | abstract only; no entry |

@@ -27,6 +27,7 @@ const COMPLETION: &str = r#"{"prompt":"ab","temperature":0,"max_tokens":4,"strea
 /// Small numbers, none of them the stated one, and room for one body.
 fn small() -> EdgeLimits {
     EdgeLimits {
+        tls_handshake_timeout: Duration::from_secs(7),
         max_connections: 9,
         h1_header_read_timeout: Duration::from_millis(400),
         h1_max_headers: 50,
@@ -41,6 +42,7 @@ fn small() -> EdgeLimits {
         h2_max_local_error_resets: 6,
         h2_keep_alive_interval: Duration::from_secs(8),
         h2_keep_alive_timeout: Duration::from_secs(3),
+        sse_keep_alive: Duration::from_secs(11),
         body_read_timeout: Duration::from_millis(300),
         body_budget_bytes: BODY as u64,
     }
@@ -92,6 +94,12 @@ fn the_route_and_the_server_s_own_settings_show_the_record_it_was_given() {
             EdgeLimits::STATED.get(field),
             "{field:?}"
         );
+        // This server speaks clear text, so nothing of TLS is said of it.
+        if field == LimitField::TlsHandshakeTimeout {
+            assert_eq!(info["limits"].get(field.name()), None);
+            assert_eq!(info["tls"], serde_json::Value::Null);
+            continue;
+        }
         assert_eq!(info["limits"][field.name()], limits.get(field), "{field:?}");
     }
     // RFC 9113 §6.5.2: 3 streams, 4 stream window, 5 frame, 6 header list.

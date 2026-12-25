@@ -1189,6 +1189,8 @@ fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end(
         let mut first = Vec::with_capacity(LIVE);
         tokio::time::timeout(Duration::from_secs(120), async {
             for rx in &mut live {
+                // That the driver took it comes first, and is no token.
+                assert_eq!(rx.recv().await, Some(om_server::Event::Admitted));
                 first.push(rx.recv().await);
             }
         })
@@ -1312,6 +1314,7 @@ fn pump_live_load_measure() {
                 let mut got = Vec::new();
                 loop {
                     match rx.recv().await {
+                        Some(om_server::Event::Admitted) => {}
                         Some(om_server::Event::Token(t)) => got.push(t),
                         Some(om_server::Event::Done { .. }) => break,
                         other => panic!("request {i}: {other:?}"),

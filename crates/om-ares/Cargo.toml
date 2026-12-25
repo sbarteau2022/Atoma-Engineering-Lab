@@ -10,7 +10,13 @@ description = "The app edge (packet EDGE, ONE_MIND.md §3.4.2.1): the view types
 workspace = true
 
 [dependencies]
+# A run's own record, read and verified by the crates that write it: the loop
+# log, the coordinator's chain, the taps and the seat's acts (EDGE-3).
+om-coord = { path = "../om-coord" }
+om-harness = { path = "../om-harness" }
+om-ir = { path = "../om-ir" }
 om-json = { path = "../om-json" }
+om-private = { path = "../om-private" }
 sha2 = "0.10.9"
 
 [dev-dependencies]

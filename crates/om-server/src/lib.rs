@@ -4,8 +4,9 @@
 //! The source engine had no HTTP front (its binary only idles), so this is
 //! new code, not an intake. No source file is carried.
 //!
-//! One listener speaks HTTP/1.1 and cleartext HTTP/2 (prior knowledge), chosen
-//! per connection from the client's first bytes. Generated tokens are streamed
+//! One listener speaks HTTP/1.1 and HTTP/2: in clear text, chosen per
+//! connection from the client's first bytes, or, given a certificate, over
+//! TLS 1.3 alone, chosen by ALPN (see [`tls`]). Generated tokens are streamed
 //! as server-sent events.
 //!
 //! This crate is outside the model boundary (ONE_MIND.md §3.2): JSON is
@@ -55,6 +56,7 @@ mod reply;
 mod sse;
 pub mod tap;
 pub mod text;
+pub mod tls;
 mod tools;
 pub mod width_store;
 

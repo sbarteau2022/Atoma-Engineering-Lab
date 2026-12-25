@@ -17,10 +17,11 @@
 //! - every body field this module does not read is refused by serde (400), and
 //!   what the chat template does not carry is refused by name by the renderer
 //!   (422, `feature=` in the message). The fields read are `prompt` (one
-//!   string) or `messages`, `max_tokens`, `stream`, `model`, `temperature`,
-//!   `top_p`, `seed` and `n`, plus what the chat renderer reads. Fields that
-//!   ordinary OpenAI clients send and this server refuses include
-//!   `stream_options`, `max_completion_tokens`, `stop`, `user`,
+//!   string) or `messages`, `max_tokens`, `stream`, `stream_options` (with
+//!   `include_usage` and nothing else, and only beside `"stream": true`),
+//!   `model`, `temperature`, `top_p`, `seed` and `n`, plus what the chat
+//!   renderer reads. Fields that ordinary OpenAI clients send and this server
+//!   refuses include `max_completion_tokens`, `stop`, `user`,
 //!   `frequency_penalty`, `presence_penalty`, `logprobs` and
 //!   `response_format`; so is a `prompt` given as an array and a `stream` of
 //!   `null`;
@@ -35,9 +36,9 @@
 //!   random part and no tail to cut;
 //! - tools are read since packet A-1: `tools`, an assistant message's
 //!   `tool_calls` and a tool message's `tool_call_id` (`tools.rs` states the
-//!   rules). A stream with tools is refused by name (422,
-//!   `feature=stream_tools`): calls are read from a whole reply. `tool_choice`
-//!   is not read, so it is refused like every other unread field;
+//!   rules), in a stream too ([`crate::reply`] says when a call is sent).
+//!   `tool_choice` is not read, so it is refused like every other unread
+//!   field;
 //! - `model`, when given, must be the name the server serves (the final
 //!   component of `--tokenizer-dir`), or the request is invalid (400).
 //!
@@ -89,6 +90,27 @@ pub struct Prepared {
     /// The tools the body offered: the reply is read for calls when there are
     /// any.
     pub(crate) tools: Vec<Offered>,
+    /// `stream_options.include_usage`: the counts ride on a chunk of their
+    /// own.
+    pub(crate) usage_chunk: bool,
+}
+
+/// `stream_options`, which only a body that asks for a stream may carry.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StreamOptions {
+    #[serde(default)]
+    include_usage: bool,
+}
+
+fn usage_chunk(stream: bool, options: Option<StreamOptions>) -> Result<bool, OmError> {
+    match options {
+        Some(_) if !stream => Err(OmError::Invalid(
+            "stream_options is given and stream is not true".into(),
+        )),
+        Some(o) => Ok(o.include_usage),
+        None => Ok(false),
+    }
 }
 
 /// Packet SYS-1. A recorded exchange in token space ([`TextEdge::forced_reply`]).
@@ -201,17 +223,19 @@ impl TextEdge {
         max_prompt_tokens: usize,
         max_new_tokens: u32,
     ) -> Result<Prepared, OmError> {
-        let (ids, spans, max_tokens, stream, model, tools, lane) = match route {
+        let (ids, spans, max_tokens, stream, usage_chunk, model, tools, lane) = match route {
             TextRoute::Completions => {
                 let b: CompletionBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let lane = lane_of(b.lane)?;
+                let usage = usage_chunk(b.stream, b.stream_options)?;
                 let run = self.program.render_plain(b.prompt.as_bytes(), b"")?;
                 (
                     run.ids,
                     run.spans,
                     b.max_tokens,
                     b.stream,
+                    usage,
                     b.model,
                     Vec::new(),
                     lane,
@@ -221,6 +245,7 @@ impl TextEdge {
                 let mut b: ChatBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let lane = lane_of(b.lane.take())?;
+                let usage = usage_chunk(b.stream, b.stream_options.take())?;
                 let (request, tools) = b.to_request()?;
                 let run = self.program.render_chat(&self.template, &request, b"")?;
                 (
@@ -228,18 +253,13 @@ impl TextEdge {
                     run.spans,
                     b.max_tokens,
                     b.stream,
+                    usage,
                     b.model,
                     tools,
                     lane,
                 )
             }
         };
-        if stream && !tools.is_empty() {
-            return Err(OmError::Refused(format!(
-                "text routes: tool calls are read from a whole reply, not from a stream (feature=stream_tools, tools={})",
-                tools.len()
-            )));
-        }
         if ids.is_empty() {
             return Err(OmError::Invalid("the prompt has no tokens".into()));
         }
@@ -267,6 +287,7 @@ impl TextEdge {
             stream,
             model,
             tools,
+            usage_chunk,
         })
     }
 
@@ -440,6 +461,8 @@ struct CompletionBody {
     #[serde(default)]
     stream: bool,
     #[serde(default)]
+    stream_options: Option<StreamOptions>,
+    #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     temperature: Option<f64>,
@@ -465,6 +488,8 @@ struct ChatBody {
     max_tokens: u32,
     #[serde(default)]
     stream: bool,
+    #[serde(default)]
+    stream_options: Option<StreamOptions>,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]

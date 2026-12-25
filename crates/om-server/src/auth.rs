@@ -35,9 +35,10 @@
 //!
 //! # What this does not do
 //!
-//! - The listener is clear text. A token sent to it from another machine can
-//!   be read on the path. A remote listener is refused by default; the gate
-//!   does not make one safe (SEC-7).
+//! - It does not hide the token on the way. Sent in clear text from another
+//!   machine it can be read on the path; TLS on the listener is what closes
+//!   that ([`crate::tls`], SEC-7). A clear-text listener that other machines
+//!   reach is refused unless it was asked for by name.
 //! - One credential, one principal: whoever holds the token is the operator.
 //! - The chain has no key and its head is written beside it. It detects an
 //!   edit, a truncation or a reordering against a head the reader holds

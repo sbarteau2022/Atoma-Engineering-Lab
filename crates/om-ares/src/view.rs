@@ -355,6 +355,12 @@ pub struct Digest(pub [u8; 32]);
 #[cfg_attr(test, derive(ts_rs::TS), ts(type = "string"))]
 pub struct RunId(pub [u8; 32]);
 
+impl std::fmt::Display for Digest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
 impl View for Digest {
     fn write(&self, out: &mut Vec<u8>) {
         write_hex(out, &self.0);
@@ -624,6 +630,8 @@ pub enum EventSource {
         request_id: u64,
     },
     Seat,
+    /// The events log itself: what the edge did to its own file.
+    Edge,
 }
 
 impl View for EventSource {
@@ -642,6 +650,7 @@ impl View for EventSource {
                 o.close();
             }
             EventSource::Seat => Obj::tagged(out, "seat").close(),
+            EventSource::Edge => Obj::tagged(out, "edge").close(),
         }
     }
     fn read(n: &Node, at: &str) -> Result<Self, ViewError> {
@@ -654,6 +663,7 @@ impl View for EventSource {
                 ("coord", &[]),
                 ("engine", &["request_id"]),
                 ("seat", &[]),
+                ("edge", &[]),
             ],
         )?;
         Ok(match w {
@@ -665,7 +675,8 @@ impl View for EventSource {
             "engine" => EventSource::Engine {
                 request_id: field(m, at, "request_id")?,
             },
-            _ => EventSource::Seat,
+            "seat" => EventSource::Seat,
+            _ => EventSource::Edge,
         })
     }
 }
@@ -690,8 +701,17 @@ pub enum EventBody {
         frame: Digest,
         core: Option<Digest>,
     },
-    /// A person's act on the seat, and the name of the principal.
-    SeatAct { act: SeatAct, principal: String },
+    /// A person's act on the seat, and the digest of the credential it was
+    /// made with. The run's record holds that digest and no name; the names
+    /// stand in the gate's token file, which is not the run's.
+    SeatAct { act: SeatAct, principal: Digest },
+    /// A frame cut short by a crash was removed from the end of the events log
+    /// when it was opened again: how many bytes went. The event's receipt is
+    /// the digest of those bytes. That event had never been sent.
+    Cut {
+        #[cfg_attr(test, ts(type = "string"))]
+        bytes: u64,
+    },
     /// The run's last event: the head of the run's own record (its loop
     /// log, or the coordinator's chain for a coordinated run).
     End { head: Digest },
@@ -732,6 +752,11 @@ impl View for EventBody {
                 o.field("principal", principal);
                 o.close();
             }
+            EventBody::Cut { bytes } => {
+                let mut o = Obj::tagged(out, "cut");
+                o.field("bytes", bytes);
+                o.close();
+            }
             EventBody::End { head } => {
                 let mut o = Obj::tagged(out, "end");
                 o.field("head", head);
@@ -751,6 +776,7 @@ impl View for EventBody {
                     &["turn", "attempt", "ticket", "frame", "core"],
                 ),
                 ("seat_act", &["act", "principal"]),
+                ("cut", &["bytes"]),
                 ("end", &["head"]),
             ],
         )?;
@@ -772,6 +798,9 @@ impl View for EventBody {
             "seat_act" => EventBody::SeatAct {
                 act: field(m, at, "act")?,
                 principal: field(m, at, "principal")?,
+            },
+            "cut" => EventBody::Cut {
+                bytes: field(m, at, "bytes")?,
             },
             _ => EventBody::End {
                 head: field(m, at, "head")?,
