@@ -175,8 +175,8 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
             "model-00002-of-00002.safetensors"
         ]
     );
-    assert_eq!(ck.shards[0].file_bytes, a.len() as u64);
-    assert_eq!(ck.shards[1].file_bytes, b.len() as u64);
+    assert_eq!(ck.shards[0].seen.bytes, a.len() as u64);
+    assert_eq!(ck.shards[1].seen.bytes, b.len() as u64);
     assert_eq!(
         ck.shards[0].header,
         Header {
@@ -377,7 +377,7 @@ fn d24_a_weight_file_reached_through_a_symbolic_link_is_counted() {
     let ck = discover(dir.path()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ck.shards.len(), 1);
     assert_eq!(ck.shards[0].name, "model.safetensors");
-    assert_eq!(ck.shards[0].file_bytes, first_shard(0).len() as u64);
+    assert_eq!(ck.shards[0].seen.bytes, first_shard(0).len() as u64);
     assert_eq!(ck.tensor_bytes(), 72);
     // The link's own name and the target's size enter the fingerprint.
     assert_eq!(

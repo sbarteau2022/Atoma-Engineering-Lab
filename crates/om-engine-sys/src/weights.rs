@@ -31,7 +31,9 @@ pub struct FileSeen {
     pub bytes: u64,
     /// Change time in seconds and nanoseconds, inode, device. A program can
     /// set a file's modification time, not its change time, which a write or, on
-    /// the usual Linux file systems, a rename moves on.
+    /// the usual Linux file systems, a rename moves on. A write through a shared
+    /// mapping moves it only when the kernel writes the page back, so a process
+    /// that already holds the file open for writing can go unseen.
     stamp: (i64, i64, u64, u64),
 }
 

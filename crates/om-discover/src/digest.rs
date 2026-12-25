@@ -125,7 +125,7 @@ impl Checkpoint {
                         "path={shown}, file_bytes={}, discovered_file_bytes={}, header_bytes={}, \
                          discovered_header_bytes={}, header_matches={}, same_file={}",
                         seen.bytes,
-                        shard.file_bytes,
+                        shard.seen.bytes,
                         header.header_bytes,
                         shard.header.header_bytes,
                         header == shard.header,

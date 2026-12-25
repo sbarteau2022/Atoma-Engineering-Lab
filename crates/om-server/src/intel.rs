@@ -459,7 +459,7 @@ fn model_report_on(
             out,
             "  {}  file_bytes={} tensors={} tensor_bytes={}",
             shard.name,
-            shard.file_bytes,
+            shard.seen.bytes,
             shard.header.tensors.len(),
             shard.header.data_bytes
         );

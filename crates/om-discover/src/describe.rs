@@ -261,8 +261,11 @@ fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, OmError> {
 /// The rotary parameters that apply to one layer type, with the name they
 /// were found under: `rope_parameters[type]` when keyed by layer type, else
 /// the flat `rope_parameters` or `rope_scaling` (two names of one fact).
-fn rope_params_for<'a>(c: &Cfg<'a>, block: Block) -> Result<Option<(String, &'a Obj)>, OmError> {
-    let Some((key, v)) = one_of(c, &["rope_parameters", "rope_scaling"])? else {
+fn rope_params_for<'a>(
+    block: Block,
+    stated: Option<(&'static str, &'a Value)>,
+) -> Result<Option<(String, &'a Obj)>, OmError> {
+    let Some((key, v)) = stated else {
         return Ok(None);
     };
     let params = as_object(key, v)?;
@@ -303,8 +306,15 @@ fn number_in(name: &str, obj: &Obj, key: &str) -> Result<Option<f64>, OmError> {
 }
 
 /// The rotary scheme of attention layer `index`, and the base it uses.
-fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Position, f64), OmError> {
-    let params = rope_params_for(c, block)?;
+/// `stated` is the rotary object of the configuration and its name.
+fn rotary(
+    c: &Cfg,
+    stated: Option<(&'static str, &Value)>,
+    block: Block,
+    index: usize,
+    head_dim: u32,
+) -> Result<(Position, f64), OmError> {
+    let params = rope_params_for(block, stated)?;
     let (name, obj) = match &params {
         Some((name, obj)) => (name.as_str(), Some(*obj)),
         None => ("", None),
@@ -911,6 +921,7 @@ fn build_layers(
 ) -> Result<Vec<LayerDescription>, OmError> {
     let mut gated_delta: Option<u64> = None;
     let mut mamba2: Option<u64> = None;
+    let mut rope = None;
     // Each state size is one number per model; it is computed when the first
     // layer of its kind is met, so a model without such layers never reads
     // the fields.
@@ -974,7 +985,15 @@ fn build_layers(
                 let position = if attention_nope || marked_free {
                     Position::None
                 } else {
-                    let (position, theta) = rotary(c, block, i, layer_dim)?;
+                    let (position, theta) = {
+                        // Looked up and compared once, not once a layer.
+                        let stated = match rope {
+                            Some(found) => found,
+                            None => one_of(c, &["rope_parameters", "rope_scaling"])?,
+                        };
+                        rope = Some(stated);
+                        rotary(c, stated, block, i, layer_dim)?
+                    };
                     if let Markers::Theta(per_layer) = marks {
                         if per_layer[i] != theta {
                             return Err(refuse(
@@ -1127,6 +1146,8 @@ pub(crate) fn describe(root: &Value) -> Result<Described, OmError> {
             "looked_in=text_config,root",
         ));
     };
+    let named = [model_type, root_type];
+    crate::keys::foreign(&c, named)?;
     let family = description_family(model_type, root_type);
     let family_note = FamilyNote {
         model_type: named_type.to_string(),
@@ -1213,7 +1234,7 @@ pub(crate) fn describe(root: &Value) -> Result<Described, OmError> {
     conventions.extend(stated.conventions);
 
     silent_defaults(&c, model_type, root_type, &layers)?;
-    crate::keys::foreign(&c, model_type, root_type, &layers)?;
+    crate::keys::foreign_layers(&c, named, &layers)?;
     crate::keys::closed(&c, model_type, root_type)?;
 
     let description = ModelDescription {

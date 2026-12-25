@@ -35,6 +35,15 @@ fn refusal(json: &str, edit: impl FnOnce(&mut Value)) -> String {
     }
 }
 
+/// The refusal of the same model under a type whose reference nobody has read,
+/// so that no key is another family's.
+fn unlisted_refusal(edit: impl FnOnce(&mut Value)) -> String {
+    refusal(QWQ, |v| {
+        v["model_type"] = json!("unlisted");
+        edit(v);
+    })
+}
+
 fn remove(v: &mut Value, key: &str) {
     v.as_object_mut().unwrap().remove(key);
 }
@@ -42,7 +51,7 @@ fn remove(v: &mut Value, key: &str) {
 #[test]
 fn d1_a_mistyped_expert_count_is_refused() {
     assert_eq!(
-        refusal(QWQ, |v| v["num_experts"] = json!("8")),
+        unlisted_refusal(|v| v["num_experts"] = json!("8")),
         "discover.num_experts: must be a non-negative integer that fits 32 bits (got=\"8\")"
     );
 }
@@ -50,14 +59,14 @@ fn d1_a_mistyped_expert_count_is_refused() {
 #[test]
 fn d2_a_bad_dense_layer_list_is_refused() {
     assert_eq!(
-        refusal(QWQ, |v| {
+        unlisted_refusal(|v| {
             v["num_experts"] = json!(8);
             v["mlp_only_layers"] = json!("0");
         }),
         "discover.mlp_only_layers: must be an array (got=\"0\")"
     );
     assert_eq!(
-        refusal(QWQ, |v| {
+        unlisted_refusal(|v| {
             v["num_experts"] = json!(8);
             v["mlp_only_layers"] = json!([64]);
         }),
@@ -69,7 +78,7 @@ fn d2_a_bad_dense_layer_list_is_refused() {
 #[test]
 fn d3_a_mistyped_block_list_is_refused_and_never_becomes_full_attention() {
     assert_eq!(
-        refusal(QWQ, |v| v["layers_block_type"] = json!("mamba")),
+        unlisted_refusal(|v| v["layers_block_type"] = json!("mamba")),
         "discover.layers_block_type: must be an array (got=\"mamba\")"
     );
     assert_eq!(
@@ -98,7 +107,7 @@ fn d4_a_mistyped_flag_is_refused() {
         "discover.use_sliding_window: must be true or false (got=\"false\")"
     );
     assert_eq!(
-        refusal(QWQ, |v| v["rope_traditional"] = json!(0)),
+        unlisted_refusal(|v| v["rope_traditional"] = json!(0)),
         "discover.rope_traditional: must be true or false (got=0)"
     );
 }
@@ -134,12 +143,12 @@ fn d6_a_mistyped_rotary_variant_is_refused() {
 fn d7_a_position_free_marker_is_0_1_true_or_false() {
     for (marker, shown) in [(json!(0.0), "0.0"), (json!("0"), "\"0\""), (json!(2), "2")] {
         assert_eq!(
-            refusal(QWQ, |v| v["no_rope_layers"] = json!(vec![marker; 64])),
+            unlisted_refusal(|v| v["no_rope_layers"] = json!(vec![marker; 64])),
             format!("discover.no_rope_layers[0]: must be 0, 1, true or false (got={shown})")
         );
     }
     assert_eq!(
-        refusal(QWQ, |v| v["no_rope_layers"] = json!([1, 1, 1])),
+        unlisted_refusal(|v| v["no_rope_layers"] = json!([1, 1, 1])),
         "discover.no_rope_layers: has a different number of entries than num_hidden_layers \
          (entries=3, num_hidden_layers=64)"
     );
@@ -241,7 +250,7 @@ fn d22_a_per_layer_rotary_base_is_position_free_at_zero_and_otherwise_must_agree
     let mut theta = vec![json!(1_000_000.0); 64];
     theta[63] = json!(10_000.0);
     assert_eq!(
-        refusal(QWQ, |v| v["layer_rope_theta"] = json!(theta)),
+        unlisted_refusal(|v| v["layer_rope_theta"] = json!(theta)),
         "discover.layer_rope_theta[63]: a per-layer rotary base that differs from the base the \
          other fields give is not read (layer_rope_theta=10000, rope_theta=1000000)"
     );
@@ -458,7 +467,7 @@ fn a_long_value_is_cut_before_the_character_that_crosses_the_limit() {
     // three bytes, the first of which starts at byte 95 and ends at 98.
     let long = format!("{}\u{20ac}\u{20ac}", "a".repeat(94));
     assert_eq!(
-        refusal(QWQ, |v| v["num_experts"] = json!(long)),
+        unlisted_refusal(|v| v["num_experts"] = json!(long)),
         format!(
             "discover.num_experts: must be a non-negative integer that fits 32 bits \
              (got=\"{}... [102 bytes])",

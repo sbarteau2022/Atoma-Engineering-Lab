@@ -1,6 +1,6 @@
 //! The closed list of configuration keys: every key a configuration states
-//! is read by this crate, or is in [`UNREAD`] with the reason why its value
-//! may be left alone. Any other key is refused by name.
+//! is read by this crate, or is in [`NOTES`], [`UNREAD`] or [`UNREAD_ROOT`]
+//! with the reason why its value may be left alone. Any other key is refused by name.
 //!
 //! Why: GLM-5.2 states `q_lora_rank`, `kv_lora_rank` and `index_topk`, and was
 //! described as plain full attention because nobody looked at them
@@ -20,7 +20,7 @@
 //! description marks such a model as unlisted ([`FamilyNote`]), and no engine
 //! here loads it.
 //!
-//! [`foreign`] is the other direction: a key this reader reads for one family
+//! [`foreign`] and [`foreign_layers`] are the other direction: a key this reader reads for one family
 //! and that the reference of the family named does not read.
 //!
 //! [`FamilyNote`]: crate::FamilyNote
@@ -221,43 +221,61 @@ const SLIDE_WHOLE: &[&str] = &["mistral", "qwen3_moe"];
 /// Keys this reader reads and the reference of these types does not.
 #[rustfmt::skip]
 const FOREIGN: &[(&[&str], &[&str])] = &[
+    // `rope_traditional`: only mlx-lm's llama and qwen2 read it; transformers rotates one way.
     (PLAIN, &["global_head_dim", "num_kv_shared_layers", "no_rope_layers", "layer_rope_theta", "hybrid_override_pattern",
-        "layers_block_type", "full_attention_interval", "n_routed_experts"]),
+        "layers_block_type", "full_attention_interval", "n_routed_experts", "rope_traditional", "final_logit_softcapping"]),
     (&["llama", "mistral", "qwen2", "qwen3"], &["num_experts", "num_local_experts", "num_experts_per_tok", "mlp_only_layers"]),
     (WEIGHTS_FAMILY_TYPES, &["global_head_dim", "num_kv_shared_layers", "no_rope_layers", "layer_rope_theta",
-        "hybrid_override_pattern", "layers_block_type", "n_routed_experts"]),
+        "hybrid_override_pattern", "layers_block_type", "n_routed_experts", "num_local_experts", "rope_traditional"]),
+    // Every layer has experts (`modeling_qwen3_5_moe.py` line 1046).
+    (&["qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text"], &["mlp_only_layers"]),
 ];
 
-/// Refuses what this reader took from a key that the named family's reference
-/// does not read. Zero, false and an empty list ask for nothing.
-pub(crate) fn foreign(
-    c: &Cfg,
-    text_type: Option<&str>,
-    root_type: Option<&str>,
-    layers: &[LayerDescription],
-) -> Result<(), OmError> {
-    let is = |types: &[&str]| {
-        [text_type, root_type]
-            .iter()
-            .flatten()
-            .any(|t| types.contains(t))
-    };
-    let named = text_type.unwrap_or("");
+fn named_in(named: [Option<&str>; 2], types: &[&str]) -> bool {
+    named.iter().flatten().any(|t| types.contains(t))
+}
+
+/// Refuses a key that this reader would apply and that the named family's
+/// reference does not read. Zero, false and an empty list ask for nothing.
+/// `named` is the model type of the text configuration, then the root's.
+pub(crate) fn foreign(c: &Cfg, named: [Option<&str>; 2]) -> Result<(), OmError> {
     let nothing = |v: &Value| {
         v.as_f64() == Some(0.0)
             || v == &Value::Bool(false)
             || v.as_array().is_some_and(Vec::is_empty)
     };
     for (types, keys) in FOREIGN {
-        for key in keys.iter().filter(|_| is(types)) {
+        for key in keys.iter().filter(|_| named_in(named, types)) {
             if let Some(v) = c.get(key).filter(|v| !nothing(v)) {
                 return Err(refuse(
                     key,
                     "belongs to another family: the reference code of this one does not read it",
-                    format!("{key}={}, model_type={named}", show(v)),
+                    format!("{key}={}, model_type={}", show(v), named[0].unwrap_or("")),
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// The same for what the layers came out as: kinds of layer the family has
+/// not, a rotated part of the head, a window that holds elsewhere.
+pub(crate) fn foreign_layers(
+    c: &Cfg,
+    named: [Option<&str>; 2],
+    layers: &[LayerDescription],
+) -> Result<(), OmError> {
+    let is = |types: &[&str]| named_in(named, types);
+    let named = named[0].unwrap_or("");
+    let other = layers
+        .iter()
+        .position(|l| !matches!(l.mixer, Mixer::Attention(_)));
+    if let Some(layer) = other.filter(|_| is(PLAIN)) {
+        return Err(refuse(
+            "layer_types",
+            "belongs to another family: every layer of this one is attention",
+            format!("layer={layer}, model_type={named}"),
+        ));
     }
     let attentions = || {
         layers.iter().filter_map(|l| match &l.mixer {
@@ -278,9 +296,9 @@ pub(crate) fn foreign(
     }
     let slides = |a: &Attention| matches!(a.span, Span::Sliding { .. });
     let on = c.bool_opt("use_sliding_window")? == Some(true);
-    let window = c.u32_opt("sliding_window")?.unwrap_or(0);
+    let window = c.u32_opt("sliding_window")?;
     let wrong = if attentions().any(slides) {
-        if is(&["llama"]) {
+        if is(&["llama"]) || is(WEIGHTS_FAMILY_TYPES) {
             Some("the layer pattern has sliding layers, and transformers has none in this family")
         } else if is(SLIDE_BY_SWITCH) && !on {
             Some(
@@ -292,7 +310,8 @@ pub(crate) fn foreign(
     } else {
         None
     };
-    let in_force = window > 0 && (on || !is(SLIDE_BY_SWITCH));
+    // The reference asks whether the window is stated, not whether it is zero.
+    let in_force = window.is_some() && (on || !is(SLIDE_BY_SWITCH));
     let wrong = wrong.or_else(|| {
         (is(SLIDE_WHOLE) && in_force && !attentions().all(slides)).then_some(
             "the layer pattern has full-attention layers, and transformers slides every layer of \
@@ -303,7 +322,7 @@ pub(crate) fn foreign(
         Err(refuse(
             "sliding_window",
             what,
-            format!("sliding_window={window}, model_type={named}"),
+            format!("sliding_window={window:?}, model_type={named}"),
         ))
     })
 }
@@ -376,7 +395,22 @@ pub(crate) fn closed(
         };
         let params = as_object(key, v)?;
         rope_closed(key, params)?;
-        // A block keyed by layer type holds neither number itself.
+        // A block keyed by layer type holds neither number itself; one that
+        // stands beside it has to be the base of one of its layer types.
+        let bases = || {
+            params
+                .values()
+                .filter_map(|v| v.as_object()?.get("rope_theta"))
+        };
+        if let Some(beside) = present(c.text, "rope_theta") {
+            if bases().next().is_some() && !bases().any(|b| b.as_f64() == beside.as_f64()) {
+                return Err(refuse(
+                    "rope_theta",
+                    &format!("no layer type of {key} states the value of the key beside it"),
+                    format!("rope_theta={beside}"),
+                ));
+            }
+        }
         for number in ["rope_theta", "partial_rotary_factor"] {
             let (inside, beside) = (present(params, number), present(c.text, number));
             if let (Some(a), Some(b)) = (inside, beside) {

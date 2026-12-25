@@ -38,6 +38,15 @@ DIS-15 review-1-public.txt: 357 of 576 public configurations are described, 322 
 DIS-16 The review's three files, built again: 133 MB of tokenizer.json refused in 0.8 s at 1,000 MB; 0.4 million entries in
        mrope_section refused in 0.03 s; 150,000 tensors read and sorted into towers in 0.18 s.
        The proven tokenizer takes 0.3 s and 183 MB as before.
-DIS-18 Every row of the table of silent defaults is held by a line of its own in tests/keys.rs. Left without a test: the
+DIS-18 Every row of the table of silent defaults has a line of its own in tests/keys.rs (one was held by its neighbour; the
+       third round mended that). Left without a test: the
        second look at a file's kind (a race between two system calls), and inode and device, which the change time covers.
 Not measured: Metal, CUDA.
+
+What the third round showed (2026-12-25, DIS-19 to DIS-22, after review-2.txt).
+
+DIS-19 Each of the reviewer's cases is refused by name; 357 of the 576 public configurations are described as before, with
+       the same whole text.
+DIS-20 The three folders, built again: 0.3 s and 281 MB, 1.5 s and 459 MB, 2.5 s and 923 MB; each refused.
+DIS-21 planted-3.txt: the faults, and which of them no test noticed at first.
+Tests  1,519 passed, 0 failed, 39 ignored in the nine crates that hold or use the change.

@@ -67,3 +67,20 @@ DIS-16 (medium)  A limit in bytes is not a limit in memory or time (F6: 8.5 GB f
        Must show: the review's three files refused or read in under 5 s and 2 GB.
 DIS-17 (low)  type against rope_type, absent norm_topk_prob of qwen3_next, add_bos_token and add_eos_token (F7 to F9).
 DIS-18 (low)  Eight planted faults and five rows of the table that no test noticed. Fix: a test for each, one over all rows.
+
+Third round, written 2026-12-25 after the independent review of 8d0f6801 (review-2.txt) and before any of it was built.
+
+DIS-19 (medium)  Seven more ways to describe a computation the named family's reference does not do: rope_traditional,
+       final_logit_softcapping, gated-delta layers in a family without them, dense layers in qwen3_5_moe, sliding layers in
+       the qwen3_5 types, a window of zero, num_local_experts where nobody reads it; and a rope_theta beside a block keyed
+       by layer type that holds another one. Fix: the table of foreign keys is asked before anything is described, and the
+       kinds of layer a family has are stated. Must show: each refused; the 576 public ones as before.
+DIS-20 (medium)  Three folders within every limit still cost up to half an hour or 2.3 GB: two rotary blocks compared once a
+       layer, index entries looked up by a walk over the files, a header limit that counts one file. Fix: compared once,
+       looked up in a set, and the 100 MB hold for the headers of a folder together.
+       Must show: each of the three under 5 s and 2 GB.
+DIS-21 (medium)  Of 33 entries taken out of the tables of DIS-14, 21 went unnoticed, and the row of qwen3_next's key/value
+       heads was held by its neighbour. Fix: the table written out once more in the test.
+DIS-22 (low)  A sentence that is untrue: a write through a shared mapping moves the change time only when the kernel writes
+       the page back, so such a write can go unnoticed. Fix: said where the claim is made. Hashing the bytes the engine
+       holds would close it; MLX reads the file by itself, so that waits for a loader of our own.

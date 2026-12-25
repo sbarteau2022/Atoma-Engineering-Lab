@@ -27,14 +27,14 @@
 
 use crate::cfg::{as_object, as_str, parse, present, refuse};
 use crate::describe::{describe, FamilyNote};
-use crate::safetensors::{open_shard, Header};
+use crate::safetensors::{open_shard, Header, MAX_HEADER_BYTES};
 use om_engine_ir::model::ModelDescription;
 use om_engine_sys::weights::FileSeen;
 use om_ir::digest::unhex;
 use om_ir::OmError;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::FileTypeExt;
@@ -47,7 +47,6 @@ pub struct Shard {
     pub seen: FileSeen,
     /// File name inside the checkpoint directory.
     pub name: String,
-    pub file_bytes: u64,
     pub header: Header,
 }
 
@@ -261,6 +260,8 @@ fn check_index(path: &Path, text: &str, shards: &[Shard]) -> Result<(), OmError>
         indexed.push((file, tensor.as_str()));
     }
     indexed.sort_unstable();
+    let folder: BTreeSet<&str> = shards.iter().map(|s| &*s.name).collect();
+    let named: BTreeSet<&str> = indexed.iter().map(|(file, _)| *file).collect();
     let differ = |what: &str, found: String| {
         Err(refuse(
             "index.weight_map",
@@ -268,19 +269,13 @@ fn check_index(path: &Path, text: &str, shards: &[Shard]) -> Result<(), OmError>
             format!("path={}, {found}", path.display()),
         ))
     };
-    if let Some((file, _)) = indexed
-        .iter()
-        .find(|(file, _)| !shards.iter().any(|s| s.name == *file))
-    {
+    if let Some((file, _)) = indexed.iter().find(|(file, _)| !folder.contains(file)) {
         return differ(
             "a weight file the index names is missing from the folder",
             format!("file={file:?}"),
         );
     }
-    if let Some(shard) = shards
-        .iter()
-        .find(|s| !indexed.iter().any(|(file, _)| s.name == *file))
-    {
+    if let Some(shard) = shards.iter().find(|s| !named.contains(&*s.name)) {
         return differ(
             "the folder holds a weight file the index does not name",
             format!("file={:?}", shard.name),
@@ -334,13 +329,22 @@ pub fn discover(dir: &Path) -> Result<Checkpoint, OmError> {
     };
     let mut shards = Vec::new();
     let mut listed = Vec::new();
+    let mut header_bytes = 0;
     for name in weight_files(dir)? {
         let (_, header, seen) = open_shard(&dir.join(&name))?;
+        // The format's limit for one file holds here for the folder.
+        header_bytes += header.header_bytes;
+        if header_bytes > MAX_HEADER_BYTES {
+            return Err(refuse(
+                "safetensors.header",
+                "the headers of the folder's weight files are together above the limit",
+                format!("header_bytes={header_bytes}, limit={MAX_HEADER_BYTES}, up_to={name:?}"),
+            ));
+        }
         listed.push((name.clone(), seen.bytes));
         shards.push(Shard {
             seen: seen.clone(),
             name,
-            file_bytes: seen.bytes,
             header,
         });
         files.push(seen);

@@ -866,8 +866,12 @@ Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up
 | DIS-12 | medium | A null passed for a statement, though the reference code fills it in like an absent key | null is absent, except where the reference reads it as this reader does |
 | DIS-13, DIS-14 | medium | A key was accepted where the reference does not look for it, or applied to a family whose code does not read it | refused by name, unless its value asks for nothing |
 | DIS-15 | medium | 45 of 369 public configurations were refused for keys that do no harm | those keys judged and listed |
-| DIS-16 | medium | A limit in bytes limits neither memory nor time: a tokenizer file of 133 MB took 8.5 GB | at most 4,000,000 JSON values a file, and two loops that grew with the square |
+| DIS-16 | medium | A limit in bytes limits neither memory nor time: a tokenizer file of 133 MB took 8.5 GB | at most 4,000,000 JSON values a file, and two loops that grew with the square gone |
 | DIS-17, DIS-18 | low | Two names of the rotary variant could differ; three keys that change the tokens or the experts were neither read nor refused; eight planted faults and five table rows that no test held | refused, and a test for each |
+| DIS-19 | medium | Found by the second review: five kinds of key and layer that one family has were still accepted for another | the table of foreign keys is asked before anything is described, and the kinds of layer a family has are stated |
+| DIS-20 | medium | Three folders within every limit took up to half an hour or 2.3 GB | two comparisons done once instead of once a layer or a file; the header limit counts the whole folder: 0.3, 1.5 and 2.5 s, under 1 GB |
+| DIS-21 | medium | 21 of 33 entries could leave the tables unnoticed | the table is written out once more in the test |
+| DIS-22 | low | A write through a shared mapping can go unseen by the file check | stated here; closing it needs a loader of our own that hashes what it hands to the engine |
 
 *Predictions checked* (`evidence/crate-audit/om-discover/`, preregistered). Edits of the configuration are served as the proven row: holds. Files are read more than once and a swap goes unnoticed: holds. The vocabulary can be read twice as fast with the same digest: holds. The digest by parts is three times faster on four threads: holds. Fewer than half of 60 public configurations are described: wrong, 36 were, and two of them wrongly, which is DIS-2.
 
@@ -880,9 +884,9 @@ Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up
 | What comes in | First layer | If that fails | What gets through |
 |---|---|---|---|
 | An edited `config.json` or tokenizer beside proven weights | the row's three digests | the closed list of keys, by family, and the engine's own check of tensor shapes | a checkpoint without a row is not served at all; `om-server intel` still describes it, as unproven |
-| A file or a link replaced while it is being read | one reading, and the real path from then on | size, change time and place on the disk, looked at again after the load | whoever can move the whole folder away and back during the load, write the disk below the file system, or set the machine's clock |
+| A file or a link replaced while it is being read | one reading, and the real path from then on | size, change time and place on the disk, looked at again after the load | whoever can move the whole folder away and back during the load, holds the file in a shared writable mapping, can write the disk below the file system, or set the machine's clock |
 | A pipe, a device or a huge file | the kind of file and its size, before it is read | the reader stops one byte past the limit, or at 4,000,000 JSON values (1 GB of memory) | a pipe put in place between the look and the opening makes the start wait; it never serves |
-| A weight file's header | the format's limit of 100 MB, three keys an entry, at most 64 dimensions, ranges that cover the data exactly | the engine reads the header again by itself | names and sizes that are well formed: 40 MB of header took 147 MB of memory |
+| A weight file's header | the format's limit of 100 MB, here for all files of a folder together, three keys an entry, at most 64 dimensions, ranges that cover the data exactly | the engine reads the header again by itself | names and sizes that are well formed: 40 MB of header took 147 MB of memory |
 | A key or a value this build does not know | refused by name | nothing | a key on the list whose reason is wrong |
 
 ### 3.4 Pillar A: inference and server

@@ -31,7 +31,8 @@ use om_engine_sys::engine::{Engine, MlxSettings, PoolConfig};
 use om_engine_sys::weights::{FileSeen, WeightConventions, WeightsDesc};
 use om_ir::digest::hex;
 use om_ir::{HoleId, OmError};
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("core.mlx: {what} ({detail})"))
@@ -134,8 +135,8 @@ pub fn mlx_engine(
             format!("convention={field}, handed={handed}, stated={stated}"),
         ));
     }
-    let seen = |path: &std::path::PathBuf| checkpoint.files.iter().any(|f| f.path == *path);
-    if let Some(path) = checkpoint.weights.shards.iter().find(|p| !seen(p)) {
+    let seen: HashSet<&PathBuf> = checkpoint.files.iter().map(|f| &f.path).collect();
+    if let Some(path) = checkpoint.weights.shards.iter().find(|p| !seen.contains(p)) {
         return Err(refuse(
             "a weight file is to be loaded and `files` does not say how it was when it was read",
             format!("path={}", path.display()),
@@ -150,7 +151,8 @@ pub fn mlx_engine(
         pool,
     )?;
     // The engine has opened and loaded the weight files by now, so a file that
-    // is still the one discovery read is the one the engine read.
+    // is still the one discovery read is the one the engine read, but for the
+    // writes `FileSeen` cannot see.
     for file in checkpoint.files {
         file.check_unchanged()?;
     }

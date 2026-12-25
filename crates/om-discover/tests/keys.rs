@@ -237,7 +237,11 @@ fn two_statements_of_one_fact_must_agree() {
         &format!("discover.dtype: states another value than torch_dtype, {second} (dtype=\"float16\", torch_dtype=\"bfloat16\")"));
     two(
         QWEN36,
-        |v| v["text_config"]["n_routed_experts"] = json!(8),
+        |v| {
+            v["model_type"] = json!("unlisted");
+            v["text_config"]["model_type"] = json!("unlisted");
+            v["text_config"]["n_routed_experts"] = json!(8);
+        },
         &format!("discover.n_routed_experts: states another value than num_experts, {second}"),
     );
     two(
@@ -394,6 +398,7 @@ fn every_row_of_the_silent_defaults_refuses_absent_and_null() {
     for t in qwen35 {
         rows.push((QWEN36, t, &["num_key_value_heads"], false));
         rows.push((QWEN36, t, &["head_dim"], false));
+        rows.push((QWEN36, t, &["partial_rotary_factor"], false));
         rows.push((
             QWEN36,
             t,
@@ -404,6 +409,7 @@ fn every_row_of_the_silent_defaults_refuses_absent_and_null() {
     for (json, family, keys, null_is_ours) in rows {
         let with = |null: bool| {
             edited(json, |v| {
+                v["model_type"] = json!(family);
                 let nested = v.get("text_config").is_some();
                 let text = if nested { &mut v["text_config"] } else { v };
                 text["model_type"] = json!(family);
@@ -420,6 +426,13 @@ fn every_row_of_the_silent_defaults_refuses_absent_and_null() {
                     text["rope_parameters"]["mrope_section"] = Value::Null;
                 }
                 for key in keys {
+                    let text = if *key == "partial_rotary_factor" {
+                        text["rope_parameters"]["mrope_section"] = Value::Null;
+                        text[*key] = Value::Null; // stated beside the block too
+                        &mut text["rope_parameters"]
+                    } else {
+                        &mut *text
+                    };
                     text.as_object_mut().unwrap().remove(*key);
                     if null {
                         text[*key] = Value::Null;
@@ -434,7 +447,7 @@ fn every_row_of_the_silent_defaults_refuses_absent_and_null() {
         starts(&refusal(&with(false)), &want);
         if null_is_ours {
             from_config_json(&with(true)).unwrap();
-        } else if keys != ["num_experts"] {
+        } else {
             starts(&refusal(&with(true)), &want);
         }
     }
@@ -508,6 +521,12 @@ fn a_key_of_another_family_is_refused_unless_it_asks_for_nothing() {
             "the layer pattern has sliding layers and use_sliding_window is not",
         ),
         (
+            "qwen2",
+            json!({"layer_types": slides, "sliding_window": 9}),
+            "sliding_window",
+            "the layer pattern has sliding layers and use_sliding_window is not",
+        ),
+        (
             "mistral",
             json!({"layer_types": full, "sliding_window": 9}),
             "sliding_window",
@@ -555,10 +574,259 @@ fn a_key_of_another_family_is_refused_unless_it_asks_for_nothing() {
     }
 }
 
+/// DIS-19 and DIS-21: the table of foreign keys, written once more, so that an
+/// entry that is lost is noticed. The family may be named at the root or in
+/// the text configuration; false is no statement.
+#[test]
+fn every_foreign_key_is_refused_in_every_family_that_does_not_read_it() {
+    let qwen35 = ["qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text"];
+    let plain = ["llama", "mistral", "qwen2", "qwen3", "qwen3_moe"];
+    let dense = &plain[..4];
+    let weights = [&qwen35[..], &["qwen3_next"]].concat();
+    let both = [&plain[..], &weights].concat();
+    for (key, types) in [
+        ("global_head_dim", &both[..]),
+        ("num_kv_shared_layers", &both),
+        ("no_rope_layers", &both),
+        ("layer_rope_theta", &both),
+        ("hybrid_override_pattern", &both),
+        ("layers_block_type", &both),
+        ("n_routed_experts", &both),
+        ("rope_traditional", &both),
+        ("full_attention_interval", &plain),
+        ("final_logit_softcapping", &plain),
+        ("num_experts", dense),
+        ("num_experts_per_tok", dense),
+        ("num_local_experts", &[dense, &weights].concat()),
+        ("mlp_only_layers", &[dense, &qwen35].concat()),
+    ] {
+        for t in types {
+            let want = format!("discover.{key}: belongs to another family");
+            for (root, text) in [(*t, "unlisted"), ("unlisted", *t)] {
+                let json = edited(QWQ, |v| {
+                    v["model_type"] = json!(text);
+                    v[key] = json!(7);
+                    *v = json!({
+                        "model_type": root,
+                        "architectures": v["architectures"].take(),
+                        "text_config": v.take()
+                    });
+                });
+                starts(&refusal(&json), &want);
+            }
+        }
+    }
+    from_config_json(&edited(QWQ, |v| v["rope_traditional"] = json!(false))).unwrap();
+}
+
+/// DIS-15: the keys that change nothing here, written once more: a key that is
+/// lost from the table would refuse models for no reason, and a value with a
+/// meaning would pass if its row lost it.
+#[test]
+fn a_key_that_changes_nothing_is_accepted_and_only_with_the_value_that_does_not() {
+    let of = |t: &'static str, key: &str, value: Value| {
+        let base = if t.starts_with("qwen3_") && t != "qwen3_moe" {
+            QWEN36
+        } else {
+            QWQ
+        };
+        edited(base, |v| {
+            v["model_type"] = json!(t);
+            if v.get("text_config").is_some() {
+                v["text_config"]["model_type"] = json!(t);
+                let experts = !t.starts_with("qwen3_5") || t.contains("moe");
+                v["text_config"]["norm_topk_prob"] =
+                    if experts { json!(true) } else { Value::Null };
+                v["text_config"][key] = value;
+            } else {
+                v["head_dim"] = json!(128);
+                v["num_experts"] = if t == "qwen3_moe" {
+                    json!(8)
+                } else {
+                    Value::Null
+                };
+                v["num_experts_per_tok"] = if t == "qwen3_moe" {
+                    json!(2)
+                } else {
+                    Value::Null
+                };
+                v["sliding_window"] = Value::Null;
+                v["use_sliding_window"] = Value::Null;
+                v[key] = value;
+            }
+        })
+    };
+    let anywhere = ["qwen2", "qwen3_5_moe_text"];
+    let weights = [
+        "qwen3_next",
+        "qwen3_5",
+        "qwen3_5_text",
+        "qwen3_5_moe",
+        "qwen3_5_moe_text",
+    ];
+    let moe = ["qwen3_moe", "qwen3_next", "qwen3_5_moe", "qwen3_5_moe_text"];
+    let both = ["qwen3", "qwen3_moe"];
+    for key in [
+        "_name_or_path",
+        "transformers_version",
+        "transformers.js_config",
+        "unsloth_fixed",
+        "unsloth_version",
+        "is_llama_config",
+        "model_name",
+        "library_name",
+        "mlx-sanitized",
+        "_attn_implementation_autoset",
+        "attention_dropout",
+        "initializer_range",
+        "router_aux_loss_coef",
+        "bos_token_id",
+        "eos_token_id",
+        "pad_token_id",
+        "use_cache",
+        "output_router_logits",
+        "do_sample",
+        "temperature",
+        "top_k",
+        "top_p",
+        "generation_config",
+        "is_decoder",
+        "max_position_embeddings",
+        "max_window_layers",
+        "intermediate_size",
+        "moe_intermediate_size",
+    ] {
+        for t in anywhere {
+            from_config_json(&of(t, key, json!(5))).unwrap_or_else(|e| panic!("{t} {key}: {e}"));
+        }
+    }
+    for (key, types, value) in [
+        ("norm_topk_prob", &moe[..], json!(true)),
+        ("shared_expert_intermediate_size", &moe[1..], json!(5)),
+        ("mtp_num_hidden_layers", &weights, json!(5)),
+        ("mtp_use_dedicated_embeddings", &weights, json!(true)),
+        ("mamba_ssm_dtype", &weights, json!("float32")),
+    ] {
+        for t in types {
+            from_config_json(&of(t, key, value.clone()))
+                .unwrap_or_else(|e| panic!("{t} {key}: {e}"));
+        }
+    }
+    for (key, types, value, other) in [
+        ("hidden_act", &anywhere[..], json!("silu"), json!("gelu")),
+        ("attention_bias", &anywhere, json!(false), json!(true)),
+        ("mlp_bias", &anywhere, json!(false), json!(true)),
+        ("use_mrope", &anywhere, json!(false), json!(true)),
+        ("rope_interleaved", &anywhere, json!(false), json!(true)),
+        ("pretraining_tp", &anywhere, json!(1), json!(2)),
+        ("decoder_sparse_step", &anywhere, json!(1), json!(2)),
+        (
+            "shared_expert_intermediate_size",
+            &moe[..1],
+            json!(0),
+            json!(5),
+        ),
+        ("qkv_bias", &both, json!(false), json!(true)),
+        ("use_grouped_mm", &both, json!(false), json!(true)),
+        ("use_qk_norm", &both, json!(true), json!(false)),
+        ("attn_output_gate", &weights, json!(true), json!(false)),
+        ("output_gate_type", &weights, json!("swish"), json!("tanh")),
+    ] {
+        for t in types {
+            from_config_json(&of(t, key, value.clone()))
+                .unwrap_or_else(|e| panic!("{t} {key}: {e}"));
+            starts(
+                &refusal(&of(t, key, other.clone())),
+                &format!("discover.{key}: has a value the description cannot represent"),
+            );
+        }
+    }
+}
+
+/// DIS-19: kinds of layer the family has not, and a window of zero.
+#[test]
+fn a_layer_the_family_does_not_have_is_refused() {
+    let qwen = |t: &'static str, edit: &dyn Fn(&mut Value)| {
+        edited(QWEN36, |v| {
+            v["model_type"] = json!(t);
+            v["text_config"]["model_type"] = json!(t);
+            edit(&mut v["text_config"]);
+        })
+    };
+    let plain = |t: &'static str| {
+        refusal(&qwen(t, &|v| {
+            for key in [
+                "num_experts",
+                "num_experts_per_tok",
+                "full_attention_interval",
+            ] {
+                v[key] = Value::Null;
+            }
+            v["sliding_window"] = Value::Null;
+        }))
+    };
+    for t in ["llama", "mistral", "qwen2", "qwen3"] {
+        starts(
+            &plain(t),
+            "discover.layer_types: belongs to another family: every layer of this one is attention",
+        );
+    }
+    for t in [
+        "qwen3_5",
+        "qwen3_5_text",
+        "qwen3_5_moe",
+        "qwen3_5_moe_text",
+        "qwen3_next",
+    ] {
+        let slid = qwen(t, &|v| {
+            v["layer_types"][3] = json!("sliding_attention");
+            v["full_attention_interval"] = Value::Null;
+            v["sliding_window"] = json!(64);
+            v["norm_topk_prob"] = json!(true);
+        });
+        starts(
+            &refusal(&slid),
+            "discover.sliding_window: the layer pattern has sliding layers, and transformers has none",
+        );
+    }
+    for t in ["mistral", "qwen3_moe"] {
+        let zero = edited(QWQ, |v| {
+            v["model_type"] = json!(t);
+            v["head_dim"] = json!(128);
+            v["num_experts"] = json!(0);
+            v["sliding_window"] = json!(0);
+            v["layer_types"] = json!(vec!["full_attention"; 64]);
+            v["use_sliding_window"] = json!(true);
+        });
+        starts(
+            &refusal(&zero),
+            "discover.sliding_window: the layer pattern has full-attention layers, and transformers slides",
+        );
+    }
+}
+
+/// DIS-19: a base beside a block keyed by layer type is one of its bases.
+#[test]
+fn a_rotary_base_beside_a_keyed_block_is_one_of_the_blocks() {
+    let keyed = |beside: f64| {
+        edited(QWQ, |v| {
+            v["model_type"] = json!("unlisted");
+            v["rope_theta"] = json!(beside);
+            v["rope_parameters"] = json!({"full_attention": {"rope_theta": 5e5}, "sliding_attention": {"rope_theta": 1e4}});
+        })
+    };
+    from_config_json(&keyed(5e5)).unwrap();
+    starts(
+        &refusal(&keyed(7e5)),
+        "discover.rope_theta: no layer type of rope_parameters states the value of the key beside it",
+    );
+}
+
 /// DIS-13: the reference reads the computation's keys in `text_config` only.
 #[test]
 fn a_key_of_the_computation_at_the_root_alone_is_refused() {
     for key in [
+        "rope_theta",
         "norm_topk_prob",
         "moe_intermediate_size",
         "shared_expert_intermediate_size",
@@ -576,6 +844,7 @@ fn a_key_of_the_computation_at_the_root_alone_is_refused() {
             json!(["Qwen3_5MoeForConditionalGeneration"]),
         ),
         (QWEN36, "/temperature", json!(0.6)),
+        (QWEN36, "/tie_word_embeddings", json!(false)),
     ] {
         from_config_json(&edited(json, set(path, value))).unwrap();
     }
@@ -603,6 +872,10 @@ fn a_rotary_block_has_three_sections_and_one_variant() {
         &refusal(&block(
             json!({"type": "mrope", "mrope_section": [8, 8, 8, 8]}),
         )),
+        "discover.rope_scaling.mrope_section: needs the three position components",
+    );
+    starts(
+        &refusal(&block(json!({"type": "mrope", "mrope_section": [32, 32]}))),
         "discover.rope_scaling.mrope_section: needs the three position components",
     );
     starts(

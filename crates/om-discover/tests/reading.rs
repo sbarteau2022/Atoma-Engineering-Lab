@@ -181,9 +181,30 @@ fn a_small_file_of_very_many_values_is_refused_and_the_largest_size_is_read() {
     dir.write("config.json", text + " ");
     let e = discover(&dir.0).unwrap_err().to_string();
     assert!(e.contains("larger than any such file"), "{e}");
-    dir.write("config.json", format!("[{}0]", "0,".repeat(4_000_000)));
+    // The list itself is a value: with 3,999,999 in it, it is read.
+    dir.write("config.json", format!("[{}0]", "0,".repeat(3_999_998)));
+    let e = discover(&dir.0).unwrap_err().to_string();
+    assert!(!e.contains("values"), "{e}");
+    dir.write("config.json", format!("[{}0]", "0,".repeat(3_999_999)));
     let e = discover(&dir.0).unwrap_err().to_string();
     assert!(e.contains("it holds more than 4000000 values"), "{e}");
+}
+
+/// DIS-20. The header limit holds for the files of a folder together.
+#[test]
+fn many_large_headers_are_refused_as_one_would_be() {
+    let dir = Dir::new("headers");
+    let one = shard(&format!("{HEADER}{}", " ".repeat(40_000_000)));
+    dir.write("model.safetensors", one);
+    discover(&dir.0).unwrap();
+    for more in ["b.safetensors", "c.safetensors"] {
+        symlink(dir.at("model.safetensors"), dir.at(more)).unwrap();
+    }
+    let e = discover(&dir.0).unwrap_err().to_string();
+    assert!(
+        e.contains("the headers of the folder's weight files are together above the limit"),
+        "{e}"
+    );
 }
 
 /// DIS-4. Only regular files are opened, links followed, and no text file is

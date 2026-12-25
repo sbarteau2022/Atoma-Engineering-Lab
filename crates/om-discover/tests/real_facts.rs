@@ -1343,7 +1343,7 @@ fn a_key_of_another_family_is_refused() {
 #[test]
 fn a_family_with_no_rule_has_no_default_for_an_absent_key() {
     // The same QwQ text under a model type the table does not list.
-    let unlisted = edited(QWQ, "model_type", Some(serde_json::json!("llama")));
+    let unlisted = edited(QWQ, "model_type", Some(serde_json::json!("unlisted")));
     let d = read(&unlisted);
     assert_eq!(d.numerics.norm_eps, Unknown);
     assert_eq!(d.numerics.logit_softcap, Unknown);
