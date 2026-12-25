@@ -85,7 +85,7 @@ mod tests;
 pub mod verify;
 mod wire;
 
-pub use decision::{DenyCause, Presented, Shown, Verdict, Who};
+pub use decision::{DecisionBody, DenyCause, Presented, Shown, Verdict, Who};
 pub use gate::{head_path, plain_name, Admitted, Checked, Gate, Recorded, RefusalRate, Spared};
 pub use policy::{
     decide, CredentialDigest, Policy, Principal, Role, MAX_TOKEN_BYTES, MIN_TOKEN_BYTES,

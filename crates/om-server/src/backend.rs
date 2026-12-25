@@ -666,7 +666,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
     let Submission {
         request,
         events,
-        body,
+        asked,
         ticket,
         id,
     } = sub;
@@ -718,7 +718,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
     // (dropping its stream cancels it): a reply the record cannot place is
     // not served.
     let appended = match b.edge.lock() {
-        Ok(mut w) => w.append(id, stream.ticket(), body, &prompt),
+        Ok(mut w) => w.append(id, stream.ticket(), asked, &prompt),
         Err(_) => Err(OmError::Refused(
             "server.edge_log: the edge log's lock was poisoned by a panic".to_string(),
         )),

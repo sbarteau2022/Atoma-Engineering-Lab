@@ -636,7 +636,7 @@ fn auth_a_flood_without_the_credential_is_counted_not_written() {
         };
         match gate.check(route, shown, t0).unwrap() {
             Checked::Recorded(r) => {
-                assert_eq!(r.seq(), written);
+                assert_eq!(r.decision().0, written);
                 written += 1;
             }
             Checked::Spared(s) => {
@@ -644,7 +644,7 @@ fn auth_a_flood_without_the_credential_is_counted_not_written() {
                 match s.pass(()) {
                     Ok(admitted) => {
                         assert_eq!(route, Class::Health);
-                        assert_eq!(admitted.seq(), None);
+                        assert_eq!(admitted.decision(), None);
                         spared.0 += 1;
                     }
                     Err(cause) => {
@@ -729,7 +729,7 @@ fn auth_a_flood_faster_than_the_clock_counts_is_written_at_the_rate() {
             let now = t0 + Duration::from_micros(n * step_us);
             match gate.check(Class::Generate, Shown::Absent, now).unwrap() {
                 Checked::Recorded(r) => {
-                    assert_eq!(r.seq(), written);
+                    assert_eq!(r.decision().0, written);
                     written += 1;
                 }
                 Checked::Spared(s) => assert!(s.pass(()).is_err()),
@@ -792,7 +792,7 @@ fn auth_an_open_gate_writes_every_decision_at_any_rate() {
     let now = std::time::Instant::now();
     for i in 0..1000u64 {
         let got = gate.check(Class::Generate, Shown::Absent, now).unwrap();
-        assert!(matches!(got, Checked::Recorded(r) if r.seq() == i));
+        assert!(matches!(got, Checked::Recorded(r) if r.decision().0 == i));
     }
     assert_eq!(gate.unrecorded(), 0);
 }
@@ -1012,7 +1012,7 @@ fn gate_an_admission_names_its_principal_and_a_role_that_may_not_is_a_frame() {
                 continue;
             }
             let admitted = passed.unwrap();
-            assert_eq!(admitted.seq(), Some(before));
+            assert_eq!(admitted.decision(), Some((before, gate.head().1)));
             let who = admitted.principal().unwrap();
             assert_eq!((who.role(), who.name()), (role, name));
             assert_eq!(who.credential(), CredentialDigest::of(token));
@@ -1024,7 +1024,7 @@ fn gate_an_admission_names_its_principal_and_a_role_that_may_not_is_a_frame() {
         // On a public route the credential is not read, so nobody is named.
         let (written, passed) = ask(Class::Health, Some(token));
         let admitted = passed.unwrap();
-        assert!(!written && admitted.principal().is_none() && admitted.seq().is_none());
+        assert!(!written && admitted.principal().is_none() && admitted.decision().is_none());
     }
     let (frames, head) = gate.head();
     assert_eq!((frames, gate.unrecorded()), (10, 3));
