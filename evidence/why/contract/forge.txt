@@ -1,0 +1,29 @@
+Can a handback be written from the contract alone? (packet WHY-1, after review R15 F1)
+Run 2026-12-24, cloud CPU. The program (forge.py.txt) reads the contract and nothing else, and
+guesses for each site the whole line that the names in the contract would give. The base tree
+is opened only to score it.
+
+                  version 1, the review's program     version 2
+  BLOCK-1c        7 of 13 places right                1 of 13
+  SEC-1           54 of 127                           2 of 127
+Version 1 took a piece of the line, and a name the contract lists is a piece of its line.
+Version 2 takes the whole line of every site, and for a definition a line of code that does
+not write its name. What is left: a place that is a whole file (`mod tests {`), and a line
+that is a bare name (`route,`).
+
+A program that opens the tree fetches every quote, in either version. The quote shows that the
+line was fetched. The reason beside it is for a reader.
+
+block.v2.contract: 1 of 13 places could be answered without opening the tree
+place caller file crates/om-torus/src/block.rs - -
+sec.v2.contract: 2 of 127 places could be answered without opening the tree
+place caller file crates/om-server/src/http.rs - -
+place caller use crates/om-server/src/http.rs 576:23303-23308 run_text
+
+Version 3 (2026-12-24, after the second review, S5). That review's better guesser answered a
+whole file with one fixed line (`#[cfg(test)]`, `mod common;`) and got 10 of SEC-1's 127 places
+and 1 of BLOCK-1c's 13 under version 2. A whole file now needs a line that writes a name the
+file was issued for. Its program again, on both contracts issued again under version 3:
+  SEC-1     1 of 127, a line that is a bare name (`route,`)
+  BLOCK-1c  0 of 13
+and the same with `.name()` guessed for each whole file: the same two figures.

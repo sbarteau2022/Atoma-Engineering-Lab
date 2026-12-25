@@ -1,0 +1,46 @@
+"""WHY-1: is the new statistic honest? Worlds where the truth is known.
+blind: files are drawn by popularity alone; steps are dense at 0 and 1 as on c2.
+planted: in each step, with probability s, the file comes from that step's own quarter.
+Per world 200 corpora of 60 sessions; the statistic is the one of why.py (same-step
+target; strata lookup x sessions-that-read x places-read; session bootstrap, 400)."""
+import numpy as np, collections, sys
+def world(rng, s, S=60, F=60, steps=4, per=3):
+    w = 1 / np.arange(1, F + 1); w /= w.sum(); quarter = np.arange(F) % 4
+    qs = [np.where(quarter == q, w, 0) / w[quarter == q].sum() for q in range(4)]
+    out = []
+    for _ in range(S):
+        n = rng.choice([2, 3, 4], p=[.3, .3, .4]); ses = []
+        for q in range(n):
+            for r in range([3, 3, 1, 1][q]):
+                ses.append((q, [int(rng.choice(F, p=qs[q] if rng.random() < s else w)) for _ in range(per)]))
+        out.append(ses)
+    return out
+def stat(ses, rng, same=True):
+    hist = {}; num, den = [], []
+    for k, s in enumerate(ses):
+        a = b = 0.0
+        for i, (q, files) in enumerate(s):
+            own = {f for _, fs in s[:i + 1] for f in fs}
+            later = {}
+            for q2, fs in s[i + 1:]:
+                for f in fs: later.setdefault(f, q2)
+            tab = collections.defaultdict(lambda: [0, 0, 0, 0])
+            for f, (by, pl) in hist.items():
+                if f in own: continue
+                y = f in later and (later[f] == q or not same); x = pl >> q & 1
+                tab[(by, bin(pl).count("1"))][(0 if y else 1) if x else (2 if y else 3)] += 1
+            for A, B, C, D in tab.values():
+                a += A * D / (A + B + C + D); b += B * C / (A + B + C + D)
+        num.append(a); den.append(b)
+        for f, pl in ((f, sum(1 << q for q in {q for q, fs in s if f in fs})) for f in {f for _, fs in s for f in fs}):
+            by, p = hist.get(f, (0, 0)); hist[f] = (by + 1, p | pl)
+    num, den = np.array(num), np.array(den); live = num + den > 0; num, den = num[live], den[live]
+    p = rng.integers(0, len(num), (400, len(num))); r = num[p].sum(1) / np.maximum(den[p].sum(1), 1e-9)
+    return num.sum() / max(den.sum(), 1e-9), *np.quantile(r, [.025, .975])
+rng = np.random.default_rng(7)
+for name, s in (("blind", 0.0), ("planted 0.1", .1), ("planted 0.2", .2), ("planted 0.3", .3), ("planted 0.5", .5)):
+    N = 200 if s == 0 else 60
+    for same in (True, False):
+        z = [stat(world(rng, s), rng, same) for _ in range(N)]
+        above = np.mean([lo > 1 for _, lo, _ in z]); below = np.mean([hi < 1 for *_, hi in z])
+        print(f"{name:12s} target {'same step ' if same else 'any later'}  median OR {np.median([o for o, *_ in z]):5.2f}  reads TELLS {100*above:5.1f}%  TELLS AGAINST {100*below:4.1f}%  of {N}", flush=True)

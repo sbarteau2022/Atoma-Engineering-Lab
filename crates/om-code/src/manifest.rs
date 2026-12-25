@@ -364,6 +364,8 @@ impl Package {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
     pub packages: Vec<Package>,
+    /// The directories with a manifest of their own that no member has.
+    pub apart: BTreeSet<String>,
 }
 
 /// What a name in a target's extern prelude is.
@@ -376,12 +378,15 @@ pub enum Extern {
 }
 
 impl Workspace {
-    /// The member whose directory holds `path`, the longest match.
+    /// The member whose directory holds `path`, the longest match. The
+    /// package at the root has no file of a crate that is no member.
     pub fn package_of(&self, path: &str) -> Option<&Package> {
-        self.packages
-            .iter()
-            .filter(|p| path.starts_with(&format!("{}/", p.dir)))
-            .max_by_key(|p| p.dir.len())
+        let under = |dir: &str| path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
+        let named = self.packages.iter().filter(|p| under(&p.dir));
+        named.max_by_key(|p| p.dir.len()).or_else(|| {
+            let mut root = self.packages.iter().filter(|p| p.dir.is_empty());
+            root.next().filter(|_| !self.apart.iter().any(|d| under(d)))
+        })
     }
 
     pub fn package(&self, name: &str) -> Option<&Package> {
@@ -475,16 +480,21 @@ pub fn read_workspace(
         what: "the root manifest is not in the list".to_string(),
     })?;
     let tables = read_toml(root_file, root_text)?;
-    let ws = tables
-        .iter()
-        .find(|t| t.header == "workspace" && !t.array)
+    let table = |name: &str| tables.iter().find(|t| t.header == name && !t.array);
+    // A package at the root is a member of its workspace, listed or not, and
+    // without a [workspace] table it is the whole of one (packet GOVERN-2).
+    let package_at_root = table("package").is_some();
+    let ws = table("workspace")
+        .or(table("package"))
         .ok_or_else(|| ManifestError {
             file: root_file.to_string(),
             line: 0,
-            what: "no [workspace] table".to_string(),
+            what: "no [workspace] table and no [package] table".to_string(),
         })?;
+    let none = Vec::new();
     let members = match ws.get("members") {
         Some(Value::Array(items)) => items,
+        None if package_at_root => &none,
         _ => {
             return Err(ManifestError {
                 file: root_file.to_string(),
@@ -494,6 +504,9 @@ pub fn read_workspace(
         }
     };
     let mut dirs = Vec::new();
+    if package_at_root {
+        dirs.push(String::new());
+    }
     for m in members {
         match m {
             Value::Str(s) if !s.contains('*') && !s.contains('?') => {
@@ -502,7 +515,10 @@ pub fn read_workspace(
                     line: ws.line,
                     what: format!("the member {s} climbs above the root"),
                 })?;
-                dirs.push(d);
+                // `.` is the package at the root, which is in already.
+                if !(d.is_empty() && package_at_root) {
+                    dirs.push(d);
+                }
             }
             other => {
                 return Err(ManifestError {
@@ -563,7 +579,12 @@ pub fn read_workspace(
         let file = join(dir, "Cargo.toml");
         packages.push(package(dir, name, tables, &file, &by_dir, paths)?);
     }
-    Ok(Workspace { packages })
+    let manifests = paths.iter().filter_map(|p| p.strip_suffix("/Cargo.toml"));
+    let apart = manifests.filter(|d| !by_dir.contains_key(*d));
+    Ok(Workspace {
+        packages,
+        apart: apart.map(str::to_string).collect(),
+    })
 }
 
 fn deps_of(

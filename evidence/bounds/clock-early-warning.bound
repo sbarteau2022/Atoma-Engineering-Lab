@@ -1,0 +1,31 @@
+bound clock-early-warning
+kind derived
+goal see a run stall before it stalls
+claim no reading of the clock's offset can fire earlier than the best reading of the pushes it is made of
+assume held the offset is a function of the pushes alone, replayed bit for bit
+assume broken a plain level detector is that best reading: where the push starts to alternate about the same mean, no level detector sees it and the offset does in 97.7 percent of runs
+assume untested one stream's surprise is all there is to see before a stall
+cause question
+why the proof compares the clock with the best detector anyone could choose afterwards, and nobody has that detector before the run; what the clock can be is one fixed detector of small state that sees more than one kind of change
+evidence 1845fed82e217b74e738dd086ffa08eee7f991973c73fa04e356a5006af73458 evidence/review/flux-clk-1-R15.txt
+evidence 0bfb0248bdfb90230538891040ba111efb24baa04aa899d8cd5bd25013937008 evidence/review/flux-clk-1-R15-response.txt
+applies om-regulator holding and drift
+there they are functions of the same receipts, so they too can be cheaper and steadier than a chosen detector and never better informed
+applies om-harness::coord::monitor
+there it reads one agent's chain at a time; what several agents show together is in no one chain, and that is new input and not a new reading
+redesign question
+approach ask how close one fixed clock comes to the best detector chosen for each kind of change, over several kinds, with no tuning between them
+predicts within a stated delay of the best on every kind, where each fixed level or spread detector misses at least one kind outright
+fails-if a fixed rule of the same state size on the raw pushes does as well on every kind
+found-on the review's simulated change with an unchanged mean
+judged-on the pushes of the 50 recorded runs of PR-COORD-1
+state proposed
+redesign representation
+approach give the clock what no single stream holds: the offsets of several agents' clocks, coupled along the links their work shares
+predicts agents that share a failing dependency fall into step before any one of them reads as stalled
+fails-if the joint reading fires no earlier than the best single stream on runs that share a cause
+found-on the inclusion proof, which binds only what the clock is fed
+judged-on brigade runs recorded for it, which do not exist yet
+state proposed
+ends iterate 1
+end

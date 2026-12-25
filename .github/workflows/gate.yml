@@ -531,11 +531,11 @@ jobs:
 
   # Packet SYS (ONE_MIND.md §8.4.50, gate G-SYS-0, task SYS-6): the system gate. Every night, by
   # hand, and on a change to the server or to the scheduler and driver beneath it. A change to the
-  # harness or the seal alone does not bring it: its first leg is a test of the server, which is
-  # built from neither, and the gate job runs the others with om-harness-model's suite (JOBS in
-  # scripts/ci/scope.py). scripts/ci/system_gate.sh prints a report leg by
-  # leg; the archived PR-HAR-1-API passes take hours on the CPU oracle and run only by hand
-  # (`system_gate.sh --archived`).
+  # harness or the seal alone does not bring it: two of its legs are tests of the server's release
+  # build, which no other job runs, and the server is built from neither; the gate job runs the
+  # others with om-harness-model's suite (JOBS in scripts/ci/scope.py). scripts/ci/system_gate.sh
+  # prints a report leg by leg; the archived PR-HAR-1-API passes take hours on the CPU oracle and
+  # run only by hand (`system_gate.sh --archived`).
   system:
     name: system gate
     needs: scope

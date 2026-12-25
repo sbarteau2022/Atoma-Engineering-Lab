@@ -13,7 +13,7 @@
 
 use crate::corpus::{bad, Edge, Split};
 use crate::opt;
-use crate::reads::{load_session_with, Session, ShellReads};
+use crate::reads::{load_session_tracked, Session, ShellReads, Track};
 use crate::stats::{boot_median, gap_verdict, median, Mix};
 use om_ir::OmError;
 use std::cmp::Ordering;
@@ -498,6 +498,14 @@ pub(crate) type Skipped = Vec<(String, String)>;
 /// The sessions loaded, the code pairs, and the sessions left out.
 pub(crate) type LoadedSplit = (Vec<Session>, BTreeSet<(String, String)>, Skipped);
 
+/// [`LoadedSplit`] with each loaded session's [`Track`], in the same order.
+pub(crate) type LoadedTracked = (
+    Vec<Session>,
+    Vec<Track>,
+    BTreeSet<(String, String)>,
+    Skipped,
+);
+
 /// The split's sessions without the `excluded` names. With `tolerant`, a
 /// session the loader refuses is left out and listed with the refusal
 /// instead of ending the run (PR-MEM-2C's exclusion rule).
@@ -506,6 +514,17 @@ pub(crate) fn load_split(
     excluded: &BTreeSet<String>,
     tolerant: bool,
 ) -> Result<LoadedSplit, OmError> {
+    let (sessions, _, code, skipped) = load_split_tracked(args, excluded, tolerant)?;
+    Ok((sessions, code, skipped))
+}
+
+/// [`load_split`], and the track of every session it loads (packet HELIX-0).
+/// A session left out has no track.
+pub(crate) fn load_split_tracked(
+    args: &[String],
+    excluded: &BTreeSet<String>,
+    tolerant: bool,
+) -> Result<LoadedTracked, OmError> {
     let dir = opt(args, "--sessions").ok_or_else(|| bad("--sessions DIR".into()))?;
     let tok = opt(args, "--tokenizer").ok_or_else(|| bad("--tokenizer DIR".into()))?;
     let repo = opt(args, "--code-repo").ok_or_else(|| bad("--code-repo REPO".into()))?;
@@ -533,7 +552,7 @@ pub(crate) fn load_split(
         tree: Path::new(tree),
         cache: std::cell::RefCell::new(BTreeMap::new()),
     });
-    let (mut sessions, mut skipped) = (Vec::new(), Vec::new());
+    let (mut sessions, mut tracks, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
     for l in text
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -552,8 +571,11 @@ pub(crate) fn load_split(
                 "session {name} has no record under {dir}: a missing session is not a refusal"
             )));
         }
-        match load_session_with(&edge, &Path::new(dir).join(name), name, sp, shell.as_ref()) {
-            Ok(s) => sessions.push(s),
+        match load_session_tracked(&edge, &Path::new(dir).join(name), name, sp, shell.as_ref()) {
+            Ok((s, t)) => {
+                sessions.push(s);
+                tracks.push(t);
+            }
             // An export that is not the pin is the run's fault, not the session's.
             Err(e) if format!("{e:?}").contains(crate::reads::PIN_TREE_FAULT) => return Err(e),
             Err(e) if tolerant => {
@@ -563,7 +585,12 @@ pub(crate) fn load_split(
             Err(e) => return Err(e),
         }
     }
-    Ok((sessions, code_pairs(Path::new(repo), commit)?, skipped))
+    Ok((
+        sessions,
+        tracks,
+        code_pairs(Path::new(repo), commit)?,
+        skipped,
+    ))
 }
 
 /// `om-reuse mem2 --sessions DIR --tokenizer DIR --code-repo REPO --split FILE (--budget | --arms)`.

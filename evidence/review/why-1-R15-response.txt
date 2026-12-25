@@ -1,0 +1,68 @@
+WHY-1: the author's answer to the R15 review (evidence/review/why-1-R15.txt, filed unedited
+beside this). 2026-12-24. The verdict was REJECT, on F1 to F5. This is the author's account and
+certifies nothing: version 2 has had no independent read.
+
+The five blockers have one cause under most of them. The check compared what the subagent wrote
+with what the orchestrator wrote. It had both trees at hand and asked them almost nothing.
+Version 2 holds every answer against the two trees.
+
+F1 (blocking; the contract hands the quotes down). ACCEPTED. FIXED.
+  A quote is the whole line, one for every site, and for a definition a line of code that does
+  not write its name. A reason of under three words is refused, and one that repeats another
+  place's has to say so (`as N`); the count of different reasons is printed. The reviewer's
+  program, given whole lines to guess, now gets 1 of 13 places of BLOCK-1c and 2 of 127 of
+  SEC-1 (evidence/why/contract/forge.txt). A program that opens the files still gets them all.
+  The text no longer says that a quote proves reading.
+F2 (blocking; doing nothing is taken). ACCEPTED. FIXED as proposed: a touched symbol that did
+  not change needs a bound report beside it.
+F3 (blocking; `changed` taken when false, refused when true). ACCEPTED. FIXED. It is taken
+  where the place's own symbol moved, or, outside every symbol, where a line of a site is gone.
+  `holds` is refused in the same cases. A symbol that moved and is not in the contract is still
+  refused, and the message says to ask for the contract again with it.
+F4 (blocking; the judge lets a report turn away). ACCEPTED. FIXED IN PART, AND THE REST SAID.
+  The points about the instrument are said whatever the end. The false alarm rule holds at any
+  number of worlds. A law's refuted redesigns need evidence files of their own. Lines that say
+  nothing are refused, and so is a question to the owner that asks nothing. found-on and
+  judged-on are compared by letters and digits only. b01 to b10 are refused, all but one kind:
+  a redesign written to fill the form ("I will try some other way") passes. No program here can
+  tell it from an honest one, and 3.6.5 now says so in place of "impossible to hand in".
+F5 (blocking; callers through a trait are left out). ACCEPTED. FIXED as proposed: for a method
+  a trait asks for, the chain starts from the trait's file too. The reviewer's counter on the
+  reviewer's tree: 176 of 291 methods before, 20 after, and the 20 lines are two places that
+  are not uses, read by hand (evidence/why/contract/traits.txt). The five callers named in the
+  finding are places. A trait of another workspace is not looked for; said in 3.6.5. The bound
+  graph-without-types now carries its first redesign as refuted.
+F6 (changes the graph does not see). FIXED. Every listed file is compared byte by byte, and one
+  that differs in anything but the touched symbols needs an `also` line: tried on a build
+  script, a manifest, an added impl, a swapped `use`, a macro's constants, a comment, a new
+  function and a removed file.
+F7 (the contract checked is whatever is handed in). FIXED: `check --digest`, required; another
+  commit is refused; packet, base, may-leave and the touched symbols are printed.
+F8 ("not which file" is contradicted by the packet's own data). ACCEPTED. The sentence is
+  struck in all five places it stood. Both programs of the review were run again here, with the
+  same output, and are filed as evidence/why/helix/relation.* and recall.*.
+F9 (honest reports refused). FIXED, all five: `applies none-found`; a kept redesign is ready;
+  a redesign may say it failed on the data that suggested it; more than one cause; a proof
+  whose premises all hold needs one refuted redesign and not two.
+F10 (overflow). FIXED: 64 bits, and a test at the reviewer's numbers.
+F11 (evidence may be any file). FIXED: a regular file of the tree, no `..`, no absolute path,
+  no link on the way, not empty, at most 64 MiB.
+F12 (numbers and command untested). FIXED: one test runs issue and check as a process, with
+  the trees both ways round, an edited contract, another commit and a bad handback; every
+  number of the judge is tested at its edge.
+F13 (`om-loop context` hides what is open). FIXED: an `open` context line for each item, and an
+  `unreached` line for each node that was not reached. Tested on two runs that were cut short.
+F14 (two instruments in one report). FIXED: the power line is gone, and the report says that
+  the instrument was not tried on a planted effect.
+F15 (the file in hand is the first file). FIXED in the text and in the bound.
+F16 (sentences too strong). FIXED: 3.6.5 is rewritten, R24 and two README rows are amended.
+F17 (the gain is gone at 10 files; rows are not files; the power). SAID, in RUN.txt and 3.5.5.
+F18 (what is left out is not in the contract). FIXED: two counts in its text.
+F19 (use on BLOCK-1c and SEC-1 cannot be checked here). They were not finished when this was
+  read. Both contracts and handbacks are filed with their packets.
+F20 (one quote for many sites). FIXED with F1.
+F21 (characters nobody sees). FIXED: refused.
+
+Part 2, the planted faults. Of the 19 that survived: R1 to R6, R8 to R12, R14 to R19 are
+caught now. R13 (reach does not follow ambiguous links) and R20 (helix0 --rows counts the
+session among the earlier ones) are not tested; both are owed.

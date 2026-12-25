@@ -1,0 +1,471 @@
+Independent review of the change that moves the 30 s test of om-server from the gate job to the system gate
+(ONE_MIND §3.3.1, Result 14), 2026-12-25
+
+What was reviewed: commit 3101ec00, before any pull request (the two test files, system_gate.sh, test_scope.py, ONE_MIND.md
+§3.3.1, evidence/ci/server-wait-2026-12-25.txt, the adjustment log row).
+By whom: two agents with no part in the work and no sight of each other, one for the code and one for the text and its numbers,
+each with its own clone and build folder, asked to find what is wrong; then for each of them another agent, asked to refute
+every finding.
+Result: twelve findings, none refuted as a whole, all rated low by the verifiers. The author fixed them in the commit that brought
+this file; under each finding stands what was done. That commit was not reviewed again.
+Paths under a session's scratch folder are left as the reviewers wrote them.
+
+1. The code and what it still catches
+
+  Checked:
+    All work was in /tmp/claude-0/r14/rev-a. Every planted fault is restored; the tree is clean at 3101ec00 and a last run of
+    the fast tests passed (142 / 9 / 10, 1 ignored).
+
+    (1) When the system job runs. I ran scope.py on one-file commits in a scratch clone.
+    - It runs for: a changed Cargo.lock entry of tokio, hyper, hyper-util, http-body-util, h2, mio or bytes;
+    tests/limits_attack.rs; tests/common/mod.rs; system_gate.sh; the system step of gate.yml; a new rust-toolchain.toml or
+    .cargo/config.toml (both select everything); om-server, om-sched, om-drive.
+    - It does not run for the other 12 direct dependencies of om-server (om-gate, om-core, om-ir, om-private and so on),
+    whose changes do run om-server's tests in the gate job. The commit says so. I found no realistic loss there: none of the
+    15 workspace crates under om-server names tokio or hyper in its manifest, and the deadline code is in om-server alone.
+    - After a merge, main's run is shortened only when the whole pull request run ended in success (tested.py), which
+    includes the system job.
+    - A toolchain that moves by itself (`@stable`) is seen only by the next run that has the job, such as the nightly one.
+
+    (2) Soundness of the new test.
+    - I repeated the author's twelve faults and got the same table: eleven noticed, four by the new test alone, and the 10 s
+    cut only by the leg (failed at 10.003 s).
+    - Five more faults: the time of h2_keep_alive_interval, the longer of its own and the head's time, and 1.5 s more are
+    caught. The shorter of its own and another field's is not (finding 2).
+    - Flakiness: 25 runs each on two processors with 0, 8 and 24 busy loops beside it, four tests at a time: 75 of 75 passed,
+    slowest program run 2.10 s against the 4 s bound.
+
+    (3) The leg.
+    - Built for release as in the script: 1 passed in 30.06 s.
+    - A real failure gives a FAIL line and exit 1.
+    - test_scope.py catches a rename, a removed #[ignore], a wrong name in the script, a missing `--ignored`, and `true` in
+    place of cargo. What it misses is in findings 1 and 3.
+
+    (4) Other users of the test.
+    - Nothing else names it. root_tests.sh runs only om-server's unit tests matching `private`. NO_ENGINE lists program
+    names, all of which still exist. edges.toml does not name it.
+    - The MLX job of a full run no longer waits out the 30 s with the feature on; the full run's system job still does,
+    without it.
+    - check_readme.py, check_crate_limits.py, fold_log.py --check, crate_map.py, cargo fmt --check and the four scripts/ci
+    test files pass.
+    - The figures `146 units, 145 shared` hold by --unit-graph, and the 10 of 11 and 191 s figures follow from the evidence
+    table.
+
+    Not checked: GitHub's own run times; the om-harness-model legs, which were shimmed; the full workspace suite.
+
+  Finding 1 (reviewer: medium, verifier: stands, low)
+    Nothing tests that a failing leg fails the system gate, and the 30 s test now runs only there
+    Where:
+      scripts/ci/system_gate.sh leg() and `set -uo pipefail`; .github/workflows/gate.yml step "System gate" (`set -o
+      pipefail`); scripts/ci/tests/test_scope.py calls()
+    Why:
+      Before this commit a failure of the 30 s test ended the gate job's `cargo test` step directly. Now it reaches the run
+      only through three lines of shell: `set -uo pipefail` in the script (leg() pipes into tee), `failed=1` in leg(), and
+      `set -o pipefail` in the workflow step (also piped into tee). test_scope.py runs the script with a fake cargo that
+      always exits 0, so it checks only which commands are called and never what a failing one does. If an edit loses one of
+      these lines, the leg goes green whatever the server does. The system job that runs for that edit is green too. The gap
+      is older than this commit for the other legs; what is new is that the 30 s test depends on it.
+    Shown by:
+      Three faults, one at a time, each with the whole of test_scope.py: `set -uo pipefail` to `set -u`; `failed=1` to
+      `failed=0` in leg(); `set -o pipefail` removed from the gate.yml step. Each time: 78 tests, OK.
+
+      End to end, with http.rs cut to `.min(from_secs(10))` and a cargo shim that ran only the limits_attack leg for real.
+      The committed script printed `FAIL     30 s on a body that stalls ...` and exited 1. With `set -u` the test printed
+      `FAILED. 0 passed; 1 failed`, but the report said `pass     30 s on a body that stalls, at the built server` and the
+      script exited 0.
+    Verifier:
+      All three faults reproduce. I planted `set -uo pipefail` to `set -u`, `failed=1` to `failed=0` in leg(), and removal of
+      `set -o pipefail` from the gate.yml step, one at a time. Each time the whole of test_scope.py gave 78 tests, OK. No
+      other test under scripts/ci names system_gate.sh, and calls() uses a fake cargo that exits 0.
+
+      End to end, I cut http.rs to `.min(from_secs(10))` and used a cargo shim that ran only the limits_attack leg for real:
+      - Committed script: FAIL line for the 30 s leg, exit 1.
+      - Script with `set -u`: the test said `FAILED. 0 passed; 1 failed` at 10.00 s, the report said `pass     30 s on a body
+      that stalls`, exit 0.
+      - Workflow step's script without its pipefail: exit 0. With it: exit 1.
+
+      I rate it low, not medium. At HEAD the chain works, in the script and in the step. The hole needs a later edit to one
+      of these shell lines, and the lines are older than this commit (`set -uo pipefail`, `failed=0` and `failed=1` are all
+      in HEAD^). For two of the three faults the report still prints the FAIL line; for the third the log still shows the
+      failed test. What the commit adds is that the 30 s test now depends on this untested path. The proposed test is cheap
+      and worth adding.
+    Done:
+      test_scope.py runs the script, and the step of the workflow that runs it, with a stand-in for cargo that fails each leg
+      in turn, and expects a failure and one FAIL line. Its three faults now make it fail.
+
+  Finding 2 (reviewer: low, verifier: stands, low)
+    The new test does not notice a body cut off by another field's clock, though its comment says "no other clock's" and the
+    evidence says no fast test can
+    Where:
+      crates/om-server/tests/limits.rs, a_body_has_the_time_its_own_field_gives_and_the_answer_says_it;
+      evidence/ci/server-wait-2026-12-25.txt section 4; ONE_MIND.md §3.3.1 Result 14 ("only waiting shows")
+    Why:
+      The test sets every other time to 7 s or more and the body's to 2 s. It therefore sees a clock put in place of the
+      body's, but not one that applies as well as the body's. With `wait = body_read_timeout.min(h1_header_read_timeout)` the
+      real server refuses at 10 s instead of 30, and every fast test passes. The same holds for
+      `.min(h2_keep_alive_interval)`, which would refuse at 20 s. The evidence says of a time cut to between 2 and 30 s that
+      "no fast test can notice"; for a cut that comes from another field of the record that is wrong. No such fault merges
+      unseen today: the code is in om-server, so the leg runs and catches it. The fast run and a local run miss it.
+    Shown by:
+      Planted `.min(state.cfg.limits.h1_header_read_timeout)` and `.min(state.cfg.limits.h2_keep_alive_interval)` in
+      read_body. For both, `--lib --test limits --test limits_attack` passed (142 / 9 / 10, exit 0). The leg fails for the
+      first, with took = 10.0018613 s.
+
+      A copy of the new test with the five other times at 1 s and the body at 2 s passes on the committed code. With the
+      first fault it fails (took = 1.002 s). It runs beside the others and the program still takes about 2 s.
+    Verifier:
+      Reproduced. With `body_read_timeout.min(h1_header_read_timeout)`, and again with `.min(h2_keep_alive_interval)`, `--lib
+      --test limits --test limits_attack` passed 142 / 9 / 10 with exit 0. The stated values are 10 s and 20 s against the
+      body's 30 s, so the shipped server would refuse at 10 or 20 s.
+
+      I added a copy of the new test with the other five times at 1 s and the body at 2 s. It passes on the committed code
+      and fails under both faults (took 1.002 s in each). The program still took 2.0 to 2.4 s.
+
+      So the evidence sentence "a time cut to a value between 2 and 30 s, no fast test can notice" is too broad. It holds for
+      a fixed value, not for a cut taken from another field of the record. The test comment's "and no other clock's" also
+      claims more than the test shows.
+
+      Low, because a change to om-server brings the system job. That leg fails a server that answers at 10 s, which I ran
+      with a fixed 10 s cut. Only the fast run and a local run miss it.
+    Done:
+      The test asks a second server whose other times are all 1 s, beside the first. Both faults make it fail. The comment
+      and the sentence in the evidence are corrected.
+
+  Finding 3 (reviewer: low, verifier: stands, low)
+    The leg reports "pass" when no test ran, and the source check in test_scope.py can be passed by a test that is not
+    compiled
+    Where:
+      scripts/ci/system_gate.sh leg(); scripts/ci/tests/test_scope.py
+      test_the_system_gate_tests_the_server_built_for_release_and_the_harness_as_the_gate_job_does
+    Why:
+      With `--exact` a name that no test has exits 0, and leg() reports it as a pass. The only guard is a regex over the
+      source text in test_scope.py. It does catch a rename, a removed #[ignore], a wrong name in the script and a missing
+      `--ignored`. It does not look above `#[test]`, so a `#[cfg(...)]` there removes the test from the Linux build while the
+      guard still passes. Three tests of the same file already carry `#[cfg(target_os = "linux")]` above theirs. Run by hand,
+      the script has no guard at all.
+    Shown by:
+      leg() from the script, with a name no test has: `running 0 tests ... 11 filtered out`, then `pass     30 s, a name no
+      test has`, exit 0.
+
+      With `#[cfg(target_os = "macos")]` put above the `#[test]` of a_body_that_stalls_is_answered_408_at_the_deadline, the
+      whole of test_scope.py passes: 78 tests, OK.
+    Verifier:
+      Reproduced. leg(), taken from the script and given a name no test has, printed `running 0 tests`, then `ok. 0 passed;
+      ... 11 filtered out`, then `pass`, with failed=0.
+
+      With `#[cfg(target_os = "macos")]` above the `#[test]` of the 30 s test, the whole of test_scope.py still gave 78
+      tests, OK. With the same cfg placed just below `#[test]`, so that the test is not compiled on Linux, the leg ran 0
+      tests and reported pass. That second placement would be caught by the regex; the first is not.
+
+      Three tests of the file do carry a cfg line, and root_tests.sh already refuses a program that ran no test.
+
+      Low. leg() is older than this commit, and the regex guard catches the likely cases: a rename, a removed `#[ignore]`, a
+      wrong name in the script. The remaining route needs a cfg that excludes Linux, while the ones in the file are all
+      `target_os = "linux"`, which the runner compiles. Requiring at least one passed test in leg() would close it, and also
+      covers a run by hand.
+    Done:
+      A leg passes only when its output says that one test or more ran and none failed; held by the same test as finding 1.
+
+  Finding 4 (reviewer: low, verifier: stands in part, low)
+    The comments that say why the system job may be left out are no longer true
+    Where:
+      scripts/ci/scope.py, comment above JOBS["system"]; .github/workflows/gate.yml, comment above `system:`; ONE_MIND.md
+      §8.4.44 (XPORT-1)
+    Why:
+      scope.py says leg 1 "is the one test here of a release build" and "The other legs are tests of om-harness-model that
+      the gate job runs too". gate.yml says "the gate job runs the others with om-harness-model's suite". Since this commit
+      the 30 s leg is a second release-build test of om-server, and no other job runs it. These comments are the stated
+      reason for the job's rule, so someone narrowing the rule by them would drop the 30 s test. The commit corrected the
+      same sentence in ONE_MIND.md §8.4.50 but not here. Also, §8.4.44 counts "eight under a record that is not the stated
+      one"; limits.rs now has nine.
+    Shown by:
+      Read scope.py lines 99-101 and gate.yml lines 529-535 at HEAD against the legs in system_gate.sh. `cargo test -p
+      om-server --test limits_attack` without `--ignored` lists the test as ignored. `#[test]` count in limits.rs: 8 at
+      HEAD^, 9 at HEAD.
+    Verifier:
+      The two comments are false at HEAD:
+      - scope.py lines 99-101 say leg 1 "is the one test here of a release build" and "The other legs are tests of
+      om-harness-model that the gate job runs too".
+      - gate.yml lines 531-533 say the gate job "runs the others with om-harness-model's suite".
+
+      The 30 s leg is a second `--release` test of om-server. It is `#[ignore]`d, and a search of the workflow and the shell
+      scripts for `--ignored` finds no other place that runs it. The commit corrected the same statement in ONE_MIND.md
+      §8.4.50 and left these two.
+
+      The consequence is weaker than claimed. The job's rule (om-server, om-sched, om-drive) is still right, and leg 1 alone
+      already justifies it. The conclusion drawn in the comments, that om-harness-model or om-seal alone need not bring the
+      job, also still holds, since om-server is built from neither. This is comment text only.
+
+      The §8.4.44 part is refuted. "eight under a record that is not the stated one" stands in the bullet "XPORT-1 (built)"
+      of a packet dated 2026-12-24. It lists that packet's tests, was written in 9e36b247 when limits.rs had 8, and is still
+      right for that packet. The ninth test belongs to §3.3.1 Result 14, not to XPORT-1.
+    Done:
+      Both comments are rewritten. (The verifier refuted the part about ONE_MIND §8.4.44.)
+
+2. The text and its numbers
+
+  Checked:
+    Work was done only in /tmp/claude-0/r14/rev-b. Planted faults and the temporary joined test file are gone, and `git
+    status` is clean.
+
+    **What holds**
+    - **Runs and jobs:** limits_attack ran in 32 jobs of 16 of the 68 runs, 11 scoped and 5 full. The gate job was the
+    longest in 10 of the 11 scoped runs. Every row of the evidence table with a system job matches GitHub's job times, and so
+    do the gate times of the other five. Judged by end times instead of durations, the minimum margin of the 11 is still 191
+    s. The gate job was the longest in 41 of the 68 runs, so "usually the longest" holds.
+    - **Timing here, two processors, four test threads:** limits 2.01 s three times, and 0.87 s without the new test.
+    limits_attack took 30.07 s with the 30 s test and mostly 5 to 8 s without it, on a machine with changing load. The stated
+    30.9 to 9.9 s is fair.
+    - **Unit graph:** 146 units for the leg and 146 for relay_load. The only unit not shared is the test program, so "145 are
+    there" holds. The 4.6 s build and 30.06 s run match release.log; I did not repeat the release build.
+    - **Faults:** I repeated 3 of the 12 with the same results. The other 9 I compared with mutants.log only. All 12 match
+    http.rs exactly once as printed in the evidence. "Eleven, four only by the new test" agrees with the log.
+    - **Scope:** the system job runs for touched om-server, om-sched and om-drive. A changed package of the lock marks
+    om-server as touched, so "a package it is locked to" holds. Full runs include the job. om-server reaches neither om-seal
+    nor om-harness-model, so SYS-6 is right.
+    - **Engines:** limits_attack and relay start none and are in NO_ENGINE. relay_load and reference start the reference
+    engine.
+    - **Comments:** "not before and not 5 s later" in system_gate.sh matches the assertion. The first test of limits_attack
+    does read the limits from the running binary.
+    - **Script tests:** test_scope.py passed, 78 tests.
+
+    **Kill line:** another reader can decide it from GitHub's logs and job times alone. Its weakness is in the finding on the
+    8 s. "Later" does not say whether this change's own runs count, but either reading gives the same answer at these
+    numbers.
+
+    **Not checked:** branch protection (GitHub answered 403), so "before it merges" is shown for the run and not for a rule
+    that blocks the merge. No run of this commit exists yet, so no GitHub time after the change was read. The four-processor
+    column of the timing table was not repeated.
+
+  Finding 1 (reviewer: medium, verifier: stands, low)
+    "What is given up" names only shortened deadlines; a deadline up to almost twice too long also passes every fast test
+    Where:
+      ONE_MIND.md:736 (Result 14, "Parity, and what is given up"); evidence/ci/server-wait-2026-12-25.txt section 4
+    Why:
+      The text says the one fault only waiting shows is "a time cut to a value between 2 and 30 s", and that a change of
+      another crate "that did this" would reach main. A stretched deadline does too. The new test accepts any answer from 2 s
+      to just under 4 s, `a_trickled_body_meets_the_same_deadline` anything under 3 s for 0.3 s, and the answer's text is
+      built from `wait` and not from the time really waited. So a server that waits 45 or 57 s in place of the stated 30
+      passes everything a scoped run without the system gate runs. The old 30 s test (under 35 s) caught it in every run that
+      tests om-server. The text also gives no size for the gap: 5 of the 11 scoped runs that waited out the 30 s had no
+      system gate job (51711164356, 51689242956, 51689239689, 51689240445, 51687464638).
+    Shown by:
+      Planted in crates/om-server/src/http.rs, one at a time, then restored: `tokio::time::timeout(wait * 3 / 2, body)` and
+      `timeout(wait * 19 / 10, body)`. `cargo test --offline -p om-server --lib --test limits --test limits_attack
+      --no-fail-fast` passed for both (142, 9 and 10 tests, exit 0). `a_body_that_stalls_is_answered_408_at_the_deadline`,
+      run as ignored, failed for both. I also repeated `never over 10 s` (fast tests pass, the leg fails),
+      `h1_header_read_timeout` (only the new test fails) and `never over 1.5 s`; these agree with the evidence file. The
+      missing system jobs are the "-" rows of the evidence table, confirmed with `gh api .../jobs`.
+    Verifier:
+      Confirmed by planting, one at a time, `tokio::time::timeout(wait * 3 / 2, body)` and `timeout(wait * 19 / 10, body)` in
+      crates/om-server/src/http.rs. Both times `--lib --test limits --test limits_attack` passed (142, 9 and 10 tests, exit
+      0), and the ignored 30 s test failed. The file is restored.
+
+      The five scoped runs without a system job are also confirmed through the API. They ran under the older rule for that
+      job, which was wider than today's (it also covered om-harness-model and om-seal), so they would have no leg today
+      either.
+
+      I rate it low, not medium. The gap has the same reach as the one the text already admits: a change that does not touch
+      om-server, om-sched or om-drive and is found by the next full run. `body_read_timeout` is applied in one place,
+      http.rs, and a change there always brings the leg. What is missing is one clause, plus the evidence line that lists
+      only a cut time as unseen.
+
+      Tightening is cheap. The new test measured 2.00 s without a fault, so an upper bound of `given + 1 s` in place of `2 *
+      given` would catch every stretch of 1.5 times or more.
+    Done:
+      The bound is 3 s for the 2 s now, so "half as long again" is noticed. What is left (a quarter longer: only the leg;
+      under 5 s in 30: nobody, as before) is in ONE_MIND.
+
+  Finding 2 (reviewer: medium, verifier: stands, low)
+    The first reason for withdrawing the row does not hold: the join would have given back a few seconds of the MLX job, not
+    "those minutes"
+    Where:
+      ONE_MIND.md:734 ("Why not as planned"); adjustment-log/2026-12-25-the-wait-beside.row
+    Why:
+      The facts under the reason are right: `NO_ENGINE` holds limits_attack and relay, while relay_load and reference start
+      the reference engine and still run in the MLX job. The conclusion "so the join would have given those minutes back" is
+      not right. The point of the row was that the other three programs fit into the 30 s wait. After Result 13 the MLX job
+      still spends about 28 s on relay_load and reference, and the joined program takes about 30 s, so about 3 s would come
+      back on GitHub. What Result 13 spared was also not minutes: about 34.5 s per MLX job. The second reason (the wait was
+      one test, not a program) does hold and carries the decision alone.
+    Shown by:
+      Medians in the 16 MLX job logs, `Running` line to the next: limits_attack 30.1 s, relay 4.4 s, relay_load 20.8 s,
+      reference 6.9 s. The two left out make 34.5 s, the two still run 27.7 s. Here I built the four files as one temporary
+      program (54 tests, source removed again) and ran it on two processors with four test threads. With the 30 s test it
+      took 30.09 s in each of three rounds. relay_load plus reference apart took 14.2, 16.7 and 16.6 s, so the join costs 13
+      to 16 s here, against 32 s for the two left out. After the move the four programs run one after another in 22 to 25 s,
+      less than the 30.1 s joined. That supports the second reason.
+    Verifier:
+      Medians from the 16 MLX job logs: limits_attack 30.1 s, relay 4.4 s, relay_load about 21 s, reference about 7 s. So
+      34.5 s were spared, the two programs left take about 28 s, and a joined program cannot be shorter than its 30 s wait.
+
+      I built the four files as one temporary program (since removed) and ran it on two processors with four threads. With
+      the wait it took 30.08, 30.08 and 30.07 s; relay_load plus reference apart took 14.2 to 14.7 s. So here the join costs
+      about 15.5 s of the 32 s spared, and on GitHub about 2 to 3 s of 34.5. "Given those minutes back" is wrong in size and
+      in unit. The log row, which only says the programs "would have run in the MLX job again", is true.
+
+      Low, because the second reason carries the decision alone.
+
+      One correction to the proposed fix: "the four apart are already shorter than the joined one" is true only of the join
+      with the wait in it. Joined without the wait it took 16.5 to 17.2 s, against 22.3 to 22.9 s for the four apart. A join
+      after the move would still save about 5 to 6 s here, which is under the row's own kill line of 10 s. That is the better
+      reason to give.
+    Done:
+      Replaced by the verifier's measurement: joined after the move, 5 to 6 s are saved, under the row's own kill line.
+
+  Finding 3 (reviewer: medium, verifier: stands, low)
+    gate.yml and scope.py still say the gate job runs every leg but the first; since this commit that is false
+    Where:
+      .github/workflows/gate.yml:529-535; scripts/ci/scope.py:99-101
+    Why:
+      The commit corrected this statement in SYS-6 of ONE_MIND.md but not in the two files that decide when the job runs.
+      gate.yml says of the system gate: "its first leg is a test of the server ... and the gate job runs the others with
+      om-harness-model's suite". scope.py says leg 1 "is the one test here of a release build" and "The other legs are tests
+      of om-harness-model that the gate job runs too". The new leg is a second release test of om-server, and no other job
+      runs it, because it is `#[ignore]`. A reader deciding whether the job may be skipped would conclude that nothing but
+      leg 1 is lost.
+    Shown by:
+      Read both comments at HEAD. `git show HEAD --stat` touches neither file. The gate job runs plain `cargo test $PACKAGES`
+      (no --ignored), and a search of the repository finds the test named in a command only in
+      scripts/ci/system_gate.sh:61-62.
+    Verifier:
+      Read at HEAD. The gate.yml comment above job `system` says "its first leg is a test of the server ... and the gate job
+      runs the others with om-harness-model's suite". scope.py says leg 1 "is the one test here of a release build" and "The
+      other legs are tests of om-harness-model that the gate job runs too". The new leg is a second release test of
+      om-server, is `#[ignore]`d, and is named in a command only in system_gate.sh. The commit touches neither file.
+
+      Low, because only comments are wrong. The rule they explain is still right, since the new leg is also a test of
+      om-server, and test_scope.py pins the legs.
+
+      I ran scope.py in a scratch clone to see what the two corrections would cost. Editing the gate.yml comment selects only
+      the `gate` job with om-freeze, because comments up to six spaces in are left out. Editing the scope.py comment selects
+      everything (`full=true`, all nine jobs). So correct gate.yml now, and either accept a full run for scope.py or name it
+      as owed until that file is next edited.
+    Done:
+      As finding 4 of part 1.
+
+  Finding 4 (reviewer: low, verifier: stands in part, low)
+    "The job ended 191 s or more before the longest one in every run that had it" is true of 11 of the 16 runs, not of every
+    run that had the job
+    Where:
+      ONE_MIND.md:732
+    Why:
+      The evidence file limits the number to its table of 16 runs. ONE_MIND.md drops that limit, after a paragraph that names
+      the 68 runs. Among those 68, completed runs with the system gate job had margins down to 90 s. The figure is also from
+      before the change: the leg adds about 35 s to the system job (4.6 s build and 30 s wait here) and takes the wait out of
+      the gate job, so the margin of the 191 s run falls to roughly 130 s. The conclusion that the system job is not the
+      longest still stands.
+    Shown by:
+      Job start and end times from `gh api` for all 68 runs, longest job's end minus the system gate's end: 51692390865 90 s,
+      51690183148 93 s, 51689243068 104 s, 51667776617 144 s, 51691501128 169 s (gate job red). For the 11 runs of the table
+      with a system job the minimum is 191 s (51701887072), as stated.
+    Verifier:
+      I recomputed the numbers from the API for all 68 runs. Smaller margins outside the table are 90, 93, 104, 144 and 169
+      s, plus 130 s in a run whose gate job was cancelled. Within the 16 runs the minimum is 191 s (51701887072), and 11 of
+      them had the job.
+
+      The sentence follows a paragraph about "the 16", and those are the runs that tested om-server, so a reader can take it
+      as meant for them. Read literally it is false.
+
+      The forward-looking point is right: with about 35 s more in the system job and about 25 s less in the gate job, the 191
+      s margin becomes about 130 s. The conclusion that the system gate is not the longest job holds in every completed run.
+      Adding "of these 16" is enough.
+    Done:
+      Corrected in ONE_MIND and the evidence, with the 35 s the leg adds and the five scoped runs that wait nowhere any more.
+
+  Finding 5 (reviewer: low, verifier: stands, low)
+    The test sends ten bytes of a body, not one
+    Where:
+      ONE_MIND.md:730; evidence/ci/server-wait-2026-12-25.txt, section 1, first sentence
+    Why:
+      Both texts say `a_body_that_stalls_is_answered_408_at_the_deadline` "sends the built server one byte of a body". It
+      sends ten bytes of a declared 1,024. One byte is what the new test in limits.rs sends.
+    Shown by:
+      crates/om-server/tests/limits_attack.rs: `let mut s = half_a_post(addr, 1024, 10);`, where `half_a_post(addr, declared,
+      sent)` writes `" ".repeat(sent)`. limits.rs: `send(srv.addr, "/v1/generate", &head, "{")`.
+    Verifier:
+      limits_attack.rs calls `half_a_post(addr, 1024, 10)`, which writes `" ".repeat(sent)`, so it sends ten bytes of a
+      declared 1,024. ONE_MIND.md (Result 14, second sentence) and section 1 of the evidence file both say "one byte". One
+      byte is what the new test in limits.rs sends.
+    Done:
+      Corrected in ONE_MIND and the evidence.
+
+  Finding 6 (reviewer: low, verifier: stands in part, low)
+    "Its other ten tests are done after 8" is this container's time, placed in a sentence about the 32 GitHub jobs, where it
+    was 4.1 to 7.1 s
+    Where:
+      ONE_MIND.md:730 and the kill line in ONE_MIND.md:738
+    Why:
+      The sentence describes the 32 jobs on GitHub, but 8 s is the local reading from section 2 of the evidence. GitHub's
+      logs carry a time per test and show the other ten done after 5.0 s at the median, never after 8. ("30.1 s in each of
+      the 32" is also 30.2 in one, as the evidence file says.) This bears on the kill line: about 5 s is to be expected on
+      GitHub, the text gives no expectation, and 20 s is about four times that. The line would still pass if more than half
+      the gain were lost (half the gain is about 17.5 s). As built it can only trip if a wait of this kind comes back.
+      Another reader can decide it from GitHub's logs and job times, but it tests little.
+    Shown by:
+      Parsed the 32 logs in /tmp/claude-0/r14/logs, from the `Running tests/limits_attack.rs` line to the last `test ... ok`
+      that is not the stalled body: minimum 4.07 s, median 5.04 s, maximum 7.06 s. In job 159859220330, for example, it is
+      02:59:37.61 to 02:59:41.70. The program's whole time was 30.06 to 30.18 s.
+    Verifier:
+      I parsed the 32 logs. The last of the other ten tests ended after 4.07 s at the least, 5.04 s at the median and 7.06 s
+      at the most. The whole program took 30.06 to 30.18 s. The 8 s is the local reading in section 2 of the evidence, so the
+      number is in the wrong sentence.
+
+      The part about the kill line does not hold as a defect. Over 20 s is the withdrawn row's own line ("under 10 s saved")
+      applied to 30.1 s, it can be decided from the logs, and it has a second clause about the system job being the longest.
+      Stating the expected 5 s beside it would help; moving it to 17 s is a matter of taste.
+    Done:
+      GitHub's own times are given instead.
+
+  Finding 7 (reviewer: low, verifier: stands, low)
+    "In every run" is said of the new 2 s test, which runs only when om-server is tested
+    Where:
+      adjustment-log/2026-12-25-the-wait-beside.row; crates/om-server/tests/limits_attack.rs:323-326; the commit message;
+      evidence section 4 ("what every run has of om-server")
+    Why:
+      ONE_MIND.md has it right ("In every run that tests `om-server`"). The log row and the comment stand alone and say the
+      test holds a body to its own field's time "in every run". A run that does not select om-server does not run the program
+      `limits` at all.
+    Shown by:
+      The gate job runs `cargo test $PACKAGES`, with the packages scope.py selects. In count.out, limits_attack, a program of
+      the same crate selected by the same command, ran in 16 of the 68 runs.
+    Verifier:
+      The log row says "a test of 2 s holds a body to its own field's time in every run". The comment in limits_attack.rs
+      says "`limits` holds a body to the time of its own field in every run". The gate job runs `cargo test $PACKAGES` for
+      the crates in scope, and only 16 of the 68 runs ran om-server's programs. ONE_MIND.md has the right wording ("In every
+      run that tests `om-server`"). It is a wording slip in the row, the comment, the commit message and the heading of
+      evidence section 4.
+    Done:
+      Corrected in the evidence, the log row and the test's comment.
+
+  Finding 8 (reviewer: low, verifier: stands, low)
+    limits_attack can fail with no fault planted: a_body_of_one_byte_chunks_costs_its_bytes now and then gets no answer
+    Where:
+      crates/om-server/tests/limits_attack.rs:105; evidence/ci/server-wait-2026-12-25.txt section 4 ("Without a fault all
+      pass")
+    Why:
+      The commit does not touch this test, and all 32 GitHub jobs passed it, so this predates the change. It concerns the
+      program the kill line reads and one of the tests the evidence credits with noticing "never over 1.5 s". A single
+      unfaulted round, as in mutants.log, does not show it.
+    Shown by:
+      With unchanged code, three copies side by side with four test threads each: 1 of 66 runs failed with
+      `a_body_of_one_byte_chunks_costs_its_bytes ... panicked at limits_attack.rs:105:44: an answer`. An earlier single run
+      on two processors, while another cargo command ran, also ended 9 passed and 1 failed after 1.5 s; I did not keep the
+      name of that test. About 65 other runs passed. I did not look for the cause.
+    Verifier:
+      Reproduced, and the cause is found. It lies in the test's own client, not in the server.
+
+      With the read error printed, 1 of 125 whole-program runs (five copies side by side) failed at limits_attack.rs:105 with
+      `Err(Os { code: 4, kind: Interrupted, message: "Interrupted system call" })`. Three copies side by side gave 0 of 75,
+      and the single test alone gave 0 of 240. The helper `answer()` makes one `read` and turns every error, EINTR included,
+      into `None`.
+
+      The moved 30 s test uses the same helper. Stopping and continuing its process (SIGSTOP, SIGCONT) made it fail at once
+      with the same error. With one more arm in `answer()` that reads again on `ErrorKind::Interrupted`, the same
+      interruption passed in 30.06 s. The new test in limits.rs uses `read_to_string`, which already retries.
+
+      This predates the commit and all 32 GitHub jobs passed, so it is no reason against it. The fix is one line in a file
+      the commit already edits, and it is worth making now because the kill line and the new leg both rest on this program.
+      My edits are reverted and the clone is clean at 3101ec00.
+    Done:
+      The read is repeated when a signal ends it. The 30 s test, stopped and resumed three times while it waits, passes.

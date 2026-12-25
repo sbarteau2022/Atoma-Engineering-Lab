@@ -18,6 +18,9 @@
 //! acceptance record made outside the run: a text file of `PASS <command>`
 //! and `FAIL <command>` lines, other lines ignored. That the file is about
 //! this run is the caller's claim; the receipt names the file by digest.
+//! One verifier's pass is not enough alone: `handback` (packet GOVERN-2)
+//! says that a contract was answered, not that the work is right, so a run
+//! it passed gives atoms only with an acceptance record.
 //!
 //! From an accepted run:
 //!
@@ -36,6 +39,7 @@
 //! The atoms and the receipt are functions of the run folder and the
 //! acceptance record alone: a second enrolment writes the same bytes.
 
+use crate::handback::HANDBACK;
 use crate::shell;
 use om_harness::ir::harness::{Digest32, Ended};
 use om_harness::ir::harness_loop::{
@@ -335,8 +339,19 @@ fn derive<S: DeliverableStore>(
     let (turn, summary, pass) = s
         .finish
         .ok_or("the chain is closed as finished and holds no finish")?;
+    let answered_only = plan
+        .parts()
+        .verifier
+        .as_ref()
+        .is_some_and(|v| v.name == HANDBACK.as_bytes());
     let evidence = match (record, pass) {
         (Some(r), _) => r.as_bytes().to_vec(),
+        (None, Some(_)) if answered_only => {
+            return Err(Refusal::NotKnowledge(format!(
+                "the {HANDBACK} checker passed this run: its contract was answered, which does \
+                 not say the work is right. Give the acceptance record (--accept)"
+            )))
+        }
         (None, Some(p)) => format!(
             "verifier {} pass {p}",
             plan.parts()

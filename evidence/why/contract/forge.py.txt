@@ -1,0 +1,23 @@
+"""Answers a v2 contract from its own text alone: the best whole line a program could guess for
+each site (a bare name, `name,`, `use ...::name;`). Prints how many places it gets right against
+the base tree, which it opens only to score."""
+import sys,re
+c=open(sys.argv[1]).read().split('\n'); root=sys.argv[2]
+last=lambda n: re.sub(r'[<>]',' ',n.split('::')[-1]).split()[-1]
+names=[last(l.split(' ',2)[2]) for l in c if l.startswith('touch ')]
+hit=0; n=0; how=[]
+for l in c:
+    if not l.startswith('place '): continue
+    _,side,cls,path,sites,within=l.split(' ',5); n+=1
+    src=open(f'{root}/{path}',errors='replace').read().split('\n'); L=[x.strip() for x in src]
+    own=names if side=='caller' else [last(within)]
+    g=set()
+    for t in own+[last(within)]:
+        g|={t,t+',',t+';','use '+t+';',f'pub struct {t} {{',f'struct {t} {{',f'enum {t} {{',f'pub enum {t} {{',f'fn {t}() {{',f'pub fn {t}() {{',f'mod {t} {{',f'use super::{t};'}
+    if sites=='-': ok=any(x in g and len(x.replace(' ',''))>=8 for x in L)
+    elif side=='dependency':
+        a,b=re.match(r'\d+:(\d+)-(\d+)',sites).groups(); d=open(f'{root}/{path}','rb').read()[int(a):int(b)].decode(errors='replace')
+        ok=False  # a line without the name cannot be guessed from the name
+    else: ok=all(L[int(s.split(':')[0])-1] in g for s in sites.split(','))
+    if ok: hit+=1; how.append(l[:110])
+print(f'{sys.argv[1]}: {hit} of {n} places could be answered without opening the tree'); print('\n'.join(how[:12]))

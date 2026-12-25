@@ -1,0 +1,150 @@
+
+    /// REVIEW EXPERIMENT 2 (not part of the commit): the same worlds, the
+    /// contrast as built against a contrast whose null is taken within strata of
+    /// equal popularity (strata 1: earlier sessions that read the file; strata 2:
+    /// earlier reads of it that have a cell).
+    #[test]
+    fn review_stratified_null() {
+        for world in 0..3u64 {
+            let mut above = [0usize; 3];
+            let mut below = [0usize; 3];
+            let mut grand = [0.0f64; 3];
+            for seed in 0..20u64 {
+                let mut g = Mix(0x00C0_FFEE ^ (seed << 8) ^ (world << 40));
+                let nfiles = 60usize;
+                let names: Vec<String> = (0..nfiles).map(|i| format!("f{i:02}")).collect();
+                let w: Vec<u64> = (0..nfiles).map(|i| 1_000_000 / (i as u64 + 1)).collect();
+                let total: u64 = w.iter().sum();
+                let draw = |g: &mut Mix| {
+                    let mut x = g.below(total);
+                    for (i, wi) in w.iter().enumerate() {
+                        if x < *wi {
+                            return i;
+                        }
+                        x -= wi;
+                    }
+                    nfiles - 1
+                };
+                let nsess = 60usize;
+                let mut store: Vec<Vec<(u32, Vec<Read<'_>>)>> = Vec::new();
+                for _ in 0..nsess {
+                    let mut reqs = Vec::new();
+                    for r in 0..8u32 {
+                        let mut reads: Vec<Read<'_>> = Vec::new();
+                        for j in 0..4 {
+                            let f = draw(&mut g);
+                            let act = match world {
+                                0 => {
+                                    if j == 3 {
+                                        CHECK
+                                    } else {
+                                        INSPECT
+                                    }
+                                }
+                                1 => {
+                                    if j == 0 {
+                                        CHECK
+                                    } else {
+                                        INSPECT
+                                    }
+                                }
+                                _ => Some(Act::ALL[g.below(4) as usize]),
+                            };
+                            reads.push((names[f].as_str(), act, 10));
+                        }
+                        reqs.push((u32::from(r % 2 == 0), reads));
+                    }
+                    store.push(reqs);
+                }
+                let built: Vec<(Session, Track)> = store
+                    .iter()
+                    .enumerate()
+                    .map(|(s, reqs)| {
+                        let r: Vec<(u32, &[Read<'_>])> =
+                            reqs.iter().map(|(u, r)| (*u, r.as_slice())).collect();
+                        let sp = if s == 0 { Split::Dev } else { Split::Held };
+                        build(&format!("s{s:02}"), sp, &r)
+                    })
+                    .collect();
+                let (sessions, tracks) = split(built);
+                let evs = events(&sessions);
+                let cells = read_cells(&sessions, &tracks).unwrap();
+                let mut series: [Vec<f64>; 3] = Default::default();
+                for k in 1..nsess {
+                    // Popularity of each file among sessions before k.
+                    let mut by_sess: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+                    let mut by_read: BTreeMap<&str, usize> = BTreeMap::new();
+                    for (e, c) in evs.iter().zip(&cells) {
+                        if e.sess < k && c.is_some() {
+                            by_sess.entry(e.file).or_default().insert(e.sess);
+                            *by_read.entry(e.file).or_default() += 1;
+                        }
+                    }
+                    let mut t = [[0.0f64; CELLS]; 3];
+                    let mut u = [[0.0f64; CELLS]; 3];
+                    let mut any = false;
+                    for i in 0..8 {
+                        let Some(l) = lookup(&evs, k, i) else { continue };
+                        let Some(q) = query_cell(&tracks[k], i) else { continue };
+                        any = true;
+                        let seen = masks(&evs, &cells, &l, k, q);
+                        let n = l.cands.len() as f64;
+                        for d in 0..CELLS {
+                            let bit = |f: &str| seen[f].mask >> d & 1 == 1;
+                            let with = l.cands.keys().filter(|c| bit(c)).count() as f64;
+                            for f in &l.pos {
+                                let b = f64::from(u8::from(bit(f)));
+                                for v in 0..3 {
+                                    t[v][d] += b;
+                                }
+                                u[0][d] += with / n;
+                                let s1 = by_sess.get(f).map_or(0, BTreeSet::len);
+                                let same1: Vec<&&str> = l
+                                    .cands
+                                    .keys()
+                                    .filter(|c| by_sess.get(**c).map_or(0, BTreeSet::len) == s1)
+                                    .collect();
+                                u[1][d] += same1.iter().filter(|c| bit(c)).count() as f64
+                                    / same1.len() as f64;
+                                let s2 = by_read.get(f).copied().unwrap_or(0);
+                                let same2: Vec<&&str> = l
+                                    .cands
+                                    .keys()
+                                    .filter(|c| by_read.get(**c).copied().unwrap_or(0) == s2)
+                                    .collect();
+                                u[2][d] += same2.iter().filter(|c| bit(c)).count() as f64
+                                    / same2.len() as f64;
+                            }
+                        }
+                    }
+                    if !any {
+                        continue;
+                    }
+                    for v in 0..3 {
+                        let off_t: f64 = t[v][1..].iter().sum();
+                        let off_u: f64 = u[v][1..].iter().sum();
+                        if u[v][0] > 0.0 && off_u > 0.0 {
+                            series[v].push(1000.0 * (t[v][0] / u[v][0] - off_t / off_u));
+                        }
+                    }
+                }
+                for v in 0..3 {
+                    let (m, lo, hi) = boot_mean(&series[v], RESAMPLES, BOOT_SEED);
+                    let word = verdict2(&series[v], lo, hi);
+                    above[v] += usize::from(word == "ABOVE_0");
+                    below[v] += usize::from(word == "AT_OR_BELOW_0");
+                    grand[v] += m / 20.0;
+                }
+            }
+            for (v, name) in ["as built", "strata by sessions", "strata by reads"]
+                .iter()
+                .enumerate()
+            {
+                println!(
+                    "WORLD {world} {name}: ABOVE_0 {} of 20, AT_OR_BELOW_0 {}, mean of means {:.1}",
+                    above[v], below[v], grand[v]
+                );
+            }
+        }
+    }
+}

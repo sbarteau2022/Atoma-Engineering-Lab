@@ -1,0 +1,218 @@
+# flux R22 card, supporting file. SIMULATION, labelled: power / headroom analysis only
+# (ONE_MIND 0.4 item 3). No model, no run log, no weights. It licenses no claim about the
+# live system and nothing it prints is MEASURED. f64, numpy, one fixed seed.
+# Not part of the repository: a staging file. If the card is adopted, the closed-form
+# part belongs in scripts/verify/ beside toroidal_math_check.py (standard library only).
+#
+# PART 1  the clock's lag-1 autocorrelation and variance against the closed forms
+# PART 2  a window estimate of the lag-1 autocorrelation against Bartlett and Marriott-Pope
+# PART 3  precision on the mean push: window mean of the push against the AC1 of psi
+# PART 4  a detection race at an equal per-run false-alarm rate
+# PART 5  closed-form tables quoted in the card (no randomness)
+import math
+import numpy as np
+
+rng = np.random.default_rng(20261223)
+K = 0.16
+
+
+def run_clock(D):
+    runs, steps = D.shape
+    psi = np.arcsin(np.clip(D[:, :50].mean(axis=1) / K, -1, 1))
+    out = np.empty_like(D)
+    for t in range(steps):
+        psi = psi + D[:, t] - K * np.sin(psi)
+        out[:, t] = psi
+    return out
+
+
+def ac1_var(x):
+    xm = x - x.mean(axis=1, keepdims=True)
+    c0 = (xm * xm).mean(axis=1)
+    c1 = (xm[:, 1:] * xm[:, :-1]).sum(axis=1) / x.shape[1]
+    return c1 / c0, c0
+
+
+print("PART 1  closed forms: lag-1 AC = 1 - sqrt(K^2 - D^2), var = s^2 / (1 - lam^2); 4 runs of 200000 steps")
+print(" D/K   sigma/K  lam_pred  ac1_sim   var_pred    var_sim   max psi  asin(Dmax/K)  m=(2mu/D)/sd")
+for frac, sig_frac in [(0.0, 0.25), (0.5, 0.25), (0.75, 0.14), (0.9, 0.05), (0.95, 0.028), (0.95, 0.01)]:
+    Dbar = frac * K; sig = sig_frac * K
+    half = np.sqrt(3) * sig
+    hi = Dbar + half
+    assert hi <= K + 1e-12, (frac, sig_frac)
+    D = Dbar + rng.uniform(-half, half, size=(4, 200000))
+    psi = run_clock(D)[:, 2000:]
+    a, v = ac1_var(psi)
+    mu = np.sqrt(K * K - Dbar * Dbar); lam = 1 - mu
+    sdx = sig / np.sqrt(1 - lam * lam)
+    m = (2 * mu / Dbar) / sdx if Dbar > 0 else float("inf")
+    print(f" {frac:4.2f}  {sig_frac:6.3f}  {lam:7.4f}  {a.mean():7.4f}  {sig*sig/(1-lam*lam):9.3e}  {v.mean():9.3e}  "
+          f"{psi.max():6.3f}  {np.arcsin(min(1.0, hi/K)):6.3f}       {m:6.1f}")
+
+print()
+print("PART 2  window estimator of lag-1 AC on psi over 20000 windows (D/K = 0.5, sigma = 0.25 K)")
+Dbar = 0.5 * K; sig = 0.25 * K; half = np.sqrt(3) * sig
+lam = 1 - np.sqrt(K * K - Dbar * Dbar)
+print("   n   lam     mean_est  bias_sim  -(1+3lam)/n   sd_sim   sqrt((1-lam^2)/n)")
+for n in [32, 64, 128, 256, 512]:
+    D = Dbar + rng.uniform(-half, half, size=(20000, 400 + n))
+    psi = run_clock(D)[:, 400:]
+    a, v = ac1_var(psi)
+    print(f" {n:4d}  {lam:6.4f}  {a.mean():7.4f}  {a.mean()-lam:8.4f}   {-(1+3*lam)/n:8.4f}    {a.std():7.4f}   {np.sqrt((1-lam*lam)/n):7.4f}")
+
+print()
+print("PART 3  precision on the mean push: window mean of the push vs AC1 of psi (delta method), n = 256, 20000 windows")
+print("        R = var(mean route)/var(AC1 route); closed form s^2 D^2 / (mu^3 (2-mu)), mu = sqrt(K^2-D^2)")
+print(" D/K   sigma/K    R_pred     R_sim    1/R_pred   bound (2/m)^2")
+n = 256
+for frac, sig_frac in [(0.3, 0.25), (0.5, 0.25), (0.75, 0.14), (0.9, 0.05), (0.95, 0.028)]:
+    Dbar = frac * K; sig = sig_frac * K; half = np.sqrt(3) * sig
+    mu = np.sqrt(K * K - Dbar * Dbar); lam = 1 - mu
+    D = Dbar + rng.uniform(-half, half, size=(20000, 400 + n))
+    psi = run_clock(D)[:, 400:]
+    a, _ = ac1_var(psi)
+    a = a + (1 + 3 * a) / n
+    mu_hat = np.clip(1 - a, 1e-6, K)
+    D_ac = np.sqrt(K * K - mu_hat * mu_hat)
+    D_mean = D[:, 400:].mean(axis=1)
+    R_pred = sig * sig * Dbar * Dbar / (mu ** 3 * (2 - mu))
+    sdx = sig / np.sqrt(1 - lam * lam); m = (2 * mu / Dbar) / sdx
+    print(f" {frac:4.2f}  {sig_frac:5.3f}   {R_pred:9.5f}  {D_mean.var()/D_ac.var():9.5f}  {1/R_pred:8.1f}    {(2/m)**2:8.5f}")
+
+print()
+print("PART 4  detection race at equal per-run false-alarm rate (threshold = 95th percentile of the run maximum on")
+print("        4000 healthy runs of 2000 steps, steps 200 on). surprise retired s ~ Exponential(mean m);")
+print("        push D = beta K exp(-s/s0), beta 0.95, s0 0.5; healthy m 0.5, stall m 0.02; onset at step 600;")
+print("        ramp of m geometric over T steps (T = 0 is a step change). 2000 test runs per row.")
+beta, s0, m_h, m_s = 0.95, 0.5, 0.5, 0.02
+L, onset, runs_cal, runs_test = 2000, 600, 4000, 2000
+
+
+def make(m_path, runs):
+    s = rng.exponential(1.0, size=(runs, len(m_path))) * m_path[None, :]
+    return s, beta * K * np.exp(-s / s0)
+
+
+def roll(x, n):
+    c = np.cumsum(np.concatenate([np.zeros((x.shape[0], 1)), x], axis=1), axis=1)
+    r = (c[:, n:] - c[:, :-n]) / n
+    return np.concatenate([np.full((x.shape[0], n - 1), np.nan), r], axis=1)
+
+
+def roll_var(x, n):
+    return roll(x * x, n) - roll(x, n) ** 2
+
+
+def roll_ac1(x, n):
+    m = roll(x, n)
+    xy = np.concatenate([np.zeros((x.shape[0], 1)), x[:, 1:] * x[:, :-1]], axis=1)
+    c1 = roll(xy, n) - m * m
+    return c1 / roll_var(x, n)
+
+
+def cusum(x, k):
+    S = np.zeros(x.shape[0]); out = np.empty_like(x)
+    for t in range(x.shape[1]):
+        S = np.maximum(0.0, S + x[:, t] - k); out[:, t] = S
+    return out
+
+
+EDh = beta * K / (1 + m_h / s0); EDs = beta * K / (1 + m_s / s0)
+
+
+def stats(s, D, n):
+    psi = run_clock(D)
+    return {
+        f"psi AC1 (n={n})": roll_ac1(psi, n),
+        f"psi variance (n={n})": roll_var(psi, n),
+        f"psi level (last value)": psi,
+        f"raw s AC1 (n={n})": roll_ac1(s, n),
+        f"raw s variance low (n={n})": -roll_var(s, n),
+        f"raw push mean (n={n})": roll(D, n),
+        "raw push mean (n=16)": roll(D, 16),
+        "raw push CUSUM": cusum(D, 0.5 * (EDh + EDs)),
+    }
+
+
+def first_alarm(stat, thr, start):
+    hit = np.nan_to_num(stat[:, start:], nan=-np.inf) >= thr
+    return np.where(hit.any(axis=1), hit.argmax(axis=1), -1)
+
+
+for n in [64, 128]:
+    s_c, D_c = make(np.full(L, m_h), runs_cal)
+    cal = stats(s_c, D_c, n)
+    thr = {name: np.quantile(np.max(np.nan_to_num(st[:, 200:], nan=-np.inf), axis=1), 0.95) for name, st in cal.items()}
+    for T in [0, 100, 400, 1000]:
+        m_path = np.full(L, m_h)
+        if T == 0:
+            m_path[onset:] = m_s
+        else:
+            g = np.exp(np.log(m_s / m_h) * np.arange(1, T + 1) / T)
+            m_path[onset:onset + T] = m_h * g
+            m_path[onset + T:] = m_s
+        s_t, D_t = make(m_path, runs_test)
+        tst = stats(s_t, D_t, n)
+        print(f"  window n={n}, ramp T={T}: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset")
+        for name, st in tst.items():
+            pre = first_alarm(st[:, :onset], thr[name], 200)
+            fa = pre >= 0
+            post = first_alarm(st, thr[name], onset)
+            ok = (~fa) & (post >= 0)
+            d = post[ok]
+            if len(d):
+                q = np.percentile(d, [50, 10, 90])
+                print(f"    {name:28s} {q[0]:6.0f} ({q[1]:5.0f}..{q[2]:5.0f})  hit {ok.sum()/(~fa).sum():5.3f}  FA {fa.mean():5.3f}")
+            else:
+                print(f"    {name:28s}   none                 hit 0.000  FA {fa.mean():5.3f}")
+print()
+print("push means: healthy", round(EDh / K, 4), "K; stall", round(EDs / K, 4), "K")
+for mm in (m_h, m_s):
+    Dm = beta * K / (1 + mm / s0)
+    print("  lam at the mean push for m =", mm, ":", round(1 - np.sqrt(K * K - Dm * Dm), 4))
+
+print()
+print("PART 5  closed-form tables (no simulation)")
+print("T1  D/K, psi*, mu=sqrt(K^2-D^2), lam=1-mu, var/sigma^2=1/(mu(2-mu)), sd ratio, tan psi*")
+for f in [0.0, 0.3125, 0.5, 0.75, 0.9, 0.95, 0.99]:
+    D = f * K; mu = math.sqrt(K*K - D*D); lam = 1 - mu
+    v = 1 / (mu * (2 - mu))
+    print(f"  {f:6.4f}  {math.asin(f):6.4f}  {mu:7.5f}  {lam:7.5f}  {v:8.3f}  {math.sqrt(v):6.3f}  {D/mu:7.3f}")
+
+print("T2  lead: alarm level lam_a -> D_a = sqrt(K^2-(1-lam_a)^2); remaining gap (K-D_a)/K = share of a 0->K linear ramp")
+for la in [0.87, 0.90, 0.93, 0.95, 0.97]:
+    Da = math.sqrt(K*K - (1-la)**2)
+    print(f"  lam_a {la:4.2f}: D_a/K {Da/K:6.4f}  share of ramp left {1-Da/K:6.4f}  near-edge approx (1-lam_a)^2/(2K^2) {(1-la)**2/(2*K*K):6.4f}")
+
+print("T3  window: n >= ((z_a sqrt(1-l0^2) + z_b sqrt(1-l1^2)) / (l1-l0))^2, Bartlett; l0 = lam at healthy push")
+
+
+def n_need(l0, l1, za, zb):
+    return ((za*math.sqrt(1-l0*l0) + zb*math.sqrt(1-l1*l1)) / (l1-l0))**2
+
+
+for l0, l1 in [(0.84, 0.90), (0.84, 0.93), (0.84, 0.95), (0.8592, 0.9349)]:
+    print(f"  l0 {l0:6.4f} l1 {l1:6.4f}: n(5% FA, 80% power) {n_need(l0,l1,1.645,0.8416):7.1f}   n(2.3%,2.3%) {n_need(l0,l1,2,2):7.1f}"
+          f"   n for standard error 0.02 at l1 {(1-l1*l1)/0.02**2:7.1f}")
+
+print("T4  kernel hover budget 0.2 rad (F-9): D = K sin 0.2, lam there, change from lam(0)")
+D = K * math.sin(0.2); mu = math.sqrt(K*K - D*D)
+print(f"  D/K {D/K:6.4f}  lam {1-mu:7.5f}  minus lam(0) {(1-mu)-(1-K):8.5f}")
+
+print("T5  overdrive D > K (outside the idea's bound): steps per slip 2 pi / sqrt(D^2 - K^2)")
+for f in [1.01, 1.05, 1.1, 1.25]:
+    print(f"  D/K {f:4.2f}: {2*math.pi/math.sqrt((f*K)**2 - K*K):8.1f} steps")
+
+print("T6  R = (sd_psi * tan psi*)^2 at sd_psi = 0.2 rad (the F-9 budget) and 0.1 rad")
+for f in [0.5, 0.75, 0.9, 0.95]:
+    t = f / math.sqrt(1 - f*f)
+    print(f"  D/K {f:4.2f}: tan {t:6.3f}  R(0.2) {(0.2*t)**2:7.4f}  R(0.1) {(0.1*t)**2:7.4f}  quadratic/linear at one sd (0.2): {0.2*t/2:6.3f}")
+
+print("T7  variance route vs AC1 route for D: var ratio (1+lam^2)/(2 lam^2)")
+for lam in [0.84, 0.90, 0.95]:
+    print(f"  lam {lam:4.2f}: {(1+lam*lam)/(2*lam*lam):6.3f}")
+
+print("T8  Lorden floor ln(gamma)/KL for a Gaussian mean shift d with sd s: KL = d^2/(2 s^2); gamma = 2000 steps")
+for ratio in [0.5, 1.0, 2.0, 4.0]:
+    print(f"  shift/sd {ratio:3.1f}: KL {ratio**2/2:6.3f} nats/step  floor {math.log(2000)/(ratio**2/2):7.1f} steps")
+print("T9  bias -(1+3 lam)/n at lam 0.93:", [(n, round(-(1+3*0.93)/n, 4)) for n in (64, 128, 256)])

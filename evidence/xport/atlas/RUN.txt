@@ -1,0 +1,46 @@
+The cryptography of the Atlas paper (section 5), run (packet XPORT-0).
+2026-12-23, cloud CPU (Linux x86-64, 2 cores, shared with two builds), Python 3 with the
+`cryptography` package 50.0.1 (OpenSSL; real ML-KEM-768 and X25519).
+
+     python3 run.py > run.txt        proto.py beside it; both kept as .py.txt
+Seeded, but for the handshake of part 9, whose keys are fresh. The microseconds of part 1 are
+one shared machine under Python and rank nothing; the counts are what the code did.
+
+A, the scheme as written: Definitions 9 to 11 and Algorithm 1. Where the paper leaves a choice
+open it was made in the scheme's favour: sub-keys from K_j, the whitening IV from j, an empty
+salt. B, a redesign that keeps what the paper wants. T, one key and an implicit number, which
+is what TLS 1.3 does over TCP. None of the three is for use. They are here to be measured.
+
+What it says of A
+- It works: 200 of 200 in order, any size, and any gap under 32. The hybrid key binds its
+  context, and halves of two exchanges mixed give neither key.
+- One open is 128 HMAC calls and 62 to 64 passes of AES over the envelope, for a genuine
+  envelope and for junk. T needs 1.
+- 32 envelopes lost in a row end the session for good.
+- Every swap of two neighbours loses one envelope for good (70 of 70).
+- Used in both directions under its one key, as the paper's text allows, the first question
+  and the first answer share a key and a nonce: whoever knows the question reads the answer.
+- The geometric label in the key. Two ends that compute tanh by different correct routes
+  fork 3 times in 300 sessions of 20,000 steps, or never. Two ends of which one walks the
+  curve and one jumps to it fork in 77 of 120, medians 2,446 and 2,840 envelopes. An end in
+  integers on the paper's own grid and an end in doubles fork at the first envelope.
+  A fork is final, and looks like junk.
+- Past t = 26 the label is one constant.
+- A stranger with the public keys is accepted; a recorded first flight is accepted again; the
+  recipient's two keys, stolen later, open the recording.
+
+What it says of B
+- The index travels, masked by one AES block keyed apart and sampled from the ciphertext, the
+  shape of RFC 9001 section 5.4. One pass an open, junk refused after one block in all but the
+  forged-index case (18 HMAC at worst), any gap to 60,000 crossed, no swap lost, replays
+  refused.
+- The phase is a claim inside the sealed bytes and not a part of the key. An end whose phase
+  is off by one unit is told so, by name, 200 of 200, and goes on once it is set right.
+- It costs 8 bytes an envelope, and old keys go every 4,096 envelopes where A's go at each.
+
+What it does not say
+- That B is secure. It has the shape of reviewed designs and no review, no proof, no
+  constant-time claim, no fuzzing, no second implementation. It has no handshake of its own.
+- That the index is hidden from anyone who counts envelopes. Neither scheme does that.
+- Anything about speed in a real implementation.
+- B was designed after A was read and is judged on tests its author wrote.

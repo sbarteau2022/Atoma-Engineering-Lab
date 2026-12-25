@@ -9,6 +9,12 @@
 //! om-code index <root> --list <paths file> --out <dir> [--commit C] [--rust-only]
 //! om-code link <root> --list <paths file> --out <graph file> [--commit C] [--rust-only]
 //! om-code seams <graph file> (--enum NAME | --symbol NAME)...
+//! om-code edges <graph file>
+//! om-code contract issue <root> --list <paths file> --packet P (--touch PATH#SYMBOL)...
+//!                  [--context REF]... [--may-leave N] [--commit C] --out <contract file>
+//! om-code contract check <base root> <sent root> --list <paths file> --sent-list <paths file>
+//!                  --contract <file> --digest <hex> --handback <file> [--commit C]
+//! om-code contract bound <root> <bound file>...
 //! ```
 //!
 //! # The C family (packet CODE-3)
@@ -50,6 +56,12 @@
 //! `om-harness::ir::harness_loop::EntryKind`): `hard`, `soft`, `use` and `file`
 //! lines as [`om_code::seams`] defines them, then the counts.
 //!
+//! `edges` (packet WHY-1) reads a graph and prints its proven links between
+//! files, one line for each pair and kind: `FROM TO KIND COUNT`, tab
+//! separated, where FROM holds the site and TO defines what it names. Links
+//! inside one file, and module and containment links, are left out: they say
+//! where a thing is, not who depends on it.
+//!
 //! The commit goes into each file key as declared (empty when not given);
 //! nothing checks it against the files, as with a plan's workspace commit.
 //! Output is plain text with no timings, so two runs over the same bytes
@@ -75,7 +87,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-code unit <file> [--commit C]\n       om-code index <root> --list <paths file> --out <dir> [--commit C] [--rust-only]\n       om-code link <root> --list <paths file> --out <graph file> [--commit C] [--rust-only]\n       om-code seams <graph file> (--enum NAME | --symbol NAME)...";
+mod contract_command;
+
+const USAGE: &str = "usage: om-code unit <file> [--commit C]\n       om-code index <root> --list <paths file> --out <dir> [--commit C] [--rust-only]\n       om-code link <root> --list <paths file> --out <graph file> [--commit C] [--rust-only]\n       om-code seams <graph file> (--enum NAME | --symbol NAME)...\n       om-code edges <graph file>\n       om-code contract issue <root> --list <paths file> --packet P (--touch PATH#SYMBOL)... [--context REF]... [--may-leave N] [--commit C] --out <contract file>\n       om-code contract check <base root> <sent root> --list <paths file> --sent-list <paths file> --contract <file> --digest <hex> --handback <file> [--commit C]\n       om-code contract bound <root> <bound file>...";
 const INDEX_DOMAIN: &[u8] = b"om-code-index-v1";
 
 const KINDS: [SymbolKind; 12] = [
@@ -158,6 +172,9 @@ fn run(args: &[String]) -> Result<(), Fail> {
     let (cmd, rest) = args
         .split_first()
         .ok_or_else(|| Fail::Usage("no command".to_string()))?;
+    if cmd == "contract" {
+        return contract_command::run(rest);
+    }
     let o = options(rest)?;
     match cmd.as_str() {
         "unit" => {
@@ -210,6 +227,12 @@ fn run(args: &[String]) -> Result<(), Fail> {
                 return Err(Fail::Usage("seams needs --enum or --symbol".to_string()));
             }
             seams_cmd(graph, &o.enums, &o.symbols)
+        }
+        "edges" => {
+            let [graph] = o.positional.as_slice() else {
+                return Err(Fail::Usage("edges takes one graph file".to_string()));
+            };
+            edges_cmd(graph)
         }
         other => Err(Fail::Usage(format!("unknown command {other}"))),
     }
@@ -865,6 +888,31 @@ fn print_graph(g: &CodeGraph, linked: &Linked, encoded: usize, digest: &str) {
     print_holes(g);
     println!("graph bytes: {encoded}");
     println!("graph_digest: {digest}");
+}
+
+/// The proven links between files, by pair and kind.
+fn edges_cmd(graph: &str) -> Result<(), Fail> {
+    let bytes =
+        std::fs::read(graph).map_err(|e| Fail::Error(format!("cannot read {graph}: {e}")))?;
+    let g = CodeGraph::decode(&bytes).map_err(|e| Fail::Error(format!("{graph}: {e}")))?;
+    let mut counts: BTreeMap<(u32, u32, &'static str), u64> = BTreeMap::new();
+    for l in &g.proven {
+        if matches!(
+            l.kind,
+            LinkKind::Defines | LinkKind::Contains | LinkKind::SameSymbol
+        ) {
+            continue;
+        }
+        let to = g.symbols[l.to as usize].unit;
+        if to != l.site.unit {
+            *counts.entry((l.site.unit, to, l.kind.name())).or_default() += 1;
+        }
+    }
+    let path = |u: u32| String::from_utf8_lossy(&g.units[u as usize].path);
+    for ((from, to, kind), n) in &counts {
+        println!("{}\t{}\t{kind}\t{n}", path(*from), path(*to));
+    }
+    Ok(())
 }
 
 fn seams_cmd(graph: &str, enums: &[String], symbols: &[String]) -> Result<(), Fail> {

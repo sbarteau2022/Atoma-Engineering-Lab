@@ -51,6 +51,7 @@ pub mod bounds;
 pub mod c_family;
 pub mod code_graph;
 pub mod code_link;
+pub mod contract;
 pub mod link;
 pub mod manifest;
 pub mod port;

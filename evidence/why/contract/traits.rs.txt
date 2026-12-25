@@ -1,0 +1,48 @@
+//! R15 of WHY-1: files that call a changed method through its trait, and that the contract leaves out.
+//! For every method of an `impl Trait for Type` in crates/*/src: issue a contract touching it. A dropped file is one of
+//! the graph's own FILE floor that is not a place. It is a hole when the file's code writes the trait's name beside
+//! `dyn`, `impl`, `&` or `:` AND calls `.method(`.
+use om_code::contract::{issue, Ask};
+use om_code::port::LinkedCode;
+use om_harness::agent::code::*;
+use std::collections::*;
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let listed = std::fs::read_to_string(&a[2]).unwrap();
+    let paths: BTreeSet<String> = listed.lines().map(str::to_string).collect();
+    let code = LinkedCode::build(&paths, b"x", &mut |p| std::fs::read(format!("{}/{p}", a[1])).map_err(|e| e.to_string())).unwrap();
+    let text: BTreeMap<String, String> = code.paths().map(|p| (String::from_utf8_lossy(p).into_owned(), String::from_utf8_lossy(&code.bytes(p).unwrap()).into_owned())).collect();
+    let (mut methods, mut with_hole, mut files) = (0, 0, 0);
+    let mut traits: BTreeSet<String> = BTreeSet::new();
+    for (path, _) in text.iter().filter(|(p, _)| p.starts_with("crates/") && p.contains("/src/")) {
+        for s in code.symbols_of(path.as_bytes()).unwrap_or_default() {
+            let name = String::from_utf8_lossy(&s.name).into_owned();
+            let Some(rest) = name.strip_prefix("<impl ") else { continue };
+            let Some((tr, _)) = rest.split_once(" for ") else { continue };
+            let Some((_, m)) = name.rsplit_once(">::") else { continue };
+            let tr = tr.split('<').next().unwrap().rsplit("::").next().unwrap().to_string();
+            if m.contains(':') { continue }
+            // a trait of the workspace only
+            if !text.values().any(|t| t.contains(&format!("pub trait {tr}"))) { continue }
+            let ask = Ask { packet: "p".into(), base: "b".into(), touched: vec![(path.clone(), name.clone())], ..Ask::default() };
+            let Ok(c) = issue(&code, &ask) else { continue };
+            methods += 1;
+            let kept: BTreeSet<&str> = c.places.iter().map(|p| p.path.as_str()).collect();
+            let named = [(path.clone().into_bytes(), s.name.clone())];
+            let floor = code.seams(&named).unwrap();
+            let floor: BTreeSet<String> = floor.iter().map(|s| String::from_utf8_lossy(&s.path).into_owned()).collect();
+            let mut any = false;
+            for f in floor.iter().filter(|f| !kept.contains(f.as_str()) && *f != path) {
+                let t = &text[f];
+                let typed = [format!("dyn {tr}"), format!("impl {tr}"), format!(": {tr}"), format!("+ {tr}")].iter().any(|w| t.contains(w.as_str()));
+                if typed && t.contains(&format!(".{m}(")) {
+                    let line = t.lines().enumerate().find(|(_, l)| l.contains(&format!(".{m}("))).map(|(n, l)| format!("{}: {}", n + 1, l.trim())).unwrap();
+                    println!("{path}#{name}\t{f}:{line}");
+                    files += 1; any = true;
+                }
+            }
+            if any { with_hole += 1; traits.insert(tr); }
+        }
+    }
+    println!("methods of workspace traits issued {methods}; with a trait caller left out {with_hole}; such files {files}; traits {traits:?}");
+}

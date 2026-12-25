@@ -1,0 +1,117 @@
+HELIX-0: the building thread's own audit (not the independent review; that is
+evidence/review/helix-0-R15.txt). 2026-12-23, cloud CPU, Linux x86-64.
+
+1. WHAT WAS BUILT AGAINST THE PACKET AS ISSUED (evidence/review/helix-0-packet.txt)
+
+  Built as written: C-1 (Act, Track), C-2 (load_split_tracked), C-3 (Cell, winding,
+  read_cells, query_cell, Seen, masks), C-4 (Tally, tally_lookup), C-5 (contrast_milli,
+  off_bin_milli, cells_in_use_milli, StageA, stage_a), C-6 (cmd_helix0 and its arm).
+
+  Differences, each with its reason:
+  D-1 `load_session_with` is gone. The packet kept it beside `load_session_tracked`. Its
+      one caller (mem2::load_split) now takes the pair, and a function with no caller
+      fails G-RED (dead code in a binary crate). The loader is one function again.
+  D-2 `Cell::offset_from` is computed from `Cell::phase` (wrapping difference of the two
+      angles, in quarter turns), not from the step and act bytes. The result is the same
+      index. This gives the angles a caller outside tests; otherwise `phase` would be
+      dead code. The address is still written to no store.
+  D-3 Lines printed beyond the packet's list: the `budget ...` line of mem2x::scored and
+      `left_out_total`, `code_commit ...` (as mem2d prints them); `act_order`;
+      `held_positives P cost_over_budget N`; `lookups_without_cell` ends with `held`.
+  D-4 The last line can be `stage_a NO-DECISION most_positives_cost_over_budget`. The
+      packet's list has GO and NO-GO only; PR-MEM-2E's text applies PR-MEM-2D's guard
+      (no decision where more than half of the held positives cost more than the
+      budget), and the packet did not carry it.
+  D-5 `favoured_degree` is a function of its own with its rule in its doc comment: r* is
+      taken over the four one-place neighbours and leaves out the diagonal ones. The
+      card (4.6) gives r* for one circle; the packet printed the word without a rule
+      for two. Printed, deciding nothing.
+  D-6 `cells_in_use_milli` halves all counts together while they add up to 2^58 or more.
+      The first version overflowed u128 at sixteen counts of u64::MAX; the packet's own
+      test list did not ask for that case and the test written here found it.
+  D-7 Two tests beyond the packet's list: the_favoured_degree_is_read_from_the_neighbours
+      and a_sessions_lookups_add_up_and_one_without_a_cell_is_counted (the only test of
+      the path from a session's lookups through rank, keep and the tally).
+  D-8 Size: 1,364 lines in helix0.rs (762 before its tests, comments included), 317
+      added to reads.rs, 32 to mem2.rs, 4 to main.rs. The packet's target was 600 in all.
+
+2. TESTS
+
+  cargo test -p om-reuse: 67 pass (54 before this packet, 13 new: 2 in reads.rs, 11 in
+  helix0.rs). cargo fmt --all -- --check: clean. cargo clippy -p om-reuse --all-targets
+  -- -D warnings: clean.
+
+3. PLANTED FAULTS (each a one-place change, run alone, then restored; the two source
+   files compared byte for byte with their originals afterwards)
+
+  PF-1 look ahead: masks counts every session's reads
+      CAUGHT by a_mask_holds_only_what_earlier_sessions_read,
+      a_sessions_lookups_add_up_and_one_without_a_cell_is_counted,
+      exclusive_headroom_leaves_out_what_the_baseline_kept,
+      the_null_is_weighted_by_each_lookups_positives
+  PF-2 folded circle: absolute difference of the angles
+      CAUGHT by an_offset_keeps_its_direction_round_the_circle
+  PF-3 double count: exclusive counts what the baseline kept
+      CAUGHT by a_sessions_lookups_add_up_and_one_without_a_cell_is_counted,
+      exclusive_headroom_leaves_out_what_the_baseline_kept
+  M-4 pooled null: share of candidates not weighted per lookup
+      CAUGHT by a_sessions_lookups_add_up_and_one_without_a_cell_is_counted,
+      the_null_is_weighted_by_each_lookups_positives
+  M-5 query cell looks one request ahead
+      CAUGHT by a_sessions_lookups_add_up_and_one_without_a_cell_is_counted,
+      the_cells_follow_the_events_and_a_track_that_does_not_fit_is_refused
+  M-6 act rule: review before change
+      CAUGHT by a_call_has_the_act_its_tool_and_words_give
+  M-7 track: a call's step is the step at the end of its request
+      CAUGHT by a_mask_holds_only_what_earlier_sessions_read,
+      a_sessions_lookups_add_up_and_one_without_a_cell_is_counted,
+      exclusive_headroom_leaves_out_what_the_baseline_kept,
+      the_cells_follow_the_events_and_a_track_that_does_not_fit_is_refused,
+      the_null_is_weighted_by_each_lookups_positives,
+      a_track_reads_step_and_latest_act_from_the_prefix
+  M-8 headroom floor read as strictly above
+      CAUGHT by stage_a_is_read_at_each_threshold
+  M-9 the over-budget guard dropped
+      CAUGHT by stage_a_is_read_at_each_threshold
+
+  Nine of nine caught. PF-1 to PF-3 are the packet's three. None survived.
+
+4. RUN ON REAL RECORDS (evidence/mem/helix/RUN.txt, stage-a-c2.txt)
+
+  c2, the development corpus: 96 sessions load, 988 reads, every read has a cell
+  (c2 has typed reads only), 576 scored lookups, 69 without a query cell. The first
+  output line equals the first line of evidence/mem/mem2d/dev-c2.txt byte for byte, so
+  the changed loader gives the same costs, candidates and lookups as on 2026-12-21.
+  `om-reuse mem2x` (the budget line alone) was run with the same result.
+  Rerun from the committed tree 13725973 on the same machine: the output was byte for
+  byte the first run's (the reviewer's F10 a noted this line was missing).
+  After the review the last line and three kinds of line changed (section 6) and the
+  command was run once more; evidence/mem/helix/stage-a-c2.txt is that run. Every
+  count in it equals the first run's.
+  Not run: c3 (the reading; after the freeze). Not rerun: mem2d or mem2c in full on
+  either corpus (about 1.5 hours each on this machine); their code is untouched and
+  they share the loader checked above.
+
+5. WHAT THIS AUDIT DOES NOT SHOW
+
+  That the act word rule classes real shell scripts well: c2 has none, so no shell
+  script of a recorded session has been through `Act::of`. That is first seen on c3.
+  That the step is the phase of the work (card R-2, R-3). Anything about stage B.
+
+6. AFTER THE INDEPENDENT REVIEW (evidence/review/helix-0-R15.txt, 2026-12-23)
+
+  Verdict: ACCEPT WITH FINDINGS as a development tool; PR-MEM-2E not fit to freeze; the
+  tool not to be run on c3 as built. The answer to each finding is in
+  evidence/review/helix-0-R15-response.txt. What changed in the code:
+  - the last line is never a decision: `stage_a NO-DECISION
+    contrast_biased_by_read_density draft_rule <what the draft's rule reads>` (F1);
+  - the contrast line prints both denominators, `n=55 of 55 (69 held sessions scored)`,
+    and a session whose only scored lookups have no query cell prints `lookups 0 of K
+    scored` (F4);
+  - the head comment names NO-DECISION (F10 c).
+  What this audit got wrong or left out, by the review: nine faults caught said nothing
+  of the loader's track calls or of cmd_helix0, where 8 of the reviewer's 12 faults pass
+  every test (F2); the assertion at the offset test that "cannot fail" was counted
+  against a fault it does not catch (F11 a); the list D-1 to D-8 does not say that the
+  commit touched ONE_MIND 3.5.5, section 6, 8.7, 8.8, FRONTIER and README where the
+  packet allowed one 8.4 row (F10 e).

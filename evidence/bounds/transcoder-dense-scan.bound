@@ -1,0 +1,32 @@
+bound transcoder-dense-scan
+kind derived
+goal replace a feed-forward block by a read of a few atoms at fewer bytes a token
+claim a transcoder's key scan reads more bytes than the block it replaces, so the idea is closed
+assume held one block reads 6,193,152 bytes at 4-bit and 11,698,176 at 8-bit
+assume broken the table is 32 times the hidden width: at 8 times the read is 77 percent of the 4-bit block
+assume untested every key is scored at one precision before any is dropped
+assume untested the atoms are in memory and paid for by the row
+cause assumption
+why what costs is the dense scan of every key, and that is a property of how the table is read and how wide it is, not of what a transcoder stores
+evidence 601d037e91284dc512141f45e3352bc7abc5b72360c7ab4fd6e126d4ddc49600 evidence/review/tc-0-R15.txt
+evidence b36bf1ead634e6332275c807765d54ee22c80fb3040d45a2e22dd3462a16756a evidence/review/tc-0-R15-response.txt
+applies om-torus::mind_read
+there the softmax read scores every key too, so its byte count is a scan's and falls the same way when keys are routed
+applies om-reuse session lookup
+there scoring every earlier file is the dense scan; the code graph's links are the router, and they were the whole of the gain on c2
+redesign question
+approach ask it at 8 times the width, which the line admits, and at 16 times against the 8-bit block
+predicts a table under the block's bytes whose fidelity can then be measured at all
+fails-if no width under the line comes within the owner's tolerance of the block's output
+found-on the packet's own cost pins
+judged-on tapped hidden states of the served checkpoint, which nobody has recorded yet
+state proposed
+redesign assumption
+approach a two-level key: score a router row for each group, then the keys of the groups kept
+predicts the bytes fall with the share of groups kept, so a 32 times table comes under the line at about a third of its groups
+fails-if the groups that hold the firing features cannot be found from the router row
+found-on the cost line and the published form of routed sparse autoencoders
+judged-on tapped hidden states of the served checkpoint
+state proposed
+ends iterate 1
+end
