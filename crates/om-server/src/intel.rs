@@ -244,9 +244,11 @@ pub struct ModelRequest {
     /// The checkpoint directory.
     pub dir: PathBuf,
     pub purpose: Option<Purpose>,
+    /// `--context`: the most positions one request may take.
     pub context_tokens: Option<u32>,
     pub device_budget_bytes: Option<u64>,
     pub working_reserve_bytes: Option<u64>,
+    /// `--max-running`: sequences run at once, at most.
     pub max_running: Option<u32>,
     /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
     /// Verifying a recurrent model requires it. Serving reads it as `serve
@@ -1909,11 +1911,9 @@ mod tests {
         );
     }
 
-    // The two tests below hand the report's formatters answers the shipped
-    // registry cannot give (it holds one variant per operation and no weight
-    // kernel, so nothing is ever ranked or offered). The answers are built
-    // from the public types as the rule builds them; they describe no kernel
-    // and no measurement.
+    // The two tests below hand the report's formatters answers built by hand
+    // from the public types, as the rule builds them, not answers asked of the
+    // shipped registry; they describe no kernel and no measurement.
 
     #[test]
     fn a_row_refused_for_calibration_names_the_variants_that_could_not_be_ranked() {
