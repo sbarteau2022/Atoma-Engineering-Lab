@@ -37,9 +37,10 @@
 //! where one frame would be (a power loss can keep a file's new length and
 //! lose its bytes), or a last frame whose first bytes are zeros up to a
 //! boundary of [`SECTOR`] bytes of the file (a disk writes whole sectors,
-//! and one of them may not have reached it). It is refused as damage, and nothing is written, when
-//! the length is one no entry can have, when a whole frame lies further on,
-//! or when the rest is a whole frame but for its length (finding COO-1).
+//! and one of them may not have reached it). It is refused as damage, and
+//! nothing is written, when a whole frame lies further on, and, zeros up to a
+//! sector's end aside, when the length is one no entry can have or the rest is
+//! a whole frame but for its length (finding COO-1).
 //! What this cannot tell from a torn last frame: zeros that swallow a whole
 //! entry and reach into the last one. The bytes cut off are kept, as always.
 //!
@@ -662,19 +663,18 @@ fn torn_end(rest: &[u8], offset: usize) -> bool {
     if rest.len() <= MAX_FRAME_BYTES && rest.iter().all(|b| *b == 0) {
         return true;
     }
-    let whole_but_its_length = rest[4..]
-        .split_last_chunk::<32>()
-        .is_some_and(|(body, digest)| sha256(body).0 == *digest);
-    if whole_but_its_length || (1..rest.len()).any(|at| starts_whole_frame(&rest[at..])) {
+    if (1..rest.len()).any(|at| starts_whole_frame(&rest[at..])) {
         return false;
     }
     // The frame's first sectors never reached the disk, and later ones did.
     let zeros = rest.iter().take_while(|b| **b == 0).count();
-    let hole = (offset + zeros) / SECTOR > offset / SECTOR;
-    if hole && rest.len() <= MAX_FRAME_BYTES {
+    if (offset + zeros) / SECTOR > offset / SECTOR && rest.len() <= MAX_FRAME_BYTES {
         return true;
     }
-    len <= MAX_COORD_ENTRY_BYTES && 4 + len + 32 >= rest.len()
+    let whole_but_its_length = rest[4..]
+        .split_last_chunk::<32>()
+        .is_some_and(|(body, digest)| sha256(body).0 == *digest);
+    !whole_but_its_length && len <= MAX_COORD_ENTRY_BYTES && 4 + len + 32 >= rest.len()
 }
 
 fn stated_len(frame: &[u8]) -> Option<usize> {
@@ -1048,6 +1048,7 @@ mod tests {
             seq: 1,
         };
         let late = SeatRefusal::AgentNotOpen;
+        let lost = |agent: &[u8]| CoordKind::lost(agent, "why");
         let cases: Vec<(Vec<CoordKind>, &str)> = vec![
             (
                 vec![open.clone(), refused(b"a", 1, SeatRefusal::NoAgent)],
@@ -1067,7 +1068,7 @@ mod tests {
                 "not the seat's next",
             ),
             (
-                vec![open.clone(), seat, refused(b"a", 2, late)],
+                vec![open.clone(), seat.clone(), refused(b"a", 2, late)],
                 "not followed by a send",
             ),
             (vec![sent(1)], "first entry"),
@@ -1092,6 +1093,38 @@ mod tests {
             (
                 vec![open.clone(), CoordKind::Close { sent: 0, took: 0 }, sent(1)],
                 "follows the close",
+            ),
+            // An agent that is lost: known, once, and nothing after it.
+            (vec![open.clone(), lost(b"z")], "the open did not"),
+            (vec![open.clone(), lost(b"a"), lost(b"a")], "not watched"),
+            (vec![open.clone(), lost(b"a"), sent(1)], "not watched"),
+            (
+                vec![
+                    open.clone(),
+                    lost(b"a"),
+                    CoordKind::Read {
+                        agent: b"a".to_vec(),
+                        run: d(2),
+                        upto: 3,
+                        head: d(3),
+                    },
+                ],
+                "not watched",
+            ),
+            (
+                vec![
+                    open.clone(),
+                    lost(b"a"),
+                    CoordKind::Accept {
+                        epoch: 1,
+                        members: vec![(b"a".to_vec(), d(5))],
+                    },
+                ],
+                "not watched",
+            ),
+            (
+                vec![open.clone(), seat.clone(), lost(b"a")],
+                "not followed by a send",
             ),
             (
                 vec![
@@ -1375,6 +1408,85 @@ mod tests {
         }
         let more = [&bytes[..], &vec![0; MAX_FRAME_BYTES + 1]].concat();
         refused_untouched(&path, &more, "more zeros than one append writes");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Review 1, finding 5: the first sectors of the last frame never reached
+    /// the disk and the later ones did.
+    #[test]
+    fn a_hole_from_the_last_frames_start_to_a_sectors_end_is_a_torn_end() {
+        let (dir, path) = place("hole");
+        // Entries of about 5 and 1 sectors, with ends anywhere in one.
+        let mut log = CoordLog::default();
+        log.mint(CoordKind::Open {
+            policy: d(1),
+            agents: vec![b"a".to_vec(), b"b".to_vec()],
+        })
+        .unwrap();
+        let mut taken = 0;
+        for epoch in 1..=6u64 {
+            let count = 1 + epoch as u32 * 9 % 40;
+            let members = vec![(b"a".to_vec(), d(epoch as u8)); count as usize];
+            log.mint(CoordKind::Accept { epoch, members }).unwrap();
+            for seq in taken..taken + count {
+                log.mint(CoordKind::Took {
+                    agent: b"a".to_vec(),
+                    message: d(epoch as u8),
+                    body: 0x01,
+                    seq: seq + 1,
+                })
+                .unwrap();
+            }
+            taken += count;
+        }
+        let bytes = log.encode();
+        let starts = frame_starts(&bytes);
+        let (mut torn, mut refused) = (0, 0);
+        for (i, at) in starts.iter().enumerate() {
+            let Some(&end) = starts.get(i + 1) else { break };
+            for hole in (at + 1..end).step_by(29).chain(
+                (at / SECTOR + 1..)
+                    .map(|n| n * SECTOR)
+                    .take_while(|h| *h < end),
+            ) {
+                let mut bad = bytes[..end].to_vec();
+                bad[*at..hole].fill(0);
+                let zeros = bad[*at..].iter().take_while(|b| **b == 0).count();
+                let what = format!("frame={i}, at={at}, hole={hole}, end={end}");
+                if (at + zeros) / SECTOR == at / SECTOR && at + zeros < end {
+                    refused_untouched(&path, &bad, &what);
+                    refused += 1;
+                } else {
+                    fs::write(&path, &bad).unwrap();
+                    let r = read_journal(&path).unwrap();
+                    assert_eq!(r.log.entries(), &log.entries()[..i], "{what}");
+                    assert_eq!(fs::read(&path).unwrap(), &bytes[..*at], "{what}");
+                    let kept = r.torn_kept.unwrap();
+                    assert_eq!(fs::read(&kept).unwrap(), &bad[*at..], "{what}");
+                    fs::remove_file(kept).unwrap();
+                    torn += 1;
+                }
+                // The same hole with a whole frame after it is damage.
+                if let Some(&later) = starts.get(i + 2) {
+                    let mut bad = bytes[..later].to_vec();
+                    bad[*at..hole].fill(0);
+                    refused_untouched(&path, &bad, &what);
+                }
+            }
+        }
+        assert!(torn > 20 && refused > 50, "{torn} {refused}");
+        // A header with a length and none of its bytes.
+        for n in 1..=header_bytes().len() {
+            fs::write(&path, vec![0; n]).unwrap();
+            assert!(CoordLog::read_so_far(&path).unwrap().is_empty());
+            let r = read_journal(&path).unwrap();
+            assert!(r.no_header && r.torn_bytes == n);
+            assert_eq!(fs::read(r.torn_kept.unwrap()).unwrap(), vec![0; n]);
+            assert_eq!(fs::read(&path).unwrap(), header_bytes());
+            fs::remove_dir_all(&dir).unwrap();
+            fs::create_dir_all(&dir).unwrap();
+        }
+        refused_untouched(&path, &[0; 15], "more than a header");
         fs::remove_dir_all(dir).unwrap();
     }
 

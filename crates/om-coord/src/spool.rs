@@ -1982,6 +1982,84 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), tap_frame(&log.entries()[0]));
     }
 
+    /// Review 1, planted fault 7: a tap made by another writer after this
+    /// endpoint opened is not written into.
+    #[test]
+    fn an_endpoint_does_not_write_into_a_tap_it_did_not_make() {
+        let root = dir("made");
+        let log = chain(1);
+        let mut a = SpoolEndpoint::open(&root.0, b"a").unwrap();
+        let path = root.0.join("a/tap.log");
+        fs::write(&path, b"another's").unwrap();
+        let e = a.sealed(&log.entries()[0]).unwrap_err().to_string();
+        assert!(e.contains("another writer"), "{e}");
+        assert_eq!(fs::read(&path).unwrap(), b"another's");
+    }
+
+    /// Review 1, finding 4: an idle look lists nothing, a look after a change
+    /// does, and a folder of too many names is refused.
+    #[test]
+    fn an_unchanged_queue_is_not_listed_and_one_of_too_many_names_is_refused() {
+        let root = dir("idle");
+        let mut w = Queue::open_empty(root.0.clone(), 9, "test").unwrap();
+        let mut r = Queue::reader(root.0.clone(), 9);
+        w.write(b"one").unwrap();
+        assert_eq!(r.read_some(9).unwrap(), [b"one"]);
+        // Too fresh to be trusted: the clock may not have moved between a
+        // listing and a file named after it.
+        r.names = 0;
+        assert!(r
+            .read_some(9)
+            .unwrap_err()
+            .to_string()
+            .contains("more names"));
+        r.names = 9;
+        assert!(r.read_some(9).unwrap().is_empty());
+        std::thread::sleep(SETTLED);
+        // The listing that settles it, and from then on none.
+        assert!(r.read_some(9).unwrap().is_empty());
+        r.names = 0;
+        for _ in 0..3 {
+            assert!(r.read_some(9).unwrap().is_empty());
+        }
+        w.write(b"two").unwrap();
+        assert!(r
+            .read_some(9)
+            .unwrap_err()
+            .to_string()
+            .contains("more names"));
+        r.names = 9;
+        assert_eq!(r.read_some(9).unwrap(), [b"two"]);
+        for n in 0..9 {
+            fs::write(root.0.join(format!(".tmp-{n}")), b"").unwrap();
+        }
+        let e = r.read_some(9).unwrap_err().to_string();
+        assert!(e.contains("more names") && e.contains("max=9"), "{e}");
+    }
+
+    /// Review 1, finding 4: a long queue is listed by its writer only when
+    /// another changed it, and what the other did is then seen.
+    #[test]
+    fn the_writer_of_a_long_queue_lists_it_only_when_another_changed_it() {
+        let root = dir("long-down");
+        let mut q = Queue::open_empty(root.0.clone(), 9, "test").unwrap();
+        for seq in 1..=SHORT_QUEUE + 1 {
+            assert_eq!(q.write_at(seq, b"m").unwrap(), Delivery::Written);
+        }
+        let next = SHORT_QUEUE + 2;
+        q.names = 0;
+        assert_eq!(q.write_at(next, b"m").unwrap(), Delivery::Written);
+        q.names = usize::MAX;
+        std::thread::sleep(Duration::from_millis(50));
+        let other = root.0.join(file_name(next + 1, &sha256(b"x")));
+        fs::write(other, b"x").unwrap();
+        let e = q.write_at(next + 1, b"m").unwrap_err().to_string();
+        assert!(e.contains("another message holds"), "{e}");
+        // A place twice, and one past the next, as in a short queue.
+        assert_eq!(q.write_at(next, b"m").unwrap(), Delivery::AlreadyThere);
+        assert!(q.write_at(next + 3, b"m").is_err());
+    }
+
     #[test]
     fn a_reopened_side_reads_a_tap_on_from_the_entries_read() {
         let root = dir("reopen-tap");

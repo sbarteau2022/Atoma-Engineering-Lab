@@ -258,4 +258,64 @@ mod tests {
         assert!(names(&tap("b"), ":b").is_empty());
         assert!(names(&EventSource::Coord, "").is_empty());
     }
+
+    /// Review 1 of om-coord: a coordinator's record is replayed beside the
+    /// broken tap of an agent it says it lost, and refused beside another
+    /// broken tap, and when it was cut before its close.
+    #[test]
+    fn a_lost_agents_broken_tap_is_replayed_and_an_unclosed_record_is_refused() {
+        use om_coord::{Coordinator, SpoolCoordinator};
+        use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody};
+        let out = std::env::temp_dir().join(format!("om-ares-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        let names = [b"a".to_vec(), b"b".to_vec()];
+        let frame = |plan: u8| {
+            let body = LoopEntryBody {
+                prev: Digest32::ZERO,
+                seq: 0,
+                kind: EntryKind::Open {
+                    plan: Digest32([plan; 32]),
+                    model: Digest32([9; 32]),
+                    window: 1000,
+                },
+            }
+            .encode();
+            let len = (body.len() as u32).to_le_bytes();
+            [&len[..], &body, &om_harness::sha256(&body).0].concat()
+        };
+        let garbage = |agent: &str| {
+            let tap = out.join("spool").join(agent).join("tap.log");
+            let whole = std::fs::read(&tap).unwrap();
+            std::fs::write(&tap, [&whole[..], &[0; 40]].concat()).unwrap();
+            whole
+        };
+        let mut side = SpoolCoordinator::open(&out.join("spool"), &names).unwrap();
+        std::fs::write(out.join("spool/a/tap.log"), frame(1)).unwrap();
+        std::fs::write(out.join("spool/b/tap.log"), frame(2)).unwrap();
+        let policy = CoordinatorPolicy::with_defaults(4);
+        let store = DirStore::open(out.join("coord/store")).unwrap();
+        let journal = out.join("coord/coord.log");
+        let mut c = Coordinator::open_journaled(policy, &names, store, None, &journal).unwrap();
+        c.pump(&mut side).unwrap();
+        garbage("a");
+        c.pump(&mut side).unwrap();
+        let agents = ["a", "b"].map(|name| AgentStatus {
+            name: name.into(),
+            chain_head: Digest([0; 32]),
+            entries: 1,
+        });
+        let e = coordinated(&out, c.head(), &agents).unwrap_err();
+        assert!(e.contains("stops before its close"), "{e}");
+        let head = c.close().unwrap().log.head();
+        coordinated(&out, head, &agents).unwrap();
+        std::fs::write(out.join("coord/coord.head"), format!("{head}\n")).unwrap();
+        let shown = crate::record::events_of(&out).unwrap();
+        let lost =
+            |s: &&Shown| matches!(&s.body, EventBody::CoordEntry { entry } if entry == "lost");
+        assert_eq!(shown.iter().filter(lost).count(), 1);
+        garbage("b");
+        let e = coordinated(&out, head, &agents).unwrap_err();
+        assert!(e.contains("b/tap.log"), "{e}");
+        std::fs::remove_dir_all(&out).unwrap();
+    }
 }

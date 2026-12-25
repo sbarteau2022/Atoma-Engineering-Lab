@@ -856,6 +856,71 @@ pub(crate) mod tests {
         }
     }
 
+    /// Review 1, finding 7: the spend evidence as it was chosen before, by
+    /// looking at every call of the chain.
+    fn looked_at_all(facts: &ChainFacts) -> Vec<CallAt> {
+        let after = |c: &&CallSeen| facts.moved_turn.is_none_or(|t| c.at.turn > t);
+        let calls = facts.calls.iter().rev().filter(after);
+        let mut newest: Vec<_> = calls.take(MAX_EVIDENCE).map(|c| c.at).collect();
+        newest.reverse();
+        newest
+    }
+
+    #[test]
+    fn the_spend_evidence_is_what_a_look_at_every_call_gives() {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut r = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n) as u32
+        };
+        let p = CoordinatorPolicy {
+            envelope: Some(SpendEnvelope {
+                tokens: 1,
+                runs: 4,
+                margin_permille: 1000,
+            }),
+            ..policy()
+        };
+        let (mut full, mut short) = (0, 0);
+        for _ in 0..10_000 {
+            let mut kept = ChainReader::default();
+            let mut kinds = vec![open()];
+            for t in 1..=1 + r(16) {
+                if r(8) == 0 {
+                    kinds.push(attempt(t, r(2) == 0));
+                }
+                let calls: Vec<C> = (0..r(5)).map(|_| C(r(4) as u8, 1, r(2) == 0)).collect();
+                kinds.push(turn(t, &calls, u64::from(t) * 10));
+            }
+            for e in chain(kinds) {
+                kept.push(&e);
+                let facts = kept.facts();
+                let want = looked_at_all(facts);
+                let spend = |f: &Fired| f.signal == Signal::SpendWithoutMovement;
+                let got = fired(facts, &p).into_iter().find(spend);
+                if facts.spend_since > 1 && !want.is_empty() {
+                    full += usize::from(want.len() == MAX_EVIDENCE);
+                    short += usize::from(facts.moved_turn.is_some());
+                    assert_eq!(got.expect("it fires").evidence, want);
+                } else {
+                    assert_eq!(got, None);
+                }
+            }
+        }
+        assert!(full > 1000 && short > 1000, "{full} {short}");
+    }
+
+    /// Calls in any order and number make evidence that a message can hold.
+    #[test]
+    fn evidence_is_in_order_and_each_once_whatever_calls_come() {
+        let at = |turn, call| CallAt { turn, call };
+        let given = [at(3, 1), at(2, 9), at(3, 1), at(0, 4), at(7, 0)];
+        assert_eq!(evidence(given.into_iter()), [at(2, 9), at(3, 1), at(7, 0)]);
+        assert_eq!(evidence((1..99).map(|t| at(t, 0))).len(), MAX_EVIDENCE);
+    }
+
     fn fire(kinds: &[EntryKind]) -> (ChainFacts, Fired) {
         let facts = read_chain(&chain(kinds.to_vec()));
         let f = fired(&facts, &policy()).remove(0);

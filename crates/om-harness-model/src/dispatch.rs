@@ -3112,15 +3112,6 @@ fn earlier(prev: &Path) -> Result<Start, String> {
 /// exists: that coordinator closed.
 fn recover_coord(out: &Path) -> Result<String, String> {
     let at = |why: String| format!("recover-coord: {why}");
-    let not_closed = || {
-        if out.join(COORD_HEAD).exists() {
-            return Err(at(format!(
-                "{COORD_HEAD} exists: this coordinator closed, and there is nothing to recover"
-            )));
-        }
-        Ok(())
-    };
-    not_closed()?;
     let bytes =
         fs::read(out.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
     let dc = parse_dispatch_coord(&bytes).map_err(at)?;
@@ -3137,8 +3128,13 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     };
     // Held before the taps are read and the regulator's log is begun again:
     // a live coordinator reads on, and writes that log.
+    // One that closed meanwhile has written its head.
     let held = Journal::recover(&journal).map_err(|e| at(e.to_string()))?;
-    not_closed()?;
+    if out.join(COORD_HEAD).exists() {
+        return Err(at(format!(
+            "{COORD_HEAD} exists: this coordinator closed, and there is nothing to recover"
+        )));
+    }
     let spool = out.join(DISPATCH_SPOOL);
     let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
     // An agent that died writing an entry left the start of a frame.
@@ -3498,6 +3494,94 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Review 1 of om-coord, finding 3: agent a's tap broke after it was read
+    /// and the dispatcher died. The coordinator is recovered and verified from
+    /// the tap as it is, which names the fault; a broken tap of b, which the
+    /// journal does not say is lost, is refused, and so is a record cut before
+    /// its close.
+    #[test]
+    fn a_coordinator_is_recovered_and_verified_beside_the_broken_tap_of_a_lost_agent() {
+        use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody};
+        let out = scratch("lost");
+        fs::create_dir_all(out.join("plan")).unwrap();
+        let policy = "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 3\n\
+                      failing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\n\
+                      redesign-bound 4\nwait-ms 0\non-silence own\nmax-redesigns 2\n\
+                      same-approach 2\nnudges off\n";
+        fs::write(out.join(COORD_FILE), policy).unwrap();
+        let dc = parse_dispatch_coord(policy.as_bytes()).unwrap();
+        let agents = [b"a".to_vec(), b"b".to_vec()];
+        let frame = |plan: u8| {
+            let body = LoopEntryBody {
+                prev: Digest32::ZERO,
+                seq: 0,
+                kind: EntryKind::Open {
+                    plan: Digest32([plan; 32]),
+                    model: Digest32([9; 32]),
+                    window: 1000,
+                },
+            }
+            .encode();
+            let len = (body.len() as u32).to_le_bytes();
+            [&len[..], &body, &sha256(&body).0].concat()
+        };
+        let garbage = |agent: &str| {
+            let tap = out.join("spool").join(agent).join("tap.log");
+            let whole = fs::read(&tap).unwrap();
+            fs::write(&tap, [&whole[..], &[0; 40]].concat()).unwrap();
+            whole
+        };
+        let spool = out.join(DISPATCH_SPOOL);
+        let mut side = SpoolCoordinator::open(&spool, &agents).unwrap();
+        fs::write(spool.join("a/tap.log"), frame(1)).unwrap();
+        fs::write(spool.join("b/tap.log"), frame(2)).unwrap();
+        let store = DirStore::open(out.join(COORD_STORE)).unwrap();
+        let journal = out.join(COORD_LOG);
+        let mut c =
+            Coordinator::open_journaled(dc.coordinator, &agents, store, None, &journal).unwrap();
+        c.pump(&mut side).unwrap();
+        garbage("a");
+        c.pump(&mut side).unwrap();
+        let (head, entries) = (c.head(), c.log().len());
+        drop(c);
+
+        let verified = |head: Digest32, entries: usize| {
+            fs::write(out.join(COORD_HEAD), format!("{head}\n")).unwrap();
+            let entry = Body::parse(&format!(
+                "kind coordinator\nfile {}\npolicy {}\nagent a\nagent b\nhead {head}\n\
+                 entries {entries}\nsent 0\ntook 0\n",
+                sha256(policy.as_bytes()),
+                sha256(&dc.coordinator.encode().unwrap()),
+            ));
+            // The head of a's own run, which goes on past what was read.
+            let own = [("a".to_string(), Digest32([8; 32]))];
+            verify_coordinator(&out, &entry, sha256(policy.as_bytes()), &own)
+        };
+        let e = verified(head, entries).unwrap_err();
+        assert!(e.contains("stops before its close"), "{e}");
+        let e = recover_coord(&out).unwrap_err();
+        assert!(e.contains("this coordinator closed"), "{e}");
+        fs::remove_file(out.join(COORD_HEAD)).unwrap();
+
+        let whole = garbage("b");
+        let e = recover_coord(&out).unwrap_err();
+        assert!(e.contains("b/tap.log") && e.contains("digest"), "{e}");
+        fs::write(spool.join("b/tap.log"), whole).unwrap();
+        let report = recover_coord(&out).unwrap();
+        assert!(
+            report.contains("\nfault agent a: not watched any more: "),
+            "{report}"
+        );
+        let log = CoordLog::read_so_far(&journal).unwrap();
+        assert_eq!(log.len(), entries + 1);
+        let said = verified(log.head(), log.len()).unwrap();
+        assert!(said.contains("agent a not watched to its end: "), "{said}");
+        garbage("b");
+        let e = verified(log.head(), log.len()).unwrap_err();
+        assert!(e.contains("agent b"), "{e}");
+        fs::remove_dir_all(&out).unwrap();
     }
 
     /// Packet GOVERN-2: a governed child has no way to what it is held
