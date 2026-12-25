@@ -1261,3 +1261,37 @@ fn a_seeded_kernel_variant_behind_the_lead_is_not_run_for_its_age() {
     let steps = run(&mut c, 200, |_, _| 500);
     assert!(steps.iter().all(|s| s.decision.variant == a()));
 }
+
+/// Packet MEM-5. A controller that drops its receipts after each step decides
+/// as one that keeps them, counts and chains on, and its ledger is refused as
+/// something to replay.
+#[test]
+fn a_controller_that_drops_its_receipts_decides_the_same() {
+    let build = || {
+        Controller::new_widths(
+            &policy(),
+            &[1, 2, 4],
+            None,
+            Tuning::new(ExplorationShare::NONE, 32, 4, 50, 8).unwrap(),
+            7,
+        )
+    };
+    let (mut kept, mut dropped) = (build().unwrap(), build().unwrap());
+    for step in 0..500u64 {
+        let a = kept.decide(step).unwrap();
+        let b = dropped.decide(step).unwrap();
+        assert_eq!((a.variant, a.reason), (b.variant, b.reason), "step {step}");
+        let cost = 100 + (u64::from(a.variant.0) * 37 + step / 90 * 53) % 120;
+        assert_eq!(kept.record(cost).unwrap(), dropped.record(cost).unwrap());
+        dropped.drop_receipts();
+        assert!(dropped.ledger().receipts().is_empty());
+    }
+    assert_eq!(dropped.ledger().len(), 500);
+    assert_eq!(dropped.ledger().head(), kept.ledger().head());
+    kept.ledger().replay(&policy()).unwrap();
+    let e = dropped.ledger().replay(&policy()).unwrap_err().to_string();
+    assert!(
+        e.contains("receipts were dropped") && e.contains("held=0, written=500"),
+        "{e}"
+    );
+}

@@ -142,10 +142,12 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # gate verifies the killed and the closed server runs by replay (`verify_unclosed`, `verify_run`).
 # Crate audit 4 (om-intel), 2026-12-25: 16700 -> 17200. memory.rs reads a run's own peak and working memory, which only
 # the crate that holds the engine and the run can see. PR 248 merged without this line while CI was refused.
+# 17300 -> 17500, packet MEM-5 (ONE_MIND.md 3.5.6), 2026-12-25: the close reads the journal back and refuses by name what
+# is not what was written, and a log whose entries went to the journal refuses to be read in part.
 [om-drive]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
 # With both, 17300.
-src_lines = 17300
+src_lines = 17500
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the

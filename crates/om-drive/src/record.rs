@@ -372,11 +372,11 @@ impl Recorder {
     /// is compared with did. Refused once a request has begun.
     pub fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
         let log = self.log.copy()?;
-        if !log.entries().is_empty() || !self.live.is_empty() {
+        if log.entry_count() > 0 || !self.live.is_empty() {
             return Err(refuse(
                 "drive.record",
                 "the state digest is chosen after the log began",
-                format!("entries={}, live={}", log.entries().len(), self.live.len()),
+                format!("entries={}, live={}", log.entry_count(), self.live.len()),
             ));
         }
         if log.states() != states {
@@ -385,9 +385,12 @@ impl Recorder {
         Ok(())
     }
 
-    /// A copy of the log so far. Waits for the writer.
+    /// A copy of the log so far. Waits for the writer. Refused once a
+    /// checkpoint took entries from it (packet MEM-5).
     pub fn log(&self) -> Result<CoreLog, OmError> {
-        self.log.copy()
+        let log = self.log.copy()?;
+        log.whole()?;
+        Ok(log)
     }
 
     /// Packet WAL-1. Queues a checkpoint behind the steps sent so far.
@@ -1080,6 +1083,10 @@ struct Link {
 pub struct ForwardLog {
     mode: Mode,
     links: Vec<Link>,
+    /// Records given away before those in `links` ([`ForwardLog::take_frames`]).
+    taken: usize,
+    /// The digest of the last record, zero for an empty log.
+    head: Digest32,
 }
 
 fn sha256(bytes: &[u8]) -> Digest32 {
@@ -1402,6 +1409,8 @@ impl ForwardLog {
         ForwardLog {
             mode,
             links: Vec::new(),
+            taken: 0,
+            head: Digest32::ZERO,
         }
     }
 
@@ -1409,28 +1418,31 @@ impl ForwardLog {
         self.mode
     }
 
+    /// Records of the chain, those given away included.
     pub fn len(&self) -> usize {
-        self.links.len()
+        self.taken + self.links.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.links.is_empty()
+        self.len() == 0
     }
 
+    /// The records held: those the log gave away are not among them.
     pub fn records(&self) -> Vec<ForwardRecord> {
         self.links.iter().map(|l| l.record.clone()).collect()
     }
 
     /// The digest of the last record, or zero when the log is empty.
     pub fn head(&self) -> Digest32 {
-        self.links.last().map_or(Digest32::ZERO, |l| l.digest)
+        self.head
     }
 
     /// Appends a record. Refuses, and leaves the log as it was, a record
     /// whose cause is longer than [`MAX_CAUSE_BYTES`] ([`CAUSE_TOO_LONG`]).
     pub(crate) fn push(&mut self, record: ForwardRecord) -> Result<(), OmError> {
         check_record(&record)?;
-        self.links.push(self.seal(record));
+        let link = self.seal(record);
+        self.join(link);
         Ok(())
     }
 
@@ -1446,8 +1458,13 @@ impl ForwardLog {
         Ok(log)
     }
 
+    fn join(&mut self, link: Link) {
+        self.head = link.digest;
+        self.links.push(link);
+    }
+
     fn seal(&self, record: ForwardRecord) -> Link {
-        let seq = self.links.len() as u64;
+        let seq = self.len() as u64;
         let prev = self.head();
         let body = encode_body(seq, prev, &record);
         let digest = sha256(&body);
@@ -1459,10 +1476,13 @@ impl ForwardLog {
         }
     }
 
+    /// The file. Panics on a log that gave records away: its file would lack
+    /// its beginning.
     pub fn encode(&self) -> Vec<u8> {
+        assert_eq!(self.taken, 0, "the log gave records away");
         let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (FIXED_BODY_LEN + 32));
         out.extend_from_slice(&self.encode_header());
-        out.extend_from_slice(&self.encode_frames(0));
+        self.put_frames(&mut out);
         out
     }
 
@@ -1475,22 +1495,23 @@ impl ForwardLog {
         out
     }
 
-    /// The frames of records `from..`, as they stand in the file; empty when
-    /// `from` is at or past the end.
-    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+    /// Gives away the records held, as the frames that follow those given
+    /// away before them in the file; the log goes on from its head.
+    pub(crate) fn take_frames(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
-        for (seq, link) in self.links.iter().enumerate().skip(from) {
-            let prev = if seq == 0 {
-                Digest32::ZERO
-            } else {
-                self.links[seq - 1].digest
-            };
-            let body = encode_body(seq as u64, prev, &link.record);
+        self.put_frames(&mut out);
+        self.taken += self.links.len();
+        self.links.clear();
+        out
+    }
+
+    fn put_frames(&self, out: &mut Vec<u8>) {
+        for link in &self.links {
+            let body = encode_body(link.seq, link.prev, &link.record);
             debug_assert_eq!(sha256(&body), link.digest);
             out.extend_from_slice(&body);
             out.extend_from_slice(&link.digest.0);
         }
-        out
     }
 
     /// Reads a log and accepts it only when every record hashes to the
@@ -1563,7 +1584,7 @@ impl ForwardLog {
                     ),
                 ));
             }
-            log.links.push(Link {
+            log.join(Link {
                 record,
                 seq,
                 prev,
@@ -1617,6 +1638,16 @@ mod tests {
         let filled: Vec<u8> = (0..bytes.len()).map(|i| (i % 251) as u8).collect();
         engine.write_page(page, &filled).unwrap();
         page
+    }
+
+    /// Packet MEM-5: without its first records a log is no file.
+    #[test]
+    #[should_panic(expected = "the log gave records away")]
+    fn a_forward_log_that_gave_records_away_is_no_file() {
+        let mut log = ForwardLog::new(Mode::Shadow);
+        assert_eq!(log.encode(), log.encode_header());
+        log.taken = 1;
+        log.encode();
     }
 
     #[test]

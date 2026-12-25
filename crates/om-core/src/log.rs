@@ -59,6 +59,7 @@ use crate::digest::{
     step_digest, RequestOpen, StateScheme,
 };
 use crate::identity::Identity;
+use crate::ids::IdSet;
 use crate::ir::{
     KernelChoice, Launch, NotReportedReason, PageRef, Reported, RequestDeterministic, RequestField,
     RequestMeasured, RowOutput, SamplingRule, StepDeterministic, StepMeasured, StepRefusal,
@@ -69,7 +70,7 @@ use om_engine_ir::ids::{BandId, Phase};
 use om_engine_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -458,8 +459,10 @@ impl RequestState {
 pub struct CoreLog {
     identity: Identity,
     entries: Vec<Entry>,
+    /// Entries given away before those in `entries` ([`CoreLog::take_frames`]).
+    taken: usize,
     open: BTreeMap<u64, RequestState>,
-    closed: BTreeSet<u64>,
+    closed: IdSet,
     last_request: Digest32,
     head: Digest32,
     /// The kernels the run bound, if it bound any (K-R3).
@@ -481,8 +484,9 @@ impl CoreLog {
             head: log_start(states, identity.digest()),
             identity: identity.clone(),
             entries: Vec::new(),
+            taken: 0,
             open: BTreeMap::new(),
-            closed: BTreeSet::new(),
+            closed: IdSet::default(),
             last_request: Digest32::ZERO,
             kernels: None,
             states,
@@ -504,10 +508,10 @@ impl CoreLog {
                 format!("bands={}", binding.bands.len()),
             ));
         }
-        if !self.entries.is_empty() || !self.open.is_empty() {
+        if self.entry_count() > 0 || !self.open.is_empty() {
             return Err(refuse(
                 "kernels are bound after the log began",
-                format!("entries={}, open={}", self.entries.len(), self.open.len()),
+                format!("entries={}, open={}", self.entry_count(), self.open.len()),
             ));
         }
         self.kernels = Some(binding);
@@ -523,8 +527,26 @@ impl CoreLog {
         &self.identity
     }
 
+    /// The entries held: all of a whole log ([`CoreLog::whole`]).
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// Entries of the chain, those given away included.
+    pub fn entry_count(&self) -> usize {
+        self.taken + self.entries.len()
+    }
+
+    /// This log, if it holds every entry of its chain. Refuses one that gave
+    /// entries away: what is left would read as a run cut short.
+    pub fn whole(&self) -> Result<&Self, OmError> {
+        if self.taken > 0 {
+            return Err(refuse(
+                "the log gave its first entries away and is not whole",
+                format!("taken={}, held={}", self.taken, self.entries.len()),
+            ));
+        }
+        Ok(self)
     }
 
     /// The last link, or the start link of an empty log. The caller keeps
@@ -551,7 +573,7 @@ impl CoreLog {
 
     /// Opens a request and returns its opening digest, which step 0 links to.
     pub fn begin(&mut self, open: RequestOpen) -> Result<Digest32, OmError> {
-        if self.open.contains_key(&open.request_id) || self.closed.contains(&open.request_id) {
+        if self.open.contains_key(&open.request_id) || self.closed.contains(open.request_id) {
             return Err(refuse(
                 "a request id is already in this log",
                 format!("request_id={}", open.request_id),
@@ -783,8 +805,10 @@ impl CoreLog {
     }
 
     /// The log file bytes (see the module documentation). Refuses while a
-    /// request is open: a log is written whole after a run.
+    /// request is open, and a log that is not whole: a log is written whole
+    /// after a run.
     pub fn encode(&self) -> Result<Vec<u8>, OmError> {
+        self.whole()?;
         if let Some(id) = self.open.keys().next() {
             return Err(refuse(
                 "a request is still open, so the log is not complete",
@@ -792,7 +816,7 @@ impl CoreLog {
             ));
         }
         let mut out = self.encode_header();
-        out.extend_from_slice(&self.encode_frames(0));
+        self.put_frames(&mut out);
         Ok(out)
     }
 
@@ -812,14 +836,21 @@ impl CoreLog {
         out
     }
 
-    /// The frames of entries `from..`, as they stand in the file; empty when
-    /// `from` is at or past the end. Unlike [`CoreLog::encode`] this does not
-    /// refuse an open request: a log written as it grows holds the steps of
-    /// requests that have not closed yet, and
-    /// [`CoreLog::decode_verified_unclosed`] reads it back.
-    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+    /// Gives away the entries held, as the frames that follow those given
+    /// away before them in the file; the log goes on from its head. Unlike
+    /// [`CoreLog::encode`] this does not refuse an open request: a log
+    /// written as it grows holds the steps of requests that have not closed
+    /// yet, and [`CoreLog::decode_verified_unclosed`] reads it back.
+    pub fn take_frames(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
-        for entry in self.entries.iter().skip(from) {
+        self.put_frames(&mut out);
+        self.taken += self.entries.len();
+        self.entries.clear();
+        out
+    }
+
+    fn put_frames(&self, out: &mut Vec<u8>) {
+        for entry in &self.entries {
             let (kind, body, digest, measured, link) = match entry {
                 Entry::Step(s) => (
                     KIND_STEP,
@@ -844,7 +875,6 @@ impl CoreLog {
             out.extend_from_slice(&measured);
             out.extend_from_slice(&link.0);
         }
-        out
     }
 
     /// Reads a log back and accepts it only if everything in the module
@@ -957,7 +987,7 @@ impl CoreLog {
                             format!("frame={frame}, step_version={}", det.version()),
                         ));
                     }
-                    if log.closed.contains(&det.request_id) {
+                    if log.closed.contains(det.request_id) {
                         return Err(refuse(
                             "a step follows the receipt of its request",
                             format!("frame={frame}, request_id={}", det.request_id),
@@ -1038,7 +1068,7 @@ impl CoreLog {
                 format!("frame={frame}, request_id={id}"),
             ));
         }
-        if self.closed.contains(&id) {
+        if self.closed.contains(id) {
             return Err(refuse(
                 "a request has two receipts",
                 format!("frame={frame}, request_id={id}"),

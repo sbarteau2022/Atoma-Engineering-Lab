@@ -68,7 +68,7 @@ fn drive(d: &mut Driver, reqs: Vec<Request>) -> Trace {
             t.end_step.insert(e.request, t.steps);
         }
     }
-    for r in d.decision_log().receipts() {
+    for r in d.decision_log().unwrap().receipts() {
         match &r.body().decision {
             Decision::Held { request, .. } => *t.held.entry(*request).or_default() += 1,
             Decision::Preempted {

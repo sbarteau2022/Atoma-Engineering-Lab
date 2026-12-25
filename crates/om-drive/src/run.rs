@@ -430,22 +430,17 @@ pub(crate) fn manifest_of(logs: &Logs, ms_per_tick: u32) -> RunManifest {
         counts: RunCounts {
             inputs: logs.inputs.len() as u64,
             decisions: logs.decisions.len() as u64,
-            core_entries: logs.core.entries().len() as u64,
-            regulator_receipts: logs.regulator.receipts().len() as u64,
+            core_entries: logs.core.entry_count() as u64,
+            regulator_receipts: logs.regulator.len() as u64,
             forward_records: logs.forward.len() as u64,
         },
         activation: logs.activation.as_ref().map(Activation::digest),
     }
 }
 
-/// `journaled`: the directory is a journal's (packet WAL-1), which already
-/// holds the files fixed at open; they are not written again.
-pub(crate) fn write_run(
-    logs: Logs,
-    ms_per_tick: u32,
-    dir: &Path,
-    journaled: bool,
-) -> Result<RunRecord, OmError> {
+/// Writes a run that had no journal, from its logs, which are whole. (A
+/// journaled run's files come from its journal, `Journal::write_logs`.)
+pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunRecord, OmError> {
     fs::create_dir_all(dir).map_err(|e| {
         refuse(
             "drive.run",
@@ -453,9 +448,9 @@ pub(crate) fn write_run(
             format!("path={}, error=\"{e}\"", dir.display()),
         )
     })?;
-    let inputs = logs.inputs.encode();
-    let decisions = logs.decisions.encode();
-    let regulator = logs.regulator.encode();
+    let inputs = logs.inputs.whole()?.encode();
+    let decisions = logs.decisions.whole()?.encode();
+    let regulator = logs.regulator.whole()?.encode();
     let forward = logs.forward.encode();
     let manifest = manifest_of(&logs, ms_per_tick);
     write_new(&dir.join(FILE_INPUTS), &inputs)?;
@@ -470,16 +465,12 @@ pub(crate) fn write_run(
     }
     write_new(&dir.join(FILE_REGULATOR), &regulator)?;
     write_new(&dir.join(FILE_FORWARD), &forward)?;
-    if !journaled {
-        if let Some(seeds) = &logs.width_seeds {
-            write_new(&dir.join(FILE_WIDTH_SEEDS), &seeds.encode())?;
-        }
-        if let Some(activation) = &logs.activation {
-            write_new(&dir.join(FILE_ACTIVATION), &activation.encode())?;
-        }
+    if let Some(seeds) = &logs.width_seeds {
+        write_new(&dir.join(FILE_WIDTH_SEEDS), &seeds.encode())?;
     }
-    let encoded = manifest.encode();
-    write_new(&dir.join(FILE_MANIFEST), &encoded)?;
+    if let Some(activation) = &logs.activation {
+        write_new(&dir.join(FILE_ACTIVATION), &activation.encode())?;
+    }
     let core_len = fs::metadata(dir.join(FILE_CORE))
         .map(|m| m.len())
         .map_err(|e| {
@@ -489,16 +480,36 @@ pub(crate) fn write_run(
                 format!("error=\"{e}\""),
             )
         })?;
+    let logs = [
+        inputs.len() as u64,
+        decisions.len() as u64,
+        core_len,
+        regulator.len() as u64,
+        forward.len() as u64,
+    ];
+    write_manifest(manifest, logs, dir)
+}
+
+/// Writes `manifest.bin` beside the five logs, of `logs` bytes each: the run
+/// is closed from here on.
+pub(crate) fn write_manifest(
+    manifest: RunManifest,
+    logs: [u64; 5],
+    dir: &Path,
+) -> Result<RunRecord, OmError> {
+    let encoded = manifest.encode();
+    write_new(&dir.join(FILE_MANIFEST), &encoded)?;
+    let [inputs, decisions, core, regulator, forward] = logs;
     Ok(RunRecord {
         dir: dir.to_path_buf(),
         digest: manifest.digest(),
         manifest,
         bytes: [
-            inputs.len() as u64,
-            decisions.len() as u64,
-            core_len,
-            regulator.len() as u64,
-            forward.len() as u64,
+            inputs,
+            decisions,
+            core,
+            regulator,
+            forward,
             encoded.len() as u64,
         ],
     })
@@ -861,7 +872,7 @@ pub fn run_with_env(
         pipe.conserved()?;
     }
     let logs = pipe.into_logs()?;
-    let record = write_run(logs, ms, dir, false)?;
+    let record = write_run(logs, ms, dir)?;
     Ok(EnvRun {
         record,
         executed_plans,

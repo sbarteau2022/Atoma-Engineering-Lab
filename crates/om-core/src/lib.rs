@@ -131,6 +131,7 @@
 
 pub mod digest;
 pub mod identity;
+mod ids;
 pub mod ir;
 pub mod log;
 pub mod metric;

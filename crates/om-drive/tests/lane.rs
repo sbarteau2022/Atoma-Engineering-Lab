@@ -131,7 +131,7 @@ fn lane_tokens_equal(recurrent: bool) {
             }
             // Every proposal the lane made was admitted (nothing in a live
             // run is stale), and each was verified once.
-            let reg = d.regulator_log().unwrap();
+            let reg = d.regulator_log().unwrap().unwrap();
             let verdicts: Vec<ProposalVerdict> = reg
                 .receipts()
                 .iter()
@@ -231,7 +231,9 @@ fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_repl
         let (d, _) = drive(&f, Shape::small(), &spec, &reqs());
         let live = d.lane_tables().unwrap();
         assert!(totals(&live).0 > 0);
-        let from_driver = LaneTables::rebuild(&d.regulator_log().unwrap(), d.input_log()).unwrap();
+        let from_driver =
+            LaneTables::rebuild(&d.regulator_log().unwrap().unwrap(), d.input_log().unwrap())
+                .unwrap();
         assert_eq!(from_driver, live);
         let dir = Dir::new(if recurrent { "lane-hgdn" } else { "lane-dense" });
         let rec = d.finish(&dir.file("run")).unwrap();
