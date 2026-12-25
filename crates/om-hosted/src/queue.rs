@@ -252,9 +252,13 @@ pub struct Queue {
 /// What a send did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SendReport {
+    /// Each point written, with the older points of its source it supersedes.
     pub sent: Vec<(PointId, Vec<PointId>)>,
+    /// Points the library already held; nothing was written for them.
     pub present: Vec<PointId>,
+    /// Points that failed, with the error text. They stay pending.
     pub failed: Vec<(PointId, String)>,
+    /// `true` when this send made the collection.
     pub collection_made: bool,
 }
 

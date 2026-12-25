@@ -55,7 +55,8 @@
 //!
 //! The file is written only while one is attached on this thread
 //! ([`attached`]). `run_loop` does not take a path: its existing callers are
-//! unchanged, and a run with nothing attached writes nothing. [`attached`]
+//! unchanged, and a run with nothing attached writes nothing. No program in
+//! this workspace attaches one; the crate's tests do. [`attached`]
 //! holds an exclusive advisory lock on the file for the duration of the
 //! attachment, so a second writer on the same path is refused. A later attach
 //! whose plan digest matches the file's and that verifies against the head the
@@ -75,11 +76,12 @@
 //! has a default.
 //!
 //! **Withdrawal on [`stopped_falling`]:** no scalar recorded in a `LoopLog`
-//! turn receipt or a `TraceStep` fits [`stopped_falling`]. `run_loop` does
-//! not attach `om-regulator` (`regulator` is always `None`, so no free-energy
-//! series is recorded), `tokens_total` differences are constant or grow with
-//! context rather than falling on non-looping runs, `idle_turns` is `0` on
-//! every non-truncated tool-calling turn, and `request_len` and
+//! turn receipt or a `TraceStep` fits [`stopped_falling`]. A governed run is
+//! handed a regulator port and chains its decisions into the loop log, but no
+//! scalar with them, and a trace step's `regulator` field is always `None`, so
+//! no free-energy series is recorded. `tokens_total` differences are constant
+//! or grow with context rather than falling on non-looping runs, `idle_turns`
+//! is `0` on every non-truncated tool-calling turn, and `request_len` and
 //! `tool_calls_total` are non-decreasing. Until a regulator (or another source
 //! of a progress scalar that falls when advancing and stops falling when
 //! looping) is attached and recorded, the claim that [`stopped_falling`] acts
