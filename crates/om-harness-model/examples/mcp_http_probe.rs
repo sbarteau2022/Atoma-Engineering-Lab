@@ -3,6 +3,8 @@
 //! stdin between them): `mcp_http_probe URL TOOL ARGS_JSON [KEY_ENV]`. The
 //! conformance run of packet MCP-HTTP against the official TypeScript SDK's
 //! server (`evidence/harness/mcp-http/`) is this program. Never shipped.
+//!
+//! Provenance: written in this repository (packet MCP-HTTP, 2026-12-24).
 
 use om_harness::{CallLimits, ToolTransport, TransportReply};
 use om_harness_mcp::{McpClient, McpHttpConfig};
