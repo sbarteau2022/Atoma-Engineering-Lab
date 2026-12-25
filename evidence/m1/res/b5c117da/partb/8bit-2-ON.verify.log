@@ -1,0 +1,5 @@
+om-server: run verified (dir=/tmp/res-run-8bit-2-ON, manifest=2d0c8d66c244c3574336b8b92f701b3d4d718ca66c8b74d9ba32b1f355dc2908)
+  inputs=1643 plans_rerun=818 plans_failed_as_logged=0 decisions=1778 core_entries=1635 regulator_receipts=1644
+  regulator_mode=Shadow identity=2f4135078786996e04fe4ccbbee736481978eabc00258567ad82aabed4ba0f85
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit

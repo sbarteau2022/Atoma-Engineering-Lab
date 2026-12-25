@@ -1,0 +1,84 @@
+   Compiling libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling pin-project-lite v0.2.19
+   Compiling bytes v1.12.2
+   Compiling smallvec v1.16.6
+   Compiling futures-core v0.3.34
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling futures-sink v0.3.34
+   Compiling httparse v1.10.1
+   Compiling tracing-core v0.1.37
+   Compiling http v1.6.0
+   Compiling tracing v0.1.44
+   Compiling serde v1.0.230
+   Compiling fnv v1.0.7
+   Compiling indexmap v2.15.0
+   Compiling atomic-waker v1.1.2
+   Compiling slab v0.4.12
+   Compiling try-lock v0.2.5
+   Compiling want v0.3.2
+   Compiling cpufeatures v0.2.17
+   Compiling syn v3.0.10
+   Compiling errno v0.3.15
+   Compiling socket2 v0.6.7
+   Compiling mio v1.2.6
+   Compiling sha2 v0.10.9
+   Compiling http-body v1.1.0
+   Compiling signal-hook-registry v1.4.9
+   Compiling om-transduce v0.1.0 (~/dev/atoma-res/crates/om-transduce)
+   Compiling om-regulator v0.1.0 (~/dev/atoma-res/crates/om-regulator)
+   Compiling om-dag v0.1.0 (~/dev/atoma-res/crates/om-dag)
+   Compiling futures-channel v0.3.34
+   Compiling futures-task v0.3.34
+   Compiling httpdate v1.0.3
+   Compiling om-drive v0.1.0 (~/dev/atoma-res/crates/om-drive)
+   Compiling futures-util v0.3.34
+   Compiling om-sched v0.1.0 (~/dev/atoma-res/crates/om-sched)
+   Compiling om-core v0.1.0 (~/dev/atoma-res/crates/om-core)
+   Compiling om-intel v0.1.0 (~/dev/atoma-res/crates/om-intel)
+   Compiling om-torus v0.1.0 (~/dev/atoma-res/crates/om-torus)
+   Compiling om-server v0.1.0 (~/dev/atoma-res/crates/om-server)
+   Compiling tower-service v0.3.3
+   Compiling sync_wrapper v1.0.3
+   Compiling http-body-util v0.1.5
+   Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.230
+   Compiling tokio v1.54.2
+   Compiling om-discover v0.1.0 (~/dev/atoma-res/crates/om-discover)
+   Compiling tokio-util v0.7.20
+   Compiling h2 v0.4.21
+   Compiling hyper v1.13.1
+   Compiling hyper-util v0.1.22
+    Finished `release` profile [optimized] target(s) in 22.62s
+     Running tests/overlap.rs (~/dev/targets/res/release/build/om-server/329c0ca9cbfe05ac/out/overlap-329c0ca9cbfe05ac)
+
+running 3 tests
+test at_4bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... OM_MLX_MODEL_4BIT Length: 12 tokens, OverlapStats { on: true, held: false, enqueued: 22, used: 20, dropped: 2 }
+OM_MLX_MODEL_4BIT StopToken(23): 5 tokens, OverlapStats { on: true, held: false, enqueued: 15, used: 13, dropped: 2 }
+OM_MLX_MODEL_4BIT Cancel(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_4BIT Deadline(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+ok
+test at_8bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... OM_MLX_MODEL_8BIT Length: 12 tokens, OverlapStats { on: true, held: false, enqueued: 22, used: 20, dropped: 2 }
+OM_MLX_MODEL_8BIT StopToken(198): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_8BIT Cancel(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_8BIT Deadline(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+ok
+test the_overlap_and_the_content_check_refuse_each_other_and_a_late_change ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.47s
+
+     Running tests/rows.rs (~/dev/targets/res/release/build/om-server/ad291b89e7803be7/out/rows-ad291b89e7803be7)
+
+running 2 tests
+test at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_4BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+test at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_8BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.33s
+
+exit=0
