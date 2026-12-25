@@ -55,13 +55,13 @@ pub use calibration::{
 };
 pub use registry::{
     cert_key, certify_bound, network_rows, ArchReceipt, Certified, KernelClass, KernelSet,
-    KernelSetId, SubstrateClass, ARCH_RECEIPTS, REGISTRY,
+    KernelSetId, Storage, SubstrateClass, ARCH_RECEIPTS, REGISTRY,
 };
 pub use resolve::{
     choice_values, device_budget, fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints,
-    select_kernels, served_bands, size_memory, thread_plan, Activation, Completion, DeviceBudget,
-    KernelPlan, MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan, Value, ValueKind,
-    ENGINE_COMPLETION, PAGE_TOKENS, PREFILL_CHUNK,
+    select_kernels, served_bands, size_memory, thread_plan, Activation, DeviceBudget, KernelPlan,
+    MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan, Value, ValueKind, PAGE_TOKENS,
+    PREFILL_CHUNK,
 };
 pub use rule::{Evidence, RuleId};
 pub use tokenizer::{tokenizer_plan, TokenizerClass, TokenizerPlan};

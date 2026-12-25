@@ -21,7 +21,7 @@ use om_gate::verify::{verify_frames, verify_log, Verified};
 use om_gate::{
     head_path, plain_name, CredentialDigest, Policy, Principal, Principals, Role, TokenAt,
 };
-use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
+use om_intel::{thread_plan, Evidence, Purpose, RuleId};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::MAX_DRAFTS;
 use om_server::auth::{self, Gate};
@@ -2959,7 +2959,7 @@ fn main() -> ExitCode {
     };
     let (threads, source) = match edge_threads {
         EdgeThreads::Auto => (
-            thread_plan(&machine, ENGINE_COMPLETION).edge_threads,
+            thread_plan(&machine).edge_threads,
             format!("{} {}", RuleId::T1, Evidence::Designed.name()),
         ),
         EdgeThreads::Fixed(n) => (n, "--edge-threads".to_string()),
