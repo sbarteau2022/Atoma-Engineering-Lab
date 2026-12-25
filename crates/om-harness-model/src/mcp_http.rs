@@ -1,3 +1,15 @@
+//! `--mcp-url URL [--mcp-key-env VAR] --mcp-tool NAME...` (packet
+//!   MCP-HTTP, contract rules C32 and C33): the same, from a server over
+//!   Streamable HTTP (`om_harness_mcp::http`) instead of a program. URL is
+//!   `https://` (a build with `hosted-tls`) or `http://` to a loopback host,
+//!   with no query, user information, `.`/`..` segment, encoded `/`, `\` or
+//!   `.`, backslash or `;`; it is the one place the MCP tools reach, and it is
+//!   in the executor's identity and in `run.txt` (`mcp_url:`). VAR names the
+//!   variable the bearer key is read from (`mcp_key_env:` records the name,
+//!   never the value). `--mcp-arg`, `--mcp-env` and `--mcp-env-from` are of a
+//!   process and refused beside it, and so is `--mcp-server`. The rule is the
+//!   MCP edge's only: the run's own network is the shell's policy.
+//!
 //! The bytes of `om-loop --mcp-url`: [`om_harness_mcp::HttpPost`] over
 //! `om-hosted`'s client (packet MCP-HTTP, 2026-12-24).
 //!

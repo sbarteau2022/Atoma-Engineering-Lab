@@ -23,8 +23,7 @@
 //!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...]
 //!                 [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
-//!                [--mcp-url URL [--mcp-key-env VAR] --mcp-tool NAME...]
-//!                [--judge NAME...] [--campaign NAME]
+//!                [--mcp-url URL [--mcp-key-env VAR] --mcp-tool NAME...] [--judge NAME...] [--campaign NAME]
 //!                [--hooks] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
@@ -129,18 +128,7 @@
 //!   version 13, packet HAR-OFFER), and granted `--max-tool-calls` calls, 30
 //!   seconds (or the wall budget, if less) and 1 MiB of output a call. With
 //!   `--no-executor` the server is still asked for its listing, so the plan is
-//!   the same, and nothing is attached.
-//! - `--mcp-url URL [--mcp-key-env VAR] --mcp-tool NAME...` (packet
-//!   MCP-HTTP, contract rules C32 and C33): the same, from a server over
-//!   Streamable HTTP (`om_harness_mcp::http`) instead of a program. URL is
-//!   `https://` (a build with `hosted-tls`) or `http://` to a loopback host,
-//!   with no query, user information, `.`/`..` segment, encoded `/`, `\` or
-//!   `.`, backslash or `;`; it is the one place the MCP tools reach, and it is
-//!   in the executor's identity and in `run.txt` (`mcp_url:`). VAR names the
-//!   variable the bearer key is read from (`mcp_key_env:` records the name,
-//!   never the value). `--mcp-arg`, `--mcp-env` and `--mcp-env-from` are of a
-//!   process and refused beside it, and so is `--mcp-server`. The rule is the
-//!   MCP edge's only: the run's own network is the shell's policy.
+//!   the same, and nothing is attached. `--mcp-url URL`: [`om_harness_model::mcp_http`].
 //! - `--judge NAME` (repeatable) and `--campaign NAME`: after the run, the
 //!   campaign judges of packet PH-2 are asked of the run's campaign receipt,
 //!   built from its record ([`om_harness_model::campaign`] says which field
