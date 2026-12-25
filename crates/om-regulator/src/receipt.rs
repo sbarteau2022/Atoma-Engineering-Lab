@@ -166,6 +166,11 @@ pub struct RegulatorLog {
     policy: Policy,
     policy_digest: Digest32,
     receipts: Vec<Receipt>,
+    /// Receipts given away before those in `receipts`
+    /// ([`RegulatorLog::take_frames`]).
+    taken: usize,
+    /// The digest of the last receipt, zero for an empty log.
+    head: Digest32,
 }
 
 impl RegulatorLog {
@@ -175,6 +180,8 @@ impl RegulatorLog {
             policy_digest: policy_digest(&policy),
             policy,
             receipts: Vec::new(),
+            taken: 0,
+            head: Digest32::ZERO,
         }
     }
 
@@ -182,14 +189,36 @@ impl RegulatorLog {
         &self.policy
     }
 
+    /// The receipts held: all of a whole log ([`RegulatorLog::whole`]).
     pub fn receipts(&self) -> &[Receipt] {
         &self.receipts
+    }
+
+    /// Receipts of the chain, those given away included.
+    pub fn len(&self) -> usize {
+        self.taken + self.receipts.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// This log, if it holds every receipt of its chain. Refuses one that
+    /// gave receipts away: what is left would read as a run cut short.
+    pub fn whole(&self) -> Result<&Self, OmError> {
+        if self.taken > 0 {
+            return Err(refuse(
+                "the log gave its first receipts away and is not whole",
+                format!("taken={}, held={}", self.taken, self.receipts.len()),
+            ));
+        }
+        Ok(self)
     }
 
     /// The digest of the last receipt, or all zero for an empty log. The
     /// caller keeps this: it is what a later verification is checked against.
     pub fn head(&self) -> Digest32 {
-        self.receipts.last().map_or(Digest32::ZERO, Receipt::digest)
+        self.head
     }
 
     /// Appends a receipt. Refuses one that is not the next link of this chain
@@ -205,10 +234,10 @@ impl RegulatorLog {
                 ),
             ));
         }
-        if body.seq != self.receipts.len() as u64 {
+        if body.seq != self.len() as u64 {
             return Err(refuse(
                 "the receipt's sequence number is not the next one",
-                format!("seq={}, expected={}", body.seq, self.receipts.len()),
+                format!("seq={}, expected={}", body.seq, self.len()),
             ));
         }
         if body.prev != self.head() {
@@ -217,15 +246,18 @@ impl RegulatorLog {
                 format!("prev={}, head={}", body.prev, self.head()),
             ));
         }
+        self.head = receipt.digest;
         self.receipts.push(receipt);
         Ok(())
     }
 
     /// The log file bytes (see the module documentation): the header, then
-    /// every frame. Equal to `encode_header()` followed by `encode_frames(0)`.
+    /// every frame. Panics for a log that is not whole
+    /// ([`RegulatorLog::whole`]): its file would lack its beginning.
     pub fn encode(&self) -> Vec<u8> {
+        assert_eq!(self.taken, 0, "the log gave receipts away");
         let mut out = self.encode_header();
-        out.extend_from_slice(&self.encode_frames(0));
+        self.put_frames(&mut out);
         out
     }
 
@@ -241,18 +273,25 @@ impl RegulatorLog {
         out
     }
 
-    /// The frames of receipts `from..`, as they stand in the file; empty
-    /// when `from` is at or past the end. Appended after the frames a file
-    /// already holds, they make it the file [`RegulatorLog::encode`] writes.
-    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+    /// Gives away the receipts held, as the frames that follow those given
+    /// away before them in the file. The header and every such piece in order
+    /// are byte for byte what [`RegulatorLog::encode`] writes of a log that
+    /// gave nothing away. The log goes on from its head.
+    pub fn take_frames(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
-        for receipt in self.receipts.iter().skip(from) {
+        self.put_frames(&mut out);
+        self.taken += self.receipts.len();
+        self.receipts.clear();
+        out
+    }
+
+    fn put_frames(&self, out: &mut Vec<u8>) {
+        for receipt in &self.receipts {
             let body = receipt.body.encode();
             out.extend_from_slice(&(body.len() as u32).to_le_bytes());
             out.extend_from_slice(&body);
             out.extend_from_slice(&receipt.digest.0);
         }
-        out
     }
 
     fn decode_header(bytes: &[u8]) -> Result<(Policy, Digest32, usize), OmError> {
@@ -400,7 +439,9 @@ impl RegulatorLog {
         let log = RegulatorLog {
             policy,
             policy_digest: want_policy,
+            head: receipts.last().map_or(Digest32::ZERO, Receipt::digest),
             receipts,
+            taken: 0,
         };
         if log.head() != expected_head {
             return Err(refuse(

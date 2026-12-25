@@ -71,7 +71,7 @@ fn drive(f: &Fixture, cfg: DriveConfig, reqs: Vec<Request>, name: &str) -> Measu
     let mut asked_again = 0;
     let mut acc = [(0u64, 0i128); 2];
     let mut evicts = Vec::new();
-    if let Some(log) = d.regulator_log() {
+    if let Some(log) = d.regulator_log().unwrap() {
         for r in log.receipts() {
             match &r.body().event {
                 EventBody::Scored(o) => {

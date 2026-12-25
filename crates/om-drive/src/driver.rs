@@ -36,7 +36,7 @@ use crate::pipeline::{build_engine, Pipeline, Ran, StepFailure};
 use crate::policy::{refuse, RegSide};
 use crate::record::StepKernels;
 use crate::record::MAX_REQUEST_ID;
-use crate::run::{manifest_of, write_run, RunRecord};
+use crate::run::{manifest_of, write_manifest, write_run, RunRecord};
 use om_core::Identity;
 use om_engine_ir::substrate::Backend;
 use om_engine_sys::engine::{Engine, OverlapStats, StepProgramStats};
@@ -718,14 +718,16 @@ impl Driver {
         self.pipe.engine.step_program_stats()
     }
 
-    /// The scheduler's input log so far.
-    pub fn input_log(&self) -> &InputLog {
-        &self.pipe.inputs
+    /// The scheduler's input log so far. As the other logs here, refused once
+    /// a checkpoint took entries from it: a journaled run's record is read
+    /// from its directory (packet MEM-5).
+    pub fn input_log(&self) -> Result<&InputLog, OmError> {
+        self.pipe.inputs.whole()
     }
 
     /// The scheduler's decision log so far.
-    pub fn decision_log(&self) -> &DecisionLog {
-        &self.pipe.decisions
+    pub fn decision_log(&self) -> Result<&DecisionLog, OmError> {
+        self.pipe.decisions.whole()
     }
 
     /// A copy of the persistent core's log so far, once the log writer has
@@ -785,14 +787,14 @@ impl Driver {
     /// Writes the run: the five logs and the manifest, into a new directory
     /// `dir`. Requires an idle, unfaulted driver. With a journal (packet
     /// WAL-1) `dir` must be the journal's: the last frames and a checkpoint
-    /// are journaled, the five logs and the manifest are written as without
-    /// a journal, and the journal is removed; the files are then the ones
-    /// written without one.
+    /// are journaled, the five logs are written from the journal and the
+    /// manifest after them, and the journal is removed; the files are then
+    /// the ones written without one.
     pub fn finish(mut self, dir: &Path) -> Result<RunRecord, OmError> {
         let ms = self.cfg.ms_per_tick;
         let Some(journal) = self.pipe.journal() else {
             let logs = self.pipe.into_logs()?;
-            return write_run(logs, ms, dir, false);
+            return write_run(logs, ms, dir);
         };
         let at = journal
             .lock()
@@ -811,18 +813,17 @@ impl Driver {
         // Joins the writer: every checkpoint queued is on disk after this.
         let logs = self.pipe.into_logs()?;
         let manifest = manifest_of(&logs, ms);
-        let j = journal
+        let mut j = journal
             .lock()
             .map_err(|_| refuse("drive.journal", "the journal's lock is poisoned", ""))?;
         j.check_close(&manifest)?;
-        let rec = write_run(logs, ms, dir, true)?;
-        let b = rec.bytes;
-        j.retire([b[0], b[1], b[2], b[3], b[4]])?;
+        let rec = write_manifest(manifest, j.write_logs()?, dir)?;
+        j.retire()?;
         Ok(rec)
     }
 
     /// The regulator's log so far, for a test that reads it mid-run.
-    pub fn regulator_log(&self) -> Option<RegulatorLog> {
+    pub fn regulator_log(&self) -> Result<Option<RegulatorLog>, OmError> {
         self.pipe.regulator_log()
     }
 }

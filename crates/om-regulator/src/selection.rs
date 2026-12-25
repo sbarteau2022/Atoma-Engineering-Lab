@@ -678,14 +678,16 @@ impl SelectionLedger {
         self.head
     }
 
+    /// Receipts of the chain, those dropped included.
     pub fn len(&self) -> usize {
-        self.receipts.len()
+        self.next_seq as usize
     }
 
     pub fn is_empty(&self) -> bool {
-        self.receipts.is_empty()
+        self.next_seq == 0
     }
 
+    /// The receipts held: all, unless [`Controller::drop_receipts`] was used.
     pub fn receipts(&self) -> &[SelectionReceipt] {
         &self.receipts
     }
@@ -715,6 +717,12 @@ impl SelectionLedger {
                 self.header.site
             )))
         };
+        if self.receipts.len() != self.len() {
+            return refuse(
+                "receipts were dropped from the ledger",
+                format!("held={}, written={}", self.receipts.len(), self.len()),
+            );
+        }
         let h = &self.header;
         let mut again = Controller::build(
             h.vocabulary,
@@ -1104,6 +1112,12 @@ impl Controller {
 
     pub fn ledger(&self) -> &SelectionLedger {
         &self.ledger
+    }
+
+    /// Drops the ledger's receipts and keeps its count and head, for a run
+    /// whose own record rebuilds them (packet MEM-5). No decision reads them.
+    pub fn drop_receipts(&mut self) {
+        self.ledger.receipts.clear();
     }
 
     pub fn step(&self) -> u64 {

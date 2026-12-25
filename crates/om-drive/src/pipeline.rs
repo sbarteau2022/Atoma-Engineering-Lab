@@ -157,16 +157,7 @@ pub(crate) struct Pipeline {
     restore: Option<crate::restore::RestoreStore>,
     /// Packet WAL-1. The run's journal, once attached
     /// ([`Pipeline::attach_journal`]).
-    journal: Option<JournalSide>,
-}
-
-/// Packet WAL-1. The driver's side of the journal: what it has handed the
-/// writer so far.
-struct JournalSide {
-    journal: Arc<Mutex<Journal>>,
-    /// Frames of the inputs, decisions, regulator and forward logs already
-    /// handed over.
-    sent: [usize; 4],
+    journal: Option<Arc<Mutex<Journal>>>,
 }
 
 /// Builds the engine a configuration describes and checks it against the
@@ -771,7 +762,7 @@ impl Pipeline {
                 format!("inputs={}", self.inputs.len()),
             ));
         }
-        let regulator = self.regulator_log().ok_or_else(|| {
+        let regulator = self.regulator_log()?.ok_or_else(|| {
             refuse(
                 "drive.journal",
                 "a replay has no live regulator log to write",
@@ -794,23 +785,20 @@ impl Pipeline {
             extra.push((crate::run::FILE_ACTIVATION, a.encode()));
         }
         let journal = Journal::create(dir, headers, &extra)?;
-        self.journal = Some(JournalSide {
-            journal: Arc::new(Mutex::new(journal)),
-            sent: [0; 4],
-        });
+        self.journal = Some(Arc::new(Mutex::new(journal)));
         self.checkpoint(ms_per_tick)?;
         self.rec.sync()
     }
 
     /// Packet WAL-1. Hands the writer the frames gained since the last
-    /// checkpoint and queues a checkpoint behind them. Nothing without a
-    /// journal.
+    /// checkpoint and queues a checkpoint behind them. The logs keep none of
+    /// them (packet MEM-5). Nothing without a journal.
     pub fn checkpoint(&mut self, ms_per_tick: u32) -> Result<(), OmError> {
-        let Some(side) = &self.journal else {
+        let Some(journal) = &self.journal else {
             return Ok(());
         };
-        let shared = self.shared.borrow();
-        let RegSide::Live { log: reg, .. } = &shared.reg else {
+        let mut shared = self.shared.borrow_mut();
+        let RegSide::Live { log: reg, .. } = &mut shared.reg else {
             return Err(refuse(
                 "drive.journal",
                 "a replay has no live regulator log to write",
@@ -819,15 +807,15 @@ impl Pipeline {
         };
         let parts = CheckpointParts {
             tails: [
-                self.inputs.encode_frames(side.sent[0]),
-                self.decisions.encode_frames(side.sent[1]),
-                reg.encode_frames(side.sent[2]),
-                self.forward.encode_frames(side.sent[3]),
+                self.inputs.take_frames(),
+                self.decisions.take_frames(),
+                reg.take_frames(),
+                self.forward.take_frames(),
             ],
             counts: [
                 self.inputs.len() as u64,
                 self.decisions.len() as u64,
-                reg.receipts().len() as u64,
+                reg.len() as u64,
                 self.forward.len() as u64,
             ],
             heads: [
@@ -845,19 +833,8 @@ impl Pipeline {
                 .as_ref()
                 .map(crate::activation::Activation::digest),
         };
-        let sent = [
-            self.inputs.len(),
-            self.decisions.len(),
-            reg.receipts().len(),
-            self.forward.len(),
-        ];
         drop(shared);
-        let journal = Arc::clone(&side.journal);
-        self.rec.checkpoint(parts, journal)?;
-        if let Some(side) = &mut self.journal {
-            side.sent = sent;
-        }
-        Ok(())
+        self.rec.checkpoint(parts, Arc::clone(journal))
     }
 
     /// Refuses a pipeline stopped by a fault: its logs are not a run to close.
@@ -874,7 +851,7 @@ impl Pipeline {
 
     /// Packet WAL-1. The journal, when one is attached.
     pub(crate) fn journal(&self) -> Option<Arc<Mutex<Journal>>> {
-        self.journal.as_ref().map(|s| Arc::clone(&s.journal))
+        self.journal.clone()
     }
 
     /// Packet WAL-1. Waits for every checkpoint queued so far to be on disk.
@@ -1631,10 +1608,11 @@ impl Pipeline {
     }
 
     /// A copy of the regulator's log so far, when the regulator is live.
-    pub fn regulator_log(&self) -> Option<RegulatorLog> {
+    /// Refused once a checkpoint took receipts from it (packet MEM-5).
+    pub fn regulator_log(&self) -> Result<Option<RegulatorLog>, OmError> {
         match &self.shared.borrow().reg {
-            RegSide::Live { log, .. } => Some(log.clone()),
-            RegSide::Replay { .. } => None,
+            RegSide::Live { log, .. } => log.whole().cloned().map(Some),
+            RegSide::Replay { .. } => Ok(None),
         }
     }
 

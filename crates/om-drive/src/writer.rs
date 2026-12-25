@@ -168,18 +168,18 @@ fn apply(log: &mut CoreLog, op: Op) -> Result<(), OmError> {
     }
 }
 
-/// Writes one checkpoint: the core log's part is read here, where the log
-/// holds exactly what the driver had sent when it asked.
+/// Writes one checkpoint: the core log's part is taken from it here, where it
+/// holds exactly what the driver had sent when it asked. A refusal ends the
+/// log, so entries taken for a checkpoint that was not written are not missed.
 fn checkpoint(
-    log: &CoreLog,
+    log: &mut CoreLog,
     parts: &CheckpointParts,
     journal: &Mutex<Journal>,
 ) -> Result<(), OmError> {
     let mut journal = journal
         .lock()
         .map_err(|_| refuse("drive.journal", "the journal's lock is poisoned", ""))?;
-    let before = journal.counts();
-    let core_tail = log.encode_frames(usize::try_from(before[2]).unwrap_or(usize::MAX));
+    let core_tail = log.take_frames();
     let [inputs, decisions, regulator, forward] = &parts.tails;
     let manifest = RunManifest {
         version: crate::run::MANIFEST_VERSION,
@@ -198,7 +198,7 @@ fn checkpoint(
         counts: RunCounts {
             inputs: parts.counts[0],
             decisions: parts.counts[1],
-            core_entries: log.entries().len() as u64,
+            core_entries: log.entry_count() as u64,
             regulator_receipts: parts.counts[2],
             forward_records: parts.counts[3],
         },

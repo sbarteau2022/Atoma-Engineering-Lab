@@ -1597,3 +1597,37 @@ fn golden_chain_heads_for_a_fixed_script() {
         "a4cd78bdba004fe0cf70532c7448db255f4dd5b11ff04e703c025280c4e05723"
     );
 }
+
+/// Packet MEM-5. A log that gives its receipts away as it goes writes, piece
+/// by piece, the file a whole log writes, chains on from its head, and is
+/// refused where a whole log is needed.
+#[test]
+fn a_log_that_gives_its_frames_away_writes_the_same_file() {
+    fn check<B: crate::log::Body>(whole: &crate::log::Log<B>, every: usize) {
+        let mut log = crate::log::Log::<B>::new();
+        let mut file = crate::log::Log::<B>::encode_header();
+        for (k, r) in whole.receipts().iter().enumerate() {
+            if k > 0 && k % every == 0 {
+                file.extend(log.take_frames());
+                assert!(log.receipts().is_empty());
+                let e = log.whole().unwrap_err().to_string();
+                assert!(e.contains(&format!("taken={k}, held=0")), "{e}");
+                // The chain's rules hold across the gap.
+                assert!(log.push(whole.receipts()[k - 1].clone()).is_err());
+            }
+            log.push(r.clone()).unwrap();
+            assert_eq!((log.len(), log.is_empty()), (k + 1, false));
+            assert_eq!(log.head(), r.digest());
+        }
+        file.extend(log.take_frames());
+        assert!(log.take_frames().is_empty());
+        assert_eq!(file, whole.encode());
+        assert_eq!((log.len(), log.head()), (whole.len(), whole.head()));
+        assert!(whole.whole().is_ok());
+    }
+    let f = finished_run(0x3E35, Shape::Recurrent, 200);
+    for every in [1, 7] {
+        check(f.s.input_log(), every);
+        check(f.s.decision_log(), every);
+    }
+}

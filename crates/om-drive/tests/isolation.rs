@@ -85,7 +85,7 @@ fn trace(d: &Driver) -> Trace {
         plans: BTreeMap::new(),
         failed_plans: Vec::new(),
     };
-    for r in d.decision_log().receipts() {
+    for r in d.decision_log().unwrap().receipts() {
         match &r.body().decision {
             Decision::Granted { seq, pages } => t
                 .granted
