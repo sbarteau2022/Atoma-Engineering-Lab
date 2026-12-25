@@ -8629,7 +8629,7 @@ Two passes of one task are a smoke test of the edge, not a measure of the model 
 
 Format checked against zed.dev/docs/ai/external-agents on 2026-12-25 (custom agents need `"type": "custom"`; `dev: open acp logs` shows the messages). The endpoint is a relay (`om-server relay ... --api-key-env VAR`, the key in that variable) or a local `om-server`. The sessions folder must not be inside the project.
 
-**Not done.** `session/load`; streaming; images; the editor's MCP servers; read-only control files inside the jail (security thread); F-A2, F-A3; a run in Zed itself.
+**Not done.** `session/load`; streaming; images; the editor's MCP servers; read-only control files inside the jail on Linux (Landlock cannot; on a Mac `keep_control_files` does it, untested there); F-A2, F-A3; a run in Zed itself.
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
