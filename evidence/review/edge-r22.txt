@@ -64,8 +64,9 @@ two. MEASURED = run for this card or the packet.
      rule the run seal now follows (seal-r22, section 3).
   d. A seat act that arrives after its question was withdrawn must be recorded
      and must not act (ACP).
-  Since then (2026-12-24): a and b are built in om_ares::events; c and d stay
-  open.
+  Since then (2026-12-24): a and b are built in om_ares::events. c is built
+  (2026-12-25) in om_ares::record for the loop, coordinator, tap and seat
+  records; the seal's engine calls are not in the log. d stays open.
   Corrected with this card: ONE_MIND 3.4.2.1 used A2A's older name for the
   reattach call.
 
@@ -86,6 +87,7 @@ two. MEASURED = run for this card or the packet.
       with the same bytes as one never cut. False if one byte differs.
   E2  An events log rewritten with a valid chain but one changed event is
       refused, because its receipt is not in the source log. False if served.
-      This fails until item c is built.
+      Item c is built (2026-12-25): `om-ares events check` refuses such a log.
+      The prediction is about serving, so it is judged with the listener.
   E3  With 32 readers that never read, a run's own time changes by less than
       its spread over 5 runs without readers. False otherwise.

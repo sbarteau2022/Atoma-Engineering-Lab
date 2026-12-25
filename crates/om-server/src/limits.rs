@@ -11,7 +11,9 @@
 //! one; [`EdgeLimits::check`] refuses a value the protocol or the libraries
 //! cannot honour, before anything is accepted; `EdgeLimits::apply` is the one
 //! place that sets the two protocol builders; and `GET /v1/engine` reports
-//! every field by [`LimitField::name`].
+//! every field by [`LimitField::name`], but for the two that say nothing of
+//! the server asked: `tls_handshake_timeout_ms` in clear text and
+//! `sse_keep_alive_ms` on a relay, which streams nothing.
 //!
 //! Left to the libraries, and so moved by an upgrade. The builder this server
 //! uses (`hyper-util` 0.1, which serves both protocols on one port) passes no
@@ -83,6 +85,10 @@ fn millis(d: Duration) -> u64 {
 limits! {
     /// Connections open at once. The next one waits in the kernel's queue.
     max_connections: u32, MaxConnections, "max_connections", count;
+    /// TLS: time for a connection's whole handshake and, where HTTP/2 was
+    /// agreed, the client's preface after it; then it is closed. The
+    /// connection holds its place meanwhile. Nothing in clear text.
+    tls_handshake_timeout: Duration, TlsHandshakeTimeout, "tls_handshake_timeout_ms", millis;
     /// HTTP/1.1: time to receive a request head. The same clock runs while a
     /// kept connection waits for its next request, so it is also the idle
     /// time after which one is closed, and while the first bytes of a
@@ -113,6 +119,9 @@ limits! {
     h2_keep_alive_interval: Duration, H2KeepAliveInterval, "h2_keep_alive_interval_ms", millis;
     /// HTTP/2: time for the PING's reply before the connection closes.
     h2_keep_alive_timeout: Duration, H2KeepAliveTimeout, "h2_keep_alive_timeout_ms", millis;
+    /// An event stream that has sent nothing for this long sends a comment
+    /// line, which a client ignores and a proxy counts as traffic.
+    sse_keep_alive: Duration, SseKeepAlive, "sse_keep_alive_ms", millis;
     /// Time for a whole request body to arrive (408 after it).
     body_read_timeout: Duration, BodyReadTimeout, "body_read_timeout_ms", millis;
     /// Bytes of request bodies the process holds at once (429 above it):
@@ -184,6 +193,7 @@ impl EdgeLimits {
     /// (ONE_MIND.md §8.4.44).
     pub const STATED: EdgeLimits = EdgeLimits {
         max_connections: 256,
+        tls_handshake_timeout: Duration::from_secs(10),
         h1_header_read_timeout: Duration::from_secs(10),
         h1_max_headers: 100,
         h1_max_buf_bytes: 65_536,
@@ -197,6 +207,7 @@ impl EdgeLimits {
         h2_max_local_error_resets: 128,
         h2_keep_alive_interval: Duration::from_secs(20),
         h2_keep_alive_timeout: Duration::from_secs(20),
+        sse_keep_alive: Duration::from_secs(15),
         body_read_timeout: Duration::from_secs(30),
         body_budget_bytes: 64 * 1024 * 1024,
     };
@@ -217,10 +228,12 @@ impl EdgeLimits {
                 LimitField::BodyBudgetBytes => (1, u64::from(u32::MAX) * BODY_UNIT),
                 // `hyper` sets aside a table of this many fields for a head.
                 LimitField::H1MaxHeaders => (1, 32_768),
-                // `hyper` adds these to the clock, and panics past its end.
-                LimitField::H1HeaderReadTimeout
+                // Added to the clock, which panics past its end.
+                LimitField::TlsHandshakeTimeout
+                | LimitField::H1HeaderReadTimeout
                 | LimitField::H2KeepAliveInterval
                 | LimitField::H2KeepAliveTimeout
+                | LimitField::SseKeepAlive
                 | LimitField::BodyReadTimeout => (1, 86_400_000),
                 _ => (1, u64::MAX),
             };
@@ -287,7 +300,7 @@ mod tests {
     fn the_stated_record_stands_and_names_each_field_once() {
         assert_eq!(EdgeLimits::STATED.check(BODY), Ok(()));
         let names: BTreeSet<_> = LimitField::ALL.iter().map(|f| f.name()).collect();
-        assert_eq!((names.len(), LimitField::ALL.len()), (16, 16));
+        assert_eq!((names.len(), LimitField::ALL.len()), (18, 18));
         assert_eq!(EdgeLimits::STATED.get(LimitField::BodyReadTimeout), 30_000);
     }
 
@@ -342,7 +355,11 @@ mod tests {
         // R15, finding 6: a day is the longest clock, and a head has at most
         // 32,768 fields.
         type Clock = fn(&mut EdgeLimits, Duration);
-        let clocks: [(LimitField, Clock); 4] = [
+        let clocks: [(LimitField, Clock); 6] = [
+            (LimitField::TlsHandshakeTimeout, |l, d| {
+                l.tls_handshake_timeout = d
+            }),
+            (LimitField::SseKeepAlive, |l, d| l.sse_keep_alive = d),
             (LimitField::H1HeaderReadTimeout, |l, d| {
                 l.h1_header_read_timeout = d
             }),

@@ -173,6 +173,7 @@ pub async fn drive(record: &Path, text: &TextEdge, engine: &EngineHandle) -> Res
         let mut got = Vec::with_capacity(forced.reply.len());
         let hit = loop {
             match rx.recv().await {
+                Some(Event::Admitted) => {}
                 Some(Event::Token(t)) => got.push(t),
                 Some(Event::Done {
                     prefix_hit_tokens, ..

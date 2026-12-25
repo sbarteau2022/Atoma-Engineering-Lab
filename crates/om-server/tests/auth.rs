@@ -1077,7 +1077,12 @@ fn auth_binary_is_shut_to_other_machines_unless_told() {
     }
     assert!(!run_dir.exists(), "refused before the record was opened");
 
-    let mut srv = Server::start(&["--listen", "0.0.0.0:0", "--unauthenticated-listen"]);
+    let mut srv = Server::start(&[
+        "--listen",
+        "0.0.0.0:0",
+        "--unauthenticated-listen",
+        "--clear-text-listen",
+    ]);
     let port = listen_addr(&srv.wait_for("listening on")).port();
     assert!(srv.seen.contains(&"om-server: auth: open".to_string()));
     assert_eq!(get(port, "/v1/engine", None).0, "200");
@@ -1352,6 +1357,7 @@ fn auth_binary_serves_records_and_the_record_can_be_checked() {
     let serve = [
         "--listen",
         "0.0.0.0:0",
+        "--clear-text-listen",
         "--auth-token-env",
         VAR,
         "--auth-log",
@@ -1457,7 +1463,7 @@ fn auth_binary_serves_records_and_the_record_can_be_checked() {
     assert!(!err.contains(short) && !out.contains(short), "{err}");
     #[cfg(target_os = "linux")]
     {
-        let full = [&serve[..5], &["/dev/full"]].concat();
+        let full = [&serve[..serve.len() - 1], &["/dev/full"]].concat();
         let (code, _, err) = run_with_token(&full, TOKEN);
         assert_eq!(code, 1);
         assert!(err.contains("/dev/full: not a regular file"), "{err}");

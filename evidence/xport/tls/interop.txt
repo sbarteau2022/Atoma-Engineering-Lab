@@ -1,0 +1,35 @@
+# om-server: listening on 127.0.0.1:40523 (TLS 1.3 only: HTTP/1.1 and h2); engine: reference executor: the CPU stand-in of
+# curl 8.5.0 (x86_64-pc-linux-gnu) libcurl/8.5.0
+ok   curl HTTP/2, handshake: * SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / [blank] / id-ecPublicKey
+ok   curl HTTP/2, head: < HTTP/2 200 
+ok   curl HTTP/2, type: < content-type: text/event-stream
+ok   curl HTTP/2, end: event: done
+ok   curl HTTP/1.1, handshake: * SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / [blank] / id-ecPublicKey
+ok   curl HTTP/1.1, head: < HTTP/1.1 200 OK
+ok   curl HTTP/1.1, type: < content-type: text/event-stream
+ok   curl HTTP/1.1, end: event: done
+ok   curl, without the authority: [curl exit 60]
+ok   curl, TLS 1.2 at most: [curl exit 35]
+ok   curl, a client of OpenSSL 3.0 (X25519 first, P-384 last): * SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / X25519 / id-ecPublicKey
+ok   curl, P-256 only: * SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / prime256v1 / id-ecPublicKey
+ok   curl, clear text to the TLS port: [curl exit 1]
+ok   curl, what the server says of itself: "tls":{"certificate_sha256":"c72d54142289b17f944c8e70a4beaa2c4f1d56bd4cf36cf01fe0f36a0ece9e85","ciphers":["TLS13_AES_256_GCM_SHA384","TLS13_CHACHA20_POLY1305_SHA256","TLS13_AES_128_GCM_SHA256"],"client_certificates":false,"connections_not_opened":3,"early_data":false,"groups":["X25519MLKEM768","X25519","secp256r1"],"resumption":false,"versions":["TLSv1.3"]}
+# go version go1.27.5 linux/amd64
+ok   Go HTTP/2: 200 HTTP/2.0 TLS 1.3 X25519MLKEM768 40 events, last: done
+ok   Go HTTP/1: 200 HTTP/1.1 TLS 1.3 X25519MLKEM768 37 events, last: done
+# node v22.24.0, openssl 3.5.10
+ok   node HTTP/2: 200 h2 TLSv1.3 39 events, last: done
+ok   node HTTP/1: 200 http/1.1 TLSv1.3 36 events, last: done
+# Python 3.13.18 OpenSSL 3.5.9 29 Sep 2026
+ok   Python: 200 HTTP/1.1 TLSv1.3 41 events, last: done
+# a renewed certificate, without a restart
+ok   before: CN=om-server test one
+ok   a key that is not the certificate's changes nothing: CN=om-server test one
+ok   both renewed: CN=om-server test two
+ok   the server ended well: om-server: run record written to /tmp/tmp.jC3sNHBn7b/run-791123514 (reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output)
+# OpenAI's client: replies of API models recorded on 2026-12-19, sent again through this edge
+ok   OpenAI client: HTTP/2 streamed = whole = recorded: 65 chunks, 11 replies, 13 tool calls, 757 tokens, 5 requests with no reply in the record
+ok   OpenAI client: HTTP/1.1 streamed = whole = recorded: 64 chunks, 11 replies, 13 tool calls, 757 tokens, 5 requests with no reply in the record
+# openai 3.76.1 httpx 0.29.0
+all held
+left in /tmp/tmp.jC3sNHBn7b

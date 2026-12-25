@@ -322,9 +322,15 @@ fn an_exchange_is_answered_byte_for_byte_recorded_before_the_answer_and_verifies
         engine["relay"]["relay"]["max_reply_bytes"],
         relay::MAX_REPLY_BYTES
     );
-    // It counts no token and buffers no event, and claims no such limit.
+    // It counts no token, buffers no event and streams no reply, and claims no
+    // such limit.
     assert!(engine["limits"]["max_body_bytes"].is_u64(), "{engine}");
-    for name in ["max_prompt_tokens", "max_new_tokens", "event_buffer"] {
+    for name in [
+        "max_prompt_tokens",
+        "max_new_tokens",
+        "event_buffer",
+        "sse_keep_alive_ms",
+    ] {
         assert!(engine["limits"].get(name).is_none(), "{name}: {engine}");
     }
     // Nor refuses a request by one: it has no engine, whatever is asked.
