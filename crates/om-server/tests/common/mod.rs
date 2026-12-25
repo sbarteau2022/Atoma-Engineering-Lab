@@ -33,8 +33,9 @@ use om_ir::text::{
     Template, TemplateParts, TurnLayout, TurnPiece, Vocabulary, VocabularyParts,
 };
 use om_server::backend::Backend;
+use om_server::engine::Asked;
 use om_server::reference::{attach, start as start_reference, ReferenceConfig};
-use om_server::{serve, ServerConfig, TextEdge};
+use om_server::{serve, EngineHandle, Event, GenerateRequest, ServerConfig, TextEdge};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -633,4 +634,20 @@ pub fn passage(at: usize, n: usize) -> Vec<u32> {
         .iter()
         .map(|b| u32::from_le_bytes(*b))
         .collect()
+}
+
+/// Hands `engine` a request as a server with no gate does, with no HTTP body
+/// behind it: for a test of the engine side alone.
+pub fn submit(
+    engine: &EngineHandle,
+    request: GenerateRequest,
+    event_buffer: usize,
+) -> Result<(u64, tokio::sync::mpsc::Receiver<Event>), om_ir::OmError> {
+    let asked = Asked {
+        body: om_ir::digest::Digest32::ZERO,
+        gated: om_server::edge_log::Gated::NoGate,
+    };
+    engine
+        .try_submit_body(request, event_buffer, asked)
+        .map(|(id, events, _)| (id, events))
 }

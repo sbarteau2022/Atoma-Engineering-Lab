@@ -5,7 +5,7 @@
 //! and HARDEN-1; moved here from `om-server` by packet GATE).
 
 use super::*;
-use crate::decision::{DECISION_VERSION, MAX_DECISION_BYTES};
+use crate::decision::MAX_DECISION_BYTES;
 use crate::testing::{bearer, file_of, for_all, gated, one, people, Class, Dir, TOKEN, VIEWER};
 use crate::verify::verify_log;
 use crate::{decide, CredentialDigest, Role, Who};
@@ -104,6 +104,14 @@ fn auth_log_verifies_and_every_changed_byte_is_refused() {
     }
     let e = count(&bytes[..bytes.len() - 5], &head).unwrap_err();
     assert!(e.contains("frame 4: the input ends inside a field"), "{e}");
+    // A log of the version before this one is refused by its version, which is
+    // said beside the one that is read.
+    let at = LOG_MAGIC.len();
+    for old in [0, 1, 3] {
+        let e = at_byte(at, old);
+        let words = format!("unknown log version {old}, this build reads 2 (offset={at})");
+        assert!(e.contains(&words), "{e}");
+    }
     let e = at_byte(header.len(), 0);
     let start = format!(
         "frame 0: its digest is not its body's (offset={})",
@@ -148,7 +156,7 @@ fn auth_log_a_frame_rewritten_whole_breaks_the_chain() {
     assert_eq!(spans.len(), 3);
     let own = |b: &mut Vec<u8>, n: usize, route: Class| {
         let body = &b[spans[n].clone()];
-        let mut d = DecisionBody::decode_at(body, 0, DECISION_VERSION, 4).unwrap();
+        let mut d = DecisionBody::decode_at(body, 0, 4).unwrap();
         d.route = tag_of(route).unwrap();
         let body = d.encode();
         assert_eq!(body.len(), spans[n].len());

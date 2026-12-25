@@ -11,7 +11,7 @@ mod common;
 
 use bytes::Bytes;
 use common::serve::start;
-use common::{one_principal, send, Answer, Dir, BOTH};
+use common::{one_principal, send, submit, Answer, Dir, BOTH};
 use http_body_util::Full;
 use hyper::{Method, Request};
 use om_ir::OmError;
@@ -545,11 +545,11 @@ async fn contract_a_request_refused_for_a_full_queue_takes_no_id() {
         forced: None,
     };
     let (engine, mut rx) = EngineHandle::channel(1);
-    let (first, _events) = engine.try_submit(ask(), 1).unwrap();
+    let (first, _events) = submit(&engine, ask(), 1).unwrap();
     for _ in 0..3 {
-        assert_eq!(engine.try_submit(ask(), 1).unwrap_err(), OmError::Busy);
+        assert_eq!(submit(&engine, ask(), 1).unwrap_err(), OmError::Busy);
     }
     assert_eq!(rx.recv().await.unwrap().id, first);
-    let (second, _events) = engine.try_submit(ask(), 1).unwrap();
+    let (second, _events) = submit(&engine, ask(), 1).unwrap();
     assert_eq!((second, rx.recv().await.unwrap().id), (first + 1, second));
 }

@@ -733,7 +733,7 @@ fn a_library_that_is_not_plainly_one_is_not_served() {
         said()
     };
     let first = "om-loop dispatch template v1\nwall-seconds 9\n";
-    assert!(bad(first).contains("of version 2"));
+    assert!(bad(first).contains("the template is of version 1"));
     let task = "om-loop dispatch template v2\nwall-seconds 9\ntask a 1\nx\n";
     assert!(bad(task).contains("a task line is given"));
 }

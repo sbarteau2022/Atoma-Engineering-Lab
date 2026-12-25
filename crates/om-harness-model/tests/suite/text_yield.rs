@@ -689,11 +689,6 @@ fn the_new_options_refuse_before_anything_is_written() {
             "--text-yields needs a turn source (--turns FILE or --turns-tool NAME)",
         ),
         (
-            owned(&["--turns", t, "--text-yields", "--legacy-history"]),
-            2,
-            "--text-yields and --legacy-history",
-        ),
-        (
             owned(&["--turns-tool", "next_turn"]),
             2,
             "--turns-tool needs --mcp-server",

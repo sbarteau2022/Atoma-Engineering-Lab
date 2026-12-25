@@ -446,7 +446,7 @@ mod tests {
                 DECOMPOSITION,
                 &TEMPLATE.replace("e v2", "e v1"),
                 COORD,
-                "version 2",
+                "the template is of version 1",
             ),
             (
                 "jail",
@@ -514,10 +514,7 @@ mod tests {
             "\narg --unjailed-shell\nwall-seconds 9\n",
         ] {
             let t = parse_template(&p.template_for(words).unwrap()).unwrap();
-            assert_eq!(
-                (t.version, t.wall_seconds, &t.args),
-                (2, 30, &p.template.args)
-            );
+            assert_eq!((t.wall_seconds, &t.args), (30, &p.template.args));
             let want = |own: &str| [own, CALLER_LINE, words].concat().into_bytes();
             let tasks = [
                 (b"packet-a".to_vec(), want("raise")),
