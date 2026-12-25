@@ -1,0 +1,9 @@
+Faults planted for the fourth round (PREREG-FIX.txt, section F), 2026-12-25, one at a time in a separate worktree. M: the two MLX
+suites of native/rt; r: tests/mlx_files.rs. F22e, the cache bound waiting with the lock that closing takes, was planted by the
+reviewer: no_engine_waits_for_another_over_the_cache failed in 3 of 3 runs.
+
+## F20e an unknown side library is taken | native/rt/rt_mlx_model_executor.cpp:314 | CAUGHT mlx:another_library_than_the_built_one_is_refused,test_mlx_model_executor | M 126s
+## F20f only the library itself is looked at | native/rt/rt_mlx_model_executor.cpp:3671 | CAUGHT cargo:a_changed_library_file_is_refused_by_name | r 37s
+## F20g a file that cannot be read counts as changed | native/rt/rt_mlx_model_executor.cpp:323 | CAUGHT mlx:another_library_than_the_built_one_is_refused,test_mlx_model_executor | M 126s
+## F20h the shader file is not looked for | native/rt/rt_mlx_model_executor.cpp:3669 | CAUGHT cargo:a_changed_library_file_is_refused_by_name | r 37s
+## F20i the build lists no side library | crates/om-engine-sys/build.rs:217 | CAUGHT cargo:a_changed_library_file_is_refused_by_name | r 42s

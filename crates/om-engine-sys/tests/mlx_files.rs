@@ -2,8 +2,9 @@
 //!
 //! This program runs itself again with the loader pointed at a copy of the
 //! MLX library in use: once unchanged, then with one byte more at the end of
-//! the library, then at the end of a library it brings along, then with a
-//! shader file the build did not have.
+//! the library, then at the end of a library it brings along, then with such
+//! a library where the loader looks first, then with a shader file the build
+//! did not have.
 //!
 //! Provenance: written in this repository (2026-12-25).
 #![cfg(all(feature = "mlx", target_os = "linux"))]

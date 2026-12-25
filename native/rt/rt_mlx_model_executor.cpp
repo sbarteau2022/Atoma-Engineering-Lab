@@ -312,7 +312,7 @@ std::string mlx_library_refusal(const std::vector<std::string>& loaded, const ch
         if (it != stated.end()) {
             if (std::string why = mlx_file_refusal(path, it->second); !why.empty()) return why;
         } else if (&path == &loaded[0] || name == "mlx.metallib" || path.find("/mlx_cpu.libs/") != std::string::npos) {
-            return Diag("mlx executor: this process runs a file of MLX that this build was not made with").kv("file", path).str();
+            return Diag("mlx executor: this process runs a file of MLX that this build was not made with; build om-engine-sys again from clean").kv("file", path).str();
         }
     }
     return {};

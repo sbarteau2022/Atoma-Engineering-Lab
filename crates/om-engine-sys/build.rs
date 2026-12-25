@@ -209,14 +209,19 @@ fn tree(dir: &Path) -> Vec<u8> {
 }
 
 /// What the executor holds MLX's files at run time to (`mlx_library_refusal`): `<SHA-256> <name>`, for
-/// the library, the shaders beside it and the wheel's side libraries.
+/// the library, what else lies beside it to be loaded, and the wheel's side libraries.
 fn mlx_files(root: &Path) -> String {
-    let mut files = vec![root.join(mlx_lib_file())];
-    let shaders = root.join("lib/mlx.metallib");
-    files.extend(shaders.exists().then_some(shaders));
-    if let Ok(side) = std::fs::read_dir(root.join("../mlx_cpu.libs")) {
-        files.extend(side.map(|f| f.expect("a directory entry").path()));
-    }
+    let inside = |dir: &str| {
+        let entries = std::fs::read_dir(root.join(dir)).into_iter().flatten();
+        entries.map(|f| f.expect("a directory entry").path())
+    };
+    let mut files: Vec<PathBuf> = inside("lib")
+        .filter(|f| {
+            f.extension()
+                .is_some_and(|e| e == "so" || e == "dylib" || e == "metallib")
+        })
+        .chain(inside("../mlx_cpu.libs"))
+        .collect();
     files.sort();
     let one = |path: &PathBuf| {
         let name = path.file_name().unwrap().to_str().expect("UTF-8");

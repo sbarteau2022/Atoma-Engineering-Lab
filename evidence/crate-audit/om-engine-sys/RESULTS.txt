@@ -103,10 +103,15 @@ ESY-19 holds. Without the side libraries the second and third build compile noth
 ESY-20 holds after a correction. tests/mlx_files.rs runs itself again on a copy of MLX: unchanged it is taken; a byte more in
     libmlx, a byte more in a side library, such a library in a directory the loader looks in first, and a shader file the
     build did not have are refused by name. The third look got the first version to take the third of these, and a side library that
-    appeared after the build: now the files the loader has taken are compared, not those beside the library. Not
-    covered: a file changed after the first engine, and system libraries.
+    appeared after the build: now the files the loader has taken are compared by name, not those beside the library. Not
+    covered: a file changed after the first engine; system libraries; a side library the build did not know, taken from
+    a directory that is not the wheel's; and on macOS anything but libmlx and the shaders. After such a refusal
+    om-engine-sys has to be built from clean (Cargo watches no directory that was not there); the refusal says so.
 ESY-21 holds. Both products are checked. The one of the row check runs on Metal only and is not run here.
 ESY-22 holds. An engine that sets a cache bound waits for MLX without the lock that closing and memory readings take.
+Certified by the reviewer in a last look (it ran its four reproductions again: refused, refused, 0.5 ms, accepted), on the
+    condition that the claim of ESY-20 was narrowed, which it is above. Six faults planted for this round, six caught
+    (planted-fourth-round.txt). Metal and CUDA were not run.
 A header changed but kept at its old date is not compiled again: Cargo's rule. ENGINE_BUILD then says truly what was compiled.
 Planted again: the faults it found unseen, planted-third-round.txt. 19 of 22 caught at once, two after
     their tests were sharpened; the last changes nothing, the next check refuses the same sizes.
