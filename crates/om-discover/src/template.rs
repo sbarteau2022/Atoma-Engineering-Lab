@@ -38,6 +38,7 @@ use om_ir::OmError;
 use sha2::{Digest, Sha256};
 
 use crate::cfg::refuse;
+use crate::checkpoint::{read_text, CHAT_TEMPLATE};
 
 /// SHA-256 of the `chat_template.jinja` of Qwen3.5-0.8B (and of its 8-bit and
 /// 4-bit folders, which hold the same file).
@@ -157,15 +158,7 @@ pub fn template_from_source(text: &[u8]) -> Result<Template, OmError> {
 /// Reads `chat_template.jinja` of the checkpoint in `dir` and returns its
 /// typed template.
 pub fn template(dir: &Path) -> Result<Template, OmError> {
-    let path = dir.join("chat_template.jinja");
-    let text = std::fs::read(&path).map_err(|e| {
-        refuse(
-            "chat_template.jinja",
-            "cannot be read",
-            format!("path={}, error={e}", path.display()),
-        )
-    })?;
-    template_from_source(&text)
+    template_from_source(read_text(dir, &CHAT_TEMPLATE)?.0.as_bytes())
 }
 
 #[cfg(test)]

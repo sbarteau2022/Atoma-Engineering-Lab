@@ -1,0 +1,5 @@
+description: Known(F32Bits(897988541))
+weights descriptor, asked for after the swap: Supplied { value: 1e-6, origin: Stated }
+engine.files: a file of the checkpoint changed after it was read (read=FileSeen { path: "/tmp/claude-0/c5/a/swap/config.json", bytes: 3112, stamp: (1798200938, 23749457, 1049009, 65024) }, found=Ok(FileSeen { path: "/tmp/claude-0/c5/a/swap/config.json", bytes: 2029, stamp: (1798200938, 29967275, 1049009, 65024) }))
+model.safetensors: unchanged
+model.safetensors.index.json: unchanged

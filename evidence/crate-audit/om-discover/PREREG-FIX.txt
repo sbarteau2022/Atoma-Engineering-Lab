@@ -1,0 +1,86 @@
+om-discover: the fixes, what each must show, and what would drop it.
+Written 2026-12-25, before any of them was built. Provenance: written in this repository (ONE_MIND 3.3.2).
+Baseline at 76535810: cargo-mutants 27.1.0 finds 588 changes, 433 caught, 2 time out, 81 do not build, 72 pass unnoticed
+(mutants-before.txt; 31 in vocabulary.rs, 18 in describe.rs).
+
+DIS-1 (high)  A proven row covers the weights and not the configuration they are run with (A1).
+       Fix: each PROVEN row also pins the manifest fingerprint (config bytes, file names, sizes) and the vocabulary digest
+       the row's machine recorded (evidence/m1/v1-audit/intel-8bit.txt and intel-4bit.txt, 2026-12-15). Another value is
+       refused, naming the row and both values.
+       Must show: all 29 edits refused at attach and in `om-server intel`; the unedited checkpoint accepted.
+       Dropped if the recorded fingerprints are not those of the public checkpoint. (8-bit: they are, 553dba35.)
+
+DIS-2 (high)  A key the reader does not know is ignored, so a model can be described as something it is not (A5).
+       Fix: every key of the language configuration is either read, or listed as one that does not change the computation,
+       or listed with the only value it may have. Any other key is refused by name.
+       Must show: the two GLM configurations refused; the other 34 described exactly as before; the five configurations
+       in testdata too. Dropped if more than 3 of those 34 can only be kept by listing a key that does change the
+       computation.
+
+DIS-3 (medium)  One attach reads the same files up to four times (A2).
+       Fix: one reading gives the description, the weights descriptor and the towers. The files are looked at again (size,
+       time, inode) after the engine has opened them; a change is refused.
+       Must show: config.json and the index opened once, each weight file's header read once besides the digest's pass;
+       a file swapped after the reading refused.
+
+DIS-4 (medium)  No limit on what is read. A config.json that never ends takes all memory; a 40 MB header takes 770 MB.
+       Fix: only regular files; a stated largest size for every text file; the header parsed into its own type.
+       Must show: a pipe, a device and an oversized file refused at once; the 40 MB header under 200 MB.
+
+DIS-5 (medium)  Of two equal keys the last wins, silently, in every JSON file but the top level of the weight header.
+       Fix: refused everywhere, naming the key. Must show: a repeated key in each of the files refused.
+
+DIS-6 (medium)  Two readers of the quantization block, two sources of the norm epsilon, and the files described and
+       hashed are those in the folder while those loaded are the ones the index names.
+       Fix: one reader, one source; a weight file the index does not name, or a named one that is missing, is refused.
+       Must show: a table of inputs on which the two readers differ today, and one answer afterwards. `text_config: null`
+       counts as absent, as null does elsewhere.
+
+DIS-7 (low)  The original Hugging Face naming `model.language_model.` is refused. Fix: accepted if the engine loads such a
+       checkpoint without a change of its own; else the refusal says so by name.
+
+DIS-8 (low)  Vocabulary reading takes a second (A3). Must show: at most 500 ms, the same digest and the same refusals.
+
+DIS-9 (waits)  Weights hashed by parts (A4). Saves 0.6 s on the checkpoints we serve, and would add a second name for the
+       weights to every identity. Taken up when a checkpoint of 5 GB or more gets a row.
+
+DIS-10 (low)  Tests for the 72 changes nobody notices; what stays open is listed with its reason. The default rotary base of
+       10,000 gets its source or is refused. GPT-2 is a causal language model; the refusal says it is not.
+
+Second round, written 2026-12-25 after the independent review of 37e071cd (review-1.txt) and before any of it was built.
+
+DIS-11 (high)  The hash of the weights can be taken of another file than the one the engine opens: the digest compares size
+       and header, not the file, and a symbolic link leaves no trace of having been turned (review F1).
+       Fix: the real path is found once, when a file is first opened; the digest and the engine open that path, and the
+       digest refuses a file that is not the one discovery saw. The engine's entry refuses a weight path it was handed no
+       record of. Must show: the review's four steps refused. Left open and to be said: a folder moved away and back.
+DIS-12 (medium)  Null counts as stated (F2). Fix: null is absent, except where the reference reads null as this reader does.
+DIS-13 (medium)  A key of the computation at the root passes where the reference looks in text_config only (F3).
+DIS-14 (medium)  A key one family reads is applied to a family that does not (F4). Fix: for the families whose reference was
+       read, a key none of their code reads is refused unless its value changes nothing; the rotated fraction and the
+       sliding window by what the layers came out as.
+DIS-15 (medium)  Configurations people use are refused for harmless keys (F5: 45 of 369). Fix: those keys judged and listed.
+       Must show: of the 576 public ones none described before the audit is refused now without a reason in its own values.
+       Keys of private quantizers and of draft files stay refused: nobody has judged them.
+DIS-16 (medium)  A limit in bytes is not a limit in memory or time (F6: 8.5 GB from 133 MB). Fix: at most 4,000,000 JSON
+       values a file; an mrope_section has three entries; tower prefixes in a set.
+       Must show: the review's three files refused or read in under 5 s and 2 GB.
+DIS-17 (low)  type against rope_type, absent norm_topk_prob of qwen3_next, add_bos_token and add_eos_token (F7 to F9).
+DIS-18 (low)  Eight planted faults and five rows of the table that no test noticed. Fix: a test for each, one over all rows.
+
+Third round, written 2026-12-25 after the independent review of 8d0f6801 (review-2.txt) and before any of it was built.
+
+DIS-19 (medium)  Seven more ways to describe a computation the named family's reference does not do: rope_traditional,
+       final_logit_softcapping, gated-delta layers in a family without them, dense layers in qwen3_5_moe, sliding layers in
+       the qwen3_5 types, a window of zero, num_local_experts where nobody reads it; and a rope_theta beside a block keyed
+       by layer type that holds another one. Fix: the table of foreign keys is asked before anything is described, and the
+       kinds of layer a family has are stated. Must show: each refused; the 576 public ones as before.
+DIS-20 (medium)  Three folders within every limit still cost up to half an hour or 2.3 GB: two rotary blocks compared once a
+       layer, index entries looked up by a walk over the files, a header limit that counts one file. Fix: compared once,
+       looked up in a set, and the 100 MB hold for the headers of a folder together.
+       Must show: each of the three under 5 s and 2 GB.
+DIS-21 (medium)  Of 33 entries taken out of the tables of DIS-14, 21 went unnoticed, and the row of qwen3_next's key/value
+       heads was held by its neighbour. Fix: the table written out once more in the test.
+DIS-22 (low)  A sentence that is untrue: a write through a shared mapping moves the change time only when the kernel writes
+       the page back, so such a write can go unnoticed. Fix: said where the claim is made. Hashing the bytes the engine
+       holds would close it; MLX reads the file by itself, so that waits for a loader of our own.
