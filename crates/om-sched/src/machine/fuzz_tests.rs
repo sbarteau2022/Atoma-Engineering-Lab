@@ -122,7 +122,8 @@ fn fuzz_with_a_disk_budget_that_moves() {
 
 /// Checks the page files dropped by the inputs since entry `read` of the
 /// decision log: while a checkpoint is left to drop, a page goes only when
-/// nothing needs it or its block was computed again. Answers where it stopped.
+/// nothing needs it, or its page is still cached or just being written again.
+/// Answers where it stopped.
 fn drops_are_unneeded(s: &Session, read: usize) -> usize {
     let c = &s.core;
     let log = s.decision_log().receipts();
@@ -139,7 +140,10 @@ fn drops_are_unneeded(s: &Session, read: usize) -> usize {
             || c.spilled_children.contains_key(hash)
             || c.cached_children.contains_key(hash);
         assert!(
-            !needed || c.spilled.is_empty() || c.hash_page.contains_key(hash),
+            !needed
+                || c.spilled.is_empty()
+                || c.hash_page.contains_key(hash)
+                || c.page_spill_pending.contains_key(hash),
             "a page file that is needed was dropped"
         );
     }
@@ -152,6 +156,8 @@ fn drops_are_unneeded(s: &Session, read: usize) -> usize {
 /// alone may take, the deepest first.
 struct UnderChildren {
     blocks: BTreeMap<BlockHash, (u32, u32, Option<BlockHash>)>,
+    /// Those no request uses.
+    idle: BTreeSet<BlockHash>,
     running: usize,
     read: usize,
 }
@@ -171,6 +177,13 @@ impl UnderChildren {
             .filter_map(|(h, b)| Some((*h, (*depth.get(h)?, b.children, b.parent))));
         UnderChildren {
             blocks: blocks.collect(),
+            idle: s
+                .core
+                .blocks
+                .evictable()
+                .iter()
+                .filter_map(|e| e.0)
+                .collect(),
             running: s.core.running.len(),
             read: s.decision_log().receipts().len(),
         }
@@ -191,7 +204,6 @@ impl UnderChildren {
                 Decision::Evicted { victims, .. } => victims,
                 _ => continue,
             };
-            let mut last = None;
             for v in victims {
                 let Some((depth, children, parent)) = self.blocks.remove(&v.hash) else {
                     continue;
@@ -201,10 +213,11 @@ impl UnderChildren {
                 }
                 if children > 0 {
                     assert_eq!(self.running, 1, "taken beside another request");
-                    assert!(last.is_none_or(|l| depth <= l), "{depth} after {last:?}");
+                    let idle = self.blocks.iter().filter(|(h, _)| self.idle.contains(*h));
+                    let deepest = idle.map(|(_, b)| b.0).max();
+                    assert!(deepest.is_none_or(|d| depth >= d), "{deepest:?} stays");
                     taken += 1;
                 }
-                last = Some(depth);
             }
         }
         taken
