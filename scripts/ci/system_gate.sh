@@ -34,14 +34,14 @@ esac
 
 failed=0
 report=()
-leg() { # <name> <command...>
+leg() { # <name> <command...>: passes when the command does and says that at least one test ran
     local name=$1; shift
     echo "== system gate: $name"
     local log; log=$(mktemp)
-    if "$@" 2>&1 | tee "$log"; then
+    if "$@" 2>&1 | tee "$log" && grep -qE '^test result: ok\. [1-9][0-9]* passed' "$log"; then
         report+=("pass     $name")
     else
-        report+=("FAIL     $name ($(grep -m1 -E 'panicked|error|FAILED' "$log" | cut -c1-160))")
+        report+=("FAIL     $name ($({ grep -m1 -E 'panicked|error|FAILED' "$log" || echo 'no test ran'; } | cut -c1-160))")
         failed=1
     fi
     rm -f "$log"
