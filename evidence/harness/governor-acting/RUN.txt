@@ -1,0 +1,12 @@
+What the acting governor's rule would have cost on recorded sessions, against the plan's own trigger (packet GOV-ACT, ONE_MIND.md §8.4.57).
+EXPLORATORY. 2026-12-25, cloud container, Linux x86_64, 4 cores. A replay on paper: no model was called, and the turns each
+session made are taken as given, so nothing here says what a shorter context does to a run's turns or to its result.
+Input: evidence/mem/corpus-c3/sessions.tar.xz (sha256 b3c3c592d676cce41347073b5e29e5228ceb529ff6d86af88d5d120819ab5c9f).
+c3's split file says nothing is fitted on it for PR-MEM-2D. This use fits a different thing and clears nothing; it is disclosed here.
+Command: scripts/bench/governor_acting.sh OUT   (1 min 35 s with the release build)
+past-runs.txt  one accepted session after another, in recorded order: per turn the prompt, the reply, and the tokens read before that
+               the run used again at that turn or later. 69 taken; 27 left out because their acceptance record does not say they passed.
+check.txt      om-loop past-runs --check: each run from the fifth on, under the trigger the rule picks from the runs before it.
+               cost_permille_of_plans: its input cost against the plan's trigger of 800 permille, in thousandths.
+rules.txt      scripts/verify/governor_acting_rules.py: the same nine lines from separate code, then other rules over seeded splits.
+Tokens used again are a lower bound: a file read before and read again. What a run remembered without reading again is not in them.

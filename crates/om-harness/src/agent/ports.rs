@@ -23,7 +23,7 @@ use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
 use crate::ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
 use crate::ir::harness_loop::{
-    LibraryAnswer, LibraryFault, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply,
+    LibraryAnswer, LibraryFault, LoopPlan, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply,
     ModelRequest,
 };
 use om_ir::OmError;
@@ -195,15 +195,57 @@ pub trait MemoryPort {
 
 /// One option the loop shows the regulator at a loop point (packet GOV):
 /// the plan's own value (0 continue or 1 reset; a count of recalled entries
-/// kept) and what it costs in tokens, from what the run measured.
+/// kept) and what it costs in tokens, from what the run measured. At a
+/// [`LoopPoint::Trigger`] the value is thousandths of the window and `tokens`
+/// the request size that is, not a cost: the port prices it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoopOption {
     pub value: u16,
     pub tokens: u64,
 }
 
-/// The regulator's shadow verdict at a loop point (packet GOV): the value it
-/// would have chosen, one of the options', and the digest of its Decide
+/// The reset triggers an acting plan's governor may choose (packet GOV-ACT):
+/// the plan's own first, then lower ones in up to 15 even steps down to the
+/// least at which a request holds a full report and a full reply. Never a
+/// higher one: the governor can reset earlier than the plan, not later.
+pub fn trigger_options(plan: &LoopPlan, window: u32) -> Vec<LoopOption> {
+    let parts = plan.parts();
+    let Some(reset) = &parts.policy.reset else {
+        return Vec::new();
+    };
+    trigger_steps(
+        window,
+        reset.trigger_permille,
+        reset.budget_permille,
+        parts.sampling.max_output_tokens,
+    )
+}
+
+/// [`trigger_options`] of a trigger and a report budget in thousandths of
+/// the window and an output allowance in tokens.
+pub fn trigger_steps(window: u32, trigger: u16, budget: u16, output: u32) -> Vec<LoopOption> {
+    let window = u64::from(window.max(1));
+    let top = u64::from(trigger);
+    let least = u64::from(budget) + (u64::from(output) * 1000).div_ceil(window) + 1;
+    let mut values = vec![top];
+    let span = top.saturating_sub(least);
+    for k in 1..=15 {
+        let v = top - span * k / 15;
+        if values.last() != Some(&v) {
+            values.push(v);
+        }
+    }
+    values
+        .into_iter()
+        .map(|v| LoopOption {
+            value: v as u16,
+            tokens: window * v / 1000,
+        })
+        .collect()
+}
+
+/// The regulator's verdict at a loop point (packet GOV): the value it would
+/// have chosen (at a [`LoopPoint::Trigger`], the one that runs), one of the options', and the digest of its Decide
 /// receipt (never zero).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoopVerdict {
@@ -212,8 +254,9 @@ pub struct LoopVerdict {
 }
 
 /// The regulator a governed plan (packet GOV, plan version 22) shows its
-/// loop decision points to. Shadow only: the plan's default always runs,
-/// the verdict is recorded as an `EntryKind::Governed` entry and never
+/// loop decision points to. The plan's default always runs, but for the
+/// reset trigger of an acting plan (packet GOV-ACT, version 23), where the
+/// proposal does; the verdict is recorded as an `EntryKind::Governed` entry and never
 /// reaches a request, a reset report or a recall. A port error ends the run
 /// (fail loud): a governed run without its verdicts is not the run the plan
 /// asked for.

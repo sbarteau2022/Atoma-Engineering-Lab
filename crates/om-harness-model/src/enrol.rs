@@ -573,6 +573,24 @@ pub fn enrol(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, String>
 /// [`enrol`], saying whether a refusal is a fault or a run that is not
 /// knowledge.
 pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, Refusal> {
+    let (plan, log, store) = replayed(run_dir)?;
+    derive(&plan, &log, &store, accept)
+}
+
+/// The plan, chain and store of a run [`enrol`] takes: it replays and was
+/// accepted. The same refusals, for a caller that wants the run and not its
+/// atoms (packet GOV-ACT).
+pub fn accepted(
+    run_dir: &Path,
+    accept: Option<&[u8]>,
+) -> Result<(LoopPlan, LoopLog, DirStore), Refusal> {
+    let (plan, log, store) = replayed(run_dir)?;
+    derive(&plan, &log, &store, accept)?;
+    Ok((plan, log, store))
+}
+
+/// Reads a run folder, checks its chain and replays it.
+fn replayed(run_dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), Refusal> {
     let plan = LoopPlan::decode(&read(&run_dir.join("plan.bin"))?).map_err(|e| e.to_string())?;
     let head = String::from_utf8_lossy(&read(&run_dir.join("loop.head"))?).into_owned();
     let head = om_mind::command::parse_digest("loop.head", head.trim())?;
@@ -590,7 +608,7 @@ pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolme
         )
         .into());
     }
-    derive(&plan, &log, &store, accept)
+    Ok((plan, log, store))
 }
 
 /// Makes the folder the atoms are written to. Second review, finding

@@ -24,7 +24,7 @@
 //!                 [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
-//!                [--hooks] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N]
+//!                [--hooks] [--seal] [--governed | --governor-acts FILE] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
@@ -155,6 +155,12 @@
 //!   of `om_harness_model::regulate` decides and writes its receipt to
 //!   `DIR/regulator.log`. The plan's default always runs; the verdict is a
 //!   `Governed` entry no request shows, and `run.txt` counts them.
+//! - `--governor-acts FILE` (packet GOV-ACT, plan version 23): the regulator
+//!   chooses at what size of the request the run resets, at most
+//!   `--reset-trigger-permille`, from the accepted past runs in `FILE`
+//!   (written by `om-loop past-runs`), and the loop resets there. Its receipt
+//!   is `DIR/regulator.log`, the runs it chose from `DIR/past-runs.txt`. In
+//!   place of `--governed`; needs a reset trigger. No request shows it.
 //! - `--enrol-mind MIND` (packet CIRC-1): once the run is written and replays,
 //!   [`om_harness_model::enrol::enrol_at_close`]: when it ended in an accepted
 //!   finish its own verifier passed, its text atoms go to `DIR/enrol/` and are
@@ -682,7 +688,7 @@
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::agent::code::CodePort;
 use om_harness::agent::ports::BusPort;
-use om_harness::agent::{LibraryPort, TurnPort};
+use om_harness::agent::{LibraryPort, RegulatorPort, TurnPort};
 use om_harness::ir::harness::{Capability, CapabilitySet, Digest32};
 use om_harness::ir::harness_loop::{
     ArchivePolicy, AttemptPolicy, CodePolicy, Confinement, EntryKind, Exclusion, FinishVerifier,
@@ -769,6 +775,8 @@ struct Args {
     hooks: bool,
     seal: bool,
     governed: bool,
+    /// Packet GOV-ACT: the past runs the governor acts on.
+    governor_acts: Option<PathBuf>,
     /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
     /// at close, when its own verifier passed.
     enrol_mind: Option<PathBuf>,
@@ -1194,7 +1202,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1289,6 +1297,7 @@ fn parse_args() -> Result<Args, String> {
     let mut hooks = false;
     let mut seal = false;
     let mut governed = false;
+    let mut governor_acts: Option<PathBuf> = None;
     let mut enrol_mind: Option<PathBuf> = None;
     let mut legacy_history = false;
     let mut pre_live_plan = false;
@@ -1459,6 +1468,7 @@ fn parse_args() -> Result<Args, String> {
             "--hooks" => hooks = true,
             "--seal" => seal = true,
             "--governed" => governed = true,
+            "--governor-acts" => governor_acts = Some(value("--governor-acts")?.into()),
             "--enrol-mind" => {
                 // Refused before anything is written: without the engine
                 // the mind cannot be opened, and a run whose atoms cannot be
@@ -1734,6 +1744,12 @@ fn parse_args() -> Result<Args, String> {
             readback_limit: readback_limit.unwrap_or(DEFAULT_READBACK_LIMIT),
         }),
     };
+    if governor_acts.is_some() && (governed || reset.is_none()) {
+        return Err(
+            "--governor-acts chooses the reset trigger: it needs --reset-trigger-permille (the highest it may choose), and stands in place of --governed"
+                .to_string(),
+        );
+    }
     if workspace_dir.is_none() && (!excludes.is_empty() || no_default_excludes) {
         return Err(
             "--workspace-exclude, --workspace-exclude-name and --workspace-no-default-excludes need --workspace"
@@ -2022,6 +2038,7 @@ fn parse_args() -> Result<Args, String> {
         hooks,
         seal,
         governed,
+        governor_acts,
         enrol_mind,
         build_tools,
         stall_limit,
@@ -2785,7 +2802,8 @@ fn plan_for(
     let policy = RunPolicy {
         typed_calls: args.typed_calls,
         sealed: args.seal,
-        governed: args.governed,
+        governed: args.governed || args.governor_acts.is_some(),
+        acting: args.governor_acts.is_some(),
         library,
         hooks: args.hooks,
         phases,
@@ -3832,10 +3850,21 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         Some(g) => Box::new(TestCommandVerifier { gate: g.clone() }),
         None => Box::new(EngineeringVerifier),
     };
-    let mut regulator = if args.governed {
-        Some(om_harness_model::regulate::ShadowRegulator::create(&out).map_err(|e| e.to_string())?)
-    } else {
-        None
+    let mut regulator: Option<Box<dyn RegulatorPort>> = match &args.governor_acts {
+        Some(file) => {
+            let window = port
+                .context_window()
+                .ok_or("--governor-acts needs a context window")?;
+            let past = om_harness_model::past_runs::PastRuns::read(file)?;
+            let cost = om_harness_model::past_runs::ResetCost::of(&plan, window);
+            let acting = om_harness_model::regulate::ActingRegulator::create(&out, past, cost)
+                .map_err(|e| e.to_string())?;
+            Some(Box::new(acting))
+        }
+        None if args.governed => Some(Box::new(
+            om_harness_model::regulate::ShadowRegulator::create(&out).map_err(|e| e.to_string())?,
+        )),
+        None => None,
     };
     let ran = if memory.is_some()
         || regulator.is_some()
@@ -3856,7 +3885,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             turns: turn_port.as_mut().map(|p| p as &mut dyn TurnPort),
             library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
             bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
-            regulator: regulator.as_mut().map(|r| r as _),
+            regulator: regulator.as_mut().map(|r| r.as_mut() as _),
         };
         run_loop_ports(&plan, &mut port, &mut tools, &mut clock, &mut store, ports)
     } else if plan.parts().verifier.is_some() {
@@ -4017,6 +4046,28 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
                     c.verdicts, c.moved
                 ),
                 Err(e) => format!("governed: refused: {e}\n"),
+            },
+        );
+    }
+    if args.governor_acts.is_some() {
+        // Packet GOV-ACT: the choice priced again from the run folder.
+        let kinds: Vec<_> = run.log.entries().iter().map(|e| &e.body().kind).collect();
+        let chosen = kinds.iter().find_map(|k| match k {
+            EntryKind::Governed {
+                default, proposed, ..
+            } => Some((*default, *proposed)),
+            _ => None,
+        });
+        text.push_str(
+            &match (
+                om_harness_model::regulate::verify_acting(&out, &plan, &kinds),
+                chosen,
+            ) {
+                (Ok(_), Some((plans, ran))) => format!(
+                    "governor: acted, reset_trigger_permille={ran} (the plan's: {plans}), priced again from past-runs.txt\n"
+                ),
+                (Ok(_), None) => "governor: refused: it was never asked\n".to_string(),
+                (Err(e), _) => format!("governor: refused: {e}\n"),
             },
         );
     }
@@ -4191,6 +4242,11 @@ fn main() -> ExitCode {
         Some("gate") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::gate::gate_command(&rest);
+        }
+        // Packet GOV-ACT: the accepted past runs a governor acts on.
+        Some("past-runs") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return om_harness_model::past_runs::past_runs_command(&rest);
         }
         // Packet GOVERN-1: governed work (frozen predictions, independent
         // review, integration only on an independent accept).

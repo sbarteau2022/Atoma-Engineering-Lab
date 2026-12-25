@@ -129,6 +129,37 @@ fn blank(text: &[u8]) -> String {
     kept
 }
 
+/// Every request of the two is the same but for its citations ([`blank`]).
+fn same_but_for_citations(model: &HandBuilt, model_g: &HandBuilt) {
+    assert_eq!(model.requests.len(), model_g.requests.len());
+    for (i, (a, b)) in model.requests.iter().zip(&model_g.requests).enumerate() {
+        assert_eq!(a.tools, b.tools, "request {i}");
+        assert_eq!(a.messages.len(), b.messages.len(), "request {i}");
+        for (j, (x, y)) in a.messages.iter().zip(&b.messages).enumerate() {
+            match (x, y) {
+                (Message::Notice { role: r, text: t }, Message::Notice { role: q, text: u }) => {
+                    assert_eq!(r, q, "request {i} message {j}");
+                    assert_eq!(blank(t), blank(u), "request {i} message {j}");
+                }
+                (
+                    Message::ToolResult {
+                        call_id: c,
+                        text: t,
+                    },
+                    Message::ToolResult {
+                        call_id: d,
+                        text: u,
+                    },
+                ) => {
+                    assert_eq!(c, d, "request {i} message {j}");
+                    assert_eq!(blank(t), blank(u), "request {i} message {j}");
+                }
+                _ => assert_eq!(x, y, "request {i} message {j}"),
+            }
+        }
+    }
+}
+
 /// No result is clipped: a clip falls where the citations' lengths put it,
 /// which the governed entries shift.
 fn base() -> LoopPlanParts {
@@ -159,33 +190,7 @@ fn a_governed_run_sends_what_the_ungoverned_run_sends_and_records_each_verdict()
     // plan by digest; those citations differ (the chain holds the Governed
     // entries, the plan is version 22). With them blanked every request is
     // the same: no verdict, point or option is rendered.
-    assert_eq!(model.requests.len(), model_g.requests.len());
-    for (i, (a, b)) in model.requests.iter().zip(&model_g.requests).enumerate() {
-        assert_eq!(a.tools, b.tools, "request {i}");
-        assert_eq!(a.messages.len(), b.messages.len(), "request {i}");
-        for (j, (x, y)) in a.messages.iter().zip(&b.messages).enumerate() {
-            match (x, y) {
-                (Message::Notice { role: r, text: t }, Message::Notice { role: q, text: u }) => {
-                    assert_eq!(r, q, "request {i} message {j}");
-                    assert_eq!(blank(t), blank(u), "request {i} message {j}");
-                }
-                (
-                    Message::ToolResult {
-                        call_id: c,
-                        text: t,
-                    },
-                    Message::ToolResult {
-                        call_id: d,
-                        text: u,
-                    },
-                ) => {
-                    assert_eq!(c, d, "request {i} message {j}");
-                    assert_eq!(blank(t), blank(u), "request {i} message {j}");
-                }
-                _ => assert_eq!(x, y, "request {i} message {j}"),
-            }
-        }
-    }
+    same_but_for_citations(&model, &model_g);
     let texts = |r: &LoopRun| {
         resets_of(r)
             .iter()
@@ -316,4 +321,205 @@ fn a_governed_plan_is_version_22_and_round_trips_with_its_seal_option() {
     // A plan without the port keeps its bytes: the ungoverned plan's
     // version is not 22 and its bytes do not change with this packet.
     assert_ne!(plan(base()).encode()[12], 22);
+}
+
+// ------------------------------------------------------------- packet GOV-ACT
+
+/// Chooses the option nearest under a request size, as an acting governor
+/// would answer; hand-built, its receipt is a fixed digest.
+struct Under(u64, Vec<(u32, LoopPoint, u16, Vec<LoopOption>)>);
+
+impl RegulatorPort for Under {
+    fn decide(
+        &mut self,
+        point: LoopPoint,
+        turn: u32,
+        default: u16,
+        options: &[LoopOption],
+    ) -> Result<LoopVerdict, OmError> {
+        self.1.push((turn, point, default, options.to_vec()));
+        let best = options
+            .iter()
+            .find(|o| o.tokens <= self.0)
+            .expect("an option under the size");
+        Ok(LoopVerdict {
+            proposed: best.value,
+            receipt: sha256(b"the acting receipt"),
+        })
+    }
+}
+
+/// A plan that resets at 800 permille of 100,000 tokens, which 60,010 never
+/// reach; its governor may choose less.
+fn acting_base() -> LoopPlanParts {
+    let mut p = with_memory(with_reset(parts(), 800, 100, 2));
+    p.result_clip_bytes = 1 << 16;
+    p
+}
+
+fn acting(mut p: LoopPlanParts) -> LoopPlanParts {
+    p.policy.acting = true;
+    governed(p)
+}
+
+fn acting_script(resets: bool) -> Vec<ModelReply> {
+    let mut s = vec![
+        calling(vec![commit("c1", "the parser fails on tabs")]),
+        big(vec![echo("e1", "one")]),
+    ];
+    if resets {
+        s.push(calling(vec![restate("r1", GOAL, "", "")]));
+    }
+    s.push(calling(vec![recall("m1", "parser")]));
+    s.push(calling(vec![finish("f1", "done")]));
+    s
+}
+
+fn run_acting(rig: &mut Rig, plan: &LoopPlan, model: &mut HandBuilt, under: &mut Under) -> LoopRun {
+    let mut tools = EnginePort::new(&rig.engine);
+    let mut notebook = Notebook::new();
+    let ports = LoopPorts {
+        memory: Some(&mut notebook as &mut dyn MemoryPort),
+        regulator: Some(under as &mut dyn RegulatorPort),
+        ..LoopPorts::default()
+    };
+    run_loop_ports(
+        plan,
+        model,
+        &mut tools,
+        &mut Clock::ticking(5),
+        &mut rig.store,
+        ports,
+    )
+    .map_err(|e| e.error.to_string())
+    .unwrap()
+}
+
+#[test]
+fn the_governor_s_trigger_runs_and_the_worker_is_shown_nothing_of_it() {
+    // The plan's own trigger: no reset, governed or not.
+    let mut rig = Rig::new("act-kept");
+    let act = plan(acting(acting_base()));
+    let mut model = HandBuilt::replies(acting_script(false));
+    let mut keeps = Under(u64::MAX, Vec::new());
+    let ran = run_acting(&mut rig, &act, &mut model, &mut keeps);
+    assert_eq!(ran.outcome, LoopOutcome::Finished, "{:?}", ran.faults);
+    assert!(resets_of(&ran).is_empty());
+    replays(&mut rig, &act, &ran);
+
+    // A lower one: the same plan resets, once 60,010 tokens pass it.
+    let mut rig = Rig::new("act-lower");
+    let mut model = HandBuilt::replies(acting_script(true));
+    let mut lower = Under(50_000, Vec::new());
+    let ran = run_acting(&mut rig, &act, &mut model, &mut lower);
+    assert_eq!(ran.outcome, LoopOutcome::Finished, "{:?}", ran.faults);
+    let at: Vec<_> = resets_of(&ran).iter().map(|r| r.turn).collect();
+    assert_eq!(at, [3]);
+
+    // One question, at turn 1, of the plan's trigger and lower ones only;
+    // the shadow points (a reset now, the recall count) are not asked.
+    let [(1, LoopPoint::Trigger, 800, options)] = &lower.1[..] else {
+        panic!("{:?}", lower.1);
+    };
+    assert_eq!(options.len(), 16);
+    assert_eq!((options[0].value, options[0].tokens), (800, 80_000));
+    assert!(options.windows(2).all(|w| w[0].value > w[1].value));
+    // The least still holds a full report (10,000) and a full reply (256).
+    assert_eq!(options[15].value, 104);
+    let chosen = options.iter().find(|o| o.tokens <= 50_000).unwrap().value;
+    let kinds = kinds_of(&ran.log);
+    let seen: Vec<_> = kinds
+        .iter()
+        .filter_map(|k| match k {
+            EntryKind::Governed {
+                turn,
+                point,
+                default,
+                proposed,
+                ..
+            } => Some((*turn, *point, *default, *proposed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seen, [(1, LoopPoint::Trigger, 800, chosen)]);
+    replays(&mut rig, &act, &ran);
+
+    // What the worker is sent is what it would be sent had a person set that
+    // trigger: the citations of the chain and the plan aside, no request
+    // differs, so none says that a governor chose.
+    let mut by_hand = acting_base();
+    by_hand.policy.reset.as_mut().unwrap().trigger_permille = chosen;
+    let mut rig_h = Rig::new("act-by-hand");
+    let mut model_h = HandBuilt::replies(acting_script(true));
+    let ran_h = run(&mut rig_h, &plan(by_hand), &mut model_h, None).unwrap();
+    assert_eq!(ran_h.outcome, LoopOutcome::Finished);
+    same_but_for_citations(&model_h, &model);
+}
+
+#[test]
+fn a_forged_choice_or_another_point_in_an_acting_chain_is_refused() {
+    let mut rig = Rig::new("act-forged");
+    let act = plan(acting(acting_base()));
+    let mut model = HandBuilt::replies(acting_script(true));
+    let ran = run_acting(&mut rig, &act, &mut model, &mut Under(50_000, Vec::new()));
+    let kinds = kinds_of(&ran.log);
+    let at = kinds
+        .iter()
+        .position(|k| matches!(k, EntryKind::Governed { .. }))
+        .unwrap();
+    let forge = |f: &dyn Fn(&mut EntryKind)| {
+        let mut k = kinds.clone();
+        f(&mut k[at]);
+        let (bytes, head) = rechain(&ran.log, &k);
+        LoopLog::decode_verified(&bytes, head).unwrap()
+    };
+    // Above the plan's own, not an option, another default, a shadow point.
+    for (what, set) in [
+        ("proposed", (LoopPoint::Trigger, 800, 850)),
+        ("proposed", (LoopPoint::Trigger, 800, 799)),
+        ("default", (LoopPoint::Trigger, 700, 104)),
+        ("point", (LoopPoint::Reset, 1, 1)),
+    ] {
+        let log = forge(&|k| {
+            if let EntryKind::Governed {
+                point,
+                default,
+                proposed,
+                ..
+            } = k
+            {
+                (*point, *default, *proposed) = set;
+            }
+        });
+        let e = facts(&log, &act, &rig.store).unwrap_err().to_string();
+        assert!(e.contains("a governed point under a plan"), "{what}: {e}");
+    }
+    // Another option of the plan passes that check; the run it would have
+    // made is another one, so it does not replay.
+    let log = forge(&|k| {
+        if let EntryKind::Governed { proposed, .. } = k {
+            *proposed = 800;
+        }
+    });
+    assert!(match om_harness::replay_loop(&act, &log, &mut rig.store) {
+        Err(_) => true,
+        Ok(again) => again.log.head() != log.head(),
+    });
+}
+
+#[test]
+fn an_acting_plan_is_version_23_and_needs_a_trigger_to_choose() {
+    let act = plan(acting(acting_base()));
+    let bytes = act.encode();
+    assert_eq!(bytes[12], 23);
+    let back = LoopPlan::decode(&bytes).unwrap();
+    assert!(back.parts().policy.acting && back.parts().policy.governed);
+    assert_eq!(back.encode(), bytes);
+
+    let mut ungoverned = acting_base();
+    ungoverned.policy.acting = true;
+    for p in [ungoverned, acting(with_memory(parts()))] {
+        let e = LoopPlan::new(p).unwrap_err().to_string();
+        assert!(e.contains("a plan its governor acts on"), "{e}");
+    }
 }

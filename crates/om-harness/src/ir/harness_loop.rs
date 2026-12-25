@@ -413,6 +413,11 @@ pub const LOOP_PLAN_VERSION_SEALED: u16 = 21;
 /// (`sealed:(0x01 no | 0x02 yes)` after the typed byte). Only a chain of a
 /// version 22 plan holds a [`EntryKind::Governed`] entry.
 pub const LOOP_PLAN_VERSION_GOVERNED: u16 = 22;
+/// The loop plan encoding version of a plan its governor acts on
+/// ([`RunPolicy::acting`], packet GOV-ACT): version 22's layout. Its chain
+/// holds one [`EntryKind::Governed`] entry, the [`LoopPoint::Trigger`] of
+/// turn 1, whose `proposed` is the trigger that ran.
+pub const LOOP_PLAN_VERSION_ACTING: u16 = 23;
 /// The session end byte of a version 19 plan that declares a finish tool.
 const SESSION_END_FINISH: u8 = 0x01;
 /// The model end byte of a version 19 plan that does not read the run
@@ -1747,6 +1752,11 @@ pub struct RunPolicy {
     /// ([`LoopPoint`]) the regulator port gives a shadow verdict, recorded
     /// as [`EntryKind::Governed`]; the plan's default always runs.
     pub governed: bool,
+    /// Packet GOV-ACT (plan version 23): the regulator chooses the reset
+    /// trigger of the run, at most the plan's own, and the loop resets at
+    /// the chosen one. Needs `governed` and `reset`. The shadow points of
+    /// version 22 are not asked.
+    pub acting: bool,
     /// Read the run control after each model attempt and after each tool
     /// returns, and record the server's request id when the model port has
     /// one ([`InputPoint::AfterModel`], [`InputPoint::AfterTool`],
@@ -1801,6 +1811,7 @@ impl RunPolicy {
         !self.typed_calls
             && !self.sealed
             && !self.governed
+            && !self.acting
             && !self.hooks
             && self.phases.is_none()
             && self.attempts.is_none()
@@ -1933,6 +1944,7 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.acting => LOOP_PLAN_VERSION_ACTING,
             _ if p.policy.governed => LOOP_PLAN_VERSION_GOVERNED,
             _ if p.policy.sealed => LOOP_PLAN_VERSION_SEALED,
             _ if p.policy.typed_calls => LOOP_PLAN_VERSION_TYPED_CALLS,
@@ -2048,7 +2060,7 @@ impl LoopPlan {
             if version >= LOOP_PLAN_VERSION_SEALED {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.typed_calls));
             }
-            if version == LOOP_PLAN_VERSION_GOVERNED {
+            if version >= LOOP_PLAN_VERSION_GOVERNED {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.sealed));
             }
             if let Some(coord) = &p.policy.coord {
@@ -2308,7 +2320,8 @@ impl LoopPlan {
             LOOP_PLAN_VERSION_COORD
             | LOOP_PLAN_VERSION_TYPED_CALLS
             | LOOP_PLAN_VERSION_SEALED
-            | LOOP_PLAN_VERSION_GOVERNED => {
+            | LOOP_PLAN_VERSION_GOVERNED
+            | LOOP_PLAN_VERSION_ACTING => {
                 // Packet COORD-1: version 18's layout with the session end
                 // and the model end each as written, then the coordination
                 // policy. The version is the coordination policy. Packet
@@ -2399,10 +2412,11 @@ impl LoopPlan {
                         other => return Err(r.unknown_tag("plan typed calls", at, other)),
                     };
                 }
-                if version == LOOP_PLAN_VERSION_GOVERNED {
+                if version >= LOOP_PLAN_VERSION_GOVERNED {
                     // Packet GOV: version 21's layout with the seal as an
                     // option; the version is the governed flag.
                     policy.governed = true;
+                    policy.acting = version == LOOP_PLAN_VERSION_ACTING;
                     let (at, tag) = r.tag("plan sealed")?;
                     policy.sealed = match tag {
                         0x01 => false,
@@ -3306,6 +3320,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         typed_calls: false,
         sealed: false,
         governed: false,
+        acting: false,
         hooks,
         phases,
         attempts,
@@ -3359,12 +3374,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_TYPED_CALLS
         && found != LOOP_PLAN_VERSION_SEALED
         && found != LOOP_PLAN_VERSION_GOVERNED
+        && found != LOOP_PLAN_VERSION_ACTING
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED},{LOOP_PLAN_VERSION_ACTING}"
             ),
         ));
     }
@@ -4347,6 +4363,12 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
                 "report_recall_tools={report_recall}, reset={}",
                 p.policy.reset.is_some()
             ),
+        ));
+    }
+    if p.policy.acting && !(p.policy.governed && p.policy.reset.is_some()) {
+        return Err(broken(
+            "a plan its governor acts on is governed and has a reset policy (the trigger is what the governor chooses)",
+            format!("governed={}, reset={}", p.policy.governed, p.policy.reset.is_some()),
         ));
     }
     let Some(reset) = &p.policy.reset else {
@@ -7092,6 +7114,9 @@ pub enum LoopPoint {
     /// The coordinator's monitor: send the nudge (1) or wait (0). Only in
     /// the coordinator's chain (`CoordKind::Governed`), never a loop's.
     Nudge,
+    /// The reset trigger of an acting plan (packet GOV-ACT), in thousandths
+    /// of the window: asked once, at turn 1, and the answer runs.
+    Trigger,
 }
 
 impl LoopPoint {
@@ -7100,6 +7125,7 @@ impl LoopPoint {
             LoopPoint::Reset => 0x01,
             LoopPoint::Recall => 0x02,
             LoopPoint::Nudge => 0x03,
+            LoopPoint::Trigger => 0x04,
         }
     }
 }
@@ -7458,15 +7484,16 @@ pub enum EntryKind {
         request_id: Option<u64>,
         at: Option<(Digest32, u64)>,
     },
-    /// The regulator's shadow verdict at one loop decision point of a
-    /// governed plan (packet GOV, version 22). `default` is what the plan
-    /// does, and runs; `proposed` what the regulator would have chosen;
+    /// The regulator's verdict at one loop decision point of a governed plan
+    /// (packet GOV, version 22). `default` is what the plan does, and runs;
+    /// `proposed` what the regulator would have chosen. At a `Trigger` point
+    /// (packet GOV-ACT, version 23) `proposed` runs and the default does not;
     /// `receipt` the digest of the regulator's Decide receipt, which the
     /// regulator log holds. Never part of a request, a reset report or a
     /// recall: the worker does not see it.
     ///
     /// ```text
-    /// 0x12 turn:u32 (>= 1) point:(0x01 reset | 0x02 recall)
+    /// 0x12 turn:u32 (>= 1) point:(0x01 reset | 0x02 recall | 0x04 trigger)
     ///      default:u16 proposed:u16 receipt:digest (not zero)
     /// ```
     Governed {
@@ -9165,6 +9192,7 @@ impl LoopEntryBody {
                     0x01 => LoopPoint::Reset,
                     0x02 => LoopPoint::Recall,
                     0x03 => LoopPoint::Nudge,
+                    0x04 => LoopPoint::Trigger,
                     other => return Err(r.unknown_tag("governed point", at, other)),
                 };
                 let default = r.u16("governed default")?;
@@ -10201,7 +10229,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 23;
+        bytes[12] = 24;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -12006,6 +12034,7 @@ mod tests {
             typed_calls: false,
             sealed: false,
             governed: false,
+            acting: false,
             hooks: true,
             phases: Some(PhasePolicy {
                 build_tools: vec![b"plain".to_vec(), b"run".to_vec()],
@@ -14752,11 +14781,11 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        // (Packet GOV made 22 a known version, so the unknown one is 23.)
+        // (Packet GOV-ACT made 23 a known version, so the unknown one is 24.)
         let mut unknown = bytes.clone();
-        unknown[12] = 23;
+        unknown[12] = 24;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
-        assert!(e.contains("version=23") && e.contains(",16,17"), "{e}");
+        assert!(e.contains("version=24") && e.contains(",16,17"), "{e}");
     }
 
     /// A plan with no finish tool and a live policy: version 17, or version
@@ -14927,12 +14956,12 @@ mod tests {
         }
         // A version this build does not know is refused naming 18 among
         // the ones it does.
-        // (Packet GOV made 22 a known version, so the unknown one is 23.)
+        // (Packet GOV-ACT made 23 a known version, so the unknown one is 24.)
         let mut unknown = bytes.clone();
-        unknown[12] = 23;
+        unknown[12] = 24;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
         assert!(
-            e.contains("version=23") && e.contains(",16,17,18,19,20,21,22"),
+            e.contains("version=24") && e.contains(",16,17,18,19,20,21,22"),
             "{e}"
         );
     }

@@ -278,6 +278,7 @@
 use super::code;
 use super::graph::{self, GraphSection};
 use super::log::{LoopLog, LoopReceipt};
+use super::ports::trigger_options;
 use super::run::approach_digest;
 use super::shown;
 use super::workspace;
@@ -2859,8 +2860,18 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             } => {
                 // Packet GOV: only a version 22 plan mints one; a reset point
                 // only under a reset policy, a recall point only under a
-                // memory; values within the point's range.
+                // memory; values within the point's range. Packet GOV-ACT:
+                // a version 23 plan mints one trigger, at turn 1, from the
+                // plan's own options, and no other point.
                 let fits = match point {
+                    LoopPoint::Trigger => {
+                        let options = trigger_options(plan, window);
+                        parts.policy.acting
+                            && *turn == 1
+                            && options.first().is_some_and(|o| o.value == *default)
+                            && options.iter().any(|o| o.value == *proposed)
+                    }
+                    _ if parts.policy.acting => false,
                     LoopPoint::Reset => policy.reset.is_some() && *default <= 1 && *proposed <= 1,
                     LoopPoint::Recall => policy.memory.is_some(),
                     LoopPoint::Nudge => false,

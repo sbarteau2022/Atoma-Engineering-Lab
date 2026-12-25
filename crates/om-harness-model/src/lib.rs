@@ -66,6 +66,7 @@ pub mod http;
 pub mod kit;
 pub mod kit_trial;
 pub mod memory;
+pub mod past_runs;
 pub mod port;
 pub mod record_lines;
 pub mod regulate;

@@ -1,0 +1,28 @@
+runs=69 turns=2525
+same as om-loop: budget=100 price=1000 (766, 2, 1026)
+  learned from n runs: 1:0.799 2:0.779 4:0.772 8:0.770 16:0.769 34:0.768
+  20 splits, 34 past runs: trigger 0.769, turn by turn 0.818, rent or buy 0.762, best in hindsight 0.760
+same as om-loop: budget=100 price=250 (870, 11, 1090)
+  learned from n runs: 1:0.914 2:0.894 4:0.883 8:0.877 16:0.873 34:0.873
+  20 splits, 34 past runs: trigger 0.873, turn by turn 0.942, rent or buy 0.882, best in hindsight 0.859
+same as om-loop: budget=100 price=100 (970, 12, 1174)
+  learned from n runs: 1:0.993 2:0.987 4:0.982 8:0.977 16:0.974 34:0.974
+  20 splits, 34 past runs: trigger 0.973, turn by turn 0.982, rent or buy 0.977, best in hindsight 0.935
+same as om-loop: budget=50 price=1000 (511, 0, 946)
+  learned from n runs: 1:0.518 2:0.515 4:0.514 8:0.514 16:0.514 34:0.514
+  20 splits, 34 past runs: trigger 0.515, turn by turn 0.548, rent or buy 0.511, best in hindsight 0.514
+same as om-loop: budget=50 price=250 (664, 2, 1057)
+  learned from n runs: 1:0.696 2:0.681 4:0.676 8:0.671 16:0.667 34:0.665
+  20 splits, 34 past runs: trigger 0.665, turn by turn 0.749, rent or buy 0.658, best in hindsight 0.647
+same as om-loop: budget=50 price=100 (795, 3, 1266)
+  learned from n runs: 1:0.828 2:0.808 4:0.801 8:0.796 16:0.795 34:0.792
+  20 splits, 34 past runs: trigger 0.791, turn by turn 0.879, rent or buy 0.805, best in hindsight 0.768
+same as om-loop: budget=16 price=1000 (287, 0, 709)
+  learned from n runs: 1:0.291 2:0.291 4:0.291 8:0.290 16:0.290 34:0.289
+  20 splits, 34 past runs: trigger 0.290, turn by turn 0.282, rent or buy 0.274, best in hindsight 0.287
+same as om-loop: budget=16 price=250 (414, 0, 939)
+  learned from n runs: 1:0.430 2:0.424 4:0.418 8:0.417 16:0.417 34:0.417
+  20 splits, 34 past runs: trigger 0.417, turn by turn 0.439, rent or buy 0.414, best in hindsight 0.410
+same as om-loop: budget=16 price=100 (602, 5, 1349)
+  learned from n runs: 1:0.617 2:0.602 4:0.597 8:0.596 16:0.597 34:0.599
+  20 splits, 34 past runs: trigger 0.599, turn by turn 0.608, rent or buy 0.581, best in hindsight 0.558
