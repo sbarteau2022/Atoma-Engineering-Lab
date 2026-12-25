@@ -7,8 +7,8 @@
 //! `atom ID run HEX receipt HEX payload SHA LEN` per atom in id order, and
 //! each atom's text in `ID.txt`. [`read_export`] reads it and checks every
 //! file against its line; [`build`] reads each atom's text through the
-//! served tokenizer into one stream and builds a store that names each
-//! stream by its atom ([`om_torus::recall_store::Store::build_named`]), so a
+//! served tokenizer into a stream of its own and builds a store that names
+//! each stream by its atom ([`om_torus::recall_store::Store::build_named`]), so a
 //! recalled draft's receipt names the atom it came from.
 
 use crate::TextEdge;

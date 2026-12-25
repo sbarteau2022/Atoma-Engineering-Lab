@@ -12,9 +12,10 @@
 //! `<site>: <what is wrong> (<key>=<value>, ...)`.
 //!
 //! A refusal of an ordinary input changes no state: every check that can
-//! refuse runs before the first change (finding F4). The two kinds that mean a
-//! bug rather than a bad input, [`RefusalKind::Invariant`] and
-//! [`RefusalKind::PolicyAnswer`], latch the core as faulted; the core then
+//! refuse runs before the first change (finding F4); only the `rejected`
+//! counter moves. The three kinds that mean a bug rather than a bad input,
+//! [`RefusalKind::Invariant`], [`RefusalKind::PolicyAnswer`] and
+//! [`RefusalKind::DraftAnswer`], latch the core as faulted; the core then
 //! refuses every later input with [`RefusalKind::Faulted`] and the cause stays
 //! readable.
 
