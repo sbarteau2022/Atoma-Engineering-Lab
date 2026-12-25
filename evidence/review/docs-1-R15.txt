@@ -1,0 +1,133 @@
+R15 REVIEW: DOCS-1, the documentation refresh (README map and edges 1 and 3, ONE_MIND §3.1 to §3.7, §5.1, §8.6, §8.8, doc comments, bindings)
+Subject: packet DOCS-1 on branch claude/project-thread-4jqnzs
+Change range: e1056557..2b723de097a0cfc745eff6a9e7f2cdf757a884fb5d1abb09238d0f1cc3d66e7a (32 commits; base main 84c8987e)
+Date: 2026-12-25
+Reviewer: independent; wrote none of the reviewed text or code. Method: reading the code against each claim (grep, sed, git diff); no build.
+Provenance: written by the reviewer in this repository, 2026-12-25. Consumer: the owner's certification of DOCS-1 (README block map, ONE_MIND §3.3 and §8.8 point here).
+
+FINDINGS
+
+1. MEDIUM. ONE_MIND.md:9288, §8.8 row "Run seal (SEAL)".
+   Claimed: Where `om-seal` (`om-seal seal`, `verify`, `steps`); Uses now "a hash binding, no signature"; Next push "Signature algorithms".
+   Code: crates/om-seal/src/bin/om-seal.rs has the subcommands `keygen` (line 175), `sign` (208) and `verify --require` (76); crates/om-seal/src/auth.rs
+   is the seal's signature list (alg 1 ECDSA P-256 with SHA-256, alg 2 Ed25519, aws-lc-rs). The row is stale, and contradicts the same change's
+   README edge 1 ("`om-seal sign` signs a seal and `verify --require` holds it to named keys") and §3.3's om-seal line ("builds, signs and verifies").
+
+2. MEDIUM. ONE_MIND.md:1450 (§3.4.4, input table row "The model"), new text: "`H-DISCOVER-01` now answers only a directory with no weight file".
+   Code: the hole is also raised for an unstated position scheme (crates/om-intel/src/kernels.rs:1473, `NeedsRefusal::PositionNotStated`), for a
+   missing stated weight format (kernels.rs:50 and :815 docs, :678, :850, :1491), for a serving plan with no weight bytes (crates/om-intel/src/resolve.rs:487),
+   in the registry (registry.rs:154) and in om-core's refusal encoding (crates/om-core/src/ir.rs:660). "only" is false; it also contradicts ONE_MIND.md:1490
+   (AI-K1: an unstated query-head count, attention scale or position scheme is refused naming H-DISCOVER-01) and the doc comments this same change wrote in
+   resolve.rs ("`None` in a serving plan answers `H-DISCOVER-01`") and kernels.rs:50.
+
+3. MEDIUM. ONE_MIND.md §8.8 (9171 to 9295), comprehensiveness: the om-reuse tools have no row.
+   Claimed: "Every row was read again against the code" and the inventory is "of every implementation" (README:8). The only om-reuse row is HELIX-0
+   (ONE_MIND.md:9237).
+   Code: crates/om-reuse/src/main.rs:1-27 lists `corpus` (corpus converter), `mem1` (`sim`, the PR-MEM-1 K/V reuse simulator), `mem2`, `mem2x`, `mem2c`,
+   `mem2d`, `ktrace`, `ktrace2`, `sig2`; modules corpus.rs, sim.rs, mem2*.rs, s0.rs, sig2.rs, stats.rs. They produced ledger rows R-043, R-044, R-046, R-050
+   and R-051, none of which §8.8 cites. R-045 (PR-MEM-2B, `om-reuse mem2x`) is cited only on the om-bench row (ONE_MIND.md:9280).
+
+4. MEDIUM. ONE_MIND.md:491-553, §3.3, heading changed by this change to "Repository layout (as of 2026-12-25)".
+   Claimed (553-558 context): the block is the layout as of 2026-12-25 and "The root holds only the files listed above".
+   Tree: `git ls-files` top level has scripts/, FRONTIER.md, LICENSE, Cargo.lock and .gitignore, none listed; the block lists schema/ (line 546,
+   "FlatBuffers schemas") and prereg/ (552), neither of which exists, without a (planned) marker; README.md is described as "three paragraphs and a link
+   here" (498) while it holds a map and two tables. Only the crates/ part was rewritten; the rest of the dated block was carried over unchecked.
+
+5. LOW. ONE_MIND.md:9255, §8.8 row "Telemetry projection and decision log (OBS-1)".
+   Claimed: "`project_folder` is read by `om-report`, `om-reuse` and `om-hosted`'s export".
+   Code: om-hosted's export reads the store through `om_telemetry::Database::open` and `contents` (crates/om-hosted/src/export.rs:131-132), not
+   `project_folder`; `om-loop step` does read `project_folder` (crates/om-harness-model/src/step_command.rs:338) and is not named.
+
+6. LOW. crates/om-mind/src/lib.rs:32 and crates/om-mind/src/command.rs:22 (comments added in this change): "`om-loop run --enrol-mind`".
+   Code: om-loop has no `run` subcommand; `--enrol-mind DIR` is a flag of a plain run (crates/om-harness-model/src/main.rs:1515). §8.8 itself writes
+   it correctly (`om-loop --enrol-mind DIR`). (crates/om-harness-model/src/enrol.rs:746 has the same wording and is not in this change.)
+
+7. LOW. ONE_MIND.md:483, §3.2 bullet on om-reuse (edited in this change): "It reads each recorded body once, through the same `om-server` chat reader
+   the edge uses".
+   Code: only the request's chat history goes through `om_server::text::chat_history` (crates/om-reuse/src/corpus.rs:226); reply bodies and tool-call
+   arguments are parsed with serde_json (corpus.rs:130-192), a normal dependency (crates/om-reuse/Cargo.toml:24).
+
+8. LOW. ONE_MIND.md:520, §3.3 om-server line: "offline subcommands (verify-run, intel, tap, d2, recall-store, auth and relay checks)".
+   Code: crates/om-server/src/main.rs:1105-1180 also dispatches `ids`, `readout` and `decisions`, which the list leaves out.
+
+9. LOW. ONE_MIND.md:517, §3.3 om-pmath line: "pinned float32 math (add, multiply, fma only)" (carried over).
+   Code: crates/om-pmath/src/lib.rs exports exp, recip, div, rsqrt, log, log1p, sigmoid, silu, softplus, scale2, ftz (lines 45-411), each built from
+   add, subtract, multiply and fma. The parenthesis reads as the crate's whole repertoire.
+
+10. LOW. README.md:4, intro: "a sans-IO Rust scheduler and driver".
+    Code: the scheduler is sans-IO (crates/om-sched/src/types.rs:253); the driver is not: om-drive writes five logs, the journal and times.log and runs
+    writer threads (49 std::fs / std::thread uses in crates/om-drive/src/*.rs). Reword so "sans-IO" binds to the scheduler only.
+
+11. LOW. §8.8 coverage of modules on the served draft path: `om_intel::speculation::speculation_options` and `om_regulator::operator::pooled_key` are
+    called by crates/om-drive/src/pipeline.rs:40,44 and policy.rs:180 but no row names them (the B1-LANE row names lane.rs and proposal.rs only).
+    `om_core::metric` (bytes read per output token) has no consumer outside om-core and no row.
+
+No high finding.
+
+WHAT WAS CHECKED, AND HOW
+
+Item 1, README block map. 41 directories under crates/ (`ls crates/`); the crate table has 41 rows, each crate once: base 5, engine 14, harness 17,
+tools 5, equal to scripts/checks/crate_domains.toml part by part. Lines checked against code: om-edge (limits.rs STATED), om-gate, om-ir, om-private,
+om-times, om-server (h2c in http.rs:545, TLS 1.3 in tls.rs), om-sched (three policies, lib.rs:38, 99), om-fixed users (Cargo.toml dependents:
+om-regulator, om-server, om-torus), om-jail, om-memory (qdrant-edge =0.9.0), om-mind (surrealdb =4.1.2), om-bench, om-seal, the MLX line
+(OM_MLX_DEVICE in crates/om-engine-sys/build.rs:77-95). No stale line found in the table; see finding 10 for the intro.
+
+Item 2, ONE_MIND §3.3 crate list. 41 crate lines, each crate on disk once, parts equal crate_domains.toml. Checked against Cargo dependents and code:
+om-times (writers om-drive, om-harness-model; readers om-seal, om-report), om-memory (readers om-harness-model, om-hosted), om-dag (om-sched, om-reuse),
+om-prereg (om-freeze, om-harness-model), om-edge (om-server, om-ares), om-frontier (four stages, types.rs:18; om-loop reads only entry_reason,
+main.rs:650), om-regulator (eight event kinds, ir/regulator.rs:386-398), om-sched policy names, om-fixed CORDIC functions (cordic.rs), om-pmath and
+om-server (findings 8, 9), apps/ares TypeScript 7.1 (gate.yml:286-297). Non-crate lines: finding 4.
+`python3 -I -B scripts/docs/check_readme.py` before this file was written: "edge table OK" and two lines, both naming this file as missing
+(link target, review file). Nothing else.
+
+Item 3, §8.8. 110 table lines in three subsections. R-ids cited: R-001, 003, 004, 007, 008, 012, 013, 016, 017, 018, 019, 021, 024, 027, 028, 029,
+030, 031, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 045, 047, 048, 049, 052, 053, 054 (35 ids); every one has a row in §9 (R-001 to R-055).
+Comprehensiveness: every module file of 31 crates was searched by name in §8.8 (script over `ls crates/<c>/src`); unnamed: om-harness-model
+context_command, record_lines; om-intel speculation; om-core metric; om-code contract_command; om-engine-sys sha256_lanes; om-discover numerics,
+safetensors, vocabulary; om-transduce bpe, ingress; om-ir q32, surprise; om-reuse mem2, mem2c, mem2d, mem2x, s0, sig2, stats. Most sit under a
+whole-crate row; findings 3 and 11 are the gaps. Rows sampled against the code (Where, Wired, Uses): 42, among them HTTP edge routes (http.rs:409-453),
+transport limits (limits.rs:195-213: 256 connections, 256 streams, 64 MiB, 30 s), times (--tap, --whole-replies), run seal server half (x-om-record,
+x-om-ticket, record-id.bin), auth gate (RefusalRate::STATED), TLS (--tls-cert, --tls-key, SIGHUP, X25519MLKEM768), origin and private records (every
+om-private function named exists), jail (identity scheme, --offline-shell, --shell-*), attach (PROVEN, attach_checkpoint, MlxFacts, plan_sourced,
+default cap), scheduler core (never_ahead), reuse/lane/width versions (3, 2, 3, SELECTION_VERSION 4, INPUT_VERSION 3), off-step writer (DIGESTERS 4),
+MLX forward pass (CPU and CUDA refused, mlx.rs:2339-2507), S-7c (kQmvRowsMax 8, kQmvRowsBlock 4), RU refusals (rows check, cols % 512),
+receipts (om-core-state-content-v2, --checkpoint-every, --unclosed), discovery families (Gemma 4, Nemotron-H, Glimmer, Qwen3.5 MoE), draft lane
+(--draft lookup/recall, --draft-len, --efe-beta, reference only), restore points (attach_restore_points, spawn_with_restore, do_io), request lane
+(workflow id from the plan digest, wire.rs:522), agent loop defaults (30 turns, 200 calls, 600 s, 30 s shell; plan versions to 24), governor port
+(v22/v23/v24 selection, harness_loop.rs:1973-1975), telemetry (schema 10, rusqlite), OTLP (33 EXPORTED entries), library, PLE (OM_PLE_SUBAGENTS),
+frontier, short-term memory and mind (features edge, mind, mind-ws; 256 buckets), hidden-state tap (G-ENT 2.75 bits, --unjudged-backend), slices
+(--max-lines), code port (262,144), dispatch (template v2, record v2), coordinator (dispatch coord v1), run seal (finding 1), calculator (MAX_BITS
+8192), om-json users (exactly the seven Cargo dependents), gate checkers (gate.yml:307-336: verify, seven checks, facts). History words searched in
+the cells (dates, was, since, until, moved, PR n): none but the stated rule date in the closing paragraph.
+
+Item 4, other ONE_MIND edits (word diff of 30 hunks). Checked: §3.1 EDGE-5 starts runs (crates/om-ares/src/start.rs); §3.2 om-store and om-predict
+removed (no such crates), Streamable HTTP in om-harness-mcp, serde_json dev-only in om-harness-mcp, om-harness-model, om-json, om-ple; §3.4.1 depth-2
+text; §3.4.2 status and cancellation (backend.rs:43-45), EdgeLimits path; §3.4.2.1 EdgeError (view.rs:1257) and edge.log acts (acts.rs:1-34: five
+kinds, only `started` holds the request digest, no route); §3.4.4 (finding 2); §3.4.6 compiled transducer (program.rs:41-93: merges in compressed rows
+by first id, ascending second id); §3.6 holding governor (holding.rs:120 SERVED_THRESHOLD = None, ThresholdNotMeasured); §5.1 G-INTAKE, G-BND-1,
+G-PROV (prov.rs:4-8, SCAN_ROOTS crates, native, scripts); §8.4 AGG-1 built (aggregate.rs), DEC-1 in om-report; §8.6 H-KERNEL-01. Findings 2, 4, 7.
+
+Item 5, README edges 1 and 3 and intro/diagram/build lines. Edge 1: om-seal sign, verify --require, times head bound (crates/om-seal/src/lib.rs:30-32,
+148). Edge 3: --governor-acts chooses the reset trigger (regulate.rs ActingRegulator, past_runs.rs); both receipt tests exist
+(seal_e2e.rs:93, coord_runs.rs:841, past_runs.rs:358). evidence/system/edges.toml carries the same two rows (changed in this range, not in the brief's
+list; it matches the README table, which check_readme.py confirms). Diagram "Metal, CPU or CUDA" and the build line: build.rs:77-95. Intro: finding 10.
+
+Item 6, code comments. 262 .rs files changed. `git diff -U0 e1056557..HEAD -- '*.rs'`: 3,509 added or removed lines; every one starts with `//` or is
+blank, except four: the two type aliases ChangedPaths and AppliedMerge moved in crates/om-harness/src/agent/slice.rs (from between merge_code's doc
+comment and its `pub fn` to above that comment; private aliases, same text, so the doc now attaches to merge_code and nothing else changes), and one
+code line in crates/om-pmath/src/lib.rs (rsqrt_n) whose only change is its trailing comment "-m/6" to "-m/3" (0xbeaa_aaab is -1/3; the new
+"within 21 percent" holds: the line is exact at m = 1, 2.6% at m = 4/3, and 0.5 x sqrt(2.5) = 0.79 at the 0.5 floor). Comment hunks checked against
+the code: 36 across 18 crates (om-seal 3, om-gate 2, om-fixed 3, om-dag 2, om-times 2, om-pmath 2, om-drive 5, om-core 3 (23 deterministic and 4
+measured step fields counted in ir.rs), om-intel 2, om-mind 1, om-hosted 1, om-bench 1, om-ple 2, om-ares 2, om-calc 1, om-harness 2, om-edge 1,
+om-transduce 1). One wrong: finding 6. The om-intel hunks are right and expose finding 2.
+
+Item 7, bindings. bindings/WorkPlan.ts and bindings/ares/view.ts change only inside /** */ blocks; each new text equals the Rust doc comment of the same
+field (crates/om-harness/src/ir/work_plan.rs:80-82; crates/om-ares/src/view.rs:433, 438, 440, 609, 642). The StartRun.seat statement holds
+(crates/om-ares/src/serve.rs:1424 refuses a seat that differs from the plan's).
+
+Item 8, private details. 2,506 added lines searched for home or user paths, e-mail addresses, personal names: none. `sbarteau2022` appears once,
+a re-wrapped line of crates/om-intel/src/rule.rs that held it before (a source repository name). Kaggle appears only as a machine name (T4); no
+competition task or dataset text was added.
+
+VERDICT: four medium findings are open (1 to 4).
+REJECTED at 2b723de097a0cfc745eff6a9e7f2cdf757a884fb5d1abb09238d0f1cc3d66e7a
