@@ -13,7 +13,7 @@
 //! and one of the recurrent state's bytes after the step.
 
 use crate::{hex, stop, Runner};
-use om_discover::{discover, discover_weights};
+use om_discover::discover;
 use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, TestArm};
 use std::path::Path;
 
@@ -41,7 +41,7 @@ pub fn main(args: &[String]) -> ! {
         other => stop(&format!("unknown attention read (got={other})")),
     };
     let ck = or_stop(discover(dir));
-    let weights = or_stop(discover_weights(dir));
+    let weights = or_stop(ck.weights());
     let digest = or_stop(ck.weights_digest());
     if hex(&digest) != args[1] {
         stop(&format!(

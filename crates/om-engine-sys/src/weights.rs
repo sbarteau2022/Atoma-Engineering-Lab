@@ -21,7 +21,42 @@ use crate::raw::{c_text, path_bytes};
 use om_engine_ir::model::{FfnKind, LayerKind, ModelDescription, Supplied};
 use om_ir::OmError;
 use std::ffi::{c_char, CString};
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// A checkpoint file as it stood when discovery opened it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileSeen {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// Change time in seconds and nanoseconds, inode, device. A program can
+    /// set a file's modification time, not its change time, which a write or, on
+    /// the usual Linux file systems, a rename moves on. A write through a shared
+    /// mapping moves it only when the kernel writes the page back, so a process
+    /// that already holds the file open for writing can go unseen.
+    stamp: (i64, i64, u64, u64),
+}
+
+impl FileSeen {
+    pub fn of(path: &Path, m: &std::fs::Metadata) -> FileSeen {
+        FileSeen {
+            path: path.to_path_buf(),
+            bytes: m.len(),
+            stamp: (m.ctime(), m.ctime_nsec(), m.ino(), m.dev()),
+        }
+    }
+
+    /// Refuses when the path no longer leads to the file that was read.
+    pub fn check_unchanged(&self) -> Result<(), OmError> {
+        let now = std::fs::metadata(&self.path).map(|m| FileSeen::of(&self.path, &m));
+        if now.as_ref().is_ok_and(|now| now == self) {
+            return Ok(());
+        }
+        Err(OmError::Refused(format!(
+            "engine.files: a file of the checkpoint changed after it was read (read={self:?}, found={now:?})"
+        )))
+    }
+}
 
 /// How tensors are named inside the shards (`RT_TENSORS_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

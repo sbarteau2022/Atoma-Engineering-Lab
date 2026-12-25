@@ -1,0 +1,63 @@
+unedited: R-030
+/text_config/attention_bias = true: R-030, same description
+/text_config/attention_dropout = 0.0: R-030, same description
+/text_config/attn_output_gate = false: R-030, OTHER DESCRIPTION
+/text_config/eos_token_id = 496088: R-030, same description
+/text_config/eos_token_id = 124022: R-030, same description
+/text_config/eos_token_id = 248045: R-030, same description
+/text_config/full_attention_interval = 8: R-030, same description
+/text_config/full_attention_interval = 2: R-030, same description
+/text_config/full_attention_interval = 5: R-030, same description
+/text_config/head_dim = 512: refused: discover.rope_parameters.mrope_section: the sections must sum to half the rotated dimensions (sum=32, rope_dim
+/text_config/head_dim = 128: refused: discover.rope_parameters.mrope_section: the sections must sum to half the rotated dimensions (sum=32, rope_dim
+/text_config/head_dim = 257: R-030, OTHER DESCRIPTION
+/text_config/hidden_size = 2048: R-030, OTHER DESCRIPTION
+/text_config/hidden_size = 512: R-030, OTHER DESCRIPTION
+/text_config/hidden_size = 1025: R-030, OTHER DESCRIPTION
+/text_config/initializer_range = 0.04: R-030, same description
+/text_config/intermediate_size = 7168: R-030, same description
+/text_config/intermediate_size = 1792: R-030, same description
+/text_config/intermediate_size = 3585: R-030, same description
+/text_config/layer_types = ["linear_attention","linear_attention","full_attention","lin: R-030, OTHER DESCRIPTION
+/text_config/linear_conv_kernel_dim = 8: refused: discover.tensor_shapes: a conv1d tensor is neither [channels, kernel, 1] nor [channels, 1, kernel] for the sta
+/text_config/linear_conv_kernel_dim = 2: refused: discover.tensor_shapes: a conv1d tensor is neither [channels, kernel, 1] nor [channels, 1, kernel] for the sta
+/text_config/linear_conv_kernel_dim = 5: refused: discover.tensor_shapes: a conv1d tensor is neither [channels, kernel, 1] nor [channels, 1, kernel] for the sta
+/text_config/linear_key_head_dim = 256: R-030, OTHER DESCRIPTION
+/text_config/linear_key_head_dim = 64: R-030, OTHER DESCRIPTION
+/text_config/linear_key_head_dim = 129: R-030, OTHER DESCRIPTION
+/text_config/linear_num_key_heads = 32: R-030, OTHER DESCRIPTION
+/text_config/linear_num_key_heads = 8: R-030, OTHER DESCRIPTION
+/text_config/linear_num_key_heads = 17: R-030, OTHER DESCRIPTION
+/text_config/linear_num_value_heads = 32: R-030, OTHER DESCRIPTION
+/text_config/linear_num_value_heads = 8: R-030, OTHER DESCRIPTION
+/text_config/linear_num_value_heads = 17: R-030, OTHER DESCRIPTION
+/text_config/linear_value_head_dim = 256: R-030, OTHER DESCRIPTION
+/text_config/linear_value_head_dim = 64: R-030, OTHER DESCRIPTION
+/text_config/linear_value_head_dim = 129: R-030, OTHER DESCRIPTION
+/text_config/max_position_embeddings = 524288: R-030, same description
+/text_config/max_position_embeddings = 131072: R-030, same description
+/text_config/max_position_embeddings = 262145: R-030, same description
+/text_config/mtp_num_hidden_layers = 2: R-030, same description
+/text_config/mtp_num_hidden_layers = 0: R-030, same description
+/text_config/mtp_num_hidden_layers = 2: R-030, same description
+/text_config/mtp_use_dedicated_embeddings = true: R-030, same description
+/text_config/num_attention_heads = 16: R-030, OTHER DESCRIPTION
+/text_config/num_attention_heads = 4: R-030, OTHER DESCRIPTION
+/text_config/num_attention_heads = 9: refused: discover.num_attention_heads: must be a positive multiple of num_key_value_heads (num_attention_heads=9, num_k
+/text_config/num_hidden_layers = 48: refused: discover.layer_types: describes a different number of layers than num_hidden_layers (entries=24, num_hidden_la
+/text_config/num_hidden_layers = 12: refused: discover.layer_types: describes a different number of layers than num_hidden_layers (entries=24, num_hidden_la
+/text_config/num_hidden_layers = 25: refused: discover.layer_types: describes a different number of layers than num_hidden_layers (entries=24, num_hidden_la
+/text_config/num_key_value_heads = 4: R-030, OTHER DESCRIPTION
+/text_config/num_key_value_heads = 1: R-030, OTHER DESCRIPTION
+/text_config/num_key_value_heads = 3: refused: discover.num_attention_heads: must be a positive multiple of num_key_value_heads (num_attention_heads=8, num_k
+/text_config/rms_norm_eps = 2e-6: R-030, OTHER DESCRIPTION
+/text_config/tie_word_embeddings = false: refused: discover.tie_word_embeddings: the configuration states a separate output head and the weight files hold none (
+/text_config/use_cache = false: R-030, same description
+/text_config/vocab_size = 496640: R-030, OTHER DESCRIPTION
+/text_config/vocab_size = 124160: R-030, OTHER DESCRIPTION
+/text_config/vocab_size = 248321: R-030, OTHER DESCRIPTION
+/text_config/rope_parameters/mrope_interleaved = false: R-030, same description
+/text_config/rope_parameters/rope_theta = 20000000: R-030, OTHER DESCRIPTION
+/text_config/rope_parameters/rope_theta = 5000000: R-030, OTHER DESCRIPTION
+/text_config/rope_parameters/rope_theta = 10000001: R-030, OTHER DESCRIPTION
+/text_config/rope_parameters/partial_rotary_factor = 0.5: refused: discover.rope_parameters.mrope_section: the sections must sum to half the rotated dimensions (sum=32, rope_dim

@@ -26,12 +26,14 @@
 //! of any length, and a reader that sized its work from the shape would read
 //! past the range.
 
-use crate::cfg::{as_array, as_object, as_str, refuse, show};
+use crate::cfg::refuse;
+use crate::checkpoint::open_file;
+use om_engine_sys::weights::FileSeen;
 use om_ir::OmError;
-use serde::de::{Deserializer, MapAccess, Visitor};
-use serde_json::Value;
-use std::collections::BTreeSet;
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use std::borrow::Cow;
 use std::fmt;
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -112,52 +114,179 @@ pub struct Header {
     pub tensors: Vec<Tensor>,
 }
 
-/// The top-level entries of a header, in file order, with repeats kept so
-/// that they can be refused. A plain JSON map would keep the last silently.
-struct Entries(Vec<(String, Value)>);
+/// A tensor's entry as the header writes it.
+struct Entry {
+    dtype: String,
+    shape: Vec<u64>,
+    range: (u64, u64),
+}
 
-impl<'de> serde::Deserialize<'de> for Entries {
+/// The entries of a header in file order, repeats included.
+struct Entries(Vec<(String, Entry)>);
+
+/// Most dimensions of a shape. NumPy, the widest of the libraries that write
+/// the format, holds 64. A header can state millions in a few megabytes.
+const MAX_RANK: usize = 64;
+
+/// A string that stays in the header's own bytes where it can.
+struct Text<'de>(Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for Text<'de> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct Collect;
-        impl<'de> Visitor<'de> for Collect {
+        struct Read;
+        impl<'de> Visitor<'de> for Read {
+            type Value = Text<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a string")
+            }
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Text<'de>, E> {
+                Ok(Text(Cow::Borrowed(v)))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Text<'de>, E> {
+                Ok(Text(Cow::Owned(v.to_string())))
+            }
+        }
+        d.deserialize_str(Read)
+    }
+}
+
+struct Dims(Vec<u64>);
+
+impl<'de> Deserialize<'de> for Dims {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Read;
+        impl<'de> Visitor<'de> for Read {
+            type Value = Dims;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                write!(f, "an array of at most {MAX_RANK} dimensions")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Dims, A::Error> {
+                let mut out = Vec::new();
+                while let Some(dim) = seq.next_element()? {
+                    if out.len() == MAX_RANK {
+                        return Err(A::Error::invalid_length(MAX_RANK + 1, &self));
+                    }
+                    out.push(dim);
+                }
+                Ok(Dims(out))
+            }
+        }
+        d.deserialize_seq(Read)
+    }
+}
+
+/// The value of the key just read; a refusal of it names the key.
+fn value<'de, T: Deserialize<'de>, A: MapAccess<'de>>(
+    map: &mut A,
+    key: impl fmt::Display,
+) -> Result<T, A::Error> {
+    map.next_value()
+        .map_err(|e| A::Error::custom(format!("{key}: {e}")))
+}
+
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Read;
+        impl<'de> Visitor<'de> for Read {
+            type Value = Entry;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an object of dtype, shape and data_offsets")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Entry, A::Error> {
+                let (mut dtype, mut shape, mut range) = (None, None, None);
+                while let Some(Text(key)) = map.next_key()? {
+                    let again = match &*key {
+                        "dtype" => dtype.replace(value(&mut map, "dtype")?).is_some(),
+                        "shape" => shape
+                            .replace(value::<Dims, _>(&mut map, "shape")?.0)
+                            .is_some(),
+                        "data_offsets" => range.replace(value(&mut map, "data_offsets")?).is_some(),
+                        _ => {
+                            let known = &["dtype", "shape", "data_offsets"];
+                            return Err(A::Error::unknown_field(&key, known));
+                        }
+                    };
+                    if again {
+                        return Err(A::Error::custom(format!("the key {key:?} occurs twice")));
+                    }
+                }
+                Ok(Entry {
+                    dtype: dtype.ok_or_else(|| A::Error::missing_field("dtype"))?,
+                    shape: shape.ok_or_else(|| A::Error::missing_field("shape"))?,
+                    range: range.ok_or_else(|| A::Error::missing_field("data_offsets"))?,
+                })
+            }
+        }
+        d.deserialize_map(Read)
+    }
+}
+
+/// `__metadata__`: strings by name. Nothing reads them; a repeat is refused.
+struct Metadata;
+
+impl<'de> Deserialize<'de> for Metadata {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Read;
+        impl<'de> Visitor<'de> for Read {
+            type Value = Metadata;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an object of strings")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Metadata, A::Error> {
+                let mut keys = Vec::new();
+                while let Some((Text(key), Text(_))) = map.next_entry()? {
+                    keys.push(key);
+                }
+                keys.sort_unstable();
+                match keys.windows(2).find(|w| w[0] == w[1]) {
+                    Some(w) => Err(A::Error::custom(format!("the key {:?} occurs twice", w[0]))),
+                    None => Ok(Metadata),
+                }
+            }
+        }
+        d.deserialize_map(Read)
+    }
+}
+
+impl<'de> Deserialize<'de> for Entries {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Read;
+        impl<'de> Visitor<'de> for Read {
             type Value = Entries;
             fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
                 f.write_str("a JSON object")
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Entries, A::Error> {
-                let mut out = Vec::new();
-                while let Some(entry) = map.next_entry::<String, Value>()? {
-                    out.push(entry);
+                let (mut out, mut metadata) = (Vec::new(), None);
+                while let Some(name) = map.next_key::<String>()? {
+                    if name != "__metadata__" {
+                        let entry = value(&mut map, format_args!("{name:?}"))?;
+                        out.push((name, entry));
+                    } else if metadata
+                        .replace(value::<Metadata, _>(&mut map, &name)?)
+                        .is_some()
+                    {
+                        return Err(A::Error::custom(format!("the key {name:?} occurs twice")));
+                    }
                 }
                 Ok(Entries(out))
             }
         }
-        d.deserialize_map(Collect)
+        d.deserialize_map(Read)
     }
-}
-
-fn unsigned(field: &str, v: &Value) -> Result<u64, OmError> {
-    v.as_u64().ok_or_else(|| {
-        refuse(
-            field,
-            "must be a non-negative integer",
-            format!("got={}", show(v)),
-        )
-    })
 }
 
 /// Read and check the header of the safetensors file at `path`.
 pub fn read_header(path: &Path) -> Result<Header, OmError> {
+    open_shard(path).map(|(_, header, _)| header)
+}
+
+/// Opens a weight file and reads its header: the file, the header, and what
+/// says later that the path still leads to it.
+pub(crate) fn open_shard(path: &Path) -> Result<(File, Header, FileSeen), OmError> {
     let shown = path.display().to_string();
-    let io = |what: &str, e: std::io::Error| {
-        refuse(
-            "safetensors",
-            &format!("cannot {what} the file"),
-            format!("path={shown}, error=\"{e}\""),
-        )
-    };
-    let mut file = std::fs::File::open(path).map_err(|e| io("open", e))?;
-    let file_bytes = file.metadata().map_err(|e| io("stat", e))?.len();
+    let (mut file, seen) = open_file("safetensors", path)?;
+    let file_bytes = seen.bytes;
     let mut length = [0u8; 8];
     file.read_exact(&mut length).map_err(|e| {
         refuse(
@@ -178,27 +307,19 @@ pub fn read_header(path: &Path) -> Result<Header, OmError> {
         ));
     }
     let mut header = vec![0u8; header_bytes as usize];
-    file.read_exact(&mut header)
-        .map_err(|e| io("read the header of", e))?;
-    parse_header(&shown, file_bytes, &header)
+    file.read_exact(&mut header).map_err(|e| {
+        refuse(
+            "safetensors",
+            "cannot read the header of the file",
+            format!("path={shown}, error=\"{e}\""),
+        )
+    })?;
+    let header = parse_header(&shown, file_bytes - 8 - header_bytes, &header)?;
+    Ok((file, header, seen))
 }
 
-/// Check header bytes already read from a file of `file_bytes` bytes.
-///
-/// `read_header` uses this, and so does the weights digest, so the digest
-/// refuses a file whose header is no longer the one discovery stored.
-pub(crate) fn parse_header(shown: &str, file_bytes: u64, header: &[u8]) -> Result<Header, OmError> {
-    let header_bytes = header.len() as u64;
-    if header_bytes > MAX_HEADER_BYTES || header_bytes > file_bytes.saturating_sub(8) {
-        return Err(refuse(
-            "safetensors.header",
-            "the stated header length is above the format's limit or runs past the end of the file",
-            format!(
-                "path={shown}, header_bytes={header_bytes}, limit={MAX_HEADER_BYTES}, \
-                 file_bytes={file_bytes}"
-            ),
-        ));
-    }
+/// Check the header bytes of a file that holds `data_bytes` after them.
+fn parse_header(shown: &str, data_bytes: u64, header: &[u8]) -> Result<Header, OmError> {
     if header.first() != Some(&b'{') {
         return Err(refuse(
             "safetensors.header",
@@ -214,56 +335,18 @@ pub(crate) fn parse_header(shown: &str, file_bytes: u64, header: &[u8]) -> Resul
     let Entries(entries) = serde_json::from_slice(header).map_err(|e| {
         refuse(
             "safetensors.header",
-            "not a JSON object",
+            "is not the JSON object the format describes",
             format!("path={shown}, error=\"{e}\""),
         )
     })?;
-    let data_bytes = file_bytes.saturating_sub(8) - header_bytes;
-
-    let mut names = BTreeSet::new();
     let mut tensors = Vec::with_capacity(entries.len());
-    let mut ranges: Vec<(u64, u64, String)> = Vec::with_capacity(entries.len());
-    for (name, value) in entries {
-        if !names.insert(name.clone()) {
-            return Err(refuse(
-                "safetensors.header",
-                "a name occurs twice",
-                format!("path={shown}, name={name:?}"),
-            ));
-        }
-        if name == "__metadata__" {
-            continue;
-        }
+    for (name, entry) in entries {
         let field = format!("safetensors.header[{name:?}]");
-        let entry = as_object(&field, &value)?;
-        let get = |key: &str| {
-            entry.get(key).ok_or_else(|| {
-                refuse(
-                    &field,
-                    "a tensor entry needs dtype, shape and data_offsets",
-                    format!("path={shown}, missing={key}"),
-                )
-            })
-        };
-        let dtype = as_str(&format!("{field}.dtype"), get("dtype")?)?.to_string();
-        let shape = as_array(&format!("{field}.shape"), get("shape")?)?
-            .iter()
-            .map(|v| unsigned(&format!("{field}.shape"), v))
-            .collect::<Result<Vec<u64>, OmError>>()?;
-        let offsets = as_array(&format!("{field}.data_offsets"), get("data_offsets")?)?;
-        let range = match offsets {
-            [begin, end] => (
-                unsigned(&format!("{field}.data_offsets"), begin)?,
-                unsigned(&format!("{field}.data_offsets"), end)?,
-            ),
-            _ => {
-                return Err(refuse(
-                    &format!("{field}.data_offsets"),
-                    "must be [begin, end]",
-                    format!("path={shown}, entries={}", offsets.len()),
-                ))
-            }
-        };
+        let Entry {
+            dtype,
+            shape,
+            range,
+        } = entry;
         if range.0 > range.1 || range.1 > data_bytes {
             return Err(refuse(
                 &format!("{field}.data_offsets"),
@@ -286,26 +369,26 @@ pub(crate) fn parse_header(shown: &str, file_bytes: u64, header: &[u8]) -> Resul
                 ),
             ));
         }
-        ranges.push((range.0, range.1, name.clone()));
         tensors.push(Tensor {
             name,
             dtype,
             shape,
             offset: range.0,
-            bytes: range.1 - range.0,
+            bytes: want,
         });
     }
-    ranges.sort();
+    tensors
+        .sort_unstable_by(|a, b| (a.offset, a.bytes, &a.name).cmp(&(b.offset, b.bytes, &b.name)));
     let mut covered = 0u64;
-    for (begin, end, name) in &ranges {
-        if *begin != covered {
+    for t in &tensors {
+        if t.offset != covered {
             return Err(refuse(
-                &format!("safetensors.header[{name:?}].data_offsets"),
+                &format!("safetensors.header[{:?}].data_offsets", t.name),
                 "the tensors must cover the data in order, with no hole and no overlap",
-                format!("path={shown}, begin={begin}, expected_begin={covered}"),
+                format!("path={shown}, begin={}, expected_begin={covered}", t.offset),
             ));
         }
-        covered = *end;
+        covered += t.bytes;
     }
     if covered != data_bytes {
         return Err(refuse(
@@ -314,9 +397,16 @@ pub(crate) fn parse_header(shown: &str, file_bytes: u64, header: &[u8]) -> Resul
             format!("path={shown}, covered_bytes={covered}, data_bytes={data_bytes}"),
         ));
     }
-    tensors.sort_by(|a, b| a.name.cmp(&b.name));
+    tensors.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    if let Some(w) = tensors.windows(2).find(|w| w[0].name == w[1].name) {
+        return Err(refuse(
+            "safetensors.header",
+            "a name occurs twice",
+            format!("path={shown}, name={:?}", w[0].name),
+        ));
+    }
     Ok(Header {
-        header_bytes,
+        header_bytes: header.len() as u64,
         data_bytes,
         tensors,
     })

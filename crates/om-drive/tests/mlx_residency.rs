@@ -55,7 +55,7 @@ fn held(name: &str, at: usize, n: usize) -> Vec<u32> {
 fn attach(dir: &Path) -> (EngineSpec, Identity) {
     let checkpoint = om_discover::discover(dir).unwrap();
     let weights_digest = checkpoint.weights_digest().unwrap();
-    let weights = om_discover::discover_weights(dir).unwrap();
+    let weights = checkpoint.weights().unwrap();
     let kernels = KernelTypes {
         store: Dtype::Bf16,
         activation: Dtype::Bf16,
@@ -84,6 +84,7 @@ fn attach(dir: &Path) -> (EngineSpec, Identity) {
         kv_dtype: Dtype::Bf16,
         executor: Executor::Mlx(Box::new(MlxSource {
             dir: checkpoint.dir.clone(),
+            files: checkpoint.files.clone(),
             stated_conventions: weights.conventions.clone(),
             weights,
             weights_digest,
