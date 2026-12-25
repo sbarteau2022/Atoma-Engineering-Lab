@@ -377,6 +377,39 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert!(String::from_utf8_lossy(&o.stdout)
         .contains("review: accept by challenger\nintegrated: yes"));
 
+    // Packet DEC-1: the report made at close has the claim and no review;
+    // each review and the integration compiled one of their own, whose
+    // decision log holds them. A finding's words are not in it.
+    let decisions = |suffix: &str| {
+        let at = dir
+            .path()
+            .join(format!("governed.report{suffix}/task.json"));
+        let v: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&at).unwrap_or_else(|e| panic!("{}: {e}", at.display())),
+        )
+        .unwrap();
+        v["decisions"].clone()
+    };
+    let at_close = decisions("");
+    assert_eq!(
+        at_close["reviews"].as_array().unwrap().len(),
+        0,
+        "{at_close}"
+    );
+    assert_eq!(at_close["integrated"], false);
+    let rejected = decisions(".govern-3");
+    assert_eq!(rejected["reviews"][0]["verdict"], "reject", "{rejected}");
+    let last = decisions(".govern-6");
+    let reviews = last["reviews"].as_array().unwrap();
+    assert_eq!(reviews.len(), 2, "{last}");
+    assert_eq!(reviews[1]["verdict"], "accept");
+    assert_eq!(reviews[1]["reviewer"], "challenger");
+    assert_eq!(last["integrated"], true);
+    assert!(last["predictions"]
+        .as_array()
+        .is_some_and(|p| !p.is_empty()));
+    assert!(!dir.path().join("governed.report.govern-5").exists());
+
     // G5: stored evidence, a stored review and the bound block are proven
     // again by digest; a forged accept by the author is refused even with a
     // valid chain.

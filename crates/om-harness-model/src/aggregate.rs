@@ -106,12 +106,24 @@ pub fn compile_with(program: &Path, dir: &Path) -> Result<String, String> {
             run.display()
         )
     })?;
+    compile_into(program, &run, &out)
+}
+
+/// Compiles the report of the closed record `run` (an absolute path) into
+/// `out` with `program`.
+fn compile_into(program: &Path, run: &Path, out: &Path) -> Result<String, String> {
+    if !program.is_file() {
+        return Err(format!(
+            "{PREFIX}{} is not there; om-loop needs om-report beside it (build both: cargo build -p om-harness-model -p om-report)",
+            program.display()
+        ));
+    }
     let done = Command::new(program)
         .env_clear()
         .arg("compile")
-        .arg(&run)
+        .arg(run)
         .arg("--out")
-        .arg(&out)
+        .arg(out)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("{PREFIX}cannot start {}: {e}", program.display()))?;
@@ -146,6 +158,28 @@ pub fn exit_code(why: &str) -> u8 {
     } else {
         1
     }
+}
+
+/// Packet DEC-1: after `om-loop govern review` or `govern integrate` added
+/// an entry to the governed record of the dispatch in `dir`, its report is
+/// compiled again, into `NAME.report.govern-N` (N = the governed record's
+/// entries), since the record it is made from has grown: the report made
+/// at close stays as it was, and each later stage has its own. `said` is
+/// the command's own answer, given back with the report's line after it.
+pub fn after_govern(dir: &Path, said: String) -> Result<String, String> {
+    let n = crate::govern::read_bodies(dir)?.len();
+    let run = std::path::absolute(dir)
+        .map_err(|e| format!("{PREFIX}cannot name {}: {e}", dir.display()))?;
+    let base = report_dir(&run).ok_or_else(|| {
+        format!(
+            "{PREFIX}{} has no name to put a report beside",
+            run.display()
+        )
+    })?;
+    let mut name = base.into_os_string();
+    name.push(format!(".govern-{n}"));
+    let line = compile_into(&program_path()?, &run, Path::new(&name))?;
+    Ok(format!("{said}{line}\n"))
 }
 
 /// The end of a command that wrote (or tried to write) a record in `dir`:

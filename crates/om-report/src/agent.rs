@@ -11,6 +11,10 @@ use om_times::{Call, How, Times};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Packet DEC-1: decisions and findings belong to the task, not to one
+/// agent: a governed dispatch's review rules on all of it.
+const TASK_LEVEL: &str = "kept for the whole task: task.json `decisions` (the governed record)";
+
 pub(crate) fn fault(what: &str, detail: impl std::fmt::Display) -> String {
     format!("report: {what} ({detail})")
 }
@@ -630,14 +634,11 @@ impl Agent {
                         (r.count(DecisionKind::FinishAccepted, Some("passed")) > 0).into(),
                     ),
                     ("redesigns", r.count(DecisionKind::Redesign, None).into()),
-                    ("findings", not_built("the record of audit findings is")),
+                    ("findings", Json::Absent(TASK_LEVEL.into())),
                     ("rollbacks", not_built("rollback is")),
                 ]),
             ),
-            (
-                "engineering_decisions",
-                not_built("the workbook they are kept in is"),
-            ),
+            ("engineering_decisions", Json::Absent(TASK_LEVEL.into())),
             ("packages", not_built("work packages with versions are")),
             (
                 "cost",
