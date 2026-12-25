@@ -1,0 +1,24 @@
+Stage A of PR-MEM-2E on corpus c2, the development corpus. By the block it decides nothing.
+
+Run 2026-12-23, cloud CPU (Linux x86-64, 2 cores), debug build. Three runs of the one
+command: before the packet's commit (3 min 32 s), from the committed tree 13725973 (byte
+for byte the same), and after the independent review changed what four kinds of line
+print (1 min 48 s). stage-a-c2.txt is the third. Every count equals the first run's; the
+lines that differ are the 41 `lookups 0` lines (now `lookups 0 of K scored`), the
+contrast line (both denominators) and the last line (never a decision; see
+evidence/review/helix-audit.txt section 6).
+
+  om-reuse helix0 --sessions C2/sessions --tokenizer TOK --code-repo . \
+      --code-commit 661ec0e5 --split evidence/mem/corpus-c2/split.txt \
+      --excluded evidence/mem/corpus-c2/excluded.txt > stage-a-c2.txt
+
+C2  = evidence/mem/corpus-c2/sessions.tar.xz, extracted.
+TOK = tokenizer/qwen3.5-0.8b of the lab branch fixtures/qwen35-tokenizer:
+  87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4  tokenizer.json
+  273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80  chat_template.jinja
+
+Check that the loader still reads what it read: the first line of stage-a-c2.txt,
+`budget 87040 median_candidate_ids 211998.0 median_pressure 2.4356 scored_lookups 576`,
+is byte for byte the first line of evidence/mem/mem2d/dev-c2.txt (2026-12-21).
+
+No run on c3 has been made. That run is the reading, and it follows the freeze.
