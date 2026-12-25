@@ -15,8 +15,9 @@
 use super::agent_kit::replays;
 use super::agent_kit::*;
 use super::agent_reset::{dispositions, get, kinds_of, rechain};
+use super::shelf_library::ShelfLibrary;
 use om_harness::agent::sitrep::{self, facts};
-use om_harness::agent::{LibraryError, LibraryPort, ShelfLibrary};
+use om_harness::agent::{LibraryError, LibraryPort};
 use om_harness::ir::harness_loop::{
     ArgValue, CallRefusal, Disposition, EntryKind, LibraryAnswer, LibraryFault, LibraryItem,
     LibraryPolicy, LoopOutcome, LoopPlan, LoopPlanParts, ParamDecl, ParamType, SchemaWhy, ToolDecl,

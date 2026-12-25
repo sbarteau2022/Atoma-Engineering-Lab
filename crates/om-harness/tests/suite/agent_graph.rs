@@ -22,15 +22,15 @@ use super::agent_reset::{
     GOAL,
 };
 use om_harness::agent::graph::{self, LinkKind, Node, WorkGraph};
-use om_harness::agent::sitrep::{facts, graph_from_folder};
+use om_harness::agent::sitrep::facts;
 use om_harness::ir::harness_loop::{
     ArgValue, CallRefusal, Disposition, EntryKind, Exclusion, GraphFault, GraphPolicy, HandedBody,
     LoopOutcome, LoopPlan, LoopPlanParts, Message, NativeCall, NoticeRole, ParamDecl, ParamType,
     PathFault, ToolTarget, WorkspaceRef,
 };
 use om_harness::{
-    replay_loop, run_loop_ports, sha256, DeliverableStore, EnginePort, Listing, LoopLog, LoopPorts,
-    LoopRun, MemoryPort, ModelPort, VerifierPort, WorkspaceFault, WorkspacePort,
+    replay_loop, run_loop_ports, sha256, DeliverableStore, DirStore, EnginePort, Listing, LoopLog,
+    LoopPorts, LoopRun, MemoryPort, ModelPort, VerifierPort, WorkspaceFault, WorkspacePort,
 };
 use om_ir::digest::Digest32;
 use std::collections::BTreeSet;
@@ -442,7 +442,12 @@ fn h_gr_2_the_graph_is_one_byte_string_and_a_planted_fault_is_named() {
     let (plan, run, _) = full_run(&mut rig);
     let live = graph::build(&run.log, &plan, &rig.store).unwrap();
     let folder = write_folder(&rig, &plan, &run.log);
-    let read = graph_from_folder(&folder).unwrap();
+    let read = graph::build(
+        &LoopLog::read_verified(&folder.join("loop.log"), run.log.head()).unwrap(),
+        &LoopPlan::decode(&std::fs::read(folder.join("plan.bin")).unwrap()).unwrap(),
+        &DirStore::open(folder.join("store")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(read.encode(), live.encode());
     assert!(live.encode().starts_with(b"om-work-graph\x01\x00"));
     // The reset's record: the graph of the chain before the Reset entry.

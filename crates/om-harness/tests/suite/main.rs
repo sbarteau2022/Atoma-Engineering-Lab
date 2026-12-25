@@ -40,6 +40,7 @@ mod campaign_judges;
 mod code_kit;
 mod digests;
 mod executor;
+mod shelf_library;
 mod sitrep;
 mod slice_code;
 mod store;

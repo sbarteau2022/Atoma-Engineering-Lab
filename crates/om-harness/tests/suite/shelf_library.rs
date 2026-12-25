@@ -1,17 +1,16 @@
 //! A research library held in memory: the second implementation of
-//! [`LibraryPort`] (packet LIB-PORT).
+//! [`LibraryPort`] (packet LIB-PORT), for the tests of the loop.
 //!
 //! Provenance: written in this repository (2026-12-21, packet LIB-PORT; the
 //! hosted library it stands beside is `om-hosted`, R22 card
-//! `evidence/review/harness-r22.txt` section 11, A-1). No source file is
-//! carried.
+//! `evidence/review/harness-r22.txt` section 11, A-1), moved here from
+//! `src/agent/library.rs` on 2026-12-25, since no shipped program used it
+//! (crate audit HAR-7). No source file is carried.
 //!
 //! [`ShelfLibrary`] is a library, not a recording of one: it holds the
 //! entries it is given, each held to the bounds a library answer's hits are
-//! held to, and answers a query by ranking them itself. It is what a run
-//! reads from when no hosted library is named (a test, or a library the
-//! caller filled from pull records), and it is the proof that the loop's
-//! half of the port does not depend on the hosted wire.
+//! held to, and answers a query by ranking them itself. It is the proof
+//! that the loop's half of the port does not depend on the hosted wire.
 //!
 //! # The ranking (all of it)
 //!
@@ -29,9 +28,9 @@
 //! index:u32*`: the query, the bound and the positions of the entries
 //! answered, in order.
 
-use super::ports::{LibraryError, LibraryPort};
-use crate::digest::sha256;
-use crate::ir::harness_loop::{LibraryAnswer, LibraryFault, LibraryItem, MAX_LIBRARY_HITS};
+use om_harness::agent::{LibraryError, LibraryPort};
+use om_harness::ir::harness_loop::{LibraryAnswer, LibraryFault, LibraryItem, MAX_LIBRARY_HITS};
+use om_harness::sha256;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeSet;
@@ -148,7 +147,6 @@ impl LibraryPort for ShelfLibrary {
     }
 }
 
-#[cfg(test)]
 mod tests {
     use super::*;
 

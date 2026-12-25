@@ -334,11 +334,6 @@ impl ProcessExecutor {
         self.supervised = true;
         Ok(self)
     }
-
-    /// Whether every command's process tree is ended with the call.
-    pub fn is_supervised(&self) -> bool {
-        self.supervised
-    }
 }
 
 /// The process of one call and, when supervised, its tree.
