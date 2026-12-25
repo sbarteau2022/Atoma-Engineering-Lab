@@ -114,6 +114,7 @@ pub use executor::{
     MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_JAIL_SCHEME, PROCESS_EXECUTOR_LABEL_SCHEME,
     PROCESS_EXECUTOR_SCHEME, PROCESS_EXECUTOR_TREE_SCHEME,
 };
+pub use files::open_to_read;
 pub use om_jail::{self as jail, Jail};
 #[cfg(feature = "test-seam")]
 pub use store::GatedStore;
