@@ -100,11 +100,13 @@ pub const VERSION_NAMED: u32 = 3;
 pub enum Refuse {
     /// A parameter was outside its range; the field names it.
     Param(&'static str),
-    /// The bytes are not a store of a version this build reads, or the inputs
-    /// to a build do not fit each other (a token or id the byte table does not
-    /// cover, a name count that differs from the stream count); the text says
-    /// which.
+    /// The bytes are not a store of a version this build reads; the text says
+    /// where.
     Format(String),
+    /// The inputs to a build do not fit each other (a token or id the byte
+    /// table does not cover, a name count that differs from the stream
+    /// count); the text says which.
+    Input(String),
     /// A token, stream or byte count does not fit in `u32`.
     TooLarge,
 }
@@ -115,8 +117,9 @@ impl std::fmt::Display for Refuse {
             Refuse::Param(p) => write!(f, "recall store parameter out of range: {p}"),
             Refuse::Format(s) => write!(
                 f,
-                "not a recall store of version {VERSION} or {VERSION_PIECES}: {s}"
+                "not a recall store of version {VERSION}, {VERSION_PIECES} or {VERSION_NAMED}: {s}"
             ),
+            Refuse::Input(s) => write!(f, "recall store inputs do not fit: {s}"),
             Refuse::TooLarge => write!(f, "recall store larger than u32 positions"),
         }
     }
@@ -266,7 +269,7 @@ impl Pieces {
         let mut ends = Vec::with_capacity(count);
         let mut bytes = Vec::new();
         for id in 0..count as u32 {
-            let b = bytes_of(id).ok_or_else(|| Refuse::Format(format!("no bytes for id {id}")))?;
+            let b = bytes_of(id).ok_or_else(|| Refuse::Input(format!("no bytes for id {id}")))?;
             bytes.extend_from_slice(b);
             if bytes.len() >= u32::MAX as usize {
                 return Err(Refuse::TooLarge);
@@ -459,7 +462,7 @@ impl Store {
         params.check()?;
         if let Some(n) = &names {
             if n.len() != streams.len() {
-                return Err(Refuse::Format(format!(
+                return Err(Refuse::Input(format!(
                     "{} names for {} streams; a named store names every stream once",
                     n.len(),
                     streams.len()
@@ -504,7 +507,7 @@ impl Store {
                 let mut tr = crate::scope::Tracker::default();
                 for (k, &t) in toks.iter().enumerate() {
                     let Some(piece) = pc.get(t) else {
-                        return Err(Refuse::Format(format!(
+                        return Err(Refuse::Input(format!(
                             "stream token id {t} is outside the byte table of {} ids",
                             pc.len()
                         )));
