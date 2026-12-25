@@ -26,6 +26,10 @@
 Intervals: paired bootstrap over tasks, 10,000 draws, SplitMix64 seeded 0x5EED0C57; an end at share a is the
 (a * draws)-th value from that side. A draw in which an arm accepted nothing counts as an infinite cost.
 
+The long pilot (gov2_prepare.py --long) is read the same way, without P3 and without a verdict: its arm E, read
+in A's place, resets early by a fixed trigger and holds no governor, and a session's acceptance needs the four
+checks of every crate it worked in.
+
 Usage: gov2_read.py OUT_DIR    (exit 0 with the lines; exit 2 and the reason on what it cannot read)
 """
 import collections
@@ -46,7 +50,7 @@ MARGIN = 0.10
 MAX_LOST = 6
 MODEL = "Beam-1.0-501B-A23B"
 RECORD = re.compile(rb"/c3s/out/(?!run/(?:work|shell-tmp)\b)[\w.]")
-PLAN = re.compile(r"^(s\d+) task (\d+) repeat (\d+) arm ([KA])$")
+PLAN = re.compile(r"^(s\d+) task (\d+) repeat (\d+) arm ([KAE])$")
 STOPPED = re.compile(r"^outcome: ModelFailed\((RateLimited|ServerError|Connection|TimedOut|Auth)\)$", re.M)
 ACTED = re.compile(r"^governor: acted, reset_trigger_permille=(\d+) \(the plan's: 800\), "
                    r"priced again from past-runs\.txt, receipt=([0-9a-f]{64})$", re.M)
@@ -92,8 +96,10 @@ def read_session(d):
     replays = re.search(r"^replay: the same chain$", loop, re.M) is not None
     finished = re.search(r"^outcome: Finished$", loop, re.M) is not None
     acted = ACTED.search(loop)
+    with open(os.path.join(d, "focus.txt"), encoding="utf-8") as fh:
+        crates = len({line.split()[1] for line in fh if line.strip()})
     s = {
-        "accepted": finished and replays and passed == 4 and failed == 0,
+        "accepted": finished and replays and passed == 4 * crates and failed == 0,
         "replays": replays,
         "resets": number(r"^resets: (\d+)$", loop, "resets line"),
         "reports": [int(b) for b in RESET.findall(loop)],
@@ -153,7 +159,7 @@ def read_session(d):
 def read_run(out):
     """(kind, {task: {arm: [session or None]}}) as plan.txt lists it."""
     lines = text(os.path.join(out, "plan.txt")).splitlines()
-    m = re.match(r"^om-gov2-plan 1 (pilot|block)$", lines[0]) if lines else None
+    m = re.match(r"^om-gov2-plan 1 (pilot|long|block)$", lines[0]) if lines else None
     if not m:
         raise Refused("plan.txt is not a plan of PR-GOV-2")
     tasks = {}
@@ -162,8 +168,8 @@ def read_run(out):
         if not p:
             raise Refused(f"plan.txt: {line!r}")
         arms = tasks.setdefault(int(p[2]), {"K": [], "A": []})
-        arms[p[4]].append(read_session(os.path.join(out, "sessions", p[1])))
-    want = (5, 1) if m[1] == "pilot" else (56, 4)
+        arms[p[4].replace("E", "A") if m[1] == "long" else p[4]].append(read_session(os.path.join(out, "sessions", p[1])))
+    want = (56, 4) if m[1] == "block" else (5, 1)
     if len(tasks) != want[0] or any(len(a) != want[1] for t in tasks.values() for a in t.values()):
         raise Refused(f"the {m[1]} is {want[0]} tasks with {want[1]} sessions an arm")
     return m[1], tasks
@@ -291,6 +297,8 @@ def report(kind, tasks):
     lo, hi = ends(draws(r, difference), 0.05)
     lines.append(p2(difference(r), lo, hi))
     print(f"P2 {lines[1]}: share accepted, A minus K, {difference(r):+.4f} [{lo:+.4f}, {hi:+.4f}] one-sided ends")
+    if kind == "long":
+        return print("arm A above is arm E: a fixed early trigger, no governor, no P3 and no verdict")
     faults = p3(whole)
     lines.append("falsified" if faults else "holds")
     print(f"P3 {lines[2]}: {len(faults)} faults")

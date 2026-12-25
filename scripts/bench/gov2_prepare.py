@@ -7,7 +7,12 @@ The pilot (--pilot): corpus c3's five excluded pilot functions, one pair each, K
 it reads nothing of the block's 56 functions. Session files are corpus c3's (mem_corpus_c3_gen.py),
 and flags.txt holds the arm's flags. plan.txt says which session is which.
 
-Usage: gov2_prepare.py REPO OUT_DIR [--pilot]
+The long pilot (--long): what an early reset costs once a session fills the window. A session is
+CHAIN of those five functions one after the other, c3's four steps for each, in one conversation;
+the five sessions of an arm leave each function out once. K as above against E, the same with the
+trigger of EARLY and no governor: these are the past runs a governor of long work learns from.
+
+Usage: gov2_prepare.py REPO OUT_DIR [--pilot|--long]
 """
 import hashlib
 import importlib.util
@@ -22,6 +27,12 @@ TASKS = "evidence/harness/governor-live/tasks.txt"
 PAST = "evidence/harness/governor-acting/past-runs.txt"
 K_FLAGS = "--reset-trigger-permille 800 --reset-budget-permille 50"
 FLAGS = {"K": K_FLAGS, "A": K_FLAGS + " --governor-acts /c3s/past-runs.txt"}
+
+# One of the governor's 16 options under K's plan: 37,224 tokens in context, where K resets at 72,089.
+EARLY = 534
+CHAIN = 4
+FLAGS["E"] = f"--reset-trigger-permille {EARLY} --reset-budget-permille 50"
+WORDS = {4: ("sixteen", "four")}
 
 
 def generator():
@@ -59,10 +70,40 @@ def pilot(repo, gen):
     return items, [(1, t, "KA" if t % 2 else "AK") for t in items]
 
 
+def once(text, old, new):
+    if text.count(old) != 1:
+        sys.exit(f"corpus c3's wording changed: {old!r}")
+    return text.replace(old, new)
+
+
+def write_chain(repo, gen, d, items):
+    """One session of several split tasks: c3's words, each step marked with its task."""
+    turns, focus = [], []
+    for k, (f, line, n, name) in enumerate(items, start=1):
+        fill = dict(f=f, fn=name, line=line, n=n, crate=gen.package(repo, f.split("/")[1]),
+                    clone=gen.CLONE, cargo=gen.CARGO, pin=gen.PIN)
+        steps = [t.format(**fill) for t in gen.TURNS]
+        # The earlier tasks' changes are in the same tree: a review reads its own file's.
+        steps[3] = once(steps[3], f"git -C {gen.CLONE} diff", f"git -C {gen.CLONE} diff -- {f}")
+        turns += [f"Task {k} of {len(items)}. {t}" for t in steps]
+        focus.append(f"split {fill['crate']} {name} {f} {line} {n}")
+    steps, tasks = WORDS[len(items)]
+    preface = once(gen.PREFACE.format(**fill), "The session has four steps.",
+                   f"The session has {steps} steps: the same four for each of {tasks} tasks, one task after the other.")
+    os.makedirs(d, exist_ok=True)
+    body = "om-loop turns v1\n" + "".join(
+        f"turn {n} {len(t.encode()) + 1}\n{t}\n\n" for n, t in enumerate(turns[1:], start=2))
+    for name, text in (("task.txt", f"{preface}\n\n{turns[0]}\n"), ("turns.txt", body),
+                       ("focus.txt", "\n".join(focus) + "\n")):
+        with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
+            fh.write(text)
+    return "; ".join(focus)
+
+
 def main():
     args = sys.argv[1:]
-    small = args[2:] == ["--pilot"]
-    if len(args) != 2 and not small:
+    kind = {(): "block", ("--pilot",): "pilot", ("--long",): "long"}.get(tuple(args[2:]))
+    if len(args) < 2 or kind is None:
         sys.exit(__doc__.splitlines()[-1])
     repo, out = args[:2]
     if os.path.exists(os.path.join(out, "sessions")):
@@ -70,15 +111,19 @@ def main():
     gen = generator()
     held(os.path.join(repo, TASKS), TASKS_SHA)
     held(os.path.join(repo, PAST), PAST_SHA)
-    items, pairs = pilot(repo, gen) if small else block(repo)
-    kind = "pilot" if small else "block"
+    items, pairs = block(repo) if kind == "block" else pilot(repo, gen)
+    if kind == "long":
+        pairs = [(1, t, order.replace("A", "E")) for _, t, order in pairs]
     listing, plan, n = [f"# pr-gov-2: family {kind}, pin {gen.PIN}\n"], [f"om-gov2-plan 1 {kind}\n"], 0
     for repeat, task, order in pairs:
         for arm in order:
             n += 1
             name = f"s{n:03d}"
             d = os.path.join(out, "sessions", name)
-            focus, _ = gen.write_session(repo, d, "split", items[task])
+            if kind == "long":
+                focus = write_chain(repo, gen, d, [items[(task + k) % len(items) + 1] for k in range(CHAIN)])
+            else:
+                focus, _ = gen.write_session(repo, d, "split", items[task])
             with open(os.path.join(d, "flags.txt"), "w", encoding="utf-8") as fh:
                 fh.write(FLAGS[arm] + "\n")
             if arm == "A":

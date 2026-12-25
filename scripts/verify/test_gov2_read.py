@@ -32,7 +32,8 @@ def write(d, name, body):
 
 
 def folder(d, arm="A", outcome="Finished", checks=("PASS",) * 4, usages=((1000, 900), (2000, 1500)),
-           extra="", status="status:200", model=g.MODEL, resets=1, sent=2):
+           extra="", status="status:200", model=g.MODEL, resets=1, sent=2,
+           focus="split om-core f crates/om-core/src/log.rs 1 130\n"):
     write(d, "RUN.txt", "session s001\nstart 2026-12-25T10:00:00Z end 2026-12-25T10:02:05Z om-loop exit 0\n")
     loop = f"outcome: {outcome}\nturns: 2\nhttp_exchanges: {sent}\nresets: {resets}\n"
     loop += "".join(f"reset: number={i + 1} turn=2 report_bytes=800 budget_bytes=900 cuts=0\n" for i in range(resets))
@@ -41,6 +42,7 @@ def folder(d, arm="A", outcome="Finished", checks=("PASS",) * 4, usages=((1000, 
         loop += (f"governor: acted, reset_trigger_permille=401 (the plan's: 800), "
                  f"priced again from past-runs.txt, receipt={RECEIPT}\n")
     write(d, "loop.out", loop)
+    write(d, "focus.txt", focus)
     write(d, "verify.txt", "".join(f"{c} cargo x\n" for c in checks))
     call = {"function": {"name": "file_read", "arguments": '{"path": "a"}'}}
     log = "om-relay-v1\tmode=live\n"
@@ -125,6 +127,12 @@ class Sessions(unittest.TestCase):
         self.assertFalse(self.read(outcome="TurnLimit")["accepted"])
         self.assertFalse(self.read(checks=("PASS",) * 3 + ("FAIL",))["accepted"])
         self.assertFalse(self.read(checks=("PASS",) * 3)["accepted"])
+
+    def test_a_long_session_needs_the_four_checks_of_each_crate(self):
+        focus = "split om-ir f a 1 130\nsplit om-core g b 1 130\nsplit om-ir h c 1 130\n"
+        self.assertTrue(self.read(focus=focus, checks=("PASS",) * 8)["accepted"])
+        self.assertFalse(self.read(focus=focus)["accepted"])
+        self.assertFalse(self.read(focus=focus, checks=("PASS",) * 7 + ("FAIL",))["accepted"])
 
     def test_a_session_the_upstream_stopped_is_not_counted(self):
         self.assertIsNone(self.read(outcome="ModelFailed(RateLimited)"))

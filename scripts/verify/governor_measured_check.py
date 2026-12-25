@@ -64,13 +64,19 @@ def prices(runs, triggers, price):
         c = [paper(r[2], trigger, price) for r in kept]
         return sum(x for x, _ in c) // of_kept, sum(n for _, n in c) * PARTS // of_kept
 
-    cost = sum(as_run(r[2], price) for r in early) // of_early
+    cost, own = (sum(as_run(r[2], price) for r in x) // n for x, n in ((early, of_early), (kept, of_kept)))
     at = [mean(r[0]) for r in early]
     said, resets = sum(c for c, _ in at) // len(at), sum(n for _, n in at) // len(at)
+    plan, base = mean(triggers[0])
+    off, span = cost - own - (said - plan), resets - base
+    if span <= 0:
+        sys.exit("governor_measured_check: the lower triggers measure no reset")
     out = []
     for t in triggers:
         c, n = mean(t)
-        out.append((c + (cost - said) * n // resets if cost >= said else max(0, c - (said - cost) * min(n, resets) // resets)) // 1000)
+        more = min(n - base, span) if off < 0 else n - base
+        charge = abs(off * more) // span * (1 if off * more >= 0 else -1)
+        out.append(max(0, own + c - plan + charge) // 1000)
     return out, [mean(t)[0] // 1000 for t in triggers]
 
 

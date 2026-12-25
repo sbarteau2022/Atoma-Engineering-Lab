@@ -118,6 +118,18 @@ fn a_measured_price_holds_what_real_resets_cost() {
     let cheap = measured(kept.clone(), 1000, &[turn(100, 0, 0), turn(1000, 0, 0)]);
     assert_eq!(cheap.prices(&options, reset).unwrap(), [3210, 3210, 1010]);
 
+    // Work so long that the plan's own trigger resets too: the plan's price is
+    // what its runs cost, 100 + 910 + 1100 + 1300 + 510 + 1060 + 1160, and not
+    // the paper's; the lower trigger, which resets twice, what its runs did.
+    let prompts = [100, 1000, 2000, 3100, 600, 1600, 2600];
+    let long = measured(past(4, &prompts.map(|p| turn(p, 0, 0))), 900, &real);
+    let low = [3000, 900].map(|tokens| LoopOption {
+        value: tokens as u16,
+        tokens,
+    });
+    assert_ne!(long.price(3000, reset).unwrap(), 6140);
+    assert_eq!(long.prices(&low, reset).unwrap(), [6140, 4580]);
+
     // Neither side may be missing, too few, or without an accepted run; and a
     // trigger the paper never resets at measures no reset.
     let mut few = runs.clone();

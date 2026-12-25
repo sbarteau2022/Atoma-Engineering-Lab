@@ -230,6 +230,11 @@ struct Measured<'a> {
     cost: u128,
     paper: u128,
     resets: u128,
+    /// The same three of `kept`, the last two at the plan's trigger: long
+    /// work resets there too.
+    kept_cost: u128,
+    kept_paper: u128,
+    kept_resets: u128,
 }
 
 /// Resets are counted in millionths, so that a mean of a few runs holds.
@@ -243,12 +248,13 @@ impl PastRuns {
     /// The price of each option in tokens; the first is the plan's trigger.
     ///
     /// By the measured rule: what an accepted run costs, the failed ones'
-    /// spending included. The paper prices each trigger over the runs that
-    /// did not reset early. Runs that did say how far that is off, and the
-    /// difference is charged to every trigger in proportion to the resets the
-    /// paper gives it: none to one that never resets, all of it to the trigger
-    /// that was measured, whose price is then exactly what it was measured to
-    /// cost. (A few real runs that put a cheap simulation right:
+    /// spending included. The plan's trigger costs what the runs under it
+    /// cost, and the lower one that was tried what the runs under that cost.
+    /// For any other the paper, which replays the runs under the plan's
+    /// trigger, says how much more or less it costs than the plan's, and what
+    /// the paper got wrong at the measured trigger is charged in proportion to
+    /// the resets it counts beyond the plan's own: none to a trigger that
+    /// resets no more often. (A few real runs that put a cheap simulation right:
     /// prediction-powered inference as in arXiv:2510.04354; ours is the
     /// unpaired form without its interval.) A difference in favour of resetting
     /// is not extended past the resets it was measured at. Refuses fewer than
@@ -266,12 +272,15 @@ impl PastRuns {
             .iter()
             .map(|o| {
                 let (paper, resets) = self.paper_mean(&m.kept, o.tokens, reset);
-                let price = if m.cost >= m.paper {
-                    paper + (m.cost - m.paper) * resets / m.resets
-                } else {
-                    let share = resets.min(m.resets);
-                    paper.saturating_sub((m.paper - m.cost) * share / m.resets)
-                };
+                let more = resets as i128 - m.kept_resets as i128;
+                // What a reset costs beyond the paper's word for it.
+                let off =
+                    m.cost as i128 - m.kept_cost as i128 - (m.paper as i128 - m.kept_paper as i128);
+                let span = m.resets as i128 - m.kept_resets as i128;
+                let more = if off < 0 { more.min(span) } else { more };
+                let price =
+                    m.kept_cost as i128 + paper as i128 - m.kept_paper as i128 + off * more / span;
+                let price = u128::try_from(price).unwrap_or(0);
                 u64::try_from(price / 1000).map_err(|_| {
                     format!("past runs: a price is past 64 bits (trigger={})", o.tokens)
                 })
@@ -307,25 +316,32 @@ impl PastRuns {
                 ));
             }
         }
-        let cost: u128 = early
-            .iter()
-            .map(|r| r.cost_as_run(self.cached_price_permille))
-            .sum();
+        let spent = |runs: &[&PastRun]| -> u128 {
+            let all: u128 = runs
+                .iter()
+                .map(|r| r.cost_as_run(self.cached_price_permille))
+                .sum();
+            all / passed(runs)
+        };
+        let (kept_paper, kept_resets) = self.paper_mean(&kept, plans, reset);
         let (paper, resets) = early
             .iter()
             .filter_map(|r| r.trigger)
             .map(|t| self.paper_mean(&kept, t, reset))
             .fold((0, 0), |(c, n), (cost, resets)| (c + cost, n + resets));
         let of = early.len() as u128;
-        if resets / of == 0 {
+        if resets / of <= kept_resets {
             return Err(format!(
                 "past runs: the lower triggers are too near the plan's to measure a reset (runs={of})"
             ));
         }
         Ok(Measured {
-            cost: cost / passed(&early),
+            cost: spent(&early),
             paper: paper / of,
             resets: resets / of,
+            kept_cost: spent(&kept),
+            kept_paper,
+            kept_resets,
             kept,
             early,
         })
@@ -718,6 +734,15 @@ fn check(rest: &[String]) -> Result<Vec<String>, String> {
                 "{what}: runs={} accepted={} turns={turns}",
                 runs.len(),
                 passed(runs)
+            ));
+        }
+        // Said only where it is not the paper's own word: long work.
+        if m.kept_resets > 0 {
+            lines.push(format!(
+                "an accepted kept run: cost={} on_paper={} resets_on_paper_millionths={}",
+                m.kept_cost / 1000,
+                m.kept_paper / 1000,
+                m.kept_resets
             ));
         }
         lines.push(format!(

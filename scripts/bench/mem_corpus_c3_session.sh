@@ -23,7 +23,9 @@
 #
 # Usage: mem_corpus_c3_session.sh SESSION_DIR PORT UPSTREAM_URL MODEL_ID WORKSPACE COMMIT
 #   SESSION_DIR holds task.txt, turns.txt and focus.txt (mem_corpus_c3_gen.py), and may hold
-#   flags.txt, one line of further om-loop flags.
+#   flags.txt, one line of further om-loop flags. A focus.txt of several lines is a session of as
+#   many tasks one after the other (gov2_prepare.py --long): the limits are that many times c3's,
+#   every crate named is checked, and every task measured.
 set -euo pipefail
 dir="$(cd "$1" && pwd)"; port="$2"; url="$3"; model="$4"; ws="$5"; commit="$6"
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -37,7 +39,8 @@ rec="$dir/record"; run="$dir/run"
 for f in task.txt turns.txt focus.txt; do [ -f "$dir/$f" ] || { echo "missing $f in $dir" >&2; exit 2; }; done
 # A recorded session is never recorded over (the recorder moves a failed first attempt away).
 [ ! -e "$dir/RUN.txt" ] || { echo "$dir is already recorded" >&2; exit 2; }
-read -r family crate fn rest < "$dir/focus.txt"
+tasks=$(grep -c . "$dir/focus.txt"); wall=$((wall * tasks)); tokens=$((tokens * tasks)); calls=$((160 * tasks))
+crates="$(awk '!seen[$2]++ { print $2 }' "$dir/focus.txt" | tr '\n' ' ')"
 rm -rf "$rec" "$run" "$dir/scratch" "$dir/out" "$dir/upper" "$dir/ovwork" "$dir/tmp" "$dir/diff.patch" "$dir/verify.txt" "$dir/verify.log"
 install -d -o rlrun -g rlrun "$dir/scratch" "$dir/out" "$dir/upper" "$dir/ovwork"
 install -d -m 1777 "$dir/tmp"
@@ -75,7 +78,7 @@ start=$(date -u +%FT%TZ)
 set +e
 C3_PORT="$port" "$ns" "$base" "$dir" sh -c 'cd /c3s/scratch && exec "$@"' sh \
     "$loop" --endpoint "http://127.0.0.1:$port" --model "$model" --out /c3s/out/run \
-    --token-ceiling "$tokens" --max-turns 160 --max-tool-calls 160 --wall-seconds "$wall" \
+    --token-ceiling "$tokens" --max-turns "$calls" --max-tool-calls "$calls" --wall-seconds "$wall" \
     --model-call-seconds 300 --shell-seconds 600 --max-output-tokens 32768 --hooks \
     --workspace "$ws" --workspace-commit "$commit" --code \
     --shell-write /c3 --shell-read /opt/c3tool "${extra[@]}" --turns /c3s/turns.txt /c3s/task.txt > "$dir/loop.out" 2>&1 9>&-
@@ -85,17 +88,18 @@ kill -TERM $relay_pid $bridge_pid; wait $relay_pid
 trap - EXIT; rm -f "$dir/bridge.sock"
 # The diff and the checks, in the same overlay, as the same user.
 "$ns" "$base" "$dir" sh -c '
-  cd /c3/repo || exit 9; C=/opt/c3tool/bin/cargo; crate="$1"; out="$2"
+  cd /c3/repo || exit 9; C=/opt/c3tool/bin/cargo; out="$1"; shift
   git add -N . 2>/dev/null; git diff > "$out/diff.patch"
   { echo "diff_files $(git diff --name-only | wc -l) insertions_deletions $(git diff --shortstat | tr -s " ")"
-    for step in "check -p $crate --all-targets" "test -p $crate" "clippy -p $crate --all-targets -- -D warnings" "fmt -p $crate -- --check"; do
+    for crate in "$@"; do for step in "check -p $crate --all-targets" "test -p $crate" "clippy -p $crate --all-targets -- -D warnings" "fmt -p $crate -- --check"; do
       if timeout 1500 $C $step > "$out/verify.log.tmp" 2>&1; then echo "PASS cargo $step"; else echo "FAIL cargo $step"; fi
       { echo "== cargo $step"; tail -40 "$out/verify.log.tmp"; } >> "$out/verify.log"
-    done; rm -f "$out/verify.log.tmp"; } > "$out/verify.txt"' sh "$crate" /c3s/scratch 9>&-
+    done; done; rm -f "$out/verify.log.tmp"; } > "$out/verify.txt"' sh /c3s/scratch $crates 9>&-
 vrc=$?
 set -e
 mv "$dir/scratch/diff.patch" "$dir/scratch/verify.txt" "$dir/scratch/verify.log" "$dir/" 2>/dev/null || true
 # What the task asked for, read from the working tree (pin files overlaid by the session's).
+while read -r family crate fn rest; do
 tree="$dir/tree.tmp"; rm -rf "$tree"; mkdir -p "$tree"
 if [ "$family" = split ]; then files="${rest%% *}"; else files="$rest"; fi
 args=""
@@ -107,12 +111,13 @@ for f in $files; do
 done
 python3 "$root/scripts/bench/mem_corpus_c3_gen.py" --measure "$family" "$fn" $args >> "$dir/verify.txt" || echo "measure failed" >> "$dir/verify.txt"
 rm -rf "$tree"
+done < "$dir/focus.txt"
 rm -rf "$dir/upper/target" "$dir/ovwork" "$dir/tmp"
 mv "$dir/out/run" "$run"; rmdir "$dir/out" 2>/dev/null || true
 {
   echo "session $(basename "$dir") model=$model window=$window workspace_commit=$commit"
-  echo "limits token_ceiling=$tokens max_turns=160 max_tool_calls=160 wall_seconds=$wall model_call_seconds=300 shell_seconds=600 max_output_tokens=32768"
-  echo "focus $(cat "$dir/focus.txt")"
+  echo "limits token_ceiling=$tokens max_turns=$calls max_tool_calls=$calls wall_seconds=$wall model_call_seconds=300 shell_seconds=600 max_output_tokens=32768"
+  echo "focus $(paste -sd";" "$dir/focus.txt")"
   [ -z "${extra[*]}" ] || echo "flags ${extra[*]}"
   echo "commit $(git -C "$root" rev-parse --short HEAD) om-loop sha256 $(sha256sum "$loop" | cut -c1-16) om-server sha256 $(sha256sum "$server" | cut -c1-16)"
   echo "start $start end $end om-loop exit $rc verify exit $vrc"
