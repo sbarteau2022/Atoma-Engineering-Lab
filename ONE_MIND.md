@@ -8912,18 +8912,21 @@ Format checked against zed.dev/docs/ai/external-agents on 2026-12-25 (custom age
 
 **Grounding (R22).** *Relational context:* R22 (§2) is prose that threads carry out by hand; nothing enforces it, and it was breached twice (B1-REC, PUMP-1). `om-frontier` (PH-3, §8.4.8) is the same idea as code: four stages under the owner's approval, a pinned preregistration, a baseline, brigade cycles of isolated orders, strikes, a fail-closed reviewer and one chained log; it has never had a model behind its seats (H-HARNESS-01). Between them, three later packets already built most of a brigade on the agent loop that does run on a model: slices (CTX-3, CODE-4), the dispatcher (`om-loop dispatch`, DISPATCH), the contract and handback (WHY-1 §3.6.5, GOVERN-1/2 §8.4.69), the coordinator and governor (`om-coord`, GOV-ACT §8.4.57). So there are three partial loops, not two. *Frontier:* FRONTIER.md's harness sections (C-HAR.1, C-HAR.2) hold no read of how coding agents split work among subagents; that deepdive is owed before the loop itself is built. PLAN-L needs none: it only extends this repository's own slices (CODE-4). *Hypothesis:* one loop, whose stages are `om-frontier`'s and whose brigade cycle is `om-loop dispatch`, removes the duplicate order runner and makes R22 checkable; the line planner below is the first step, because every later step reads its allocations.
 
-**The one loop (designed).** One definition, eight phases, each with its owner, its record and the check that closes it. The prose of R22 stays in §2 (owner-only) until the owner retires it in favour of this table.
+**The owner's definition (Stewart, 2026-12-25 19:32Z, verbatim; it governs this section where they differ).** "r22 does deepresearch with xhigh thinking on, executes the machine generated typed graph, and code graph of the orchestrators scope ( a workflow type relational recurrant DAG), in parallel. Research comes back, and we assess the gap were trying to fill against past and present engineering implementations, we pattern match where the engineering wins came from and use the pattern to extend prediction into the future, we allow the absolute frontier to become the baseline to implement, and then try to prove the prediction(s) value and throughput gains, if they are there we decide what to implement based on data. that decision defines the SITREP." Master SITREP: "objective: Full scope of the problem; framework languages required (w/versions); Define the team by these roles: senior engineer, staff engineer, adversarial auditor, QA Engineer/Testing, Security and Compliance Engineer, Software Engineer". Then: rigorous decomposition into those roles; isolated workspaces; "shell commands are available to the orchestrator alone, no subagent will be allowed access to anything they dont need"; each subagent a "targeted, non-over,lapping sitrep, with quality gates, requirements for submission for audit and integration, temp 0 (greedy sampling), Edge Cases that need to be well defined and accounted for, must past testing in the workspace to be eligible"; "orchestrator smokes the telemetry and observability integrations, and certifies green for each agent and workspaces, and the entire space as well. once certified green, the subagents can get to work"; "some engineers will require the qa to run testing and get signoffs from various engineers to be eligible to send the code up"; "orchestrator certifies testing for the suite and refactor. all necessary engineers have contributed to their slices, and will serve as the implementation engineer into the actual codebase."
+
+**The one loop (designed).** One definition, nine phases, each with its owner, its record and the check that closes it. The prose of R22 stays in §2 (owner-only) until the owner retires it in favour of this table.
 
 | Phase | Does | Built by | Closed by |
 |---|---|---|---|
-| 1 Ground | callers, neighbours and goal of the target (code graph neighbourhood); the FRONTIER section; a hypothesis | `om-frontier` stages Research and Audit | three named sources; audit touched no target file (`StageCheck`) |
-| 2 Design and preregister | the design and the prereg with its kill line | stages Design and Preregistration, owner's approval where §6 asks for it | prereg pinned by digest |
+| 1 Ground | in parallel: deep research (high reasoning budget) and execution of the typed graph and the code graph of the orchestrator's scope; the gap against past and present implementations; where the wins came from; predictions extended from that pattern; the frontier taken as the baseline | `om-frontier` stages Research and Audit | three named sources; audit touched no target file (`StageCheck`) |
+| 2 Prove and decide | each prediction's value and throughput gain measured against the frontier baseline, its kill line frozen first; what is built is decided on the data, and that decision is the master SITREP | stages Design and Preregistration, owner's approval where §6 asks for it | prereg pinned by digest; the decision cites the measurement |
 | 3 Plan | the brigade's area cut into allocations; one contract and one scoped SITREP for each | `om-loop slice plan` (built, below); contract from the code graph (R24) | `slice check` passes; no two allocations share a span |
-| 4 Dispatch | one isolated workspace and one `om-loop` run per allocation; the coordinator watches, the subagent sees no budget | `om-loop dispatch`, `om-coord`, governor | each child ends with a handback or a bound report (R25) |
-| 5 Check | each submission inside its allocation; the handback answers every seam | `slice submit`, handback check (GOVERN-2) | submission check and handback taken |
-| 6 Audit | QA reruns the tests in scope; a fresh adversarial auditor (never the author, R15) attacks the change | auditor seat (designed) | findings answered; same auditor re-reads fixes |
-| 7 Merge | merge with the seam proof, gates, a `CERTIFIED` line | `slice merge`, gate | spliced files proven; gates green |
-| 8 Record and learn | the report, the lesson of each failed attempt, mint after audit only | `om-report`, LESSON-1 (§8.4.68), memory policy below | report verifies; lessons cite their run |
+| 4 Certify green | the orchestrator smoke-tests telemetry and observability for each agent, each workspace and the whole space, and certifies them green | not built (needs TEL-1: no time-to-first-token or inter-token timing today) | a green certificate for every agent and workspace and for the space |
+| 5 Dispatch | one isolated workspace and one `om-loop` run per allocation; the coordinator watches, the subagent sees no budget | `om-loop dispatch`, `om-coord`, governor | each child ends with a handback or a bound report (R25) |
+| 6 Check and sign off | each submission passed its tests in its workspace, lies inside its allocation and answers every seam in its handback; where the SITREP names them, QA's test run and other engineers' sign-offs | `slice submit`, handback check (GOVERN-2); sign-offs not built | submission check, handback and named sign-offs taken |
+| 7 Audit | QA reruns the tests in scope; a fresh adversarial auditor (never the author, R15) attacks the change | auditor seat (designed) | findings answered; same auditor re-reads fixes |
+| 8 Integrate | each engineer is the implementation engineer of its slice; the orchestrator runs the merge for it (it alone has the shell), slices one at a time, then certifies the suite and the refactor | `slice merge`, gate | spliced files proven; suite green; a `CERTIFIED` line |
+| 9 Record and learn | the report, the lesson of each failed attempt, mint after audit only | `om-report`, LESSON-1 (§8.4.68), memory policy below | report verifies; lessons cite their run |
 
 Failure inside any phase follows R25 and the fail-forward rule of the harness R22 card (§12 there): an identical retry is refused, the approach must change, and the change is stated. Outside the loop, R22's janitor and write-up roles stay as they are. What retires: `om-frontier`'s own order runner (orders one at a time in its own copies), replaced by phase 4; its stages, log and views stay. Order of work: after the crash-safety items H-01 to H-05 (harness scope, 2026-12-23), as the owner's harness audit requires; only PLAN-L is built now, because he asked for it by name.
 
@@ -8931,29 +8934,32 @@ Failure inside any phase follows R25 and the fail-forward rule of the harness R2
 
 | | Master SITREP (orchestrator) | Scoped SITREP (each subagent) |
 |---|---|---|
-| Holds | goal, prereg id and digest, phase, every allocation and its state, telemetry summary, budget used and left, open findings, failed approaches and why | its allocation (paths and line ranges), its contract (seams it must answer, gates, edge cases in four classes: environment, wear, code, acts of God), what it must hand back, approaches that already failed and why |
+| Holds | objective (the full scope of the problem), frameworks and languages with versions, the team by the six roles, the data-backed decision, prereg id and digest, phase, every allocation and its state, telemetry summary, budget used and left, open findings, failed approaches and why | its role, its allocation (paths and line ranges), the owners of the other side of each of its seams, its contract (seams it must answer, gates, edge cases in four classes: environment, wear, code, acts of God), what it must hand back, approaches that already failed and why |
 | Never holds | - | budget, telemetry, other subagents' work (owner, 2026-12-24 12:17Z) |
 | Written | at plan, after every handback, at every reset | at dispatch, at every reset of that run, when a handback is refused |
 | Givens | certified or re-derived values only (owner, 06:07Z: "if certified and rederived are not present the subagent should refuse and push the workspace package back to the principal engineer") | same; a missing given is a refusal, not a guess |
 | Checked | readback gate (built): the model restates it and the restatement is compared | same gate |
 
-**Policy 2: tools for each role (designed; tool names are the loop's `ToolTarget`s).** A role gets only what its scope needs; the dispatcher's template already refuses options a child may not take.
+**Policy 2: tools for each role (designed; tool names are the loop's `ToolTarget`s).** The owner's rule: the shell is the orchestrator's alone, and no subagent gets anything it does not need. A subagent runs its tests through one fixed command that the orchestrator sets in its workspace and the subagent cannot edit; it never gets a shell. The dispatcher's template already refuses options a child may not take; the jailed shell of a child run is to be replaced by that fixed command.
 
 | Role | Reads | Changes | Runs | Sees telemetry or budget |
 |---|---|---|---|---|
-| Orchestrator (principal) | everything: `FileRead`, `SymbolRead`, `GraphWalk`, `SeamWalk`, `LibraryQuery`, `Research`, `MemoryRecall` | the plan, contracts, SITREPs; merges | `slice plan/check/merge`, `dispatch`, gates | yes |
-| Builder subagent (staff, senior, software) | its allocation, its boundary, the graph neighbourhood | its allocation only (submission check) | jailed shell, tests in scope, `om-calc` for every number (no mental math, owner 2026-12-25) | no |
-| Security and compliance | the change and its seams | findings only | security checks in scope | no |
-| QA and testing | the change, its tests | tests under its own allocation | the tests in scope | no |
-| Adversarial auditor | the change, the contract, the handback | findings only | anything read-only, planted faults in a copy | no |
-| Janitor, write-up (outside) | main | §8.9 deletions; the write-up | gates | no |
+| Orchestrator (principal engineer) | everything: `FileRead`, `SymbolRead`, `GraphWalk`, `SeamWalk`, `LibraryQuery`, `Research`, `MemoryRecall` | the plan, SITREPs, contracts; runs every merge | the shell; `slice plan/check/merge`, `dispatch`, gates | yes |
+| Staff engineer | its allocation, its boundary, the graph neighbourhood across the disciplines it joins | its allocation | its fixed test command; `om-calc` for every number | no |
+| Senior engineer | its allocation, its boundary, the graph neighbourhood | its allocation | its fixed test command; `om-calc` | no |
+| Software engineer | its allocation and its boundary | its allocation | its fixed test command; `om-calc` | no |
+| Security and compliance engineer | the change and its seams | findings; its allocation where it is given one | the security checks set for it | no |
+| QA engineer and testing | the change and its tests | tests under its own allocation | the tests in scope, for the sign-offs it gives | no |
+| Adversarial auditor | the change, the contract, the handback; never the author's reasoning | findings only | read-only checks; planted faults in a copy | no |
+
+Outside the loop, R22's janitor and write-up agent keep their rights in §2.
 
 **Policy 3: sampling presets (designed).** Each seat and turn kind has one declared preset, recorded in the run's plan, never changed per token (the per-token rule stays in the closed lossy class, dynamic-sampling siege 2026-12-24). Today the served path is greedy only: `om-server` refuses `temperature` other than 0 (`text.rs`), so only P-EXACT can run on our server; P-EXPLORE waits for build steps 1 to 3 of that siege (keyed sampling, admitted rule, recorded and checked by `verify_run`).
 
 | Preset | Rule | For |
 |---|---|---|
-| P-EXACT | greedy, temperature 0 | building, tool calls, checks, audits, replay |
-| P-EXPLORE | the model card's own default, keyed by (request seed, position), recorded | research and design ideas only; never a tool call |
+| P-EXACT | greedy, temperature 0 | every subagent, always (owner, 19:32Z); the orchestrator's tool calls and checks; replay |
+| P-EXPLORE | the model card's own default, keyed by (request seed, position), recorded | the orchestrator's research only; never a subagent, never a tool call |
 | Hosted model | the provider's parameters, recorded with the reply | as P-EXACT where the provider allows 0 |
 
 **Policy 4: memory lifecycle (designed, on §3.5.5 and §3.5.6).** Every durable byte goes through the same states: written, verified (hash), optionally minted (a lesson or atom citing its source hashes, after audit only), vaulted (the store returns id and digest), evicted (never before the vault confirms), tombstoned. Nothing is edited in place. A subagent writes nothing durable except its handback.
