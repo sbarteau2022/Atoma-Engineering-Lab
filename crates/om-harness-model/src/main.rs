@@ -3163,6 +3163,7 @@ fn grant_lines(args: &Args) -> String {
             "work-dir: {:?} (--work-dir: the folder the run's commands work in and the jail lets them write)\n",
             dir.display().to_string()
         ));
+        out.push_str(&shell::work_control_line());
     }
     if !args.shell_env.is_empty() {
         let names: Vec<_> = args
@@ -3454,8 +3455,15 @@ fn commands_jail(
     write: Vec<PathBuf>,
     tmp: Option<PathBuf>,
     choice: shell::JailChoice,
+    in_work: bool,
 ) -> Result<om_harness::Jail, String> {
-    let jail = choice.jail(read, write)?;
+    let mut jail = choice.jail(read, write)?;
+    // Packet ACP-1: a `--work-dir` is the person's own project; where this
+    // system's jail can, its control files are kept from the commands too
+    // (`shell::work_control_line`).
+    if in_work && om_harness::jail::KEEPS_CONTROL_FILES {
+        jail = jail.keep_control_files(true)?;
+    }
     match tmp {
         Some(tmp) => jail.with_tmp(tmp),
         None => Ok(jail),
@@ -3681,6 +3689,7 @@ fn run_in(
             now(&args.shell_write),
             None,
             args.shell_jail,
+            args.work_dir.is_some(),
         )?;
     }
     // Review of the second round's fixes, finding H4-5. The memory and the
@@ -3884,7 +3893,13 @@ fn run_in(
                 ]);
                 write.push(draft.clone());
             }
-            let jail = commands_jail(read, write, Some(shell_tmp), args.shell_jail)?;
+            let jail = commands_jail(
+                read,
+                write,
+                Some(shell_tmp),
+                args.shell_jail,
+                args.work_dir.is_some(),
+            )?;
             say!(
                 "shell jail: abi={} handled={:#x} read={} write={} tmp=shell-tmp os={}",
                 jail.abi(),

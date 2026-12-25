@@ -45,13 +45,13 @@
 //!   agents' settings folders, `.mcp.json`, `.envrc`; [`control_files`])
 //!   are digested before and after each prompt; a change is named in the
 //!   editor and in `edge.log`. Where the walk stops at a bound the session
-//!   says so once.
+//!   says so once. That shows a change; it does not prevent one where the
+//!   system's jail cannot keep those files read-only (Linux; on a Mac
+//!   `om_jail::Jail::keep_control_files` keeps them, `run.txt` says which).
 //! - The sessions folder, each session's folder, its prompt files and
 //!   `edge.log` are the account's alone (om-private). A session whose
 //!   `edge.log` cannot be opened is refused; an answer it cannot record
 //!   refuses the call. `run.txt` names the project folder (`work-dir:`).
-//!   That shows it; it does not prevent it (the jail grants the project
-//!   folder whole until om-jail can keep such paths read-only).
 //! - `session/cancel` sets the run's cancel reading; the loop closes the run
 //!   `Cancelled` at its next reading, and the prompt is answered
 //!   `cancelled`. A model call in flight is not interrupted (the HTTP edge
@@ -855,6 +855,8 @@ fn title_of(text: &str) -> String {
         .find(|l| !l.trim().is_empty())
         .unwrap_or("")
         .trim();
+    let first = visible(first);
+    let first = first.as_str();
     let mut title: String = first.chars().take(100).collect();
     if first.chars().count() > 100 || text.lines().filter(|l| !l.trim().is_empty()).count() > 1 {
         title.push_str(" …");
@@ -1291,8 +1293,8 @@ impl Server {
             stop_told: AtomicBool::new(false),
         });
         let _ = shared.note(&format!(
-            "session {session_id} cwd={} mode={}",
-            cwd.display(),
+            "session {session_id} cwd={:?} mode={}",
+            cwd.display().to_string(),
             self.default_mode.id()
         ));
         self.wire.respond(
@@ -1357,7 +1359,15 @@ impl Server {
                 "session/set_mode: auto is refused: the shell has no jail (--unjailed-shell), so every call asks",
             ),
             Some(m) => {
-                let _ = session.shared.note(&format!("mode {}", m.id()));
+                // A change to `auto` that cannot be recorded is refused, as
+                // an answer that cannot be recorded is.
+                if !session.shared.note(&format!("mode {}", m.id())) && m == Mode::Auto {
+                    return wire.respond_error(
+                        Some(id),
+                        INTERNAL_ERROR,
+                        "session/set_mode: auto is refused: this session's edge.log cannot record the change",
+                    );
+                }
                 session.shared.mode.store(m as u8, Ordering::SeqCst);
                 // Any choice of mode starts it afresh: `ask` chosen again
                 // asks again, whatever was allowed for the session before.
@@ -1647,12 +1657,31 @@ pub fn visible(text: &str) -> String {
 }
 
 /// Characters that change the direction text is drawn in (U+061C, U+200E,
-/// U+200F, U+202A to U+202E, U+2066 to U+2069) or draw nothing (U+00AD,
-/// U+180E, U+200B to U+200D, U+2060 to U+2064, U+FEFF).
+/// U+200F, U+202A to U+202E, U+2066 to U+2069), break a line where a
+/// reader sees none (U+2028, U+2029), or draw nothing (U+00AD, U+034F,
+/// U+115F, U+1160, U+180E, U+200B to U+200D, U+2060 to U+2064, U+206A to
+/// U+206F, U+3164, U+FEFF, U+FFA0, U+FFF9 to U+FFFB, the tags U+E0000 to
+/// U+E007F).
 fn hidden_char(c: char) -> bool {
     matches!(
         c as u32,
-        0x00AD | 0x061C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x2069 | 0xFEFF
+        0x00AD
+            | 0x034F
+            | 0x061C
+            | 0x115F
+            | 0x1160
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x2028
+            | 0x2029
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0x3164
+            | 0xFEFF
+            | 0xFFA0
+            | 0xFFF9..=0xFFFB
+            | 0xE0000..=0xE007F
     )
 }
 
@@ -1748,10 +1777,7 @@ pub fn control_files(root: &Path) -> BTreeMap<String, Digest32> {
             let is_dir = meta.is_dir();
             match (name.as_str(), is_dir) {
                 (".git", true) => {
-                    take_file(root, &path.join("config"), &mut found);
-                    for sub in ["hooks", "info"] {
-                        take_tree(root, &path.join(sub), 2, &mut found);
-                    }
+                    take_git_dir(root, &path, 3, &mut found);
                     if let Some(hooks) = hooks_path(&dir, &path.join("config")) {
                         if hooks.starts_with(root) {
                             take_tree(root, &hooks, 2, &mut found);
@@ -1759,6 +1785,16 @@ pub fn control_files(root: &Path) -> BTreeMap<String, Digest32> {
                     }
                 }
                 (n, true) if CONTROL_DIRS.contains(&n) => take_tree(root, &path, 4, &mut found),
+                // A control folder that is a link: the link itself, and the
+                // folder it names when that lies in the project.
+                (n, false) if CONTROL_DIRS.contains(&n) && meta.file_type().is_symlink() => {
+                    take_file(root, &path, &mut found);
+                    if let Ok(target) = std::fs::canonicalize(&path) {
+                        if target.starts_with(root) && target.is_dir() {
+                            take_tree(root, &target, 4, &mut found);
+                        }
+                    }
+                }
                 (n, false) if CONTROL_FILES.contains(&n) => take_file(root, &path, &mut found),
                 (_, true)
                     if !meta.file_type().is_symlink()
@@ -1809,6 +1845,36 @@ fn take_file(root: &Path, path: &Path, found: &mut BTreeMap<String, Digest32>) {
     found.insert(name, digest);
 }
 
+/// What git obeys in the git directory `git`: its `config` and
+/// `config.worktree`, everything under `hooks/` and `info/`, and the same
+/// for each submodule's directory under `modules/`, to `depth` levels of
+/// nested submodules.
+fn take_git_dir(root: &Path, git: &Path, depth: usize, found: &mut BTreeMap<String, Digest32>) {
+    take_file(root, &git.join("config"), found);
+    take_file(root, &git.join("config.worktree"), found);
+    for sub in ["hooks", "info"] {
+        take_tree(root, &git.join(sub), 2, found);
+    }
+    if depth == 0 {
+        return;
+    }
+    let Ok(modules) = std::fs::read_dir(git.join("modules")) else {
+        return;
+    };
+    for module in modules.flatten() {
+        let path = module.path();
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            // A submodule's name may hold slashes: its git directory is
+            // where `config` stands, one or more levels down.
+            if path.join("config").exists() {
+                take_git_dir(root, &path, depth - 1, found);
+            } else {
+                take_tree(root, &path, 3, found);
+            }
+        }
+    }
+}
+
 /// The folder `core.hooksPath` names in the git configuration `config` of
 /// the repository whose work tree is `tree`, resolved against `tree`.
 fn hooks_path(tree: &Path, config: &Path) -> Option<PathBuf> {
@@ -1820,40 +1886,44 @@ fn hooks_path(tree: &Path, config: &Path) -> Option<PathBuf> {
         .read_to_string(&mut text)
         .ok()?;
     let mut in_core = false;
+    let mut last: Option<String> = None;
     for line in text.lines() {
-        let line = line.trim();
+        let mut line = line.trim();
         if line.starts_with('[') {
-            in_core = line.to_lowercase().starts_with("[core");
-            continue;
+            let Some(end) = line.find(']') else { continue };
+            in_core = line[1..end].trim().eq_ignore_ascii_case("core");
+            // `[core] hooksPath = x` on one line.
+            line = line[end + 1..].trim();
         }
-        if !in_core {
+        if !in_core || line.is_empty() {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
         if key.trim().eq_ignore_ascii_case("hookspath") {
-            let value = value.trim().trim_matches('"');
-            let path = Path::new(value);
-            let joined = if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                tree.join(path)
-            };
-            let resolved: PathBuf = joined.components().fold(PathBuf::new(), |mut p, c| {
-                match c {
-                    std::path::Component::ParentDir => {
-                        p.pop();
-                    }
-                    std::path::Component::CurDir => {}
-                    other => p.push(other),
-                }
-                p
-            });
-            return Some(resolved);
+            // Git takes the last value; a comment after it is not part of it.
+            let value = value.split([';', '#']).next().unwrap_or("");
+            last = Some(value.trim().trim_matches('"').to_string());
         }
     }
-    None
+    let value = last?;
+    let path = Path::new(&value);
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        tree.join(path)
+    };
+    Some(joined.components().fold(PathBuf::new(), |mut p, c| {
+        match c {
+            std::path::Component::ParentDir => {
+                p.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => p.push(other),
+        }
+        p
+    }))
 }
 
 fn take_tree(root: &Path, dir: &Path, depth: usize, found: &mut BTreeMap<String, Digest32>) {
@@ -1870,7 +1940,9 @@ fn take_tree(root: &Path, dir: &Path, depth: usize, found: &mut BTreeMap<String,
     }
 }
 
-/// The names whose digest differs, appeared or went, in order.
+/// The names whose digest differs, appeared or went, in order, each
+/// written as a quoted string (`{:?}`): a file's name may hold a line
+/// break, and these names go into `edge.log` and the editor.
 fn changed_names(
     before: &BTreeMap<String, Digest32>,
     after: &BTreeMap<String, Digest32>,
@@ -1879,13 +1951,13 @@ fn changed_names(
     for (name, d) in after {
         match before.get(name) {
             Some(b) if b == d => {}
-            Some(_) => names.push(format!("{name} (changed)")),
-            None => names.push(format!("{name} (new)")),
+            Some(_) => names.push(format!("{name:?} (changed)")),
+            None => names.push(format!("{name:?} (new)")),
         }
     }
     for name in before.keys() {
         if !after.contains_key(name) {
-            names.push(format!("{name} (removed)"));
+            names.push(format!("{name:?} (removed)"));
         }
     }
     names
