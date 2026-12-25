@@ -347,6 +347,8 @@ fn policy_file(
 
 fn coord_log(out: &Path) -> CoordLog {
     let head = hex(&std::fs::read_to_string(out.join("coord/coord.head")).unwrap());
+    // Every closed coordinated run of these tests can be shown (EDGE-3).
+    om_ares::record::events_of(out).unwrap();
     CoordLog::read_verified(&out.join("coord/coord.log"), head).unwrap()
 }
 
@@ -677,6 +679,96 @@ fn a_person_on_the_seat_nudges_a_running_child() {
 
     let v = verify(&out).unwrap();
     assert!(v.coordinator.unwrap().contains("sent 1"));
+
+    the_app_edge_shows_the_run(&out, &clog, act);
+}
+
+/// Packet EDGE-3: the run's events log filled from the coordinated run just
+/// made: every entry of both chains and the act, once, in the order the
+/// coordinator saw them. A changed act, tap or read is refused.
+fn the_app_edge_shows_the_run(out: &Path, clog: &CoordLog, act: Digest32) {
+    use om_ares::record::{check, events_of, fill, EVENTS_LOG};
+    use om_ares::view::{EventBody, EventSource};
+
+    let f = fill(out).unwrap();
+    let c = check(out).unwrap();
+    assert_eq!((f.held, c.missing), (0, 0));
+    assert_eq!(c.log.end.map(|e| e.0), Some(clog.head().0));
+    let events = c.log.events;
+    let (_, child) = read_run(&out.join("slices/packet-a/run"));
+    let of = |s: &EventSource| -> Vec<[u8; 32]> {
+        let mut r: Vec<_> = events.iter().filter(|e| e.source == *s).collect();
+        r.retain(|e| !matches!(e.body, EventBody::End { .. }));
+        r.iter().map(|e| e.receipt.0).collect()
+    };
+    let digests = |d: Vec<Digest32>| d.iter().map(|d| d.0).collect::<Vec<_>>();
+    let agent = "packet-a".to_string();
+    assert_eq!(
+        of(&EventSource::Tap { agent }),
+        digests(child.entries().iter().map(|e| e.digest()).collect())
+    );
+    assert_eq!(
+        of(&EventSource::Coord),
+        digests(clog.entries().iter().map(|e| e.digest()).collect())
+    );
+    let at = events
+        .iter()
+        .position(|e| e.source == EventSource::Seat)
+        .expect("the person's act is an event");
+    assert_eq!(events[at].receipt.0, act.0);
+    let EventBody::SeatAct {
+        act: shown,
+        principal,
+    } = &events[at].body
+    else {
+        panic!("not a seat act: {:?}", events[at])
+    };
+    assert_eq!(principal.0, [7; 32]);
+    assert_eq!(
+        *shown,
+        om_ares::view::SeatAct::Nudge {
+            agent: "packet-a".into(),
+            text: "check the empty input first".into()
+        }
+    );
+    assert!(matches!(&events[at + 1].body, EventBody::CoordEntry { entry } if entry == "seat"));
+    // Every read stands right after the tap entry whose digest it names.
+    let mut coord = clog.entries().iter();
+    for (i, e) in events.iter().enumerate() {
+        if e.source != EventSource::Coord || matches!(e.body, EventBody::End { .. }) {
+            continue;
+        }
+        if let CoordKind::Read { head, .. } = &coord.next().unwrap().body().kind {
+            assert_eq!(events[i - 1].receipt.0, head.0);
+        }
+    }
+
+    // The dispatch still verifies with the edge's folder in it.
+    verify(out).unwrap();
+    // The stored act changed, then the newest tap entry gone.
+    let log = std::fs::read(out.join(EVENTS_LOG)).unwrap();
+    let stored = out.join("coord/store").join(act.to_string());
+    let bytes = std::fs::read(&stored).unwrap();
+    let mut bad = bytes.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    std::fs::write(&stored, &bad).unwrap();
+    assert!(events_of(out).unwrap_err().contains(&act.to_string()));
+    std::fs::write(&stored, &bytes).unwrap();
+    let tap = out.join("spool/packet-a/tap");
+    let mut frames: Vec<_> = std::fs::read_dir(&tap)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    frames.sort();
+    std::fs::remove_file(frames.last().unwrap()).unwrap();
+    assert!(events_of(out)
+        .unwrap_err()
+        .contains("does not end where its own log does"));
+    // With the child's own head gone too, the coordinator's reads or the
+    // events already written still tell.
+    std::fs::remove_file(out.join("slices/packet-a/run/loop.head")).unwrap();
+    assert!(check(out).is_err() && fill(out).is_err());
+    assert_eq!(std::fs::read(out.join(EVENTS_LOG)).unwrap(), log);
 }
 
 /// Packet GOV-5: the same nudge under `governed on`. The coordinator shows

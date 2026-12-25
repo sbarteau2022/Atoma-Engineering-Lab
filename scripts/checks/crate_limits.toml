@@ -36,8 +36,9 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # them (Result 9). The room left is about what it was before the cut.
 [om-harness]
 src_lines = 53500
-dependents = ["om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
+dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
+# + om-ares, packet EDGE-3, 2026-12-25: the app edge shows a run from its own loop log, read by the crate that writes it.
 # src_lines 53150 -> 53350, packet GOV-5, 2026-12-24: the nudge point (LoopPoint::Nudge) and the coordinator chain's Governed entry (tag 0x08).
 # src_lines 53350 -> 53500, packet PIN-1, 2026-12-24 (C65): the core view the model pins with memory_commit(pin=true),
 # rewritten only by an archive step and kept through a reset (NoticeRole::Core, tag 0x0f).
@@ -46,9 +47,10 @@ dependents = ["om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harnes
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,
 # the competition entry (packet PLE-1), which main gained the same day: this list is the two lists joined. 27 with
 # om-seal (packet SEAL, a tool crate): its refusals and digests are om-ir's and it names them.
+# 28 with om-ares (packet EDGE-3, 2026-12-25): it reads the harness's logs, whose digests are om-ir's, and names them.
 [om-ir]
 src_lines = 1900
-dependents = ["om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
+dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
 
 # Packet HARDEN-1 (ONE_MIND.md §8.4.48) took it from 2500 to 3100 lines while the folder rule stood in it. The rule left
 # for om-private, a crate of the base, and the limit follows the crate down: 1993 lines. From 2100 to 2250 on
@@ -71,7 +73,9 @@ dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-
 # the workspace. Two in five lines are comment: every rule says what it keeps out and what it does not.
 [om-private]
 src_lines = 1350
-dependents = ["om-harness-model", "om-server"]
+# + om-ares (the run's events log) and om-mind (its folder and exports), PR 233, 2026-12-24: the rule of §3.9 that such
+# a folder or log goes through this crate.
+dependents = ["om-ares", "om-harness-model", "om-mind", "om-server"]
 
 [om-regulator]
 src_lines = 14600

@@ -1,0 +1,87 @@
+governor-r22: one governor, the regulator's shadow verdict on the agent
+loop. R22 card.
+
+Date: 2026-12-24. Branch: claude/project-thread-0r1na3.
+Author: the thread "Build the five signature designs", which also built the
+packet. This card was written after the build, not before it, so its
+predictions concern runs not yet made. Under R15 the author does not certify
+this; it waits for the nightly review.
+
+Asked by the owner, 2026-12-24: build the five designs of the audit "Atoma
+architecture audit and five signature implementations", with "security and
+compliance as first principles" (11:47Z).
+
+Labels: READ = read in this repository (om-harness agent/run.rs, om-harness-
+model regulate.rs, ONE_MIND 8.4.51). CITED = read outside it on
+2026-12-24, entry in FRONTIER.md C-HAR.2 unless another is named; what was
+read of each source is in its read_by line. INFERRED = reasoning from the
+two. MEASURED = run for this card or the packet.
+
+
+1. WHAT WE HAVE (READ)
+
+  At three points (reset or continue, how many recalled entries, send a nudge
+  or wait) the regulator scores the options and its proposal is a chained
+  receipt. The default always runs. The worker sees none of it, as the owner
+  asked (2026-12-24, 12:17Z: "Sub agents dont get telemetry access").
+
+
+2. THE FRONTIER (CITED)
+
+  who                    does                          what they learned
+  CompactionRL (40)      trains task and summary       how a context is compacted
+                         together                      moves task success by 5 to 7
+                                                       points
+  CWL (41)               evicts by a typed graph,      structure decides better than
+                         no model call                 age; side effects on
+                                                       behaviour not isolated
+  deterministic logging  shows the usual estimators    a fixed policy's log cannot
+  (42)                   fail when logging is fixed    value another policy
+  beyond overlap (43)    bounds instead of a value     bounds need an argued
+                                                       smoothness
+
+  What differs here (INFERRED): every verdict has a receipt and replays. None
+  of the parts read describes that. It is an audit property and says nothing
+  yet about whether the verdicts are good.
+
+
+3. THE MAIN FINDING: WHAT A SHADOW LOG CAN SHOW
+
+  Our default always runs, so the log never holds the outcome of a proposal
+  that differed from it. By (42) and (43) no amount of shadow data values the
+  regulator's choice. A shadow run can show that it is recorded, that it
+  replays, that the worker cannot see it, and how often it disagrees.
+  To open a verdict to act, one of two is needed:
+    a. a second arm in which the proposal runs, on paired tasks; or
+    b. a coin with a recorded seed and probability at each point, so the
+       usual estimators apply.
+  Recommendation: (b) at the reset point first, where both choices are
+  allowed today; the drawn probability goes into the Governed entry so the
+  run still replays. It needs an acting point, which Q12 keeps closed, so it
+  is a proposal and nothing is built.
+  PR-GOV-1 is consistent with this: P3 can only refute "always wait", and
+  the block says a pass after a nudge does not prove the nudge caused it.
+
+  Second finding: the reset verdict scores tokens only. (40) says the choice
+  moves task success. The owner said the same of quality ("not just complete
+  or not, pass/fail", 12:27Z). A least-tokens verdict must not act on resets.
+
+
+4. SECURITY
+
+  A worker told its budget can save by stopping early and calling it done; the
+  owner named that risk. The verdict therefore stays out of requests, reset
+  reports and recalls, and consumption is scored only among accepted runs
+  (the shadow budget belongs to the LESSON packet). A worker can still see
+  gaps in entry numbers: it can tell that something is recorded, not what.
+
+
+5. PREDICTIONS
+
+  V1  On runs with resets, the least-tokens rule proposes a reset at nearly
+      every trigger once the last context passes the report budget: a constant,
+      not a policy. False if it disagrees with that threshold on more than one
+      point in ten.
+  V2  With the seeded coin at the reset point, the estimate from the mixed log
+      agrees in sign with a separate paired arm. False if the signs differ and
+      both intervals exclude zero.
