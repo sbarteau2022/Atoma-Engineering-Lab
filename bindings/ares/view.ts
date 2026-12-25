@@ -3,9 +3,13 @@ export type Digest = string;
 export type RunId = string;
 export type RunSummary = { id: RunId, 
 /**
- * The plan's digest in the plan library.
+ * The digest of the plan its record names; `null` until it has closed.
  */
-plan: Digest, 
+plan: Digest | null, 
+/**
+ * For a run started here, the plan's digest in the plan library.
+ */
+library: Digest | null, 
 /**
  * The name of the principal that started it (the token file's name).
  */
@@ -15,8 +19,22 @@ started_by: string,
  */
 started_seq: string, state: RunState, };
 export type RunState = { "kind": "starting" } | { "kind": "running" } | { "kind": "closed", head: Digest, outcome: string, } | { "kind": "stopped", by: StopBy, } | { "kind": "failed", hole: string, };
-export type StopBy = "coordinator" | "seat";
+export type StopBy = "coordinator" | "seat" | "edge" | "wall";
 export type AgentStatus = { name: string, chain_head: Digest, entries: string, };
+export type OpenProposal = { agent: string, 
+/**
+ * The coordinator's entry that took it in: its receipt.
+ */
+entry: Digest, proposal: Digest, why: string, approach: string, 
+/**
+ * What it asks the coordinator, when it asks something.
+ */
+ask: string | null, };
+export type SentNudge = { agent: string, 
+/**
+ * The coordinator's entry that sent it: its receipt.
+ */
+entry: Digest, nudge: Digest, text: string, };
 export type RunStatus = { summary: RunSummary, agents: Array<AgentStatus>, 
 /**
  * The `seq` of the last entry of the run's `events.log`.
@@ -25,7 +43,12 @@ events_head: string,
 /**
  * Whether the run's coordinator reads a seat queue.
  */
-seat: boolean, };
+seat: boolean, 
+/**
+ * Both only while a person can act on the run, oldest first; of the
+ * nudges the newest [`MAX_NUDGES`](crate::seat::MAX_NUDGES).
+ */
+proposals: Array<OpenProposal>, nudges: Array<SentNudge>, };
 export type RunList = { runs: Array<RunSummary>, next: RunId | null, };
 export type StartRun = { plan: Digest, 
 /**
@@ -44,13 +67,22 @@ export type SeatVerdict = { "kind": "approve" } | { "kind": "amend", text: strin
 export type SeatReceipt = { edge_seq: string, message: Digest, coord_entry: Digest, };
 export type LogName = { "kind": "loop" } | { "kind": "coord" } | { "kind": "tap", agent: string, } | { "kind": "events" } | { "kind": "edge" } | { "kind": "seal" };
 export type ReceiptView = { digest: Digest, run: RunId, log: LogName, place: string, path: Array<Digest>, head: Digest, };
-export type LegVerdict = "pass" | "fail";
+export type LegVerdict = "pass" | "fail" | "not_run";
 export type ReplayLeg = { name: string, verdict: LegVerdict, first_fault: string | null, };
-export type ReplayVerdict = { run: RunId, legs: Array<ReplayLeg>, verdict: LegVerdict, };
+export type ReplayVerdict = { run: RunId, legs: Array<ReplayLeg>, verdict: LegVerdict, edge_seq: string, };
 export type FactsSheet = { digest: Digest, generated_from: string, body: string, };
 export type Method = "get" | "post";
 export type RouteClass = "public" | "read" | "act" | "own";
 export type RouteRow = { method: Method, path: string, class: RouteClass, };
 export type Limits = { runs_page: number, task_bytes: number, };
-export type EdgeInfo = { version: string, routes: Array<RouteRow>, limits: Limits, };
+export type PlanRow = { name: string, digest: Digest, 
+/**
+ * A run of it has a seat, and `StartRun.seat` must say so.
+ */
+seat: boolean, };
+export type EdgeInfo = { version: string, routes: Array<RouteRow>, limits: Limits, plans: Array<PlanRow>, 
+/**
+ * The page the edge serves: the digest of its manifest.
+ */
+app: Digest | null, };
 export type EdgeError = { status: number, code: string, hole: string | null, detail: string, };

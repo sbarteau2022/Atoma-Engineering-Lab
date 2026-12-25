@@ -44,6 +44,7 @@ pub mod judges;
 pub mod log;
 pub mod ports;
 pub mod replay;
+pub mod resume;
 pub mod run;
 pub(crate) mod shown;
 pub mod sitrep;
@@ -58,6 +59,9 @@ pub use ports::{
     RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 pub use replay::replay_loop;
+pub use resume::{
+    may_start_from, run_facts, run_loop_from, start_of_turn, Origin, TurnStart, FILE_FROM,
+};
 pub use run::{
     approach_digest, run_loop, run_loop_ports, run_loop_verified, FaultSite, LoopAbort, LoopFault,
     LoopRun,

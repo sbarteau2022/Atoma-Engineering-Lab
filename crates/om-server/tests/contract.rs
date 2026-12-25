@@ -178,7 +178,7 @@ async fn contract_every_answer_says_that_it_is_not_kept_and_not_to_be_guessed_at
     srv.shutdown().await;
 }
 
-/// Each of the five limits outside [`om_server::limits::EdgeLimits`] is
+/// Each of the five limits outside [`om_edge::limits::EdgeLimits`] is
 /// reported under its own name: here no two are alike.
 #[tokio::test]
 async fn contract_the_engine_route_gives_each_limit_its_own_value() {

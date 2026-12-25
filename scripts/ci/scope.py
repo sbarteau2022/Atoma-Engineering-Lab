@@ -66,10 +66,11 @@ run in every run, the steps that ask for a scope run when one of them stands at 
 the gate job the tests of every crate run when that step or anything above it changed. In the scope job what stands
 below the step that runs this file (the crate map) moves no other job. A file under scripts/ci/ counts as a change of
 the steps that name it or a script there that names it, its own test included: the tests are the last step of the
-scripts job, so a script that no other step runs brings no crate, no other job and no mutants. What reaches every job still selects everything: the lines above `jobs:`, the
-scope job down to that step, a script no step names or that a script elsewhere names, a job that has no rule, a
-layout this file cannot read. A file of bindings/ (types written out by a crate's test)
-touches the crates that read it; it too used to select everything.
+scripts job, so a script that no other step runs brings no crate, no other job and no mutants. What reaches every
+job still selects everything: the lines above `jobs:`, the scope job down to that step, a script no step names or that
+a script elsewhere names, a job that has no rule, a layout this file cannot read. A file of bindings/ (types written
+out by a crate's test) or of apps/ (a page a crate's test works) touches the crates that read it; it too used to
+select everything.
 
 Provenance: written in this repository (2026-12-22).
 """
@@ -504,7 +505,7 @@ def scope(root, changed, base=None):
             package = package_of(root, path)
             patched |= {package}
             why = why or (path if package is None else None)
-        elif path.startswith("bindings/"):
+        elif path.startswith(("bindings/", "apps/")):
             users = readers(root, crates, [path])
             touched |= users
             why = why or (None if users else path)

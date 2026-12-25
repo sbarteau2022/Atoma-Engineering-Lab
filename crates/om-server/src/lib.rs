@@ -45,7 +45,6 @@ pub mod http;
 pub mod ids;
 mod intake;
 pub mod intel;
-pub mod limits;
 pub mod mlx;
 pub mod private;
 pub mod reference;

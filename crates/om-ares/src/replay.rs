@@ -1,0 +1,255 @@
+//! A closed run of the root replayed from its files (packet EDGE-5, the
+//! replay route, ONE_MIND.md §3.4.2.1).
+//!
+//! A replay is made of legs, each with its own verdict:
+//!
+//! - `record`: what [`crate::root::load`] verifies before a run is shown;
+//! - `loop`: an `om-loop` run's machine run again from `plan.bin` and
+//!   `store/` ([`om_harness::replay_loop`]), its log entry for entry;
+//! - `coord`: a coordinated run's decisions made again from its policy, its
+//!   store and the taps ([`om_coord::replay_coordinator`]), and `loop:NAME`
+//!   for the own run of each agent that closed;
+//! - `regulator`, `seal` and `dispatch`: there when the run has a regulator's
+//!   verdicts, sealed calls or a dispatch record, and never run here, since
+//!   what checks them links the engine or runs beside it. They say
+//!   `not_run` and which command checks them.
+//!
+//! The run's verdict is `fail` when a leg failed, else `not_run` when one was
+//! not run, else `pass`: a run is not said to have passed by what nobody
+//! looked at. Nothing is written: both replays read the store, and refuse a
+//! run whose store lacks bytes they rebuild. No model, tool or command runs; what they answered is read from the store.
+//!
+//! Provenance: written in this repository (packet EDGE-5, 2026-12-25). No
+//! source file is carried.
+
+use std::path::Path;
+
+use om_coord::{read_tap_chain, replay_coordinator, CoordLog};
+use om_harness::agent::LoopLog;
+use om_harness::ir::harness_loop::bus::{CoordKind, CoordinatorPolicy};
+use om_harness::ir::harness_loop::LoopPlan;
+use om_harness::{replay_loop, DeliverableStore, DirStore};
+use om_ir::digest::Digest32;
+
+use crate::acts::{plain_folder, Added};
+use crate::record::Record;
+use crate::root::{folder, load};
+use crate::view::{AgentStatus, Digest, EventBody, EventSource, LegVerdict, LogName, ReplayLeg};
+
+fn at(what: &str, detail: impl std::fmt::Display) -> String {
+    format!("edge.replay: {what} ({detail})")
+}
+
+fn leg(name: impl Into<String>, done: Result<(), String>) -> ReplayLeg {
+    ReplayLeg {
+        name: name.into(),
+        verdict: match done {
+            Ok(()) => LegVerdict::Pass,
+            Err(_) => LegVerdict::Fail,
+        },
+        first_fault: done.err(),
+    }
+}
+
+fn not_run(name: impl Into<String>, why: &str) -> ReplayLeg {
+    ReplayLeg {
+        name: name.into(),
+        verdict: LegVerdict::NotRun,
+        first_fault: Some(why.into()),
+    }
+}
+
+/// What the legs say together.
+pub fn verdict(legs: &[ReplayLeg]) -> LegVerdict {
+    let any = |v| legs.iter().any(|l| l.verdict == v);
+    if any(LegVerdict::Fail) {
+        LegVerdict::Fail
+    } else if any(LegVerdict::NotRun) || legs.is_empty() {
+        LegVerdict::NotRun
+    } else {
+        LegVerdict::Pass
+    }
+}
+
+/// The store in `dir`. `DirStore::open` makes a folder that is missing; a
+/// replay makes nothing.
+fn store(dir: &Path) -> Result<DirStore, String> {
+    if !dir.is_dir() {
+        return Err(at("the run's store is not there", dir.display()));
+    }
+    DirStore::open(dir).map_err(|e| e.to_string())
+}
+
+/// One `om-loop` run, whose log ends at `head`.
+fn one_loop(run: &Path, head: Digest32) -> Result<(), String> {
+    let log = LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| e.to_string())?;
+    let file = run.join("plan.bin");
+    let plan = std::fs::read(&file).map_err(|e| {
+        at(
+            "the run's plan cannot be read",
+            format!("{}: {e}", file.display()),
+        )
+    })?;
+    let plan = LoopPlan::decode(&plan).map_err(|e| e.to_string())?;
+    let store = store(&run.join("store"))?;
+    let again = replay_loop(&plan, &log, &store).map_err(|e| e.to_string())?;
+    if again.log.head() != head {
+        return Err(at(
+            "the machine made another log",
+            format!("recorded={head}, replayed={}", again.log.head()),
+        ));
+    }
+    Ok(())
+}
+
+/// What the chain of `source` names that this crate cannot check, read from
+/// the verified record, so it is said whether or not the chain replays.
+fn beside(record: &Record, source: &EventSource, name: &str) -> Vec<ReplayLeg> {
+    let has = |word: &str| {
+        record.events.iter().any(|e| {
+            e.source == *source
+                && matches!(&e.body, EventBody::LoopEntry { entry, .. }
+                    | EventBody::CoordEntry { entry } if entry == word)
+        })
+    };
+    let mut legs = Vec::new();
+    if has("governed") {
+        legs.push(not_run(
+            format!("regulator{name}"),
+            "the regulator's verdicts are in the log, and its own log is not replayed at this edge",
+        ));
+    }
+    if has("sealed") {
+        legs.push(not_run(
+            format!("seal{name}"),
+            "the calls are sealed to a server's record; om-seal verify checks them",
+        ));
+    }
+    legs
+}
+
+/// The policy the coordinator of `log` opened with, out of its store.
+pub(crate) fn policy_of(
+    log: &CoordLog,
+    store: &dyn DeliverableStore,
+) -> Result<CoordinatorPolicy, String> {
+    let Some(CoordKind::Open { policy, .. }) = log.entries().first().map(|e| &e.body().kind) else {
+        return Err(at(
+            "the coordinator's chain does not start with its open",
+            "",
+        ));
+    };
+    let bytes = store
+        .get(policy)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| at("the policy is not in the coordinator's store", policy))?;
+    CoordinatorPolicy::decode(&bytes).map_err(|e| e.to_string())
+}
+
+fn coordinated(run: &Path, head: Digest32, agents: &[AgentStatus]) -> Result<(), String> {
+    let dir = run.join("coord");
+    let log = CoordLog::read_verified(&dir.join("coord.log"), head).map_err(|e| e.to_string())?;
+    let store = store(&dir.join("store"))?;
+    let policy = policy_of(&log, &store)?;
+    let mut taps = Vec::new();
+    for agent in agents {
+        let name = agent.name.as_bytes();
+        let tap = read_tap_chain(&run.join("spool"), name).map_err(|e| e.to_string())?;
+        taps.extend(tap.map(|t| (name, t)));
+    }
+    let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, t)| (*a, t)).collect();
+    let again = replay_coordinator(&log, &policy, &store, &chains).map_err(|e| e.to_string())?;
+    if again.head != head {
+        return Err(at(
+            "the coordinator made another chain",
+            format!("recorded={head}, replayed={}", again.head),
+        ));
+    }
+    Ok(())
+}
+
+/// The run `act` added, replayed now: its legs, `record` first. When that one
+/// fails there are no others, since nothing says what they would be of.
+pub fn replay(root: &Path, act: &Added) -> Vec<ReplayLeg> {
+    let loaded = load(root, act).and_then(|l| Ok((l.record, folder(root, &act.folder)?)));
+    let (record, run) = match loaded {
+        Ok(l) => l,
+        Err(why) => return vec![leg("record", Err(why))],
+    };
+    let mut legs = vec![leg("record", Ok(()))];
+    let head = Digest32(act.head.0);
+    if record.chains[0].0 == LogName::Loop {
+        legs.push(leg("loop", one_loop(&run, head)));
+        legs.extend(beside(&record, &EventSource::Loop, ""));
+        return legs;
+    }
+    legs.push(leg("coord", coordinated(&run, head, &record.agents)));
+    legs.extend(beside(&record, &EventSource::Coord, ""));
+    for agent in &record.agents {
+        let name = format!(":{}", agent.name);
+        let own = run.join("slices").join(&agent.name).join("run");
+        // The record's reader held the tap against this head file, so the
+        // tap's head is the log's.
+        let closed = plain_folder(&agent.name)
+            && agent.chain_head != Digest([0; 32])
+            && own.join("loop.head").is_file();
+        legs.push(if closed {
+            let head = Digest32(agent.chain_head.0);
+            leg(format!("loop{name}"), one_loop(&own, head))
+        } else {
+            let why = "the agent left no closed run of its own";
+            not_run(format!("loop{name}"), why)
+        });
+        let agent = agent.name.clone();
+        legs.extend(beside(&record, &EventSource::Tap { agent }, &name));
+    }
+    legs.push(not_run(
+        "dispatch",
+        "the slices' trees and their merge are not made again here; om-loop dispatch verify does",
+    ));
+    legs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::Shown;
+
+    /// A leg for each thing that is not checked here, of the chain asked for
+    /// and no other.
+    #[test]
+    fn what_is_not_checked_here_is_named_by_its_chain() {
+        let of = |source: EventSource, entry: &str| Shown {
+            source,
+            receipt: Digest([1; 32]),
+            body: EventBody::LoopEntry {
+                entry: entry.into(),
+                prev: Digest([0; 32]),
+            },
+        };
+        let tap = |a: &str| EventSource::Tap { agent: a.into() };
+        let record = Record {
+            events: vec![
+                of(EventSource::Loop, "sealed"),
+                of(EventSource::Loop, "turn"),
+                of(tap("a"), "governed"),
+                of(tap("a"), "sealed"),
+                of(tap("b"), "turn"),
+            ],
+            plan: Digest([2; 32]),
+            outcome: "finished".into(),
+            agents: Vec::new(),
+            chains: Vec::new(),
+            head: Digest([3; 32]),
+        };
+        let names = |s: &EventSource, n: &str| -> Vec<String> {
+            let legs = beside(&record, s, n);
+            assert!(legs.iter().all(|l| l.verdict == LegVerdict::NotRun));
+            legs.into_iter().map(|l| l.name).collect()
+        };
+        assert_eq!(names(&EventSource::Loop, ""), ["seal"]);
+        assert_eq!(names(&tap("a"), ":a"), ["regulator:a", "seal:a"]);
+        assert!(names(&tap("b"), ":b").is_empty());
+        assert!(names(&EventSource::Coord, "").is_empty());
+    }
+}

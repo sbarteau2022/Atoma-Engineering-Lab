@@ -117,7 +117,7 @@ fn unrenderable(what: &str, detail: impl std::fmt::Display) -> ModelError {
     ModelError::new(ModelFailureKind::Unrenderable, format!("{what} ({detail})"))
 }
 
-fn malformed(what: &str, detail: impl std::fmt::Display) -> ModelError {
+pub(crate) fn malformed(what: &str, detail: impl std::fmt::Display) -> ModelError {
     ModelError::new(ModelFailureKind::Malformed, format!("{what} ({detail})"))
 }
 
@@ -374,12 +374,23 @@ pub fn render_tools(out: &mut Vec<u8>, tools: &[ToolOffer]) -> Result<(), ModelE
     Ok(())
 }
 
+/// How a request asks for its reply.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Asked {
+    /// In one body.
+    #[default]
+    Whole,
+    /// Piece by piece, with the counts at the end ([`crate::stream`]).
+    Streamed,
+}
+
 /// The request body for `model` and `request`, with the `lane` member when
 /// `lane` is given.
 pub fn render_request(
     model: &str,
     request: &ModelRequest,
     lane: Option<&Lane>,
+    reply: Asked,
 ) -> Result<Vec<u8>, ModelError> {
     let mut out = Vec::with_capacity(1024);
     out.push(b'{');
@@ -509,7 +520,12 @@ pub fn render_request(
         }
         out.push(b'}');
     }
-    out.extend_from_slice(b",\"stream\":false}");
+    out.extend_from_slice(match reply {
+        Asked::Whole => b",\"stream\":false}".as_slice(),
+        Asked::Streamed => {
+            b",\"stream\":true,\"stream_options\":{\"include_usage\":true}}".as_slice()
+        }
+    });
     Ok(out)
 }
 
