@@ -29,7 +29,9 @@ use std::path::{Path, PathBuf};
 pub struct FileSeen {
     pub path: PathBuf,
     pub bytes: u64,
-    /// Modification time in seconds and nanoseconds, inode, device.
+    /// Change time in seconds and nanoseconds, inode, device. A program can
+    /// set a file's modification time, not its change time, which a write or, on
+    /// the usual Linux file systems, a rename moves on.
     stamp: (i64, i64, u64, u64),
 }
 
@@ -38,7 +40,7 @@ impl FileSeen {
         FileSeen {
             path: path.to_path_buf(),
             bytes: m.len(),
-            stamp: (m.mtime(), m.mtime_nsec(), m.ino(), m.dev()),
+            stamp: (m.ctime(), m.ctime_nsec(), m.ino(), m.dev()),
         }
     }
 

@@ -118,6 +118,20 @@ fn one_reading_gives_all_and_a_file_changed_after_it_is_refused() {
         assert!(e.contains("found=Err("), "{e}");
         dir.write(name, kept);
     }
+
+    // Written in place, with the length and the modification time put back.
+    let ck = discover(&dir.0).unwrap();
+    let at = dir.at("config.json");
+    let (bytes, time) = (
+        fs::read(&at).unwrap(),
+        fs::metadata(&at).unwrap().modified(),
+    );
+    // Past the file system's clock tick, 10 ms at the most on Linux.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    fs::write(&at, bytes).unwrap();
+    let file = fs::File::options().write(true).open(&at).unwrap();
+    file.set_modified(time.unwrap()).unwrap();
+    assert!(ck.files[0].check_unchanged().is_err());
 }
 
 /// DIS-4. Only regular files are opened, links followed, and no text file is

@@ -1050,8 +1050,9 @@ pub(crate) struct Read {
     pub(crate) weights_bytes: u64,
 }
 
-/// The row of the checkpoint ([`proven`]), its weights descriptor, and the facts and weight bytes it is attached and planned with. Both the
-/// server's attach, `om-server intel` and `om-tap` take them from here.
+/// The row of the checkpoint ([`proven`]), its weights descriptor, and the
+/// facts and weight bytes it is planned with. The server's attach,
+/// `om-server intel` and `om-tap` take them from here.
 pub(crate) fn checkpoint_facts(
     checkpoint: &Checkpoint,
     weights_digest: &[u8; 32],
