@@ -81,8 +81,8 @@ impl Task {
     /// wrong kind is refused by name. `limits.agent_timeout_sec` left out or
     /// null is no time limit; the other limits left out take defaults (600 s a
     /// command, 100,000 bytes of output, 10,000,000 bytes a write).
-    /// `mcp_servers` left out is no server; present, it is an array, or the
-    /// task is refused. An MCP server with a transport other than
+    /// `mcp_servers` left out or null is no server (as the reference harness
+    /// reads it); otherwise it is an array, or the task is refused. An MCP server with a transport other than
     /// `streamable-http` is refused, because no call could reach it.
     pub fn parse(frame: &[u8]) -> Result<Task, String> {
         let root =
@@ -120,7 +120,7 @@ impl Task {
             Some(_) => Some(count("agent_timeout_sec", 1)?),
         };
         let mut mcp_servers = Vec::new();
-        if let Some(m) = root.get("mcp_servers") {
+        if let Some(m) = root.get("mcp_servers").filter(|m| m.value.kind() != "null") {
             let list = m.value.as_array().ok_or_else(|| {
                 format!(
                     "the task's `mcp_servers` is a {}, not an array",
@@ -649,11 +649,13 @@ mod tests {
     }
 
     #[test]
-    fn mcp_servers_of_another_kind_than_an_array_is_refused_by_name() {
+    fn mcp_servers_left_out_or_null_is_none_and_another_kind_is_refused_by_name() {
         assert!(Task::parse(task("").as_bytes())
             .unwrap()
             .mcp_servers
             .is_empty());
+        let null = task(r#", "mcp_servers": null"#);
+        assert!(Task::parse(null.as_bytes()).unwrap().mcp_servers.is_empty());
         let one = r#", "mcp_servers": [{"name": "a", "transport": "streamable-http", "url": "http://a"}]"#;
         assert_eq!(
             Task::parse(task(one).as_bytes()).unwrap().mcp_servers.len(),
@@ -663,7 +665,6 @@ mod tests {
             (r#", "mcp_servers": {"name": "a"}"#, "object"),
             (r#", "mcp_servers": "a""#, "string"),
             (r#", "mcp_servers": 3"#, "integer"),
-            (r#", "mcp_servers": null"#, "null"),
         ] {
             let e = Task::parse(task(servers).as_bytes()).unwrap_err();
             assert!(e.contains("`mcp_servers` is a") && e.contains(kind), "{e}");
