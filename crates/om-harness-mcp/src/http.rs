@@ -402,18 +402,20 @@ impl Wire for HttpWire {
             let at = base + *offset as u64;
             let message = match rpc::classify(bytes) {
                 Ok(m) => m,
-                Err(e) => return Err(self.fault(
-                    Duration::ZERO,
-                    &format!(
+                Err(e) => {
+                    return Err(self.fault(
+                        Duration::ZERO,
+                        &format!(
                         "the server sent a message that is not an acceptable JSON-RPC message: {}",
                         e.what
                     ),
-                    format!(
-                        "stream_offset={at}, message_offset={}, seen={}",
-                        e.offset,
-                        json::excerpt(bytes, e.offset)
-                    ),
-                )),
+                        format!(
+                            "stream_offset={at}, message_offset={}, seen={}",
+                            e.offset,
+                            json::excerpt(bytes, e.offset)
+                        ),
+                    ))
+                }
             };
             match message {
                 Message::Response {
