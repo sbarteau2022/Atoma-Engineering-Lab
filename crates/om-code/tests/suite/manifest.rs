@@ -170,6 +170,34 @@ fn the_extern_prelude_has_dependencies_by_their_code_names() {
     );
 }
 
+/// `[dependencies.NAME]` is cargo's table form of `NAME = { .. }`: the
+/// dependency is in the extern prelude, its `path` names the member, and a
+/// name given in both forms is refused.
+#[test]
+fn a_dependency_in_table_form_is_read() {
+    let a = "[package]\nname = \"om-a\"\n";
+    let b = "[package]\nname = \"b\"\n\n[dependencies]\nserde = \"1\"\n\n[dependencies.om-a]\npath = \"../a\"\n\n[dev-dependencies.tempdir]\nversion = \"0.3\"\n";
+    let files = |b: &'static str| {
+        [
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            ("a/Cargo.toml", a),
+            ("b/Cargo.toml", b),
+        ]
+    };
+    let w = ws(&files(b), &["a/src/lib.rs", "b/src/lib.rs"]).expect("reads");
+    let pb = w.package("b").expect("b");
+    let lib = w.extern_prelude(pb, TargetKind::Lib);
+    let names: Vec<&str> = lib.keys().map(String::as_str).collect();
+    assert_eq!(names, vec!["om_a", "serde", "tempdir"]);
+    assert_eq!(lib["om_a"], Extern::Member("om-a".into()));
+    let twice = "[package]\nname = \"b\"\n\n[dependencies]\nom-a = \"1\"\n\n[dependencies.om-a]\npath = \"../a\"\n";
+    let e = ws(&files(twice), &["a/src/lib.rs", "b/src/lib.rs"]).expect_err("refused");
+    assert!(e.contains("om-a") && e.contains("twice"), "{e}");
+    let deep = "[package]\nname = \"b\"\n\n[dependencies.om-a.features]\nx = true\n";
+    let e = ws(&files(deep), &["a/src/lib.rs", "b/src/lib.rs"]).expect_err("refused");
+    assert!(e.contains("dependencies.om-a.features"), "{e}");
+}
+
 #[test]
 fn a_workspace_that_does_not_hold_together_is_refused() {
     let e = ws(
