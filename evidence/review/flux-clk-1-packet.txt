@@ -1,0 +1,307 @@
+FIRST BUILD PACKET, ONE_MIND 8.2 format. DRAFT for the orchestrator, written 2026-12-23
+against main c826747 by the R22 research subagent "flux". Not a row of 8.4 yet. Nothing in
+it is built. Design, bound and sources: card.txt; the block it serves: prereg.txt.
+
+R22 grounding in three lines (the rule's minimum for a packet).
+  Context: om-server `readout` already reads a run's verified regulator log through
+    om_drive::ledger (feed_log, holding_series); this adds a third reading beside them.
+  Frontier: variance and lag-1 autocorrelation are known to need long windows and to give
+    false alarms on short or correlated series (card 3.2, 3.3, 3.5); a level detector over
+    surprise is the published neighbour (card 3.12).
+  Hypothesis: on real logs the clock's variance and AC1 do not beat the level of the push
+    (card 4.6, 4.7). The packet builds the instrument and its controls in one piece so that
+    the prediction can be checked; two thirds of it is the raw-series reader, which stays
+    useful if the clock arm is later removed.
+
+ID          FLUX-CLK-1
+
+Goal        From a run's verified regulator log, compute per (sequence, key) stream the
+            offset of a 2:1 clock pushed by the surprise each observation retired (P-FLUX),
+            and the window mean, variance and lag-1 autocorrelation of that offset, of the
+            surprise retired and of the push, all in integers, and print them from
+            `om-server readout --flux`.
+
+Tier        T-CPU (Linux x86-64; no Mac, no GPU, no model weights). The T-M1 run of the
+            same Accept stays owed and is recorded as such.
+
+Reads       ONE_MIND 3.7.1 W6, L7, L7a, L7b; 3.7.4 F-2, F-9; 3.7.2 M-d; 3.2; 3.3; 8.7.
+            evidence/review/flux-r22.txt (this cycle's card once filed: card.txt of the
+            staging folder; parts 4.1, 4.2, 4.5).
+            crates/om-torus/src/clock.rs (Clock, StateQ, Advance, Refuse)
+            crates/om-torus/src/feed.rs (the counted feed this mirrors)
+            crates/om-ir/src/surprise.rs, crates/om-ir/src/q32.rs
+            crates/om-fixed/src/cordic.rs (from_f64, div, mul, ln, exp_neg)
+            crates/om-regulator/src/holding.rs lines 555 to 597 (integer window style)
+            crates/om-drive/src/ledger.rs, crates/om-server/src/main.rs (readout)
+            scripts/checks/crate_limits.toml
+
+Writes      crates/om-torus/src/flux.rs            new, at most 260 lines, one inline test
+            crates/om-torus/src/lib.rs             one line: `pub mod flux;`
+            crates/om-torus/src/clock.rs           one accessor on StateQ, no other change
+            crates/om-torus/tests/flux.rs          new, the tests below
+            crates/om-drive/src/ledger.rs          FluxParams, StreamFlux, FluxRow,
+                                                   flux_log, flux_digest
+            crates/om-drive/tests/lane.rs          one test on a written run
+            crates/om-server/src/main.rs           `--flux` in parse_readout, readout(),
+                                                   the usage text, one parse test
+            adjustment-log/<date>-flux-clk-1.row   the pull request's section 11 row
+            Nothing else. om-torus stays under its 7600 src lines (7199 today), so
+            crate_limits.toml is not touched. No Cargo.toml changes: no new dependency.
+
+Contract    Every new file opens with the provenance header:
+              //! Provenance: written in this repository (packet FLUX-CLK-1, ONE_MIND.md
+              //! 3.7.1 W6, L7a, L7b). No source file is carried.
+            No f64 enters a state or a reading after construction. No default argument.
+            No clamp: a value that cannot be represented is refused by name.
+
+            (1) crates/om-torus/src/clock.rs
+              impl StateQ {
+                  /// The offset as Q32.31. The same refusal as `offset`.
+                  pub fn offset_q(&self) -> Result<Q32_31, Refuse>;
+              }
+
+            (2) crates/om-torus/src/flux.rs
+              pub const MIN_WINDOW: usize = 4;
+              pub const MAX_WINDOW: usize = 1024;
+              /// Largest |raw| a window sample may have (2^40).
+              pub const MAX_SAMPLE: i64 = 1 << 40;
+
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub enum Refuse {
+                  /// K not finite, or not in (0, 1).
+                  Coupling,
+                  /// beta not finite, or not in (0, 1).
+                  Margin,
+                  /// s0 not finite, not positive, or zero in Q32.31.
+                  Scale,
+                  /// Window length outside MIN_WINDOW..=MAX_WINDOW.
+                  Window,
+                  /// The receipt has no surprise field. Not read as zero.
+                  Absent,
+                  /// p or p' is not positive in Q32.31.
+                  Probability,
+                  /// |sample| >= MAX_SAMPLE.
+                  Sample,
+                  /// The lock moved a whole turn at this position. With the push
+                  /// inside [0, beta K] this cannot happen (card 4.2): a fault.
+                  Slip { position: u64 },
+                  /// The clock refused (its own cause is kept).
+                  Clock(crate::clock::Refuse),
+              }
+
+              /// Arguments of P-FLUX. Construct only with `Flux::new`.
+              #[derive(Clone, Copy, Debug, PartialEq)]
+              pub struct Flux { /* clock: Clock (detuning 0, sigma 0), coupling K,
+                                   bound = beta K, scale s0; private */ }
+
+              impl Flux {
+                  /// `step` is the clock's undisturbed fast advance (it does not move
+                  /// the offset). K in (0,1), beta in (0,1), s0 > 0 nats.
+                  pub fn new(step: f64, coupling: f64, margin: f64, scale: f64)
+                      -> Result<Self, Refuse>;
+                  /// beta K: the push of a cycle that retired nothing.
+                  pub fn bound(&self) -> Q32_31;
+                  /// ln p' - ln p, signed, in nats (cordic::ln twice, one subtraction).
+                  /// Ok(None) for Surprise::None(_). Absent and a non-positive
+                  /// probability are refused.
+                  pub fn retired(surprise: Surprise) -> Result<Option<Q32_31>, Refuse>;
+                  /// beta K exp_neg(max(s, 0) / s0). Always in [0, bound()]; equals
+                  /// bound() for every s <= 0. A push below one unit of 2^-31 is 0:
+                  /// that is rounding, and a zero push is a valid push.
+                  pub fn push(&self, retired: Q32_31) -> Q32_31;
+                  /// Offset 0, no step taken.
+                  pub fn start(&self) -> FluxState;
+              }
+
+              /// What one counted step did.
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub enum Pushed {
+                  Ratio { retired: Q32_31, push: Q32_31 },
+                  /// No advance. The reason the receipt gave is kept.
+                  Held(NoSurprise),
+              }
+
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub struct FluxReceipt {
+                  /// 1 for the first step counted, held steps included.
+                  pub index: u64,
+                  pub pushed: Pushed,
+                  /// The offset after the step.
+                  pub offset: Q32_31,
+              }
+
+              #[derive(Clone, Debug, PartialEq)]
+              pub struct FluxState { /* StateQ, steps, ratio_steps; private */ }
+
+              impl FluxState {
+                  /// One committed outcome. Ratio: one `StateQ::advance(clock, push)`;
+                  /// `Advance::LockSlipped` or `Slipped` is `Refuse::Slip`. Held: nothing
+                  /// advances, the step is counted. On any refusal the state, its counts
+                  /// included, is the one before the call (advance on a copy). The push
+                  /// crosses `advance` as `push.to_f64()`: exact for |raw| < 2^53, and
+                  /// `from_f64` returns the same raw bits; a test asserts it.
+                  pub fn step(&mut self, flux: &Flux, surprise: Surprise)
+                      -> Result<FluxReceipt, Refuse>;
+                  pub fn steps(&self) -> u64;
+                  pub fn ratio_steps(&self) -> u64;
+                  pub fn offset(&self) -> Result<Q32_31, Refuse>;
+              }
+
+              /// Lag-1 autocorrelation of a full window, or why there is none.
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub enum Ac1 { Value(Q32_31), /// every sample equal: not zero
+                             Flat }
+
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub struct WindowStats { pub mean: Q32_31, pub variance: Q32_31, pub ac1: Ac1 }
+
+              /// The last `n` samples. Readings are recounted from the kept samples in
+              /// i128, so nothing drifts.
+              #[derive(Clone, Debug, PartialEq, Eq)]
+              pub struct Window { /* n, VecDeque<i64>; private */ }
+
+              impl Window {
+                  pub fn new(n: usize) -> Result<Self, Refuse>;
+                  /// Keeps the sample and drops the oldest once `n` are held.
+                  pub fn push(&mut self, sample: Q32_31) -> Result<(), Refuse>;
+                  pub fn len(&self) -> usize;
+                  pub fn is_empty(&self) -> bool;
+                  /// None until `n` samples are held.
+                  pub fn stats(&self) -> Option<WindowStats>;
+              }
+              The integer rule of `stats`, x_1..x_n the kept raw samples, oldest first:
+                s1 = sum x_t;   e_t = n x_t - s1;
+                den = sum_{t=1..n} e_t^2;   num = sum_{t=2..n} e_t e_{t-1};
+                mean     = s1.div_euclid(n)
+                variance = (den / n^3) >> 31            (population, raw Q32.31)
+                ac1      = Flat when den = 0; otherwise floor(((num >> k) << 31) / (den >> k))
+                           by div_euclid, k the least shift for which den >> k < 2^95
+                           (k = 0 for every offset window). |ac1| <= 1 by construction.
+              With |x| < 2^40 and n <= 1024 every sum fits i128 (e < 2^51, sums < 2^113).
+
+            (3) crates/om-drive/src/ledger.rs
+              /// The instrument's arguments, every one the caller's.
+              #[derive(Clone, Copy, Debug)]
+              pub struct FluxParams { pub step: f64, pub coupling: f64, pub margin: f64,
+                                      pub scale: f64, pub window: usize }
+
+              #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+              pub struct FluxRow {
+                  /// The receipt's index in the log.
+                  pub receipt: usize,
+                  pub offset: WindowStats,    // the clock (arms F-A, F-V; F-L is the mean)
+                  pub retired: WindowStats,   // control C1: the raw series, no clock
+                  pub push: WindowStats,      // control C2: the level of the push
+              }
+
+              #[derive(Clone, Debug, PartialEq)]
+              pub struct StreamFlux {
+                  pub seq: SeqId,
+                  pub key: ProposerKey,
+                  /// One per Observe of the stream, ratio or held.
+                  pub receipts: Vec<FluxReceipt>,
+                  /// One per ratio step from the first full window on.
+                  pub rows: Vec<FluxRow>,
+                  /// The largest offset the stream reached.
+                  pub max_offset: Q32_31,
+              }
+
+              /// One clock and three windows per stream, from its Admit to its Release,
+              /// in receipt order, as `feed_log` walks the log. A refusal names the
+              /// receipt index ("drive.flux: ...", through `policy::refuse`).
+              pub fn flux_log(log: &RegulatorLog, params: FluxParams)
+                  -> Result<Vec<StreamFlux>, OmError>;
+              /// SHA-256 under the tag b"om-drive-ledger-flux-v1" of every stream's
+              /// receipts and rows, big-endian raw integers, a tag byte per variant.
+              pub fn flux_digest(streams: &[StreamFlux]) -> Digest32;
+
+            (4) crates/om-server/src/main.rs
+              Command::Readout gains `flux: Option<om_drive::ledger::FluxParams>`.
+              `readout --run-dir DIR [--ledger ...] [--flux STEP,K,BETA,S0,WINDOW]`: five
+              values or a refusal that says the instrument has no defaults. Output, after
+              the existing lines: per stream one line
+                flux seq=.. key=.. steps=.. ratio_steps=.. held_first=..
+                     held_scale_zero=.. held_out_of_range=.. max_offset=.. rows=..
+              then one TSV row per FluxRow (raw integers, `-` for Flat):
+                receipt  o_mean o_var o_ac1  s_mean s_var s_ac1  d_mean d_var d_ac1
+              then `flux_digest=<hex>`. The same directory and arguments print the same
+              bytes twice.
+
+            Tests (names contain `flux`; in crates/om-torus/tests/flux.rs unless said).
+              flux_refusals_name_the_cause: K = 0, K = 1, beta = 0, beta = 1, s0 = 0,
+                a NaN in each place, window 3 and 1025, Absent, a zero probability.
+              flux_push_reads_the_change_not_the_level           (planted fault 1)
+              flux_held_steps_move_nothing_and_are_counted       (planted fault 2)
+              flux_window_equals_a_recount_of_the_last_n         (planted fault 3)
+              flux_offset_stays_inside_the_lock_range: 10,000 steps of p' = p (the bound
+                on every step) for beta in {0.5, 0.9, 0.99}: no refusal, the offset never
+                decreases, and its f64 value never exceeds asin(beta) + 2^-20 (the reference
+                asin is the test's, not the crate's).
+              flux_slip_is_refused_by_name (the one inline test, in flux.rs, because it
+                needs the private fields): a `Flux` whose bound is set above K, which
+                `Flux::new` can never return, reaches Refuse::Slip with the position
+                within 200 steps of p' = p, and the refused call leaves the state as it was.
+              flux_negative_retirement_pushes_the_bound: p' < p gives push() == bound().
+              in crates/om-drive/tests/lane.rs:
+              flux_of_a_written_run_is_read_twice_the_same: on the run that
+                the_tables_rebuilt_from_the_written_logs... writes, flux_log gives as many
+                receipts as holding_series has rows, ratio steps equal to feed_log's,
+                the same flux_digest twice, a different digest for another scale, and
+                "drive.flux: the instrument refused its parameters" for margin 1.5.
+              in crates/om-server/src/main.rs:
+              readout_flux_needs_all_five_numbers.
+
+            The three planted faults a reviewer must be able to plant and see caught.
+              1. Level for change. `Flux::retired` returns -ln p' (the level of surprise)
+                 instead of ln p' - ln p. L7's guard exists to stop exactly this: a loop
+                 is perfectly predictable and would score as minimal surprise. Caught by
+                 fault test 1: Ratio{0.25 -> 0.25} and Ratio{0.5 -> 0.5} must both give
+                 push == bound(), and Ratio{0.25 -> 0.5} a push below it and within 2^-20
+                 of beta K exp(-ln 2 / s0) computed in f64 by the test.
+              2. Held read as a step. `Surprise::None(ScaleZero)` advances the clock (with
+                 the bound, or with any push) or is fed to the windows as zero. Caught by
+                 fault test 2: after First, ScaleZero and OutOfRange between two ratio
+                 steps the offset bits and the three window lengths are those after the
+                 first ratio step, `steps` rose by three, `ratio_steps` by none, and each
+                 receipt names its reason.
+              3. Window drift. The ring keeps n + 1 samples, drops the newest instead of
+                 the oldest, or pairs a sample with itself in the lag sum. Caught by fault
+                 test 3: after every one of 3n pushes of an integer sequence the reading
+                 equals a recount of the last n written in the test (num and den by plain
+                 loops, the floor checked as q den <= num 2^31 < (q + 1) den), plus three
+                 exact cases: all equal gives Flat; a, b, a, b, ... over an even n gives
+                 floor(-(n - 1) 2^31 / n); 0, 1, ..., n - 1 gives floor((n - 3) 2^31 / n).
+
+Accept      cargo test --offline -p om-torus -p om-drive -p om-server flux
+            exits 0. Gates that must stay green: cargo fmt --all -- --check; cargo clippy
+            --workspace --all-targets -- -D warnings; python3 -I -B
+            scripts/checks/check_crate_limits.py; om-freeze check wiring, boundary, prov
+            syn, holes, doc; the existing readout tests (crates/om-server/tests/lane.rs,
+            crates/om-drive/tests/lane.rs, om-drive's lane unit tests) unchanged and green.
+
+Size        Target at most 600 changed lines: flux.rs 260, ledger.rs 110, main.rs 60,
+            clock.rs 5, tests 165. If it runs over, the om-server part moves to FLUX-CLK-1b
+            and this packet adds an 8.7 row in its own change:
+              | om-torus::flux | module | P-FLUX push and window readings; called by
+              om_drive::ledger::flux_log, which nothing on the served path calls yet |
+              `om-server readout --flux` (FLUX-CLK-1b) |
+
+Depends     None to build (P6-03 clock, P7-01 and K-2 feed, and the readout are on main).
+            To be used for a figure: PR-FLUX-1 taken by the owner (prereg.txt), and for its
+            Stage B the harness-side regulator log that PR-DB-1 precondition (b) asks for.
+
+Not allowed Stubs, canned returns, a default for any of the five arguments, a clamp, a
+            value read as zero where the receipt gave a reason. f64 in a state or reading.
+            serde_json or any new dependency; Python under crates/. A regulator type in
+            om-torus (om-regulator depends on om-torus). A test, module or feature named
+            synthetic, mock, stub or scaffold (G-SYN). Any change to clock.rs beyond the
+            accessor, to feed.rs, to LedgerQ, or to the bytes `readout` prints without
+            `--flux`. Any threshold, alarm or stall verdict: this packet reads, it does not
+            decide. Any caller in om-harness or the coordinator. Edits to ONE_MIND.md
+            except its own rows. Any figure quoted as MEASURED from a test's fixture run.
+
+G-WIRE      om_torus::flux is called by om_drive::ledger (non-test code), which the entry
+            crate om-server calls from `readout`; with `--flux` built in this packet the
+            path is real and no 8.7 row is owed. What stays owed and is said in the
+            packet's section 11 row: the T-M1 run; a workload's run directories (Stage A);
+            everything on the harness side.

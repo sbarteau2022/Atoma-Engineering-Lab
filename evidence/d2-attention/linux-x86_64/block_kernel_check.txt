@@ -1,0 +1,15 @@
+[PASS] B1 tensor feature map equals the block product, (n,b) in [(1, 1), (1, 2), (1, 3), (1, 5), (2, 2), (2, 3), (4, 2), (8, 1)]: max |features - product| / 2^(nb) = 6.66e-16 (proof: 0)
+[PASS] B1 coefficients positive: every block coefficient is a product of positive binomials (proof: K1)
+[PASS] B1 feature length is (2n+1)^b for every (n,b) in the grid
+[PASS] B2 normaliser >= eps * sum(w): min Z / (eps sum w) = 1.000000 over 200 sequences, half with every pair at phase reversal (proof: >= 1)
+[PASS] B2 readout inside the hull of the values: every output within [min v, max v]
+[PASS] B3 the sum over pairs ties key A (half aligned, half reversed) and key B (every pair at half peak): max relative gap = 4.44e-16 (proof: 0)
+[PASS] B3 the product over the head separates them: A scores 0, B scores 2^((n-1)P) (proof: exact)
+[PASS] B3 mixed second difference: order 1 gives 9.4e-16 (proof: 0); order 2 equals [g(a)-g(b)][g(c)-g(d)] to 1.8e-15
+[PASS] B4 peak and norm: K(0) = <Phi, Phi> = 2^(nb) at every phase: max relative error 2.22e-16; integer coefficient sum = 4^(nb) exact
+[PASS] B5 sandwich on the half interval of every pair: e^{-n sum(x + x^2)} <= prod ((1+cos d)/2)^n <= e^{-n sum x} = softmax of the summed cosine at inverse temperature n/2
+[PASS] B6 block feature length (2n+1)^b: n=1: 3, 9, 27, 81; n=2: 5, 25, 125; n=4, b=2: 81
+[PASS] B6 fixed state equals the direct sum: max difference = 3.40e-16; state = 2 (P/b) (2n+1)^b + 2 numbers, any length
+[PASS] B6 prefix causality: output at key 10 from the first 10 keys alone differs by 5.6e-17 (proof: identical)
+[PASS] B7 on the diagonal a block of b pairs at degree n is one pair at degree nb (max error 3.3e-16); half width 2 acos(2^(-1/2nb)): n=1 b=2: 65.5 deg, n=1 b=4: 47.0 deg, n=2 b=2: 47.0 deg, n=2 b=3: 38.6 deg, n=4 b=2: 33.5 deg
+all checks pass

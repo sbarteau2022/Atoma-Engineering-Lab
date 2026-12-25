@@ -1,0 +1,48 @@
+lookups 576 candidate rows 62153 sessions 69
+
+1. Is the phase key alive?
+   step place of the query, lookups: {0: 235, 1: 239, 2: 98, 3: 4}
+   phase bit equals 'read at all' for candidates read at every place asked: 0.568 of rows have the bit; 0.477 were read at one place only
+
+2. Phase alone, popularity and density held equal
+phase -> read later in the session                         OR  1.01 [0.72, 1.43] n=61 not told apart from 1  null median 0.86 [0.70, 1.05] p=0.060
+phase -> read in the SAME step                             OR  7.04 [3.74, 15.77] n=60 TELLS  null median 1.00 [0.70, 1.46] p=0.002
+
+3. Relation alone (the code graph), popularity held equal
+first file USES it -> read later                           OR 65.19 [37.32, 140.15] n=46 TELLS  null median 1.01 [0.71, 1.32] p=0.002
+it USES the first file -> read later                       OR 29.82 [15.92, 76.98] n=42 TELLS  null median 1.00 [0.70, 1.34] p=0.002
+any file read so far USES it -> read later                 OR 57.49 [32.15, 137.09] n=46 TELLS  null median 1.01 [0.73, 1.30] p=0.002
+it USES any file read so far -> read later                 OR 23.41 [13.27, 46.57] n=49 TELLS  null median 0.99 [0.72, 1.29] p=0.002
+
+4. Does the step choose WHICH relation? (same step reads)
+step 0: first file USES it (a dependency)                  no ratio (sessions that can tell: 1; key&read 5, key only 612, read only 0, neither 17394)
+step 0: it USES the first file (a caller)                  no ratio (sessions that can tell: 1; key&read 5, key only 454, read only 0, neither 17552)
+step 1: first file USES it (a dependency)                  OR  8.50 [2.10, 20.58] n=26 TELLS
+step 1: it USES the first file (a caller)                  no ratio (sessions that can tell: 36; key&read 133, key only 505, read only 15, neither 25017)
+step 2: first file USES it (a dependency)                  OR 227.14 [77.44, 86283059139386.92] n=36 TELLS
+step 2: it USES the first file (a caller)                  OR  2.33 [0.24, 8.24] n=16 not told apart from 1
+step 3: first file USES it (a dependency)                  no ratio (sessions that can tell: 4; key&read 2, key only 18, read only 2, neither 413)
+step 3: it USES the first file (a caller)                  no ratio (sessions that can tell: 4; key&read 4, key only 19, read only 0, neither 412)
+
+5. What each adds to the other
+phase, given the relation too                              OR  1.33 [0.95, 2.08] n=20 not told apart from 1
+relation, given the phase too                              OR 580.09 [191.32, 554327447362015.75] n=54 TELLS
+
+6. What a same-step read is to the first file, by step (shares of the reads)
+step 0: reads    5  dependency 100.0% (of candidates   3.4%)  caller 100.0% (of candidates   2.5%)
+step 1: reads  148  dependency  21.6% (of candidates   3.2%)  caller  89.9% (of candidates   2.5%)
+step 2: reads  116  dependency  84.5% (of candidates   3.1%)  caller   7.8% (of candidates   2.8%)
+step 3: reads    4  dependency  50.0% (of candidates   4.6%)  caller 100.0% (of candidates   5.3%)
+
+7. Does knowing the step pay in retrieval? Same-step recall in the first k files.
+   Learned from earlier sessions only: log odds of a read by popularity, relation and (last arm) step.
+   popularity                             @3   7.1%  @5  11.0%  @10  19.7%  sessions 69
+   phase + popularity                     @3  11.8%  @5  17.4%  @10  30.2%  sessions 69
+   relation + popularity                  @3  44.6%  @5  51.6%  @10  64.3%  sessions 69
+   relation chosen by step + popularity   @3  49.5%  @5  56.4%  @10  64.1%  sessions 69
+   phase + popularity minus popularity @3: +4.7 points [-0.6, +10.3]
+   relation + popularity minus popularity @3: +37.5 points [+27.7, +47.4]
+   relation chosen by step + popularity minus relation + popularity @3: +4.9 points [+1.4, +9.5]
+   phase + popularity minus popularity @5: +6.4 points [+1.1, +12.4]
+   relation + popularity minus popularity @5: +40.6 points [+31.2, +50.4]
+   relation chosen by step + popularity minus relation + popularity @5: +4.8 points [+1.3, +9.4]

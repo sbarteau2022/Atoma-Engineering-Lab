@@ -1,0 +1,37 @@
+DRAFT PREREGISTRATION PR-REL-1: does the stage of the work say which relation to walk?
+DRAFT 2026-12-23, packet WHY-1. A file, not a block of ONE_MIND section 6. Not frozen. Its
+author does not freeze it (R15). It is redesign 3 of evidence/bounds/helix-step-phase.bound
+and it replaces the question of PR-MEM-2E; it does not edit that draft or its data.
+
+Question     In work sessions nobody scripted, is the file read next found by the code
+             graph's links from the files in hand, and does the stage of the work say
+             whether to walk to callers or to dependencies?
+Found on     corpus c2 (scripted questions): evidence/why/helix/why-c2.txt. Never judged on c2.
+Judged on    corpus c3 (work sessions, shell and edits), which no statistic of this block has
+             been read on. The sessions, the split and the left-out rules are PR-MEM-2D's.
+Graph        om-code link on the tree of c3's pin, Rust files, proven links between files.
+Stage        the act of the latest call whose result was read (inspect, change, check,
+             review), by the word rule of reads::Act. On c2 the act was always inspect, so
+             c3 is the first corpus on which it can say anything. Not the step ordinal.
+Target       files read in the same request run as the lookup: after it and before the next
+             user message. Not any later read (that target hid a planted effect: worlds.txt).
+Arms         A0 popularity. A1 A0 and the relation to the files in hand (caller, dependency,
+             both, none; to the first file and to the latest). A2 A1 with the act.
+             Each scores a file by the smoothed log odds of its cell, learned from earlier
+             sessions only (why.py, section 7, unchanged).
+Controls     N1 A2 with the acts shuffled among lookups. N2 A1 with the graph's edges rewired
+             at equal degree. N3 A1 on the files' folders in place of links (is it the link
+             or the neighbourhood of the path?).
+Measure      recall of the target in the first 5 files, mean over sessions, 10,000 session
+             resamples.
+Hypotheses   H-REL-1  A1 minus A0 is above 0. H-REL-2  A2 minus A1 is above 0.
+             H-REL-3  after a change, callers are over-read against dependencies, and while
+             inspecting the reverse (Mantel-Haenszel odds ratios, strata of lookup and
+             popularity).
+Rule         H-REL-1 holds if the interval's lower end is above the owner's floor d1 and A1
+             beats N2 and N3 likewise. H-REL-2 holds likewise with d2 against A1 and N1.
+             Each hypothesis fails where its upper end is under its floor. Between: UNDETERMINED,
+             and the next step is more sessions, not another statistic.
+Before any   the statistic is run on worlds with no effect and with a planted one at c3's own
+run          sizes; under 50 percent power at d1 or d2 the run is not made.
+Owner        d1, d2; whether c3 may be used for it or c4 is recorded first.

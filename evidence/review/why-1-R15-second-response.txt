@@ -1,0 +1,90 @@
+RESPONSE to why-1-R15-second.txt (packet WHY-1, version 2), by the author of the packet.
+2026-12-24. The verdict was ACCEPT WITH FINDINGS, 0 blocking, 9 to mend, 5 notes. This is the
+author's account and certifies nothing: version 3 has had no independent read. The review said
+S1 and S2 before the next contract; all nine are mended here, and the forms are now version 3.
+
+S1  MENDED. `untouched PATH SYMBOL` with a reason, one for each symbol that was to be touched and
+    was not, printed by the check. A changed comment inside a touched symbol is a change of it.
+    A handback in which nothing at all changed still needs a bound: that is stopping, and not
+    "it needed no change". Test: a_symbol_that_needed_no_change_is_said_to.
+S2  MENDED FOR THE TRAIT, OPEN FOR THE REST. The chain starts from the trait itself and goes by
+    symbols. Types over 100 places: 24 of 59 before, 12 now, and the same 12 with the trait rule
+    switched off, so what is left is the older chain of files. LinkedCode 225 to 77. In
+    graph-without-types.bound the redesign that was `kept` is `refuted` (its second prediction
+    failed), the new one is `kept`, and the next, the whole chain by symbols, is `proposed`.
+    The cost was looked for: 24 more lines are left out by the counter of the first review, at
+    three places, and none is a use (evidence/why/contract/types.txt).
+S3  MENDED with S1: a bound excuses no symbol; each has its line or is refused by name.
+S4  MENDED. For a symbol that holds others, and outside every symbol, the place is its own lines,
+    counted in both trees. Tests: a_header_and_what_stands_under_it_are_two_things,
+    one_of_two_lines_is_a_change.
+S5  MENDED. A whole-file place carries the names it was issued for (those the file calls as
+    methods, or where it calls none, those it writes) and is answered by a line of code that
+    writes one. Your guesser: SEC-1 1 of 127 (from 10), BLOCK-1c 0 of 13 (from 1). The three
+    sentences are corrected. A short line can still be guessed, and that is said.
+S6  MENDED. Both sentences are struck. With an open instrument, `iterate N` must name the
+    redesign that goes at it, unless one is `kept`. Padded filler still passes (c01, c02, c05):
+    no program here can tell, and 3.6.5 now says so in its first paragraph.
+S7  MENDED IN PART. Kind and mode are compared; a listed path that is no regular file counts as a
+    difference; only indentation and blank lines are dropped, so `./out` to `. /out` is seen. Not
+    seen: indentation changed inside a string of several lines. Said in 3.6.5. A run of the
+    formatter that breaks lines anew now needs an `also` line.
+S8  MENDED, the wider way. What stands inside a touched symbol is issued with it (variants, a
+    trait's and an `impl`'s functions, a module's items), so a change in it is in the contract.
+    Test: a_change_inside_a_touched_symbol_is_a_change_of_it.
+S9  MENDED. Evidence in a handback is read only through the submitted list.
+N1  MENDED, letters alone. N2 HALF: U+3164 and its three relatives are refused; a reason in a
+    script without spaces still is too, and 3.6.5 says it. N3 LEFT: no line here has a tab inside
+    it. N4, N5 WRITTEN DOWN as limits in 3.6.5.
+
+FAULTS. Your nine survivors (V1, V2, V5, V8, V11, V12, V13, V14, V17) are caught now. Mine for
+version 3 are below, one at a time, run on the modules contract, port, cli, seam and link_seams
+of om-code and context of om-harness-model.
+
+  U1  untouched needs no line                              caught
+  U2  untouched reason unread                              caught
+  U3  untouched said of a changed one                      caught
+  U4  said twice                                           caught
+  U5  nothing done, no bound                               caught
+  U6  reworded is no change                                caught
+  U7  reworded elsewhere needs no line                     caught
+  U8  reworded inside touched needs a line                 caught
+  U9  same name in another file (V2)                       caught
+  L1  all lines must be gone (V1)                          caught
+  L2  a line gone only when no copy is left                caught
+  L3  a header moves with its method                       caught
+  L4  a holder never moves                                 caught
+  W1  any line for a whole file                            caught
+  W2  the name inside a longer word                        caught
+  W3  names not issued                                     caught
+  N1  a number makes a reason                              caught
+  N2  filler letter                                        caught
+  B1  iterate leaves the instrument                        caught
+  B2  kept instrument not enough                           caught
+  B3  any instrument redesign will do                      caught
+  B4  refuted instrument redesign enough (V12)             caught
+  Q1  attribute line answers (V8)                          caught
+  Q2  unread needs no reason (V13)                         caught
+  I1  inner symbols not issued                             caught
+  I2  inner change is outside                              caught
+  S1  all white space dropped                              caught
+  S2  indentation counts                                   caught
+  C1  mode ignored                                         caught
+  C2  links followed                                       SURVIVED
+  C3  unlisted evidence                                    caught
+  C4  only-in-sent not compared (V14)                      caught
+  C5  same bytes, other mode not named                     caught
+  C6  no evidence limit (V5)                               caught
+  C7  open points not printed (V11)                        caught
+  T1  no trait chain                                       caught
+  T2  holder not followed                                  caught
+  T3  impl's type not followed                             caught
+  T5  a file's top level is followed                       caught
+  M1  call without a result dropped (V17)                  caught
+  W4  every name it writes is issued                       caught
+41 planted, your nine among them; 40 caught. C2 survives: a link in one tree is caught by a
+second guard, and a link that stands in both trees is held by no test. T5 survived the first
+round for a reason that was in the code and not in the test: a file whose top level alone
+imports the trait was credited to the file that declares its module, and so was lost. Mended
+(port.rs, reach_through_traits), with a test. A rule that turned out to do nothing (follow every
+function of an `impl` once one of them names the trait) is taken out again.

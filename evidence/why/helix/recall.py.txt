@@ -1,0 +1,153 @@
+"""WHY-1: why does the step phase add nothing to the session lookup on corpus c2?
+
+Reads rows.tsv (om-reuse helix0 --rows) and edges.tsv (om-code edges on the code the
+sessions read, commit 661ec0e5). c2 is the development corpus: nothing here decides
+anything, and c3 is not read.
+
+Statistic. Mantel-Haenszel common odds ratio of a yes/no key X for "this session reads
+the file later" (Y). Strata: lookup x number of earlier sessions that read the file x the
+number of step places it was read at. Inside a stratum popularity and read density are
+equal, so a key that only follows them has odds ratio 1. Intervals: 4,000 resamples of
+whole sessions. `null`: the same statistic after the step labels are shuffled among
+lookups (phase keys) or among the stratum's files (relation keys), 400 times.
+"""
+import sys, collections, math
+import numpy as np
+R, E = sys.argv[1], sys.argv[2]
+rng = np.random.default_rng(20261223)
+uses = collections.defaultdict(set)      # uses[a] = files a names something of
+for line in open(E):
+    a, b, kind, n = line.rstrip("\n").split("\t")
+    uses[a].add(b)
+usedby = collections.defaultdict(set)
+for a, bs in uses.items():
+    for b in bs: usedby[b].add(a)
+L, C = {}, []
+for line in open(R):
+    p = line.rstrip("\n").split("\t")
+    if p[0] == "L":
+        L[(int(p[1]), int(p[3]))] = (int(p[4]), [x for x in p[5:] if x])
+    else:
+        C.append((int(p[1]), int(p[2]), int(p[3]), p[4], int(p[5]), int(p[6]), int(p[7]),
+                  int(p[8]), int(p[9]), -1 if p[10] == "-" else int(p[10])))
+print("lookups", len(L), "candidate rows", len(C), "sessions", len({k for k, _ in L}))
+
+# The seed file of a session: the first file it read. The files read so far: own.
+first = {}
+for (k, i), (step, own) in sorted(L.items()):
+    if own and k not in first: first[k] = own[-1]
+
+sess = np.array([c[0] for c in C]); step = np.array([c[2] for c in C]) % 4
+pop = np.array([c[4] for c in C]); places = np.array([c[6] for c in C])
+y = np.array([c[8] for c in C]); at = np.array([c[9] for c in C]); st = np.array([c[2] for c in C])
+ynow = ((y == 1) & (at == st)).astype(int)                 # read in the same step it was asked in
+npl = np.array([bin(int(p)).count("1") for p in places])
+phase = (places >> step) & 1
+def rel(f, S, table): return int(any(f in table[g] for g in S))
+fseed_uses = np.array([rel(c[3], [first[c[0]]] if c[0] in first and L[(c[0], c[1])][1] else [], uses) for c in C])
+fseed_used = np.array([rel(c[3], [first[c[0]]] if c[0] in first and L[(c[0], c[1])][1] else [], usedby) for c in C])
+own_uses = np.array([rel(c[3], L[(c[0], c[1])][1], uses) for c in C])
+own_used = np.array([rel(c[3], L[(c[0], c[1])][1], usedby) for c in C])
+anyrel = ((fseed_uses | fseed_used)).astype(int)
+hasown = np.array([bool(L[(c[0], c[1])][1]) for c in C])
+
+lk = {t: n for n, t in enumerate(sorted(L))}
+look = np.array([lk[(c[0], c[1])] for c in C])
+def strata(*cols):
+    _, inv = np.unique(np.stack(cols, 1), axis=0, return_inverse=True)
+    return inv.ravel()
+def mh_parts(x, y, s, mask):
+    x, yy, s, ss = x[mask], y[mask], s[mask], sess[mask]
+    m = s.max() + 1 if len(s) else 0
+    n = np.bincount(s, minlength=m).astype(float)
+    a = np.bincount(s, x * yy, m); b = np.bincount(s, x * (1 - yy), m)
+    c = np.bincount(s, (1 - x) * yy, m); d = np.bincount(s, (1 - x) * (1 - yy), m)
+    owner = np.zeros(m, int); owner[s] = ss
+    ok = n > 0
+    num = np.where(ok, a * d / np.where(ok, n, 1), 0); den = np.where(ok, b * c / np.where(ok, n, 1), 0)
+    K = sess.max() + 1
+    return np.bincount(owner, num, K), np.bincount(owner, den, K)
+def report(name, x, y, s, mask=None, shuffle=None):
+    mask = np.ones(len(x), bool) if mask is None else mask
+    num, den = mh_parts(x, y, s, mask)
+    live = np.where(num + den > 0)[0]
+    if len(live) < 6 or den.sum() == 0 or num.sum() == 0:
+        t = [int(((x[mask] == i) & (y[mask] == j)).sum()) for i, j in ((1, 1), (1, 0), (0, 1), (0, 0))]
+        print(f"{name:58s} no ratio (sessions that can tell: {len(live)}; key&read {t[0]}, key only {t[1]}, read only {t[2]}, neither {t[3]})"); return None
+    orr = num.sum() / den.sum()
+    pick = rng.integers(0, len(live), (4000, len(live)))
+    N, D = num[live][pick].sum(1), den[live][pick].sum(1)
+    lo, hi = np.quantile(N / np.maximum(D, 1e-12), [.025, .975])
+    pv = ""
+    if shuffle:
+        z = np.array([shuffle() for _ in range(400)]); z = z[np.isfinite(z)]
+        pv = f"  null median {np.median(z):.2f} [{np.quantile(z,.025):.2f}, {np.quantile(z,.975):.2f}] p={(1+(z>=orr).sum())/(1+len(z)):.3f}"
+    word = "TELLS" if lo > 1 else ("TELLS AGAINST" if hi < 1 else "not told apart from 1")
+    print(f"{name:58s} OR {orr:5.2f} [{lo:.2f}, {hi:.2f}] n={len(live)} {word}{pv}")
+    return orr
+base = strata(look, pop, npl)
+def shuf_phase(target, mask=None):
+    mask_ = np.ones(len(y), bool) if mask is None else mask
+    steps = np.array([L[t][0] % 4 for t in sorted(L)])
+    def go():
+        q = rng.permutation(steps)[look]
+        n, d = mh_parts((places >> q) & 1, target, base, mask_); return n.sum() / d.sum() if d.sum() else np.nan
+    return go
+def shuf_within(x, target, s, mask=None):
+    mask_ = np.ones(len(y), bool) if mask is None else mask
+    def go():
+        o = np.lexsort((rng.random(len(x)), s)); p = np.empty_like(x); p[np.argsort(s, kind="stable")] = x[o]
+        n, d = mh_parts(p, target, s, mask_); return n.sum() / d.sum() if d.sum() else np.nan
+    return go
+print("\n7. Does knowing the step pay in retrieval? Same-step recall in the first k files.")
+print("   Learned from earlier sessions only: log odds of a read by popularity, relation and (last arm) step.")
+rk = fseed_uses + 2 * fseed_used
+lastrel = np.array([(lambda o: (rel(c[3], o[:1], uses) + 2 * rel(c[3], o[:1], usedby)) if o else 0)(L[(c[0], c[1])][1]) for c in C])
+pb = np.minimum(np.floor(np.log2(pop)).astype(int), 5)
+order = np.argsort(look, kind="stable"); bounds = np.searchsorted(look[order], np.arange(look.max() + 2))
+from collections import defaultdict
+def run(keys, k_list=(3, 5, 10)):
+    """keys: list of columns; the score is the smoothed log odds of the joint cell, backed off to its prefix."""
+    cnt = defaultdict(lambda: [0.0, 0.0]); got = {k: defaultdict(list) for k in k_list}
+    by = defaultdict(list)
+    for n in range(look.max() + 1): by[sess[order[bounds[n]]]].append(n) if bounds[n] < bounds[n + 1] else None
+    for s in sorted(by):
+        for n in by[s]:
+            idx = order[bounds[n]:bounds[n + 1]]; pos = ynow[idx]
+            if pos.sum() == 0: continue
+            sc = np.empty(len(idx))
+            for j, r in enumerate(idx):
+                p, key = 0.02, ()
+                for col in keys:
+                    key += (int(col[r]),); a, b = cnt[key]; p = (a + 8 * p) / (a + b + 8)
+                sc[j] = p
+            o = np.lexsort((-gapinv[idx], -pop[idx], -sc))
+            for k in k_list: got[k][s].append(pos[o[:k]].sum() / min(k, pos.sum()))
+        for n in by[s]:
+            for r in order[bounds[n]:bounds[n + 1]]:
+                key = ()
+                for col in keys:
+                    key += (int(col[r]),); cnt[key][1 - ynow[r]] += 1
+    return {k: np.array([np.mean(v) for _, v in sorted(got[k].items())]) for k in k_list}
+gapinv = -np.array([c[5] for c in C])
+arms = {"relation chosen by step + phase + popularity": [pb, rk, lastrel, step, phase], "relation + phase + popularity": [pb, rk, lastrel, phase], "popularity": [pb], "phase + popularity": [pb, phase], "relation + popularity": [pb, rk, lastrel],
+        "relation chosen by step + popularity": [pb, rk, lastrel, step]}
+res = {a: run(k) for a, k in arms.items()}
+for a in arms:
+    print(f"   {a:38s} " + "  ".join(f"@{k} {100*res[a][k].mean():5.1f}%" for k in (3, 5, 10)) + f"  sessions {len(res[a][3])}")
+def paired(a, b, k):
+    d = res[a][k] - res[b][k]; w = rng.integers(0, len(d), (10000, len(d))); m = d[w].mean(1)
+    print(f"   {a} minus {b} @{k}: {100*d.mean():+.1f} points [{100*np.quantile(m,.025):+.1f}, {100*np.quantile(m,.975):+.1f}]")
+for k in (3, 5):
+    paired("phase + popularity", "popularity", k); paired("relation + popularity", "popularity", k)
+    paired("relation chosen by step + popularity", "relation + popularity", k)
+for k in (3, 5, 10):
+    paired("relation chosen by step + phase + popularity", "relation chosen by step + popularity", k)
+    paired("relation chosen by step + popularity", "relation + popularity", k)
+b3 = strata(look, pop, npl, anyrel)
+report("phase given relation, SAME step, with its null", phase, ynow, b3, hasown, shuf_phase(ynow, hasown) if False else None)
+def go(steps=np.array([L[t][0] % 4 for t in sorted(L)])):
+    q = rng.permutation(steps)[look]; n_, d_ = mh_parts((places >> q) & 1, ynow, b3, hasown); return n_.sum() / d_.sum() if d_.sum() else np.nan
+z = np.array([go() for _ in range(400)]); z = z[np.isfinite(z)]
+print("null median", np.median(z), np.quantile(z, [.025, .975]), "share >= 10.59:", (z >= 10.59).mean())
+num, den = mh_parts(phase, ynow, b3, hasown); print("sessions with only concordant weight", int(((num > 0) & (den == 0)).sum()), "with only discordant", int(((den > 0) & (num == 0)).sum()), "both", int(((den > 0) & (num > 0)).sum()))

@@ -1,0 +1,30 @@
+ORCHESTRATOR MUTANTS: packet BLOCK-1 (om-torus::block), 2026-12-23
+Not an R15 review: written by the thread that built the packet. Each mutant was applied to
+crates/om-torus/src/block.rs alone, `cargo test -p om-torus` was run, the file was restored
+and compared byte for byte with the original.
+
+M1  The block tensor is built in the other index order (f64 and Q32.31 paths).
+    The score is unchanged (a permutation of features on both sides), so no property
+    test can see it. CAUGHT by tests/block_vectors.rs
+    the_vector_file_regenerates_and_its_hash_is_pinned: the state words move.
+M2  The floor is dropped from the f64 readout's normaliser (z starts at 0).
+    CAUGHT by five tests: b2_normaliser_positive_and_readout_in_the_hull,
+    b3_the_sum_ties_what_the_product_separates,
+    order_one_single_pair_is_the_pair_kernel_bit_for_bit, q32_readout_against_f64,
+    running_state_equals_the_direct_sum.
+M3  head_value multiplies the blocks instead of summing them.
+    CAUGHT by three tests: b3_mixed_second_difference,
+    b3_the_sum_ties_what_the_product_separates, running_state_equals_the_direct_sum.
+M4  BlockRunningQ::push assigns self.z before the sums w and wv are checked, so a refusal
+    raised by w or wv would leave a half-written state.
+    SURVIVED the tests as first written. This record first called it equivalent: the
+    first feature of every block is sqrt(c_0)^b >= 1, so z overflows before w can.
+    That covers w and says nothing of wv, which is signed. THE CLAIM WAS WRONG for
+    n >= 2 (R15 review, F4): the reviewer built a state in which a push is refused at wv
+    alone, and with M4 applied that push leaves z changed. For n = 1 it is equivalent.
+    The committed order (assign after every check) was right all along; the record was
+    not. The reviewer's case is now a unit test,
+    a_push_refused_at_the_value_sum_alone_leaves_the_state, and it fails under M4.
+
+Four planted faults: three failed a test as first written; the fourth survived, was
+wrongly called equivalent, and fails a test added after the review.

@@ -1,0 +1,47 @@
+FLUX-CLK-1: the author's answer to the R15 review (evidence/review/flux-clk-1-R15.txt,
+filed unedited beside this). 2026-12-23. The verdict was ACCEPT WITH FINDINGS: 13
+findings, none blocking; FX-1 to FX-4 true as mathematics. This is the author's account
+and certifies nothing: the changes below have not had a second independent read.
+
+F1 (should fix; "closed by FX-2" against a level detector). FIXED in ONE_MIND 3.7.12,
+  the README row and the draft block: the bound is against the best reading of the same
+  series. That the offset loses to a level detector is a prediction, for a change of
+  mean. The reviewer's counterexample (a push that alternates about an unchanged mean:
+  offset autocorrelation 97.7%, every level detector under 1%, raw push autocorrelation
+  sooner still) is quoted where the sentence was.
+
+F2 (should fix; the first-order bound passed a wrong formula). FIXED: 5e-6.
+
+F3 (should fix; the sampling gate slips on accepted arguments). FIXED: Flux::new
+  refuses |step| + K >= pi as Refuse::Step, with the reviewer's two steps in the test
+  and 600 mixed steps at +-2.9 that must not refuse. The comment on Slip and the audit's
+  D-3 are narrowed to what is proved.
+
+F4 (should fix; the bound belonged to the wrong object). FIXED: the state keeps the
+  Flux that started it and refuses any other as Refuse::Flux. Tested with another beta,
+  another s0 and another step.
+
+F5 (should fix, wording; "0.013 to 0.37"). FIXED in 3.7.12 with the reviewer's four
+  points. The card (flux-r22.txt lines 32, 386, 436) is left as written; it is the
+  research agent's text and the correction stands beside it in ONE_MIND.
+
+F6 (should fix; the clamp). FIXED by the reviewer's first option: no clamp, and a push
+  outside [0, beta K] is refused as Refuse::Push. No argument reaches that refusal, so
+  it is tested where it stands (a private function, on the values it guards).
+
+F7 (note; a block that could not fail). FIXED: replaced by a replay of both runs.
+
+F8 (note; three behaviours with no test). FIXED: one assertion each.
+
+F9 (note; loose bounds, one K). FIXED: K 0.16 and 0.6; 16 units of 2^-31 over the edge
+  and from the lock point; a settling fall of up to 4 units allowed, since the reviewer
+  saw falls of up to 3 at other K.
+
+F10 (note; saturation). FIXED for a scale that saturates and a K that is 1 in Q32.31.
+  NOT changed: probabilities above 1 are taken, as feed.rs takes them. The doc comment
+  on push now says what div does for a scale of a few units.
+
+F11, F12, F13 (notes). FIXED: "no f64 evolves in a state"; the crate limit's reason;
+  the review is filed.
+
+Not built, as before: om-drive's flux_log and `om-server readout --flux` (FLUX-CLK-1b).

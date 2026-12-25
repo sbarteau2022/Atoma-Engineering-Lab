@@ -1,0 +1,372 @@
+HELIX-0: first build packet of the helical memory cycle (ONE_MIND 8.2 format). DRAFT.
+
+Written 2026-12-23 against main c826747 (read-only). It builds the stage A headroom tool
+of PR-MEM-2E (prereg.txt) and nothing of stage B. Card: card.txt (to be committed as
+evidence/review/helix-r22.txt). The author does not certify it (R15).
+
+ID          HELIX-0
+Goal        `om-reuse helix0`: give every recorded read its place in the work cycle (step
+            of its request, act of its call) and print PR-MEM-2E's stage A headroom (the
+            offset table, the contrast, the exclusive headroom over MRU, POP and BM25,
+            chance, cells in use) with `stage_a GO` or `NO-GO`; no phase arm is run.
+Tier        T-CPU (cloud, Linux x86_64), the tier of R-050 and R-051. No Mac, no GPU, no
+            model weights. (8.2 lists T-M1, T-MAC and T-CUDA; the ledger's memory rows
+            use T-CPU.)
+Reads       ONE_MIND 3.5.3, 3.5.4, 3.7.4 F-5; section 6 PR-MEM-2D (lookup, kept set,
+            statistic) and the PR-MEM-2E draft ("What a phase is", "Stage A");
+            evidence/review/helix-r22.txt parts 2 and 4;
+            crates/om-reuse/src/{reads.rs, mem2.rs, mem2x.rs, mem2c.rs, mem2d.rs,
+            stats.rs, main.rs}. No sandbox path.
+Writes      crates/om-reuse/src/helix0.rs            (new)
+            crates/om-reuse/src/reads.rs             (Act, Track, load_session_tracked)
+            crates/om-reuse/src/mem2.rs              (load_split_tracked; load_split calls it)
+            crates/om-reuse/src/main.rs              (`mod helix0;`, one dispatch arm, usage)
+            adjustment-log/2026-12-DD-helix-0.row    (its section 11 row)
+            ONE_MIND.md: its own 8.4 row only.
+            Nothing else. Cargo.toml, Cargo.lock and scripts/checks/crate_limits.toml do
+            not change.
+Contract    see C-1 to C-6 below; rules R14, R15, R22, 0.4, 3.2, 3.3 (1 to 4), G-WIRE,
+            G-PROV, G-SYN, G-MEM-5.
+Accept      cargo test -p om-reuse
+            and these stay green: G-RED (cargo fmt --check; cargo clippy -p om-reuse
+            --all-targets -- -D warnings), `om-freeze check wiring`, `check boundary`,
+            `check holes`, `check prov syn`, python3 scripts/checks/check_crate_limits.py.
+Size        target at most 600 changed lines (reads.rs about 80, mem2.rs about 15,
+            main.rs about 5, helix0.rs about 260 of code and 230 of tests). This is over
+            8.2's 400. Split point if the reviewer wants it: HELIX-0a = reads.rs and
+            mem2.rs with their tests; HELIX-0b = helix0.rs and main.rs.
+Depends     none open. The om-reuse tooling of DAG-4 as on main (mem2x, mem2c, mem2d).
+            PR-MEM-2E need not be frozen to build this; it must be frozen before the tool
+            is run on c3.
+Not allowed stubs, canned returns, a test or item named synthetic, mock, stub or scaffold;
+            any new dependency or dependency edge (om-torus is NOT used: stage A needs no
+            kernel); serde_json or any JSON type in helix0.rs; Python under crates/;
+            a change to any existing struct, enum, function signature or printed line of
+            om-reuse; a change to what counts as a read, a candidate, a positive or a
+            kept set; reading anything after request i for a query; running the tool on
+            corpus c3 before PR-MEM-2E is frozen (c2, the development corpus, is
+            allowed); edits to ONE_MIND.md beyond its own row.
+
+
+R22 RECORD FOR THIS PACKET (grounding, in a few lines)
+
+  Code it lands in. om-reuse is the offline tool of PR-MEM-1 to 2D (8.7 kind `tool`;
+  main.rs dispatches each subcommand). reads.rs turns the relay's recorded bodies into
+  typed sessions in one pass and today drops two facts on the way: a call's tool name
+  (reads.rs:269-271, kept only in the local call_ix) and where the user turns fall. mem2x
+  builds the cross-session lookups every block since PR-MEM-2B uses. Callers of what
+  changes: load_session_with has one caller (mem2.rs:555); load_split has three (mem2c,
+  mem2d, load_all). Their behaviour must not change by a byte.
+  Frontier. Stage as an exact retrieval key is a published win (arXiv 2602.21611); no
+  opened source tests a kernel over stage; the in-house prior for kernel over exact key
+  is one point (toroidal-recall-r22.txt 7.6). Card part 3.
+  Hypothesis and bound. H-1: positives are denser at the query's own cell than at other
+  cells. Bound: a phase key adds to a baseline B at most E_B, the aligned positives B does
+  not keep (card 4.7); a phase alone cannot beat text or the walk on c3 (card 4.3). This
+  packet computes the quantities of that bound and runs no arm.
+
+
+CONTRACT
+
+C-1 reads.rs: the act of a call and the track of a session.
+
+    /// What a call was doing (PR-MEM-2E). The numbers are the places of the act circle.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub enum Act { Inspect = 0, Change = 1, Check = 2, Review = 3 }
+
+    impl Act {
+        pub const ALL: [Act; 4];
+        pub fn name(self) -> &'static str;        // inspect, change, check, review
+        /// `ran`: a shell call's result started `exit_code=`. First rule that holds:
+        /// file_read, symbol_read, seam_walk -> Inspect; a shell call that ran ->
+        /// Check, else Change, else Review, else Inspect by the word lists of
+        /// PR-MEM-2E, words cut at white space and `; | & ( )`; anything else -> None.
+        pub fn of(tool: &str, script: &str, ran: bool) -> Option<Act>;
+    }
+
+    /// The cycle position of every request and call, built in the loader's one pass.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct Track {
+        /// Per request i: user messages read once N_i is read, less one (0 before any).
+        pub step: Vec<u32>,
+        /// Per request i: the act of the latest call with an act whose result is in
+        /// N_1 to N_i; None before the first.
+        pub last_act: Vec<Option<Act>>,
+        /// Per call n, numbered as `Session::calls`: the step ordinal when its result
+        /// was read; None while it has none.
+        pub at: Vec<Option<u32>>,
+        /// Per call n: its act; None for a call with no act or no result.
+        pub act: Vec<Option<Act>>,
+        // private fields as the builder needs
+    }
+
+    impl Track {
+        pub(crate) fn user(&mut self);                                  // a user message
+        pub(crate) fn call(&mut self, tool: &str, script: &str) -> u32; // returns n
+        pub(crate) fn result(&mut self, call: u32, ran: bool);          // its tool message
+        pub(crate) fn end_request(&mut self);                           // N_i is complete
+    }
+
+    pub fn load_session_tracked(
+        edge: &Edge, dir: &Path, name: &str, split: Split, shell: Option<&ShellReads<'_>>,
+    ) -> Result<(Session, Track), OmError>;
+
+    load_session_with keeps its signature and returns the first of the pair. The body is
+    today's loop with four calls into the track at the points where it already handles a
+    user message, a tool call, a tool message and the end of a body. The script of a
+    shell call is read from its arguments whether or not `shell` is given (today only
+    when it is); `shell_paths` is still applied only when `shell` is given. A track whose
+    `at` and `act` are not as long as `Session::calls`, or whose `step` and `last_act`
+    are not as long as `Session::reqs`, is a bug: the loader returns OmError::Refused
+    naming the session.
+
+C-2 mem2.rs: the corpus loader gives the tracks too.
+
+    pub(crate) type LoadedTracked =
+        (Vec<Session>, Vec<Track>, BTreeSet<(String, String)>, Skipped);
+    pub(crate) fn load_split_tracked(
+        args: &[String], excluded: &BTreeSet<String>, tolerant: bool,
+    ) -> Result<LoadedTracked, OmError>;
+
+    load_split keeps its signature and result and calls load_split_tracked. Sessions and
+    tracks are in the same order; a session left out has no track.
+
+C-3 helix0.rs: cells, offsets, masks.
+
+    pub const STEPS: u32 = 4;
+    pub const CELLS: usize = 16;
+    /// Offsets a degree-4 kernel reaches with weight 1 or 1/16: the exact cell and its
+    /// four neighbours on one circle, as indices step * 4 + act.
+    pub const NEAR: [usize; 5] = [0, 1, 3, 4, 12];
+    pub const BASES: [&str; 3] = ["MRU", "POP", "BM25"];
+    pub const HEADROOM_FLOOR_BP: f64 = 500.0;
+    pub const CELLS_IN_USE_FLOOR_MILLI: u64 = 2_000;
+    pub const CHANCE_ORDERS: u64 = 32;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    pub struct Cell { pub step: u8, pub act: u8 }            // each in 0..4
+
+    impl Cell {
+        pub fn new(step_ordinal: u32, act: Act) -> Cell;     // step = ordinal mod 4
+        pub fn index(self) -> usize;                         // step * 4 + act
+        /// Two angles in whole turns, as om-mind's Address.phase: [step << 30, act << 30].
+        pub fn phase(self) -> [u32; 2];
+        /// ((step - q.step) mod 4) * 4 + ((act - q.act) mod 4): 1 is one place later,
+        /// 3 one place earlier, on each circle.
+        pub fn offset_from(self, q: Cell) -> usize;
+    }
+    pub fn winding(step_ordinal: u32) -> u32;                // ordinal div 4
+
+    /// One cell per read, in the order of mem2x::events(sessions). None for a read
+    /// whose call has no act. Refuses tracks that do not fit their sessions.
+    pub(crate) fn read_cells(sessions: &[Session], tracks: &[Track])
+        -> Result<Vec<Option<Cell>>, OmError>;
+
+    /// The query cell of a session at request i: from the prefix only.
+    pub(crate) fn query_cell(track: &Track, i: usize) -> Option<Cell>;
+
+    /// What earlier sessions' reads say of one candidate, relative to a query cell.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct Seen {
+        /// Bit d is set iff a session before k read it at offset d.
+        pub mask: u16,
+        /// The latest session before k that read it at offset 0.
+        pub last_aligned: Option<usize>,
+    }
+    pub(crate) fn masks<'a>(
+        evs: &'a [Ev<'a>], cells: &[Option<Cell>], l: &Lookup<'a>, k: usize, q: Cell,
+    ) -> BTreeMap<&'a str, Seen>;
+
+C-4 helix0.rs: the tally of one lookup and its sums.
+
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Tally {
+        pub lookups: u64,
+        pub positives: u64,
+        /// T(d): positives with bit d.
+        pub pos_at: [u64; CELLS],
+        /// U(d): per lookup, positives x candidates with bit d / candidates.
+        pub null_at: [f64; CELLS],
+        /// Positives kept by MRU, POP, BM25 (mem2x::rank and keep, unchanged).
+        pub kept: [u64; 3],
+        /// Positives with bit 0 that the baseline did not keep.
+        pub exclusive_cell: [u64; 3],
+        /// Positives with any bit of NEAR that the baseline did not keep.
+        pub exclusive_near: [u64; 3],
+        /// Positives kept, summed over CHANCE_ORDERS seeded orders of the candidates.
+        pub chance_kept: u64,
+        /// For each positive with bit 0: k minus its `last_aligned`.
+        pub pass_gaps: Vec<u32>,
+    }
+    impl Tally { pub fn add(&mut self, other: &Tally); }
+
+    pub(crate) fn tally_lookup<'a>(
+        l: &Lookup<'a>, seen: &BTreeMap<&'a str, Seen>, k: usize,
+        kept: [&BTreeSet<&'a str>; 3], budget: u64, seed: u64,
+    ) -> Tally;
+
+    The seeded orders are Fisher-Yates shuffles of the candidates in path order by
+    stats::Mix(seed), each passed through mem2x::keep. A second run gives the same bytes.
+
+C-5 helix0.rs: the readings.
+
+    /// 1000 x [T(0)/U(0) - sum_{d != 0} T(d) / sum_{d != 0} U(d)]; None if either
+    /// denominator is 0.
+    pub fn contrast_milli(t: &Tally) -> Option<f64>;
+    /// eta of card 4.6 in thousandths, with delta_d = (T(d) - U(d)) / positives and
+    /// v_d = u (1 - u), u = U(d) / positives; offsets with v_d = 0 are left out; None if
+    /// no offset is left.
+    pub fn off_bin_milli(t: &Tally) -> Option<u64>;
+    /// floor(1000 x (sum c)^2 / sum c^2) in integers; 0 for no counts.
+    pub fn cells_in_use_milli(counts: &[u64; CELLS]) -> u64;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct StageA {
+        pub phase_is_real: &'static str,          // REAL | NOT_SHOWN
+        pub headroom_over_popularity: &'static str, // OPEN | SHUT
+        pub cells_in_use: u64,
+        pub go: bool,
+        /// The first condition that failed, in the order of the block.
+        pub failed: Option<&'static str>,
+    }
+    /// `contrasts`: one per session that has one; `scored`: sessions with a scored
+    /// lookup that has a query cell; `pop_near_bp`: one per such session.
+    pub fn stage_a(
+        contrasts: &[f64], scored: usize, pop_near_bp: &[f64], lookups_by_cell: &[u64; CELLS],
+    ) -> StageA;
+
+    Intervals by stats::boot_mean(v, RESAMPLES, BOOT_SEED); words by mem2d::verdict2, so
+    ABOVE_0 needs six untied sessions. REAL needs ABOVE_0 and contrasts.len() * 2 >=
+    scored. OPEN needs mean >= HEADROOM_FLOOR_BP and the interval's lower end > 0.
+
+C-6 helix0.rs: the command, and main.rs.
+
+    /// `om-reuse helix0 --sessions DIR --tokenizer DIR --code-repo REPO --code-commit HEX
+    /// --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR]`.
+    pub fn cmd_helix0(args: &[String]) -> Result<(), OmError>;
+
+    Loads with load_split_tracked exactly as cmd_mem2d loads (same excluded and tolerant
+    rules, same `left_out` lines, the same stop when over a quarter are left out, budget
+    BUDGET_WORK with --shell-root and BUDGET_IDS without). Scores with mem2x::scored.
+    Prints, in this order, text lines and no JSON:
+        left_out NAME why ...                       (as mem2d)
+        budget_used N
+        helix0 steps 4 acts 4 cells 16
+        reads_without_cell N of M
+        lookups_without_cell N of M
+        second_winding_sessions N
+        occupancy reads   <16 counts, step major>
+        occupancy lookups <16 counts>
+        cells_in_use MILLI
+        session NAME SPLIT lookups L positives P aligned A contrast C|- pop_near_bp X
+        offset S A T <T(d)> U <U(d)>                (16 lines, pooled over held sessions)
+        alpha_bp N pi_bp N lift_milli N
+        chance_bp N
+        lift B MILLI                                (B in MRU, POP, BM25)
+        exclusive B cell held n=N mean Xbp ci95 [lo, hi]
+        exclusive B near held n=N mean Xbp ci95 [lo, hi]
+        contrast held n=N of M mean X ci95 [lo, hi] WORD
+        off_bin_milli N|-                           (printed, deciding nothing)
+        pass_gap median N p90 N
+        phase_is_real REAL|NOT_SHOWN
+        headroom_over_popularity OPEN|SHUT
+        stage_a GO | stage_a NO-GO <failed>
+    Only held sessions enter the pooled lines and the readings; dev sessions get their
+    session line. main.rs gains `mod helix0;`, the arm `"helix0" => helix0::cmd_helix0(rest)`
+    and one usage line. That arm is the module's caller outside tests (G-WIRE; om-reuse
+    is kind `tool`).
+
+Every new item has a doc comment. helix0.rs opens with a head comment that says what it
+is and carries the line: "Provenance: written in this repository (packet HELIX-0,
+PR-MEM-2E stage A; card evidence/review/helix-r22.txt). No source file is carried."
+reads.rs and mem2.rs keep their Provenance lines.
+
+
+TESTS (all on hand-built sessions and tracks: no tokenizer, no corpus, no network)
+
+  reads.rs
+    a_call_has_the_act_its_tool_and_words_give
+        each word list, the precedence (a script with cargo check and tail is Check; one
+        with python3 and git diff is Change; git diff piped to head is Review; sed -n is
+        Inspect and sed -i is Change), a shell call that did not run has no act,
+        yield_turn and finish have none.
+    a_track_reads_step_and_latest_act_from_the_prefix
+        user, call, result and end_request driven by hand: step counts user messages;
+        `at` is the step when the result was read, and a user message after it does not
+        move it; last_act of request i does not change when request i + 1 adds a call.
+  helix0.rs
+    an_offset_keeps_its_direction_round_the_circle
+    a_cell_is_two_angles_in_whole_turns_and_a_winding
+    the_cells_follow_the_events_and_a_track_that_does_not_fit_is_refused
+    a_mask_holds_only_what_earlier_sessions_read
+    the_null_is_weighted_by_each_lookups_positives
+    exclusive_headroom_leaves_out_what_the_baseline_kept
+    chance_replays_and_is_whole_when_everything_fits
+    the_cells_in_use_are_counted_in_integers
+        one cell 1,000; sixteen equal 16,000; counts (3, 1) give 1,600.
+    stage_a_is_read_at_each_threshold
+        each of the three conditions just under, at and just over its threshold; the
+        failed name is the first in the block's order; five untied contrasts are
+        NOT_SHOWN whatever their size.
+
+
+THE THREE PLANTED FAULTS THE TESTS MUST CATCH (the R15 reviewer plants each as a
+one-line change and reruns Accept; each must turn the named test red and no other
+change may be needed to see it)
+
+  PF-1 The look ahead. `masks` takes reads from every session (the filter
+       `e.sess < k` removed), so the asking session's own later reads, and later
+       sessions' reads, set bits.
+       Caught by a_mask_holds_only_what_earlier_sessions_read: three sessions; the
+       candidate is read at the query's cell only by session 2 (after the asker, session
+       1) and by the asker itself after request i; the mask must be 0 and
+       last_aligned None.
+  PF-2 The folded circle. `offset_from` uses the absolute difference (or the shorter
+       way round) instead of the difference modulo 4, so one place later and one place
+       earlier are the same offset; or it subtracts without reducing.
+       Caught by an_offset_keeps_its_direction_round_the_circle: a read at step 3,
+       Review against a query at step 0, Inspect must give offset (3, 3), index 15; the
+       reverse must give (1, 1), index 5; a query against itself 0; all 256 pairs stay
+       under 16.
+  PF-3 The double count. `exclusive_cell` and `exclusive_near` count aligned positives
+       whether or not the baseline kept them (the test `!kept.contains(f)` removed), so
+       the headroom is what the phase covers, not what it could add.
+       Caught by exclusive_headroom_leaves_out_what_the_baseline_kept: two aligned
+       positives, the baseline keeps one; exclusive must be 1, not 2, for that baseline
+       and 2 for a baseline that kept neither.
+  Also covered, not counted among the three: the pooled null (U as sum of aligned
+  candidates over sum of candidates instead of the per-lookup share times positives),
+  by the_null_is_weighted_by_each_lookups_positives on two lookups of unequal size.
+
+
+GATES AND RULES CHECKED WHILE WRITING THIS PACKET
+
+  3.3 crate graph. No new edge. om-reuse's dependencies stay om-ir, om-dag,
+      om-transduce, om-discover, om-server, om-telemetry, om-bench, serde_json, sha2.
+      scripts/checks/crate_limits.toml: om-torus's dependents stay om-drive,
+      om-regulator, om-server; om-reuse is in no limit entry as a base crate. A stage B
+      packet that calls the kernel must add "om-reuse" to om-torus's dependents in that
+      file and say why there (card Q-4).
+  3.2 boundary. om-reuse is the offline edge allowed to read recorded bodies; the track
+      is built inside the existing single pass of reads.rs, which already holds the
+      serde_json values. helix0.rs sees typed sessions and tracks only.
+  G-WIRE. helix0 is called from main.rs. 8.7's om-reuse row should gain "`helix0`:
+      PR-MEM-2E's stage A headroom"; that row is the coordinator's edit at merge, and
+      this text is offered for it. Nothing is left unwired, so no `owed` row is needed.
+  G-PROV. One new file, with its Provenance line.
+  G-MEM-5. The address (Cell::phase) is a pure function of two typed integers.
+  0.4. No stub and no hole: everything in the contract is computed. The seeded random
+      orders are a control over real lookups.
+  R19. README.md names no om-reuse subcommand at c826747, so no README line changes;
+      the coordinator decides.
+
+
+WHAT THIS PACKET DOES NOT DO (owed to later packets, named so nothing looks done)
+
+  - No kernel, no HX, BIN, KEY or HXR arm, no fused arm (stage B).
+  - No within-session frame (mem2.rs::lookups stays private and c1-only).
+  - Nothing in om-mind: Address.phase stays unassigned and no winding field exists.
+  - No phase from the harness's typed records (PhasePolicy, Attempt, InputPoint): the
+    track is read from the relay's record because that is what c2 and c3 hold.
+  - No run on c3 and no ledger row: the stage A sitting follows the freeze of PR-MEM-2E
+    and is recorded then (evidence/mem/helix/stage-a-c3.txt).

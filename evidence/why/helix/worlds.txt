@@ -1,0 +1,10 @@
+blind        target same step   median OR  1.00  reads TELLS   3.0%  TELLS AGAINST  2.5%  of 200
+blind        target any later  median OR  0.99  reads TELLS   3.0%  TELLS AGAINST  3.5%  of 200
+planted 0.1  target same step   median OR  1.06  reads TELLS   6.7%  TELLS AGAINST  1.7%  of 60
+planted 0.1  target any later  median OR  1.00  reads TELLS   3.3%  TELLS AGAINST  6.7%  of 60
+planted 0.2  target same step   median OR  1.13  reads TELLS   6.7%  TELLS AGAINST  0.0%  of 60
+planted 0.2  target any later  median OR  1.03  reads TELLS   3.3%  TELLS AGAINST  3.3%  of 60
+planted 0.3  target same step   median OR  1.28  reads TELLS  30.0%  TELLS AGAINST  0.0%  of 60
+planted 0.3  target any later  median OR  0.93  reads TELLS   0.0%  TELLS AGAINST 10.0%  of 60
+planted 0.5  target same step   median OR  2.09  reads TELLS  71.7%  TELLS AGAINST  0.0%  of 60
+planted 0.5  target any later  median OR  0.89  reads TELLS   0.0%  TELLS AGAINST 13.3%  of 60
