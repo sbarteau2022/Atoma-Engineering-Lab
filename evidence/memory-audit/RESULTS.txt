@@ -57,6 +57,31 @@ P2  HOLDS.  0 bytes of the earlier run left.
 P3  HOLDS.  The six tests of tests/restore_points.rs pass unchanged; two unit tests that stated the old rule were replaced and a third
             was shortened.
 
+PACKET MEM-5 (PREREG-MEM-5.txt; tests/record_growth.rs record_leaves_memory; reference engine, a checkpoint every step,
+the journal in a memory file system; before is main 843b105b with the same test)
+                                                     before                after
+  held after  10,032 steps                         84.71 MB              9.02 MB
+  held after 100,023 steps (3,031 requests)       757.70 MB              9.03 MB
+  growth from the first to the last             +794.5 %               +0.14 %
+  acting regulator, draft lane, width control,
+  4 at a time, 10,032 to 100,056 steps               -                +0.27 %
+  close: added to the peak, time             +504.18 MB, 1.27 s     +0.18 MB, 0.87 s     (record 304.3 MB)
+  a step, CPU time, 20 pairs of 4,000 steps    543.0 us median       525.9 us median      paired median -1.75 %
+R1  HOLDS.  0.14 % and 0.27 % against the 5 % line.
+R2  HOLDS.  verify_run accepts the closed runs, and the frames given away piece by piece are the file of a log that kept them, byte
+            for byte, in each of the log types tested alone (input, decision, core, regulator).
+R3  HOLDS.  0.18 MB against 8 MB; 0.69 times the time.
+R4  HOLDS.  Two stores. The closed request ids in CoreLog, by reading: now ranges, so ids that count up are one range whatever
+            their number. The width controller's receipts, by the measurement: +67.8 % from 4,092 to 40,128 steps under the
+            acting regulator with everything else done; dropped now after each step, since a replay writes them again.
+R5  HOLDS, as far as this machine shows: the quartiles of the pairs are -5.4 % and +4.3 %, so a cost under 2 % is not excluded by one
+            pair, only by the median of 20.
+Not covered: a run without a journal keeps its record in memory until it closes, as before. om-server always has a journal when it
+has a run directory. A disk that cannot keep up holds the driver at the writer's queue (4 checkpoints); it does not grow.
+The measurement is of the driver, not of the HTTP edge in front of it.
+Found beside it: a test of tests/journal.rs copied the open journal while the writer was still appending (red on main,
+run 51827914564, 1,342 bytes of a record half written). It now waits for the writer.
+
 WHAT WAS DECIDED
 M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states and rebuild (MEM-4).
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
