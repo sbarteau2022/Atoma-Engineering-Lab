@@ -3719,11 +3719,13 @@ fn run_in(
         Some((run, turn)) => {
             refuse_used(&args.out)?;
             let from = From::open(run, *turn)?;
+            let bus = from.bus(args.coord.as_ref())?;
             let first = from.lay_out(&args.out)?;
-            Some((from, first))
+            Some((from, (first, bus)))
         }
     };
     let (from, first) = from.unzip();
+    let (first, stood) = first.unzip();
     let mut workspace = match &args.workspace {
         None => None,
         Some((dir, _, _)) => {
@@ -3880,9 +3882,10 @@ fn run_in(
     };
     // Packet COORD-3: the spool endpoint, whose queues must be empty, before
     // the run's own files are written.
-    let mut bus = match &args.coord {
-        None => None,
-        Some(c) => Some(c.endpoint()?),
+    let mut bus = match (stood, &args.coord) {
+        (Some(bus), _) => bus,
+        (None, None) => None,
+        (None, Some(c)) => Some(c.endpoint()?),
     };
     // Review findings HC-3 and JW-2: said at the start as well as in
     // `run.txt`, while the operator can still stop the run.
@@ -3892,9 +3895,11 @@ fn run_in(
     }
     let (held, kept) = run_folder(&args.out)?;
     let out = held.dir().to_path_buf();
-    let told = ["shell-network: ", "control-files: "];
     for said in grant_lines(&args).lines() {
-        if told.iter().any(|line| said.starts_with(line)) {
+        if om_harness_model::dispatch::SAID_AT_START
+            .iter()
+            .any(|line| said.starts_with(line))
+        {
             eprintln!("om-loop: {said}");
         }
     }

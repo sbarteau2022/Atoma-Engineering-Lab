@@ -553,8 +553,8 @@ impl TurnPort for RecordedTurns {
 /// The bus in replay (packet COORD-1): each read gives back the batch the
 /// chain recorded after that read's reading, in order. A read the log does
 /// not record is a departure.
-struct RecordedBus {
-    batches: VecDeque<Vec<Vec<u8>>>,
+pub(super) struct RecordedBus {
+    pub(super) batches: VecDeque<Vec<Vec<u8>>>,
     fault: Option<String>,
 }
 
@@ -626,7 +626,7 @@ pub(super) struct Recorded {
     turns: RecordedTurns,
     pub(super) code: Option<RecordedCode>,
     pub(super) library: Option<RecordedLibrary>,
-    bus: RecordedBus,
+    pub(super) bus: RecordedBus,
     regulator: RecordedRegulator,
 }
 

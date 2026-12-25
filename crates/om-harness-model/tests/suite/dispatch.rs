@@ -1999,6 +1999,40 @@ fn a_dispatch_whose_summary_cannot_be_written_still_says_what_its_end_check_foun
     assert!(out.join("dispatch.txt").is_dir());
 }
 
+/// A child that is killed from outside wrote nothing about it: the record
+/// says that, and not the last thing the child had said.
+#[test]
+fn a_child_ended_by_a_signal_is_said_to_be() {
+    let dir = TempDir::new("dispatch-signal");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let peer = RoutedPeer::start(&[(ALPHA, vec!["hold".to_string()]), (BRAVO, edits(B_SCRIPT))]);
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let tpl = template(dir.path(), "run.template", &peer.base(), 120, &tasks);
+    let out = dir.path().join("out");
+    let mut running = Command::new(recorder_path())
+        .args(["dispatch", "--workspace", s(&root), "--workspace-commit"])
+        .args([COMMIT, "--decomposition", s(&decomp), "--template", s(&tpl)])
+        .args(["--out", s(&out), "--parallel", "2"])
+        .spawn()
+        .unwrap();
+    // `packet-b` has ended and `packet-a` waits for its model.
+    let ended = out.join("slices/packet-b/run/loop.head");
+    let began = out.join("slices/packet-a/run/work");
+    while !(ended.exists() && began.exists()) {
+        assert!(running.try_wait().unwrap().is_none());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let killed = Command::new("pkill")
+        .args(["-KILL", "-P", &running.id().to_string()])
+        .status();
+    assert!(killed.unwrap().success());
+    assert_eq!(running.wait().unwrap().code(), Some(3));
+    let rec = record(&out);
+    let cause = "failed-at child-exit\ncause the child was ended by a signal\nexit none\n";
+    assert!(rec.contains(cause), "{rec}");
+}
+
 /// Second review, finding HV2-4. A child stopped at its wall never reaches
 /// its own end check, so the dispatcher closes the child's run folder and
 /// says in its summary what it found. The child's command opens the run

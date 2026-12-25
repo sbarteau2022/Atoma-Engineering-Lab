@@ -1,0 +1,47 @@
+LIVE-STEP: the taps, the report and "open at a turn" on runs a real hosted model made
+Provenance: written in this repository, 2026-12-25, before any run below was started.
+
+Why. Packets TAP, REPORT and STEP (ONE_MIND.md 8.4.64 to 8.4.66) were tested only with replies the
+test chose. This is a check that they hold on a model's own runs. It is no measure of the model, and
+one run of each kind shows no rate of anything.
+
+Setting. om-loop -> `om-server relay` on loopback -> integrate.api.nvidia.com, model
+qwen/qwen4-35b-a3b, window stated as 131072. start/ is a small Python package written for this check:
+two modules that do not do what their text says and 8 tests, 6 failing. The commands of the model run
+in the jail with no network (--offline-shell). Script: run.sh.
+
+  S  one agent, both modules.
+  T  a coordinated dispatch, one agent per module (slices wrap and table), two at once, rule answerer,
+     nudges on.
+  F  a new run from S at its middle turn (turns/2 rounded up, at least 2), same options and task.
+
+Held to (each is yes or no; a no is reported and mended, and the first result is kept here):
+  H1  S and T end by themselves and their records verify (`om-loop dispatch verify` for T).
+  H2  every model call of S and of both agents has its times in times.log, and `om-report compile`
+      gives the same bytes twice, for S and for T.
+  H3  every turn of S and of both agents opens with its files, and the request shown is the one
+      sent (`om-loop step` gives a request only when it is byte for byte what the chain makes).
+  H4  F shares S's entries before that turn by digest, begins with the files of that turn, and goes on
+      with the model live.
+  H5  the relay's record verifies.
+Not held to: whether the 8 tests pass afterwards. That is printed.
+
+Added 2026-12-25 19:21Z, before run 2. Run 1 is void: it was started under an outer limit of 900 s,
+which cannot hold the three parts, and was stopped by hand in S after 7 calls. Nothing of H1 to H5 was
+read from it. Its seventh reply took 178 s at the provider. Run 2 has no outer limit and asks
+nvidia/nemotron-3.5-lightning-30b-a3b (chosen for answering a probe in 0.6 s and 6.8 s). All else
+stands.
+
+Added 2026-12-25 19:28Z, before run 3. In run 2, S and F ended and are kept. T asked the model nothing:
+run.sh gave its agents --stall-limit without --verifier, which om-loop refuses, so both ended before a
+run began. The script's fault. The option is dropped (the nudges are the way in for the coordinator)
+and each agent gets a wall of 540 s, inside the dispatcher's 600. Run 3 is T alone, all else as run 2.
+
+Added 2026-12-25 19:40Z, before run 4 (packet TEAM-STEP, ONE_MIND.md 8.4.66.1). Run 3 ended with every line
+yes. Run 4 starts its team T again: agent wrap from its turn 5, by `om-loop dispatch --from`, same
+model and relay port, script team-again.sh. Held to:
+  H6  the coordinator's kept entries and each agent's entries before its turn are run 3's by digest,
+      both agents go on with the model live, and the new dispatch ends by itself and verifies.
+  H7  `om-report compile` gives the same bytes twice for it.
+Where the line falls was seen before this was written, in a try with no model to answer (coordinator
+15 entries, table back to turn 12); it is no prediction. Not held to: the tests afterwards.
