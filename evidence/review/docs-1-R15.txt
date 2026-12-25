@@ -191,3 +191,50 @@ and current" sentences (ONE_MIND.md:493, 9176; README.md:98) become true with th
 
 No high or medium finding is open (findings 1 to 4 closed; 12 and 13 are low).
 CERTIFIABLE at c74cd2cdeb8fabd909d5177aaefcc24278be50d94e929f6badf56089b3aad9da
+
+PART 3: RE-CHECK OF THE DELTA AFTER PART 2
+Change range: c74cd2cdeb8fabd909d5177aaefcc24278be50d94e929f6badf56089b3aad9da..7cd80a60cb776cd524806126de57b6d2ccf07d995bba5fbecf6e1648ecff092c
+(review file excluded). Date: 2026-12-25. Reviewer: the same independent reviewer; wrote none of the delta. Parts 1 and 2 unchanged.
+Delta: ONE_MIND.md (§8.4.73 status, §8.8 Run seal row), adjustment-log/2026-12-25-docs-1-scope.row, and one comment line in each of
+crates/om-harness-mcp/src/engineering.rs, crates/om-harness/src/agent/judges.rs, crates/om-harness/src/engineering.rs,
+crates/om-harness/tests/suite/campaign_judges.rs. Every changed .rs line is a `//!` comment.
+
+Finding 12 (part 2): CLOSED. The row now reads "when given its server records (`--record`)", which is what
+crates/om-report/src/lib.rs:145-153 does (`served::join` only when `!servers.is_empty()`).
+
+Local machine paths: CLOSED. The four `/Users/...` paths are gone; `grep -rn '/Users/' crates native scripts` finds only the
+refusal list and test strings of om-hosted (entry.rs:236, 560, 575; otlp.rs:861; tests/export.rs:18), which are data, not
+personal paths. The replacement names the source repository and file; the cited 187 lines match
+sandbox/ple-harness/engineering_verify.py (187 lines), though that sandbox copy is pinned at 6596cad, not the cited 8dc2ff0, so
+it is not offered as the pointer. No finding.
+
+§8.4.73 status, rustdoc counts: CHECKED against /home/user/tgt-doc-after.log (outside the repository; not tied to a commit by
+anything in it). Per-crate "generated N warnings" lines sum to 4,825; 4,809 "missing documentation"; 2 "unresolved link"; 10
+"links to private item". Of the 12 link warnings, 11 sit in held files (om-harness-model acp.rs 4, dispatch.rs 1,
+record_lines.rs 1; om-harness agent/run.rs 5, the held list of /mnt/project-files/docs-refresh/BRIEF.md:19); the 12th,
+om-code bounds.rs:45 `crate::c_family`, predates DOCS-1 (present at e1056557) and resolves only with the c-family feature.
+"39 touched crates": `git diff --name-only e1056557..HEAD -- crates/` spans 39 crates. "All 28 blocks": §8.4.73 states D01 to D28.
+"every changed line in a `.rs` file is a comment, except two private type aliases": also true of the om-pmath rsqrt_n line,
+where only the trailing comment changed (part 1, item 6); accurate enough, no finding.
+
+New findings:
+
+14. MEDIUM. ONE_MIND.md §8.4.73 "Open after DOCS-1" (the paragraph added in this delta): "Files held by open pull requests
+    (listed above) were read, not edited".
+    Tree: crates/om-harness-model/src/enrol.rs is on the held list the blocks worked under (BRIEF.md:19; §8.4.73 "Files held by
+    other threads" states the rule: a file an open pull request changes is read, not edited, so the two do not conflict), and commit
+    c74cd2cd changed its line 746 (comment only: "`om-loop run --enrol-mind MIND`" to "a plain `om-loop` run with
+    `--enrol-mind MIND`"). `git log e1056557..HEAD` over the whole held list shows that one commit and that one file.
+    The sentence is false of the change and the edit risks a conflict with the open pull request. Either revert that one hunk
+    (part 1 finding 6 named enrol.rs as outside the reviewed change for this reason) and leave its stale wording to the
+    pull request, or state the exception in the sentence. I recommend the revert.
+
+15. LOW. The same status says "part 2 CERTIFIABLE"; once part 3 stands it should name the last part's verdict.
+
+16. LOW. adjustment-log/2026-12-25-docs-1-scope.row names the owner by name, with a new quoted time (20:19Z). The name was
+    already in this row and appears in ONE_MIND.md's §11; noted only because the brief (item 8) asks for the owner by role.
+
+Checks run at 7cd80a60: `python3 -I -B scripts/docs/check_readme.py`: "edge table OK", "README OK".
+
+Open: finding 14 (medium), findings 13, 15, 16 (low).
+REJECTED at 7cd80a60cb776cd524806126de57b6d2ccf07d995bba5fbecf6e1648ecff092c
