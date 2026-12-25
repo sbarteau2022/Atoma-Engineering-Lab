@@ -7,8 +7,9 @@
 # 8000 -> 8500, packet TEAM-STEP (ONE_MIND.md §8.4.66.1), 2026-12-25: where a finished team stands when an agent is put
 # back to a turn (line.rs) and an agent's queues laid and opened again (spool.rs). Both read the coordinator's own chain
 # and queue form, so they sit with them. 8,295 lines.
+# 8500 -> 8700, the join of TEAM-STEP with DOCS-1, 2026-12-25: DOCS-1's doc comments on what is public. 8,546 lines.
 [om-coord]
-src_lines = 8500
+src_lines = 8700
 dependents = ["om-ares", "om-harness-model", "om-report"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
