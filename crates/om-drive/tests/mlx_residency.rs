@@ -17,7 +17,8 @@ use om_core::ir::{
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_drive::width::WidthSeeds;
 use om_drive::{
-    regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MlxSource, Outcome,
+    regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MemoryWatch,
+    MlxSource, Outcome, PlannedMemory, Service, ShutdownMode, SpawnOptions, SubmitSpec,
 };
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::Dtype;
@@ -586,5 +587,213 @@ fn step_stream() {
                  \"text\": \"{tokens:?}\", \"chunk_ns\": {at:?}}}"
             );
         }
+    }
+}
+
+/// What a load holds and what each pass takes (A1 to A4 of
+/// evidence/crate-audit/om-intel/PREREG.txt). `OM_PLAN_LOAD` is
+/// `streams,prompt tokens,new tokens`; pages and chunks are the server's 64
+/// tokens. One load a process: MLX has one allocator and Linux one high mark.
+#[test]
+#[ignore = "prints memory and times"]
+fn plan_cost() {
+    const PAGE: u32 = 64;
+    let load = std::env::var("OM_PLAN_LOAD").expect("OM_PLAN_LOAD=streams,prompt,new");
+    let [streams, prompt, new] = load
+        .split(',')
+        .map(|n| n.parse::<u32>().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("three numbers");
+    let resident = |key: &str| -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with(key)).unwrap();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            * 1024
+    };
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (spec, identity) = attach(&dir);
+    let before = resident("VmRSS:");
+    let mut spec = spec;
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let (pages, snapshots) = (streams * (prompt + new).div_ceil(PAGE), 2 * streams);
+    let mut driver = Driver::open(
+        config(sched(&spec, PAGE, pages, snapshots, streams)),
+        &spec,
+        identity,
+    )
+    .unwrap();
+    let opened = driver.engine_mut().memory().unwrap();
+    let (page_bytes, snapshot_bytes) = {
+        let caps = driver.engine_mut().caps();
+        (caps.page_bytes, caps.snapshot_bytes)
+    };
+    let text = held("held-c.u32", 0, 512);
+    for i in 0..streams as usize {
+        let ids = text.iter().copied().cycle().skip(200 * i);
+        driver
+            .submit(request(i, ids.take(prompt as usize).collect(), new))
+            .unwrap();
+    }
+    let (mut steps, mut produced, mut kept) = (Vec::new(), Vec::new(), 0);
+    while !driver.core().is_idle() {
+        let start = std::time::Instant::now();
+        driver.step().unwrap();
+        steps.push(start.elapsed().as_nanos());
+        produced.push(driver.take_produced().len());
+        let m = driver.engine_mut().memory().unwrap();
+        kept = kept.max(m.active_bytes + m.cache_bytes);
+    }
+    let end = driver.engine_mut().memory().unwrap();
+    println!(
+        "\nPLAN {{\"load\": \"{load}\", \"pages\": {pages}, \"snapshots\": {snapshots}, \
+         \"page_bytes\": {page_bytes}, \"snapshot_bytes\": {snapshot_bytes}, \
+         \"rss_before\": {before}, \"rss_high\": {}, \"opened\": \"{opened:?}\", \"end\": \"{end:?}\", \
+         \"active_and_cache_most\": {kept}, \"step_ns\": {steps:?}, \"produced\": {produced:?}}}",
+        resident("VmHWM:")
+    );
+}
+
+/// Packet AIN-8 on the engine it is for: a service given a memory plan
+/// reports what MLX's allocator showed, its replies are those of one given
+/// none, and a reading costs under 1% of the shortest step. No reserve is
+/// planned, so the need passes it and is said on stderr.
+#[test]
+fn the_8bit_run_reports_the_working_memory_it_needed() {
+    let Some(dir) = std::env::var_os("OM_MLX_MODEL_8BIT") else {
+        println!("not run: OM_MLX_MODEL_8BIT is unset");
+        return;
+    };
+    let (mut spec, identity) = attach(Path::new(&dir));
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let config = || config(sched(&spec, PAGE, 2, 2, 1));
+    let mut driver = Driver::open(config(), &spec, identity.clone()).unwrap();
+    let caps = driver.engine_mut().caps();
+    let (page_pool_bytes, snapshot_store_bytes) = (2 * caps.page_bytes, 2 * caps.snapshot_bytes);
+    let opened = driver.engine_mut().memory().unwrap().active_bytes;
+    let mut shortest = std::time::Duration::MAX;
+    driver.submit(request(0, passage(0, 5), 6)).unwrap();
+    while !driver.core().is_idle() {
+        let start = std::time::Instant::now();
+        driver.step().unwrap();
+        shortest = shortest.min(start.elapsed());
+    }
+    let plan = PlannedMemory {
+        weights_bytes: opened - page_pool_bytes - snapshot_store_bytes,
+        page_pool_bytes,
+        snapshot_store_bytes,
+        states_outside_pool_bytes: 3 * caps.snapshot_bytes,
+        working_reserve_bytes: 0,
+    };
+    let watch = MemoryWatch::new(PlannedMemory {
+        working_reserve_bytes: u64::MAX,
+        ..plan
+    });
+    const READINGS: u32 = 100_000;
+    let start = std::time::Instant::now();
+    for _ in 0..READINGS {
+        watch.read(driver.engine_mut().memory());
+    }
+    let each = start.elapsed() / READINGS;
+    println!("a reading {each:?}, the shortest step {shortest:?}");
+    assert!(each * 100 < shortest);
+    drop(driver);
+
+    let serve = |memory| {
+        let options = SpawnOptions {
+            memory,
+            ..Default::default()
+        };
+        let service =
+            Service::spawn_with(config(), spec.clone(), identity.clone(), 4, options).unwrap();
+        let handle = service.handle();
+        let mut stream = handle
+            .submit(SubmitSpec {
+                prompt: passage(0, 5),
+                max_new_tokens: 6,
+                sampling: RequestSampling::Greedy,
+                stop_tokens: Vec::new(),
+                cache_salt: Vec::new(),
+                deadline: None,
+                spans: None,
+                lane: Lane::interactive(),
+            })
+            .unwrap();
+        let reply: Vec<u32> = std::iter::from_fn(|| stream.next_token()).collect();
+        service.shutdown(ShutdownMode::Drain, None).unwrap();
+        (reply, handle.memory().map(|m| m.report()))
+    };
+    let (plain, none) = serve(None);
+    let (watched, report) = serve(Some(plan));
+    assert_eq!(none, None);
+    assert_eq!((plain.len(), &watched), (6, &plain));
+    let seen = report.unwrap().seen.unwrap();
+    let need = plan.need(seen.peak_active_bytes);
+    println!("needed {need} bytes, {seen:?}");
+    assert!(seen.peak_active_bytes > opened);
+    assert!(plan.passes_reserve(need), "{need}");
+}
+
+/// Packet AIN-11, on the engine it is for: the pools a real open allocates in
+/// each math, which are the bytes om-server plans with
+/// (`each_math_is_planned_with_the_pools_the_engine_allocates`), and a plan
+/// of the float pools refused by an engine opened in fixed point.
+#[test]
+fn the_8bit_engine_reports_the_pools_of_each_math() {
+    let Some(dir) = std::env::var_os("OM_MLX_MODEL_8BIT") else {
+        println!("not run: OM_MLX_MODEL_8BIT is unset");
+        return;
+    };
+    const FLOAT: (u64, u64) = (786_432, 20_201_472);
+    const FIXED: (u64, u64) = (1_579_008, 39_077_208);
+    let (spec, identity) = attach(Path::new(&dir));
+    let open = |math, (page, state): (u64, u64)| {
+        let mut spec = spec.clone();
+        let Executor::Mlx(source) = &mut spec.executor else {
+            unreachable!()
+        };
+        source.math = math;
+        let options = SpawnOptions {
+            memory: Some(PlannedMemory {
+                weights_bytes: 0,
+                page_pool_bytes: 3 * page,
+                snapshot_store_bytes: 2 * state,
+                states_outside_pool_bytes: 0,
+                working_reserve_bytes: u64::MAX,
+            }),
+            ..Default::default()
+        };
+        let config = config(sched(&spec, 64, 3, 2, 1));
+        Service::spawn_with(config, spec, identity.clone(), 4, options)
+    };
+    for (math, pools) in [
+        (Math::Library, FLOAT),
+        (Math::Pinned, FLOAT),
+        (Math::Exact, FLOAT),
+        (Math::Fixed, FIXED),
+    ] {
+        let service = open(math, pools).unwrap_or_else(|e| panic!("{math:?}: {e}"));
+        service.shutdown(ShutdownMode::Drain, None).unwrap();
+    }
+    for (math, wrong) in [
+        (Math::Fixed, FLOAT),
+        (Math::Fixed, (FIXED.0, FLOAT.1)),
+        (Math::Library, FIXED),
+    ] {
+        let Err(e) = open(math, wrong) else {
+            panic!("{math:?} was served with a plan of {wrong:?}");
+        };
+        println!("{math:?} planned as {wrong:?}: {e}");
+        assert!(e.to_string().contains("drive.open: the memory plan"), "{e}");
     }
 }

@@ -279,6 +279,7 @@ pub fn start(
         planned: Vec::new(),
         restore_points: cfg.restore_points.clone(),
         checkpoint_every: cfg.checkpoint_every,
+        memory: None,
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

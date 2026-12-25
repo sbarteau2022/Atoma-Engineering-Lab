@@ -9,7 +9,7 @@
 //! Extended by packet INT-3 (2026-12-22): computed device and engine keys,
 //! width records, store version 4, and the digest test of finding N4.
 
-use om_engine_ir::ids::Phase;
+use om_engine_ir::ids::{BandId, Phase};
 use om_engine_ir::kernel::{
     AffineAccept, Band, Capability, ContextSpan, DequantForm, Device, Family, KernelVariant,
     KindSet, Operation, RowInvariance, RowSpan, WeightAccept,
@@ -20,9 +20,9 @@ use om_engine_ir::substrate::{
 };
 use om_intel::kernels::{digest_of, Cost, Entry, Registry, VARIANTS};
 use om_intel::{
-    CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineDigest, KernelClass, StoreKey,
-    SubstrateClass, WeightsDigest, WidthRecord, ENGINE_DIGEST_MISMATCH, MODEL_MISMATCH,
-    REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
+    CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineDigest, KernelClass, Storage,
+    StoreKey, SubstrateClass, WeightsDigest, WidthRecord, ENGINE_DIGEST_MISMATCH, MAX_WIDTH,
+    MODEL_MISMATCH, REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
 };
 use om_regulator::selection::MAX_COST;
 
@@ -123,6 +123,11 @@ fn refused(bytes: &[u8]) -> String {
 fn a_record_is_kept_under_the_registrys_own_operation_band_and_variant() {
     let store = two_records();
     assert_eq!(store.len(), 2);
+    assert!(!store.is_empty());
+    // By operation id: `linear` was filed first and comes first either way.
+    assert!(Operation::Linear.id() < Operation::Head.id());
+    let kept: Vec<_> = store.records().copied().collect();
+    assert_eq!(kept, [joint(1_200), head(90_000)]);
     assert_eq!(
         store.seed(Operation::Linear, decode_band(), KernelVariant::RtQmvRows),
         Some(1_200)
@@ -379,7 +384,8 @@ fn the_registry_digest_covers_every_field_selection_reads() {
         context: _,
         weights: _,
         form: _,
-        elements: _,
+        element: _,
+        stores: _,
         row_invariance: _,
         certified: _,
         costs: _,
@@ -409,7 +415,10 @@ fn the_registry_digest_covers_every_field_selection_reads() {
     fn context(min: u32, max: u32) -> Change {
         change(move |e| e.context = ContextSpan { min, max })
     }
-    let pairs: [(&str, Change, Change); 30] = [
+    fn stores(kv: Option<Dtype>, state: Option<Dtype>) -> Change {
+        change(move |e| e.stores = Storage { kv, state })
+    }
+    let pairs: [(&str, Change, Change); 33] = [
         // One family on both sides, so that only the variant differs.
         (
             "variant",
@@ -533,9 +542,24 @@ fn the_registry_digest_covers_every_field_selection_reads() {
             change(|e| e.form = None),
         ),
         (
-            "elements",
-            change(|e| e.elements = &[Dtype::Bf16]),
-            change(|e| e.elements = &[Dtype::F32]),
+            "element",
+            change(|e| e.element = Dtype::Bf16),
+            change(|e| e.element = Dtype::F32),
+        ),
+        (
+            "page store",
+            stores(Some(Dtype::Bf16), None),
+            stores(Some(Dtype::F32), None),
+        ),
+        (
+            "state store",
+            stores(None, Some(Dtype::Bf16)),
+            stores(None, Some(Dtype::F32)),
+        ),
+        (
+            "which store",
+            stores(Some(Dtype::Bf16), None),
+            stores(None, Some(Dtype::Bf16)),
         ),
         (
             "row invariance",
@@ -612,6 +636,48 @@ fn width_records_are_kept_by_width_and_round_trip() {
         tail.extend_from_slice(&8u32.to_le_bytes());
     }
     assert_eq!(&bytes[bytes.len() - tail.len()..], &tail[..]);
+}
+
+/// AIN-6: the largest store is one record for every site an entry serves and
+/// one for every width. The sites are counted here from the band ids alone.
+#[test]
+fn the_largest_store_holds_a_record_for_every_site_and_every_width() {
+    let bands: Vec<Band> = (0..=u16::MAX)
+        .filter_map(|id| Band::from_id(BandId(id)).ok())
+        .collect();
+    let mut store = CalibrationStore::new(device(), engine(), MODEL, &shipped());
+    for (i, e) in VARIANTS.iter().enumerate() {
+        for band in bands.iter().filter(|b| {
+            e.phases.contains(&b.phase()) && e.rows.holds(b.rows()) && e.context.holds(b.context())
+        }) {
+            for operation in e.operations {
+                let record = CalibrationRecord {
+                    operation: *operation,
+                    band: *band,
+                    variant: e.variant,
+                    ns_per_row: 1 + i as u64,
+                    samples: 1,
+                    at_step: 0,
+                };
+                store.insert(&shipped(), record).unwrap();
+            }
+        }
+    }
+    let sites: Vec<_> = store
+        .records()
+        .map(|r| (r.operation, r.band, r.variant))
+        .collect();
+    assert_eq!(CalibrationStore::sites(&shipped()), sites);
+    for w in 1..=MAX_WIDTH {
+        store.insert_width(width(w, 1)).unwrap();
+    }
+    let e = store.insert_width(width(MAX_WIDTH + 1, 1)).unwrap_err();
+    assert!(e.to_string().contains("no candidate"), "{e}");
+    let bytes = store.encode();
+    assert_eq!(bytes.len(), CalibrationStore::max_len(&shipped()));
+    let back = CalibrationStore::decode_for(&bytes, device(), engine(), MODEL, &shipped()).unwrap();
+    assert_eq!(back, store);
+    println!("sites={} max_len={}", sites.len(), bytes.len());
 }
 
 #[test]
@@ -778,6 +844,8 @@ fn bytes_that_are_not_the_canonical_store_are_refused_by_name() {
     let header = good.len() - 2 * 26 - 4;
     assert_eq!(header, STORE_MAGIC.len() + 2 + 32 + 32 + 32 + 32 + 4);
     assert!(refused(&good[..header - 1]).contains("ends inside the header"));
+    // The header is whole, so what is missing is the records it states.
+    assert!(refused(&good[..header]).contains("the length is not"));
     let mut bad = good.clone();
     bad[0] ^= 1;
     let e = refused(&bad);

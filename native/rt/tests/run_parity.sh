@@ -29,7 +29,7 @@ SANDBOX="$ROOT/sandbox/engine-core"
 mkdir -p "$EVID" "$WORK/src/native/rt/tests" "$WORK/new/native/rt/tests" "$WORK/bin"
 FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING)
 SUITES=(test_plan_validator test_pools test_sha256 test_attention test_position test_reference_executor test_engine test_rope_tppe_ab)
-CORE=(rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp)
+CORE=(rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp)
 # Files the refactored engine has and the source copy does not (packet SV-7b).
 NEW_ONLY=(rt_content_tag.cpp)
 
@@ -58,7 +58,7 @@ sources_for() {
         test_attention) echo "rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_position) echo "rt_position.cpp" ;;
         test_reference_executor | test_rope_tppe_ab)
-            echo "rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
+            echo "rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_engine) echo "${CORE[*]} ${NEW_ONLY[*]}" ;;
     esac
 }

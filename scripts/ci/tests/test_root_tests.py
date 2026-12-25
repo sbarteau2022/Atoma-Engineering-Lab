@@ -77,7 +77,7 @@ exit 0
 '''
 
 # Every filter the script gives a crate's programs names one of these, so a plain run finds a test for each.
-LISTED = "private::a: test\nexecutor::the_second_jail_has_its_own_identity: test\n" \
+LISTED = "private::a: test\nexecutor::a_jailed_identity_names_what_is_closed: test\n" \
          "run_folder::c: test\nshell_jail::d: test\nwork_plans::a_step_of_a_plan: test\nkit::e: test\n"
 PASSED = "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
 
@@ -190,7 +190,7 @@ class RootTests(unittest.TestCase):
         program.with_name(program.name + ".list").write_text("other::test: test\n")
         code, out, _ = self.go()
         self.assertEqual(code, 1)
-        self.assertIn("has no test for the filter executor::the_second_jail_has_its_own_identity", out)
+        self.assertIn("has no test for the filter executor::a_jailed_identity_names_what_is_closed", out)
         jail = self.programs["om-jail"]
         jail.with_name(jail.name + ".list").write_text("")
         code, out, _ = self.go(crates='["om-jail"]')

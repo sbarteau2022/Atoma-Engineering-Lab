@@ -40,6 +40,8 @@ const WAIT: Duration = Duration::from_secs(10);
 const TOKEN: &str = "qT7~vK2>mX9?dR4wLz8+Hy3/Bn6_Js1-Gf5cPu0eWa.ViNoE";
 /// A viewer's, where a test has two people.
 const WALL: &str = "a-wall-screen-0123456789-0123456789-abcdef";
+/// An operator's.
+const BENCH: &str = "a-second-bench-0123456789-0123456789-abcdef";
 const GENERATE: [&str; 3] = ["/v1/generate", "/v1/completions", "/v1/chat/completions"];
 const ASK: &str = r#"{"prompt_tokens":[1,2],"max_new_tokens":4}"#;
 
@@ -74,7 +76,7 @@ fn frames(dir: &Dir, gate: &Gate) -> u64 {
     let (frames, head) = gate.head();
     let found = verify_log(&bytes, None, &head).unwrap();
     let policy = (gate.policy_digest(), gate.policy().clone());
-    assert_eq!((found.frames, found.policy), (frames, Some(policy)));
+    assert_eq!((found.frames, found.policy), (frames, policy));
     frames
 }
 
@@ -1114,6 +1116,69 @@ async fn auth_public_health_does_not_say_why_the_engine_stopped() {
     }
 }
 
+/// Packet AIN-8. What the engine needed grows with everybody's sequences and
+/// tokens, so of the principals only an owner reads it; the others are told
+/// that it is withheld, whatever it is. A server that knows no principals
+/// shows it.
+#[tokio::test]
+async fn auth_the_working_memory_is_told_to_an_owner_alone() {
+    let text = principals_text(&[
+        ("viewer", "wall", WALL),
+        ("operator", "bench", BENCH),
+        ("owner", "stand-in", TOKEN),
+    ]);
+    let who = Principals::parse(text.as_bytes()).unwrap();
+    let watch = Arc::new(om_drive::MemoryWatch::new(om_drive::PlannedMemory {
+        weights_bytes: 100,
+        page_pool_bytes: 20,
+        snapshot_store_bytes: 3,
+        states_outside_pool_bytes: 7,
+        working_reserve_bytes: 50,
+    }));
+    let reading = |peak| {
+        Ok(om_engine_sys::engine::MemoryStats {
+            active_bytes: 0,
+            cache_bytes: 5,
+            peak_active_bytes: peak,
+            cache_limit_bytes: None,
+        })
+    };
+    for v in BOTH {
+        for held in [true, false] {
+            let dir = Dir::new("auth-memory");
+            let cfg = if held {
+                gated(&dir, &who).1
+            } else {
+                ServerConfig::default()
+            };
+            let (engine, _rx) = EngineHandle::driven_channel(1, stopped("x"));
+            let srv = start(engine.with_memory(Some(watch.clone())), cfg).await;
+            let mut c = Conn::open(v, srv.addr).await;
+            for (token, owner) in [(WALL, false), (BENCH, false), (TOKEN, true)] {
+                let mut answers = Vec::new();
+                for peak in [140, 181] {
+                    watch.note(reading(peak));
+                    let a = c
+                        .ask(Method::GET, "/v1/engine", &[&bearer(token)], b"")
+                        .await;
+                    answers.push(a.json()["engine"]["working_memory"].clone());
+                }
+                let last = &answers[1];
+                if owner || !held {
+                    assert_eq!(last["needed_bytes"], 181 - 130, "{v:?}");
+                    assert_eq!(last["reserve_bytes"], 50);
+                    assert_eq!(last["reserve_passed"], true);
+                } else {
+                    assert_eq!(answers[0], answers[1], "{v:?} {token}");
+                    let keys: Vec<&String> = last.as_object().unwrap().keys().collect();
+                    assert_eq!(keys, ["withheld"]);
+                }
+            }
+            srv.shutdown().await.unwrap();
+        }
+    }
+}
+
 fn lines_of(text: &str) -> Vec<&str> {
     text.lines().collect()
 }
@@ -1443,7 +1508,7 @@ fn auth_binary_names_a_log_given_with_a_separator_after_it_as_the_gate_keeps_it(
         assert_eq!(
             lines_of(&out),
             [
-                format!("auth log {} (version 2)", log.display()),
+                format!("auth log {}", log.display()),
                 "edge: om-server".into(),
                 format!("policy: open {policy}"),
                 "  everyone: health, describe, generate, unknown".into(),
@@ -1517,7 +1582,7 @@ fn auth_binary_serves_records_and_the_record_can_be_checked() {
         assert_eq!(
             lines_of(&out),
             [
-                format!("auth log {} (version 2)", log.display()),
+                format!("auth log {}", log.display()),
                 "edge: om-server".into(),
                 format!("policy: 2 principals {policy}"),
                 "  everyone: health".into(),
@@ -1732,96 +1797,26 @@ fn auth_binary_issues_the_tokens_its_server_takes() {
     refused("it names nobody");
 }
 
-/// A log of the server before packet GATE, held to a file by the command a
-/// person types: it knew one token and nobody's name, and the file says whose
-/// the token is. A log with no decision names no policy, so nothing in it can
-/// be held to a file, and that is what is said of it.
+/// A secret given to a flag no command knows is refused with the flag's name
+/// alone.
 #[test]
-fn auth_binary_verifies_a_log_of_the_one_token() {
-    let log = include_bytes!("../../om-gate/tests/fixtures/edge-log-v1-token.log");
-    let head = include_str!("../../om-gate/tests/fixtures/edge-log-v1-token.log.head");
-    let dir = Dir::new("auth-bin-v1");
-    let (at, who, empty) = (dir.file("v1.log"), dir.file("who"), dir.file("empty.log"));
-    std::fs::write(&at, log).unwrap();
-    std::fs::write(head_path(&at), head).unwrap();
-    // The name and the version, and no frame.
-    std::fs::write(&empty, &log[..13]).unwrap();
-    for (role, name, token) in [
-        ("viewer", "wall", TOKEN),
-        ("owner", "ci", "fixture-token-0123456789-0123456789-ab"),
+fn auth_binary_repeats_no_secret_given_to_an_unknown_flag() {
+    let glued = format!("--auth-token={TOKEN}");
+    for before in [
+        &[][..],
+        &["relay"],
+        &["auth-verify", "/a"],
+        &["relay-load"],
+        &["relay-verify"],
+        &["relay-report"],
     ] {
-        let given = dir.file(name);
-        om_private::new_own(&given).unwrap();
-        std::fs::write(&given, token).unwrap();
-        let how = ["--role", role, "--name", name, "--token", as_str(&given)];
-        let (code, _, err) = ended(&[&["auth-issue", as_str(&who)], &how[..]].concat());
-        assert_eq!(code, 0, "{err}");
-    }
-    let whose = format!(
-        "principals: the one token is that of owner ci in {}",
-        as_str(&who)
-    );
-    let held = ["--principals", as_str(&who)];
-    let of_the_token = [
-        "edge: om-server",
-        "  everyone: health",
-        "  the one token: describe, generate, unknown",
-        "decisions: 10",
-        "PASS",
-    ];
-    let none = [
-        "policy: none is named (version 1, no decision)",
-        "principals: held to no file",
-        "decisions: 0",
-        "PASS, FRAMES ONLY",
-    ];
-    for (args, lines) in [
-        (
-            vec![as_str(&at)],
-            [&of_the_token[..], &["principals: held to no file"]].concat(),
-        ),
-        (
-            vec![as_str(&at), held[0], held[1]],
-            [&of_the_token[..], &[&whose]].concat(),
-        ),
-        (
-            vec![as_str(&empty), "--without-head", held[0], held[1]],
-            none.to_vec(),
-        ),
-    ] {
-        let (code, out, err) = ended(&[&["auth-verify"], &args[..]].concat());
-        assert_eq!(code, 0, "{err}");
-        for line in lines {
-            assert!(lines_of(&out).contains(&line), "{line}: {out}");
-        }
-        assert!(!out.contains("operator"), "{out}");
-    }
-}
-
-/// The one-token flag is refused by name on every command that took it, and
-/// what came with it is not repeated.
-#[test]
-fn auth_binary_refuses_the_flag_of_the_one_token() {
-    for before in [&[][..], &["relay"], &["auth-verify", "/a"]] {
-        for flag in [
-            &["--auth-token-env", TOKEN][..],
-            &[&format!("--auth-token-env={TOKEN}")],
-        ] {
+        for flag in [&["--auth-token", TOKEN][..], &[&glued]] {
             let (code, out, err) = ended(&[before, flag].concat());
             assert_eq!((code, out.as_str()), (2, ""), "{err}");
-            let words = "--auth-token-env is no longer taken";
-            assert!(
-                err.contains(words) && err.contains("--principals FILE"),
-                "{err}"
-            );
+            assert!(err.contains("--auth-token"), "{err}");
             assert_no_token("the refusal", err.as_bytes());
         }
     }
-    // This one listens on nothing, so there is no way on to name.
-    let (code, out, err) = ended(&["relay-load", "/a", "--auth-token-env", TOKEN]);
-    assert_eq!((code, out.as_str()), (2, ""), "{err}");
-    assert!(err.contains("relay-load listens on nothing"), "{err}");
-    assert_no_token("the refusal", err.as_bytes());
 }
 
 /// The request log names the decision that let each request in, on every

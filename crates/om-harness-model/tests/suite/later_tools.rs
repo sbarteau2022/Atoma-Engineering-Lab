@@ -266,28 +266,6 @@ fn the_later_tool_option_refuses_before_anything_is_written() {
             2,
             "--mcp-tool-from-turn echo=2 names the --turns-tool",
         ),
-        (
-            with(&[
-                "--turns",
-                &t,
-                "--legacy-history",
-                "--mcp-tool-from-turn",
-                "echo=2",
-            ]),
-            2,
-            "--mcp-tool-from-turn and --legacy-history",
-        ),
-        (
-            with(&[
-                "--turns",
-                &t,
-                "--pre-live-plan",
-                "--mcp-tool-from-turn",
-                "echo=2",
-            ]),
-            2,
-            "--mcp-tool-from-turn and --pre-live-plan",
-        ),
         // The server is started and does not list the tool.
         (
             with(&["--turns", &t, "--mcp-tool-from-turn", "no_such_tool=2"]),
