@@ -229,7 +229,10 @@ const USAGE: &str =
                   on a model with recurrent layers: keep a reuse checkpoint
                   every PAGES pages (reuse ends only at one; 1 lets it end at
                   any page edge, each costs one recurrent state per
-                  sequence). --engine mlx needs it with --prefix dag and
+                  sequence). For long prompts start at 64: on recorded
+                  agent sessions with 2 to 8 GB for pages and states, 1
+                  left too few pages for the longest prompt and 64 was
+                  best or near it in 9 of 11 cases. --engine mlx needs it with --prefix dag and
                   refuses it otherwise; the reference engine uses it for any
                   reuse.
   --restore-points DIR

@@ -146,6 +146,32 @@ buy the 21 prompts in 325 whose history was rewritten far back. The doubling rul
 prefers it: two states are as good as eight of them, and even spacing is better than both at eight.
 Not shown: branching workloads, another template, another harness, the replies' own ids (not in the corpus), and time.
 
+PACKET MEM-4, SECOND HALF: THE SCHEDULER ITSELF OVER THE RECORDED SESSIONS (2026-12-25; no model, no time measured)
+Read: which prompt tokens need not be computed when the scheduler keeps few recurrent states for each request, against one state every s pages.
+Files: mem4-sched.txt (F), mem4-bytes-c1.txt (G), mem4-bytes-c3.txt (H), mem4-bytes-c3b.txt (I). Lines in millions of tokens.
+  best row at the same bytes      plain stride          rule of few states
+  c1 dev, 2 / 4 / 8 GB            0.16 / 1.06 / 1.46    0.39 / 1.21 / 1.52
+  c1 held, 2 / 4 / 8 GB           0.01 / 0.83 / 1.47    0.22 / 1.12 / 1.55
+  c3 sessions 1-24, 2 / 4 / 8 GB  1.01 / 3.74 / 6.01    1.71 / 4.55 / 8.27
+  c3 sessions 25-48, 4 / 8 GB     2.33 / 5.73           4.47 / 7.24
+F2  WRONG.  In the pools the MLX server plans for 4 sequences the rule loses 10.0 % (dev) and 1.3 % (held) and wins nothing: slots were never short.
+F3  HOLDS.  9.0 and 10.4 times fewer bytes written to restore points. A plain state at every 8th page already gives 6.5 times on dev.
+G1  HOLDS.  A state at every page cannot hold the longest prompt of c1 in 2, 4 or 8 GB, so the server refuses it.
+G2  HOLDS.  G3  WRONG.
+H1  WRONG.  The guess for a stride the server chooses alone resumes 51 % and 77 % of the best plain stride at 4 and 8 GB. Not built.
+H2  HOLDS.
+I1  WRONG, by 1.7 points in one case of four.  I2  HOLDS.
+DECIDED: the rule is dropped, by the line written before the last run. In the table above it is ahead everywhere, and it is dropped all the same:
+the line was mine to set and was set before the numbers. Coming back to it takes a new packet with another ground (for instance measured time on a
+device), not these numbers read again.
+What stays is a fact about a setting that exists: --checkpoint-stride 1 serves the longest recorded prompts in none of these budgets, and 64 pages is the best
+plain stride in 5 of the 11 cases read (split and budget), within 16 % of the best in 4 more, at 64 % of it in one (c1 dev, 8 GB, where 16 is
+best), and no use in one (c1 held, 2 GB, where none is). The help text says so.
+Prediction C3 (ONE_MIND 3.5.6), "under 5 % lost against a state at every page", is WRONG for the scheduler: 10.0 % on dev.
+What it says for MEM-3: at one state for 64 pages, 71 % of a restore point's bytes are pages. Coded at 1.40 and 1.16 times it becomes 1.32 times smaller,
+under MEM-3's line of 1.35 if states are counted too.
+Not shown: branching workloads, another harness, another model's sizes of page and state, time.
+
 WHAT WAS DECIDED
 M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states and rebuild (MEM-4).
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192

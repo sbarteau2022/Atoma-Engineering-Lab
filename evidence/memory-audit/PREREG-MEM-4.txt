@@ -123,3 +123,8 @@ I1  At one slot for 64 and for 128 pages the rule resumes at least 10 % more tha
 I2  The best row of the rule resumes at least 5 % more than the best plain row, at both budgets. 60 %.
 Kill line: I1 or I2 false: the rule is dropped for good. Both hold: it goes in as a choice the operator makes (off unless asked for),
 then F1 (tokens equal, runs replay) and an independent review decide whether it stays.
+
+I READ (2026-12-25; mem4-bytes-c3b.txt). I1 is WRONG: at 4 GB and one slot for 64 pages the rule is 8.3 % ahead, not 10. The other three cases are
+91 % (4 GB, 128), 24.9 % (8 GB, 64) and 3.8 times (8 GB, 128). I2 holds: the best row of the rule resumes 1.91 and 1.26 times the best plain
+row. The kill line says "I1 or I2 false: dropped for good", so it is. The rule is out of the scheduler and F1 is not run.
+Also finished: H at 2 GB, where S = 128: the rule 1,275,535, the plain stride 49,075. H2 holds at all three budgets.
