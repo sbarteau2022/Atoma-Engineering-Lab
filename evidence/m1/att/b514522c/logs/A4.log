@@ -1,0 +1,39 @@
+   Compiling om-transduce v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-transduce)
+   Compiling om-regulator v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-regulator)
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-drive)
+   Compiling rusqlite v0.44.0
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-core)
+   Compiling om-torus v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-torus)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-server)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-discover)
+   Compiling om-dag v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-dag)
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-intel)
+   Compiling om-sched v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-sched)
+    Finished `release` profile [optimized] target(s) in 16.10s
+     Running tests/overlap.rs (/Users/alexbutkovich/dev/targets/res/release/build/om-server/7e23333dedbc361b/out/overlap-7e23333dedbc361b)
+
+running 3 tests
+test at_4bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... OM_MLX_MODEL_4BIT Length: 12 tokens, OverlapStats { on: true, held: false, enqueued: 22, used: 20, dropped: 2 }
+OM_MLX_MODEL_4BIT StopToken(23): 5 tokens, OverlapStats { on: true, held: false, enqueued: 15, used: 13, dropped: 2 }
+OM_MLX_MODEL_4BIT Cancel(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_4BIT Deadline(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+ok
+test at_8bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... OM_MLX_MODEL_8BIT Length: 12 tokens, OverlapStats { on: true, held: false, enqueued: 22, used: 20, dropped: 2 }
+OM_MLX_MODEL_8BIT StopToken(198): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_8BIT Cancel(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+OM_MLX_MODEL_8BIT Deadline(4): 4 tokens, OverlapStats { on: true, held: false, enqueued: 14, used: 12, dropped: 2 }
+ok
+test the_overlap_and_the_content_check_refuse_each_other_and_a_late_change ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.54s
+
+     Running tests/rows.rs (/Users/alexbutkovich/dev/targets/res/release/build/om-server/878e16af9e1d8cff/out/rows-878e16af9e1d8cff)
+
+running 2 tests
+test at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_4BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+test at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_8BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.54s
+
